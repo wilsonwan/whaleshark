@@ -553,7 +553,7 @@ async function checkCleanup() {
   settingsPageButton(document, "Worktrees")!.click();
   const open = () => {
     const page = dialogTitled(document, "Worktrees");
-    return page && buttonWithText(page, "Clean up worktrees…");
+    return page && buttonWithText(page, "Look at them…");
   };
   await until(() => open()?.disabled === false, "the worktree cleanup button in Worktrees");
   open()!.click();

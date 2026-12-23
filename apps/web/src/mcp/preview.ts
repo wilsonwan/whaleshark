@@ -69,10 +69,10 @@ export function scanned(value: unknown) {
   return result.data.found;
 }
 
-export const refusal = "Could not read the preview. It may be too large or unavailable.";
+export const refusal = "Could not read them. There may be too many.";
 export const problems = {
   conflict: "Name already in use. The existing server was left unchanged.",
-  limit_reached: "The destination has reached its server limit.",
-  not_found: "Choice expired or unavailable. Scan and review again.",
-  invalid_params: "Definition changed or invalid. Scan and review again.",
+  limit_reached: "The list is full.",
+  not_found: "No longer there, or the ten minutes are over. Import again.",
+  invalid_params: "It changed or is not valid. Import again.",
 };

@@ -236,6 +236,7 @@ export const savedSettings = {
   ),
   "readAloud.skipCode": everywhere(yesNo(true)),
 
+  "notify.on": onDevice(yesNo(true)),
   "notify.approval": onDevice(oneOf(alerts, "sound")),
   "notify.question": onDevice(oneOf(alerts, "sound")),
   "notify.finished": onDevice(oneOf(alerts, "quiet-away")),

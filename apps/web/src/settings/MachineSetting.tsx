@@ -22,7 +22,7 @@ export function DefaultProjectTrust() {
     <SelectSetting
       setting={defaultProjectTrust}
       name="Default project trust"
-      description="What a newly added project starts with."
+      description="What a new project starts with"
       items={trustItems}
     />
   );

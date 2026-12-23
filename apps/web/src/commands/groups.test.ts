@@ -3,7 +3,9 @@ import { shortcutGroups } from "./groups";
 import { commands } from "./registry";
 
 test("every command with a shortcut is in one group, and the sheet's search finds the terminal", () => {
-  const all = shortcutGroups(commands).flatMap((group) => group.commands);
+  const all = shortcutGroups(commands).flatMap((group) =>
+    group.shortcuts.map(({ command }) => command),
+  );
   expect(all.map((command) => command.id).sort()).toEqual(
     commands
       .filter((command) => command.shortcut)
@@ -12,8 +14,12 @@ test("every command with a shortcut is in one group, and the sheet's search find
   );
   const found = shortcutGroups(commands, "terminal");
   expect(found.map((group) => group.name)).toContain("Terminal");
-  expect(found.flatMap((group) => group.commands).map((c) => c.id)).toContain("terminal.new");
-  expect(shortcutGroups(commands, "keyboard shortcuts").flatMap((g) => g.commands)).toEqual([
-    commands.find((command) => command.id === "help.shortcuts"),
-  ]);
+  expect(found.flatMap((group) => group.shortcuts).map((s) => s.command.id)).toContain(
+    "terminal.new",
+  );
+  expect(
+    shortcutGroups(commands, "keyboard shortcuts").flatMap((g) =>
+      g.shortcuts.map((s) => s.command),
+    ),
+  ).toEqual([commands.find((command) => command.id === "help.shortcuts")]);
 });

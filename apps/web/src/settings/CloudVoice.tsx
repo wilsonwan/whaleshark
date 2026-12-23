@@ -147,10 +147,12 @@ function ServiceRows({
       {address !== undefined && (
         <TextRow
           name="Address"
-          description="Enter a base URL. The server adds /audio/speech. Use HTTPS for a public host, or HTTP or HTTPS for loopback on the computer that talks to it."
+          description="Without /audio/speech at the end. It starts with https, or with http for a service on the same computer."
           value={address}
           check={(text) =>
-            customAddressSchema.safeParse(text).success ? null : "Use 1 to 2,048 characters."
+            customAddressSchema.safeParse(text).success
+              ? null
+              : "Enter an address of up to 2,048 characters."
           }
           failure={failureOf("address")}
           onSave={(customAddress) => void run("address", () => source.configure({ customAddress }))}
@@ -282,7 +284,7 @@ function VoiceRows({ source, service }: { source: ReadAloudSource; service: Serv
           check={(text) =>
             cloudModelSchema.safeParse(text).success
               ? null
-              : "Use 1 to 200 ASCII letters, digits or . _ / : -"
+              : "Use up to 200 letters, digits or . _ / : -"
           }
           onChoose={(model) => void chooseModel(model)}
         />

@@ -19,7 +19,7 @@ export type TermAction = { opener: HTMLElement } & (
   | { kind: "add" }
   | { kind: "edit" | "delete"; entry: WordListTerm }
 );
-export const fullList = "This list is full. It holds 500 terms.";
+export const fullList = "This list is full. It holds 500 words.";
 export const updateServer = "Update the server to use word lists.";
 
 function failureMessage({ code, message }: Failure) {
@@ -27,9 +27,9 @@ function failureMessage({ code, message }: Failure) {
     case errorCode.wordListFull:
       return fullList;
     case errorCode.termExists:
-      return "This term is already in this list";
+      return "This word is already in this list";
     case errorCode.heardAsTaken:
-      return "Another term uses this spelling";
+      return "Another word is heard as this";
     case errorCode.unknownMethod:
       return updateServer;
     default:
@@ -90,10 +90,10 @@ export function useTermWrite(project: string | null) {
 }
 
 const fieldMessages = new Map([
-  ["expected valid Unicode", "Use valid Unicode."],
-  ["expected no control characters or line breaks", "Remove control characters and line breaks."],
+  ["expected valid Unicode", "Some characters are not valid."],
+  ["expected no control characters or line breaks", "Remove line breaks and hidden characters."],
   ["expected 1 to 64 characters", "Use 1 to 64 characters."],
-  ["expected a letter or digit", "Include a letter or decimal digit."],
+  ["expected a letter or digit", "Include a letter or digit."],
   ["expected at most four words", "Use at most 4 words."],
 ]);
 
@@ -170,7 +170,7 @@ export function TermDialog({
     if (index !== undefined && parsed.error.issues.some((issue) => issue.path.length === 0)) {
       const single = wordListEntrySchema.safeParse({ term, heardAs: [heardAs[index]] });
       if (!single.success && single.error.issues.some((issue) => issue.path.length === 0))
-        messages.push("Use a spelling that differs from the term, ignoring case.");
+        messages.push("Use something other than the word itself.");
     }
     return messages;
   };
@@ -195,9 +195,9 @@ export function TermDialog({
         deleting ? (
           <Revealed text={`Delete ${action.entry.term} from ${name}?`} />
         ) : entry ? (
-          "Edit term"
+          "Edit word"
         ) : (
-          "Add term"
+          "Add a word"
         )
       }
       onOpenChange={(open) => {
@@ -219,10 +219,9 @@ export function TermDialog({
     >
       {!deleting && (
         <>
-          <Spelling label="Term" value={term} change={setTerm} errors={errors()} />
+          <Spelling label="Word" value={term} change={setTerm} errors={errors()} />
           <p className="text-small text-muted">
-            Add up to {maxHeardAs} optional spellings. Each term or spelling can have 1 to 64
-            characters and at most 4 words.
+            If dictation often hears it wrong, add what it writes instead, up to {maxHeardAs} times.
           </p>
           {heardAs.map((text, index) => (
             <div key={index} className="flex items-start gap-2">
@@ -234,7 +233,7 @@ export function TermDialog({
               />
               <IconButton
                 className="mt-6"
-                label={`Remove spelling ${index + 1}`}
+                label={`Remove heard as ${index + 1}`}
                 icon={<X />}
                 onClick={() => setHeardAs(heardAs.filter((_, i) => i !== index))}
               />
@@ -244,7 +243,7 @@ export function TermDialog({
             disabled={heardAs.length >= maxHeardAs}
             onClick={() => setHeardAs([...heardAs, ""])}
           >
-            Add spelling
+            Add “heard as”
           </Button>
         </>
       )}

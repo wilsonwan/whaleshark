@@ -1,36 +1,76 @@
 import type { Command } from "./registry";
 
-const groupNames: Record<string, string> = {
-  palette: "General",
-  settings: "General",
-  help: "General",
-  session: "Sessions",
-  layout: "Window",
-  history: "Window",
-  terminal: "Terminal",
-  files: "Files and Git",
-  git: "Files and Git",
-  forge: "Forge",
-};
+const groups: readonly { name: string; names: Readonly<Record<string, string>> }[] = [
+  {
+    name: "General",
+    names: {
+      "palette.open": "Search sessions and commands",
+      "session.new": "New session",
+      "settings.open": "Settings",
+      "help.shortcuts": "Keyboard shortcuts",
+      "settings.connections": "Connections",
+      "history.back": "Back",
+      "history.forward": "Forward",
+      "session.dictate": "Dictate",
+    },
+  },
+  {
+    name: "Window",
+    names: {
+      "layout.sidebar": "Sidebar",
+      "layout.tools": "Side panel",
+      "layout.bottom": "Terminal",
+      "files.show": "Files",
+      "files.go": "Go to a file",
+      "files.search": "Search in files",
+      "git.show": "Git",
+    },
+  },
+  {
+    name: "Terminal",
+    names: {
+      "terminal.new": "New terminal",
+      "terminal.next": "Next terminal",
+      "terminal.previous": "Previous terminal",
+    },
+  },
+  {
+    name: "Forge",
+    names: { "forge.search": "Search in the Forge", "forge.refresh": "Refresh the Forge" },
+  },
+];
+
+export interface Shortcut {
+  /** What it does, in the words of the app's own labels. */
+  name: string;
+  keys: string;
+  command: Command;
+}
 
 export interface ShortcutGroup {
   name: string;
-  commands: readonly Command[];
+  shortcuts: readonly Shortcut[];
 }
 
 /**
- * The commands with a shortcut, grouped by what they act on, in registry order. With a query,
- * only those whose title, extra words or group name contain every word of it.
+ * The commands with a shortcut, by where they belong. With a query, only those whose name, title,
+ * extra words, keys or group name contain every word of it.
  */
 export function shortcutGroups(commands: readonly Command[], query = ""): ShortcutGroup[] {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const groups = new Map<string, Command[]>();
-  for (const command of commands) {
-    if (!command.shortcut) continue;
-    const name = groupNames[command.id.split(".")[0]!] ?? "Other";
-    const text = [command.title, ...(command.words ?? []), name].join(" ").toLocaleLowerCase();
-    if (!words.every((word) => text.includes(word))) continue;
-    groups.set(name, [...(groups.get(name) ?? []), command]);
-  }
-  return [...groups].map(([name, commands]) => ({ name, commands }));
+  const byId = new Map(commands.map((command) => [command.id, command]));
+  return groups
+    .map((group) => ({
+      name: group.name,
+      shortcuts: Object.entries(group.names).flatMap(([id, name]) => {
+        const command = byId.get(id);
+        const keys = command?.shortcut;
+        if (!command || !keys) return [];
+        const text = [name, command.title, ...(command.words ?? []), keys, group.name]
+          .join(" ")
+          .toLocaleLowerCase();
+        return words.every((word) => text.includes(word)) ? [{ name, keys, command }] : [];
+      }),
+    }))
+    .filter((group) => group.shortcuts.length > 0);
 }

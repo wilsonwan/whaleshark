@@ -209,7 +209,7 @@ export function ReadAloudPage() {
         />
         <SettingsRow
           name="Skip code blocks"
-          description="Code blocks are passed over. Code inside a sentence is still read."
+          description="Code inside a sentence is still read"
           control={(id) => (
             <Switch aria-labelledby={id} checked={skipCode} onCheckedChange={setSkipCode} />
           )}
@@ -296,7 +296,7 @@ function DeviceVoiceRow() {
         !voices.length
           ? "This device has no voice."
           : voice === null
-            ? "No voice on this device works without the network. Choose one to use it."
+            ? "Every voice here needs the internet. Choose one to use it."
             : null
       }
       onChange={choose}
@@ -350,7 +350,7 @@ function ModelRow({ source, state }: { source: ReadAloudSource; state: ReadAloud
       : download.state === "ready"
         ? engine.state === "failed"
           ? `Downloaded. The voice failed: ${engine.message}`
-          : "Downloaded. It runs on this connection, and unloads when idle."
+          : "Downloaded"
         : download.state === "failed"
           ? `The download failed: ${download.message}`
           : "Not downloaded";

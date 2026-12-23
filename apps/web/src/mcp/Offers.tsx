@@ -48,7 +48,7 @@ export function Offers({
         <span>
           <Text value={item.name} />
           {"trust" in item && " · " + (item.trust ?? "Trust unknown")}
-          {incapable && " · Cannot use relayed servers"}
+          {incapable && " · Cannot use servers from here"}
         </span>
         <SegmentedControl
           aria-label={name + " for " + label}
@@ -70,26 +70,25 @@ export function Offers({
   return (
     <>
       <Switch
-        label={"Offer " + name + " to sessions by default"}
+        label={"Offer " + name + " to every session"}
         checked={enabled}
         disabled={disabled("mcp.update")}
         onCheckedChange={(enabled) =>
           review({
-            title: "Default → " + (enabled ? "On" : "Off"),
+            title: "Every session → " + (enabled ? "On" : "Off"),
             change: { method: "mcp.update", params: { id, enabled } },
           })
         }
       />
       <details open={expanded} onToggle={(event) => expand(event.currentTarget.open)}>
-        <summary className="cursor-pointer">Projects and agents · {rows.length} overrides</summary>
+        <summary className="cursor-pointer">
+          Choose by project or agent{rows.length > 0 && ` · ${rows.length} chosen`}
+        </summary>
         {expanded && (
           <div className="mt-2 flex flex-col gap-2">
-            <p>
-              Off in either scope wins, then On, otherwise the default of this connection. These
-              choices set eligibility only. Project trust, permission and agent checks still apply.
-            </p>
+            <p>Off for the project or the agent always wins. Trust and permissions still apply.</p>
             {switches.length >= maxMcpSwitches && (
-              <p>1,000 overrides saved. Reset one to Default before adding another.</p>
+              <p>1,000 choices are saved. Set one back to Default to add another.</p>
             )}
             <strong>Projects</strong>
             {projects.map((p) => control("project", p))}
@@ -97,7 +96,7 @@ export function Offers({
             {agents.map((a) => control("agent", a))}
             {projects.length > 0 && agents.some((a) => a.capabilities.relayedServers) && (
               <details>
-                <summary className="cursor-pointer">Eligible combinations</summary>
+                <summary className="cursor-pointer">Which agents get it</summary>
                 {projects.map((p) => (
                   <p key={p.id}>
                     <Text value={p.name} /> ·{" "}

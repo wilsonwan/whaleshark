@@ -65,11 +65,8 @@ function WorktreeFields({ project, bases }: { project: string; bases: Bases }) {
   return (
     <div role="group" aria-label="Worktrees" className="mt-3 flex flex-col items-start gap-2">
       <fieldset className="flex w-full min-w-0 flex-col gap-2">
-        <legend>Ignored files copied into new worktrees</legend>
-        <p className="text-muted">
-          Paths are relative to the project. * and ? match within one part. Only ignored files are
-          copied. Links are never followed.
-        </p>
+        <legend>Files that Git ignores to copy into new worktrees</legend>
+        <p className="text-muted">Such as .env or config/*.local. Links are not followed.</p>
         {entries.map((entry, index) => (
           <div key={index} className="flex items-center gap-2">
             <WorktreeInput
@@ -116,7 +113,7 @@ function WorktreeFields({ project, bases }: { project: string; bases: Bases }) {
         onCheckedChange={(checked) => void save("worktreeByDefault", checked)}
       />
       {error("worktreeByDefault")}
-      <span>Default base</span>
+      <span>Start from</span>
       <BasePicker
         automatic
         bases={bases}
@@ -126,8 +123,7 @@ function WorktreeFields({ project, bases }: { project: string; bases: Bases }) {
       />
       {error("defaultBase")}
       <p className="text-muted">
-        Automatic uses the locally recorded default branch of origin or the only remote, falling
-        back to Current.
+        Automatic is the main branch of the remote, or the current branch when there is none.
       </p>
     </div>
   );

@@ -14,3 +14,23 @@ export function KeyHint({ className, children }: { className?: string; children:
     </kbd>
   );
 }
+
+const shortKeys: Record<string, string> = {
+  Left: "←",
+  Right: "→",
+  PageUp: "PgUp",
+  PageDown: "PgDn",
+};
+
+/** A shortcut such as "Ctrl+Alt+B", with a cap for each key. */
+export function KeyCaps({ keys }: { keys: string }) {
+  return (
+    <kbd className="inline-flex shrink-0 gap-1">
+      {keys.split("+").map((key) => (
+        <KeyHint key={key} className="min-w-5 justify-center">
+          {shortKeys[key] ?? key}
+        </KeyHint>
+      ))}
+    </kbd>
+  );
+}

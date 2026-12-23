@@ -133,6 +133,7 @@ object SettingNames {
             "dictation.shortcut",
             "dictation.microphone",
             "readAloud.deviceVoice",
+            "notify.on",
             "notify.approval",
             "notify.question",
             "notify.finished",

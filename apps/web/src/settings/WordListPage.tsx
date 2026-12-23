@@ -1,6 +1,6 @@
 import { errorCode, wordListLimit, type WordListTerm } from "@whaleshark/protocol";
-import { Pencil, Trash2 } from "lucide-react";
-import { useId, useMemo, useState, useSyncExternalStore } from "react";
+import { Pencil, Search, Trash2 } from "lucide-react";
+import { useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { dictationMessage, unavailableLines } from "../dictation/display";
 import { useDictation, useDictationSource } from "../dictation/source";
 import { inSentence, useMachineName } from "../machines/name";
@@ -8,12 +8,10 @@ import { useSource, useSourceState, splitId } from "../sessions";
 import { openWordList, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
-import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
-import { ScrollArea } from "../ui/ScrollArea";
 import { Select } from "../ui/SearchSelect";
 import { Tooltip } from "../ui/Tooltip";
-import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 import { useTermWrite, TermDialog, type TermAction, fullList, updateServer } from "./TermDialog";
 
 export function WordListPage() {
@@ -39,36 +37,40 @@ export function WordListPage() {
       {status.status === "unavailable" ? (
         <p role="status">{unavailableLines[status.reason]}</p>
       ) : (
-        <>
-          <SettingsGroup title="Lists">
-            <SettingsRow
-              name="Word list"
-              control={(id) => (
-                <Select
-                  id={selectId}
-                  aria-labelledby={id}
-                  className="max-w-60"
-                  items={[
-                    { value: "", label: "Personal" },
-                    ...projects.map(({ id, name }) => ({ value: id, label: name })),
-                  ]}
-                  value={selected?.id ?? ""}
-                  onValueChange={(id) => openWordList(machine, id || null, directory.routeKey)}
-                />
+        <SettingsGroup
+          label="Word list"
+          note={
+            <p className="pb-2 text-small text-muted wrap-anywhere">
+              {selected ? (
+                <>
+                  Used first when you dictate in this project on <Revealed text={name} />.
+                </>
+              ) : (
+                "Words that dictation should spell right."
               )}
-            />
-            <p className="px-3.5 py-2 text-small text-muted">
-              Personal terms are the same on all your computers. A project's terms are used when you
-              dictate in that project on <Revealed text={name} />, and come first.
             </p>
-          </SettingsGroup>
+          }
+        >
           <Terms
             key={selected?.id ?? ""}
             project={project ?? null}
-            name={selected?.name ?? "Personal"}
+            name={selected?.name ?? "your words"}
             selectId={selectId}
+            list={
+              <Select
+                id={selectId}
+                aria-label="Word list"
+                className="w-auto max-w-44 shrink-0"
+                items={[
+                  { value: "", label: "Yours" },
+                  ...projects.map(({ id, name }) => ({ value: id, label: name })),
+                ]}
+                value={selected?.id ?? ""}
+                onValueChange={(id) => openWordList(machine, id || null, directory.routeKey)}
+              />
+            }
           />
-        </>
+        </SettingsGroup>
       )}
     </SettingsPageBody>
   );
@@ -78,10 +80,13 @@ function Terms({
   project,
   name,
   selectId,
+  list: choice,
 }: {
   project: string | null;
   name: string;
   selectId: string;
+  /** The choice of the list. */
+  list: ReactNode;
 }) {
   const source = useDictationSource();
   const list = useMemo(() => source.wordList(project), [source, project]);
@@ -90,18 +95,52 @@ function Terms({
   const [filter, setFilter] = useState("");
   const [action, setAction] = useState<TermAction | null>(null);
 
+  const terms = result?.ok ? result.value.terms : undefined;
+  const count = terms?.length ?? 0;
   return (
     <>
+      <div className="flex flex-wrap items-center gap-2 px-3.5 pb-1.5">
+        {choice}
+        <label className="flex h-8.5 min-w-40 flex-1 items-center gap-2 rounded-full bg-control px-3.5 text-ui text-muted has-focus-visible:outline-2 has-focus-visible:outline-accent">
+          <Search aria-hidden className="size-3.5 shrink-0" />
+          <input
+            type="search"
+            aria-label="Search words"
+            placeholder={`Search ${count} ${count === 1 ? "word" : "words"}`}
+            className="min-w-0 flex-1 bg-transparent text-primary outline-none placeholder:text-muted"
+            disabled={count === 0}
+            value={filter}
+            onChange={(event) => setFilter(Array.from(event.target.value).slice(0, 64).join(""))}
+          />
+        </label>
+        {count >= wordListLimit ? (
+          <Tooltip content={fullList}>
+            <Button disabled focusableWhenDisabled>
+              Add a word
+            </Button>
+          </Tooltip>
+        ) : (
+          <Button
+            variant="primary"
+            disabled={!terms}
+            onClick={(event) => setAction({ kind: "add", opener: event.currentTarget })}
+          >
+            Add a word
+          </Button>
+        )}
+      </div>
       {!action && failure && (
-        <div role="alert" className="flex items-center gap-2 text-error wrap-anywhere">
+        <div role="alert" className="flex items-center gap-2 px-3.5 text-error wrap-anywhere">
           <Revealed text={failure} />
           <Button onClick={() => finish(project)}>Dismiss</Button>
         </div>
       )}
       {result === null ? (
-        <p role="status">Loading word list…</p>
+        <p role="status" className="px-3.5">
+          Loading words…
+        </p>
       ) : !result.ok ? (
-        <div>
+        <div className="px-3.5">
           <p role="alert" className="wrap-anywhere text-error">
             <Revealed
               text={
@@ -114,41 +153,7 @@ function Terms({
           <Button onClick={list.refresh}>Try again</Button>
         </div>
       ) : (
-        <SettingsGroup title="Terms">
-          <div className="flex items-center gap-3 p-3 text-small">
-            <span className="min-w-0 truncate">
-              <Revealed text={name} /> ({result.value.terms.length} of {wordListLimit})
-            </span>
-            {result.value.terms.length > 0 && (
-              <Input
-                aria-label="Filter terms"
-                className="flex-1"
-                placeholder="Filter terms"
-                value={filter}
-                onChange={(event) =>
-                  setFilter(Array.from(event.target.value).slice(0, 64).join(""))
-                }
-              />
-            )}
-            {result.value.terms.length >= wordListLimit ? (
-              <Tooltip content={fullList}>
-                <Button disabled focusableWhenDisabled>
-                  Add term
-                </Button>
-              </Tooltip>
-            ) : (
-              <Button
-                variant="primary"
-                onClick={(event) => setAction({ kind: "add", opener: event.currentTarget })}
-              >
-                Add term
-              </Button>
-            )}
-          </div>
-          {result.value.terms.length === 0 ? null : (
-            <TermTable terms={result.value.terms} filter={filter.toLowerCase()} show={setAction} />
-          )}
-        </SettingsGroup>
+        <Words terms={result.value.terms} filter={filter.toLowerCase()} show={setAction} />
       )}
       {action && (
         <TermDialog
@@ -164,7 +169,7 @@ function Terms({
   );
 }
 
-function TermTable({
+function Words({
   terms,
   filter,
   show,
@@ -176,52 +181,40 @@ function TermTable({
   const matches = terms.filter(({ term, heardAs }) =>
     [term, ...heardAs].some((text) => text.toLowerCase().includes(filter)),
   );
-  if (!matches.length) return <p className="p-3">No matching terms.</p>;
+  if (!matches.length)
+    return (
+      <p className="px-3.5 py-1.5 text-muted">
+        {terms.length ? "No word matches." : "No words yet."}
+      </p>
+    );
   return (
-    <ScrollArea className="max-h-[50vh]">
-      <table className="w-full table-fixed text-left text-small wrap-anywhere">
-        <thead>
-          <tr>
-            <th className="p-3">Term</th>
-            <th className="p-3">Heard as</th>
-            <th className="w-24 p-3">Actions</th>
-          </tr>
-        </thead>
-        <tbody className="">
-          {matches.map((entry) => (
-            <tr className="action-row" key={entry.id}>
-              <td className="p-3">
-                <Revealed text={entry.term} />
-              </td>
-              <td className="p-3">
-                {entry.heardAs.length === 0
-                  ? "None"
-                  : entry.heardAs.map((text, index) => (
-                      <div key={index}>
-                        <Revealed text={text} />
-                      </div>
-                    ))}
-              </td>
-              <td className="p-3">
-                <IconButton
-                  className="row-action"
-                  label={`Edit ${entry.term}`}
-                  tooltip="Edit"
-                  icon={<Pencil />}
-                  onClick={(event) => show({ kind: "edit", entry, opener: event.currentTarget })}
-                />
-                <IconButton
-                  className="row-action"
-                  label={`Delete ${entry.term}`}
-                  tooltip="Delete"
-                  icon={<Trash2 />}
-                  onClick={(event) => show({ kind: "delete", entry, opener: event.currentTarget })}
-                />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </ScrollArea>
+    <ul aria-label="Words">
+      {matches.map((entry) => (
+        <li key={entry.id} className="flex min-h-11 items-center gap-2 px-3.5 py-1.5">
+          <div className="flex min-w-0 flex-1 flex-col wrap-anywhere">
+            <span>
+              <Revealed text={entry.term} />
+            </span>
+            {entry.heardAs.length > 0 && (
+              <span className="text-small text-muted">
+                Heard as <Revealed text={entry.heardAs.map((text) => `“${text}”`).join(", ")} />
+              </span>
+            )}
+          </div>
+          <IconButton
+            label={`Edit ${entry.term}`}
+            tooltip="Edit"
+            icon={<Pencil />}
+            onClick={(event) => show({ kind: "edit", entry, opener: event.currentTarget })}
+          />
+          <IconButton
+            label={`Delete ${entry.term}`}
+            tooltip="Delete"
+            icon={<Trash2 />}
+            onClick={(event) => show({ kind: "delete", entry, opener: event.currentTarget })}
+          />
+        </li>
+      ))}
+    </ul>
   );
 }

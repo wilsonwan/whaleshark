@@ -1,11 +1,14 @@
 import { useRef, useState } from "react";
 import { PathText } from "../git/PathText";
+import { plainText } from "../git/paths";
 import { FolderDialog } from "../projects/AddProjectDialog";
 import { useConnection, useSource } from "../sessions";
 import { machineSettingsError } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { cx, disabledLook, fieldLook } from "../ui/classes";
+import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
+import { useSelectAction } from "../ui/useSelectAction";
 import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import { CleanupDialog } from "../worktrees/CleanupDialog";
 import { WorktreeInput } from "../worktrees/WorktreeInput";
@@ -18,10 +21,9 @@ import {
   worktreeIdleDays,
   worktreeSweep,
 } from "./machine-settings";
-import { appScope } from "./MachineCaption";
 import { useScope } from "./scope";
 import { useDraft, useSetting } from "./setting";
-import { NumberSetting, SelectSetting, SettingRow, SwitchSetting } from "./SettingRows";
+import { NumberSetting, SettingRow, SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { useSavedSetting } from "../saved-settings/store";
 
@@ -29,30 +31,6 @@ const parsePrefix = (text: string) => {
   const error = machineSettingsError({ branchPrefix: text });
   return error ? { error } : { value: text };
 };
-
-function BranchPrefix() {
-  const state = useSetting(branchPrefix);
-  const draft = useDraft<string>(branchPrefix, state, { keepRefused: true, parse: parsePrefix });
-  return (
-    <SettingRow
-      name="Branch name prefix"
-      description="Leave empty for no prefix."
-      state={state}
-      error={draft.error}
-      control={(id) => (
-        <WorktreeInput
-          aria-labelledby={id}
-          disabled={state.disabled && !state.saving}
-          readOnly={state.saving}
-          placeholder={state.mixed ? "Mixed" : undefined}
-          value={draft.text}
-          onChange={(event) => draft.type(event.currentTarget.value)}
-          onBlur={() => void draft.commit()}
-        />
-      )}
-    />
-  );
-}
 
 const parseInstructions = (text: string) => {
   const error = machineSettingsError({ branchInstructions: text });
@@ -68,7 +46,7 @@ function BranchInstructions() {
   return (
     <SettingRow
       name="Branch name instructions"
-      description="A model follows these for the whole name. Leave empty for a short description without a prefix."
+      description="For the whole name. Leave empty for a short description."
       state={{ ...state, lines: state.mixed || state.apart.length > 0 ? state.lines : [] }}
       error={draft.error}
       below={(id) => (
@@ -92,26 +70,77 @@ function BranchInstructions() {
   );
 }
 
-const namingText = {
-  prefix: "Your prefix, then a short description, such as ws/add-search.",
-  semantic:
-    "A prefix for the kind of work, then a short description, such as feat/add-search or fix/login-timeout.",
-  custom: "Your own instructions for the whole name.",
+const newNames = {
+  semantic: "The kind of work and a short description, like feat/add-search",
+  custom: "An agent follows your rules",
 };
 
 function BranchNames() {
-  const { known, value } = useSetting(branchNaming);
-  if (!known) return <BranchPrefix />;
+  const naming = useSetting(branchNaming);
+  const prefix = useSetting(branchPrefix);
+  const draft = useDraft<string>(branchPrefix, prefix, { keepRefused: true, parse: parsePrefix });
+  const { wrapper, run } = useSelectAction();
+  const kind = naming.known ? naming.value : "prefix";
+  const typed = kind === "prefix";
+  const states = [...(naming.known ? [naming] : []), ...(typed ? [prefix] : [])];
+  const failures = states.flatMap((state) => state.failure ?? []);
   return (
     <>
-      <SelectSetting
-        setting={branchNaming}
-        items={branchNamingItems}
+      <SettingRow
         name="Branch names"
-        description={value ? namingText[value] : "How automatic branch names are made."}
+        description={
+          !kind
+            ? "How new branches are named"
+            : kind !== "prefix"
+              ? newNames[kind]
+              : prefix.value === ""
+                ? "A short description, like add-search"
+                : `A prefix and a short description, like ${plainText(prefix.value ?? "ws/")}add-search`
+        }
+        state={{
+          ...(naming.known ? naming : prefix),
+          lines: [...new Set(states.flatMap((state) => state.lines))],
+          failure: failures.length ? failures.join("\n") : null,
+          saving: states.some((state) => state.saving),
+          onlyHere: states.some((state) => state.onlyHere),
+          follow: async () => {
+            for (const state of states) if (state.onlyHere) await state.follow();
+          },
+        }}
+        error={typed ? draft.error : null}
+        control={(id) => (
+          <>
+            {naming.known && (
+              <div ref={wrapper}>
+                <Select
+                  aria-labelledby={id}
+                  aria-busy={naming.saving || undefined}
+                  className="w-auto"
+                  items={branchNamingItems}
+                  value={naming.value ?? null}
+                  placeholder="Mixed"
+                  disabled={naming.disabled}
+                  onValueChange={(next) => void run(() => naming.write(next))}
+                />
+              </div>
+            )}
+            {typed && (
+              <div className="w-24">
+                <WorktreeInput
+                  aria-label="Branch name prefix"
+                  disabled={prefix.disabled && !prefix.saving}
+                  readOnly={prefix.saving}
+                  placeholder={prefix.mixed ? "Mixed" : "None"}
+                  value={draft.text}
+                  onChange={(event) => draft.type(event.currentTarget.value)}
+                  onBlur={() => void draft.commit()}
+                />
+              </div>
+            )}
+          </>
+        )}
       />
-      {value === "prefix" && <BranchPrefix />}
-      {value === "custom" && <BranchInstructions />}
+      {kind === "custom" && <BranchInstructions />}
     </>
   );
 }
@@ -126,8 +155,16 @@ function WorktreeFolder() {
   return (
     <>
       <SettingRow
-        name="Worktree folder"
-        description={all ? oneOnly : "Existing worktrees stay where they are."}
+        name="Folder"
+        description={
+          all ? (
+            oneOnly
+          ) : state.known ? (
+            <span className="wrap-anywhere">
+              <PathText text={state.value ?? "worktrees in the data folder"} />
+            </span>
+          ) : undefined
+        }
         state={state}
         control={(id) =>
           state.known && (
@@ -142,21 +179,15 @@ function WorktreeFolder() {
               >
                 Change…
               </Button>
-              <Button
-                disabled={disabled || state.value === null}
-                onClick={() => void state.write(null)}
-              >
-                Use default
-              </Button>
+              {state.value !== null && (
+                <Button disabled={disabled} onClick={() => void state.write(null)}>
+                  Use default
+                </Button>
+              )}
             </div>
           )
         }
       />
-      {state.known && !all && (
-        <p className="px-3.5 py-2 font-code text-code wrap-anywhere">
-          <PathText text={state.value ?? "worktrees in the data folder"} />
-        </p>
-      )}
       {choosing && !all && <FolderDialog open worktree onClose={() => setChoosing(false)} />}
     </>
   );
@@ -172,11 +203,10 @@ function Cleanup() {
   return (
     <>
       <SettingsRow
-        name="Worktree cleanup"
+        name="Clean up now"
         description={
           <span className="whitespace-normal">
-            Review worktrees and remove the ones you no longer need.
-            {all ? ` ${oneOnly}` : !live && " Not connected."}
+            {all ? oneOnly : live ? "Choose which unused worktrees to remove" : "Not connected"}
           </span>
         }
         control={() => (
@@ -187,7 +217,7 @@ function Cleanup() {
               if (source.getConnection() === connection) setCleanup({ source, connection });
             }}
           >
-            Clean up worktrees…
+            Look at them…
           </Button>
         )}
       />
@@ -209,11 +239,9 @@ export function WorktreesPage() {
       <SettingsGroup title="New worktrees">
         <WorktreeFolder />
         <BranchNames />
-      </SettingsGroup>
-      <SettingsGroup title="Fetching" caption={appScope}>
         <SettingsRow
-          name="Fetch before creating a worktree"
-          description="Update the remote branch before starting a new session. Turn this off to use the last fetched commit."
+          name="Fetch first"
+          description="Start from the newest version of the branch"
           control={(id) => (
             <Switch
               aria-labelledby={id}
@@ -223,20 +251,20 @@ export function WorktreesPage() {
           )}
         />
       </SettingsGroup>
-      <SettingsGroup title="Cleanup">
+      <SettingsGroup title="Clean up">
         <Cleanup />
         <NumberSetting
           setting={worktreeIdleDays}
-          name="Propose worktrees not used for"
-          description="Inactivity alone never causes automatic removal."
+          name="Suggest worktrees not used for"
+          description="They are never removed for this alone"
           max={365}
           unit="days"
           keepRefused
         />
         <SwitchSetting
           setting={worktreeSweep}
-          name="Remove merged worktrees automatically"
-          description="The server can start a minute after you enable this, then checks daily even with the app closed. It removes eligible merged worktrees and their branches only when nothing is uncommitted or unpushed. Each removal is reported in its session."
+          name="Remove merged ones by itself"
+          description="Once a day, with their branches, and only when everything is committed and pushed"
         />
       </SettingsGroup>
     </SettingsPageBody>

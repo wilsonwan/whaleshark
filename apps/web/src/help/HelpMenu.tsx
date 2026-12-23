@@ -19,7 +19,7 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
-import { KeyHint } from "../ui/KeyHint";
+import { KeyCaps } from "../ui/KeyHint";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { Switch } from "../ui/Switch";
 import { canCheck, check, useUpdate } from "../update/current";
@@ -151,10 +151,10 @@ function ShortcutsSheet() {
         {groups.map((group) => (
           <section key={group.name} aria-label={group.name} className="flex flex-col gap-1">
             <h3 className="text-small text-muted">{group.name}</h3>
-            {group.commands.map((command) => (
-              <p key={command.id} className="flex items-center justify-between gap-3 py-0.5">
-                <span>{command.title}</span>
-                <KeyHint>{command.shortcut}</KeyHint>
+            {group.shortcuts.map(({ name, keys }) => (
+              <p key={name} className="flex items-center justify-between gap-3 py-0.5">
+                <span>{name}</span>
+                <KeyCaps keys={keys} />
               </p>
             ))}
           </section>
