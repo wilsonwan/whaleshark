@@ -1,3 +1,5 @@
+import type { AgentVariable } from "./agent-variables.ts";
+import type { AgentPreferences } from "./directory.ts";
 import type { MessageType } from "./messages.ts";
 import type { EventName, MethodName } from "./methods.ts";
 import { nextTimes } from "./schedule-time.ts";
@@ -6028,4 +6030,24 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "terminals.changed": terminalsChanged,
   "terminals.removed": terminalsRemoved,
   "terminals.resync": terminalsResync,
+};
+
+const variableExample = (value: string): AgentVariable[] => [
+  { name: "SERVICE_TOKEN", secret: true },
+  { name: "REGION", value },
+];
+
+/**
+ * What the settings hold for two agents with variables, and what the phone sends when somebody
+ * hides the model `b` of `fake`.
+ */
+export const agentPreferencesSaveExample: Record<"saved" | "sent", AgentPreferences> = {
+  saved: {
+    fake: { env: variableExample("north") },
+    other: { off: true, env: variableExample("south") },
+  },
+  sent: {
+    fake: { env: variableExample("north"), hidden: ["b"] },
+    other: { off: true, env: variableExample("south") },
+  },
 };

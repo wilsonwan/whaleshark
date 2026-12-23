@@ -231,6 +231,47 @@ class AgentPageTest : ShellFixture() {
     }
 
     @Test
+    fun hidingAModelKeepsTheVariablesOfEveryAgent() = runTest {
+        val example =
+            checkNotNull(FakeMachine::class.java.getResourceAsStream("/protocol-examples.json"))
+                .bufferedReader()
+                .use { Json.parseToJsonElement(it.readText()).jsonObject }
+                .getValue("agentPreferencesSave")
+                .jsonObject
+        val fake =
+            connected(FakeMachine.settings("agentPreferences" to example.getValue("saved")))
+        tag("agent-show-b").performScrollTo().performClick()
+        settle()
+        assertEquals(example.getValue("sent"), fake.preferences())
+    }
+
+    @Test
+    fun whatThisVersionDoesNotKnowIsSentBackAsItCame() = runTest {
+        val later =
+            Json.parseToJsonElement(
+                    """{"fake":{"later":{"deep":[1,null]},"added":[{"id":"x","name":"Old","tint":"red"}]},
+                    "other":{"later":true},"third":{}}"""
+                )
+                .jsonObject
+        val fake = connected(FakeMachine.settings("agentPreferences" to later))
+        tag("agent-on").performClick()
+        settle()
+        tag("agent-on").performClick()
+        settle()
+        assertEquals(JsonObject(later - "third"), fake.preferences())
+        tag("agent-model-x").performScrollTo()
+        compose.onNodeWithText("Old").performClick()
+        settle()
+        tag("add-model-name").performTextReplacement("New")
+        tag("added-save").performClick()
+        settle()
+        assertEquals(
+            Json.parseToJsonElement("""[{"id":"x","name":"New","tint":"red"}]"""),
+            fake.preferences().getValue("fake").jsonObject.getValue("added"),
+        )
+    }
+
+    @Test
     fun anOlderServerShowsOnlyTheModels() = runTest {
         val fake = connected(FakeMachine.settings())
         tag("agent-older").assertExists()

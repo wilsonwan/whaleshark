@@ -1,5 +1,6 @@
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import {
+  agentPreferencesSaveExample,
   forgeCommentFooter,
   eventExamples,
   maxStreamControlBody,
@@ -315,6 +316,7 @@ export function exportText(source: ExportSource = packageSource): string {
     sessionStates: source.sessionStates,
     machineIcons: source.machineIcons,
     savedSettings,
+    agentPreferencesSave: agentPreferencesSaveExample,
     messages: source.messages,
     methods: source.methods,
     events: source.events,

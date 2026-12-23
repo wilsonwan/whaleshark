@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { encodeMessage, settingsEntityId } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import {
+  agentFieldsFeature,
+  agentPreferencesSaveExample,
+  encodeMessage,
+  preamble,
+  protocolMajor,
+  settingsEntityId,
+} from "@whaleshark/protocol";
+import { describe, expect, test, vi } from "vite-plus/test";
 import {
   addProject,
   connect,
@@ -198,4 +205,82 @@ test("an agent signed in only through its variables is checked and lists its mod
   await stop(running);
   for (const value of [good, bad])
     expect((running.stdout() + running.stderr()).includes(value)).toBe(false);
+});
+
+describe("saving the agents from the phone", () => {
+  const { saved, sent } = agentPreferencesSaveExample;
+  const file = (agent: string) => join(dataDir, "agents", "secrets", agent, "env-SERVICE_TOKEN");
+
+  async function withVariables() {
+    await start();
+    const client = await connect();
+    await client.client.call("settings.update", { agentPreferences: saved });
+    const values = { fake: "token-" + randomUUID(), other: "token-" + randomUUID() };
+    for (const [agent, value] of Object.entries(values))
+      await client.client.call("agents.setSecret", { agent, name: "SERVICE_TOKEN", value });
+    const preferences = async () =>
+      (await entityData(client, "settings", settingsEntityId)).agentPreferences;
+    const kept = () => {
+      for (const [agent, value] of Object.entries(values))
+        expect(readFileSync(file(agent), "utf8")).toBe(value);
+    };
+    kept();
+    return { client, preferences, kept };
+  }
+
+  async function phone(features: string[]) {
+    const raw = await RawClient.connect(socketPath);
+    raw.write(
+      preamble,
+      encodeMessage({
+        type: "hello",
+        protocol: protocolMajor,
+        features,
+        app: { name: "whaleshark-android", version: "1.0.0" },
+      }),
+    );
+    let id = 0;
+    return async (agentPreferences: unknown) => {
+      raw.write(
+        encodeMessage({
+          type: "request",
+          id: ++id,
+          method: "settings.update",
+          params: { agentPreferences },
+        }),
+      );
+      expect(await raw.reply(id)).toMatchObject({ result: {} });
+    };
+  }
+
+  test("what it sends after hiding a model keeps the variables of every agent and their secret values", async () => {
+    const { preferences, kept } = await withVariables();
+    await (
+      await phone([agentFieldsFeature])
+    )(sent);
+    expect(await preferences()).toEqual(sent);
+    kept();
+  });
+
+  test("an earlier version, which knows no variables, does not remove them", async () => {
+    const { preferences, kept } = await withVariables();
+    const save = await phone(["favorites"]);
+    await save({ fake: { hidden: ["b"] }, other: { off: true } });
+    expect(await preferences()).toEqual(sent);
+    await save({ fake: { hidden: ["b"] } });
+    expect(await preferences()).toEqual({ ...sent, other: { env: saved.other!.env } });
+    kept();
+  });
+
+  test("a version that knows them, and the desktop app, can still remove them", async () => {
+    const { client, preferences } = await withVariables();
+    await (
+      await phone([agentFieldsFeature])
+    )({ other: saved.other! });
+    expect(await preferences()).toEqual({ other: saved.other! });
+    expect(existsSync(file("fake"))).toBe(false);
+    await client.client.call("settings.update", { agentPreferences: { other: { off: true } } });
+    expect(await preferences()).toEqual({ other: { off: true } });
+    expect(existsSync(file("other"))).toBe(false);
+  });
 });

@@ -98,6 +98,8 @@ internal class Fields(val json: JsonObject, val path: String) {
     fun fields(key: String) = Fields(obj(key), at(key))
 
     fun array(key: String) = readArray(required(key), at(key))
+
+    fun without(vararg keys: String) = JsonObject(json - keys.toSet())
 }
 
 internal fun readObject(value: JsonElement, path: String): JsonObject =

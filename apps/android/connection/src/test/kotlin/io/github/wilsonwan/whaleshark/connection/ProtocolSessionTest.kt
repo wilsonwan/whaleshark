@@ -46,6 +46,7 @@ class ProtocolSessionTest {
                     "session-links",
                     "schedule-checks",
                     "automation-notifications",
+                    "agent-fields",
                 ),
                 (server.received.first() as Hello).features,
             )

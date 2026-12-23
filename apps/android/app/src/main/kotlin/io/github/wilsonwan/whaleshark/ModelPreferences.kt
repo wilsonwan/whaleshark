@@ -159,18 +159,10 @@ internal fun AgentPreference.adding(listed: List<AgentModel>, id: String, name: 
     }
 }
 
-internal fun AgentPreference.renamed(id: String, name: String) =
-    copy(
-        added =
-            added.map {
-                if (it.id == id)
-                    AddedModel(
-                        id,
-                        name.trim().take(ProtocolLimits.MAX_MODEL_NAME_LENGTH).ifEmpty { null },
-                    )
-                else it
-            }
-    )
+internal fun AgentPreference.renamed(id: String, name: String): AgentPreference {
+    val named = name.trim().take(ProtocolLimits.MAX_MODEL_NAME_LENGTH).ifEmpty { null }
+    return copy(added = added.map { if (it.id == id) it.copy(name = named) else it })
+}
 
 internal fun AgentPreference.removed(id: String) =
     copy(

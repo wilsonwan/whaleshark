@@ -134,6 +134,7 @@ export class ServerConnection {
   #requester?: ClientRequests;
   #peer: Hello | undefined;
   #features: string[] = [];
+  #app = "";
   #helloTimer: unknown;
   #failed = false;
   #handlers: Handlers;
@@ -295,6 +296,7 @@ export class ServerConnection {
       this.#state = "open";
       this.#reader.helloAccepted();
       this.#features = featuresInUse(this.#hello, message);
+      this.#app = message.app.name;
       this.#requester = new ClientRequests(
         this.#features,
         this.#clock,
@@ -367,6 +369,7 @@ export class ServerConnection {
     const call: Call = {
       requester: this.#requester,
       features: this.#features,
+      app: this.#app,
       sendEvent: (name, data) => this.#sendEvent(name, data),
       subscribe: (stream, unsubscribe) => {
         const entry = { unsubscribe };

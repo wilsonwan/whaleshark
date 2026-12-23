@@ -71,6 +71,7 @@ describe("compatibility", () => {
       "visualChecks",
       "grown-items",
       "timeline-edits",
+      "agent-fields",
     ]);
   });
 
