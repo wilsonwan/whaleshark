@@ -3689,6 +3689,42 @@ describe("switching a session's model", () => {
     expect(directory.get("session", id)?.data.model).toBeNull();
   });
 
+  test("a model that only a new process of the agent knows is stored, and the next turn opens the agent with it", async () => {
+    const { sessions, db, id, manual, pendingModels, opened, last } = await afterTurn();
+    manual.modelSwitches = true;
+    const switching = sessions.setModel({ session: id, model: "large", thinkingLevel: null });
+    await tick();
+    pendingModels[0]?.settle({ outcome: "refused", text: "Unknown", unlisted: true });
+    expect(await switching).toEqual({});
+    await tick();
+    expect(opened[0]?.closes).toBe(1);
+    expect(storedModel(db, id)).toEqual({ model: "large", thinking_level: null });
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    expect(opened).toHaveLength(2);
+    expect(last().options).toMatchObject({ model: "large", thinkingLevel: null });
+  });
+
+  test("a model that the process of a running turn does not know waits for the next turn, and stops nothing", async () => {
+    const { sessions, running, manual, pendingModels, opened, last, state, report } = setup();
+    const id = await running();
+    manual.modelSwitches = true;
+    const switching = sessions.setModel({ session: id, model: "large", thinkingLevel: null });
+    await tick();
+    pendingModels[0]?.settle({ outcome: "refused", text: "Unknown", unlisted: true });
+    expect(await switching).toEqual({});
+    expect(state(id)).toBe("working");
+    expect(last().closes).toBe(0);
+    expect(last().interrupts).toBe(0);
+    report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(opened[0]?.closes).toBe(1);
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    expect(opened).toHaveLength(2);
+    expect(last().options).toMatchObject({ model: "large" });
+  });
+
   test("a failure fails with agent_unavailable and its text, and stores nothing", async () => {
     const { sessions, db, id, manual, pendingModels, logs } = await afterTurn();
     manual.modelSwitches = true;

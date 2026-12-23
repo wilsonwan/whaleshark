@@ -107,7 +107,7 @@ describe("the model and thinking pickers of a session", () => {
       sessions: [session("a", { state: "done", model: "large" })],
     });
     const pending = deferred<ReturnType<typeof failure>>();
-    source.listModels.mockReturnValueOnce(pending.promise);
+    source.listModels.mockReturnValue(pending.promise);
     await openSession();
     await waitFor(() => expect(picker().textContent).toBe("large"));
     picker().focus();
@@ -118,12 +118,13 @@ describe("the model and thinking pickers of a session", () => {
     await act(async () => pending.resolve(failure("The agent could not list its models.")));
     expect(await dialog.findByText("The agent could not list its models.")).toBeTruthy();
     expect(picker().textContent).toBe("large");
+    source.listModels.mockClear().mockResolvedValue(ok(sampleModels));
     screen.getByRole("searchbox", { name: "Search models" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
     await user.keyboard("{Enter}");
     await listed();
-    expect(source.listModels).toHaveBeenCalledTimes(2);
+    expect(source.listModels).toHaveBeenCalledTimes(1);
     expect(dialog.queryByText("The agent could not list its models.")).toBeNull();
     expect(chosen()).toEqual(["Large model Default"]);
   });

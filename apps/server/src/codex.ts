@@ -67,6 +67,10 @@ export interface CodexOptions {
 }
 
 export const codexId = "codex";
+const notOfferedText = "Codex does not offer this model or reasoning level";
+
+/** The list that Codex gave when it started lacks the model. */
+class UnlistedModelError extends CodexAnswerError {}
 
 export const notInstalledText =
   "Codex is not installed on this connection. Install it, then send the message again.";
@@ -540,12 +544,13 @@ class CodexSession implements AdapterSession {
   #selection(choice: Choice) {
     const model = choice.model ?? this.#defaultModel;
     const entry = model && this.#find(model);
+    if (!entry && choice.model !== null) throw new UnlistedModelError(notOfferedText);
     if (
       !entry ||
       (choice.thinkingLevel !== null &&
         !entry.listed.thinkingLevels.some((level) => level.id === choice.thinkingLevel))
     ) {
-      throw new CodexAnswerError("Codex does not offer this model or reasoning level");
+      throw new CodexAnswerError(notOfferedText);
     }
     const effort = choice.thinkingLevel ?? entry.effort;
     if (effort === null)
@@ -607,7 +612,11 @@ class CodexSession implements AdapterSession {
         (error.code !== -32601 &&
           error.message !== "turn settings updates require the step_model_switching feature")
       ) {
-        return { outcome: "refused", text: error.message };
+        return {
+          outcome: "refused",
+          text: error.message,
+          ...(error instanceof UnlistedModelError && { unlisted: true as const }),
+        };
       }
       this.#liveSwitch = false;
     }

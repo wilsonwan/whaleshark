@@ -5,7 +5,9 @@ import {
   maxModels,
   type AddedModel,
   withAddedModels,
+  type ModelsRefresh,
   type AgentModel,
+  type AgentPreferences,
 } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
@@ -21,6 +23,8 @@ import type { SessionClock } from "./timeline.ts";
 
 export const listModelsMs = 30_000;
 export const modelsCacheMs = 10 * 60_000;
+/** The oldest kept list a request that asks for a recent one gets. */
+export const recentModelsMs = 60_000;
 /** How many dropped models of one listing are logged one by one. */
 export const loggedModelDrops = 10;
 
@@ -41,18 +45,27 @@ export interface AgentModelsOptions {
   noModels?: (agent: string) => void;
 }
 
-interface Held {
-  result: Promise<AgentModel[]>;
-  listed: number | undefined;
+/** The agents whose models added by id differ between two versions of the agents' settings. */
+export function agentsWithOtherModels(before: AgentPreferences = {}, after: AgentPreferences = {}) {
+  const added = (preferences: AgentPreferences, agent: string) =>
+    JSON.stringify(preferences[agent]?.added ?? []);
+  const agents = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return new Set([...agents].filter((agent) => added(before, agent) !== added(after, agent)));
+}
+
+interface Kept {
+  models: AgentModel[];
+  listed: number;
 }
 
 /**
- * One listing of an agent runs at a time, a listing that succeeded is kept for 10 minutes, and
- * one that failed or passed 30 seconds is not kept.
+ * One listing of an agent runs at a time, and one that succeeded is kept for 10 minutes. One that
+ * failed or passed 30 seconds is not kept, and leaves the list that was kept before it.
  */
 export class AgentModels {
   #options: AgentModelsOptions;
-  #held = new Map<string, Held>();
+  #kept = new Map<string, Kept>();
+  #running = new Map<string, Promise<AgentModel[]>>();
 
   constructor(options: AgentModelsOptions) {
     this.#options = options;
@@ -64,7 +77,7 @@ export class AgentModels {
    * for an agent that offers no choice of model, `agent_unavailable` for one that is not ready or
    * whose listing failed, and `timed_out` for a listing that passed 30 seconds.
    */
-  async list(adapter: AgentAdapter): Promise<AgentModel[]> {
+  async list(adapter: AgentAdapter, refresh?: ModelsRefresh): Promise<AgentModel[]> {
     if (!adapter.capabilities.models) {
       throw new MethodError(
         errorCode.unsupported,
@@ -73,7 +86,10 @@ export class AgentModels {
     }
     const check = await this.#options.check(adapter);
     if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
-    return withAddedModels(await this.#listing(adapter), this.#options.added?.(adapter.id) ?? []);
+    return withAddedModels(
+      await this.#listing(adapter, refresh),
+      this.#options.added?.(adapter.id) ?? [],
+    );
   }
 
   /**
@@ -111,32 +127,33 @@ export class AgentModels {
     }
   }
 
+  /** Drops the kept list. A listing that runs answers only those who already wait for it. */
   forget(id: string) {
-    this.#held.delete(id);
+    this.#kept.delete(id);
+    this.#running.delete(id);
   }
 
-  #listing(adapter: AgentAdapter): Promise<AgentModel[]> {
+  #listing(adapter: AgentAdapter, refresh?: ModelsRefresh): Promise<AgentModel[]> {
     const { clock } = this.#options;
-    const held = this.#held.get(adapter.id);
-    if (
-      held !== undefined &&
-      (held.listed === undefined || clock.now() - held.listed < modelsCacheMs)
-    ) {
-      return held.result;
-    }
-    const next: Held = { result: this.#run(adapter), listed: undefined };
-    this.#held.set(adapter.id, next);
-    next.result.then(
-      (models) => {
-        next.listed = clock.now();
-        const { added, noModels } = this.#options;
-        if (!models.length && !added?.(adapter.id).length) noModels?.(adapter.id);
-      },
-      () => {
-        if (this.#held.get(adapter.id) === next) this.#held.delete(adapter.id);
-      },
-    );
-    return next.result;
+    const kept = this.#kept.get(adapter.id);
+    const oldest = refresh === "recent" ? recentModelsMs : modelsCacheMs;
+    if (kept && refresh !== "now" && clock.now() - kept.listed < oldest)
+      return Promise.resolve(kept.models);
+    const running = this.#running.get(adapter.id);
+    if (running) return running;
+    const next = this.#run(adapter);
+    this.#running.set(adapter.id, next);
+    const ended = () => {
+      if (this.#running.get(adapter.id) !== next) return false;
+      return this.#running.delete(adapter.id);
+    };
+    next.then((models) => {
+      if (!ended()) return;
+      this.#kept.set(adapter.id, { models, listed: clock.now() });
+      const { added, noModels } = this.#options;
+      if (!models.length && !added?.(adapter.id).length) noModels?.(adapter.id);
+    }, ended);
+    return next;
   }
 
   async #run(adapter: AgentAdapter): Promise<AgentModel[]> {

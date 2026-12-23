@@ -232,7 +232,8 @@ export interface SettingsOptions {
   saved: SavedSettings;
   adapters?: readonly Pick<AgentAdapter, "id" | "title">[];
   containsToken(text: string): boolean;
-  changed?: (params: Values) => void;
+  /** `before` holds the values from before the change. */
+  changed?: (params: Values, before: SettingsValues) => void;
   removeTitleKey?: () => void;
   db: DatabaseSync;
   directory: Directory;
@@ -545,7 +546,8 @@ export class Settings {
       const recent = this.#recent(caller.session, now);
       this.#changes.set(caller.session, [...recent, ...selected.map(() => now)]);
     }
-    this.#values = { ...this.#values, ...params };
+    const before = this.#values;
+    this.#values = { ...before, ...params };
     for (const proposal of this.#pending.values()) {
       if (
         changed.includes("agentSettingsAccess") ||
@@ -553,7 +555,7 @@ export class Settings {
       )
         proposal.stale.abort();
     }
-    this.#options.changed?.(params);
+    this.#options.changed?.(params, before);
     this.#put();
     for (const [name, value] of given) {
       if (caller !== "person" || unloggedValues.has(name) || typeof value !== "string")

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { ConnectionNotice, directorySummary, toneDot } from "../connection";
 import { localMachine } from "../desktop/server";
 import { inSentence, useMachineName } from "../machines/name";
+import { listModels } from "../new-session";
 import { listAgents, useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import {
   SourceProvider,
@@ -438,7 +439,14 @@ function AgentHeader({
               Sign in again
             </MenuItem>
           )}
-          <MenuItem onClick={() => listAgents(setups.source, true, true)}>Check again</MenuItem>
+          <MenuItem
+            onClick={() => {
+              listAgents(setups.source, true, true);
+              if (agent.capabilities.models) listModels(setups.source, agent.id, "now");
+            }}
+          >
+            Check again
+          </MenuItem>
           {!off && (
             <MenuItem
               disabled={locked || isDefault}

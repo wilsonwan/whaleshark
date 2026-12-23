@@ -214,6 +214,8 @@ export const setupMethods = {
 
 export const setupEvents = {
   "agents.setupChanged": { data: changed },
+  /** What decides an agent's models changed outside a setup run. */
+  "agents.modelsChanged": { data: z.object({ agent: agentIdSchema }) },
   /** Where a sign-in is. Only its starter gets it, and only from a server that offers `steps`. */
   "agents.setupStep": { data: setupStep.extend({ run }) },
   "agents.setupOutput": {

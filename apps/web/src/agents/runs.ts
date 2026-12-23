@@ -5,7 +5,7 @@ import {
   type SetupRun,
   type SetupStep,
 } from "@whaleshark/protocol";
-import { listAgents, relistAgents } from "../new-session/agents";
+import { listAgents, refreshAgents } from "../new-session/agents";
 import {
   type SessionSource,
   type SetupEvent,
@@ -40,6 +40,7 @@ export interface InstallFailure {
   refused?: boolean;
 }
 
+type RunEvent = Exclude<SetupEvent, { name: "agents.modelsChanged" }>;
 type WithoutRun<T> = T extends unknown ? Omit<T, "run"> : never;
 export type SetupAnswer = WithoutRun<Params<"agents.setupInput">>;
 
@@ -199,7 +200,7 @@ export class Setups {
       this.#failures.set(agent, { reason, log: run.text });
     else this.#failures.delete(agent);
     this.#settling.set(agent, run);
-    void relistAgents(this.source, true, true).then(() => {
+    void refreshAgents(this.source).then(() => {
       if (this.#settling.get(agent) !== run) return;
       this.#settling.delete(agent);
       this.#notify();
@@ -242,6 +243,7 @@ export class Setups {
   }
 
   #event = (event: SetupEvent) => {
+    if (event.name === "agents.modelsChanged") return;
     if (this.#connection === undefined || this.#current() !== this.#connection) return;
     const action =
       event.name === "agents.setupChanged"
@@ -255,7 +257,7 @@ export class Setups {
     } else this.#apply(event);
   };
 
-  #apply(event: SetupEvent) {
+  #apply(event: RunEvent) {
     if (event.name === "agents.setupChanged") {
       const { run } = event.data;
       const tracked = this.#track(run);
@@ -264,7 +266,7 @@ export class Setups {
         if (this.#starting?.agent !== run.agent && (run.action === "install" || !tracked.owned))
           this.#runs.delete(run.id);
         if (run.action === "install") this.#installEnded(tracked);
-        else listAgents(this.source, true);
+        else void refreshAgents(this.source);
       } else if (run.action === "install") this.#failures.delete(run.agent);
     } else if (event.name === "agents.setupStep") {
       const parsed = setupEvents["agents.setupStep"].data.safeParse(event.data);
@@ -400,7 +402,7 @@ export class Setups {
     const run = result.ok ? this.#track(result.value) : undefined;
     if (run && !known && run.summary.state !== "running") {
       if (run.summary.action === "install") this.#installEnded(run);
-      else listAgents(this.source, true);
+      else void refreshAgents(this.source);
     }
     this.#starting = undefined;
     if (run) {

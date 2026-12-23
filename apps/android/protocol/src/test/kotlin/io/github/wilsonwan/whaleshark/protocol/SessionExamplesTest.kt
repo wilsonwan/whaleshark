@@ -436,7 +436,13 @@ class SessionExamplesTest {
                         p["fast"]?.jsonPrimitive?.boolean == true,
                         ultracode = p["ultracode"]?.jsonPrimitive?.boolean == true,
                     )
-            "agents.models" -> listModels(p.str("agent"))
+            "agents.models" ->
+                listModels(
+                    p.str("agent"),
+                    p["refresh"]?.jsonPrimitive?.content?.let { wire ->
+                        ModelsRefresh.entries.single { it.wire == wire }
+                    },
+                )
             "sessions.compact" -> compactSession(session())
             "sessions.setModel" ->
                 setModel(

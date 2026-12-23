@@ -15,6 +15,12 @@ enum class PermissionMode(val wire: String) {
     FULL_ACCESS("full-access"),
 }
 
+/** How old a kept model list may be: about a minute, or not kept at all. */
+enum class ModelsRefresh(val wire: String) {
+    RECENT("recent"),
+    NOW("now"),
+}
+
 enum class ModeEnforcer(val wire: String) {
     AGENT("agent"),
     APP("app"),
@@ -370,12 +376,13 @@ const val MAX_RECORDING_BYTES = 5L * 1024 * 1024
 
 fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
 
-fun listModels(agent: String) =
+fun listModels(agent: String, refresh: ModelsRefresh? = null) =
     SessionCall(
         SessionMethods.models,
         buildJsonObject {
             require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
             put("agent", agent)
+            refresh?.let { put("refresh", it.wire) }
         },
     )
 

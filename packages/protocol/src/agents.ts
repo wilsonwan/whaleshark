@@ -131,7 +131,14 @@ export const agentsListResultSchema = z.object({
 
 export const agentsModelsParamsSchema = z.object({
   agent: agentIdSchema,
+  /**
+   * `recent` takes a kept list only when it is at most a minute old, and `now` takes none. Absent
+   * takes any list the server keeps. An older server ignores it.
+   */
+  refresh: z.enum(["recent", "now"]).optional(),
 });
+
+export type ModelsRefresh = NonNullable<z.output<typeof agentsModelsParamsSchema>["refresh"]>;
 
 export const maxModels = 100;
 export const maxModelDescriptionLength = 1000;

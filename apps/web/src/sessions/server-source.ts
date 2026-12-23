@@ -1186,7 +1186,8 @@ export function createServerSource(
       return clones.changed(event.data.clones);
     if (
       event.kind === "event" &&
-      (event.name === "agents.setupChanged" ||
+      (event.name === "agents.modelsChanged" ||
+        event.name === "agents.setupChanged" ||
         event.name === "agents.setupOutput" ||
         event.name === "agents.setupStep")
     ) {
@@ -1650,10 +1651,10 @@ export function createServerSource(
         ? failed(alreadySentText, errorCode.notFound)
         : outcome;
     },
-    listModels: (agent) =>
+    listModels: (agent, refresh) =>
       call(
         "agents.models",
-        { agent },
+        { agent, ...(refresh && { refresh }) },
         ({ models }) =>
           models.map(
             ({

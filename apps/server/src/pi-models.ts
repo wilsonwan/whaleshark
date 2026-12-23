@@ -287,6 +287,9 @@ export function piDefaults(
 }
 
 const mismatch = "Pi could not use the requested model and thinking level.";
+/** How Pi begins its answer to `set_model` for a model that the process does not have. */
+const unlistedPrefix = "Model not found: ";
+
 type Pair = Pick<Selection, "id" | "level">;
 interface Change {
   previous?: Selection;
@@ -354,7 +357,11 @@ export class PiSelection {
         if (failed && change === this.#change)
           this.#failed("Pi could not restore the previous model and thinking level.");
       }
-      return { outcome: "refused", text: this.#clean.cut(refusal, maxAgentTextLength) };
+      return {
+        outcome: "refused",
+        text: this.#clean.cut(refusal, maxAgentTextLength),
+        ...(refusal.startsWith(unlistedPrefix) && { unlisted: true as const }),
+      };
     } catch {
       return { outcome: "failed", text: "Pi stopped answering during the model switch." };
     } finally {

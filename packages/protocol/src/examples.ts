@@ -1622,6 +1622,7 @@ const setupChanged = [
   { run: waitingInstall },
   { run: finishedSetup },
 ];
+const modelsChanged = [{ agent: "fake" }];
 const setupStep = [
   { run: setupId, step: 0 },
   { run: setupId, step: 1, code: "ABCD-1234" },
@@ -1958,7 +1959,12 @@ const fakeLarge = {
 };
 
 const agentsModels = {
-  params: [{ agent: "fake" }, { agent: "claudecode" }],
+  params: [
+    { agent: "fake" },
+    { agent: "claudecode" },
+    { agent: "fake", refresh: "recent" },
+    { agent: "fake", refresh: "now" },
+  ],
   result: [
     { models: [fakeSmall, fakeLarge] },
     { models: [] },
@@ -5487,6 +5493,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
     ...forgeSignInChanges.map((data) => ({ type: "event", name: "forge.signInChanged", data })),
     ...setupChanged.map((data) => ({ type: "event", name: "agents.setupChanged", data })),
+    ...modelsChanged.map((data) => ({ type: "event", name: "agents.modelsChanged", data })),
     ...setupStep.map((data) => ({ type: "event", name: "agents.setupStep", data })),
     ...setupOutput.map((data) => ({ type: "event", name: "agents.setupOutput", data })),
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
@@ -6422,6 +6429,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.ended": dictationEnded,
   "forge.signInChanged": forgeSignInChanges,
   "agents.setupChanged": setupChanged,
+  "agents.modelsChanged": modelsChanged,
   "agents.setupStep": setupStep,
   "agents.setupOutput": setupOutput,
   "terminals.changed": terminalsChanged,
