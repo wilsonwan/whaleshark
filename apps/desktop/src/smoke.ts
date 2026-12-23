@@ -5,6 +5,7 @@ import {
   session,
   type BrowserWindow,
   type IpcMainEvent,
+  type Rectangle,
 } from "electron";
 import { smokeSteps } from "./smoke-timing";
 import { fromOwnPage } from "./window-controls";
@@ -12,6 +13,13 @@ import { fromOwnPage } from "./window-controls";
 /** True for a request the smoke check allows: the app's own files and nothing remote. */
 export function isLocalRequest(url: string) {
   return url.startsWith("file:") || url.startsWith("devtools:");
+}
+
+/** How many colours a picture has, from its bytes at four for each pixel. */
+export function coloursIn(bitmap: Buffer) {
+  const colours = new Set<number>();
+  for (let at = 0; at + 4 <= bitmap.length; at += 4) colours.add(bitmap.readUInt32LE(at));
+  return colours.size;
 }
 
 export interface SmokeOptions {
@@ -51,6 +59,14 @@ export function installSmokeChecks(
     if (!own(event)) return;
     if (scheme !== "light" && scheme !== "dark") throw new Error("Unknown colour scheme");
     nativeTheme.themeSource = scheme;
+  });
+  ipcMain.handle("smoke-hover", (event, x: unknown, y: unknown) => {
+    if (!own(event) || typeof x !== "number" || typeof y !== "number") return;
+    window.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(x), y: Math.round(y) });
+  });
+  ipcMain.handle("smoke-colours", async (event, area: Rectangle) => {
+    if (!own(event)) return;
+    return coloursIn((await window.webContents.capturePage(area)).toBitmap());
   });
   ipcMain.handle("smoke-project", (event) => (own(event) ? project : undefined));
   ipcMain.handle("smoke-machine-name", (event) => (own(event) ? machineName() : undefined));

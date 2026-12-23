@@ -309,6 +309,8 @@ if (process.argv.includes("--smoke")) {
         waitFor: (what) => ipcRenderer.send("smoke-wait", what),
         setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
         projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
+        hover: (x, y) => ipcRenderer.invoke("smoke-hover", x, y),
+        coloursIn: async (area) => Number(await ipcRenderer.invoke("smoke-colours", area)),
         machineName: async () => String(await ipcRenderer.invoke("smoke-machine-name")),
       },
       startup?.packaged,
