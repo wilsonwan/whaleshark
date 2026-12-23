@@ -1,7 +1,7 @@
 import { checkName } from "./reader";
 import { Elapsed } from "./Jobs";
 import { Check, CircleMinus, Clock, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../ui/classes";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { Revealed } from "../ui/Revealed";
@@ -167,7 +167,18 @@ function LineEnd({ call }: { call: LineCall }) {
 /**
   A line with input or output to show is a disclosure button that opens them below it.
 */
-export function ToolLine({ call, full = false }: { call: LineCall; full?: boolean }) {
+export function ToolLine({
+  call,
+  full = false,
+  quiet = false,
+}: {
+  call: LineCall;
+  /** Whether it starts open. */
+  full?: boolean;
+  /** Whether it starts closed also when it failed. */
+  quiet?: boolean;
+}) {
+  const [startsOpen] = useState(full);
   const { tool, status } = call;
   const details = useMemo(
     () =>
@@ -187,7 +198,7 @@ export function ToolLine({ call, full = false }: { call: LineCall; full?: boolea
           .findLast((line) => /^\s*Tests?\s*:?\s+\d+ (passed|failed)\b/i.test(line))
       : undefined;
   const result = summary?.match(failed ? /\b[1-9]\d* failed\b/i : /\b[1-9]\d* passed\b/i)?.[0];
-  const { open, trigger, panel } = useDisclosure(full || failed);
+  const { open, trigger, panel } = useDisclosure(startsOpen || (failed && !quiet));
   const name = toolLineName(call);
   const subject = toolSubject(tool);
 

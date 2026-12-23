@@ -367,6 +367,8 @@ test("recorded limits, the server notice, automatic messages and another session
   expect(failures[1]?.textContent).toContain(
     "A usage limit stopped this turn. The reset time is not known.",
   );
+  expect(failures[1]?.textContent).not.toContain("Request refused");
+  fireEvent.click(within(failures[1]!).getByRole("button", { name: /A usage limit stopped/ }));
   expect(failures[1]?.textContent).toContain("Request refused");
   expect(failures[2]?.textContent).toContain("Resets at 13:00 (in 1h)");
   const label = "Sent by Whaleshark after the limit reset";

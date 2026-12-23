@@ -160,6 +160,8 @@ test("Not committed reads the diffs of many files in a few requests, a few at a 
 test("Show in Changes opens This session at the file from an edit card, and Not committed at the file from Git's list", async () => {
   const { user } = start();
   await openSession("s1");
+  for (const files of await screen.findAllByRole("button", { name: /files? changed/ }))
+    await user.click(files);
   const fromCard = await screen.findAllByRole("button", { name: "Show src/first.ts in Changes" });
   await user.click(fromCard[0]!);
   let panel = screen.getByRole("tabpanel");

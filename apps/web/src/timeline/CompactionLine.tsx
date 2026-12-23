@@ -43,7 +43,7 @@ export function CompactionLine({ item }: { item: Compaction }) {
   const row = (
     <>
       <Icon status={item.status} />
-      <span data-words className="min-w-0 flex-1 truncate text-muted">
+      <span data-words className="min-w-0 truncate text-muted">
         {text}
       </span>
       {change ? (
@@ -53,7 +53,7 @@ export function CompactionLine({ item }: { item: Compaction }) {
       ) : null}
     </>
   );
-  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-1.5 text-ui";
+  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-1.5 text-small";
 
   return (
     <article className="-mx-1.5 min-w-0">
@@ -74,7 +74,6 @@ export function CompactionLine({ item }: { item: Compaction }) {
         <div className={rowClass}>
           <span className="sr-only">{name}</span>
           <span aria-hidden className="contents">
-            <span className="size-3 shrink-0" />
             {row}
           </span>
         </div>

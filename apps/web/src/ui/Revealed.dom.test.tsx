@@ -33,7 +33,7 @@ const added = (path: string, text: string): Tool => ({
 });
 
 async function openEdit(tool: Tool) {
-  const view = render(<EditCards edits={[toolItem(1, tool) as EditCall]} />);
+  const view = render(<EditCards full edits={[toolItem(1, tool) as EditCall]} />);
   await userEvent.click(screen.getByRole("button", { expanded: false }));
   return view;
 }

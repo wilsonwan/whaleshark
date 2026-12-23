@@ -3,6 +3,7 @@ import { useScheduleLabel } from "../schedules/Links";
 import { LimitStop } from "../usage";
 import { OriginLine, useOrigin } from "../sessions";
 import type { SessionHold } from "@whaleshark/protocol";
+import { useDesktop } from "../connection";
 import { Revealed } from "../ui/Revealed";
 import { VisualItem } from "../pages/VisualItem";
 import { AttachmentChips } from "../composer/AttachmentChips";
@@ -24,6 +25,7 @@ import { cx } from "../ui/classes";
 import {
   outcomeLabels,
   type AgentMessage,
+  type PageItem,
   type TimelineItem,
   type TurnEnd,
   type TurnOutcome,
@@ -32,6 +34,7 @@ import {
 import { openAgentSettings } from "../agents/open";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { useSessionAgent } from "./session-agent";
+import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { CompactionLine } from "./CompactionLine";
 import { FileActivity } from "./EditCards";
 import { fullTime, messageTime } from "./time";
@@ -39,6 +42,7 @@ import { RequestLine } from "./RequestLine";
 import { SubagentLine } from "./SubagentLine";
 import { ThinkingLine } from "./ThinkingLine";
 import type { FileCall } from "./reader";
+import { Working } from "./WorkLine";
 import { ToolLine, type LineCall } from "./ToolLine";
 
 function watchLabel(id?: string) {
@@ -47,7 +51,7 @@ function watchLabel(id?: string) {
     : "From watching a pull request";
 }
 
-function UserMessageView({ item, now }: { item: UserMessage; now: number }) {
+function UserMessageView({ item, now, last }: MessageProps<UserMessage>) {
   const sender = useOrigin(item.from?.session);
   const scheduled = item.automatic === "schedule";
   const schedule = useScheduleLabel(scheduled ? item.automaticId : undefined);
@@ -66,7 +70,7 @@ function UserMessageView({ item, now }: { item: UserMessage; now: number }) {
       aria-label={automatic ?? (sender ? `Message from ${sender.name}` : "You")}
       className="group flex flex-col items-end gap-1"
     >
-      <div className="max-w-[85%] min-w-0 rounded-card bg-user-msg px-3.5 py-2.5">
+      <div className="max-w-[85%] min-w-0 rounded-card rounded-br-mark bg-user-msg px-3.5 py-2.5">
         {automatic && (
           <p className="text-meta text-muted">{scheduled ? schedule.line : automatic}</p>
         )}
@@ -82,12 +86,19 @@ function UserMessageView({ item, now }: { item: UserMessage; now: number }) {
         </div>
         <AttachmentChips chips={uploaded(item.attachments)} />
       </div>
-      <MessageMeta item={item} now={now} />
+      <MessageMeta item={item} now={now} last={last} />
     </article>
   );
 }
 
-function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: number }) {
+interface MessageProps<Item> {
+  item: Item;
+  now: number;
+  /** Whether it is the newest message, whose time and buttons always show. */
+  last: boolean;
+}
+
+function MessageMeta({ item, now, last }: MessageProps<UserMessage | AgentMessage>) {
   const quote = useContext(QuoteContext);
   const [status, setStatus] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
@@ -104,7 +115,14 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
     }
   }
   return (
-    <div className="flex min-h-6 items-center gap-1.5 text-meta text-muted">
+    <div
+      data-meta=""
+      className={cx(
+        "-mb-2 flex min-h-6 items-center gap-1.5 text-meta text-muted transition-opacity duration-(--motion-fast)",
+        !last &&
+          "group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 [@media(hover:hover)]:opacity-0",
+      )}
+    >
       <time dateTime={new Date(item.time).toISOString()} title={fullTime(item.time)}>
         {messageTime(item.time, now)}
       </time>
@@ -114,7 +132,7 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
           title="Copy message"
           aria-label={status === "copied" ? "Copied" : "Copy message"}
           onClick={() => void copy()}
-          className="rounded-mark p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+          className="rounded-mark p-1 hover:bg-hover hover:text-primary"
         >
           {status === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         </button>
@@ -127,7 +145,7 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
           type="button"
           title="Quote reply"
           aria-label="Quote reply"
-          className="rounded-mark p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+          className="rounded-mark p-1 hover:bg-hover hover:text-primary"
           onMouseDown={(event) => event.preventDefault()}
           onClick={(event) => {
             const article = event.currentTarget.closest("article");
@@ -143,17 +161,17 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
   );
 }
 
-function AgentMessageView({ item, now }: { item: AgentMessage; now: number }) {
+function AgentMessageView({ item, now, last }: MessageProps<AgentMessage>) {
   return (
     <article
       aria-label={item.author}
       data-item={item.id}
       className="group flex min-w-0 flex-col gap-1"
     >
-      <div data-body data-quote-body>
+      <div data-body data-quote-body className="conversation-text min-w-0">
         <Markdown text={item.text} streaming={item.streaming} />
       </div>
-      <MessageMeta item={item} now={now} />
+      <MessageMeta item={item} now={now} last={last} />
     </article>
   );
 }
@@ -164,21 +182,42 @@ const outcomeIcons: Record<TurnOutcome, ReactNode> = {
   failed: <CircleAlert className="text-error" />,
 };
 
+function LimitEnd({ error, resetsAt }: { error: string; resetsAt: number | null }) {
+  const { open, trigger, panel } = useDisclosure();
+  return (
+    <>
+      <DisclosureButton
+        {...trigger}
+        className="-mx-1.5 flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-row px-1.5"
+      >
+        <LimitStop resetsAt={resetsAt} />
+      </DisclosureButton>
+      <p {...panel} className="text-small whitespace-pre-wrap text-muted wrap-anywhere">
+        {open ? error : null}
+      </p>
+    </>
+  );
+}
+
 function TurnEndView({ item }: { item: TurnEnd }) {
   const agent = useSessionAgent();
+  const limit = item.outcome === "failed" ? item.limit : undefined;
   return (
     <article aria-label={outcomeLabels[item.outcome]} className="flex flex-col gap-1">
-      <p className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
-        <span aria-hidden className="inline-flex">
-          {outcomeIcons[item.outcome]}
-        </span>
-        {outcomeLabels[item.outcome]}
-      </p>
-      {item.outcome === "failed" && item.limit && <LimitStop {...item.limit} />}
-      {item.outcome === "failed" ? (
+      {item.outcome === "failed" && limit ? (
+        <LimitEnd error={item.error} {...limit} />
+      ) : (
+        <p className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
+          <span aria-hidden className="inline-flex">
+            {outcomeIcons[item.outcome]}
+          </span>
+          {outcomeLabels[item.outcome]}
+        </p>
+      )}
+      {item.outcome === "failed" && !limit ? (
         <p className="text-small whitespace-pre-wrap text-muted wrap-anywhere">{item.error}</p>
       ) : null}
-      {item.outcome === "failed" && !item.limit && agent ? (
+      {item.outcome === "failed" && !limit && agent ? (
         <button
           type="button"
           className="self-start text-small text-muted underline hover:text-primary"
@@ -188,6 +227,15 @@ function TurnEndView({ item }: { item: TurnEnd }) {
         </button>
       ) : null}
     </article>
+  );
+}
+
+function VisualPlace({ item }: { item: PageItem }) {
+  const { pages } = useDesktop();
+  return (
+    <div className={pages && !item.removed ? "conversation-wide" : undefined}>
+      <VisualItem item={item} />
+    </div>
   );
 }
 
@@ -206,6 +254,8 @@ export const TimelineEntry = memo(function TimelineEntry({
   reasoning = false,
   tight = false,
   target = false,
+  last = false,
+  quiet = false,
   now,
 }: {
   item: TimelineItem;
@@ -216,16 +266,20 @@ export const TimelineEntry = memo(function TimelineEntry({
   tight?: boolean;
   /** Marked as the place the person asked to go to. */
   target?: boolean;
+  /** Whether it is the newest message. */
+  last?: boolean;
+  /** Whether a failed step starts closed. */
+  quiet?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;
 }) {
   let content: ReactNode;
   switch (item.kind) {
     case "user":
-      content = <UserMessageView item={item} now={now} />;
+      content = <UserMessageView item={item} now={now} last={last} />;
       break;
     case "agent":
-      content = <AgentMessageView item={item} now={now} />;
+      content = <AgentMessageView item={item} now={now} last={last} />;
       break;
     case "turn-end":
       content = <TurnEndView item={item} />;
@@ -233,9 +287,9 @@ export const TimelineEntry = memo(function TimelineEntry({
     case "tool":
       content =
         item.tool.kind === "edit" ? (
-          <FileActivity calls={[item as FileCall]} full={full} />
+          <FileActivity calls={[item as FileCall]} full={full} quiet={quiet} />
         ) : (
-          <ToolLine call={item as LineCall} full={full} />
+          <ToolLine call={item as LineCall} full={full} quiet={quiet} />
         );
       break;
     case "request":
@@ -265,7 +319,7 @@ export const TimelineEntry = memo(function TimelineEntry({
       );
       break;
     case "page":
-      content = <VisualItem item={item} />;
+      content = <VisualPlace item={item} />;
       break;
     case "unknown":
       content = <UnknownLine />;
@@ -286,7 +340,16 @@ export const TimelineEntry = memo(function TimelineEntry({
   );
 });
 
-export function WorkingIndicator({ hold, now }: { hold: SessionHold | null; now: number }) {
+export function WorkingIndicator({
+  hold,
+  now,
+  since,
+}: {
+  hold: SessionHold | null;
+  now: number;
+  /** When the turn started, in milliseconds since the epoch. */
+  since: number | undefined;
+}) {
   return (
     <p className="flex items-center gap-1.5 text-meta text-muted wrap-anywhere">
       <Clock aria-hidden className="size-3.5 shrink-0" />
@@ -295,7 +358,7 @@ export function WorkingIndicator({ hold, now }: { hold: SessionHold | null; now:
           In the background: <Revealed text={hold.reason} /> until {messageTime(hold.until, now)}
         </span>
       ) : (
-        "Running"
+        <Working since={since} />
       )}
     </p>
   );

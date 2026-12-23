@@ -271,6 +271,29 @@
   }
 }
 
+@utility conversation-column {
+  max-width: calc(700px + 32px);
+
+  @container (width >= 1340px) {
+    max-width: calc(860px + 32px);
+  }
+}
+
+@utility conversation-wide {
+  --conversation-wide: max(100%, min(1000px, 100cqw - 176px));
+  width: var(--conversation-wide);
+  margin-inline: calc((100% - var(--conversation-wide)) / 2);
+}
+
+@utility conversation-text {
+  & > * > [data-table] {
+    align-self: center;
+    width: max-content;
+    min-width: 100%;
+    max-width: max(100%, min(1000px, 100cqw - 176px));
+  }
+}
+
 .timeline-jump {
   transition:
     opacity var(--motion-panel) ease-out,

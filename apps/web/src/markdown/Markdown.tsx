@@ -170,7 +170,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
         );
       case "table":
         return (
-          <div key={index} className="max-w-full overflow-x-auto">
+          <div key={index} data-table="" className="max-w-full overflow-x-auto">
             <table className="border-collapse wrap-normal">
               <thead className="bg-fill">
                 <tr data-leaf>

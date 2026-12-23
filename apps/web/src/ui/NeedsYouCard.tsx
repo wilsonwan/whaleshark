@@ -24,7 +24,10 @@ export interface NeedsYouCardProps extends Omit<
 /** The buttons at the end of a card, the one to press most last. */
 export function CardActions({ children }: { children: ReactNode }) {
   return (
-    <div className="-m-1 flex max-h-40 shrink-0 flex-wrap justify-end gap-2 overflow-y-auto p-1">
+    <div
+      data-card-actions=""
+      className="-m-1 flex max-h-40 shrink-0 flex-wrap justify-end gap-2 overflow-y-auto p-1"
+    >
       {children}
     </div>
   );
