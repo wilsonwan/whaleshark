@@ -76,6 +76,7 @@ programs run by another account. Keep private data out of the test.
    sends an app stream. Restore the test machine after the check.
 5. On Windows, type in a terminal during a slow download. Check that input
    reaches the terminal and no extra SSH process or prompt appears. Turn off
-   **Allow port forwarding from Windows** from another client. Check that the
-   download stops and the row stays failed until you enable the setting and
-   choose **Retry**. Check that an older server shows the update message.
+   **Allow port forwarding** for the machine in **Settings → Windows** of the app
+   on another Windows computer. Check that the download stops and the row stays
+   failed until you enable the setting and choose **Retry**. Check that
+   an older server shows the update message.

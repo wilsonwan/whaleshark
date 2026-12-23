@@ -17,6 +17,12 @@ import { sampleCode, samplePhones } from "./mock-source";
 
 afterEach(() => restoreRealTimers());
 
+const showWindows = async () => {
+  act(() => openSettings("windows"));
+  await screen.findByRole("dialog", { name: "Windows" });
+  await flush();
+};
+
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 const door = { port: 28222, addresses: [{ address: "192.168.1.20", tailnet: false }] };
 
@@ -150,6 +156,7 @@ test("says what a phone can do before Windows asks, and then shows a code for th
   expect(screen.getByText("042 917")).toBeTruthy();
   await change({ state: "connected", name: "Pixel 11" });
   expect(windows.done).not.toHaveBeenCalled();
+  expect(dialog().getByText(/change this in Settings, under Windows/)).toBeTruthy();
   const offer = dialog().getByRole("checkbox", { name: /Keep running in the background/ });
   expect(offer.getAttribute("aria-checked")).toBe("false");
   await user.click(offer);
@@ -232,13 +239,16 @@ test("the list says when its phones can connect, and why they cannot", async () 
 test("the app goes on in the background only when the person turns that on", async () => {
   const { user, background, list } = await connections();
   await list(samplePhones());
-  const setting = screen.getByRole("switch", { name: "Keep running in the background" });
-  expect(setting.getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByRole("switch", { name: "Keep running in the background" })).toBeNull();
   expect(screen.getByText(/When you close Whaleshark, agents/)).toBeTruthy();
-  await user.click(setting);
-  expect(background.part.set).toHaveBeenCalledExactlyOnceWith(true);
+  background.tell({ on: true });
   expect(screen.getByText(/also when its window is closed. When you quit/)).toBeTruthy();
   expect(screen.getByText(/They can connect while Whaleshark runs/)).toBeTruthy();
+  await showWindows();
+  const setting = screen.getByRole("switch", { name: "Keep running in the background" });
+  expect(setting.getAttribute("aria-checked")).toBe("false");
+  await user.click(setting);
+  expect(background.part.set).toHaveBeenCalledExactlyOnceWith(true);
   background.tell({ on: true, notAtSignIn: true });
   expect(screen.getByText(/does not start Whaleshark when you sign in/)).toBeTruthy();
   background.part.set.mockResolvedValueOnce({ ok: false, message: "The disk is full." });
@@ -248,6 +258,8 @@ test("the app goes on in the background only when the person turns that on", asy
 
 test("says what stays when Whaleshark is removed, and where to read more", async () => {
   await connections();
+  expect(screen.queryByText("Removing Whaleshark")).toBeNull();
+  await showWindows();
   expect(screen.getByText("Removing Whaleshark")).toBeTruthy();
   expect(screen.getByText(/Linux stays, with your projects/)).toBeTruthy();
   const guide = screen.getByRole("link", { name: "How to delete that too" });
@@ -267,6 +279,7 @@ test("a second phone is let in without the offer", async () => {
 
 test("an agreement for a kind of network can be taken back while it holds", async () => {
   const { user, windows, tell } = await connections();
+  await showWindows();
   const line = "Phones may connect on public networks";
   expect(screen.queryByText(line)).toBeNull();
   tell({ open: true, agreed: ["public"] });

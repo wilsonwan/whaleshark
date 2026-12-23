@@ -1,25 +1,6 @@
-import {
-  ArrowLeft,
-  AudioWaveform,
-  Bell,
-  BookA,
-  BotMessageSquare,
-  Folder,
-  GitBranch,
-  Info,
-  Keyboard,
-  MessagesSquare,
-  Mic,
-  Plug,
-  Search,
-  Server,
-  SlidersHorizontal,
-  Volume2,
-  Wrench,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowLeft, Search } from "lucide-react";
 import { AwayBar } from "../composer";
-import { McpPage } from "../mcp/McpPage";
+import { useDesktop } from "../connection";
 import { useSource } from "../sessions";
 import { Button } from "@base-ui/react/button";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -35,164 +16,19 @@ import {
   useOverlays,
   type SettingsPage,
 } from "../shell/overlays";
-import { AgentTools } from "./AgentTools";
-import { AgentsPage, leaveAgent } from "../agents";
+import { leaveAgent } from "../agents";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
-import { ConnectionsPage } from "./ConnectionsPage";
-import { DictationPage } from "./DictationPage";
-import { WordListPage } from "./WordListPage";
-import { ReadAloudPage } from "./ReadAloudPage";
-import { ConversationPage } from "./ConversationPage";
-import { AboutPage } from "./AboutPage";
 import { HelpDialogs } from "../help/HelpMenu";
-import { LicencesPage, OwnLicencePage } from "../licences";
-import { GeneralPage } from "./GeneralPage";
-import { WorktreesPage } from "./MachineWorktrees";
-import { NotificationsPage } from "./NotificationsPage";
-import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
+import { addProjectButtonMark } from "./ProjectsPage";
 import { LeftOut, MachineScope } from "./MachineCaption";
-import { SessionsPage } from "./SessionsPage";
-import { ShortcutsPage } from "./ShortcutsPage";
-
-interface PageEntry {
-  id: SettingsPage;
-  icon: LucideIcon;
-  title: string;
-  /** Whose settings the page holds: every connection's, or those of one at a time. */
-  machines?: "all" | "own";
-  /** Receives the connection the person works on. */
-  render: (inUse: string) => React.ReactNode;
-}
-
-interface Category {
-  title: string;
-  pages: readonly PageEntry[];
-}
-
-/**
- * The categories in order. A category with no pages is not shown, and one with no title shows
- * its pages without a heading, apart from the categories above it.
- */
-export const settingsCategories: readonly Category[] = [
-  {
-    title: "App",
-    pages: [
-      { id: "general", icon: SlidersHorizontal, title: "General", render: () => <GeneralPage /> },
-      {
-        id: "notifications",
-        icon: Bell,
-        title: "Notifications",
-        render: () => <NotificationsPage />,
-      },
-      {
-        id: "shortcuts",
-        icon: Keyboard,
-        title: "Keyboard shortcuts",
-        render: () => <ShortcutsPage />,
-      },
-    ],
-  },
-  {
-    title: "Voice",
-    pages: [
-      { id: "dictation", icon: Mic, title: "Dictation", render: () => <DictationPage /> },
-      {
-        id: "word-list",
-        icon: BookA,
-        title: "Word list",
-        machines: "own",
-        render: () => <WordListPage />,
-      },
-      { id: "read-aloud", icon: Volume2, title: "Read aloud", render: () => <ReadAloudPage /> },
-      {
-        id: "conversation",
-        icon: AudioWaveform,
-        title: "Voice conversation",
-        render: () => <ConversationPage />,
-      },
-    ],
-  },
-  {
-    title: "Workspace",
-    pages: [
-      {
-        id: "projects",
-        icon: Folder,
-        title: "Projects",
-        machines: "all",
-        render: () => <ProjectsPage />,
-      },
-      {
-        id: "worktrees",
-        icon: GitBranch,
-        title: "Worktrees",
-        machines: "all",
-        render: () => <WorktreesPage />,
-      },
-      {
-        id: "connections",
-        icon: Server,
-        title: "Connections",
-        machines: "all",
-        render: () => <ConnectionsPage />,
-      },
-    ],
-  },
-  {
-    title: "Agents",
-    pages: [
-      {
-        id: "agents",
-        icon: BotMessageSquare,
-        title: "Agents",
-        render: (inUse) => <AgentsPage inUse={inUse} />,
-      },
-      {
-        id: "sessions",
-        icon: MessagesSquare,
-        title: "Sessions",
-        machines: "all",
-        render: () => <SessionsPage />,
-      },
-      { id: "mcp", icon: Plug, title: "MCP servers", machines: "own", render: () => <McpPage /> },
-      {
-        id: "agent-tools",
-        icon: Wrench,
-        title: "Agent tools",
-        machines: "all",
-        render: () => <AgentTools />,
-      },
-    ],
-  },
-  {
-    title: "",
-    pages: [{ id: "about", icon: Info, title: "About", render: () => <AboutPage /> }],
-  },
-];
+import { categoriesOn, innerPages, pagesOn } from "./pages";
 
 /** The least width that shows the list beside the page, in pixels. Below it they take turns. */
 const listBesideFrom = 760;
 
 const pageColumn = "mx-auto w-full max-w-[920px]";
-const pages = settingsCategories.flatMap((category) => category.pages);
-
-/** A page that a row of another page opens. It is not in the side list. */
-const innerPages = [
-  {
-    id: "licence",
-    title: "Licence",
-    render: () => <OwnLicencePage />,
-    parent: { id: "about", title: "About" },
-  },
-  {
-    id: "licences",
-    title: "Open source licences",
-    render: () => <LicencesPage />,
-    parent: { id: "about", title: "About" },
-  },
-] as const;
 
 export function SettingsWindow({ inUse }: { inUse: string }) {
   const { settings, setting } = useOverlays();
@@ -201,6 +37,7 @@ export function SettingsWindow({ inUse }: { inUse: string }) {
   if (settings !== null && settings !== lastPage) setLastPage(settings);
   const shown = settings ?? lastPage;
   const inner = innerPages.find((entry) => entry.id === shown);
+  const pages = pagesOn(useDesktop().platform);
   const page = inner ?? pages.find((entry) => entry.id === shown) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -287,11 +124,11 @@ export function SettingsWindow({ inUse }: { inUse: string }) {
           </div>
           <div
             ref={content}
-            key={page.id === "connections" ? page.id : source.routeKey}
+            key={"holdsAll" in page && page.holdsAll ? page.id : source.routeKey}
             className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
           >
             <div className={pageColumn}>
-              {setting?.because ? (
+              {setting?.because && page.id === shown ? (
                 <p className="py-1.5 text-small text-muted">{setting.because}</p>
               ) : null}
               {"machines" in page && page.machines === "all" && <LeftOut />}
@@ -347,14 +184,15 @@ function SettingsSidebar({
     openSetting(item);
     onItem();
   };
+  const { platform } = useDesktop();
   const [query, setQuery] = useState("");
   const terms = query.trim().toLowerCase().split(/\s+/);
-  const items = findSettings(query);
-  const categories = settingsCategories
+  const items = findSettings(query, platform);
+  const categories = categoriesOn(platform)
     .map((category) => ({
       ...category,
       pages: category.pages.filter((entry) => {
-        const text = [category.title, entry.title, searchTerms[entry.id]].join(" ").toLowerCase();
+        const text = [category.title, entry.title, entry.terms].join(" ").toLowerCase();
         return (
           terms.every((term) => text.includes(term)) || items.some((item) => item.page === entry.id)
         );
@@ -455,25 +293,3 @@ function SettingsSidebar({
     </nav>
   );
 }
-
-const searchTerms: Partial<Record<SettingsPage, string>> = {
-  general:
-    "appearance look theme colour color mode light dark font ui scale zoom size sidebar ask first group sessions icon lists project agent entries order hide forge bots automations",
-  notifications: "alert sound badge icon approval question finished failed test",
-  shortcuts: "keyboard hotkeys keys",
-  dictation: "microphone speech input shortcut mode engine transcription models",
-  "word-list": "vocabulary terms",
-  "read-aloud": "speech voice speak listen text to speech tts kokoro speed code blocks sample",
-  conversation: "voice conversation talk pause answers read full first part",
-  projects: "trust default project trust new projects folders",
-  worktrees:
-    "worktree fetch folder branch prefix branch name semantic custom instructions cleanup clean up remove merged unused",
-  connections:
-    "machines computers rename name local remote ssh access port forwarding windows android pair phone",
-  agents: "install sign in",
-  sessions:
-    "agent model thinking level fast automatic permission mode default new sessions usage limit reset continue snooze titles branch names power",
-  mcp: "servers tools",
-  "agent-tools": "subagent limits nesting agent access",
-  about: "version update updates releases check for updates",
-};

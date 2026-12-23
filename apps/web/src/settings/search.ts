@@ -1,5 +1,7 @@
+import type { DesktopPlatform } from "../desktop";
 import { openSettings, type SettingsPage } from "../shell/overlays";
 import { confirmations } from "./confirmations";
+import { existsOn, pagesOn, type Systems } from "./pages";
 
 /** A single setting that Settings search finds, by the name its row shows. */
 export interface SettingsItem {
@@ -7,9 +9,13 @@ export interface SettingsItem {
   name: string;
   /** Other words people may search it by. */
   terms?: string;
+  /** The systems whose desktop app has it, when that is not every app and browser with the page. */
+  systems?: Systems;
   /** The page it leads to, when that is not its row on `page`. */
   opens?: SettingsPage;
 }
+
+const everyDesktop: Systems = ["windows", "linux", "macos"];
 
 export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Colours", terms: "colour mode color theme light dark appearance look" },
@@ -43,7 +49,12 @@ export const settingsItems: readonly SettingsItem[] = [
     name: "Show what is asked",
     terms: "alert question command answer text",
   },
-  { page: "notifications", name: "Count sessions that need you on the app's icon", terms: "badge" },
+  {
+    page: "notifications",
+    name: "Count sessions that need you on the app's icon",
+    terms: "badge",
+    systems: ["linux"],
+  },
   { page: "notifications", name: "Test notification" },
   { page: "projects", name: "Default project trust", terms: "trust" },
   { page: "worktrees", name: "Worktree folder" },
@@ -54,13 +65,17 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "worktrees", name: "Worktree cleanup", terms: "clean up" },
   { page: "worktrees", name: "Propose worktrees not used for", terms: "idle days" },
   { page: "worktrees", name: "Remove merged worktrees automatically" },
-  { page: "connections", name: "Allow port forwarding from Windows" },
   {
-    page: "connections",
+    page: "windows",
     name: "Keep running in the background",
     terms: "tray close window sign in startup autostart phone",
   },
-  { page: "connections", name: "Removing Whaleshark", terms: "uninstall delete windows linux" },
+  { page: "windows", name: "Removing Whaleshark", terms: "uninstall delete windows linux" },
+  {
+    page: "windows",
+    name: "Allow port forwarding",
+    terms: "windows browser open pages dev server",
+  },
   { page: "sessions", name: "Agent and model", terms: "default new sessions thinking level" },
   { page: "sessions", name: "Permissions", terms: "default permission mode" },
   {
@@ -96,14 +111,19 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "agent-tools", name: "Let agents propose changes to protected settings" },
   { page: "agent-tools", name: "Let agents answer ordinary questions from other sessions" },
   { page: "about", name: "Version", terms: "app update copy system" },
-  { page: "about", name: "Check for updates", terms: "update automatic release" },
-  { page: "about", name: "Check now", terms: "update updates status" },
+  {
+    page: "about",
+    name: "Check for updates",
+    terms: "update automatic release",
+    systems: everyDesktop,
+  },
+  { page: "about", name: "Check now", terms: "update updates status", systems: everyDesktop },
   { page: "about", name: "What's new", terms: "whats release notes changes changelog" },
   { page: "about", name: "Connections", terms: "server versions connected" },
   { page: "about", name: "Getting started", terms: "help first steps setup" },
   { page: "about", name: "Report a problem", terms: "help bug issue github feedback" },
   { page: "about", name: "Copy details for a bug report", terms: "report issue system" },
-  { page: "about", name: "Open logs folder", terms: "log" },
+  { page: "about", name: "Open logs folder", terms: "log", systems: everyDesktop },
   { page: "about", name: "Source code", terms: "project github repository" },
   {
     page: "about",
@@ -124,11 +144,16 @@ export function openSetting({ page, name, opens }: SettingsItem) {
   else openSettings(page, name);
 }
 
-/** The items whose name or other words hold every word of the query, in their listed order. */
-export function findSettings(query: string): SettingsItem[] {
+/**
+  The items that exist on the system and whose name or other words hold every word of the query, in
+  their listed order. The system is undefined in a browser.
+*/
+export function findSettings(query: string, system: DesktopPlatform | undefined): SettingsItem[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
+  const pages = new Set(pagesOn(system).map((page) => page.id));
   return settingsItems.filter((item) => {
+    if (!pages.has(item.page) || !existsOn(item.systems, system)) return false;
     const text = `${item.name} ${item.terms ?? ""}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });

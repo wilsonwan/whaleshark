@@ -368,6 +368,16 @@ describe("a machine reached over SSH", () => {
     expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forge);
   });
 
+  test("a server missing on this computer is not said to be in Linux where the computer is Linux", async () => {
+    const fake = fakeServer({ state: "not-installed", reason: "missing", ...onLocal });
+    renderNotice({
+      source: createServerSource(fake.server),
+      desktop: { platform: "linux", server: fake.server },
+    });
+    await flush();
+    expect(within(notice()).getByText(/^It runs your agents on this computer\./)).toBeTruthy();
+  });
+
   test("the notice for a machine that cannot be reached names it and keeps the lines of the message", async () => {
     await renderOnMachine(
       sshState(forge, {

@@ -89,7 +89,7 @@ describe("settings window", () => {
     for (const [query, title] of [
       ["version", "About"],
       ["trust", "Projects"],
-      ["port forwarding", "Connections"],
+      ["pair phone", "Connections"],
       ["microphone", "Dictation"],
     ]) {
       await user.clear(search);
@@ -133,7 +133,7 @@ describe("settings window", () => {
   test.each(["model API", "OpenRouter", "Anthropic", "address", "key", "check"])(
     "%s finds the model API connection",
     (query) => {
-      expect(findSettings(query)).toContainEqual(
+      expect(findSettings(query, "linux")).toContainEqual(
         expect.objectContaining({ page: "sessions", name: "Model by API key" }),
       );
     },
@@ -142,7 +142,7 @@ describe("settings window", () => {
   test.each(["title", "title writer", "branch name", "pull request"])(
     "%s finds the title writer",
     (query) => {
-      expect(findSettings(query)).toContainEqual(
+      expect(findSettings(query, "linux")).toContainEqual(
         expect.objectContaining({ page: "sessions", name: "Written by" }),
       );
     },
@@ -166,19 +166,18 @@ describe("settings window", () => {
     ["continue after the limit resets", "sessions/Continue when the limit resets"],
     ["snooze until the limit resets", "sessions/Snooze the session until then"],
   ])("the earlier name %s finds the setting", (query, found) => {
-    expect(findSettings(query).map((item) => `${item.page}/${item.name}`)).toContain(found);
+    expect(findSettings(query, "linux").map((item) => `${item.page}/${item.name}`)).toContain(
+      found,
+    );
   });
 
   test("each searchable setting has a unique name, and a search needs every word", () => {
     const names = settingsItems.map((item) => `${item.page}/${item.name}`);
     expect(new Set(names).size).toBe(names.length);
-    expect(findSettings("port windows").map((item) => item.name)).toEqual([
-      "Allow port forwarding from Windows",
-    ]);
-    expect(findSettings("automation fail").map((item) => `${item.page}/${item.name}`)).toEqual([
-      "notifications/Automation failed",
-    ]);
-    expect(findSettings("   ")).toEqual([]);
+    expect(
+      findSettings("automation fail", "linux").map((item) => `${item.page}/${item.name}`),
+    ).toEqual(["notifications/Automation failed"]);
+    expect(findSettings("   ", "linux")).toEqual([]);
   });
 });
 

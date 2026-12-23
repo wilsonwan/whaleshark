@@ -15,6 +15,7 @@ import type { ReportFacts } from "./report";
 export function systemName(desktop: Desktop) {
   if (desktop.platform === "windows") return "Windows";
   if (desktop.platform === "linux") return "Linux";
+  if (desktop.platform === "macos") return "macOS";
   return "Browser";
 }
 
