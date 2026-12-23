@@ -18,7 +18,9 @@ export let project: string;
 
 const sessions: AdapterSession[] = [];
 
+/** Also gives each test of the file 30 seconds, as each starts a program. */
 export function useAcpFolders(): void {
+  vi.setConfig({ testTimeout: 30_000 });
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "ws-acp-"));
     onPath = join(root, "bin");
