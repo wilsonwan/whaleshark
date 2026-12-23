@@ -37,6 +37,7 @@ import {
   type Result,
 } from "./methods.ts";
 import { MessageReader } from "./reader.ts";
+import { hubReachFeature } from "./hub.ts";
 import { grownItemsFeature } from "./grown-items.ts";
 import {
   compatible,
@@ -226,7 +227,7 @@ export class ClientConnection {
       type: "hello",
       protocol: protocolMajor,
       features: this.#streams
-        ? [...supportedFeatures, "portForwardStreams", phoneDoorFeature]
+        ? [...supportedFeatures, "portForwardStreams", phoneDoorFeature, hubReachFeature]
         : [...supportedFeatures],
       app: { name: options.app.name, version: options.app.version },
     };
@@ -275,6 +276,16 @@ export class ClientConnection {
     if (!this.#agreed() || !this.#streams || !this.#features.includes(phoneDoorFeature))
       throw new Error("The way to the SSH server for phones was not negotiated");
     return this.#streams.open({ type: "open-phones" }, endpoint);
+  }
+
+  /**
+   * Opens a stream to the SSH server of a computer that joined the hub, while this is a connection
+   * to the hub. Only while `features` holds `hub-reach`.
+   */
+  openComputer(computer: string, endpoint: ForwardEndpoint): ForwardHandle {
+    if (!this.#agreed() || !this.#streams || !this.#features.includes(hubReachFeature))
+      throw new Error("The way to other computers was not negotiated");
+    return this.#streams.open({ type: "open-computer", computer }, endpoint);
   }
 
   #agreed(): boolean {

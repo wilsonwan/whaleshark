@@ -17,6 +17,15 @@ export const maxHubTakeBytes = 256 * 1024;
 export const hubMcpWord = "hub-mcp";
 /** The socket in the data folder of the hub that the program passes these requests to. */
 export const hubSocketName = "hub.sock";
+/** What a computer asks the program for to let devices reach it through the hub. */
+export const hubReachWord = "hub-reach";
+export const reachSocketName = "reach.sock";
+
+/** The words that lead to a socket of the server. */
+export const hubSockets: ReadonlyMap<string | undefined, string> = new Map([
+  [hubMcpWord, hubSocketName],
+  [hubReachWord, reachSocketName],
+]);
 
 const memberPrefix = "WHALESHARK-MEMBER 1 ";
 

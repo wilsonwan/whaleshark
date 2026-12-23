@@ -1,7 +1,7 @@
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
-import { hubFeature, hubMcpFeature } from "./hub.ts";
+import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
@@ -81,6 +81,8 @@ export const androidAppName = "whaleshark-android";
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
  * `hub-mcp`: it runs MCP servers for the others as the hub, and uses the ones of its hub.
+ * `hub-reach`: it takes `hub.reach`, and with `portForwardStreams` also in use, a client of the hub
+ * may open streams to the SSH servers of the computers that joined.
  * `image-read`: it gives images of messages, files and changes with `images.read`.
  * `session-ports`: it lists the ports of a session's programs with `ports.list`, and a stream reaches
  * programs that listen on `::1` only.
@@ -114,6 +116,7 @@ export const serverFeatures: readonly string[] = [
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,
+  hubReachFeature,
   imageReadFeature,
   sessionPortsFeature,
 ];

@@ -1,23 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
-import { isSystemError, osReason } from "../exit.ts";
+import { osReason } from "../exit.ts";
 import type { SessionClock } from "../timeline.ts";
-import { readFailure, startSsh, telling, type Way } from "./courier.ts";
+import { openLineToHub, telling, type NoLine, type startSsh, type Way } from "./courier.ts";
 import { maxCalls } from "./mcp-counter.ts";
 import { maxReplyBytes, readReply, type HubReply, type HubServer } from "./mcp-replies.ts";
 import { LineReader, maxRequestBytes, type McpRequest } from "./mcp-requests.ts";
 import type { Outcome } from "./mcp-session.ts";
-import { hubMcpWord, readHubTakeLine } from "./program.ts";
+import { hubMcpWord } from "./program.ts";
 
-type Refusal =
-  | "gone"
-  | "refused"
-  | "not-running"
-  | "busy"
-  | "old"
-  | "other-key"
-  | "unreachable"
-  | "no-program"
-  | "failed";
+type Refusal = NoLine;
 /** `new` until the hub was asked. Every other word than `open` says why it cannot be used. */
 export type LineState = "new" | "open" | Refusal;
 
@@ -33,7 +24,6 @@ const refusals: readonly LineState[] = ["gone", "refused", "other-key"];
 /** Asks for nothing. A hub of an earlier version answers only once it has read a line. */
 const opening: McpRequest = { do: "end", session: 0 };
 const maxWaiting = 64;
-const maxNoiseBytes = 64 * 1024;
 const ended = { failure: "The connection to the hub ended." };
 const unreachable = { failure: "The hub cannot be reached now." };
 
@@ -177,23 +167,15 @@ export class HubLine {
     address: Way["addresses"][number],
     signal: AbortSignal,
   ): Promise<"open" | Refusal> {
-    const { clock, start = startSsh } = this.#options;
+    const { clock, start } = this.#options;
     return new Promise((resolve) => {
       let child: ReturnType<typeof startSsh>;
-      try {
-        child = start(folder, user, address, hubMcpWord, { signal });
-      } catch (error) {
-        this.#options.log(`Could not start ssh for the MCP servers of the hub: ${osReason(error)}`);
-        return resolve("failed");
-      }
       const reader = new LineReader(maxReplyBytes);
-      const late = clock.setTimeout(() => child.kill("SIGKILL"), openMs);
+      const late = clock.setTimeout(() => child?.kill("SIGKILL"), openMs);
       const settle = (state: "open" | Refusal) => {
         clock.clearTimeout(late);
         resolve(state);
       };
-      let noise: Buffer | undefined = Buffer.alloc(0);
-      let errors = "";
       const receive = (chunk: Buffer) => {
         for (const line of reader.push(chunk) ?? [undefined]) {
           const reply = line && readReply(line);
@@ -209,30 +191,25 @@ export class HubLine {
           if (reply.is === "servers") settle("open");
         }
       };
-      child.stdout.on("data", (chunk: Buffer) => {
-        if (!noise) return receive(chunk);
-        noise = Buffer.concat([noise, chunk]);
-        const opened = /^WHALESHARK-HUB 1 open\n/m.exec(noise.toString("latin1"));
-        if (opened) {
-          const rest = noise.subarray(opened.index + opened[0].length);
-          noise = undefined;
-          if (rest.length) receive(rest);
-        } else if (noise.length > maxNoiseBytes) child.kill("SIGKILL");
-      });
-      child.stderr.setEncoding("utf8").on("data", (text: string) => {
-        errors = (errors + text).slice(-maxNoiseBytes);
-      });
-      child.stdin.on("error", () => {});
-      child.stdin.write(`${JSON.stringify(opening)}\n`);
-      child.once("error", (error) => {
-        if (isSystemError(error) && error.code === "ENOENT") settle("no-program");
-      });
-      child.once("close", () => {
-        const state = noise && readHubTakeLine(noise.toString("latin1"));
-        if (state) settle(state === "invalid" ? "old" : state === "taken" ? "failed" : state);
-        else settle(noise ? readFailure(errors) : "failed");
+      const opened = (rest: Buffer) => {
+        child.stdout.on("data", receive);
+        if (rest.length) receive(rest);
+      };
+      const ended = (why: Refusal | undefined) => {
+        settle(why ?? "failed");
         if (this.#child === child) this.#end("unreachable");
-      });
+      };
+      try {
+        child = openLineToHub(
+          { folder, user, address, word: hubMcpWord },
+          `${JSON.stringify(opening)}\n`,
+          { opened, ended },
+          { signal, start },
+        );
+      } catch (error) {
+        this.#options.log(`Could not start ssh for the MCP servers of the hub: ${osReason(error)}`);
+        settle("failed");
+      }
     });
   }
 

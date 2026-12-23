@@ -2,6 +2,7 @@ import type { HubLink, HubState } from "@whaleshark/protocol";
 import type { MachineIcon } from "@whaleshark/protocol";
 import type { Delivery, Way } from "./courier.ts";
 import type { LineState } from "./mcp-line.ts";
+import type { ReachState } from "./reach-here.ts";
 
 export const inWindows =
   "Other computers cannot join a hub in the Linux of a Windows computer yet.";
@@ -60,6 +61,34 @@ export function mcpProblem(state: LineState): { message?: string } {
       return {
         message: "This computer cannot reach the hub now. It tries again with the next session.",
       };
+    default:
+      return { message: linkProblem(state, []).message };
+  }
+}
+
+/** Why devices cannot reach a computer through the hub, for its page. */
+export function reachProblem(state: ReachState): { message?: string } {
+  switch (state) {
+    case "off":
+    case "new":
+    case "open":
+      return {};
+    case "no-ssh":
+      return {
+        message:
+          "This computer has no SSH server, so other devices cannot reach it through the hub.",
+      };
+    case "off-at-hub":
+      return { message: "The hub does not lead devices to this computer now." };
+    case "old":
+      return { message: "Update Whaleshark on the hub to reach this computer through it." };
+    case "gone":
+    case "refused":
+      return { message: "This computer may not use the hub any more." };
+    case "failed":
+      return { message: "The hub gave no proper answer. Update Whaleshark on both computers." };
+    case "unreachable":
+      return { message: "This computer cannot reach the hub now. It tries again by itself." };
     default:
       return { message: linkProblem(state, []).message };
   }

@@ -260,6 +260,12 @@ export const savedSettings = {
 
   /** The computer that collects the notices of the others, by the id of its server. */
   "hub.computer": everywhere(computer(null)),
+  /**
+   * Whether devices reach the computers through the hub, and the computers left out. A server ends
+   * that by these settings, and begins it only with `hub.reach`.
+   */
+  "hub.reach": everywhere(yesNo(false)),
+  "hub.reachOut": everywhere(computers()),
 
   "notify.on": onDevice(yesNo(true)),
   "notify.approval": onDevice(oneOf(alerts, "sound")),

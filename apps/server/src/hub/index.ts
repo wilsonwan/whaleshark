@@ -1,11 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
+  errorCode,
+  savedSettings,
   serverIdSchema,
+  type ForwardRequest,
   type HubState,
   type MachineIcon,
   type Notification,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
+import { MethodError } from "../method-error.ts";
 import type { Handlers } from "../methods.ts";
 import type { PhonesOptions } from "../phones/phones.ts";
 import type { SavedSettings } from "../saved-settings/index.ts";
@@ -19,6 +23,9 @@ import type { HubLineOptions } from "./mcp-line.ts";
 import { McpShares } from "./mcp-shares.ts";
 import { Member } from "./member.ts";
 import { inWindows, otherHome, staysOn } from "./problems.ts";
+import { ReachDesk } from "./reach-desk.ts";
+import { ReachHere, type ReachHereOptions } from "./reach-here.ts";
+import { ReachSwitch } from "./reach-switch.ts";
 
 type HubHandlers = Pick<
   Handlers,
@@ -27,6 +34,7 @@ type HubHandlers = Pick<
   | "hub.admit"
   | "hub.join"
   | "hub.remove"
+  | "hub.reach"
   | "hub.take"
   | "hub.follow"
   | "hub.mcpAdd"
@@ -37,6 +45,8 @@ type HubHandlers = Pick<
 >;
 
 const setting = "hub.computer";
+const reachSetting = "hub.reach";
+const leftOutSetting = "hub.reachOut";
 
 export interface HubOptions {
   id: string;
@@ -70,6 +80,8 @@ export class Hub {
   #shares: McpShares | undefined;
   #counter: McpCounter | undefined;
   #here: McpHere | undefined;
+  readonly #reachSwitch: ReachSwitch;
+  #reach: { desk: ReachDesk; here: ReachHere } | undefined;
 
   constructor(options: HubOptions) {
     this.#options = options;
@@ -77,6 +89,7 @@ export class Hub {
     this.#inWsl = options.inWsl ?? runsInWsl();
     this.#closed = this.#inWsl ? inWindows : account ? undefined : otherHome;
     const changed = () => this.#changed();
+    this.#reachSwitch = new ReachSwitch(db);
     this.#keeper = new Keeper({
       db,
       dataDir,
@@ -90,6 +103,7 @@ export class Hub {
       removed: (computer) => {
         this.#counter?.remove(computer);
         this.#shares?.forget(computer);
+        this.#reach?.desk.remove(computer);
       },
     });
     this.#member = new Member({
@@ -149,6 +163,62 @@ export class Hub {
     return here;
   }
 
+  /**
+   * Lets devices reach the computers that joined through the hub, where a person switched that on.
+   * It gives what to call when this computer's SSH server may be another one.
+   */
+  serveReach(
+    options: Pick<ReachHereOptions, "sshServer" | "network" | "start" | "socket" | "random">,
+  ): () => void {
+    const { id, dataDir, clock, log, saved } = this.#options;
+    const changed = () => this.#changed();
+    const leftOut = () => savedSettings[leftOutSetting].read(saved.value(leftOutSetting)) ?? [];
+    const desk = new ReachDesk({
+      dataDir,
+      clock,
+      log,
+      changed,
+      computerOf: (line) => this.#keeper.computerOf(line),
+      isMember: (computer) => this.#keeper.isMember(computer),
+      isLeftOut: (computer) => leftOut().includes(computer),
+    });
+    const here = new ReachHere({
+      ...options,
+      clock,
+      log,
+      changed,
+      way: () => this.#member.way && { ...this.#member.way, folder: this.#member.folder },
+    });
+    this.#reach = { desk, here };
+    saved.onKept(reachSetting, () => {
+      if (saved.value(reachSetting) !== true) this.#setReach(false);
+    });
+    saved.onKept(leftOutSetting, () => {
+      if (leftOut().includes(id) && !this.#keeper.isHub) this.#setReach(false);
+      desk.leftOutChanged();
+    });
+    this.#useReach();
+    return () => here.serverChanged();
+  }
+
+  /** Leads a stream that a device opened to the SSH server of a computer that joined. */
+  connect(computer: string, request: ForwardRequest): void {
+    if (this.#reach) this.#reach.desk.connect(computer, request);
+    else request.refuse("forwarding_disabled");
+  }
+
+  #setReach(isOn: boolean): void {
+    if (this.#reachSwitch.set(isOn) || isOn) this.#useReach();
+  }
+
+  #useReach(): void {
+    const { isHub } = this.#keeper;
+    const { isOn } = this.#reachSwitch;
+    void this.#reach?.desk.open(isHub && this.#closed === undefined, isOn);
+    this.#reach?.here.use(!isHub && isOn);
+    this.#changed();
+  }
+
   /** Gives the hub a moment to say which MCP servers a new session of this computer may use. */
   async prepareMcp(): Promise<void> {
     await this.#here?.prepare();
@@ -191,7 +261,9 @@ export class Hub {
   async stop(): Promise<void> {
     this.#member.stop();
     this.#here?.stop();
+    this.#reach?.here.stop();
     this.#keeper.stop();
+    await this.#reach?.desk.open(false, false);
     await this.#counter?.stop();
   }
 
@@ -210,6 +282,9 @@ export class Hub {
     this.#member.use(this.#hub, isHub);
     this.#here?.use(this.#hub, isHub);
     this.#offerMcp();
+    this.#reachSwitch.use(this.#hub);
+    this.#reach?.here.use(false);
+    this.#useReach();
   }
 
   #state(): HubState {
@@ -225,6 +300,8 @@ export class Hub {
       ...(shared && this.#keeper.isHub && { mcp: shared.mcp }),
       ...(shared?.mcpBefore.length && { mcpBefore: shared.mcpBefore }),
       ...(mcpHere && { mcpHere }),
+      ...(this.#reach && this.#keeper.isHub && { reach: this.#reach.desk.state }),
+      ...(this.#reach && link && { reachHere: this.#reach.here.state }),
       ...this.#keeper.state,
     };
   }
@@ -247,6 +324,7 @@ export class Hub {
     "hub.join": (params) => {
       this.#member.join(params);
       this.#here?.joined();
+      this.#reach?.here.startOver();
       return {};
     },
     "hub.remove": (params) => {
@@ -272,6 +350,12 @@ export class Hub {
     "hub.mcpMove": (params) => {
       this.#hereNow().move(params);
       this.#changed();
+      return {};
+    },
+    "hub.reach": ({ hub, on }) => {
+      if (this.#hub !== hub)
+        throw new MethodError(errorCode.notAllowed, "Another hub is chosen on this computer.");
+      this.#setReach(on);
       return {};
     },
     "hub.take": (params) => this.#keeper.takeFrom(params),

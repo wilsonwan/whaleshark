@@ -28,6 +28,8 @@ import { phonePublicKeySchema } from "./phones.ts";
 export const hubFeature = "hub";
 /** A server that announces it can use the MCP servers of its hub, and offer its own as the hub. */
 export const hubMcpFeature = "hub-mcp";
+/** A server that announces it can be reached through its hub, and as the hub leads devices to others. */
+export const hubReachFeature = "hub-reach";
 
 /** Agents see a server that runs on the hub under its name with this in front. */
 export const hubMcpPrefix = "hub-";
@@ -170,6 +172,20 @@ const mcpHereSchema = z.object({
     .max(maxMcpServers),
 });
 
+const reachSchema = z.object({
+  on: z.boolean(),
+  /** The computers that devices can reach through this hub now. */
+  computers: z.array(serverIdSchema).max(maxHubMembers),
+});
+
+const reachHereSchema = z.object({
+  /** Whether a person lets devices reach this computer through the hub. */
+  on: z.boolean(),
+  /** `off`, `new` until it asked the hub, `open`, or why devices cannot reach it. An open word. */
+  state: z.string().regex(/^[a-z-]{1,32}$/),
+  message: boundedText(1000).optional(),
+});
+
 const hubStateSchema = z.object({
   /** The chosen hub as this server knows it, from the setting `hub.computer`. */
   hub: serverIdSchema.nullable(),
@@ -195,6 +211,10 @@ const hubStateSchema = z.object({
   mcpBefore: z.array(mcpIdSchema).max(maxMcpServers).optional(),
   /** The MCP servers of the hub on this computer, while another one is the hub. */
   mcpHere: mcpHereSchema.optional(),
+  /** How devices reach the computers that joined, while this one is the hub. */
+  reach: reachSchema.optional(),
+  /** Whether devices reach this computer through the hub, while another one is the hub. */
+  reachHere: reachHereSchema.optional(),
   /** Computers a person removed. They join again only when a person adds them. */
   removed: z.array(removedSchema),
 });
@@ -274,6 +294,14 @@ export const hubMethods = {
   },
   /** Makes a server the hub's own again. */
   "hub.mcpKeep": { params: z.object({ server: mcpIdSchema }), result: z.object({}) },
+  /**
+   * Lets devices reach computers through the chosen hub, or ends that. On the hub this is for every
+   * computer, and on another computer for that one. Both have to be on.
+   */
+  "hub.reach": {
+    params: z.object({ hub: serverIdSchema, on: z.boolean() }),
+    result: z.object({}),
+  },
   /**
    * Sent by the program that a computer's key runs on the hub. `member` is from the line of that
    * key. A notice the hub cannot read is left out.

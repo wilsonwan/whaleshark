@@ -8,8 +8,7 @@ import { exitCode } from "../exit.ts";
 import { resolveDataDir, socketPathFor } from "../paths.ts";
 import { firstObject } from "../phones/pair-command.ts";
 import {
-  hubMcpWord,
-  hubSocketName,
+  hubSockets,
   hubTakeLine,
   maxHubTakeBytes,
   memberGreeting,
@@ -61,9 +60,9 @@ async function runTake(member: string, dataDir: string): Promise<void> {
 }
 
 /** Passes bytes between the computer that joined and the server, which tells what they may ask. */
-async function runMcp(member: string, dataDir: string): Promise<void> {
+async function runSocket(member: string, dataDir: string, name: string): Promise<void> {
   process.stdout.on("error", () => process.exit(0));
-  const connection = await connectSocket(join(dirname(socketPathFor(dataDir)), hubSocketName));
+  const connection = await connectSocket(join(dirname(socketPathFor(dataDir)), name));
   if (connection.kind !== "ok") {
     process.stdout.write(hubTakeLine("not-running"), () => process.exit(exitCode.notRunning));
     return;
@@ -93,6 +92,7 @@ export async function runHubTakeCommand(args: readonly string[]): Promise<void> 
     process.exitCode = exitCode.usage;
     return;
   }
-  const run = process.env.SSH_ORIGINAL_COMMAND === hubMcpWord ? runMcp : runTake;
-  await run(id, resolveDataDir(dataDir));
+  const socket = hubSockets.get(process.env.SSH_ORIGINAL_COMMAND);
+  const folder = resolveDataDir(dataDir);
+  await (socket === undefined ? runTake(id, folder) : runSocket(id, folder, socket));
 }

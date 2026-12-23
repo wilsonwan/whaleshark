@@ -487,6 +487,11 @@ const hubStates = [
   {
     hub: kilnId,
     link: hubLink,
+    reachHere: {
+      on: true,
+      state: "unreachable",
+      message: "This computer cannot reach the hub now. It tries again by itself.",
+    },
     mcpHere: {
       state: "old",
       message: "Update Whaleshark on the hub to use its MCP servers on this computer.",
@@ -523,6 +528,7 @@ const hubStates = [
       { server: "n1", computers: [lampId], uses: [] },
     ],
     mcpBefore: ["n2"],
+    reach: { on: true, computers: [lampId] },
     removed: [{ computer: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", name: "Old laptop" }],
   },
 ];
@@ -617,6 +623,13 @@ const hubExamples = {
     params: [
       { server: "n1", to: "d1" },
       { server: "n1", to: null },
+    ],
+    result: [{}],
+  },
+  "hub.reach": {
+    params: [
+      { hub: kilnId, on: true },
+      { hub: kilnId, on: false },
     ],
     result: [{}],
   },

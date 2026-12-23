@@ -18,7 +18,8 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { ServerConnection } from "./connection.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { TestClock, testAdapter } from "./test-sessions.ts";
-import { loopback, PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
+import type { ForwardSocketFactory } from "./forward-socket.ts";
+import { loopback, PortForwards } from "./port-forwards.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {

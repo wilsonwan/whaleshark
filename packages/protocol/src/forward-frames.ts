@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { entityIdSchema } from "./directory.ts";
+import { entityIdSchema, serverIdSchema } from "./directory.ts";
 import {
   encodeFrame,
   frameKind,
@@ -10,6 +10,8 @@ import {
 
 export const maxStream = 0xffff_ffff;
 export const streamWindow = 64 * 1024;
+/** The window of a stream to the SSH server of a computer, which crosses two connections. */
+export const computerStreamWindow = 256 * 1024;
 export const maxStreamData = maxStreamDataBody - 4;
 /** Where that SSH server listens, on the loopback address of its own computer. */
 export const phoneSshPort = 28223;
@@ -24,6 +26,16 @@ const open = z.strictObject({
 });
 /** Leads to the SSH server that Whaleshark set up for phones, and to no other port. */
 const openPhones = z.strictObject({ type: z.literal("open-phones"), stream });
+/** Leads through the hub to the SSH server of a computer that joined it, and says nothing more of it. */
+const openComputer = z.strictObject({
+  type: z.literal("open-computer"),
+  stream,
+  computer: serverIdSchema,
+});
+/** Leads to the SSH server of the computer that takes it. Only a hub sends it, on the line between them. */
+const openSsh = z.strictObject({ type: z.literal("open-ssh"), stream });
+const opens = [open, openPhones, openComputer, openSsh] as const;
+const openTypes: readonly unknown[] = opens.flatMap(({ shape }) => [...shape.type.values]);
 const result = z.strictObject({
   type: z.literal("result"),
   stream,
@@ -36,18 +48,22 @@ const result = z.strictObject({
     "limit_reached",
     "connect_failed",
     "timed_out",
+    "offline",
   ]),
 });
 const control = z.discriminatedUnion("type", [
-  open,
-  openPhones,
+  ...opens,
   result,
-  z.strictObject({ type: z.literal("credit"), stream, bytes: z.int().min(1).max(streamWindow) }),
+  z.strictObject({
+    type: z.literal("credit"),
+    stream,
+    bytes: z.int().min(1).max(computerStreamWindow),
+  }),
   z.strictObject({ type: z.literal("end"), stream }),
   z.strictObject({ type: z.literal("reset"), stream }),
 ]);
 
-export type StreamOpen = z.output<typeof open> | z.output<typeof openPhones>;
+export type StreamOpen = z.output<(typeof opens)[number]>;
 export type StreamResult = z.output<typeof result>["code"];
 export type StreamControl = z.output<typeof control>;
 export type StreamFrame =
@@ -55,6 +71,8 @@ export type StreamFrame =
   | { type: "data"; stream: number; data: Uint8Array }
   | { type: "invalid"; stream: number }
   | { type: "invalid_open"; stream: number };
+
+export const isOpen = (frame: StreamFrame): frame is StreamOpen => openTypes.includes(frame.type);
 
 export function encodeStreamControl(value: StreamControl): Uint8Array {
   const body = new TextEncoder().encode(JSON.stringify(control.parse(value)));
@@ -94,10 +112,7 @@ export function decodeStreamFrame({ kind, body }: Frame): StreamFrame | undefine
   const header = envelope.safeParse(value);
   if (!header.success) return;
   return {
-    type:
-      header.data.type === "open" || header.data.type === "open-phones"
-        ? "invalid_open"
-        : "invalid",
+    type: openTypes.includes(header.data.type) ? "invalid_open" : "invalid",
     stream: header.data.stream,
   };
 }

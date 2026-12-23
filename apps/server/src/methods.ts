@@ -1,4 +1,5 @@
-import { PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
+import type { ForwardSocketFactory } from "./forward-socket.ts";
+import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
   grownItemsFeature,
@@ -79,6 +80,7 @@ import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
 import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
 import { otherComputers } from "./other-computers/index.ts";
+import { ownNetwork } from "./phones/addresses.ts";
 import { phoneHandlers } from "./phones/handlers.ts";
 import type { PhonesOptions } from "./phones/phones.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
@@ -886,6 +888,12 @@ function serverHandlers(
   });
   parts.machine.follow(() => others.shownChanged());
   parts.onStop(async () => others.stop());
+  others.onChanged(
+    hub.serveReach({
+      sshServer: (signal) => others.sshServer(signal),
+      network: ownNetwork,
+    }),
+  );
   const keys = openCloudKeys(parts.dataDir, parts.log);
   const dictation = createDictationHandlers(
     { ...parts, saved, keys: keys.dictation },
@@ -949,7 +957,10 @@ function serverHandlers(
       const disconnect = setups.connect(peer);
       const leaveSignIn = gitHubSignIn.connect(peer.transfers);
       if (peer.requester) visuals.connect(peer.requester, peer.app ?? "");
-      peer.forwards?.((open, request) => forwards.open(open, request));
+      peer.forwards?.((open, request) => {
+        if (open.type === "open-computer") hub.connect(open.computer, request);
+        else forwards.open(open, request);
+      });
       return () => {
         if (peer.requester) {
           browser.disconnect(peer.requester);
