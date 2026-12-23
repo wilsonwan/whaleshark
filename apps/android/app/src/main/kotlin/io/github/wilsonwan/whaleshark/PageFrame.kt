@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.PointF
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -85,7 +87,7 @@ private fun WebView.afterDrawing(done: () -> Unit) =
 internal class PageFrame(context: Context) : FrameLayout(context) {
     private var client: PageClient? = null
     private val pixels = resources.displayMetrics.density
-    private val reply = ReplyHeight((CUT_HEIGHT * pixels).toInt(), (CUT_SLACK * pixels).toInt())
+    private var reply = ReplyHeight((CUT_HEIGHT * pixels).toInt(), (CUT_SLACK * pixels).toInt())
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var touch: PointF? = null
     private var scrolled = 0
@@ -106,6 +108,9 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
 
     /** Hears that the page is drawn again after [whole] changed. */
     var settled: () -> Unit = {}
+
+    /** Hears what the page writes to its console. */
+    var logged: (ConsoleMessage) -> Unit = {}
 
     /** The size of text in percent. */
     var textZoom = 100
@@ -167,6 +172,12 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
             NewPlace.LAID_OUT,
             NewPlace.NONE -> Unit
         }
+    }
+
+    /** Shows up to [height] dp of a page in place of what a reply shows. Call it before [load]. */
+    fun cutAt(height: Int) {
+        check(isEmpty())
+        reply = ReplyHeight((height * pixels).toInt(), slack = 0)
     }
 
     /** Gives a page a height of its own, for one that only fills what it gets. */
@@ -286,7 +297,7 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         arrange(view)
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
         view.webViewClient = page
-        view.webChromeClient = PageChrome()
+        view.webChromeClient = PageChrome { logged(it) }
         view.setDownloadListener { _, _, _, _, _ -> }
         waiting = page.address
     }
@@ -323,6 +334,8 @@ private class PageClient(
         "https://page.invalid/" +
             ByteArray(16).apply { SecureRandom().nextBytes(this) }.toHexString()
     private val pending = AtomicReference<ByteArray?>(bytes)
+    /** A view that is in no window keeps what it is given to post. */
+    private val main = Handler(Looper.getMainLooper())
 
     fun close() {
         pending.set(null)
@@ -370,7 +383,7 @@ private class PageClient(
     /** A link that is touched does nothing. A page that leaves by itself is stopped. */
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (request.isForMainFrame && !request.hasGesture())
-            view.post { stopped?.invoke(PageStop.BLOCKED) }
+            main.post { stopped?.invoke(PageStop.BLOCKED) }
         return true
     }
 
@@ -410,9 +423,12 @@ private class PageClient(
     }
 }
 
-private class PageChrome : WebChromeClient() {
+private class PageChrome(private val logged: (ConsoleMessage) -> Unit) : WebChromeClient() {
     /** Keeps what a page writes to its console out of the log of the phone. */
-    override fun onConsoleMessage(message: ConsoleMessage) = true
+    override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+        logged(message)
+        return true
+    }
 
     override fun onPermissionRequest(request: PermissionRequest) = request.deny()
 

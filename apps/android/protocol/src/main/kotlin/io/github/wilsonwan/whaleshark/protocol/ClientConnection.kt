@@ -122,6 +122,7 @@ class ClientConnection(
     private val waiting = HashMap<Long, Pending>()
     private val listeners = mutableListOf<(KnownEvent) -> Unit>()
     private val eventMessageListeners = mutableListOf<(Event) -> Unit>()
+    private val requestListeners = mutableListOf<(Request) -> Unit>()
     private val mutableState = MutableStateFlow<ConnectionState>(ConnectionState.AwaitingHello)
     private var opened = false
     private var nextId = 0L
@@ -149,6 +150,21 @@ class ClientConnection(
      */
     fun addEventMessageListener(listener: (Event) -> Unit) {
         synchronized(lock) { eventMessageListeners.add(listener) }
+    }
+
+    /**
+     * Called inside [receive] for every request of the server, in stream order. The method, its
+     * params and the order of the ids are not checked. Without a listener nothing answers.
+     */
+    fun addRequestListener(listener: (Request) -> Unit) {
+        synchronized(lock) { requestListeners.add(listener) }
+    }
+
+    /** Answers a request of the server. Nothing is sent once the connection has ended. */
+    fun reply(reply: Reply) {
+        synchronized(lock) {
+            if (mutableState.value is ConnectionState.Open) write(encodeMessage(reply))
+        }
     }
 
     /**
@@ -293,7 +309,10 @@ class ClientConnection(
         }
         return when (message) {
             is Hello -> protocolErrorLocked("the server sent a second hello")
-            is Request -> null
+            is Request -> {
+                val listeners = requestListeners.toList()
+                return { listeners.forEach { it(message) } }
+            }
             is Reply -> {
                 val pending = waiting.remove(message.id) ?: return null
                 val continuation = pending.continuation

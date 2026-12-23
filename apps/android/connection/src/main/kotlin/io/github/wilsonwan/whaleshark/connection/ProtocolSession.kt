@@ -10,11 +10,15 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.protocol.VisualCheck
+import io.github.wilsonwan.whaleshark.protocol.VisualChecks
+import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -58,12 +62,13 @@ internal class ProtocolSession(
     private val name: () -> String,
     appVersion: String,
     lastTransfer: Long = 0,
+    visuals: VisualDrawing? = null,
 ) {
     private val client =
         ClientConnection(
             carrier::write,
             appVersion,
-            listOf(
+            listOfNotNull(
                 "dictation",
                 "dictation-engines",
                 "favorites",
@@ -72,8 +77,10 @@ internal class ProtocolSession(
                 SESSION_LINKS,
                 SCHEDULES,
                 AUTOMATION_NOTICES,
+                visuals?.let { VisualChecks.FEATURE },
             ),
         )
+    private val checking = visuals?.let { VisualChecking(client, it, ::readPage) }
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)
     private val undelivered = ArrayDeque<Event>()
@@ -135,6 +142,15 @@ internal class ProtocolSession(
                     )
                 )
         }
+    }
+
+    suspend fun answerVisualChecks() {
+        checking?.answer()
+    }
+
+    private suspend fun readPage(wanted: VisualCheck): PageRead {
+        val asked = readPage(wanted.session, wanted.page)
+        return asked.method.result(call(asked.method.name, asked.params))
     }
 
     private suspend fun ping() {

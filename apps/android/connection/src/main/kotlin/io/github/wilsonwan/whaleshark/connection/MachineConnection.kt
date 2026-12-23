@@ -57,6 +57,8 @@ class ConnectionParts(
     val now: () -> Long = System::currentTimeMillis,
     /** A number from 0 to 1, which shortens a wait by up to a fifth. */
     val random: () -> Double = Math::random,
+    /** Draws what the server wants checked. Without it the app offers no such checks. */
+    val visuals: VisualDrawing? = null,
 )
 
 /**
@@ -538,7 +540,7 @@ internal constructor(
         connected: CompletableDeferred<Connected>,
     ): Outcome {
         val carrier = attached.carrier
-        val session = ProtocolSession(carrier, { name }, parts.appVersion)
+        val session = ProtocolSession(carrier, { name }, parts.appVersion, visuals = parts.visuals)
         try {
             return coroutineScope {
                 launch { session.watchCarrier() }
@@ -559,6 +561,7 @@ internal constructor(
                     } else {
                         val lasting = launch { delay(LASTING_CONNECTION) }
                         launch { session.answerChecks() }
+                        launch { session.answerVisualChecks() }
                         note(address, "connected")
                         connected.complete(
                             Connected(
