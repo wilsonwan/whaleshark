@@ -91,8 +91,6 @@ interface SessionFields {
   plan?: readonly PlanStep[];
   /** The prompt the agent predicts the user sends next. Absent while there is none. */
   suggestion?: string;
-  /** What goes on in the session, in one line. Absent from older servers. */
-  line?: SessionLine;
   hold: SessionHold | null;
   /** What it does, asks or said last. Absent while there is nothing to say, and from older servers. */
   line?: SessionLine;

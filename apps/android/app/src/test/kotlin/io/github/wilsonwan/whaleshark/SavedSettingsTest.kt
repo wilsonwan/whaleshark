@@ -103,6 +103,9 @@ private val notHere =
         "shown.notes",
     )
 
+/** Settings of the shared list that this app keeps outside the classes of [stateNames]. */
+private val keptElsewhere = setOf("notify.asked")
+
 /**
  * What each state a settings class holds is called in the shared list; empty when it is not there.
  */
@@ -172,6 +175,7 @@ class SavedSettingsTest {
                 "sidebar.forge" to compared(Place.FORGE !in reading.hidden),
                 "sidebar.bots" to compared(Place.BOTS !in reading.hidden),
                 "sidebar.automations" to compared(Place.AUTOMATIONS !in reading.hidden),
+                "notify.asked" to compared(SetupFlags().asks),
                 "shown.gettingStarted" to compared(checkNotNull(start.finished)),
             )
         for ((name, here) in settings) {
@@ -211,7 +215,7 @@ class SavedSettingsTest {
                     .map { it.removeSuffix("\$delegate") }
             assertEquals("The states of ${settings.simpleName}", names.keys, states.toSet())
         }
-        val here = stateNames.values.flatMap { it.values.flatten() }.toSet()
+        val here = stateNames.values.flatMap { it.values.flatten() }.toSet() + keptElsewhere
         assertEquals("In both lists", emptySet<String>(), here intersect notHere)
         assertEquals("The shared list", sharedSettings.keys, here + notHere)
     }
