@@ -19,6 +19,11 @@ class DictationEnginesTest {
             providers.map { it["keySet"]?.jsonPrimitive?.boolean },
             state.cloud.map { it.keySet },
         )
+        assertEquals(
+            providers.map { it["keySharing"]?.jsonPrimitive?.content == "borrowed" },
+            state.cloud.map { it.keyBorrowed },
+        )
+        assertTrue(state.cloud.any { it.keyBorrowed })
         val older = example.filterKeys { it != "cloud" }
         val plain =
             (readDictationEvent(Event("dictation.changed", JsonObject(older)))

@@ -187,6 +187,50 @@ class DictationPageTest : ShellFixture() {
     }
 
     @Test
+    fun aKeyFromReadAloudIsUsedAfterConsentAndASeparateOneCanBeAdded() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.features = listOf("dictation", "dictation-engines")
+        val providers =
+            cloud("groq")["providers"]!!.jsonArray.map {
+                val entry = it.jsonObject
+                if (entry["id"]!!.jsonPrimitive.content != "groq") entry
+                else
+                    JsonObject(
+                        entry +
+                            mapOf(
+                                "keySharing" to JsonPrimitive("borrowed"),
+                                "consented" to JsonPrimitive(false),
+                            )
+                    )
+            }
+        val shared = JsonObject(cloud() + ("providers" to JsonArray(providers)))
+        fake.dictation.state = JsonObject(fake.dictation.state + ("cloud" to shared))
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        openSettings("dictation")
+        flush()
+        tag("dictate-with-cloud").performScrollTo().performClick()
+        flush()
+        tag("service-groq").performScrollTo().performClick()
+        flush()
+        tag("dictates-m")
+            .assertTextEquals("Groq needs your consent here. Until then the model is used.")
+        tag("borrowed-key").assertTextEquals("Uses the key from read aloud.")
+        tag("cloud-key").assertDoesNotExist()
+        tag("cloud-save").assertIsNotEnabled()
+        tag("separate-key-add").performScrollTo().performClick()
+        flush()
+        tag("separate-key").performScrollTo().performTextInput("example")
+        flush()
+        tag("separate-key-save").performScrollTo().performClick()
+        flush()
+        val call = fake.calls.last { it.method == "dictation.setKey" }
+        assertEquals("groq", call.params.jsonObject["provider"]!!.jsonPrimitive.content)
+        assertEquals("example", call.params.jsonObject["key"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun withoutAServerThatDictatesThePageSaysWhatToDo() {
         openSettings("dictation")
         awaitTag("dictation-settings")

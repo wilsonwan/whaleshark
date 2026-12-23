@@ -9,7 +9,8 @@ import {
 import { readMachineName } from "../machine.ts";
 import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
-import { CloudAccess } from "./cloud-access.ts";
+import type { FeatureKeys } from "../cloud-keys.ts";
+import type { CloudAccess } from "./cloud-access.ts";
 import { createCloudTranscriber, providers } from "./cloud-providers.ts";
 import { ProviderReplyError } from "./cloud-request.ts";
 import type { DictationHold } from "./dictation.ts";
@@ -33,11 +34,13 @@ export function cloudOffer(provider: CloudProvider) {
 
 export class Cloud {
   readonly access: CloudAccess;
+  readonly #keys: FeatureKeys;
   readonly #clock: SessionClock;
   readonly #active = new Map<AbortController, { choice: CloudChoice; events?: CloudEvents }>();
 
-  constructor(folder: string, log: (line: string) => void, clock: SessionClock) {
-    this.access = new CloudAccess(folder, "dictation", log);
+  constructor(keys: FeatureKeys, clock: SessionClock) {
+    this.#keys = keys;
+    this.access = keys.access;
     this.#clock = clock;
   }
 
@@ -51,12 +54,16 @@ export class Cloud {
       cloudFallback,
       customAddress,
       voiceDetection,
-      providers: cloudProviders.map((id) => ({
-        id,
-        model: cloudModels[id] ?? providers[id].model,
-        keySet: this.access.readKey(id) !== undefined,
-        consented: this.access.consented(id, customAddress),
-      })),
+      providers: cloudProviders.map((id) => {
+        const keySharing = this.#keys.sharing(id);
+        return {
+          id,
+          model: cloudModels[id] ?? providers[id].model,
+          keySet: this.#keys.read(id) !== undefined,
+          ...(keySharing && { keySharing }),
+          consented: this.access.consented(id, customAddress),
+        };
+      }),
     };
   }
 
@@ -107,7 +114,7 @@ export class Cloud {
         `Allow ${name} in Dictation settings on ${readMachineName()} before dictating with it.`,
       );
     }
-    const key = this.access.readKey(provider);
+    const key = this.#keys.read(provider);
     if (!key)
       throw new MethodError(
         errorCode.cloudKeyMissing,

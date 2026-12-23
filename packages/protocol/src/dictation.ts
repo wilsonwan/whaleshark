@@ -129,6 +129,15 @@ export const cloudModelSchema = z
   .string()
   .regex(/^[A-Za-z0-9._/:-]{1,200}$/, "expected a cloud model name");
 export const customAddressSchema = boundedText(2048);
+/**
+ * How dictation and reading aloud share the key of a company on this computer. `borrowed`: this one
+ * has none and uses the other's. `lent`: the other has none and uses this one's. `separate`: each
+ * has its own. Missing without a key, for a service only one of them has, for `custom`, and from an
+ * older server.
+ */
+export const keySharingSchema = z.enum(["borrowed", "lent", "separate"]);
+export type KeySharing = z.output<typeof keySharingSchema>;
+
 const cloudStateSchema = z.object({
   provider: dictationProviderSchema,
   cloudFallback: z.boolean(),
@@ -137,7 +146,9 @@ const cloudStateSchema = z.object({
     .array(
       z.object({
         id: cloudProviderSchema,
+        /** Whether there is a key to use, also a borrowed one. */
         keySet: z.boolean(),
+        keySharing: keySharingSchema.optional(),
         consented: z.boolean(),
         model: cloudModelSchema.nullable(),
       }),

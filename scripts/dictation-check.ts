@@ -6,6 +6,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { parseArgs } from "node:util";
+import { openCloudKeys } from "../apps/server/src/cloud-keys.ts";
 import { vocabulary } from "../apps/server/src/dictation/correction.ts";
 import { figures, scoreVocabulary } from "../apps/server/src/dictation/vocabulary-score.ts";
 import { frameSamples, PieceCutter } from "../apps/server/src/dictation/pieces.ts";
@@ -558,6 +559,7 @@ export async function runDictationCheck(
   out(`Data folder: ${dataDir}`);
   const dictation = new Dictation({
     dataDir,
+    keys: openCloudKeys(dataDir, (line) => out(`server: ${line}`)).dictation,
     list: modelList,
     program: () => ({ backend: "real" }),
     log: (line) => out(`server: ${line}`),

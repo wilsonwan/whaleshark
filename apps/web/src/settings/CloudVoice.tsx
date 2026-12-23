@@ -6,7 +6,6 @@ import {
   type ReadAloudService,
 } from "@whaleshark/protocol";
 import { useEffect, useRef, useState } from "react";
-import { useDictationOf, useDictationSource, useSpeechMachines } from "../dictation";
 import {
   chooseVoice,
   serviceNames,
@@ -19,7 +18,7 @@ import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/SearchSelect";
-import { CloudDialog, ConsentRow, KeyRow } from "./CloudRows";
+import { CloudDialog, ConsentRow, hasOwnKey, KeyRow } from "./CloudRows";
 import { SettingsRow } from "./SettingsGroup";
 
 type ServiceState = ReadAloudCloud["services"][number];
@@ -27,18 +26,6 @@ type Step = "address" | "key" | "consent";
 
 const serviceLabel = (service: ReadAloudService) =>
   service === "custom" ? "Custom (OpenAI-compatible)" : serviceNames[service];
-
-/** Whether dictation holds a key for the same company on the same computer. */
-function useDictationHasKey(connection: string | undefined, service: ReadAloudService) {
-  const own = useDictationSource();
-  const machine = useSpeechMachines().find(({ id }) => id === connection);
-  const status = useDictationOf(machine?.source ?? own);
-  return (
-    service !== "custom" &&
-    status.status === "available" &&
-    !!status.state.cloud?.providers.some(({ id, keySet }) => id === service && keySet)
-  );
-}
 
 function useSteps() {
   const [pending, setPending] = useState(false);
@@ -64,14 +51,12 @@ export function CloudVoice({
   cloud,
   service,
   machine,
-  connection,
 }: {
   source: ReadAloudSource;
   cloud: ReadAloudCloud;
   service: ServiceState;
   /** The connection's name, as used in a sentence. */
   machine: string;
-  connection: string | undefined;
 }) {
   return (
     <>
@@ -93,7 +78,6 @@ export function CloudVoice({
         address={service.id === "custom" ? cloud.customAddress : undefined}
         service={service}
         machine={machine}
-        connection={connection}
       />
     </>
   );
@@ -104,37 +88,34 @@ function ServiceRows({
   address,
   service,
   machine,
-  connection,
 }: {
   source: ReadAloudSource;
   /** The address of the person's own service, null until typed. Missing for the others. */
   address: string | null | undefined;
   service: ServiceState;
   machine: string;
-  connection: string | undefined;
 }) {
   const { pending, failureOf, clear, run } = useSteps();
   const [asking, setAsking] = useState<{
     kind: "key" | "remove" | "consent";
     opener: HTMLElement | null;
   }>();
-  const dictationHasKey = useDictationHasKey(connection, service.id);
   const name = serviceNames[service.id];
 
   function ask(kind: "key" | "remove" | "consent", opener: HTMLElement | null) {
     clear();
     setAsking({ kind, opener });
   }
-  async function addKey(action: () => Promise<Outcome<void>>, opener: HTMLElement | null) {
-    const saved = await run("key", action);
-    if (saved && !service.keySet && !service.consented && address !== null) ask("consent", opener);
+  async function addKey(key: string, opener: HTMLElement | null) {
+    const saved = await run("key", () => source.setKey({ service: service.id, key }));
+    if (saved && !hasOwnKey(service) && !service.consented && address !== null)
+      ask("consent", opener);
   }
   function submit(key?: string) {
     if (!asking) return;
     const { kind, opener } = asking;
     setAsking(undefined);
-    if (kind === "key" && key)
-      void addKey(() => source.setKey({ service: service.id, key }), opener);
+    if (kind === "key" && key) void addKey(key, opener);
     if (kind === "remove") void run("key", () => source.removeKey({ service: service.id }));
     if (kind === "consent")
       void run("consent", () =>
@@ -161,19 +142,10 @@ function ServiceRows({
       <KeyRow
         name={serviceLabel(service.id)}
         machine={machine}
-        keySet={service.keySet}
+        state={service}
+        other="dictation"
         pending={pending}
         failure={failureOf("key")}
-        offered={
-          dictationHasKey
-            ? {
-                label: "Use dictation's key",
-                line: `No key yet. Dictation has one for ${name}.`,
-                use: (opener) =>
-                  void addKey(() => source.useDictationKey({ service: service.id }), opener),
-              }
-            : undefined
-        }
         onAdd={(opener) => ask("key", opener)}
         onRemove={(opener) => ask("remove", opener)}
       />
@@ -196,7 +168,8 @@ function ServiceRows({
           name={name}
           question={`Send answers to ${name}?`}
           machine={machine}
-          keySet={service.keySet}
+          state={service}
+          other="dictation"
           close={() => setAsking(undefined)}
           submit={submit}
           opener={asking.opener}

@@ -8,6 +8,7 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 import { afterAll, afterEach, expect, test, vi } from "vite-plus/test";
+import { openCloudKeys } from "../cloud-keys.ts";
 import {
   begin,
   closeDictations,
@@ -145,7 +146,12 @@ test("settings survive restart and keep each provider's model when another chang
   allow();
   setKey();
   dictation.configure({ provider: "local", cloudModels: { groq: "override" } });
-  const restored = new Dictation({ ...testDictation({ name: "echo" }), dataDir, log: () => {} });
+  const restored = new Dictation({
+    ...testDictation({ name: "echo" }),
+    dataDir,
+    keys: openCloudKeys(dataDir, () => {}).dictation,
+    log: () => {},
+  });
   try {
     const cloud = restored.state().cloud!;
     expect(cloud).toEqual(dictation.state().cloud);
@@ -188,7 +194,12 @@ test("a saved address must be allowed and a custom model and address are require
       customAddress: "http://10.1.2.3",
     }),
   );
-  const reopened = new Dictation({ ...testDictation({ name: "echo" }), dataDir, log: () => {} });
+  const reopened = new Dictation({
+    ...testDictation({ name: "echo" }),
+    dataDir,
+    keys: openCloudKeys(dataDir, () => {}).dictation,
+    log: () => {},
+  });
   try {
     expect(reopened.state().cloud).toMatchObject({
       provider: "local",
@@ -201,6 +212,21 @@ test("a saved address must be allowed and a custom model and address are require
   } finally {
     await reopened.close();
   }
+});
+
+test("a dictation needs its own consent to use the key from reading aloud", async () => {
+  const { connect, keys } = setup();
+  const client = connect();
+  keys.readAloud.set("groq", randomUUID());
+  client.call("dictation.configure", { provider: "groq" });
+  expect(client.call("dictation.begin").error?.code).toBe("cloud_consent_needed");
+  client.call("dictation.consent", { provider: "groq" });
+  const session = begin(client);
+  expect(session.result.model).toBe("cloud.groq");
+  session.cancel();
+  await session.untilEnded();
+  keys.readAloud.remove("groq");
+  expect(client.call("dictation.begin").error?.code).toBe("cloud_key_missing");
 });
 
 test("the hold sends its word list and chosen model only while consent is stored", async () => {

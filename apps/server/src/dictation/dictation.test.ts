@@ -24,6 +24,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { openCloudKeys } from "../cloud-keys.ts";
 import type { EngineProgram } from "./child-engine.ts";
 import { Dictation } from "./dictation.ts";
 import type { DownloadSource } from "./download-source.ts";
@@ -116,6 +117,7 @@ function setup(options: SetupOptions = {}) {
   const logs: string[] = [];
   const dictation = new Dictation({
     dataDir,
+    keys: openCloudKeys(dataDir, (line) => logs.push(line)).dictation,
     list,
     program,
     source: options.source ?? noNetwork,
@@ -558,6 +560,7 @@ describe("downloads", () => {
     const dataDir = dataFolder();
     const dictation = new Dictation({
       dataDir,
+      keys: openCloudKeys(dataDir, () => {}).dictation,
       list,
       program: () => ({ backend: "fake", script: { name: "echo" } }),
       source: noNetwork,

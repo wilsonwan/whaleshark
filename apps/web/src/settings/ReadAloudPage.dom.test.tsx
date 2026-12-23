@@ -1,18 +1,32 @@
+import type { KeySharing } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
+import type { ReadAloudSource } from "../read-aloud";
 import { readSavedSetting } from "../saved-settings";
 import { failed } from "../sessions";
 import { createWorkspace, openSettings, renderApp } from "../test/app";
 
 beforeEach(() => localStorage.clear());
 
-async function openPage() {
+function shareGroqKey(source: ReadAloudSource, keySharing: KeySharing) {
+  const now = source.status();
+  if (now.status !== "available" || !now.state.cloud) throw new Error("No cloud services");
+  const { cloud } = now.state;
+  const services = cloud.services.map((entry) =>
+    entry.id === "groq" ? { ...entry, keySet: true, keySharing } : entry,
+  );
+  const shared = { ...now, state: { ...now.state, cloud: { ...cloud, services } } };
+  source.status = () => shared;
+}
+
+async function openPage(groqKey?: KeySharing) {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   act(() => openSettings("read-aloud"));
   const page = await screen.findByRole("dialog", { name: "Read aloud" });
   await within(page).findByText("Kokoro 82M · 103 MB · Apache-2.0");
   const source = workspace.tools.get("local")!.readAloud;
+  if (groqKey) shareGroqKey(source, groqKey);
   const box = (name: string) => within(page).getByRole("combobox", { name });
   const choose = async (name: string, option: string | RegExp) => {
     await user.click(box(name));
@@ -72,19 +86,43 @@ test("a key is asked for and then consent, and only then the lists are read", as
   await waitFor(() => expect(within(page).queryByRole("combobox", { name: "Voice" })).toBeNull());
 });
 
-test("dictation's key is offered, and used only when it is pressed", async () => {
-  const { workspace, page, choose, press, source } = await openPage();
-  const copy = vi.spyOn(source, "useDictationKey");
-  await act(() =>
-    workspace.tools.get("local")!.dictation.setKey({ provider: "xai", key: "example" }),
-  );
+test("dictation's key is used with nothing to press, and a separate one can be added", async () => {
+  const { page, choose, press, source, user } = await openPage("borrowed");
+  const setKey = vi.spyOn(source, "setKey");
   await press("A cloud service");
-  await choose("Service", "xAI");
-  expect(within(page).getByText("No key yet. Dictation has one for xAI.")).toBeTruthy();
-  expect(copy).not.toHaveBeenCalled();
-  await press("Use dictation's key");
-  expect(copy).toHaveBeenCalledWith({ service: "xai" });
-  expect(await screen.findByRole("dialog", { name: "Send answers to xAI?" })).toBeTruthy();
+  await choose("Service", "Groq");
+  expect(within(page).getByText("Uses the key from dictation")).toBeTruthy();
+  expect(within(page).getByText("Not allowed")).toBeTruthy();
+  expect(within(page).queryByRole("button", { name: "Remove key" })).toBeNull();
+  await press("Add separate key");
+  const asked = await screen.findByRole("dialog", { name: "Add the Groq key" });
+  await user.type(within(asked).getByLabelText("API key"), "example{Enter}");
+  expect(setKey).toHaveBeenCalledWith({ service: "groq", key: "example" });
+  expect(await screen.findByRole("dialog", { name: "Send answers to Groq?" })).toBeTruthy();
+});
+
+test.each([
+  [
+    "lent",
+    "Key saved on workstation. Dictation uses it too.",
+    "Dictation uses this key too. Without it, neither can use Groq on workstation.",
+  ],
+  ["separate", "Key saved on workstation", "The key from dictation is used from then on."],
+] as const)("removing a %s key says first what dictation has to do with it", async (...row) => {
+  const [sharing, line, warning] = row;
+  const { page, choose, press, source, user } = await openPage(sharing);
+  const removeKey = vi.spyOn(source, "removeKey");
+  await press("A cloud service");
+  await choose("Service", "Groq");
+  expect(within(page).getByText(line)).toBeTruthy();
+  await press("Remove key");
+  const asked = await screen.findByRole("dialog", {
+    name: "Remove the Groq key from workstation?",
+  });
+  expect(within(asked).getByText(warning)).toBeTruthy();
+  expect(removeKey).not.toHaveBeenCalled();
+  await user.click(within(asked).getByRole("button", { name: "Remove" }));
+  expect(removeKey).toHaveBeenCalledWith({ service: "groq" });
 });
 
 test("an own address is typed, and its model and voice too", async () => {

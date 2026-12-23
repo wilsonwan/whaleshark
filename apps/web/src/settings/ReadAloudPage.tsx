@@ -184,7 +184,6 @@ export function ReadAloudPage() {
             cloud={state.cloud}
             service={service}
             machine={inSentence(places.machine?.name ?? "this connection")}
-            connection={places.machine?.id}
           />
         ) : (
           <SettingsRow

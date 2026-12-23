@@ -21,7 +21,6 @@ export interface ReadAloudSource {
   deleteModel(): Promise<Outcome<void>>;
   configure(params: Params<"readAloud.configure">): Promise<Outcome<void>>;
   setKey(params: Params<"readAloud.setKey">): Promise<Outcome<void>>;
-  useDictationKey(params: Params<"readAloud.useDictationKey">): Promise<Outcome<void>>;
   removeKey(params: Params<"readAloud.removeKey">): Promise<Outcome<void>>;
   consent(params: Params<"readAloud.consent">): Promise<Outcome<void>>;
   cloudModels(
@@ -148,7 +147,6 @@ export function createReadAloudServerSource(server: DesktopServer): ReadAloudSou
     deleteModel: () => done("readAloud.deleteModel", {}),
     configure: (params) => done("readAloud.configure", params),
     setKey: (params) => done("readAloud.setKey", params),
-    useDictationKey: (params) => done("readAloud.useDictationKey", params),
     removeKey: (params) => done("readAloud.removeKey", params),
     consent: (params) => done("readAloud.consent", params),
     cloudModels: (params) => request("readAloud.cloudModels", params),

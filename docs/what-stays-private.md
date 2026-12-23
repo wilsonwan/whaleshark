@@ -32,6 +32,8 @@ your own computers.
 - **Read aloud**, if you choose **A cloud service**, sends the text of the answers you listen to, also
   in a voice conversation, to the company you choose. It may charge you for that. The computer you
   choose holds the key and sends the text.
+- **One key for each company** serves both dictation and read aloud on a computer, unless you add a
+  separate one. You still allow each of the two on its own. A custom address never shares its key.
 - **GitHub** gets what you publish, and is asked about the pull requests of your projects, if you are
   signed in there.
 - **Git** can contact the place your project comes from, for example before it makes a worktree.

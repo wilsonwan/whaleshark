@@ -12,7 +12,7 @@ import { useDictationSource, type CloudSettings } from "../dictation/source";
 import type { Outcome } from "../sessions";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/SearchSelect";
-import { CloudDialog, ConsentRow, KeyRow } from "./CloudRows";
+import { CloudDialog, ConsentRow, hasOwnKey, KeyRow } from "./CloudRows";
 import { SettingsRow } from "./SettingsGroup";
 
 type Entry = CloudSettings["providers"][number];
@@ -183,7 +183,8 @@ function ProviderFields({
       <KeyRow
         name={providerLabel(entry.id)}
         machine={machine}
-        keySet={entry.keySet}
+        state={entry}
+        other="readAloud"
         pending={pending}
         failure={error("key") ?? error("remove")}
         onAdd={(opener) => show({ kind: "key", provider: entry.id }, opener)}
@@ -288,7 +289,7 @@ export function Transcription({
   function submit(key?: string) {
     if (!prompt) return;
     const { provider, opener } = prompt;
-    const adding = !showing?.keySet;
+    const adding = !showing || !hasOwnKey(showing);
     setPrompt(undefined);
     if (prompt.kind === "key" && key)
       void run("key", provider, () => source.setKey({ provider, key })).then((saved) => {
@@ -337,7 +338,8 @@ export function Transcription({
           name={providerNames[prompt.provider]}
           question={`Send dictation to ${providerNames[prompt.provider]}?`}
           machine={machine}
-          keySet={showing.keySet}
+          state={showing}
+          other="readAloud"
           close={() => setPrompt(undefined)}
           submit={submit}
           opener={prompt.opener}
