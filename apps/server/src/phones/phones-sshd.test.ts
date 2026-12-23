@@ -94,8 +94,8 @@ describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 
       return { phone, shared, ended, again };
     };
     const [attached, busy, other] = [await open("one"), await open("two"), await open("three")];
-    await attached.phone.attach(attached.shared);
-    await other.phone.attach(other.shared);
+    for (const { phone, shared } of [attached, other])
+      await (await phone.attach(shared)).client.call("ping", {});
     const command = busy.phone.spawn(busy.shared, "echo on; cat");
     await new Promise((resolve) => command.stdout?.once("data", resolve));
     expect(await list(app)).toMatchObject([
@@ -185,6 +185,7 @@ describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 
     const phone = holder();
     await letIn(app, phone);
     await phone.attach();
+    await change(app, "connected");
     expect(await list(app)).toMatchObject([{ connected: true }]);
     await stop(server);
 
@@ -202,7 +203,7 @@ describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 
 
     installProgram(home, entryPath, dataDir);
     await start("phones");
-    await phone.attach();
+    await (await phone.attach()).client.call("ping", {});
     expect(await list(await connect())).toMatchObject([{ name: "Pixel", connected: true }]);
   });
 });
