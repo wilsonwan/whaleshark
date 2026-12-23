@@ -15,7 +15,7 @@ import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { Ago, elapsed, resultTone } from "./Rows";
 import { CommitHash } from "./ItemDetails";
-import { DetailSection, ItemColumns } from "./ItemFrame";
+import { DetailSection, ItemColumns } from "../ui/ItemColumns";
 import { Log } from "./Log";
 
 type Ran = ForgeJob | ForgeJob["steps"][number];

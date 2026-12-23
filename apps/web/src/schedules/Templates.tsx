@@ -1,4 +1,5 @@
-import { FileCode } from "lucide-react";
+import { FileCode, Sparkles } from "lucide-react";
+import { MenuItem } from "../ui/Menu";
 import type { Draft } from "./Editor";
 import { localZone } from "./form";
 import { templates, templateTime, type Template } from "./template-list";
@@ -42,4 +43,18 @@ export function TemplateGrid({ choose }: { choose: (draft: Draft) => void }) {
       ))}
     </ul>
   );
+}
+
+export function TemplateItems({ choose }: { choose: (draft: Draft) => void }) {
+  const now = Date.now();
+  return templates.map((template) => (
+    <MenuItem
+      key={template.id}
+      icon={<Sparkles />}
+      detail={`${template.line} · ${whenText(templateTime(template.when, now, localZone()), now)}`}
+      onClick={() => choose(draftOf(template))}
+    >
+      {template.name}
+    </MenuItem>
+  ));
 }

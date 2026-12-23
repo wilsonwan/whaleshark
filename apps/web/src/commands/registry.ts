@@ -72,6 +72,7 @@ import {
   openSettings,
 } from "../shell/overlays";
 import { openHelp } from "../help/dialogs";
+import { columnFocus } from "../ui/ListDetail";
 import { matchesShortcut } from "./shortcuts";
 
 export interface Command {
@@ -184,6 +185,7 @@ export const commands: readonly Command[] = [
     words: ["schedule", "schedules", "scheduled", "timer", "repeat"],
     available: always,
     run: () => showView({ kind: "schedules", machine: scheduleMachine() }),
+    focusAfter: () => columnFocus(document) ?? null,
   },
   {
     id: "bots.open",

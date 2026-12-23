@@ -14,7 +14,8 @@ type Method = keyof typeof scheduleMethods;
 type Request = <M extends Method>(method: M, params: Params<M>) => Promise<RequestOutcome<M>>;
 type Summary = Extract<Entity, { kind: "schedule" }>;
 export type Row = Omit<Summary, "data"> & { data: Exclude<Summary["data"], { removed: true }> };
-export type Detail = Omit<Schedule, "check" | "prompt"> & { waiting: boolean };
+/** An automation as last read. `waiting` says that an older server holds back its script. */
+export type Detail = Schedule & { waiting: boolean };
 export const updateAdvice = "Update the server on this connection to use automations.";
 export const oldScriptAdvice =
   "The script does not run yet. Whaleshark on this computer is older and waits for an approval that this app no longer asks for. Update it there, then turn this on.";
@@ -28,8 +29,14 @@ export class ScheduleError extends Error {
   }
 }
 
-export function overview({ prompt: _prompt, check, ...rest }: Schedule): Detail {
-  return { ...rest, waiting: !!check && !check.approved };
+export const detailOf = (schedule: Schedule): Detail => ({
+  ...schedule,
+  waiting: !!schedule.check && !schedule.check.approved,
+});
+
+export interface RunPage {
+  runs: ScheduleRun[];
+  more: boolean;
 }
 
 export function createSchedules(request: Request, sample = false) {
@@ -41,6 +48,9 @@ export function createSchedules(request: Request, sample = false) {
   const pending = new Set<string>();
   const awaitingSummary = new Set<string>();
   const known = new Map<string, Detail>();
+  /** The generation each of `known` was read in. A server that was updated may read it anew. */
+  const readIn = new Map<string, number>();
+  const firstRuns = new Map<string, RunPage>();
   let notice = "";
   const read = () => ({
     rows,
@@ -59,6 +69,17 @@ export function createSchedules(request: Request, sample = false) {
   function publish() {
     snapshot = read();
     for (const listen of listeners) listen();
+  }
+  function keep(schedule: Schedule) {
+    const detail = detailOf(schedule);
+    known.set(schedule.id, detail);
+    readIn.set(schedule.id, generation);
+    return detail;
+  }
+  function forget(id: string) {
+    known.delete(id);
+    readIn.delete(id);
+    firstRuns.delete(id);
   }
   let active = 0;
   const queue = new Set<() => void>();
@@ -106,10 +127,10 @@ export function createSchedules(request: Request, sample = false) {
       awaitingSummary.delete(entity.id);
       if ("removed" in entity.data) {
         rows.delete(entity.id);
-        known.delete(entity.id);
+        forget(entity.id);
       } else rows.set(entity.id, { ...entity, data: entity.data });
     }
-    if (reset) for (const id of known.keys()) if (!rows.has(id)) known.delete(id);
+    if (reset) for (const id of known.keys()) if (!rows.has(id)) forget(id);
     if (changed) {
       if (rows.size > 100) {
         rows = new Map([...rows].slice(-100));
@@ -178,18 +199,18 @@ export function createSchedules(request: Request, sample = false) {
       return schedule;
     });
   }
-  function detail(row: Row, signal: AbortSignal) {
+  /** The automation of a row, read once for as long as the row says it did not change. */
+  function detail(row: Row, signal: AbortSignal): Promise<Detail> {
+    const held = known.get(row.id);
+    if (held && held.updatedAt === row.data.updatedAt && readIn.get(row.id) === generation)
+      return Promise.resolve(held);
     let entry = shared.get(row);
     if (!entry) {
       const controller = new AbortController();
       entry = {
         controller,
         users: 0,
-        read: get(row, controller.signal).then((schedule) => {
-          const detail = overview(schedule);
-          known.set(row.id, detail);
-          return detail;
-        }),
+        read: get(row, controller.signal).then(keep),
       };
       shared.set(row, entry);
     }
@@ -230,6 +251,7 @@ export function createSchedules(request: Request, sample = false) {
         rows.get(key) === row
       )
         awaitingSummary.add(key);
+      if ("schedule" in result && version === generation) keep(result.schedule);
       return result;
     } catch (error) {
       if (error instanceof ScheduleError && error.code === "lost") {
@@ -249,10 +271,19 @@ export function createSchedules(request: Request, sample = false) {
     get,
     detail,
     write,
-    runs: (row: Row, signal: AbortSignal, before?: string, limit = 50) =>
-      limited(row, signal, () =>
-        call("schedules.runs", { id: row.id, limit, ...(before && { before }) }),
-      ),
+    /** Fifty runs, newest first, of those before `before`. */
+    runs: (row: Row, signal: AbortSignal, before?: string): Promise<RunPage> =>
+      limited(row, signal, async () => {
+        const page = await call("schedules.runs", {
+          id: row.id,
+          limit: 50,
+          ...(before && { before }),
+        });
+        if (!before) firstRuns.set(row.id, page);
+        return page;
+      }),
+    /** The newest runs last read for an automation, kept while its connection is away. */
+    knownRuns: (id: string) => firstRuns.get(id),
     /** The details last read for an automation, kept while its connection is away. */
     known: (id: string) => known.get(id),
     snapshot: () => snapshot,

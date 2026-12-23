@@ -4,16 +4,13 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";
 import { Editor, type Draft } from "./Editor";
-import { TemplateGrid } from "./Templates";
 import { changes, sameContent, type Definition } from "./form";
 import { ScheduleError, type Row, type Schedules } from "./source";
 export type Action =
   | { kind: "new"; draft?: Draft }
-  | { kind: "templates" }
   | { kind: "edit" | "delete"; row: Row; name: string };
 const titles = {
   new: "New automation",
-  templates: "Start from a template",
   edit: "Edit automation",
   delete: "Delete automation",
 };
@@ -23,14 +20,16 @@ export function Actions({
   action,
   unavailable,
   close,
-  start,
+  created,
+  deleted,
   focus,
 }: {
   store: Schedules;
   action: Action;
   unavailable: boolean;
   close: () => void;
-  start: (draft: Draft) => void;
+  created: (id: string) => void;
+  deleted: (id: string) => void;
   focus: () => HTMLElement | null;
 }) {
   const { kind } = action;
@@ -70,11 +69,14 @@ export function Actions({
     if (busy) return;
     report("");
     try {
-      if (kind === "new" && value) await store.write(undefined, "schedules.create", value);
-      else if (!current) return;
-      else if (kind === "delete" && !changed)
+      if (kind === "new" && value) {
+        const { schedule } = await store.write(undefined, "schedules.create", value);
+        created(schedule.id);
+      } else if (!current) return;
+      else if (kind === "delete" && !changed) {
         await store.write(current, "schedules.delete", { id: current.id });
-      else if (kind === "edit" && schedule && value) {
+        deleted(current.id);
+      } else if (kind === "edit" && schedule && value) {
         const patch = changes(value, schedule);
         if (Object.keys(patch).length)
           await store.write(current, "schedules.update", {
@@ -102,9 +104,7 @@ export function Actions({
       }}
     >
       {unavailable && <p role="status">Automations are unavailable. Saving is disabled.</p>}
-      {kind === "templates" ? (
-        <TemplateGrid choose={start} />
-      ) : kind !== "new" && !current && !unavailable && !base ? (
+      {kind !== "new" && !current && !unavailable && !base ? (
         <p role="alert">This automation was removed.</p>
       ) : (
         <>

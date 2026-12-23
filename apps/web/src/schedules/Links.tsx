@@ -1,12 +1,9 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
-import { scheduleIdSchema, type Schedule } from "@whaleshark/protocol";
-import { useKnownAgent } from "../new-session/agents";
+import { scheduleIdSchema } from "@whaleshark/protocol";
 import { showView } from "../history/history";
 import {
-  projectName,
   useSessionReference,
   useSource,
-  useSourceState,
   type SessionSource,
   displayTitle,
   openSession,
@@ -18,62 +15,21 @@ import { ScheduleError, type Row, type Schedules, type Detail } from "./source";
 export function whole(source: SessionSource, id: string) {
   return source.forMachine ? source.machineId + "/" + id : id;
 }
-export function SessionLink({ id, plain = false }: { id: string; plain?: boolean }) {
+export function SessionLink({ id }: { id: string }) {
   const scope = useSource();
   const key = whole(scope, id);
   const { state } = useSessionReference(key);
   const session = state?.sessions.find((s) => s.id === key);
-  const title = (
-    <>
-      <Revealed text={displayTitle(session?.title ?? "")} controls />
-      {session?.archivedAt !== null ? " (archived)" : ""}
-    </>
-  );
-  return session ? (
-    plain ? (
-      <button
-        type="button"
-        className="text-primary underline decoration-line-strong underline-offset-2 hover:decoration-current"
-        onClick={() => openSession(scope, session)}
-      >
-        {title}
-      </button>
-    ) : (
-      <Button onClick={() => openSession(scope, session)}>{title}</Button>
-    )
-  ) : (
-    <>another session</>
-  );
-}
-export function Target({ target, createdBy }: Pick<Schedule, "target" | "createdBy">) {
-  const source = useSource();
-  const state = useSourceState();
-  const agent = useKnownAgent(source, target.kind === "new" ? target.agent : "");
+  if (!session) return <>another session</>;
   return (
-    <>
-      <div>
-        {target.kind === "self" ? (
-          <>
-            Continues <SessionLink id={target.session} />
-          </>
-        ) : (
-          <>
-            New session in{" "}
-            <Revealed text={projectName(state, whole(source, target.project))} controls /> with{" "}
-            <Revealed text={agent?.name ?? target.agent} controls />
-          </>
-        )}
-      </div>
-      <div>
-        {createdBy.kind === "person" ? (
-          "You"
-        ) : (
-          <>
-            Agent in <SessionLink id={createdBy.session} />
-          </>
-        )}
-      </div>
-    </>
+    <button
+      type="button"
+      className="text-left text-primary underline decoration-line-strong underline-offset-2 hover:decoration-current"
+      onClick={() => openSession(scope, session)}
+    >
+      <Revealed text={displayTitle(session.title)} controls />
+      {session.archivedAt !== null ? " (archived)" : ""}
+    </button>
   );
 }
 

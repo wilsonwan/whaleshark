@@ -22,6 +22,7 @@ import { Dialog, DialogClose } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { SuggestField, SuggestList } from "../ui/SuggestField";
+import { DetailSection, ItemColumns } from "../ui/ItemColumns";
 import { KeyHint } from "../ui/KeyHint";
 import { ListDetail, moveAmongRows, useListBeside } from "../ui/ListDetail";
 import { Menu, MenuCheckboxItem, MenuGroup, MenuItem, MenuSeparator } from "../ui/Menu";
@@ -65,6 +66,7 @@ export const componentNames = [
   "Section heading",
   "Card that needs the owner",
   "List with details",
+  "Item with a column of details",
 ] as const;
 
 type ComponentName = (typeof componentNames)[number];
@@ -481,6 +483,18 @@ export function Specimens() {
             <MenuItem icon={<Trash2 />}>{longLabel}</MenuItem>
           </Menu>
         </Example>
+        <Example label="Wide, with a line of detail below each name">
+          <Menu wide trigger={<Button>New automation</Button>}>
+            <MenuItem icon={<Plus />}>Blank automation</MenuItem>
+            <MenuSeparator />
+            <MenuItem icon={<Sun />} detail="What changed overnight · Every weekday at 08:30">
+              Morning briefing
+            </MenuItem>
+            <MenuItem icon={<Moon />} detail={longLabel}>
+              Nightly tests
+            </MenuItem>
+          </Menu>
+        </Example>
         <Example label="Disabled trigger">
           <Menu trigger={<Button disabled>Session</Button>}>
             <MenuItem>Rename</MenuItem>
@@ -644,6 +658,15 @@ export function Specimens() {
           <ListDetailSample className="w-100" />
         </Example>
       </Specimen>
+
+      <Specimen name="Item with a column of details">
+        <Example label="Room for the column">
+          <ItemColumnsSample className="w-240" />
+        </Example>
+        <Example label="No room: the details lie below">
+          <ItemColumnsSample className="w-100" />
+        </Example>
+      </Specimen>
     </div>
   );
 }
@@ -666,6 +689,24 @@ function PopoverSample() {
       <Switch label="Automatic sweep" />
       <p className="text-small text-muted">Merged worktrees are removed after a week.</p>
     </Popover>
+  );
+}
+
+function ItemColumnsSample({ className }: { className: string }) {
+  return (
+    <div className={cx("@container max-w-full", className)}>
+      <ItemColumns
+        main={<p>Look for new versions of our packages, and run the tests with them.</p>}
+        aside={
+          <>
+            <DetailSection title="Project" edit={{ label: "Edit project", run: noop }}>
+              <span className="text-small">shop-api</span>
+            </DetailSection>
+            <DetailSection title="Labels" empty />
+          </>
+        }
+      />
+    </div>
   );
 }
 

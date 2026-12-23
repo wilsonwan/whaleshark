@@ -617,11 +617,7 @@ export function Shell({
               ) : view.kind === "forge" && forge ? (
                 <Forge view={view} navigation={forge} directory={directory} />
               ) : view.kind === "schedules" ? (
-                <SchedulesView
-                  key={scope.routeKey ?? view.machine}
-                  machine={view.machine}
-                  linked={view.id}
-                />
+                <SchedulesView key={scope.routeKey ?? view.machine} view={view} />
               ) : shown ? (
                 <SessionView session={shown.session} />
               ) : (
