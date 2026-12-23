@@ -384,7 +384,7 @@ internal fun GettingStarted(
                         }
                 },
             ) {
-                machine?.sessions?.let { CloneNotices(it, connection, modifier = Modifier) }
+                machine?.sessions?.let { CloneNotices(it, connection) }
             }
         StartStep.NOTIFICATIONS -> {
             fun finish() {

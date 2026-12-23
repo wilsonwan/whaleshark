@@ -699,6 +699,10 @@ internal fun ShellScreen(shell: Shell) {
                                             CloneNotices(
                                                 it,
                                                 added.state() as? MachineState.Connected,
+                                                Modifier.padding(
+                                                    horizontal = 16.dp,
+                                                    vertical = 8.dp,
+                                                ),
                                                 added.name.takeIf { all.size > 1 },
                                             )
                                         }

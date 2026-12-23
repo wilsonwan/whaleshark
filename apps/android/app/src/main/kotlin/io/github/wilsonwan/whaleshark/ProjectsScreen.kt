@@ -99,7 +99,11 @@ internal fun ProjectsScreen(
                 val highlighted = projects.highlight
                 val index = rows.indexOfFirst { it.id == highlighted }
                 LaunchedEffect(highlighted, index) { if (index >= 0) list.scrollToItem(index) }
-                CloneNotices(machine.sessions, connection)
+                CloneNotices(
+                    machine.sessions,
+                    connection,
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
                 if (rows.isEmpty() && connection != null) {
                     Quiet(LineIcons.folder, "No projects on ${machine.name} yet.")
                 }

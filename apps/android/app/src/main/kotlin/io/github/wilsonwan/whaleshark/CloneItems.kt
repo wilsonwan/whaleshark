@@ -120,8 +120,8 @@ private fun Progress(state: CloneState.Running) {
 internal fun CloneNotices(
     machine: MachineSessions,
     connection: Connected?,
+    modifier: Modifier = Modifier,
     computer: String? = null,
-    modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
 ) {
     for (clone in machine.clones.open) key(clone.id) {
         CloneItem(machine, clone, connection, modifier, computer) {
