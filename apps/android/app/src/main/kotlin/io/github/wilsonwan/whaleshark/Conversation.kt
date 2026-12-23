@@ -126,6 +126,7 @@ internal fun Conversation(
             }
         }
     var returning by rememberSaveable { mutableStateOf(false) }
+    var toEnd by remember(store) { mutableStateOf(false) }
     LaunchedEffect(store, list) {
         store.snapshot
             .runningFold(Page(TimelineSnapshot())) { previous, snapshot ->
@@ -137,17 +138,14 @@ internal fun Conversation(
             .collect { next ->
                 val old = page.snapshot
                 val fresh = next.snapshot
-                val follow = returning || near
-                page = next
                 if (
-                    follow &&
+                    (returning || near) &&
                         !fresh.detached &&
                         fresh.cursor != null &&
                         (old.items !== fresh.items || returning)
-                ) {
-                    list.requestScrollToItem(counted(next))
-                    returning = false
-                }
+                )
+                    toEnd = true
+                page = next
             }
     }
     val displayed = page
@@ -156,6 +154,14 @@ internal fun Conversation(
         remember(displayed, connected, works, pulls) {
             displayed.rows.shown(connected, works).withLinks(pulls)
         }
+    DisposableEffect(toEnd) {
+        if (toEnd) {
+            list.requestScrollToItem(counted(page))
+            returning = false
+            toEnd = false
+        }
+        onDispose {}
+    }
     DisposableEffect(pulls) {
         if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         onDispose {}
