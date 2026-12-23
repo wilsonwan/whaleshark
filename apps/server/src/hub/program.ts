@@ -1,7 +1,8 @@
 export const hubTakeStates = ["taken", "gone", "not-running", "busy", "invalid"] as const;
 export type HubTakeState = (typeof hubTakeStates)[number];
 
-export const hubTakeLine = (state: HubTakeState) => `WHALESHARK-HUB 1 ${state}\n`;
+/** `open` comes before the bytes of the MCP servers, and every other state ends the program. */
+export const hubTakeLine = (state: HubTakeState | "open") => `WHALESHARK-HUB 1 ${state}\n`;
 
 /** Reads the line above from what the program printed, whatever a login shell printed before it. */
 export function readHubTakeLine(output: string): HubTakeState | undefined {
@@ -11,3 +12,18 @@ export function readHubTakeLine(output: string): HubTakeState | undefined {
 
 /** The most bytes on the line that hands notices over. A full batch takes less. */
 export const maxHubTakeBytes = 256 * 1024;
+
+/** What a computer asks its key's program for to use the MCP servers. Every other word hands notices over. */
+export const hubMcpWord = "hub-mcp";
+/** The socket in the data folder of the hub that the program passes these requests to. */
+export const hubSocketName = "hub.sock";
+
+const memberPrefix = "WHALESHARK-MEMBER 1 ";
+
+/** Names the line of the key to the server, before any byte of the computer. */
+export const memberGreeting = (line: string) => `${memberPrefix}${line}\n`;
+
+export function memberIn(greeting: string): string | undefined {
+  const line = greeting.startsWith(memberPrefix) ? greeting.slice(memberPrefix.length) : "";
+  return /^[0-9a-f]{32}$/.test(line) ? line : undefined;
+}

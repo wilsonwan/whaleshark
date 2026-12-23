@@ -57,6 +57,7 @@ let id: string,
   tools: AdapterTools,
   logs: string[],
   notices: string[],
+  used: string[],
   transport: Http;
 let docs: Awaited<ReturnType<typeof httpDocs>>, resolve: Resolve;
 const rotate = (value: string | null) =>
@@ -80,6 +81,7 @@ beforeEach(async () => {
   clock = new TestClock();
   logs = [];
   notices = [];
+  used = [];
   given = randomUUID();
   secret = randomUUID();
   resolve = async () => [{ address: "127.0.0.1", family: 4 }];
@@ -117,6 +119,7 @@ beforeEach(async () => {
     resolve: (host) => resolve(host),
     notice: (_, text) => notices.push(text),
     trusted: () => false,
+    used: (server) => used.push(server),
     processes: { add: vi.fn(), remove: vi.fn() },
   });
   tools = grant();
@@ -206,6 +209,7 @@ test.each([false, true])(
     expect(await events(await send(tool, link))).toEqual([
       { jsonrpc: "2.0", id: 1, result: { received: tool } },
     ]);
+    expect(used).toEqual([id]);
     expect((await send(info, link)).status).toBe(202);
     expect(docs.received[4]?.body).toEqual(info);
     expect((await send(null, link, "GET")).status).toBe(405);

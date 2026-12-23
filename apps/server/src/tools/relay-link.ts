@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { ServerResponse } from "node:http";
 import type { Writable } from "node:stream";
 import { HttpTransport, type HttpOptions } from "./http-transport.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
@@ -16,6 +15,13 @@ import {
 import { decodeMessage, isId, validResult, type Id, type Message } from "./relay-message.ts";
 
 export { startMs, replyMs };
+
+/** Where the answer to one request goes: a `ServerResponse`, or what stands in for one. */
+export interface RelayAnswer extends Writable {
+  readonly headersSent: boolean;
+  writeHead(status: number, headers?: Record<string, string>): this;
+  flushHeaders(): void;
+}
 export const maxRequests = 16;
 const badLink = "The MCP server connection ended.";
 const tooMany = "Too many unanswered MCP requests.";
@@ -24,7 +30,7 @@ const event = (text: string) => "event: message\ndata: " + text + "\n\n";
 function failure(id: Id, message: string) {
   return JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message } });
 }
-export function refuse(res: ServerResponse, id: Id, message: string) {
+export function refuse(res: RelayAnswer, id: Id, message: string) {
   res.writeHead(200, { "Content-Type": "application/json" }).end(failure(id, message));
 }
 
@@ -174,7 +180,7 @@ export class RelayLink {
   }
 
   handle(
-    res: ServerResponse,
+    res: RelayAnswer,
     method: string,
     version: string | undefined,
     body: ReturnType<typeof decodeMessage>,
@@ -311,14 +317,14 @@ export class RelayLink {
     );
   }
 
-  #stream(res: ServerResponse) {
+  #stream(res: RelayAnswer) {
     const stream = new RelayWriter(res);
     this.#writers.add(stream);
     res.once("close", () => this.#writers.delete(stream));
     return stream;
   }
 
-  #write(text: string, id?: Id, res?: ServerResponse, replyTo?: string) {
+  #write(text: string, id?: Id, res?: RelayAnswer, replyTo?: string) {
     const request = id === undefined ? undefined : key(id);
     if (this.#http) {
       const release = this.#buffers.hold(Buffer.byteLength(text));
@@ -410,7 +416,7 @@ export class RelayLink {
           this.#phase = "initialized";
           this.#options.established?.();
         }
-        const res = stream.stream as ServerResponse;
+        const res = stream.stream as RelayAnswer;
         res.writeHead(200, { ...headers, ...(this.id && { "Mcp-Session-Id": this.id }) });
         this.#flush(stream);
       }
@@ -493,7 +499,7 @@ export class RelayLink {
     for (const [id, request] of this.#client) {
       this.#finish(this.#client, id);
       if (!request.stream) continue;
-      const res = request.stream.stream as ServerResponse;
+      const res = request.stream.stream as RelayAnswer;
       this.#writers.delete(request.stream);
       request.stream.clear();
       if (res.destroyed) continue;

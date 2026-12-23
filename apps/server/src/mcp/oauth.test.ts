@@ -129,6 +129,7 @@ beforeEach(async () => {
         setAwakeProblem: vi.fn(),
       },
       tools: {
+        url: endpoint.url,
         containsToken: (text) => endpoint.containsToken(text),
         serve: (options) => {
           service = endpoint.serve(options);

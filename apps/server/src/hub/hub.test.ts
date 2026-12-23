@@ -138,7 +138,7 @@ function computer(
         },
       } as unknown as EntityChange),
     restart: () => {
-      hub.stop();
+      void hub.stop();
       return computer(id, { ssh, db, clock, ...more }, { chosen, name });
     },
   };
