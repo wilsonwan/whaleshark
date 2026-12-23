@@ -6,18 +6,27 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -26,15 +35,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import kotlin.math.roundToInt
 
 internal val pullFull = 64.dp
 internal val pullRest = 58.dp
 private val pullMost = 96.dp
+private val discSize = 40.dp
 private val ringSize = 24.dp
 private const val RING_TURN = 900
 private const val RING_ARC = 0.72f
@@ -56,7 +67,7 @@ internal fun Modifier.refreshes(refresh: Refresh?) =
                 )
         }
 
-/** How far the list of a page is pulled down, in pixels. */
+/** How far the ring of a list is pulled down, in pixels. */
 @Stable
 internal class PullState {
     var distance by mutableFloatStateOf(0f)
@@ -80,7 +91,7 @@ internal class PullState {
     /** From 0 to 1, where letting go refreshes. */
     fun progress() = (distance / full).coerceAtMost(1f)
 
-    /** Beyond the full pull the list follows the finger at half its speed. */
+    /** Beyond the full pull the ring follows the finger at half its speed. */
     fun pull(pixels: Float) {
         held = true
         val far = distance + if (distance >= full) pixels / 2 else pixels
@@ -116,41 +127,52 @@ internal class PullState {
     }
 }
 
-/**
- * A list that makes room for the ring above it while it is pulled or refreshes. It is only as high
- * as its list where the [modifier] lets it.
- */
+/** Gives a drag on a list first to a pull that goes on, and to a new one where the list ends. */
+private class PullScroll(private val pull: PullState, private val refresh: () -> Refresh?) :
+    NestedScrollConnection {
+    override fun onPreScroll(available: Offset, source: NestedScrollSource) =
+        if (available.y < 0) Offset(0f, pull.push(available.y)) else Offset.Zero
+
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource,
+    ): Offset {
+        if (available.y <= 0 || source != NestedScrollSource.UserInput || refresh()?.going != false)
+            return Offset.Zero
+        pull.pull(available.y)
+        return available.copy(x = 0f)
+    }
+
+    override suspend fun onPreFling(available: Velocity) =
+        if (pull.release { refresh()?.start() }) available else Velocity.Zero
+}
+
+/** A list that stays in its place while it is pulled or refreshes, with the ring over its top. */
 @Composable
 internal fun PullArea(
-    pull: PullState,
     refresh: Refresh?,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
     val going = refresh?.going == true
+    val current = rememberUpdatedState(refresh)
+    val pull = remember { PullState() }
+    val scroll = remember(pull) { PullScroll(pull) { current.value } }
     SideEffect { pull.measure(density) }
     LaunchedEffect(pull, going, pull.releases, density) { pull.settle(going, density) }
-    Layout(
-        contents = listOf({ if (pull.shown) PullRing(pull, going) }, { Box { content() } }),
-        modifier = modifier.clipToBounds(),
-    ) { (ring, list), constraints ->
-        val distance = pull.distance.roundToInt()
-        val room = (constraints.maxHeight - distance).coerceAtLeast(0)
-        val least = (constraints.minHeight - distance).coerceAtLeast(0)
-        val width = constraints.maxWidth
-        val body = list.first().measure(Constraints(width, width, least, room))
-        val mark = ring.firstOrNull()?.measure(Constraints())
-        layout(width, constraints.constrainHeight(body.height + distance)) {
-            mark?.place((width - mark.width) / 2, (distance - mark.height) / 2)
-            body.place(0, distance)
-        }
+    Box(modifier.nestedScroll(scroll).clipToBounds()) {
+        content()
+        PullRing(pull, going, Modifier.align(Alignment.TopCenter))
     }
 }
 
 @Composable
-private fun PullRing(pull: PullState, going: Boolean) {
+private fun PullRing(pull: PullState, going: Boolean, modifier: Modifier) {
+    if (!pull.shown) return
     val colors = MaterialTheme.colorScheme
+    val look = LocalLookColors.current
     val turn =
         if (going)
             rememberInfiniteTransition("refresh")
@@ -164,7 +186,13 @@ private fun PullRing(pull: PullState, going: Boolean) {
     val track = colors.surfaceContainerHigh
     val arc = colors.primary
     Box(
-        Modifier.size(ringSize)
+        modifier
+            .offset { IntOffset(0, (pull.distance - discSize.toPx()).roundToInt()) }
+            .size(discSize)
+            .shadow(3.dp, CircleShape)
+            .background(look.box, CircleShape)
+            .border(1.dp, look.boxLine, CircleShape)
+            .padding((discSize - ringSize) / 2)
             .testTag("refresh-ring")
             .semantics {
                 if (going) {

@@ -54,7 +54,6 @@ internal data class HomeFilter(
 /** Kept above the list, which moves to another place in the window when the phone unfolds. */
 internal class HomeView(
     val listState: LazyListState,
-    val title: TitleState,
     earlier: MutableState<Boolean?>,
     snoozed: MutableState<Boolean>,
     search: MutableState<String?>,
@@ -66,20 +65,16 @@ internal class HomeView(
     /** Null while there is no search. */
     var search by search
 
-    fun toTop() {
-        listState.requestScrollToItem(0)
-        title.expand()
-    }
+    fun toTop() = listState.requestScrollToItem(0)
 }
 
 @Composable
 internal fun rememberHomeView(): HomeView {
     val listState = rememberLazyListState()
-    val title = rememberTitleState()
     val earlier = rememberSaveable { mutableStateOf<Boolean?>(null) }
     val snoozed = rememberSaveable { mutableStateOf(false) }
     val search = rememberSaveable { mutableStateOf<String?>(null) }
-    return remember(listState) { HomeView(listState, title, earlier, snoozed, search) }
+    return remember(listState) { HomeView(listState, earlier, snoozed, search) }
 }
 
 internal class HomeActions(
@@ -207,7 +202,6 @@ internal fun HomePane(
                     view.search = null
                 }
             },
-        state = view.title,
         refresh = actions.refresh,
         bottom = start?.let { it.open },
     ) {

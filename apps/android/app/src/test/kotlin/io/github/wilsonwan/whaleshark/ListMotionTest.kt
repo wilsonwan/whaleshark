@@ -99,14 +99,21 @@ class ListMotionTest : ShellFixture() {
         val rows = composed["SessionItem"] ?: 0
         assertTrue("$composed", rows <= most)
         for (part in
-            listOf("HomePane", "TabPage", "TopPage", "PullArea", "SearchChips")) assertNull(
+            listOf(
+                "HomePane",
+                "TabPage",
+                "PageGround",
+                "Header",
+                "PullArea",
+                "SearchChips",
+            )) assertNull(
             "$part in $composed",
             composed[part],
         )
     }
 
     @Test
-    fun scrollingAndTheMovingTitleComposeOnlyRowsThatComeIn() {
+    fun scrollingComposesOnlyRowsThatComeIn() {
         show()
         assertTrue("$composed", composed.getValue("SessionItem") in 1..30)
         drag(-3f, 15)
