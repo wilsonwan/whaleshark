@@ -302,7 +302,7 @@ export function SetupMessage({
   );
 }
 
-const upToDate = "Current";
+export const upToDate = "The server is up to date.";
 
 export function offer(info: SetupReport, state: ServerState, name: string) {
   const local = state.machine === localMachine && !info.system;
@@ -500,6 +500,8 @@ export function ServerSetup({
       : machine.activity === "busy"
         ? `A session is working on ${name}. Update when it finishes.`
         : undefined;
+  const running =
+    state.state === "connected" || state.state === "incompatible" ? state.server.version : null;
   const waiting = progress?.waiting;
   const offersAgain = !!result && !result.ok && !!result.again;
   const busy = progress ? stepNames[progress.step] + "…" : undefined;
@@ -528,13 +530,9 @@ export function ServerSetup({
   return (
     <div className="flex flex-col gap-1.5 text-small [overflow-wrap:anywhere] not-has-[button,p]:hidden">
       {message && !offersAgain && !(brief && message === upToDate) ? <p>{message}</p> : null}
-      {info?.system && row && !brief ? (
-        <p className="text-muted">
-          {info.system.os} · {info.system.arch} · {info.system.libc} ·{" "}
-          {formatSize(info.system.free * 1024)} free
-        </p>
+      {info?.current && !brief && info.current !== running ? (
+        <p>Installed server {info.current}</p>
       ) : null}
-      {info?.current && !brief ? <p>Installed server {info.current}</p> : null}
       {info && !info.version && !brief ? (
         <p>This build of the app carries no server release.</p>
       ) : null}

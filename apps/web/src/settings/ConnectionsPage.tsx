@@ -13,7 +13,7 @@ import {
   awakeProblemText,
   type Summary,
 } from "../connection";
-import { protocolMajor, type ListedComputer } from "@whaleshark/protocol";
+import { type ListedComputer } from "@whaleshark/protocol";
 import { Ellipsis, Smartphone } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useLinux } from "../desktop";
@@ -47,14 +47,8 @@ const tryAgainStates: ReadonlySet<ServerState["state"]> = new Set([
   "needs-person",
 ]);
 
-function serverOf(state: ServerState): { version: string; protocol: number } | null {
-  if (state.state === "connected")
-    return { version: state.server.version, protocol: state.protocol };
-  if (state.state === "incompatible") {
-    return { version: state.server.version, protocol: state.serverProtocol };
-  }
-  return null;
-}
+const serverVersionOf = (state: ServerState) =>
+  state.state === "connected" || state.state === "incompatible" ? state.server.version : null;
 
 const messageOf = (state: ServerState) =>
   state.state === "unavailable" || state.state === "needs-person" ? state.message : null;
@@ -119,7 +113,7 @@ function MachineRow({
   onEdit: () => void;
   onRemove: () => void;
 }) {
-  const { app, carriedServer, linux } = useDesktop();
+  const { app, linux } = useDesktop();
   const { entry, state } = row;
   const installing = !!useInstallStep(row.id);
   const installFailed = useInstallFailed(row.id);
@@ -128,7 +122,7 @@ function MachineRow({
   const phones = useConnectedPhones(row.id);
   const notListed = state.state === "needs-person" && state.reason === "not-listed";
   const goingOn = !!useLinux(row.local ? linux : undefined).setup;
-  const server = serverOf(state);
+  const version = serverVersionOf(state);
   const message = messageOf(state);
   const failed = summary.tone === "failed";
   const [expanded, expand] = useState(false);
@@ -203,25 +197,18 @@ function MachineRow({
               </Detail>
             ) : null}
             {entry ? <ConnectsAs machine={entry} /> : null}
-            {row.hostName ? <Detail term="Host name">{row.hostName}</Detail> : null}
-            {!entry && state.socket && !linux ? (
+            {row.hostName && row.hostName !== row.name ? (
+              <Detail term="Host name">{row.hostName}</Detail>
+            ) : null}
+            {!entry && state.socket && !linux && !connected ? (
               <Detail term="Socket">
                 <span className="font-code text-code">{state.socket}</span>
               </Detail>
             ) : null}
-            {server ? (
-              <>
-                <Detail term="Server version">{server.version}</Detail>
-                <Detail term="Server protocol">{server.protocol}</Detail>
-              </>
-            ) : null}
+            {version ? <Detail term="Server version">{version}</Detail> : null}
             {!entry && app ? (
               <Detail term="App version">{appVersionLabel(app.version)}</Detail>
             ) : null}
-            {!entry && carriedServer ? (
-              <Detail term="Server in this app">{carriedServer.version}</Detail>
-            ) : null}
-            {!entry ? <Detail term="App protocol">{protocolMajor}</Detail> : null}
             <Detail term="Settings">
               <InStepText computer={row.id} />
             </Detail>

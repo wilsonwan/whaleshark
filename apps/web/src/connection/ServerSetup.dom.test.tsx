@@ -99,8 +99,6 @@ test("install state and failure are shared between the notice and local settings
   unfoldComputer("This computer");
   expect(dialog.getByText("App version")).toBeTruthy();
   expect(dialog.getByText(appVersionLabel(app.version))).toBeTruthy();
-  expect(dialog.getByText("Server in this app")).toBeTruthy();
-  expect(dialog.getByText(carriedServer.version)).toBeTruthy();
   await act(async () => result.resolve({ ok: false, message: "Failed to install" }));
   expect(dialog.getByRole("alert").textContent).toBe("Failed to install");
   await user.keyboard("{Escape}");
@@ -740,11 +738,11 @@ test("an unreachable or newer server is offered no forced update", async () => {
   ]) {
     const { user, unmount } = remoteSetup(older, state);
     const row = within((await settings()).getByRole("group", { name: "Forge" }));
-    await row.findByText("Installed server 1.0.0");
     if ("serverProtocol" in state) {
+      expect(await row.findByText(/newer than this app/)).toBeTruthy();
       expect(row.queryByText(update)).toBeNull();
-      expect(row.getByText(/newer than this app/)).toBeTruthy();
     } else {
+      await row.findByText("Installed server 1.0.0");
       expect((await openUpdate(user, row)).hasAttribute("disabled")).toBe(true);
       expect(screen.getByText(/cannot tell whether Forge is idle/)).toBeTruthy();
       await user.keyboard("{Escape}");
@@ -861,7 +859,7 @@ test("an unknown install is rechecked on each new connection until the probe suc
     expect(probe.mock.calls.filter(([id]) => id === forgeId)).toHaveLength(connection - 1);
   }
   unfoldComputer("Forge");
-  expect(row.getByText("Installed server 2.0.1")).toBeTruthy();
+  expect(row.getByText("Server version").nextSibling?.textContent).toBe("2.0.1");
   expect(updateServer).toHaveBeenCalledOnce();
 });
 test("a server that appears by itself is read again, and never shows as connected and not installed", async () => {
@@ -881,7 +879,7 @@ test("a server that appears by itself is read again, and never shows as connecte
     fake.setState(next);
   });
   unfoldComputer("Forge");
-  expect(await row.findByText("Installed server 1.0.0")).toBeTruthy();
+  expect((await row.findByText("Server version")).nextSibling?.textContent).toBe("1.0.0");
   expect(row.queryByText("Not installed")).toBeNull();
 });
 test("a fresh page finds a waiting update and can cancel it", async () => {

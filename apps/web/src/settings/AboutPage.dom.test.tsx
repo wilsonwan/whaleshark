@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { readDesktop, type Desktop } from "../desktop/desktop";
+import { readDesktop, type Desktop, type DesktopSetup } from "../desktop/desktop";
 import { closeHelp } from "../help/dialogs";
 import type { LicenceList } from "../licences";
 import { createWorkspace } from "../machines/workspace";
@@ -34,7 +34,7 @@ async function about() {
 const rowOf = (page: HTMLElement, name: string) =>
   within(page.querySelector<HTMLElement>(`[data-setting-name="${CSS.escape(name)}"]`)!);
 
-function desktopApp() {
+function desktopApp(changes: Partial<Desktop> = {}) {
   const forgeState = sshState(forgeId, {
     state: "connected",
     connection: 1,
@@ -57,6 +57,7 @@ function desktopApp() {
     server: local,
     machines: machines.part,
     logs: { open: async () => "" },
+    ...changes,
   };
   return { ...renderApp({ desktop, workspace: createWorkspace(desktop) }), forge };
 }
@@ -79,8 +80,62 @@ test("each connection shows by name with its server version, while the bug repor
     expect(rowOf(page, "Copy details for a bug report").getByText("Copied")).toBeTruthy(),
   );
   const details = await navigator.clipboard.readText();
-  expect(details).toContain("- connection 2: server 0.7.0\n- connection 3: Not connected");
+  expect(details).toContain(
+    "- connection 2: server 0.7.0, protocol 1\n- connection 3: Not connected",
+  );
   expect(details).not.toMatch(/forge|anvil|this computer|ssh:|example|0123456789ab|\//i);
+});
+
+test("what a check found out about a computer is in the bug report details, not in Connections", async () => {
+  const done = async () => ({ ok: true as const });
+  const setup: DesktopSetup = {
+    jobs: async () => [],
+    resume: done,
+    probe: async (id) => ({
+      ok: true,
+      report: {
+        current: "0.7.0",
+        ...(id === forgeId && {
+          system: {
+            os: "Linux",
+            arch: "x86_64",
+            libc: "glibc 2.28",
+            free: 1_000_000,
+            systemd: true,
+            tools: ["tar"],
+            fetch: "curl",
+            linger: "no",
+          },
+        }),
+      },
+    }),
+    install: done,
+    update: done,
+    follow: done,
+    cancelUpdate: done,
+    cancelInstall: done,
+    rollbackPreview: done,
+    rollback: done,
+    enableLinger: done,
+    onProgress: () => () => {},
+  };
+  const { user } = desktopApp({ setup });
+  act(() => openSettings("connections"));
+  const connections = within(await screen.findByRole("dialog", { name: "Connections" }));
+  await connections.findByRole("button", { name: "Keep it running" });
+  for (const button of connections.getAllByRole("button", { expanded: false }))
+    if (button.textContent?.includes("Forge")) await user.click(button);
+  expect(connections.getByText("Server version")).toBeTruthy();
+  expect(connections.queryByText(/glibc|x86_64|GB free|protocol/)).toBeNull();
+  const page = await about();
+  await user.click(
+    rowOf(page, "Copy details for a bug report").getByRole("button", { name: "Copy" }),
+  );
+  await waitFor(async () =>
+    expect(await navigator.clipboard.readText()).toMatch(
+      /- connection 2: .*, Linux, x86_64, glibc 2\.28/,
+    ),
+  );
 });
 
 test("About shows the full version of a nightly build", async () => {

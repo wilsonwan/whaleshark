@@ -107,7 +107,6 @@ describe("the Connections page with machines", () => {
     expect(forge.getAllByRole("term").map((term) => term.textContent)).toEqual([
       "Connects as",
       "Server version",
-      "Server protocol",
       "Settings",
     ]);
     expect(forge.getByText("Connected")).toBeTruthy();

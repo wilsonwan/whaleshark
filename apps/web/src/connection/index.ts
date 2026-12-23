@@ -10,6 +10,7 @@ export {
   useDesktop,
   useInstallFailed,
   useInstallStep,
+  useSetupRows,
 } from "./ServerSetup";
 export {
   allSummary,

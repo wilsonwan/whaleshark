@@ -15,6 +15,7 @@ import {
   useDesktop,
   useInstallFailed,
   useInstallStep,
+  upToDate,
   useSetupResult,
   useSetupRows,
 } from "./ServerSetup";
@@ -123,7 +124,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const row = rows[state.machine];
   const stateMessage = row?.info && offer(row.info, state, inSentence(machine.name)).message;
   const show = !!(
-    (stateMessage && stateMessage !== "Current") ||
+    (stateMessage && stateMessage !== upToDate) ||
     (row?.progress && !row.progress.automatic) ||
     row?.result?.message ||
     (row?.info?.current && row.info.system && row.info.system.linger !== "yes")
