@@ -114,7 +114,7 @@ class VoiceConversationTest {
         val run: () -> Unit,
     )
 
-    private suspend fun TestScope.talk(start: Boolean = true): Talk {
+    private suspend fun TestScope.talk(start: Boolean = true, setUp: () -> Unit = {}): Talk {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
         val machine =
@@ -148,6 +148,7 @@ class VoiceConversationTest {
                 speaker,
                 { 600 },
                 { false },
+                setUp,
             )
         composer.conversation = conversation
         if (start) {
@@ -263,5 +264,48 @@ class VoiceConversationTest {
         t.run()
         assertNull(t.composer.conversation)
         assertEquals(LOST_LINE, t.conversation.note)
+    }
+
+    @Test
+    fun aMissingModelEndsTheConversationAtOnceAndOffersTheDownload() = runTest {
+        val t = talk(start = false)
+        t.fake.dictation.state =
+            t.fake.dictation.state.changed {
+                put(
+                    "models",
+                    JsonArray(
+                        getModels(t).map {
+                            it.jsonObject.changed {
+                                putJsonObject("download") {
+                                    put("state", "absent")
+                                    put("received", 0)
+                                    put("total", 1234)
+                                }
+                            }
+                        }
+                    ),
+                )
+            }
+        t.conversation.start()
+        t.run()
+        assertNull(t.composer.conversation)
+        assertNotNull(t.machine.dictation.offer(t.composer))
+        assertEquals(
+            "Download the speech model, then start the conversation again.",
+            t.composer.failure,
+        )
+    }
+
+    private fun getModels(t: Talk) = t.fake.dictation.state.getValue("models").jsonArray
+
+    @Test
+    fun aCloudServiceThatIsNotSetUpOpensItsSettings() = runTest {
+        var opened = 0
+        val t = talk(start = false, setUp = { opened++ })
+        t.fake.failNext("dictation.begin", "cloud_key_missing", "no key")
+        t.conversation.start()
+        t.run()
+        assertNull(t.composer.conversation)
+        assertEquals(1, opened)
     }
 }

@@ -168,7 +168,7 @@ describe("Dictation page", () => {
       expect(more.getAttribute("aria-expanded")).toBe("true");
       const details = licence.closest("dl")!;
       expect(details.hidden).toBe(false);
-      expect(details.textContent).toContain("Word listTakes a list of terms to spell right");
+      expect(details.textContent).toContain("Word listSpells the words of your list right");
       expect(details.textContent).toContain("Live textShows words as you speak");
     });
 
@@ -291,10 +291,10 @@ describe("Dictation page", () => {
       expect(resetGpu).toHaveBeenCalledOnce();
       expect(screen.getByText("Starts when you dictate.")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Try the GPU again" })).toBeNull();
-      expect(pressed("Compute device")).toBe("Auto");
+      expect(pressed("Runs on")).toBe("Auto");
       await user.click(screen.getByRole("button", { name: "GPU" }));
       expect(configure).toHaveBeenCalledExactlyOnceWith({ device: "gpu" });
-      await waitFor(() => expect(pressed("Compute device")).toBe("GPU"));
+      await waitFor(() => expect(pressed("Runs on")).toBe("GPU"));
     });
   });
 
@@ -313,7 +313,7 @@ describe("Dictation page", () => {
       expect(readSavedSetting("dictation.shortcut")).toBe("hold");
       const toggle = () => screen.getByRole("switch", { name: "Send the recording as raw audio" });
       expect(toggle().getAttribute("aria-checked")).toBe("false");
-      expect(screen.getByText("For models that can hear. Others still get text.")).toBeTruthy();
+      expect(screen.getByText("To models that can hear. Others get only the text.")).toBeTruthy();
       await user.click(toggle());
       expect(toggle().getAttribute("aria-checked")).toBe("true");
       expect(readSavedSetting("dictation.sendRecordings")).toBe(true);
@@ -365,11 +365,7 @@ describe("Dictation page", () => {
       await dictation.consent({ provider: "openai", given: true });
       renderApp({ source, dictation });
       act(() => openSettings("dictation"));
-      expect(
-        await screen.findByText(
-          /If titles are written by the model by API key, the text goes to its address/,
-        ),
-      ).toBeTruthy();
+      expect(await screen.findByText(/It gets the text you dictate/)).toBeTruthy();
     });
 
     test("sends just the setting in both directions", async () => {
@@ -380,9 +376,7 @@ describe("Dictation page", () => {
       const configure = vi.spyOn(source, "configure");
       const { user } = await openPage(source);
       expect(
-        screen.getByText(
-          /the agent that writes titles \(or the session's agent when none is set\) may receive each piece of text/,
-        ),
+        screen.getByText(/The model that writes titles .* gets the text you dictate/),
       ).toBeTruthy();
       expect(toggle().getAttribute("aria-checked")).toBe("false");
       toggle().focus();
@@ -456,7 +450,7 @@ describe("Dictation page", () => {
       expect(setKey).toHaveBeenCalledExactlyOnceWith({ provider: "openai", key: "dummy" });
       const ask = await screen.findByRole("dialog", { name: "Send dictation to OpenAI?" });
       expect(ask.textContent).toContain(
-        "build-linux sends your recorded audio and the terms of your word list to OpenAI to be transcribed, with the key saved on build-linux.",
+        "build-linux sends your recorded audio and the words of your word list to OpenAI to be transcribed, with the key saved on build-linux.",
       );
       await user.click(button("Allow"));
       expect(consent).toHaveBeenCalledExactlyOnceWith({ provider: "openai", given: true });
@@ -561,7 +555,7 @@ describe("Cloud transcription", () => {
     const title = "Send dictation to OpenAI?";
     const popup = await dialog(title);
     expect(popup.textContent).toContain(
-      "When you dictate with OpenAI, this server sends your recorded audio and the terms of your word list to OpenAI to be transcribed, with the key saved on this server.",
+      "When you dictate with OpenAI, this server sends your recorded audio and the words of your word list to OpenAI to be transcribed, with the key saved on this server.",
     );
     expect(popup.textContent).toContain("Silence is removed first.");
     expect(popup.textContent).toContain("No audio or word list is sent until you dictate.");
@@ -624,7 +618,7 @@ describe("Cloud transcription", () => {
       fireEvent.change(field, { target: { value: bad } });
       await user.click(button("Save"));
       expect(field.value).toBe("");
-      expect(screen.getByText(/printable ASCII/)).toBeTruthy();
+      expect(screen.getByText(/Use up to|letters|characters/)).toBeTruthy();
       expect(setKey).not.toHaveBeenCalled();
     }
     fireEvent.change(field, { target: { value: "  " + secret + "  " } });
@@ -670,7 +664,7 @@ describe("Cloud transcription", () => {
     for (const value of ["", "a b", "a".repeat(201)]) {
       edit("Model", value);
       expect(field.value).toBe(value);
-      expect(screen.getByText(/1 to 200/)).toBeTruthy();
+      expect(screen.getByText(/up to 200/)).toBeTruthy();
     }
     expect(configure).not.toHaveBeenCalled();
     const model = "a._/:-" + "1".repeat(194);
@@ -762,10 +756,15 @@ describe("Cloud transcription", () => {
 describe("Word list page", () => {
   const mock = () => createMockDictationSource({ ticker: () => () => {} });
   const button = (name: string) => screen.getByRole("button", { name });
-  const input = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name });
+  const input = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
   const change = (name: string, value: string) =>
     fireEvent.change(input(name), { target: { value } });
   const select = () => screen.getByRole("combobox", { name: "Word list" });
+
+  const words = () =>
+    within(screen.getByRole("list", { name: "Words" }))
+      .getAllByRole("listitem")
+      .map((word) => word.textContent);
 
   async function page(dictation = mock()) {
     const source = createMockSource({ projects: [project("p", "Example")], sessions: [] });
@@ -777,75 +776,75 @@ describe("Word list page", () => {
 
   test("choose a project, add, filter, edit and confirm deletion", async () => {
     const { user, dictation } = await page();
-    expect(await screen.findByText("Personal (12 of 500)")).toBeTruthy();
+    expect(await screen.findByPlaceholderText("Search 12 words")).toBeTruthy();
     expect(screen.getByText(/sample data/)).toBeTruthy();
-    expect(input("Filter terms").value).toBe("");
-    expect(screen.getAllByRole("row")).toHaveLength(13);
-    change("Filter terms", "no such spelling");
-    expect(screen.getByText("No matching terms.")).toBeTruthy();
-    expect(screen.queryByRole("table")).toBeNull();
-    change("Filter terms", "");
+    expect(input("Search words").value).toBe("");
+    expect(words()).toHaveLength(12);
+    change("Search words", "no such spelling");
+    expect(screen.getByText("No word matches.")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Words" })).toBeNull();
+    change("Search words", "");
     await user.click(select());
     await user.click(await screen.findByRole("option", { name: "Example" }));
-    expect(await screen.findByText("Example (0 of 500)")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add term" })).toBeTruthy();
+    expect(await screen.findByText("No words yet.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add a word" })).toBeTruthy();
     const add = vi.spyOn(dictation, "addTerm");
-    await user.click(button("Add term"));
-    await waitFor(() => expect(document.activeElement).toBe(input("Term")));
-    change("Term", "  Cafe\u0301   Name ");
-    await user.click(button("Add spelling"));
+    await user.click(button("Add a word"));
+    await waitFor(() => expect(document.activeElement).toBe(input("Word")));
+    change("Word", "  Cafe\u0301   Name ");
+    await user.click(button("Add “heard as”"));
     change("Heard as", "cafe, naym");
-    await user.click(button("Add spelling"));
-    await user.click(button("Remove spelling 2"));
+    await user.click(button("Add “heard as”"));
+    await user.click(button("Remove heard as 2"));
     await user.click(button("Save"));
     expect(add).toHaveBeenCalledExactlyOnceWith({
       project: "p",
       term: "Café Name",
       heardAs: ["cafe, naym"],
     });
-    expect(await screen.findByText("Example (1 of 500)")).toBeTruthy();
+    expect(await screen.findByText("Heard as “cafe, naym”")).toBeTruthy();
     await act(async () => {
       await dictation.addTerm({ project: "p", term: "Other", heardAs: [] });
     });
-    expect(screen.getAllByRole("row")[1]?.textContent).toContain("OtherNone");
-    change("Filter terms", "NAym");
+    expect(words()).toEqual(["Other", "Café NameHeard as “cafe, naym”"]);
+    change("Search words", "NAym");
     expect(screen.queryByText("Other")).toBeNull();
     expect(screen.getByText("Café Name")).toBeTruthy();
-    change("Filter terms", "OTH");
+    change("Search words", "OTH");
     expect(screen.getByText("Other")).toBeTruthy();
     expect(screen.queryByText("Café Name")).toBeNull();
-    change("Filter terms", "𐐀".repeat(65));
-    expect(input("Filter terms").value).toBe("𐐀".repeat(64));
-    change("Filter terms", "");
+    change("Search words", "𐐀".repeat(65));
+    expect(input("Search words").value).toBe("𐐀".repeat(64));
+    change("Search words", "");
     await user.click(button("Edit Café Name"));
     expect(input("Heard as").value).toBe("cafe, naym");
-    change("Term", "Renamed");
+    change("Word", "Renamed");
     await user.click(button("Save"));
     await user.click(await screen.findByRole("button", { name: "Delete Renamed" }));
     expect(screen.getByRole("dialog", { name: "Delete Renamed from Example?" })).toBeTruthy();
     await user.click(button("Delete"));
     await waitFor(() => expect(screen.queryByText("Renamed")).toBeNull());
-    expect(screen.getByText("Example (1 of 500)")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Search 1 word")).toBeTruthy();
   });
 
   test("reports an empty term, conflicts, a concurrent full list and bounded write errors without repeat writes", async () => {
     const { user, dictation } = await page();
-    await user.click(button("Add term"));
+    await user.click(button("Add a word"));
     await user.click(button("Save"));
     expect(screen.getByText(/Use 1 to 64 characters/)).toBeTruthy();
-    change("Term", "whaleshark");
+    change("Word", "whaleshark");
     await user.click(button("Save"));
-    expect(screen.getByText("This term is already in this list")).toBeTruthy();
-    change("Term", "whale shark");
+    expect(screen.getByText("This word is already in this list")).toBeTruthy();
+    change("Word", "whale shark");
     await user.click(button("Save"));
-    expect(screen.getByText("Another term uses this spelling")).toBeTruthy();
+    expect(screen.getByText("Another word is heard as this")).toBeTruthy();
     const pending = deferred<Outcome<WordListTerm>>();
     const write = vi.spyOn(dictation, "addTerm").mockReturnValueOnce(pending.promise);
     await user.click(button("Save"));
     await user.click(button("Save"));
     expect(write).toHaveBeenCalledTimes(1);
     await act(async () => pending.resolve(failed("full", "word_list_full")));
-    expect(screen.getByText("This list is full. It holds 500 terms.")).toBeTruthy();
+    expect(screen.getByText("This list is full. It holds 500 words.")).toBeTruthy();
     dictation.failNext("🐋".repeat(301));
     await user.click(button("Save"));
     expect(screen.getByText("🐋".repeat(300))).toBeTruthy();
@@ -863,16 +862,12 @@ describe("Word list page", () => {
     const row = document.querySelector<HTMLElement>(`[data-project-id^="${machine}/"]`)!;
     await user.click(within(row).getByRole("button", { name: /^Actions for / }));
     await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
-    expect(
-      await screen.findByText(
-        /A project's terms are used when you dictate in that project on build-linux/,
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByText(/Used first when you dictate in this project on/)).toBeTruthy();
     const projectId = row.dataset.projectId!.slice(machine.length + 1);
     expect(read).toHaveBeenCalledExactlyOnceWith(projectId);
     const write = vi.spyOn(workspace.tools.get(machine)!.dictation, "addTerm");
-    await user.click(button("Add term"));
-    change("Term", "Remote");
+    await user.click(button("Add a word"));
+    change("Word", "Remote");
     act(() => workspace.store.desktop.choose("local"));
     await waitFor(() => expect(workspace.source.getState()?.filter).toBe("local"));
     await user.click(button("Save"));
@@ -883,7 +878,7 @@ describe("Word list page", () => {
     });
     expect(local).not.toHaveBeenCalled();
     await user.click(select());
-    await user.click(await screen.findByRole("option", { name: "Personal" }));
+    await user.click(await screen.findByRole("option", { name: "Yours" }));
     expect(read).toHaveBeenLastCalledWith(null);
     expect(local).not.toHaveBeenCalled();
   });

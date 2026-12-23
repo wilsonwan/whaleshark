@@ -650,7 +650,7 @@ describe("choosing a worktree", () => {
     const { user } = renderApp({ source });
     await screen.findByRole("combobox", { name: "Base" });
     act(() => openSettings("worktrees"));
-    const toggle = await screen.findByRole("switch", { name: "Fetch before creating a worktree" });
+    const toggle = await screen.findByRole("switch", { name: "Fetch first" });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     await user.click(toggle);
     await user.keyboard("{Escape}");

@@ -17,6 +17,7 @@ should be and what must stay as it is.
   desktop, bars in the message box move with your voice, and point at them to see which model listens
   and where. Press the stop button to keep the words in the box, **Send** to send them as soon as they
   are written, or Escape to cancel. If nothing is heard for some seconds, the message box says so.
+  On the phone, the check mark keeps the words, **Send** sends them and the cross cancels.
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark
   listens and which session it writes to. Press **Go back** to see the text, or **Stop** when you are
   done. The text waits in its box until you send it.

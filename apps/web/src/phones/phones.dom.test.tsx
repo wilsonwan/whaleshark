@@ -307,8 +307,8 @@ test("a phone is added over SSH with the address the app reached the computer at
   act(() => openSettings("connections"));
   await screen.findByRole("dialog", { name: "Connections" });
   await flush();
-  const row = within(screen.getByRole("group", { name: "Forge" }));
-  await user.click(row.getByRole("button", { name: "Add a phone" }));
+  await user.click(add());
+  await user.click(await screen.findByRole("menuitem", { name: "To Forge" }));
   await flush();
   expect(machines.mocks.reached).toHaveBeenCalledWith(forgeId);
   const request = machines.fake(forgeId).requests.find((one) => one.method === "phones.pair");

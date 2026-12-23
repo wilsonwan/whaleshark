@@ -13,7 +13,14 @@ import type { InstallResult, ServerState } from "../desktop/server";
 import { appVersionLabel } from "../help";
 import { createServerSource, subscribeRetryMs } from "../sessions/server-source";
 import { deferred } from "../test/agents";
-import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import {
+  fakeMachines,
+  forgeId,
+  localSummary,
+  sshState,
+  sshSummary,
+  unfoldComputer,
+} from "../test/machines";
 import { renderApp } from "../test/app";
 import { openConnections, renderNotice } from "../test/connection-notice";
 import { connectedState, fakeServer, liveSource, onLocal, sessionEntity } from "../test/server";
@@ -87,6 +94,7 @@ test("install state and failure are shared between the notice and local settings
   expect(dialog.getByRole("button", { name: "Install the server" }).hasAttribute("disabled")).toBe(
     true,
   );
+  unfoldComputer("This computer");
   expect(dialog.getByText("App version")).toBeTruthy();
   expect(dialog.getByText(appVersionLabel(app.version))).toBeTruthy();
   expect(dialog.getByText("Server in this app")).toBeTruthy();
@@ -572,7 +580,8 @@ test("a rollback shows its preview first and waits for an idle machine to restor
     });
     await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
     await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
-    const row = within((await settings()).getByRole("group", { name: "Forge" }));
+    await settings();
+    const row = unfoldComputer("Forge");
     await user.click(await row.findByRole("button", { name: "Roll back to 0.9.0…" }));
     const dialog = within(
       await screen.findByRole("dialog", { name: "Roll back the server on Forge" }),
@@ -640,6 +649,7 @@ test("an unknown install is rechecked on each new connection until the probe suc
     });
     expect(probe.mock.calls.filter(([id]) => id === forgeId)).toHaveLength(connection - 1);
   }
+  unfoldComputer("Forge");
   expect(row.getByText("Installed server 2.0.1")).toBeTruthy();
   expect(updateServer).toHaveBeenCalledOnce();
 });
@@ -659,6 +669,7 @@ test("a server that appears by itself is read again, and never shows as connecte
     machines.set([localSummary(), sshSummary(forgeId, "Forge", next, { activity: "idle" })]);
     fake.setState(next);
   });
+  unfoldComputer("Forge");
   expect(await row.findByText("Installed server 1.0.0")).toBeTruthy();
   expect(row.queryByText("Not installed")).toBeNull();
 });
@@ -695,7 +706,8 @@ test("a revised rollback shows the new restore and waits for another confirmatio
   });
   await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
   await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
-  const row = within((await settings()).getByRole("group", { name: "Forge" }));
+  await settings();
+  const row = unfoldComputer("Forge");
   await user.click(await row.findByRole("button", { name: "Roll back to 0.9.0…" }));
   const dialog = within(
     await screen.findByRole("dialog", { name: "Roll back the server on Forge" }),

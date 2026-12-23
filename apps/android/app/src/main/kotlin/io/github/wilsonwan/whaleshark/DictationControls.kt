@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -117,7 +118,7 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
                 role = Role.Button
                 contentDescription = label
                 if (!enabled) disabled()
-                onClick {
+                onClick(if (owner.dictating) "keep the words in the box" else null) {
                     click()
                     enabled
                 }
@@ -140,11 +141,14 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (owner.dictating)
+        if (owner.dictating && (owner as? ComposerState)?.conversation != null)
             Disc(enabled, size = 40.dp) {
                 Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp))
             }
-        else QuietDisc { MicrophoneIcon(enabled) }
+        else
+            QuietDisc {
+                DictateIcon(if (owner.dictating) LineIcons.check else LineIcons.mic, enabled)
+            }
     }
     if (denied) {
         AlertDialog(
@@ -167,10 +171,10 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
 }
 
 @Composable
-private fun MicrophoneIcon(enabled: Boolean) {
+private fun DictateIcon(icon: ImageVector, enabled: Boolean) {
     val color = LocalContentColor.current
     Icon(
-        LineIcons.mic,
+        icon,
         contentDescription = null,
         Modifier.size(iconSize),
         tint = if (enabled) color else color.copy(alpha = MUTED_MIC),
@@ -182,6 +186,7 @@ internal fun Dictated.listening(): String {
     val attempt = machine.dictation.current(this)
     return when {
         attempt == null -> "Starting…"
+        attempt.send != null -> "Writing, then sending…"
         attempt.finishing -> "Finishing…"
         else -> "Listening…"
     }

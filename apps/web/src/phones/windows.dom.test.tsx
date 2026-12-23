@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { unfoldComputer } from "../test/machines";
 import type { PairedPhone, PairingChange } from "@whaleshark/protocol";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -240,6 +241,7 @@ test("the app goes on in the background only when the person turns that on", asy
   const { user, background, list } = await connections();
   await list(samplePhones());
   expect(screen.queryByRole("switch", { name: "Keep running in the background" })).toBeNull();
+  unfoldComputer("This computer");
   expect(screen.getByText(/When you close Whaleshark, agents/)).toBeTruthy();
   background.tell({ on: true });
   expect(screen.getByText(/also when its window is closed. When you quit/)).toBeTruthy();

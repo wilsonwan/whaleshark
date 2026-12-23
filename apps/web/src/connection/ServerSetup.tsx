@@ -217,6 +217,8 @@ export function SetupMessage({
   );
 }
 
+const upToDate = "Current";
+
 export function offer(info: SetupReport, state: ServerState, name: string) {
   const local = state.machine === localMachine && !info.system;
   const running =
@@ -254,7 +256,7 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
           : older
             ? "Older"
             : info.version && current
-              ? "Current"
+              ? upToDate
               : undefined;
   const action: Change | undefined =
     !unsupported && !newer && !appOlder && info.version
@@ -295,10 +297,13 @@ export function ServerSetup({
   state,
   children,
   row = false,
+  brief = false,
 }: {
   state: ServerState;
   children?: ReactNode;
   row?: boolean;
+  /** Shows only what the person should know or do about the server. */
+  brief?: boolean;
 }) {
   const { desktop, rows, run, ready } = useContext(Context);
   const fallback = useConnection();
@@ -360,16 +365,18 @@ export function ServerSetup({
   };
   const linger = linux ? undefined : info?.system?.linger;
   return (
-    <div className="flex flex-col gap-1.5 text-small [overflow-wrap:anywhere]">
-      {message ? <p>{message}</p> : null}
-      {info?.system && row ? (
+    <div className="flex flex-col gap-1.5 text-small [overflow-wrap:anywhere] not-has-[button,p]:hidden">
+      {message && !(brief && message === upToDate) ? <p>{message}</p> : null}
+      {info?.system && row && !brief ? (
         <p className="text-muted">
           {info.system.os} · {info.system.arch} · {info.system.libc} ·{" "}
           {formatSize(info.system.free * 1024)} free
         </p>
       ) : null}
-      {info?.current ? <p>Installed server {info.current}</p> : null}
-      {info && !info.version ? <p>This build of the app carries no server release.</p> : null}
+      {info?.current && !brief ? <p>Installed server {info.current}</p> : null}
+      {info && !info.version && !brief ? (
+        <p>This build of the app carries no server release.</p>
+      ) : null}
       {info?.current && linger === "no" ? (
         <p>The server stops when you log out of {name}.</p>
       ) : null}
@@ -393,7 +400,7 @@ export function ServerSetup({
                   : `Update the server to ${info?.version}`}
               </Button>
             ) : null}
-            {info?.previous && !exception ? (
+            {info?.previous && !exception && !brief ? (
               <Button
                 disabled={!!busy}
                 onClick={() => {
@@ -409,7 +416,7 @@ export function ServerSetup({
                 Keep it running
               </Button>
             ) : null}
-            {linux ? null : <CheckAgain id={id} />}
+            {linux || brief ? null : <CheckAgain id={id} />}
           </>
         )}
         {children}

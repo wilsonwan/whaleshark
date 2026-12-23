@@ -112,6 +112,102 @@ internal fun Composer(
                         controls.switchAgent(connection, session.agent, next.id, model)
                 },
         )
+    val talk = rememberTalk(controls)
+    val speech = connection?.takeIf {
+        "dictation" in it.features && session.archivedAt == null
+    }
+    val talking = controls.conversation != null
+    val listening = controls.dictating && !talking
+    fun send(chosen: SendAction) {
+        if (connection == null) return
+        if (controls.dictating)
+            return controls.machine.dictation.finishAndSend(controls) {
+                controls.sendWritten(connection, chosen, after)
+            }
+        val written = controls.draft
+        controls.showSent(written, chosen, after())
+        controls.send(connection, written, session.agent, chosen)
+    }
+    fun sendEnd(action: SendAction) =
+        EndAction(
+            EndLook.SEND,
+            action.label,
+            "send",
+            disabled =
+                when {
+                    offline != null -> offline
+                    reserved -> "Updating the queued message."
+                    sending -> "Sending the message."
+                    controls.sendsWhenWritten -> "Writing the last words, then sending."
+                    warning != null -> warning
+                    problem != null -> problem
+                    !listening && !draft.sendable -> "Enter a message."
+                    else -> null
+                },
+            effect = "end dictation and send".takeIf { listening },
+            working = sending || controls.sendsWhenWritten,
+            alternatives =
+                buildList {
+                    if (action == SendAction.STEER) {
+                        add(
+                            Alternative(
+                                SendAction.STEER.label,
+                                "The agent reads it while it works",
+                                LineIcons.arrowUp,
+                            ) {
+                                send(SendAction.STEER)
+                            }
+                        )
+                        add(
+                            Alternative(
+                                SendAction.INSTEAD.label,
+                                "Waits for the answer to finish",
+                                LineIcons.clock,
+                            ) {
+                                send(SendAction.INSTEAD)
+                            }
+                        )
+                    }
+                    if (session.running && !stopping)
+                        add(
+                            Alternative(
+                                "Stop the agent",
+                                "What you wrote stays here",
+                                LineIcons.square,
+                                stop,
+                            )
+                        )
+                },
+        ) {
+            send(action)
+        }
+    val end =
+        when {
+            talking && controls.dictating -> null
+            session.running && (action == null || !draft.sendable && !listening) ->
+                EndAction(
+                    EndLook.STOP,
+                    "Stop",
+                    "stop",
+                    disabled = offline ?: "Stopping the agent.".takeIf { stopping },
+                    act = stop,
+                )
+            action == null || talking && !something -> null
+            something || listening || speech == null -> sendEnd(action)
+            else ->
+                EndAction(
+                    EndLook.VOICE,
+                    "Voice conversation",
+                    "talk",
+                    disabled =
+                        when {
+                            reserved -> "Updating the queued message."
+                            controls.machine.dictation.busy -> "Another dictation is running."
+                            else -> null
+                        },
+                    act = talk,
+                )
+        }
     var alone by remember(controls) { mutableStateOf(false) }
     val collapsed = ask?.request?.collapsed ?: alone
     fun collapse(value: Boolean) {
@@ -154,11 +250,7 @@ internal fun Composer(
                     permissions = choices.permissions { permitting.value = true },
                     waiting = ask?.let { { RequestLine(it) { collapse(false) } } },
                     dictate =
-                        connection?.takeIf {
-                            "dictation" in it.features &&
-                                session.archivedAt == null &&
-                                (controls.dictating || !session.running || unwritten)
-                        },
+                        speech?.takeIf { controls.dictating || !session.running || unwritten },
                     busy = sending || reserved,
                     prediction = prediction,
                     middle = {
@@ -169,75 +261,7 @@ internal fun Composer(
                         )
                     },
                 ) {
-                    if (
-                        VOICE_CONVERSATION_OFFERED &&
-                            unwritten &&
-                            connection != null &&
-                            controls.conversation == null &&
-                            "dictation" in connection.features &&
-                            session.archivedAt == null
-                    )
-                        TalkButton(controls, connection)
-                    if (session.running && (action == null || !draft.sendable))
-                        StopButton(connection != null && !stopping, stop)
-                    else if (action != null && something) {
-                        val disabled =
-                            when {
-                                offline != null -> offline
-                                reserved -> "Updating the queued message."
-                                sending -> "Sending the message."
-                                warning != null -> warning
-                                problem != null -> problem
-                                !draft.sendable -> "Enter a message."
-                                else -> null
-                            }
-                        fun send(chosen: SendAction) {
-                            if (connection == null) return
-                            if (chosen == SendAction.SEND || chosen == SendAction.STEER)
-                                controls.sent = Sent(draft.text, after())
-                            controls.send(connection, draft, session.agent, chosen)
-                        }
-                        key(connection, session.agent, action) {
-                            SendButton(
-                                action.label,
-                                "send",
-                                disabled,
-                                buildList {
-                                    if (action == SendAction.STEER) {
-                                        add(
-                                            Alternative(
-                                                SendAction.STEER.label,
-                                                "The agent reads it while it works",
-                                                LineIcons.arrowUp,
-                                            ) {
-                                                send(SendAction.STEER)
-                                            }
-                                        )
-                                        add(
-                                            Alternative(
-                                                SendAction.INSTEAD.label,
-                                                "Waits for the answer to finish",
-                                                LineIcons.clock,
-                                            ) {
-                                                send(SendAction.INSTEAD)
-                                            }
-                                        )
-                                    }
-                                    if (session.running && !stopping)
-                                        add(
-                                            Alternative(
-                                                "Stop the agent",
-                                                "What you wrote stays here",
-                                                LineIcons.square,
-                                                stop,
-                                            )
-                                        )
-                                },
-                            ) {
-                                send(action)
-                            }
-                        }
-                    }
+                    end?.let { EndButton(it) }
                 }
             }
             if (ask != null && asking)

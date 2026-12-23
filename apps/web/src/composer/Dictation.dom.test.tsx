@@ -1553,7 +1553,7 @@ describe("the browser microphone", () => {
     dictation.microphone.inputs = async () => [];
     await act(async () => refresh());
     expect(chooser().textContent).toBe("System default");
-    expect(screen.getByText(/Saved microphone unavailable/)).toBeTruthy();
+    expect(screen.getByText(/The one you chose is not connected/)).toBeTruthy();
   });
 
   test.each([

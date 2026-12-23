@@ -3,11 +3,13 @@ import { Smartphone } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection";
 import { localMachine, useBackground, usePhonesDoor } from "../desktop";
-import { useMachinesStore } from "../machines/context";
+import { inSentence, useMachinesStore } from "../machines";
 import { agoText } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
+import { Menu, MenuItem } from "../ui/Menu";
 import { Row } from "../ui/Row";
+import { SettingsGroup } from "../settings";
 import { AllowNewVersion } from "./AllowNewVersion";
 import { mockPhones } from "./mock-source";
 import { PhoneDialog } from "./PhoneDialog";
@@ -109,15 +111,78 @@ function usePhonesSource(machine: string, sample: boolean): PhonesSource | undef
 const nothing = { status: "unavailable", reason: "not-connected" } as const;
 const never = () => () => {};
 
-/** The phones that a connection's computer lets in, and the way to add one. */
+interface Computer {
+  /** Its connection. */
+  id: string;
+  name: string;
+  connected: boolean;
+}
+
+/** The phones that the computers let in, and the way to add one. */
 export function Phones({
+  computers,
+  sample = false,
+}: {
+  computers: readonly Computer[];
+  sample?: boolean;
+}) {
+  const { server } = useDesktop();
+  const desktop = useMachinesStore()?.desktop;
+  const [adding, setAdding] = useState<string>();
+  const reachable = computers.filter(({ id }) => sample || desktop?.server(id) || server);
+  const ready = reachable.filter(({ connected }) => connected);
+  const only = ready.length === 1 ? ready[0] : undefined;
+  if (!ready.length && !adding) return null;
+  return (
+    <SettingsGroup
+      title="Phones"
+      actions={
+        only ? (
+          <Button onClick={() => setAdding(only.id)}>Add a phone</Button>
+        ) : ready.length ? (
+          <Menu align="end" trigger={<Button>Add a phone</Button>}>
+            {ready.map(({ id, name }) => (
+              <MenuItem key={id} onClick={() => setAdding(id)}>
+                {`To ${inSentence(name)}`}
+              </MenuItem>
+            ))}
+          </Menu>
+        ) : null
+      }
+    >
+      <p className="px-3.5 pb-1 text-small text-muted">
+        A phone you add can do everything on that computer that this app can.
+      </p>
+      {reachable.map(({ id, name }) => (
+        <PhonesOf
+          key={id}
+          machine={id}
+          name={name}
+          named={reachable.length > 1}
+          sample={sample}
+          adding={adding === id}
+          onAdded={() => setAdding(undefined)}
+        />
+      ))}
+    </SettingsGroup>
+  );
+}
+
+function PhonesOf({
   machine,
   name,
-  sample = false,
+  named,
+  sample,
+  adding,
+  onAdded,
 }: {
   machine: string;
   name: string;
-  sample?: boolean;
+  /** Whether each phone says which computer it connects to. */
+  named: boolean;
+  sample: boolean;
+  adding: boolean;
+  onAdded: () => void;
 }) {
   const source = usePhonesSource(machine, sample);
   const status = useSyncExternalStore(
@@ -128,14 +193,13 @@ export function Phones({
   const windows = linux && machine === localMachine ? linux.phones : undefined;
   const door = usePhonesDoor(windows);
   const { on: running } = useBackground(windows && linux?.background);
-  const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<PairedPhone>();
   const offline = status.status === "unavailable" && status.reason === "not-connected";
   if (!source || (offline && !adding && !removing)) return null;
   const phones = status.status === "available" ? status.phones : [];
   const now = Date.now();
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="flex flex-col items-start gap-1 px-3.5 empty:hidden">
       {phones.length ? (
         <ul aria-label={`Phones of ${name}`} className="-mx-2.5 flex w-[calc(100%+20px)] flex-col">
           {phones.map((phone) => (
@@ -143,7 +207,12 @@ export function Phones({
               <Row
                 icon={<Smartphone />}
                 title={phone.name}
-                detail={<span className="whitespace-normal">{lines(phone, now)}</span>}
+                detail={
+                  <span className="whitespace-normal">
+                    {named ? `On ${inSentence(name)} · ` : ""}
+                    {lines(phone, now)}
+                  </span>
+                }
                 end={
                   <Button
                     size="small"
@@ -178,15 +247,12 @@ export function Phones({
             : "They can connect only while Whaleshark is open on this computer."}
         </p>
       ) : null}
-      <Button size="small" icon={<Smartphone />} onClick={() => setAdding(true)}>
-        Add a phone
-      </Button>
       {adding ? (
         <PhoneDialog
           source={source}
           name={name}
           windows={windows && { phones: windows, step: door.step, first: !phones.length }}
-          onClose={() => setAdding(false)}
+          onClose={onAdded}
         />
       ) : null}
       {removing ? (

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 class StartComposerTest : ShellFixture() {
@@ -86,7 +87,7 @@ class StartComposerTest : ShellFixture() {
         tag("places").assertDoesNotExist()
         tag("new-project").assertContentDescriptionEquals("Project: Demo")
         tag("model").assertContentDescriptionEquals("Agent and model")
-        tag("start").assertDoesNotExist()
+        tag("start").assertIsNotEnabled()
         assertControls()
         val message = tag("message")
         message.performClick()
@@ -614,5 +615,36 @@ class StartComposerTest : ShellFixture() {
         flush()
         awaitTag("agent-page")
         tag("all-models-back").assertDoesNotExist()
+    }
+
+    @Test
+    fun oneSendWhileItListensWritesTheWordsAndStartsTheSession() = runTest {
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fake = openList()
+        fake.drop()
+        fake.features = listOf("dictation")
+        fake.connect()
+        flush()
+        val microphone = TestMicrophone()
+        shell.machines.value!!.single().sessions!!.microphone = microphone
+        tap("new-session")
+        loaded("dictate")
+        val place = tag("dictate").getBoundsInRoot().left
+        tap("dictate")
+        flush()
+        assertEquals(place, tag("dictate").getBoundsInRoot().left)
+        assertEquals(1, microphone.starts)
+        tag("start").assertIsEnabled().performClick()
+        flush()
+        tag("start").assertIsNotEnabled()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        fake.piece("begin here")
+        fake.ended()
+        flush()
+        assertEquals(1, fake.params("sessions.start").size)
+        assertEquals(
+            "begin here",
+            fake.params("sessions.send").single().getValue("text").jsonPrimitive.content,
+        )
     }
 }

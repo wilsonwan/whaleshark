@@ -109,8 +109,8 @@ export function ProjectsPage() {
           ))}
           {projects.length > 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">
-              A trusted project's own agent settings, hooks and MCP servers run when an agent starts
-              there.
+              Agents run what a trusted project brings along: its own settings, hooks and MCP
+              servers.
             </p>
           )}
         </SettingsGroup>

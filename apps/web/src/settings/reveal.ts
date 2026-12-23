@@ -10,12 +10,19 @@ const waitFrames = 60;
 const control =
   "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex='0']";
 
-/** The first control of the named setting's row inside the container, if the row is there. */
-export function settingControl(container: HTMLElement | null, name: string): HTMLElement | null {
+/** The row of the named setting, with what it is folded away in opened. */
+function unfoldedRow(container: HTMLElement | null, name: string): HTMLElement | undefined {
   const row = [...(container?.querySelectorAll<HTMLElement>(`[${settingNameMark}]`) ?? [])].find(
     (element) => element.getAttribute(settingNameMark) === name,
   );
-  return row?.querySelector<HTMLElement>(control) ?? null;
+  const fold = row?.closest("details");
+  if (fold) fold.open = true;
+  return row;
+}
+
+/** The first control of the named setting's row inside the container, if the row is there. */
+export function settingControl(container: HTMLElement | null, name: string): HTMLElement | null {
+  return unfoldedRow(container, name)?.querySelector<HTMLElement>(control) ?? null;
 }
 
 /**
@@ -30,9 +37,7 @@ export function revealSetting(container: () => HTMLElement | null, name: string)
   let row: HTMLElement | undefined;
   const focused = document.activeElement;
   const look = () => {
-    row = [...(container()?.querySelectorAll<HTMLElement>(`[${settingNameMark}]`) ?? [])].find(
-      (element) => element.getAttribute(settingNameMark) === name,
-    );
+    row = unfoldedRow(container(), name);
     if (!row) {
       if (++frame < waitFrames) request = requestAnimationFrame(look);
       return;

@@ -28,8 +28,8 @@ describe("Agents and agent tools", () => {
       seq: 1,
       data: { ...sampleSettings, defaultPermissionMode: "auto" },
     } as const;
-    const access = () => screen.getByRole("switch", { name: /propose changes/ });
-    const answer = () => screen.getByRole("switch", { name: /answer ordinary/ });
+    const access = () => screen.getByRole("switch", { name: /Suggest changes/ });
+    const answer = () => screen.getByRole("switch", { name: /Answer questions/ });
     const updates = (fake: Awaited<ReturnType<typeof liveSource>>["fake"]) =>
       fake.requests.filter((r) => r.method === "settings.update").map((r) => r.params);
 
@@ -70,17 +70,14 @@ describe("Agents and agent tools", () => {
       const { source, fake } = await liveSource({ entities: [settings] });
       renderApp({ source });
       await open();
-      expect(
-        screen.getByText(/Every change needs your approval, even in full access/),
-      ).toBeTruthy();
-      expect(screen.getByText(/cannot answer themselves/)).toBeTruthy();
-      expect(screen.getByText(/retrieve credentials/)).toBeTruthy();
+      expect(screen.getByText("You approve each one, even with full access")).toBeTruthy();
+      expect(screen.getByText("Never approvals or secrets")).toBeTruthy();
       expect(document.body.textContent).not.toContain("personOnly");
       expect(fake.waiting()).not.toContain("settings.update");
       expect(access().getAttribute("aria-checked")).toBe("false");
       fireEvent.click(access());
       fireEvent.click(screen.getByRole("button", { name: "General" }));
-      expect(screen.queryByRole("switch", { name: /propose changes/ })).toBeNull();
+      expect(screen.queryByRole("switch", { name: /Suggest changes/ })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Agent tools" }));
       fireEvent.click(access());
       expect(access().getAttribute("aria-disabled")).toBe("true");
@@ -808,7 +805,7 @@ describe("Sessions page", () => {
     expect(page.queryByText("Write failed")).toBeNull();
     const suggest = page.getByRole("switch", { name: "Suggest the next message" });
     expect(suggest.getAttribute("aria-checked")).toBe("true");
-    expect(page.getByText(/With Codex, each one costs a little usage/u)).toBeTruthy();
+    expect(page.getByText(/Codex uses a little of your usage for each/u)).toBeTruthy();
     expect(page.getByText("Up to three times in a row")).toBeTruthy();
     await user.click(suggest);
     expect(write).toHaveBeenLastCalledWith({ promptSuggestions: false, scope: "everywhere" });

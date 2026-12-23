@@ -102,9 +102,9 @@ describe("settings window", () => {
     const search = within(pages).getByRole("searchbox", { name: "Search settings" });
     for (const [query, title] of [
       ["version", "About"],
-      ["trust", "Projects"],
+      ["project trust", "Projects"],
       ["pair phone", "Connections"],
-      ["microphone", "Dictation"],
+      ["transcription", "Dictation"],
     ]) {
       await user.clear(search);
       await user.paste(query!);
@@ -119,7 +119,7 @@ describe("settings window", () => {
     await user.paste("branch prefix");
     await user.keyboard("{Enter}");
     const page = await screen.findByRole("dialog", { name: "Worktrees" });
-    await waitFor(() => expect(found(page, "Branch name prefix")).toBe(true));
+    await waitFor(() => expect(found(page, "Branch names")).toBe(true));
     await user.clear(search);
     await user.type(search, "zzz");
     expect(screen.getByText("No matching settings")).toBeTruthy();
@@ -190,7 +190,7 @@ describe("settings window", () => {
     expect(new Set(names).size).toBe(names.length);
     expect(
       findSettings("automation fail", "linux").map((item) => `${item.page}/${item.name}`),
-    ).toEqual(["notifications/Automation failed"]);
+    ).toEqual(["notifications/An automation fails"]);
     expect(findSettings("   ", "linux")).toEqual([]);
   });
 });
@@ -225,7 +225,7 @@ describe("a window too narrow for the list beside the page", () => {
     await user.paste("fetch before");
     await user.keyboard("{Enter}");
     const page = await screen.findByRole("dialog", { name: "Worktrees" });
-    await waitFor(() => expect(found(page, "Fetch before creating a worktree")).toBe(true));
+    await waitFor(() => expect(found(page, "Fetch first")).toBe(true));
     expect(document.activeElement?.closest("[data-setting-name]")).not.toBeNull();
   });
 });
@@ -300,27 +300,28 @@ describe("General page", () => {
 });
 
 describe("Keyboard shortcuts page", () => {
-  test("the search keeps the commands whose title or keys match", async () => {
+  test("shows the commands in groups, and the search of Settings finds them by name and keys", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     act(() => openSettings("shortcuts"));
-    const dialog = within(await screen.findByRole("dialog", { name: "Keyboard shortcuts" }));
-    const group = dialog.getByRole("region", { name: "Keyboard shortcuts" });
-    const rows = () => group.querySelectorAll("kbd").length;
-    const all = rows();
-    expect(all).toBeGreaterThan(3);
-    expect(within(group).getByText("Ctrl+K")).toBeTruthy();
-    const search = dialog.getByRole("searchbox", { name: "Search shortcuts" });
-    await user.type(search, "palette");
-    expect(rows()).toBe(1);
-    expect(within(group).getByText("Command palette")).toBeTruthy();
-    await user.clear(search);
-    await user.type(search, "ctrl+,");
-    expect(rows()).toBeGreaterThan(0);
-    expect(rows()).toBeLessThan(all);
-    await user.clear(search);
-    await user.paste("no such shortcut");
-    expect(rows()).toBe(0);
-    expect(dialog.getByRole("status").textContent).toBe("No shortcut matches.");
+    const page = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    const groups = within(page)
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(groups.slice(0, 3)).toEqual(["General", "Window", "Terminal"]);
+    const general = within(page).getByRole("region", { name: "General" });
+    const first = within(general).getByText("Search sessions and commands");
+    expect(first.closest("[data-setting-name]")!.querySelectorAll("kbd kbd")).toHaveLength(2);
+    expect(within(page).getByText("Side panel")).toBeTruthy();
+    const search = within(page).getByRole("searchbox", { name: "Search settings" });
+    for (const query of ["side panel", "ctrl+,"]) {
+      await user.clear(search);
+      await user.paste(query);
+      expect(
+        within(page).getByRole("list", { name: "Settings on Keyboard shortcuts" }),
+      ).toBeTruthy();
+    }
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(found(page, "Settings")).toBe(true));
   });
 });
 
@@ -353,7 +354,7 @@ describe("About page", () => {
     expect(await dialog.findByText("Copied")).toBeTruthy();
     expect(await navigator.clipboard.readText()).toBe("Whaleshark 1.2.3 · Linux");
     expect(dialog.getByText(/sandbox/i).textContent).toBe(
-      "Chromium’s sandbox is off because this system blocks user namespaces.",
+      "One layer of protection, the sandbox of Chromium, is off because this system blocks it.",
     );
     const row = within(about.querySelector<HTMLElement>('[data-setting-name="Open logs folder"]')!);
     await user.click(row.getByRole("button", { name: "Open" }));
@@ -391,14 +392,20 @@ describe("About page", () => {
 });
 
 describe("Notifications page", () => {
-  const kinds = ["Approval", "Question", "Finished", "Failed"];
-  const sound = "Alert with sound";
-  const away = "Alert when the window is not focused";
+  const kinds = [
+    "An agent asks for approval",
+    "An agent has a question",
+    "An agent finishes",
+    "An agent fails",
+    "An automation fails",
+  ];
+  const sound = "With sound";
+  const away = "When I'm in another window";
   const badgeName = "Count sessions that need you on the app's icon";
   const select = (name: string) => screen.getByRole("combobox", { name });
   const badge = () => screen.getByRole("switch", { name: badgeName });
-  const automation = () => screen.getByRole("switch", { name: "Automation failed" });
-  const send = () => screen.getByRole("button", { name: "Send a test notification" });
+  const everything = () => screen.getByRole("switch", { name: "Notifications on this computer" });
+  const send = () => screen.getByRole("button", { name: "Send" });
 
   async function page(supported = true, badgeSupported = true) {
     const notifications = {
@@ -417,13 +424,18 @@ describe("Notifications page", () => {
 
   const asked = () => screen.getByRole("switch", { name: "Show what is asked" });
 
-  test("the selectors, Automation failed and the badge show defaults and remember each choice on reload", async () => {
+  test("the choices and the badge show defaults and remember each choice on reload", async () => {
     const { user, unmount } = await page();
-    expect(kinds.map((kind) => select(kind).textContent)).toEqual([sound, sound, away, sound]);
+    expect(kinds.map((kind) => select(kind).textContent)).toEqual([
+      sound,
+      sound,
+      away,
+      sound,
+      sound,
+    ]);
     expect(badge().getAttribute("aria-checked")).toBe("true");
-    expect(automation().getAttribute("aria-checked")).toBe("true");
     expect(Object.keys(localStorage).filter((key) => key.includes("notify"))).toEqual([]);
-    const changed = ["Alert", away, sound, "Off"];
+    const changed = ["Without sound", away, sound, "Off", "Off"];
     for (const [index, kind] of kinds.entries()) {
       await user.click(select(kind));
       const list = await screen.findByRole("listbox");
@@ -431,11 +443,10 @@ describe("Notifications page", () => {
         within(list)
           .getAllByRole("option")
           .map((option) => option.textContent),
-      ).toEqual([sound, "Alert", away, "Off"]);
+      ).toEqual([sound, "Without sound", away, "Off"]);
       await user.click(within(list).getByRole("option", { name: changed[index]! }));
     }
     await user.click(badge());
-    await user.click(automation());
     expect(readSavedSetting("notify.automation")).toBe("off");
     expect(asked().getAttribute("aria-checked")).toBe("true");
     await user.click(asked());
@@ -444,27 +455,44 @@ describe("Notifications page", () => {
     await page();
     expect(kinds.map((kind) => select(kind).textContent)).toEqual(changed);
     expect(badge().getAttribute("aria-checked")).toBe("false");
-    expect(automation().getAttribute("aria-checked")).toBe("false");
+  });
+
+  test("the switch at the top turns all of them off, and each keeps its choice", async () => {
+    writeSavedSetting("notify.finished", "off");
+    const { user } = await page();
+    await user.click(everything());
+    for (const kind of kinds) expect(select(kind).matches(":disabled")).toBe(true);
+    expect(select(kinds[1]!).textContent).toBe(sound);
+    await user.click(everything());
+    expect(select(kinds[1]!).matches(":disabled")).toBe(false);
+    expect(select(kinds[2]!).textContent).toBe("Off");
   });
 
   test("Tab reaches every control and Enter sends one test with focus and all kinds off", async () => {
-    for (const kind of ["approval", "question", "finished", "failed"] as const)
+    for (const kind of ["approval", "question", "finished", "failed", "automation"] as const)
       writeSavedSetting(`notify.${kind}`, "off");
     const { user, notifications } = await page();
     const dialog = screen.getByRole("dialog", { name: "Notifications" });
     for (const text of [
-      "An agent asks to run something, edit a file, trust a project or be given a secret.",
-      "An agent asks a question and waits for the answer.",
-      "A turn ended.",
-      "A turn ended with an error.",
-      "If no notification appears, check that your system allows notifications for Whaleshark.",
+      "Your phone has its own setting",
+      "Also for trust and secrets",
+      "If nothing appears, check that your system allows notifications for Whaleshark",
     ])
       expect(within(dialog).getByText(text)).toBeTruthy();
     within(dialog).getByRole("button", { name: "Close" }).focus();
-    for (const control of [...kinds.map(select), automation(), asked(), badge(), send()]) {
+    screen.getByText("More").closest("details")!.open = true;
+    for (const control of [
+      everything(),
+      ...kinds.map(select),
+      send(),
+      screen.getByText("More"),
+      asked(),
+      badge(),
+    ]) {
       await user.tab();
       expect(document.activeElement).toBe(control);
     }
+    send().focus();
     notifications.show.mockRejectedValueOnce(new Error("delivery failed"));
     await user.keyboard("{Enter}");
     expect(notifications.show).toHaveBeenCalledExactlyOnceWith({
@@ -480,10 +508,10 @@ describe("Notifications page", () => {
 
   test("a missing or unsupported bridge disables delivery independently of the badge, and an unsupported badge is hidden", async () => {
     const disabledDelivery = () => {
-      expect(screen.getByText("Desktop notifications are unavailable.")).toBeTruthy();
+      expect(screen.getByText("Not available here")).toBeTruthy();
       for (const control of [...kinds.map(select), send()])
         expect(control.matches(":disabled")).toBe(true);
-      expect(automation().hasAttribute("data-disabled")).toBe(true);
+      expect(everything().hasAttribute("data-disabled")).toBe(true);
     };
     const missing = renderApp();
     await act(async () => openSettings("notifications"));
@@ -497,7 +525,7 @@ describe("Notifications page", () => {
     unsupported.unmount();
     await page(true, false);
     expect(screen.queryByRole("switch", { name: badgeName })).toBeNull();
-    expect(select("Approval").textContent).toBe(sound);
+    expect(select(kinds[0]!).textContent).toBe(sound);
     expect(send().matches(":disabled")).toBe(false);
   });
 });
@@ -599,14 +627,11 @@ describe("Applies to, with two connections", () => {
     const worktrees = await page("worktrees", "Worktrees");
     const button = (name: string) => worktrees.getByRole<HTMLButtonElement>("button", { name });
     expect(worktrees.getAllByText(/Choose one connection to change this\./)).toHaveLength(2);
-    expect([button("Change…").disabled, button("Clean up worktrees…").disabled]).toEqual([
-      true,
-      true,
-    ]);
+    expect([button("Change…").disabled, button("Look at them…").disabled]).toEqual([true, true]);
     await choose(user, "harbor");
     await waitFor(() => expect(scopes()[0]).toBe(document.activeElement));
     await waitFor(() => expect(button("Change…").disabled).toBe(false));
-    expect(button("Clean up worktrees…").disabled).toBe(false);
+    expect(button("Look at them…").disabled).toBe(false);
     await page("sessions", "Sessions");
     expect(scopes()[0]!.textContent).toBe("harbor");
     await user.click(limit());
@@ -633,7 +658,7 @@ describe("Applies to, with two connections", () => {
 
     const worktrees = await page("worktrees", "Worktrees");
     const field = (name: string) => worktrees.getByRole<HTMLInputElement>("textbox", { name });
-    const days = field("Propose worktrees not used for");
+    const days = field("Suggest worktrees not used for");
     expect([days.value, days.placeholder]).toEqual(["", "Mixed"]);
     expect(worktrees.getByText("desk: ws/ · harbor: No prefix")).toBeTruthy();
     const prefix = field("Branch name prefix");

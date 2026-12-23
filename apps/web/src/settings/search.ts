@@ -1,3 +1,4 @@
+import { commands, shortcutGroups } from "../commands";
 import type { DesktopPlatform } from "../desktop";
 import { openSettings, type SettingsPage } from "../shell/overlays";
 import { confirmations } from "./confirmations";
@@ -39,11 +40,16 @@ export const settingsItems: readonly SettingsItem[] = [
     name,
     terms: terms + " confirm question dialog",
   })),
-  { page: "notifications", name: "Approval", terms: "alert" },
-  { page: "notifications", name: "Question", terms: "alert" },
-  { page: "notifications", name: "Finished", terms: "alert done" },
-  { page: "notifications", name: "Failed", terms: "alert error" },
-  { page: "notifications", name: "Automation failed", terms: "alert error run" },
+  {
+    page: "notifications",
+    name: "Notifications on this computer",
+    terms: "alert all turn off mute",
+  },
+  { page: "notifications", name: "An agent asks for approval", terms: "alert sound trust secret" },
+  { page: "notifications", name: "An agent has a question", terms: "alert sound" },
+  { page: "notifications", name: "An agent finishes", terms: "alert sound finished done" },
+  { page: "notifications", name: "An agent fails", terms: "alert sound failed error" },
+  { page: "notifications", name: "An automation fails", terms: "alert sound failed error run" },
   {
     page: "notifications",
     name: "Show what is asked",
@@ -55,16 +61,19 @@ export const settingsItems: readonly SettingsItem[] = [
     terms: "badge",
     systems: ["linux"],
   },
-  { page: "notifications", name: "Test notification" },
+  { page: "notifications", name: "Send a test", terms: "try notification alert" },
   { page: "projects", name: "Default project trust", terms: "trust" },
-  { page: "worktrees", name: "Worktree folder" },
-  { page: "worktrees", name: "Fetch before creating a worktree" },
-  { page: "worktrees", name: "Branch names" },
-  { page: "worktrees", name: "Branch name prefix" },
-  { page: "worktrees", name: "Branch name instructions" },
-  { page: "worktrees", name: "Worktree cleanup", terms: "clean up" },
-  { page: "worktrees", name: "Propose worktrees not used for", terms: "idle days" },
-  { page: "worktrees", name: "Remove merged worktrees automatically" },
+  { page: "worktrees", name: "Folder", terms: "worktree folder path place" },
+  { page: "worktrees", name: "Branch names", terms: "branch name prefix" },
+  { page: "worktrees", name: "Branch name instructions", terms: "custom rules" },
+  { page: "worktrees", name: "Fetch first", terms: "fetch before creating a worktree newest" },
+  { page: "worktrees", name: "Clean up now", terms: "worktree cleanup remove delete" },
+  { page: "worktrees", name: "Suggest worktrees not used for", terms: "propose idle days" },
+  {
+    page: "worktrees",
+    name: "Remove merged ones by itself",
+    terms: "remove merged worktrees automatically cleanup",
+  },
   {
     page: "windows",
     name: "Keep running in the background",
@@ -105,11 +114,19 @@ export const settingsItems: readonly SettingsItem[] = [
       "model API title writer connection kind address check OpenAI-compatible Anthropic OpenRouter local",
   },
   { page: "sessions", name: "Keep awake while an agent works", terms: "sleep suspend power" },
-  { page: "agent-tools", name: "Maximum nesting depth", terms: "subagent" },
-  { page: "agent-tools", name: "Maximum running at once per session", terms: "subagent" },
-  { page: "agent-tools", name: "Stop after this many failed starts in a row", terms: "subagent" },
-  { page: "agent-tools", name: "Let agents propose changes to protected settings" },
-  { page: "agent-tools", name: "Let agents answer ordinary questions from other sessions" },
+  { page: "agent-tools", name: "Levels deep", terms: "subagent maximum nesting depth" },
+  { page: "agent-tools", name: "At once, in a session", terms: "subagent maximum running limit" },
+  { page: "agent-tools", name: "Stop after failed starts in a row", terms: "subagent limit" },
+  {
+    page: "agent-tools",
+    name: "Suggest changes to protected settings",
+    terms: "agents propose access",
+  },
+  {
+    page: "agent-tools",
+    name: "Answer questions from other sessions",
+    terms: "agents ordinary access",
+  },
   { page: "about", name: "Version", terms: "app update copy system" },
   {
     page: "about",
@@ -158,3 +175,11 @@ export function findSettings(query: string, system: DesktopPlatform | undefined)
     return words.every((word) => text.includes(word));
   });
 }
+
+/** The rows of the Keyboard shortcuts page whose names, other words or keys match. */
+export const findShortcuts = (query: string): SettingsItem[] =>
+  query.trim()
+    ? shortcutGroups(commands, query).flatMap((group) =>
+        group.shortcuts.map(({ name }) => ({ page: "shortcuts" as const, name })),
+      )
+    : [];

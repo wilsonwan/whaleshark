@@ -31,12 +31,12 @@ function draftError(draft: Draft, rows: readonly AgentVariable[]): string | null
   if (!draft.secret)
     return plainValueSchema.safeParse(draft.value).success
       ? null
-      : "A value holds at most 4096 characters, without line breaks.";
+      : "A value is one line of up to 4096 characters.";
   if (Array.from(draft.value).length < minSecretLength)
     return "A secret value needs at least four characters.";
   return mcpSecretSchema.safeParse(draft.value).success
     ? null
-    : "A secret value holds at most 16 KiB, without line breaks.";
+    : "A secret value is one line of up to 16 KiB.";
 }
 
 export function EnvironmentVariables({

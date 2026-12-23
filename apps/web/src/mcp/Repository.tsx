@@ -74,12 +74,12 @@ export function useRepository(project: Project, machine: string) {
   }
   const panel = (shown || add) && (
     <div className="flex flex-col items-start gap-2 px-3.5 pb-2.5 text-small">
-      {shown && !available && <p>MCP preview unavailable on {where}.</p>}
+      {shown && !available && <p>MCP files cannot be read on {where}.</p>}
       {view && view.kind !== "unavailable" && (
         <>
           <p>
-            Whaleshark never starts servers from this file. Add creates an independent definition.
-            Enter secrets on {where} after saving.
+            Whaleshark never starts servers from this file. Adding one makes a copy of your own.
+            Enter its keys on {where} after saving.
           </p>
           {view.kind === "reading" && <p role="status">Reading repository MCP files…</p>}
           {view.kind === "error" && <p role="alert">{refusal}</p>}
@@ -133,9 +133,7 @@ export function useRepository(project: Project, machine: string) {
           {lost && (
             <p role="status">
               {uncertain}{" "}
-              {source.reloadDirectory && (
-                <Button onClick={source.reloadDirectory}>Reload directory</Button>
-              )}
+              {source.reloadDirectory && <Button onClick={source.reloadDirectory}>Reload</Button>}
             </p>
           )}
         </>
@@ -166,7 +164,7 @@ export function useRepository(project: Project, machine: string) {
               if (!result.ok) {
                 if (result.failure.code === "uncertain") markLost(source, add.target, store);
                 else return "Could not add this server. Check the name and destination limits.";
-              } else if (!signal.aborted) report("Server added. Status follows directory sync.");
+              } else if (!signal.aborted) report("Added. Agents get it the next time they start.");
             } catch {
               markLost(source, add.target, store);
             } finally {

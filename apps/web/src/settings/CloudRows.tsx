@@ -204,7 +204,7 @@ export function CloudDialog({
           </label>
           {invalid && (
             <p role="alert" className="text-error">
-              Use 1 to 1,024 printable ASCII characters without spaces.
+              Use up to 1,024 plain characters without spaces.
             </p>
           )}
         </>

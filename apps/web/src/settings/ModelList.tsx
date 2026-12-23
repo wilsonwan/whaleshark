@@ -273,7 +273,7 @@ function ModelRow({
         )}
       >
         <Fact name="Word list">
-          {model.wordList ? "Takes a list of terms to spell right" : "Takes none"}
+          {model.wordList ? "Spells the words of your list right" : "Does not use it"}
         </Fact>
         <Fact name="Live text">
           {model.liveText ? "Shows words as you speak" : "Shows text at each pause"}

@@ -7,7 +7,14 @@ import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
 import { renderNotice } from "../test/connection-notice";
-import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import {
+  fakeMachines,
+  forgeId,
+  localSummary,
+  sshState,
+  sshSummary,
+  unfoldComputer,
+} from "../test/machines";
 import { connectedState, fakeServer, machine, onLocal, socket } from "../test/server";
 import { stateSummary } from "./status";
 import { project, session } from "../test/sessions";
@@ -208,8 +215,8 @@ describe("the Connections page", () => {
     act(() => fake.changed(1, "e", 1, 2, [machine("anvil", 2)]));
     expect(connectionText()).toBe("Connected to anvil");
     act(() => fake.changed(1, "e", 2, 3, [machine("forge", 3)]));
-    const page = await openPage(user);
-    const row = within(page.getByRole("group", { name: "forge" }));
+    await openPage(user);
+    const row = unfoldComputer("forge");
     expect(row.getByText("Connected")).toBeTruthy();
     expect(row.getByText("Host name").nextSibling?.textContent).toBe("forge");
     expect(row.getByText(socket)).toBeTruthy();
@@ -266,8 +273,8 @@ describe("the Connections page", () => {
 
   test("when incompatible, shows the server's version and both protocols", async () => {
     const { user } = await renderOnServer(incompatible(2, 1));
-    const page = await openPage(user);
-    const row = within(page.getByRole("group", { name: "This computer" }));
+    await openPage(user);
+    const row = unfoldComputer("This computer");
     expect(row.getByText("Server incompatible")).toBeTruthy();
     expect(row.getByText("3.1.0")).toBeTruthy();
     expect(row.getByText("Server protocol").nextSibling?.textContent).toBe("2");

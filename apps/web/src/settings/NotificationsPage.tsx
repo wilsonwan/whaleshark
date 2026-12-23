@@ -1,27 +1,28 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection";
-import { notificationSupport, sendTestNotification } from "../notifications";
+import { notificationSupport, sendTestNotification, useAlertsOn } from "../notifications";
 import { useSavedSetting } from "../saved-settings/store";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
-import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { SettingsGroup, SettingsMore, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const rows = [
-  [
-    "approval",
-    "Approval",
-    "An agent asks to run something, edit a file, trust a project or be given a secret.",
-  ],
-  ["question", "Question", "An agent asks a question and waits for the answer."],
-  ["finished", "Finished", "A turn ended."],
-  ["failed", "Failed", "A turn ended with an error."],
+  {
+    kind: "approval",
+    name: "An agent asks for approval",
+    description: "Also for trust and secrets",
+  },
+  { kind: "question", name: "An agent has a question" },
+  { kind: "finished", name: "An agent finishes" },
+  { kind: "failed", name: "An agent fails" },
+  { kind: "automation", name: "An automation fails" },
 ] as const;
 
 const choices = [
-  { value: "sound", label: "Alert with sound" },
-  { value: "quiet", label: "Alert" },
-  { value: "quiet-away", label: "Alert when the window is not focused" },
+  { value: "sound", label: "With sound" },
+  { value: "quiet", label: "Without sound" },
+  { value: "quiet-away", label: "When I'm in another window" },
   { value: "off", label: "Off" },
 ] as const;
 
@@ -29,54 +30,55 @@ export function NotificationsPage() {
   const { notifications } = useDesktop();
   const support = useMemo(() => notificationSupport(notifications), [notifications]);
   const { supported, badgeSupported } = useSyncExternalStore(support.subscribe, support.get);
-  const [automation, setAutomation] = useSavedSetting("notify.automation");
+  const [on, turn] = useAlertsOn();
+  const [allowed] = useSavedSetting("notify.on");
   const [asked, setAsked] = useSavedSetting("notify.asked");
   const [badge, setBadge] = useSavedSetting("notify.badge");
+  const disabled = !supported || !allowed;
   return (
     <SettingsPageBody>
-      <SettingsGroup title="Desktop notifications">
-        {!supported && (
-          <p className="px-3.5 py-1.5 text-small text-muted">
-            Desktop notifications are unavailable.
-          </p>
-        )}
-        {rows.map(([kind, name, description]) => (
-          <AlertRow
-            key={kind}
-            kind={kind}
-            name={name}
-            description={description}
-            disabled={!supported}
-          />
-        ))}
+      <SettingsGroup label="Notifications">
         <SettingsRow
-          name="Automation failed"
-          description={
-            <span className="whitespace-normal">
-              A run of an automation failed. Choosing the notification opens its run history.
-            </span>
-          }
+          name="Notifications on this computer"
+          description={supported ? "Your phone has its own setting" : "Not available here"}
           control={(id) => (
             <Switch
               aria-labelledby={id}
               disabled={!supported}
-              checked={automation !== "off"}
-              onCheckedChange={(on) => setAutomation(on ? "sound" : "off")}
+              checked={supported && on}
+              onCheckedChange={turn}
             />
           )}
         />
+      </SettingsGroup>
+      <SettingsGroup title="Tell me when">
+        {rows.map((row) => (
+          <AlertRow key={row.kind} {...row} disabled={disabled} />
+        ))}
+      </SettingsGroup>
+      <SettingsGroup title="Try it">
+        <SettingsRow
+          name="Send a test"
+          description="If nothing appears, check that your system allows notifications for Whaleshark"
+          control={(id) => (
+            <Button
+              aria-describedby={id}
+              disabled={!supported}
+              onClick={() => sendTestNotification(notifications)}
+            >
+              Send
+            </Button>
+          )}
+        />
+      </SettingsGroup>
+      <SettingsMore>
         <SettingsRow
           name="Show what is asked"
-          description={
-            <span className="whitespace-normal">
-              A notification shows the question, the command or how the answer starts. When this is
-              off, it only says that there is one.
-            </span>
-          }
+          description="The question, the command or how the answer starts"
           control={(id) => (
             <Switch
               aria-labelledby={id}
-              disabled={!supported}
+              disabled={disabled}
               checked={asked}
               onCheckedChange={setAsked}
             />
@@ -90,28 +92,7 @@ export function NotificationsPage() {
             )}
           />
         )}
-      </SettingsGroup>
-      <SettingsGroup title="Test">
-        <SettingsRow
-          name="Test notification"
-          description={
-            <span className="whitespace-normal">
-              If no notification appears, check that your system allows notifications for
-              Whaleshark.
-            </span>
-          }
-          control={() => (
-            <Button disabled={!supported} onClick={() => sendTestNotification(notifications)}>
-              Send a test notification
-            </Button>
-          )}
-        />
-        <p className="px-3.5 py-1.5 text-small text-muted">
-          Whether a sound plays depends on your system's notification settings. Do not disturb is
-          your system's: Whaleshark's notifications follow it. The Android app has its own
-          notification settings, in the system's settings for the app.
-        </p>
-      </SettingsGroup>
+      </SettingsMore>
     </SettingsPageBody>
   );
 }
@@ -122,20 +103,20 @@ function AlertRow({
   description,
   disabled,
 }: {
-  kind: (typeof rows)[number][0];
+  kind: (typeof rows)[number]["kind"];
   name: string;
-  description: string;
+  description?: string;
   disabled: boolean;
 }) {
   const [alert, setAlert] = useSavedSetting(`notify.${kind}`);
   return (
     <SettingsRow
       name={name}
-      description={<span className="whitespace-normal">{description}</span>}
+      description={description}
       control={(id) => (
         <Select
           aria-labelledby={id}
-          className="w-72"
+          className="w-auto max-w-64"
           disabled={disabled}
           items={choices}
           value={alert}

@@ -122,7 +122,7 @@ function OptionsGroup({ children }: { children?: ReactNode }) {
       <ShortcutRow />
       <SettingsRow
         name="Word list"
-        description="Terms to spell right, yours and each project's"
+        description="Words to spell right, yours and each project's"
         control={() => <Button onClick={() => openSettings("word-list")}>Edit…</Button>}
       />
       {children}
@@ -136,7 +136,7 @@ function SendRecordingsRow() {
   return (
     <SettingsRow
       name="Send the recording as raw audio"
-      description="For models that can hear. Others still get text."
+      description="To models that can hear. Others get only the text."
       control={(id) => <Switch aria-labelledby={id} checked={on} onCheckedChange={setOn} />}
     />
   );
@@ -214,7 +214,7 @@ function DictationControls({
         ) : (
           <>
             <SettingsRow
-              name="Compute device"
+              name="Runs on"
               control={(id) => (
                 <SegmentedControl
                   aria-labelledby={id}
@@ -264,11 +264,9 @@ function DictationControls({
           name="Clean-up by model"
           description={
             <span className="block whitespace-normal">
-              With a word list, the agent that writes titles (or the session's agent when none is
-              set) may receive each piece of text. If titles are written by the model by API key,
-              the text goes to its address. Both are set in Sessions. Only swaps for listed terms
-              are accepted. This counts towards model usage. Changes apply from the next recording.
-              {state.cleanUp === undefined && " Update the server to use clean-up by model."}
+              The model that writes titles puts words from your word list right. It gets the text
+              you dictate, and costs a little usage.
+              {state.cleanUp === undefined && " Update the server to use this."}
             </span>
           }
           control={(id) => (
@@ -371,7 +369,9 @@ function MicrophoneRow() {
   return (
     <SettingsRow
       name="Microphone"
-      description={missing ? "Saved microphone unavailable. Using System default." : undefined}
+      description={
+        missing ? "The one you chose is not connected. The system default is used." : undefined
+      }
       control={(id) => (
         <Select
           aria-labelledby={id}

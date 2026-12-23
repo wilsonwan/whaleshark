@@ -135,8 +135,8 @@ function ProviderFields({
           name="Address"
           description={
             <span className="block whitespace-normal">
-              Enter a base URL. The server adds /audio/transcriptions. Use HTTPS for a public host,
-              or HTTP or HTTPS for loopback on the computer that runs it.
+              Without /audio/transcriptions at the end. It starts with https, or with http for a
+              service on the same computer.
             </span>
           }
           failure={address.failure}
@@ -151,7 +151,7 @@ function ProviderFields({
                   (text) =>
                     customAddressSchema.safeParse(text).success
                       ? undefined
-                      : "Use 1 to 2,048 characters.",
+                      : "Enter an address of up to 2,048 characters.",
                   (customAddress) => source.configure({ customAddress }),
                 )
               }
@@ -173,7 +173,7 @@ function ProviderFields({
                 (text) =>
                   cloudModelSchema.safeParse(text).success
                     ? undefined
-                    : "Use 1 to 200 ASCII letters, digits or . _ / : -",
+                    : "Use up to 200 letters, digits or . _ / : -",
                 (value) => source.configure({ cloudModels: { [entry.id]: value } }),
               )
             }
@@ -226,7 +226,7 @@ function DictationTerms({
   return (
     <>
       <p>
-        When you dictate with {name}, {machine} sends your recorded audio and the terms of your word
+        When you dictate with {name}, {machine} sends your recorded audio and the words of your word
         list to {name} to be transcribed, with the key saved on {machine}. {name}'s own terms apply
         to what it receives. Silence is removed first. No audio or word list is sent until you
         dictate.
