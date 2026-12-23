@@ -5,9 +5,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -42,6 +47,9 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -114,6 +122,7 @@ internal class StartSetting(
 internal enum class StartStep {
     CONNECT,
     AGENTS,
+    PERMISSIONS,
     PROJECT,
     NOTIFICATIONS,
 }
@@ -249,6 +258,30 @@ internal fun GettingStarted(
                         open("new-sessions", shown)
                     }
             }
+        StartStep.PERMISSIONS -> {
+            val scroll = rememberScrollState()
+            StepPage(
+                step,
+                "How much may agents do without asking?",
+                AnnotatedString(
+                    if (connection == null) "Connect to ${machine?.name} to choose this."
+                    else "For new sessions. You can change it later in Settings, under Sessions."
+                ),
+                {
+                    if (connection == null)
+                        MainAction("Open the connection", "start-connection") {
+                            open("connection", shown)
+                        }
+                    else MainAction("Continue", "start-next") { go(1) }
+                },
+                scroll = scroll,
+                artOnlyIfAllFits = true,
+            ) {
+                val sessions = machine?.sessions
+                if (connection != null && listed != null && sessions != null)
+                    PermissionChoice(sessions, listed, scroll)
+            }
+        }
         StartStep.PROJECT ->
             StepPage(
                 step,
@@ -347,6 +380,8 @@ private fun StepPage(
     main: @Composable () -> Unit,
     quiet: @Composable () -> Unit = {},
     later: Boolean = true,
+    scroll: ScrollState = rememberScrollState(),
+    artOnlyIfAllFits: Boolean = false,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val setting = LocalStart.current
@@ -354,13 +389,14 @@ private fun StepPage(
     Column(Modifier.fillMaxSize().bottomInset().testTag("getting-started")) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val art = (maxHeight * ART_SHARE).coerceIn(72.dp, 176.dp)
-            Column(
+            val room = if (artOnlyIfAllFits) maxHeight - pagePadding * 2 else Dp.Infinity
+            ArtAbove(
+                art,
+                room,
                 Modifier.fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 32.dp),
-                Arrangement.spacedBy(12.dp),
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 24.dp, vertical = pagePadding),
             ) {
-                AppArt(art, Modifier.align(Alignment.CenterHorizontally))
                 StepBar(step, Modifier.padding(vertical = 24.dp))
                 Text(
                     title,
@@ -388,6 +424,34 @@ private fun StepPage(
         }
     }
 }
+
+private val pagePadding = 32.dp
+private val pageGap = 12.dp
+
+/** The app's picture over [content], left out when the two together are higher than [room]. */
+@Composable
+private fun ArtAbove(
+    art: Dp,
+    room: Dp,
+    modifier: Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) =
+    Layout(
+        listOf(
+            { AppArt(art) },
+            { Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(pageGap), content = content) },
+        ),
+        modifier,
+    ) { (pictures, pages), constraints ->
+        val page = pages.single().measure(constraints)
+        val picture = pictures.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val above = picture.height + pageGap.roundToPx()
+        val fits = page.height + above <= room.toPx()
+        layout(page.width, page.height + if (fits) above else 0) {
+            if (fits) picture.placeRelative((page.width - picture.width) / 2, 0)
+            page.placeRelative(0, if (fits) above else 0)
+        }
+    }
 
 @Composable
 private fun StepBar(step: StartStep, modifier: Modifier) {
@@ -446,6 +510,68 @@ private fun AgentLine(agent: Agent, setUp: () -> Unit) {
             Action("Set up", "start-setup-${agent.id}", onClick = setUp)
     }
 }
+
+/** What the agent of new sessions offers, with the mode they start in chosen. */
+@Composable
+private fun PermissionChoice(sessions: MachineSessions, agents: List<Agent>, scroll: ScrollState) {
+    val writer = sessions.serverSettings
+    val settings =
+        sessions.link.directory.snapshot
+            .collectAsState()
+            .value
+            .entities[EntityKey("settings", "machine")]
+            ?.data as? EntityData.Settings
+    if (settings == null) {
+        Text("Update the server on ${sessions.name} to choose this.")
+        return
+    }
+    val preferences = sessions.agentPreferences.current
+    val ready = agents.filter { it.state == AgentState.READY && !preferences.off(it.id) }
+    val agent = ready.find { it.id == settings.newSessionAgent?.agent } ?: ready.firstOrNull()
+    if (agent == null) {
+        Text("Get an agent ready first.")
+        return
+    }
+    val offers = agent.offers()
+    if (offers.isEmpty()) {
+        Text("${agent.displayName} has no choice of permissions.")
+        return
+    }
+    val chosen = startingMode(offers, settings.defaultPermissionMode)
+    val place = remember { BringIntoViewRequester() }
+    LaunchedEffect(scroll.viewportSize) { place.bringIntoView() }
+    Column(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
+        for (mode in offers.map { it.mode }) Box(
+            (if (mode == chosen) Modifier.bringIntoViewRequester(place) else Modifier).clip(
+                MaterialTheme.shapes.large
+            )
+        ) {
+            Option(
+                mode.wire.modeName(),
+                "start-mode-${mode.wire}",
+                mode == chosen,
+                enabled = !writer.saving,
+                detail = mode.sentence,
+                icon = { ModeIcon(mode.wire) },
+            ) {
+                writer.save(SettingsChange(defaultPermissionMode = mode))
+            }
+        }
+    }
+    writer.failure?.let { MessageLine(it) }
+}
+
+/** The desktop app says the same in its own Getting started. */
+private val PermissionMode.sentence
+    get() =
+        when (this) {
+            PermissionMode.ASK -> "You approve every command and every change."
+            PermissionMode.ACCEPT_EDITS ->
+                "Changes files in the project without asking, and asks before most else."
+            PermissionMode.AUTO -> "The agent decides when to ask you."
+            PermissionMode.FULL_ACCESS ->
+                "Runs commands and changes files without asking. Quickest, and right for a project you can restore with Git."
+        }
 
 /** Brings Getting started back on Sessions, from its first step. */
 @Composable
