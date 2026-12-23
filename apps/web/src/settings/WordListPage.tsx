@@ -60,7 +60,7 @@ export function WordListPage() {
               <Select
                 id={selectId}
                 aria-label="Word list"
-                className="w-auto max-w-44 shrink-0"
+                className="w-auto"
                 items={[
                   { value: "", label: "Yours" },
                   ...projects.map(({ id, name }) => ({ value: id, label: name })),
@@ -100,7 +100,7 @@ function Terms({
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 px-3.5 pb-1.5">
-        {choice}
+        <div className="max-w-44 shrink-0">{choice}</div>
         <label className="flex h-8.5 min-w-40 flex-1 items-center gap-2 rounded-full bg-control px-3.5 text-ui text-muted has-focus-visible:outline-2 has-focus-visible:outline-accent">
           <Search aria-hidden className="size-3.5 shrink-0" />
           <input

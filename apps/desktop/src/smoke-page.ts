@@ -441,7 +441,12 @@ async function checkNotifications(step: SmokeChannel["step"]) {
     const names = [...selects].map(
       (select) => document.getElementById(select.getAttribute("aria-labelledby")!)?.textContent,
     );
-    return ["Approval", "Question", "Finished", "Failed"].every((name) => names.includes(name));
+    return [
+      "An agent asks for approval",
+      "An agent has a question",
+      "An agent finishes",
+      "An agent fails",
+    ].every((name) => names.includes(name));
   }, "the Notifications page to show a choice for each kind");
 }
 
@@ -457,7 +462,7 @@ function dictationModels(root: ParentNode): string[] {
 
 function engineShown(root: ParentNode): boolean {
   const page = dialogTitled(root, "Dictation");
-  return !!page?.querySelector('[data-setting-name="Compute device"]');
+  return !!page?.querySelector('[data-setting-name="Runs on"]');
 }
 
 async function checkDictation() {
@@ -478,26 +483,26 @@ async function checkWordList() {
   const term = "WhalesharkSmoke";
   const remove = () =>
     page()?.querySelector<HTMLButtonElement>('[aria-label="Delete ' + term + '"]');
-  await until(() => !!page() && !!buttonWithText(page()!, "Add term"), "the personal word list");
-  buttonWithText(page()!, "Add term")!.click();
+  await until(() => !!page() && !!buttonWithText(page()!, "Add a word"), "the personal word list");
+  buttonWithText(page()!, "Add a word")!.click();
   const input = () =>
-    document.querySelector<HTMLInputElement>('input[aria-label="Term"]') ??
-    fieldLabelled(document, "Term");
-  await until(() => !!input(), "the term field");
+    document.querySelector<HTMLInputElement>('input[aria-label="Word"]') ??
+    fieldLabelled(document, "Word");
+  await until(() => !!input(), "the word field");
   typeInto(input()!, term);
   await until(
     () =>
-      !!dialogTitled(document, "Add term") &&
-      buttonWithText(dialogTitled(document, "Add term")!, "Save")?.disabled === false,
+      !!dialogTitled(document, "Add a word") &&
+      buttonWithText(dialogTitled(document, "Add a word")!, "Save")?.disabled === false,
     "an enabled Save button",
   );
-  buttonWithText(dialogTitled(document, "Add term")!, "Save")!.click();
-  await until(() => !!remove(), "the saved personal term");
+  buttonWithText(dialogTitled(document, "Add a word")!, "Save")!.click();
+  await until(() => !!remove(), "the saved word");
   remove()!.click();
   await until(() => !!buttonWithText(document, "Delete"), "the deletion confirmation");
   buttonWithText(document, "Delete")!.click();
   await until(
-    () => !!page() && !remove() && !!page()?.textContent?.includes("Personal (0 of "),
+    () => !!page() && !remove() && !!page()?.textContent?.includes("No words yet."),
     "the empty personal word list",
   );
 }

@@ -222,7 +222,7 @@ function MachineRow({
         {message && failed ? (
           <p className="text-small whitespace-pre-line text-muted wrap-anywhere">{message}</p>
         ) : null}
-        <InStepProblem computer={row.id} />
+        {expanded ? null : <InStepProblem computer={row.id} />}
         {row.awakeProblem && (
           <p role="status" className="text-small text-muted">
             {awakeProblemText(row.awakeProblem)}

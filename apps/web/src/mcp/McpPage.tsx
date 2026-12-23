@@ -135,7 +135,7 @@ function ServerRow({
           type="button"
           aria-expanded={expanded}
           aria-controls={details}
-          className="flex min-h-9 min-w-52 flex-1 items-center gap-2 text-left"
+          className="flex min-h-9 min-w-40 flex-1 items-center gap-2 text-left"
           onClick={() => expand(!expanded)}
         >
           <ChevronRight
@@ -159,23 +159,25 @@ function ServerRow({
             </span>
           </span>
         </button>
-        {pending && <span role="status">Saving…</span>}
-        {status !== "ok" && (
-          <span className="text-ui text-appr-badge-fg">
-            {signedOut ? "Signed out" : "Needs a key"}
-          </span>
-        )}
-        {missing && (
-          <Button
-            variant="primary"
-            aria-label={"Add the key for " + name}
-            disabled={disabled("mcp.setSecret")}
-            onClick={() => open({ kind: "set", row, credential: missing })}
-          >
-            Add the key
-          </Button>
-        )}
-        {signedOut && !problem && signIn}
+        <div className="flex items-center gap-3 empty:hidden">
+          {pending && <span role="status">Saving…</span>}
+          {status !== "ok" && (
+            <span className="text-ui text-appr-badge-fg">
+              {signedOut ? "Signed out" : "Needs a key"}
+            </span>
+          )}
+          {missing && (
+            <Button
+              variant="primary"
+              aria-label={"Add the key for " + name}
+              disabled={disabled("mcp.setSecret")}
+              onClick={() => open({ kind: "set", row, credential: missing })}
+            >
+              Add the key
+            </Button>
+          )}
+          {signedOut && !problem && signIn}
+        </div>
       </div>
       {expanded && (
         <div id={details} className="flex flex-col gap-3 pr-3.5 pb-3.5 pl-9.5 text-small">
@@ -385,16 +387,23 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         <p className="min-w-52 flex-1 text-small text-muted">
           Extra tools for agents. Sign in once for all of them.
         </p>
-        <Transfers name={name} id={id} target={target} disabled={disabled("", "mcp.add") || full} />
-        <Button
-          variant="primary"
-          icon={<Plus aria-hidden />}
-          aria-label="Add a server"
-          disabled={disabled("", "mcp.add") || full}
-          onClick={() => open({ kind: "edit" })}
-        >
-          Add
-        </Button>
+        <div className="ml-auto flex items-center gap-2">
+          <Transfers
+            name={name}
+            id={id}
+            target={target}
+            disabled={disabled("", "mcp.add") || full}
+          />
+          <Button
+            variant="primary"
+            icon={<Plus aria-hidden />}
+            aria-label="Add a server"
+            disabled={disabled("", "mcp.add") || full}
+            onClick={() => open({ kind: "edit" })}
+          >
+            Add
+          </Button>
+        </div>
       </div>
       {full && <p>The list is full with {maxMcpServers} servers. Remove one to add another.</p>}
       {list.status === "loading" && <p>Loading agents…</p>}
