@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.ui.unit.Density
+import io.github.wilsonwan.whaleshark.computers.JoinResult
+import io.github.wilsonwan.whaleshark.computers.OtherComputers
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.HostKey
@@ -13,6 +16,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.saved.SharedSettings
@@ -109,6 +113,7 @@ open class WhalesharkApp : Application() {
     }
 
     internal lateinit var machines: Machines
+    internal lateinit var others: OtherComputers
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val helps = mutableMapOf<MachineEntry, ConnectionHelp>()
@@ -195,6 +200,14 @@ open class WhalesharkApp : Application() {
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
                         PackageManager.PERMISSION_GRANTED
             }
+        others =
+            OtherComputers(
+                shared.computers,
+                PhoneEntrance(shell),
+                scope,
+                SystemClock::elapsedRealtime,
+            )
+        others.follow(scope, shell.machines)
         watch = createWatch(scope)
         machines.onVisibility = {
             visible.value = it
@@ -466,6 +479,62 @@ internal class Shell(
         if (machines.value != null) publish(entries)
     }
 
+    fun knownKeys(computer: ListedComputer): Set<HostKey> {
+        val unsettled = entries.filter { seen[it.id]?.server == null }
+        val atItsAddresses = unsettled.flatMap { entry ->
+            computer.reachedAt().mapNotNull { known.find(entry.id, it) }
+        }
+        return known.remembered(computer.id) + atItsAddresses
+    }
+
+    fun keepKeys(computer: ListedComputer, pins: Map<Address, HostKey>) =
+        known.remember(computer.id, pins)
+
+    suspend fun knock(user: String, pins: Map<Address, HostKey>) = engine.knock(user, pins)
+
+    /** Saves [computer] of the list with [pins] for its addresses, and connects to it. */
+    suspend fun takeIn(computer: ListedComputer, pins: Map<Address, HostKey>): JoinResult =
+        withContext(NonCancellable + Dispatchers.Main.immediate) {
+            changes.withLock {
+                val form = computer.form(pins.keys)
+                form.duplicate(entries)?.let {
+                    return@withLock pinTo(it, pins)
+                }
+                if (entries.size >= MAX_MACHINES) return@withLock JoinResult.NotSaved(FULL)
+                val next = form.entry(UUID.randomUUID().toString())
+                val updated = entries + next
+                try {
+                    withContext(Dispatchers.IO) { file.write(updated, next, pins) }
+                } catch (_: Exception) {
+                    return@withLock JoinResult.NotSaved(SAVE_FAILED)
+                }
+                remember(seen + (next.id to computer.identity(server = computer.id)))
+                publish(updated)
+                connections.get(next.id)?.connect()
+                JoinResult.Joined(next.id)
+            }
+        }
+
+    private suspend fun pinTo(entry: MachineEntry, pins: Map<Address, HostKey>): JoinResult {
+        val agrees =
+            withContext(Dispatchers.IO) {
+                val own = pins.filterKeys { entry.addresses.any(it::same) }
+                own.all { (address, pin) -> known.find(entry.id, address) in listOf(null, pin) } &&
+                    own.all { (address, pin) ->
+                        known.trustIfUnknown(entry.id, address, pin) == pin
+                    }
+            }
+        if (!agrees) return JoinResult.OtherKey
+        connections.get(entry.id)?.connect()
+        return JoinResult.Joined(entry.id)
+    }
+
+    /** The connection that leads to the server [id]. */
+    fun connectionTo(id: String) = entries.find { seen[it.id]?.server == id }?.id
+
+    /** The fingerprints that the person's list has for a connection made from it by hand. */
+    fun expected(connection: String) = seen[connection]?.expected.orEmpty()
+
     fun needsPermission(addresses: List<Address>) =
         addresses.needPermission(Build.VERSION.SDK_INT, allowed())
 
@@ -516,8 +585,16 @@ internal class Shell(
         }
     }
 
-    /** [arrived] is the one-time public key of a code that this phone did not need to get in. */
-    fun add(form: Form, pins: Map<Address, HostKey>, arrived: ByteArray? = null) {
+    /**
+     * [arrived] is the one-time public key of a code that this phone did not need to get in.
+     * [listed] is what the person's list says of the computer, for one that comes from there.
+     */
+    fun add(
+        form: Form,
+        pins: Map<Address, HostKey>,
+        arrived: ByteArray? = null,
+        listed: ListedComputer? = null,
+    ) {
         if (!addState.compareAndSet(AddState.Idle, AddState.Saving)) return
         scope.launch {
             try {
@@ -525,6 +602,10 @@ internal class Shell(
                     if (pins.isNotEmpty()) require(form.duplicate(entries) == null)
                     val next = form.entry(UUID.randomUUID().toString())
                     val updated = entries + next
+                    if (listed != null) {
+                        seen = seen + (next.id to listed.identity(expected = listed.fingerprints()))
+                        withContext(Dispatchers.IO) { writing.withLock { identities.write(seen) } }
+                    }
                     withContext(Dispatchers.IO) { file.write(updated, next, pins) }
                     publish(updated)
                     addState.value = AddState.Saved(next)
@@ -561,6 +642,7 @@ internal class Shell(
                         pinned
                     }
                 val updated = (entries - old) + listOfNotNull(next)
+                val server = seen[old.id]?.server
                 withContext(Dispatchers.IO) { file.write(updated) }
                 val moved = next?.user != old.user || next.addresses != old.addresses
                 seen[old.id]
@@ -568,8 +650,10 @@ internal class Shell(
                     ?.let { remember(seen + (old.id to it.copy(server = null))) }
                 publish(updated)
                 try {
+                    val kept = if (next == null && server != null) pins(old) else emptyMap()
                     withContext(Dispatchers.IO) {
                         if (moved) lists.drop(old.id)
+                        if (server != null) known.remember(server, kept)
                         for (address in forget) known.forget(old.id, address)
                     }
                 } catch (_: Exception) {

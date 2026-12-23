@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.LocalDensity
 internal const val ANSWER_DELAY = 600L
 private const val KEYBOARD_REST = 300L
 
+internal const val COVERED = "Another app covers this request. Close it to answer."
+
 /** Decides which touches may reach a request. */
 internal class AnswerGuard {
     var ready = false

@@ -58,6 +58,7 @@ class AttachHostKeyTest(private val path: OpeningPath) {
             repeat(2) { assertNull(path.open(phone, server.address, person = true)) }
             val question =
                 HostKeyQuestion(
+                    "machine-1",
                     "Workbench",
                     server.address,
                     server.hostKey.type,

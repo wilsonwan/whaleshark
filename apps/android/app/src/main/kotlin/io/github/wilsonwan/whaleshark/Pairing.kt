@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.connection.MAX_HOST_BYTES
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.ONE_TIME_SEED_BYTES
 import io.github.wilsonwan.whaleshark.connection.OneTimeKey
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import java.nio.ByteBuffer
 import java.util.Base64
 
@@ -14,7 +15,7 @@ internal const val MAX_CODE_BYTES = 2048
 internal const val MAX_MACHINES = 32
 internal const val FULL = "You can save up to 32 connections."
 internal const val NOT_PAIRING = "This is not a Whaleshark code."
-private val userPattern = Regex("[a-z_][a-z0-9_.-]{0,31}")
+private val codeUserPattern = Regex("[a-z_][a-z0-9_.-]{0,31}")
 private val hostPattern = Regex("[A-Za-z0-9._:%-]{1,$MAX_HOST_BYTES}")
 private val keyTypes =
     setOf(
@@ -27,11 +28,27 @@ private val keyTypes =
 
 internal fun String.fits(bytes: Int) = length <= bytes && toByteArray().size <= bytes
 
+/** Null when [encoded] is no key of a [type] that this phone can check. */
+internal fun readHostKey(type: String, encoded: String): HostKey? {
+    if (type !in keyTypes) return null
+    val bytes =
+        try {
+            Base64.getDecoder().decode(encoded)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+    val names =
+        bytes.size in (5 + type.length)..1024 &&
+            ByteBuffer.wrap(bytes).int == type.length &&
+            String(bytes, 4, type.length, Charsets.US_ASCII) == type
+    return if (names) HostKey(type, bytes) else null
+}
+
 private val controls = Regex("[\\p{Cc}]")
 
 internal fun String.oneLine() = replace(controls, " ")
 
-private fun validName(name: String) =
+internal fun validName(name: String) =
     name.none { it.isISOControl() } && name.trim().run { codePointCount(0, length) in 1..MAX_NAME }
 
 internal data class Endpoint(val host: String = "", val port: String = "22") {
@@ -48,7 +65,7 @@ internal fun Address.same(other: Address) = port == other.port && host.equals(ot
 
 internal data class FieldError(val field: String, val message: String)
 
-private const val MAX_NAME = 64
+internal const val MAX_NAME = 64
 
 /** Without a [name], the connection goes by its first host until its server says its name. */
 internal data class Form(
@@ -68,10 +85,10 @@ internal data class Form(
         get() = (name.isEmpty() || validName(name)) && error() == null
 
     fun error(): FieldError? {
-        if (!userPattern.matches(user))
+        if (!ListedComputer.isUser(user))
             return FieldError(
                 "user",
-                "Start with a lowercase letter or _. Use up to 32 lowercase letters, digits, _, . or -.",
+                "Start with a letter, a digit or _. Use up to 64 letters, digits, _, ., @, + or -.",
             )
         if (endpoints.size !in 1..MAX_ADDRESSES) return FieldError("host0", "Use 1 to 4 addresses.")
         for ((index, field) in endpoints.withIndex()) {
@@ -151,7 +168,7 @@ internal fun parsePairing(text: String): Pairing {
                 name = value.trim()
             }
             "user" -> {
-                if (user != null || !userPattern.matches(value)) bad(i)
+                if (user != null || !codeUserPattern.matches(value)) bad(i)
                 user = value
             }
             "addr" -> {
@@ -166,20 +183,8 @@ internal fun parsePairing(text: String): Pairing {
                 )
                     bad(i)
                 val address = endpoint.address()
-                if (pins.keys.any { it.same(address) } || type !in keyTypes) bad(i)
-                val bytes =
-                    try {
-                        Base64.getDecoder().decode(encoded)
-                    } catch (_: IllegalArgumentException) {
-                        bad(i)
-                    }
-                if (
-                    bytes.size !in (5 + type.length)..1024 ||
-                        ByteBuffer.wrap(bytes).int != type.length ||
-                        String(bytes, 4, type.length, Charsets.US_ASCII) != type
-                )
-                    bad(i)
-                pins[address] = HostKey(type, bytes)
+                if (pins.keys.any { it.same(address) }) bad(i)
+                pins[address] = readHostKey(type, encoded) ?: bad(i)
             }
             "once" -> {
                 if (once != null) bad(i)

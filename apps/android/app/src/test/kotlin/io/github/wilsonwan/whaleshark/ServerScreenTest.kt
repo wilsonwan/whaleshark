@@ -627,6 +627,7 @@ class ServerScreenTest : ShellFixture() {
             Prompt.Trust(
                 HostKeyQuestion(
                     "office",
+                    "office",
                     Address("work.example", 22),
                     "ssh-ed25519",
                     "SHA256:first",

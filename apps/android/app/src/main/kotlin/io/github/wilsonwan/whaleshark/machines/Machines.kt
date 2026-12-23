@@ -10,8 +10,10 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.AddressCheck
 import io.github.wilsonwan.whaleshark.connection.AddressProbe
 import io.github.wilsonwan.whaleshark.connection.Attacher
+import io.github.wilsonwan.whaleshark.connection.ComputerDoor
 import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.ConnectionParts
+import io.github.wilsonwan.whaleshark.connection.DoorResult
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.KeySealer
 import io.github.wilsonwan.whaleshark.connection.KnownHosts
@@ -106,6 +108,10 @@ class Machines(
         once: OneTimeKey,
         waiting: (String) -> Unit,
     ): PairingResult = PhonePairing(client, phoneKeys, Build.MODEL).ask(user, pins, once, waiting)
+
+    /** Tries this phone's key where the host keys are known. See [ComputerDoor.knock]. */
+    suspend fun knock(user: String, pins: Map<Address, HostKey>): DoorResult =
+        ComputerDoor(client, phoneKeys).knock(user, pins)
 
     /** Whether this phone has a network that reaches the internet, and whether a VPN is on. */
     fun network(): PhoneNetwork {

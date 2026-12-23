@@ -9,9 +9,12 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -26,6 +29,8 @@ internal data class Identity(
     val name: String,
     val icon: MachineIcon? = null,
     val server: String? = null,
+    /** The fingerprints that the list has for it, until this phone was connected to it. */
+    val expected: Set<String> = emptySet(),
 )
 
 internal val DirectorySnapshot.machine
@@ -66,6 +71,11 @@ internal class SeenIdentities(private val folder: () -> File) {
                     value.jsonObject.text("name")!!,
                     MachineIcon.known(value.jsonObject.text("icon")),
                     value.jsonObject.text("server"),
+                    value.jsonObject["expected"]
+                        ?.jsonArray
+                        ?.map { it.jsonPrimitive.content }
+                        .orEmpty()
+                        .toSet(),
                 )
             }
         } catch (_: Exception) {
@@ -80,6 +90,8 @@ internal class SeenIdentities(private val folder: () -> File) {
                 put("name", identity.name)
                 if (identity.icon != null) put("icon", identity.icon.wire)
                 if (identity.server != null) put("server", identity.server)
+                if (identity.expected.isNotEmpty())
+                    put("expected", JsonArray(identity.expected.map(::JsonPrimitive)))
             }
         }
         val file = file()

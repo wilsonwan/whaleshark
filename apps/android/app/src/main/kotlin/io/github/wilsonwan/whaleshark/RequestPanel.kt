@@ -164,8 +164,7 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
                         }
                         if (details != null) RequestBody(details, request)
                     }
-                    if (guard.covered)
-                        MessageLine("Another app covers this request. Close it to answer.")
+                    if (guard.covered) MessageLine(COVERED)
                     if (!fixed) Buttons()
                     if (request?.sheet == null) request?.failure?.let { MessageLine(it) }
                 }

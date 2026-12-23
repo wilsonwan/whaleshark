@@ -53,6 +53,9 @@ internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confir
 
 private const val NARROW_WINDOW = 600
 
+/** The form for a computer of the list, by its id. */
+private const val ADD_LISTED = "add/"
+
 /** The page between sending the first message and the conversation. */
 private const val STARTING = "starting"
 
@@ -958,7 +961,11 @@ internal fun ShellScreen(shell: Shell) {
                                         dialogs,
                                         leaveConnections,
                                         connectionActions("settings", "connections"),
-                                    )
+                                        app?.others,
+                                        shell,
+                                    ) {
+                                        show("settings", "connections", "$ADD_LISTED${it.id}")
+                                    }
                                 },
                                 {
                                     NotificationScreen(
@@ -1355,7 +1362,9 @@ internal fun ShellScreen(shell: Shell) {
             for (machine in all.orEmpty()) key(machine.entry.id) {
                 machine.sessions?.let { GitHubSignInDialog(it.gitHub, machine.name) }
             }
-            PromptDialogs(shell.prompts)
+            PromptDialogs(shell.prompts, shell::expected)
+            val asked by shell.prompts.pending.collectAsState()
+            if (asked.isEmpty()) app?.others?.let { AccessDialog(it.answering) }
         }
     }
 }
@@ -1445,6 +1454,8 @@ private fun SettingsPage(
             )
         else ->
             if (page.startsWith(LICENCE)) LicencePage(page.removePrefix(LICENCE), leave)
+            else if (page.startsWith(ADD_LISTED))
+                ListedForm(page.removePrefix(ADD_LISTED), shell, machines, back) { show(it.id) }
             else if (machine != null)
                 key(machine.entry.id) {
                     when (page.substringBefore('/')) {

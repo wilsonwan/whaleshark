@@ -154,7 +154,8 @@ class Attacher(
 
         private suspend fun trusts(offered: HostKey): Boolean {
             if (!person) return false
-            val question = HostKeyQuestion(entry.name, address, offered.type, offered.fingerprint)
+            val question =
+                HostKeyQuestion(entry.id, entry.name, address, offered.type, offered.fingerprint)
             return withTimeoutOrNull(limits.hostKeyAnswer) { prompts.trustHostKey(question) } ==
                 true
         }

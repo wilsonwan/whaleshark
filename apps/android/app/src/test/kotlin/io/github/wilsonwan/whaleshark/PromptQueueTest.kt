@@ -12,7 +12,7 @@ import org.junit.Test
 class PromptQueueTest {
     private val queue = PromptQueue()
     private val trust =
-        HostKeyQuestion("first", Address("studio", 22), "ssh-ed25519", "SHA256:example")
+        HostKeyQuestion("a", "first", Address("studio", 22), "ssh-ed25519", "SHA256:example")
     private val question = SignInQuestion("second", "Code", true, null)
 
     @Test

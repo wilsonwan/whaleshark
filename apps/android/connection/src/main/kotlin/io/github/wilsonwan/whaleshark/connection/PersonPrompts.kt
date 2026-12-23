@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
 data class HostKeyQuestion(
+    val connectionId: String,
     val connectionName: String,
     val address: Address,
     val keyType: String,

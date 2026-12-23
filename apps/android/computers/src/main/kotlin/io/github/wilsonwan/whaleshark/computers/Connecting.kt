@@ -24,6 +24,9 @@ sealed interface Problem {
 
     data object OtherKey : Problem
 
+    /** This phone could not keep the connection. [message] says why. */
+    data class NotSaved(val message: String) : Problem
+
     /** The device that answered is not connected to it. */
     data object NotConnected : Problem
 
@@ -84,6 +87,8 @@ sealed interface JoinResult {
     data object OtherKey : JoinResult
 
     data class Unreachable(val message: String? = null) : JoinResult
+
+    data class NotSaved(val message: String) : JoinResult
 }
 
 /** What this device asks with, and how it gets in. */
@@ -166,6 +171,7 @@ internal constructor(
                     JoinResult.NoAccess -> if (letIn) Problem.NotLetIn else continue
                     JoinResult.OtherKey -> Problem.OtherKey
                     is JoinResult.Unreachable -> Problem.Unreachable(result.message)
+                    is JoinResult.NotSaved -> Problem.NotSaved(result.message)
                 }
             if (problem != null) problems += ProblemAt(computer.name, problem)
             if (result is JoinResult.Joined) {
