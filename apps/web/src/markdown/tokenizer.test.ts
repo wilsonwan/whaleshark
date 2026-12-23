@@ -23,16 +23,19 @@ class FakeWorker extends EventTarget {
   }
 }
 
+const ended = vi.fn();
+
 const coloured = (content: string) => [[{ content, className: "text-syn-kw" }]];
 
 afterEach(() => {
   vi.unstubAllGlobals();
   tokenizedInPage.mockReset();
+  ended.mockReset();
 });
 
 test("code is coloured in the worker and none of it in the page, whatever order the answers come in", async () => {
   vi.stubGlobal("Worker", FakeWorker);
-  const starting = startTokenizer();
+  const starting = startTokenizer(ended);
   const worker = FakeWorker.last;
   worker.answer({ kind: "ready", names: new Map([["ts", "TypeScript"]]) });
   const tokenizer = await starting;
@@ -56,10 +59,11 @@ test("code is coloured in the worker and none of it in the page, whatever order 
 test("code is coloured in the page where a worker cannot start", async () => {
   tokenizedInPage.mockResolvedValue(coloured("let a"));
   vi.stubGlobal("Worker", FakeWorker);
-  const starting = startTokenizer();
+  const starting = startTokenizer(ended);
   FakeWorker.last.dispatchEvent(new Event("error"));
   expect(await (await starting).tokenize("ts", "let a")).toEqual(coloured("let a"));
   expect(FakeWorker.last.terminate).toHaveBeenCalledOnce();
+  expect(ended).not.toHaveBeenCalled();
 
   vi.stubGlobal(
     "Worker",
@@ -69,7 +73,7 @@ test("code is coloured in the page where a worker cannot start", async () => {
       }
     },
   );
-  expect((await startTokenizer()).names.get("ts")).toBe("In the page");
+  expect((await startTokenizer(ended)).names.get("ts")).toBe("In the page");
 });
 
 test("the worker answers with the names first, then with each code as the tokenizer gives it", async () => {
@@ -87,4 +91,26 @@ test("the worker answers with the names first, then with each code as the tokeni
     { kind: "code", id: 1, code: coloured("let a") },
     { kind: "failed", id: 2 },
   ]);
+});
+
+test("a worker that ends leaves no code waiting, and the next code starts another", async () => {
+  vi.stubGlobal("Worker", FakeWorker);
+  const { highlight } = await import("./highlight");
+  const ready = () => FakeWorker.last.answer({ kind: "ready", names: new Map() });
+
+  const waiting = [highlight("ts", "let a"), highlight("ts", "let b")];
+  const first = FakeWorker.last;
+  ready();
+  await vi.waitFor(() => expect(first.asked).toHaveLength(2));
+  first.dispatchEvent(new Event("error"));
+  expect(await Promise.all(waiting)).toEqual([null, null]);
+  expect(first.terminate).toHaveBeenCalledOnce();
+
+  const again = highlight("ts", "let a");
+  const second = FakeWorker.last;
+  expect(second).not.toBe(first);
+  ready();
+  await vi.waitFor(() => expect(second.asked).toHaveLength(1));
+  second.answer({ kind: "code", id: second.asked[0]!.id, code: coloured("let a") });
+  expect(await again).toEqual(coloured("let a"));
 });

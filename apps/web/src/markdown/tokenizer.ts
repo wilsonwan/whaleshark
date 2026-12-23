@@ -28,10 +28,11 @@ async function pageTokenizer(): Promise<Tokenizer> {
   return { names: languageNames, tokenize };
 }
 
-/** Rejects when the worker cannot start. */
-function workerTokenizer(worker: Worker): Promise<Tokenizer> {
+/** Rejects when the worker cannot start. Calls `ended` when it ends after that. */
+function workerTokenizer(worker: Worker, ended: () => void): Promise<Tokenizer> {
   const waiting = new Map<number, Waiting>();
   let lastId = 0;
+  let ready = false;
   function tokenize(lang: string, text: string) {
     const id = ++lastId;
     return new Promise<HighlightedCode | null>((resolve, reject) => {
@@ -42,10 +43,16 @@ function workerTokenizer(worker: Worker): Promise<Tokenizer> {
   return new Promise((resolve, reject) => {
     worker.addEventListener("error", () => {
       worker.terminate();
-      reject(new Error("The highlighter's worker did not start"));
+      if (!ready) return reject(new Error("The highlighter's worker did not start"));
+      ended();
+      for (const code of waiting.values()) code.reject(new Error("The highlighter's worker ended"));
+      waiting.clear();
     });
     worker.addEventListener("message", ({ data }: MessageEvent<TokenizerAnswer>) => {
-      if (data.kind === "ready") return resolve({ names: data.names, tokenize });
+      if (data.kind === "ready") {
+        ready = true;
+        return resolve({ names: data.names, tokenize });
+      }
       const result = waiting.get(data.id);
       waiting.delete(data.id);
       if (data.kind === "code") result?.resolve(data.code);
@@ -54,12 +61,16 @@ function workerTokenizer(worker: Worker): Promise<Tokenizer> {
   });
 }
 
-/** Colours code in a worker, or in the page where a worker cannot start. */
-export async function startTokenizer(): Promise<Tokenizer> {
+/**
+  Colours code in a worker, or in the page where a worker cannot start. Calls `ended` when the
+  tokenizer it gave stops working. What was asked of it and is not answered then rejects.
+*/
+export async function startTokenizer(ended: () => void): Promise<Tokenizer> {
   if (typeof Worker === "undefined") return pageTokenizer();
   try {
     return await workerTokenizer(
       new Worker(new URL("./tokenize.worker.ts", import.meta.url), { type: "module" }),
+      ended,
     );
   } catch {
     return pageTokenizer();
