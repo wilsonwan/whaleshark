@@ -168,7 +168,9 @@ function AgentList({
       return (
         <div className="flex flex-col gap-3">
           <p>{connecting ? `Connecting to ${name}…` : `Connect to ${name} to see its agents.`}</p>
-          <ConnectionNotice hasData={false} />
+          <div className="-mx-2">
+            <ConnectionNotice hasData={false} />
+          </div>
         </div>
       );
     if (list.status === "loading") return <p role="status">Loading agents…</p>;
