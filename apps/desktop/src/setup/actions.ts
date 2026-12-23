@@ -35,7 +35,14 @@ import {
   toolsScript,
   userIdScript,
 } from "../wsl/scripts";
-import { cannotStart, lingerScript, probeScript, rollbackScript, scripts } from "./scripts";
+import {
+  cannotStart,
+  neededFree,
+  lingerScript,
+  probeScript,
+  rollbackScript,
+  scripts,
+} from "./scripts";
 
 export type Reply = InstallResult & {
   report?: Report;
@@ -64,7 +71,7 @@ interface Options extends Local {
   release?: ServerRelease;
   local?: { version: string; install: () => Promise<InstallResult> };
   /** The server of this computer runs in a Linux system of Windows. */
-  linux?: Pick<LinuxHere, "restart" | "forget">;
+  linux?: Pick<LinuxHere, "restart" | "forget" | "drive">;
   /** Without it, the server of this computer is never updated by itself. */
   left?: Pick<LeftVersion, "is" | "leave">;
 }
@@ -115,6 +122,9 @@ class IdleChanged extends SetupError {}
 function fail(message: string): Reply {
   return { ok: false, message: plainText(message).slice(0, 4000) };
 }
+const tooFull = (place: string, free: number) =>
+  `${place} is too full. The server needs ${neededFree / 1024} MB free there, and only ${Math.floor(free / 1024)} MB are. Make room, then try again.`;
+
 function idleProblem({ name, connection }: Target) {
   return connection.directory.activity === "busy"
     ? `A session is working on ${name}. Update when it finishes.`
@@ -610,6 +620,13 @@ export class Setup {
     };
   }
 
+  /** The disk of Linux is a file on a Windows drive, which can be full while that disk is not. */
+  async #checkDrive(id: string, freeInLinux: number) {
+    const drive = await this.#linux(id)?.drive();
+    if (drive && drive.free < neededFree && drive.free <= freeInLinux)
+      throw new SetupError(tooFull(`Drive ${drive.letter}: of Windows`, drive.free));
+  }
+
   async #change(job: Job, checked?: Report): Promise<Reply> {
     const { target, request } = job;
     const { id, connection, signal, name } = target;
@@ -638,6 +655,7 @@ export class Setup {
         nightly,
       );
       try {
+        await this.#checkDrive(id, info.system.free);
         await this.#tools(job, info);
         const { output, code } = await this.#remote(job, {
           action: "stage",
@@ -647,7 +665,9 @@ export class Setup {
         const space = /^SPACE (\d+) (.+)$/m.exec(output.text);
         if (code && space)
           throw new SetupError(
-            `${name} needs 700 MiB free in ${space[2]}; it has ${space[1]} KiB.`,
+            this.#linux(id)
+              ? tooFull("Linux on this computer", Number(space[1]))
+              : `${name} needs 700 MiB free in ${space[2]}; it has ${space[1]} KiB.`,
           );
         if (code && nightly && /^MISSING$/m.test(output.text)) throw new SetupError(outdatedBuild);
         if (code || !output.completeStage)

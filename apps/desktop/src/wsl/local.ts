@@ -8,6 +8,7 @@ import { carrierFor, noAnswerMessage, type CommandQueue } from "../ssh/carrier";
 import { runLimited, type Spawn } from "../ssh/run-limited";
 import { plainText } from "../ssh/text";
 import { ChoiceStore } from "./choice";
+import { windowsDrive, type ReadFree, type WindowsDrive } from "./drive";
 import { isNetworkFolder, ownFolder, readFolder } from "./folder";
 import { Holder } from "./holder";
 import { folderScript, logsScript } from "./scripts";
@@ -36,6 +37,7 @@ export interface LinuxOptions {
   backoff?: Backoff;
   /** Keeps Windows awake until the returned function is called. */
   stayAwake?: () => () => void;
+  readFree?: ReadFree;
   /** Without it, this app cannot put Linux on this computer. */
   install?: Pick<LinuxSetupOptions, "download" | "app" | "user" | "startedAt">;
 }
@@ -260,6 +262,11 @@ export class LinuxHere {
     const chosen = await this.#system();
     if (!chosen.ok) return;
     return this.#wsl(wslArguments(chosen.system.name, script, root), timeoutMs, input);
+  }
+
+  /** The Windows drive that holds the disk of the chosen system, when Windows tells it. */
+  drive(): Promise<WindowsDrive | undefined> {
+    return windowsDrive(this.#current()?.folder, this.#options.readFree);
   }
 
   /** Stops the chosen system and nothing else. Windows starts it again for the next command. */

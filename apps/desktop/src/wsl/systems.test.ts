@@ -38,6 +38,12 @@ test("leaves out systems of other programs, of WSL 1 and half made ones", () => 
   expect(systems.map(({ name }) => name)).toEqual(["Debian"]);
 });
 
+test("reads the folder that holds the disk of a system", () => {
+  const values = '"Version"=dword:00000002\r\n"BasePath"="C:\\\\Linux\\\\Ubuntu"\r\n';
+  const [system] = parseSystems(registry(ids.ubuntu, [{ id: ids.ubuntu, name: "Ubuntu", values }]));
+  expect(system?.folder).toBe("C:\\Linux\\Ubuntu");
+});
+
 test("knows a system that nobody has opened yet", () => {
   const values =
     '"Version"=dword:00000002\r\n"DefaultUid"=dword:00000000\r\n"RunOOBE"=dword:00000001\r\n';

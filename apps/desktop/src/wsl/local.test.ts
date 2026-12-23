@@ -1,6 +1,7 @@
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { serverReleaseFileName, type ServerRelease } from "@whaleshark/server-release";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { platformFor } from "../platform";
 import { killRunningSsh } from "../ssh/carrier";
 import { MachineRegistry } from "../ssh/machines";
@@ -8,9 +9,19 @@ import { MachineStore } from "../ssh/store";
 import { fastBackoff, temporaryFolder } from "../ssh/test-support";
 import { Setup } from "../setup/actions";
 import { ChoiceStore } from "./choice";
+import type { ReadFree } from "./drive";
 import { attachScript } from "./scripts";
 import { LinuxHere } from "./local";
 import { ids, registry as systems, standInWindows } from "./test-support";
+
+const file = { size: 1, sha256: "a".repeat(64) };
+const release: ServerRelease = {
+  version: "2.0.0",
+  files: {
+    "linux-x64": { ...file, name: serverReleaseFileName("2.0.0", "x64") },
+    "linux-arm64": { ...file, name: serverReleaseFileName("2.0.0", "arm64") },
+  },
+};
 
 let root: string;
 let remove: () => Promise<void>;
@@ -30,7 +41,7 @@ const both = systems(ids.ubuntu, [
   { id: ids.debian, name: "Debian & more" },
 ]);
 
-function fixture() {
+function fixture(readFree?: ReadFree) {
   const windows = standInWindows(root);
   const linux = new LinuxHere({
     platform: platformFor("win32"),
@@ -40,6 +51,7 @@ function fixture() {
     log: () => {},
     spawn: windows.spawn,
     backoff: fastBackoff,
+    readFree,
   });
   const machines = new MachineRegistry({
     local: linux.connection,
@@ -56,6 +68,7 @@ function fixture() {
     registry: machines,
     commands: { get: () => linux.commands },
     linux,
+    release,
   });
   closing.push(
     () => machines.close(),
@@ -144,6 +157,48 @@ test("asks to turn on systemd, then restarts only the chosen system", async () =
   expect(await setup.invoke("enableSystemd", "local")).toMatchObject({ ok: false });
   expect(terminated()).toEqual([]);
   expect(calls.some((call) => call.includes("root"))).toBe(true);
+});
+
+describe("the space for the server", () => {
+  const mib = 1024;
+  async function install(inLinux: number, readFree: ReadFree) {
+    const f = fixture(readFree);
+    const values =
+      '"Version"=dword:00000002\r\n"DefaultUid"=dword:000003e8\r\n"BasePath"="D:\\\\Linux"\r\n';
+    f.windows.state.registry = systems(ids.ubuntu, [{ id: ids.ubuntu, name: "Ubuntu", values }]);
+    f.windows.command("df", `echo "disk 9 9 ${inLinux} 9% /"`);
+    f.windows.command("curl", `touch "${join(root, "downloaded")}"; exit 7`);
+    f.linux.connection.start();
+    await f.state({ state: "not-installed", reason: "missing" });
+    const reply = await f.setup.invoke("install", "local");
+    expect(reply.ok).toBe(false);
+    return { message: reply.message, downloaded: existsSync(join(root, "downloaded")) };
+  }
+
+  test("a full Windows drive is named, though Linux shows room", async () => {
+    expect(await install(1_000_000 * mib, async () => 300 * mib * 1024)).toEqual({
+      message:
+        "Drive D: of Windows is too full. The server needs 700 MB free there, and only 300 MB are. Make room, then try again.",
+      downloaded: false,
+    });
+  });
+
+  test("the smaller of the two is named", async () => {
+    expect(await install(200 * mib, async () => 300 * mib * 1024)).toEqual({
+      message:
+        "Linux on this computer is too full. The server needs 700 MB free there, and only 200 MB are. Make room, then try again.",
+      downloaded: false,
+    });
+  });
+
+  test.each<[string, ReadFree]>([
+    ["has room", async () => 700 * mib * 1024],
+    ["cannot be read", () => Promise.reject(new Error("EPERM"))],
+  ])("goes on when the drive %s", async (_name, readFree) => {
+    const { message, downloaded } = await install(1_000_000 * mib, readFree);
+    expect(message).toContain("The server could not be downloaded.");
+    expect(downloaded).toBe(true);
+  });
 });
 
 test("finds a Windows folder in Linux", async () => {
