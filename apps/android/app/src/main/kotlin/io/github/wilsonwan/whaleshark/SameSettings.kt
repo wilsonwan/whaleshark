@@ -91,7 +91,7 @@ internal fun ShareSwitch() {
         "Same settings on all my devices",
         "same-settings",
         shared.sharing.collectAsState().value,
-        "Your computers with a server keep a copy of your settings, and this phone and your desktop apps bring them together. Text sizes and notifications stay on this phone.",
+        "Text sizes and notifications stay as they are on this phone",
     ) {
         shared.shareWithOthers(it)
     }

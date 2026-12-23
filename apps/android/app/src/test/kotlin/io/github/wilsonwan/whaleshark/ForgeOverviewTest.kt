@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.ForgeThread
 import io.github.wilsonwan.whaleshark.protocol.PullDetail
 import io.github.wilsonwan.whaleshark.protocol.PullViewer
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -146,6 +147,27 @@ class ForgeOverviewTest {
         assertEquals("Draft", pull(1, state = "draft").forgeState().words)
     }
 
+    @Test
+    fun aPullRequestIsGreenOnlyWhenReadyThenPurpleOrRed() {
+        fun color(pull: ForgePull, asked: Boolean = false) = pull.pullState(asked).color
+        val ready = pull(1, mergeable = "clean")
+        assertEquals(ColorTokens.githubOpen, color(ready))
+        assertEquals(ColorTokens.githubOpen, color(pull(1, mergeable = "unstable")))
+        assertEquals(null, color(ready, asked = true))
+        assertEquals(null, color(pull(1)))
+        assertEquals(null, color(pull(1, state = "draft", mergeable = "clean")))
+        for (checks in listOf("failed", "pending")) assertEquals(
+            null,
+            color(pull(1, checks = checks, mergeable = "clean")),
+        )
+        assertEquals(
+            null,
+            color(pull(1, review = "changes-requested", mergeable = "clean")),
+        )
+        assertEquals(ColorTokens.githubMerged, color(pull(1, state = "merged")))
+        assertEquals(ColorTokens.githubClosed, color(pull(1, state = "closed")))
+    }
+
     private fun detail(
         summary: ForgePull,
         checks: List<String> = emptyList(),
@@ -192,6 +214,11 @@ class ForgeOverviewTest {
             mergeLine(detail(pull(1, checks = "failed", review = "required"))).detail,
         )
         assertEquals("Ready to merge", mergeLine(detail(pull(1, mergeable = "clean"))).title)
+        val running = mergeLine(detail(pull(1, checks = "pending", mergeable = "clean")))
+        assertEquals("Can be merged", running.title)
+        assertEquals("Checks are running", running.detail)
+        val mine = detail(pull(1, mergeable = "clean"), requested = listOf("me"))
+        assertEquals("Your review is asked for", mergeLine(mine, "me").detail)
         assertEquals("Still a draft", mergeLine(detail(pull(1, state = "draft"))).title)
     }
 

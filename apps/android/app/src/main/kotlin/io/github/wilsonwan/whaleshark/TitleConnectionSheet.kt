@@ -87,7 +87,7 @@ internal fun TitleConnectionSheet(
             }
         }
     }
-    Sheet("Model API on ${sessions.name}", ::dismiss, tall = true, secure = entering) {
+    Sheet("$API_WRITER on ${sessions.name}", ::dismiss, tall = true, secure = entering) {
         val focus = LocalFocusManager.current
         Column(
             Modifier.weight(1f)
@@ -98,7 +98,7 @@ internal fun TitleConnectionSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Caption(
-                "When Model API is the title writer, session text for titles, branch names, pull request text and dictation clean-up is sent to the address below."
+                "For titles and dictation, instead of an agent. Session text goes to the address below."
             )
             EndpointFields(form, field, addressValid, unlocked)
             Text(

@@ -357,6 +357,8 @@ internal class ForgeOverview(
     }
 
     companion object {
+        const val ASKED = "Needs your review"
+
         const val AGE = 60_000L
 
         /**
@@ -412,7 +414,7 @@ internal class ForgeOverview(
 
         fun groups(tab: ForgeTab) =
             when (tab) {
-                ForgeTab.PULLS -> listOf("Needs your review", "Yours", "Other open", "Other")
+                ForgeTab.PULLS -> listOf(ASKED, "Yours", "Other open", "Other")
                 ForgeTab.ISSUES -> listOf("Assigned to you", "Yours", "Other open", "Other")
                 ForgeTab.RUNS -> listOf("Running", "Failed", "Earlier")
             }
@@ -422,7 +424,7 @@ internal class ForgeOverview(
             return when (row) {
                 is ForgePull ->
                     when {
-                        row.key in read.requested && row.author?.login != me -> "Needs your review"
+                        row.key in read.requested && row.author?.login != me -> ASKED
                         me != null && row.author?.login == me -> "Yours"
                         row.state == "open" || row.state == "draft" -> "Other open"
                         else -> "Other"

@@ -42,7 +42,8 @@ class TitleConnectionTest : ShellFixture() {
         flush()
         openSettings("new-sessions")
         flush()
-        if (saved == JsonNull) tag("title-api").assertTextContains("Not set up")
+        if (saved == JsonNull)
+            tag("title-api").assertTextContains("For titles and dictation, instead of an agent")
         tap("title-api")
         tag("api-save").assertIsNotEnabled()
         return fake
@@ -185,7 +186,11 @@ class TitleConnectionTest : ShellFixture() {
         tag("api-model").performTextReplacement("custom/model")
         tap("api-save")
         flush()
-        tag("title-api").assertTextContains("custom/model · Key set", substring = true)
+        tag("title-api")
+            .assertTextContains(
+                "custom/model at https://example.org/v1. Key set.",
+                substring = true,
+            )
     }
 
     @Test
@@ -203,7 +208,7 @@ class TitleConnectionTest : ShellFixture() {
             fake.params("settings.update").single(),
         )
         assertFalse(fake.titleKeySet)
-        tag("title-api").assertTextContains("Not set up")
+        tag("title-api").assertTextContains("For titles and dictation, instead of an agent")
         tap("title-writer")
         tag("writer-api").assertDoesNotExist()
     }
@@ -227,7 +232,7 @@ class TitleConnectionTest : ShellFixture() {
         tag("api-key").assertDoesNotExist()
         tag("api-save").assertIsNotEnabled()
         tap("api-cancel")
-        tag("title-api").assertTextContains("new · Key not set", substring = true)
+        tag("title-api").assertTextContains("Key not set.", substring = true)
     }
 
     @Test
@@ -298,7 +303,7 @@ class TitleConnectionTest : ShellFixture() {
         text("office: The connection was saved, but the key was not.").assertIsDisplayed()
         tap("api-interrupted")
         tap("title-api")
-        text("Model API on work").assertExists()
+        text("Model by API key on work").assertExists()
         assertTrue(original.params("titleApi.setKey").isEmpty())
         assertTrue(other.params("titleApi.setKey").isEmpty())
     }
@@ -310,7 +315,7 @@ class TitleConnectionTest : ShellFixture() {
         val other = switchMachine()
         tag("api-key").assertDoesNotExist()
         tap("title-api")
-        text("Model API on work").assertExists()
+        text("Model by API key on work").assertExists()
         tap("api-enter")
         tag("api-save").assertIsNotEnabled()
         assertTrue(original.params("titleApi.setKey").isEmpty())
@@ -373,7 +378,7 @@ class TitleConnectionTest : ShellFixture() {
         tap("title-api")
         tag("api-save").assertIsNotEnabled()
         key()
-        dismissSheet("Model API on office")
+        dismissSheet("Model by API key on office")
         tap("title-api")
         key()
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)

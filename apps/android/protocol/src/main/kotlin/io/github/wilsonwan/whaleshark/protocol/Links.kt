@@ -23,14 +23,23 @@ enum class LinkState(val wire: String) {
 
 private fun linkState(word: String) = LinkState.entries.find { it.wire == word }
 
-/** [state] is null when the server sends none and when this version does not know its word. */
-data class LinkSummary(val pulls: Long, val issues: Long, val state: LinkState?)
+/**
+ * [state] is null when the server sends none and when this version does not know its word. [ready]
+ * says that one can be merged and none waits for the person or failed. Older servers never say it.
+ */
+data class LinkSummary(
+    val pulls: Long,
+    val issues: Long,
+    val state: LinkState?,
+    val ready: Boolean = false,
+)
 
 internal fun readLinkSummary(f: Fields) =
     LinkSummary(
         f.count("pulls"),
         f.count("issues"),
         f.orNull("state", ::readString)?.let(::linkState),
+        (f.json["ready"] as? JsonPrimitive)?.booleanOrNull == true,
     )
 
 data class LinkRepository(

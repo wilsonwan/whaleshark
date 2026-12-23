@@ -35,13 +35,13 @@ class LinkWordsTest {
         links(listOf(pull(1, state = state, block = block))).pulls.single().status()
 
     @Test
-    fun onlyWhatNeedsActionHasATone() {
+    fun aLinkHasTheToneOfWhereItStands() {
         fun check(words: String, tone: LinkTone, status: LinkStatus) {
             assertEquals(words, status.words)
             assertEquals(words, tone, status.tone)
         }
-        check("Merged", LinkTone.QUIET, status("merged") { checks("failed") })
-        check("Closed", LinkTone.QUIET, status("closed"))
+        check("Merged", LinkTone.MERGED, status("merged") { checks("failed") })
+        check("Closed", LinkTone.CLOSED, status("closed"))
         check("Checks failed", LinkTone.FAILED, status { checks("failed") })
         check("Conflicts", LinkTone.FAILED, status { put("conflict", true) })
         check("Waits for your review", LinkTone.WAITING, status { put("reviewRequested", true) })
@@ -59,6 +59,22 @@ class LinkWordsTest {
             listOf("Open", "Closed"),
             links(emptyList()).issues.map { it.status().words },
         )
+    }
+
+    @Test
+    fun theMarkOfASessionIsGreenPurpleOrRedAsOnTheDesktop() {
+        fun tone(state: LinkState?, only: String? = null, ready: Boolean = false, pulls: Long = 1) =
+            Linked(pulls, 0, state, ready, only).tone
+        assertEquals(LinkTone.READY, tone(LinkState.OPEN, "open", ready = true))
+        assertEquals(LinkTone.QUIET, tone(LinkState.OPEN, "open"))
+        assertEquals(LinkTone.QUIET, tone(LinkState.RUNNING, "draft"))
+        assertEquals(LinkTone.MERGED, tone(LinkState.DONE, "merged"))
+        assertEquals(LinkTone.CLOSED, tone(LinkState.DONE, "closed"))
+        assertEquals(LinkTone.MERGED, tone(LinkState.DONE, pulls = 2))
+        assertEquals(LinkTone.FAILED, tone(LinkState.FAILED, "open"))
+        assertEquals(LinkTone.WAITING, tone(LinkState.ATTENTION, "open"))
+        assertEquals(LinkTone.QUIET, Linked(0, 2, null).tone)
+        assertEquals("2 pull requests, ready to merge", Linked(2, 0, LinkState.OPEN, true).label)
     }
 
     @Test

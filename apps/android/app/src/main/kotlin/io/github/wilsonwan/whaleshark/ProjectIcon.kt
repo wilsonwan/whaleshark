@@ -1,10 +1,11 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,28 +19,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.theme.ColorTokens
-
-private val tileColors =
-    with(ColorTokens) {
-        listOf(
-            project1,
-            project2,
-            project3,
-            project4,
-            project5,
-            project6,
-            project7,
-            project8,
-            project9,
-            project10,
-            project11,
-            project12,
-        )
-    }
-
-/** The same name has the same colour on every phone and in the web app. */
-internal fun tileColor(name: String) = tileColors[(name.hashCode().toUInt() % 12u).toInt()].light
 
 internal fun tileLetter(name: String): String {
     val start = name.indices.firstOrNull { Character.isLetterOrDigit(name.codePointAt(it)) }
@@ -47,6 +26,7 @@ internal fun tileLetter(name: String): String {
     else String(Character.toChars(Character.toUpperCase(name.codePointAt(start))))
 }
 
+/** The project's own icon, or its letter in a grey box of the same size. */
 @Composable
 internal fun ProjectIcon(
     name: String,
@@ -64,14 +44,15 @@ internal fun ProjectIcon(
         )
         return
     }
-    val letter = with(LocalDensity.current) { (size * 0.48f).toSp() }
+    val letter = with(LocalDensity.current) { (size * 0.56f).toSp() }
+    val colors = MaterialTheme.colorScheme
     Box(
-        modifier.size(size).background(tileColor(name), shape).testTag("project-icon"),
+        modifier.size(size).border(1.dp, colors.outline, shape).testTag("project-icon"),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             tileLetter(name),
-            color = ColorTokens.projectFg.light,
+            color = colors.onSurfaceVariant,
             maxLines = 1,
             style = TextStyle(fontSize = letter, fontWeight = FontWeight.SemiBold),
         )

@@ -224,7 +224,7 @@ class SettingsScreenTest : ShellFixture() {
         openSettings("new-sessions")
         settle()
         tag("prompt-suggestions").assertIsOn()
-        text("for Codex each one is an extra small request").assertExists()
+        text("Codex uses a little of your usage for each.").assertExists()
         tap("prompt-suggestions")
         settle()
         tag("prompt-suggestions").assertIsOff()
@@ -281,9 +281,7 @@ class SettingsScreenTest : ShellFixture() {
             }
         openSettings("new-sessions")
         settle()
-        text("OpenAI · swift · Key set")
-            .assertTextContains("https://models.example.com/v1", substring = true)
-            .assertHasClickAction()
+        text("swift at https://models.example.com/v1. Key set.").assertHasClickAction()
         tag("title-writer").assertTextContains("Each session’s agent").performClick()
         settle()
         tag("writer-session").assertIsSelected()
@@ -317,7 +315,7 @@ class SettingsScreenTest : ShellFixture() {
         )
         tap("short-other-o")
         settle()
-        dismissSheet("Title writer")
+        dismissSheet("Written by")
         settle()
         tag("title-writer").assertTextContains("Agent other · Name o · Think low")
         tap("title-writer")
@@ -325,10 +323,10 @@ class SettingsScreenTest : ShellFixture() {
         tap("writer-api")
         settle()
         assertEquals(buildJsonObject { put("titleWriter", "api") }, fake.lastChange())
-        dismissSheet("Title writer")
+        dismissSheet("Written by")
         settle()
-        tag("title-writer").assertTextContains("Model API · swift")
-        text("is sent to https://models.example.com/v1.").assertExists()
+        tag("title-writer").assertTextContains("Model by API key · swift")
+        text("Session text goes to https://models.example.com/v1.").assertExists()
         tap("title-writer")
         settle()
         tap("writer-session")
@@ -367,7 +365,7 @@ class SettingsScreenTest : ShellFixture() {
         val fake = connected(FakeMachine.settings("titleWriter" to JsonPrimitive("api")))
         openSettings("new-sessions")
         settle()
-        text("Set up a model API connection.").assertExists()
+        text("Set up the model by API key.").assertExists()
         tap("title-writer")
         settle()
         tag("writer-api").assertDoesNotExist()
@@ -375,10 +373,10 @@ class SettingsScreenTest : ShellFixture() {
         tap("writer-session")
         settle()
         compose.onNode(hasText("Writer refused.") and hasAnyAncestor(isDialog())).assertExists()
-        dismissSheet("Title writer")
+        dismissSheet("Written by")
         settle()
         text("Writer refused.").assertExists()
-        tag("title-writer").assertTextContains("Model API")
+        tag("title-writer").assertTextContains("Model by API key")
     }
 
     @Test
@@ -391,7 +389,7 @@ class SettingsScreenTest : ShellFixture() {
         )
         openSettings("new-sessions")
         settle()
-        text("Anthropic · swift · Key not set").assertExists()
+        text("swift at https://models.example.com/v1. Key not set.").assertExists()
         text("Anthropic needs a key.").assertExists()
     }
 
@@ -406,13 +404,13 @@ class SettingsScreenTest : ShellFixture() {
             )
         openSettings("new-sessions")
         settle()
-        tag("title-writer").assertTextContains("Unknown title writer")
+        tag("title-writer").assertTextContains("Unknown writer")
         tap("default-mode")
         tap("mode-full-access")
         settle()
         assertEquals(setOf("defaultPermissionMode"), fake.lastChange().keys)
-        tag("title-writer").assertTextContains("Unknown title writer")
-        text("OpenAI · swift · Key not set").assertExists()
+        tag("title-writer").assertTextContains("Unknown writer")
+        text("swift at https://models.example.com/v1. Key not set.").assertExists()
     }
 
     @Test
@@ -465,10 +463,10 @@ class SettingsScreenTest : ShellFixture() {
         }
         openSettings("new-sessions")
         settle()
-        text("is sent to $address.").assertIsDisplayed()
-        text("OpenAI · $model").assertTextContains(address, substring = true)
+        text("Session text goes to $address.").assertIsDisplayed()
+        text("$model at $address.").assertExists()
         tag("default-mode").assertIsDisplayed()
-        tag("title-writer").assertTextContains("Model API · $model").performClick()
+        tag("title-writer").assertTextContains("Model by API key · $model").performClick()
         settle()
         tag("writer-api").assertTextContains(model).assertIsSelected()
         text("One agent for all sessions").assertIsDisplayed()
@@ -491,7 +489,7 @@ class SettingsScreenTest : ShellFixture() {
         openSettings("new-sessions")
         settle()
         tag("title-writer").assertTextContains("other")
-        text("Unknown agent. Choose another title writer.").assertExists()
+        text("Unknown agent. Choose another writer.").assertExists()
     }
 
     @Test
@@ -533,7 +531,7 @@ class SettingsScreenTest : ShellFixture() {
         }
         assertNull(problem("ready"))
         assertEquals("Agent other cannot write titles.", problem("ready", false))
-        assertEquals("Unknown agent. Choose another title writer.", titleAgentProblem(null))
+        assertEquals("Unknown agent. Choose another writer.", titleAgentProblem(null))
         for ((state, words) in
             mapOf(
                 "missing" to "Not installed",
@@ -613,16 +611,11 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
-    fun automaticRemovalAsksFirst() = runTest {
+    fun mergedWorktreesAreRemovedOnceItIsSwitchedOn() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("worktrees")
         settle()
         tag("worktree-sweep").performScrollTo().performClick()
-        tap("cancel-sweep")
-        settle()
-        assertTrue(fake.params("settings.update").isEmpty())
-        tag("worktree-sweep").performScrollTo().performClick()
-        tap("confirm-sweep")
         settle()
         assertTrue(fake.lastChange().getValue("worktreeSweep").jsonPrimitive.boolean)
         tag("worktree-sweep").performScrollTo().performClick()

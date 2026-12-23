@@ -58,6 +58,10 @@ class LinksTest {
             LinkSummary(3, 2, null),
             summary("""{"pulls":3,"issues":2,"state":$state}"""),
         )
+        assertEquals(
+            LinkSummary(3, 2, LinkState.OPEN, ready = true),
+            summary("""{"pulls":3,"issues":2,"state":"open","ready":true}"""),
+        )
         rejects { summary("""{"pulls":-1,"issues":2,"state":null}""") }
         rejects { summary("""{"pulls":1,"issues":2}""") }
     }

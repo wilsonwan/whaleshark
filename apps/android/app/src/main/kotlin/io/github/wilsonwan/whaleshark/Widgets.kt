@@ -215,13 +215,8 @@ internal class Widgets(
         for ((index, session) in known.items.withIndex()) {
             val row = RemoteViews(context.packageName, R.layout.widget_session)
             row.setTextViewText(R.id.widget_tile, tileLetter(session.project))
-            row.setColorStateList(
-                R.id.widget_tile,
-                "setBackgroundTintList",
-                ColorStateList.valueOf(tileColor(session.project).toArgb()),
-                ColorStateList.valueOf(tileColor(session.project).toArgb()),
-            )
-            row.color(R.id.widget_tile, "setTextColor", ColorTokens.qrLight)
+            row.tint(R.id.widget_tile, "setBackgroundTintList", ColorTokens.bgFillStrong)
+            row.color(R.id.widget_tile, "setTextColor", ColorTokens.textMuted)
             row.setTextViewText(R.id.widget_name, noticeText(session.title))
             row.color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
             row.setTextViewText(

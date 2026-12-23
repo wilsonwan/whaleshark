@@ -10,10 +10,11 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 
 private const val SESSION_AGENT = "Each session’s agent"
+internal const val API_WRITER = "Model by API key"
 
 internal fun titleAgentProblem(agent: Agent?): String? =
     when {
-        agent == null -> "Unknown agent. Choose another title writer."
+        agent == null -> "Unknown agent. Choose another writer."
         !agent.canWriteTitles -> "${agent.displayName} cannot write titles."
         agent.state != AgentState.READY ->
             listOfNotNull(
@@ -57,21 +58,20 @@ internal fun TitleWriterRow(
     val value =
         when (writer) {
             TitleWriter.Session -> SESSION_AGENT
-            TitleWriter.Api -> listOfNotNull("Model API", api?.model?.oneLine()).joinToString(" · ")
-            TitleWriter.Unknown -> "Unknown title writer"
+            TitleWriter.Api -> listOfNotNull(API_WRITER, api?.model?.oneLine()).joinToString(" · ")
+            TitleWriter.Unknown -> "Unknown writer"
             is TitleWriter.Chosen -> presetText(sessions, preset)
         }
-    NavRow("Title writer", "title-writer", value = value, enabled = enabled) { sheet.show() }
+    NavRow("Written by", "title-writer", value = value, enabled = enabled) { sheet.show() }
     val destination =
         when (writer) {
-            TitleWriter.Api -> api?.address?.oneLine() ?: "the API address"
-            TitleWriter.Unknown -> "the selected writer"
-            else -> "the agent’s provider"
+            TitleWriter.Api -> api?.address?.oneLine()
+            is TitleWriter.Chosen -> "this agent’s provider"
+            TitleWriter.Unknown,
+            TitleWriter.Session -> null
         }
-    Caption(
-        "Session text for titles, branch names, pull request text and dictation clean-up is sent to $destination.",
-        Modifier.padding(horizontal = 20.dp),
-    )
+    if (destination != null)
+        Caption("Session text goes to $destination.", Modifier.padding(horizontal = 20.dp))
     val problem =
         when (writer) {
             is TitleWriter.Chosen -> {
@@ -85,7 +85,7 @@ internal fun TitleWriterRow(
             }
             TitleWriter.Api ->
                 when {
-                    api == null -> "Set up a model API connection."
+                    api == null -> "Set up the model by API key."
                     removed != null -> null
                     api.kind == "anthropic" && status?.keySet == false -> "Anthropic needs a key."
                     status?.canWriteTitles == false -> "This connection cannot write titles."
@@ -96,28 +96,22 @@ internal fun TitleWriterRow(
     if (problem != null)
         Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { MessageLine(problem) }
     val detail =
-        if (api == null) "Not set up"
+        if (api == null) "For titles and dictation, instead of an agent"
         else {
-            val kind =
-                when (api.kind) {
-                    "openai" -> "OpenAI"
-                    "anthropic" -> "Anthropic"
-                    else -> api.kind.oneLine()
-                }
             val key =
                 when {
-                    state is SessionResult.Failure -> "Could not check the key."
-                    status == null -> "Key status unknown"
-                    status.keySet -> "Key set"
-                    else -> "Key not set"
+                    state is SessionResult.Failure -> " Could not check the key."
+                    status == null -> ""
+                    status.keySet -> " Key set."
+                    else -> " Key not set."
                 }
-            "$kind · ${api.model.oneLine()} · $key\n${api.address.oneLine()}"
+            "${api.model.oneLine()} at ${api.address.oneLine()}.$key"
         }
     val failed = state is SessionResult.Failure
     NavRow(
-        "Model API",
+        API_WRITER,
         "title-api",
-        if (failed) "$detail · Try again" else detail,
+        if (failed) "$detail Try again" else detail,
         enabled = enabled && state != null,
     ) {
         if (failed) revision++ else editing = true
@@ -152,7 +146,7 @@ internal fun TitleOptions(
         )
         if (api != null)
             SheetRow(
-                "Model API",
+                API_WRITER,
                 "writer-api",
                 chooses(writer == TitleWriter.Api, !busy) { save(TitleWriter.Api) },
                 selected = writer == TitleWriter.Api,

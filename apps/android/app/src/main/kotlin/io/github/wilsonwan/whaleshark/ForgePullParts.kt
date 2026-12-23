@@ -130,7 +130,7 @@ internal fun checksLine(pull: PullDetail, finishedSince: Long? = null): PullStat
 internal fun reviewLine(pull: PullDetail, login: String?): PullStatusLine {
     val approvals =
         pull.reviews.filter { it.state == "approved" }.mapNotNull { it.author?.login }.distinct()
-    val asked = login != null && pull.requestedReviewers.any { it.login == login }
+    val asked = pull.asks(login)
     val approved =
         if (approvals.isEmpty()) "No one has approved yet"
         else "Approved by ${approvals.joinToString()}"
@@ -161,9 +161,13 @@ internal fun reviewLine(pull: PullDetail, login: String?): PullStatusLine {
     }
 }
 
+private fun PullDetail.asks(login: String?) =
+    login != null && requestedReviewers.any { it.login == login }
+
 /** Whether [pull] can be merged, and if not, what stands in the way. */
-internal fun mergeLine(pull: PullDetail): PullStatusLine {
+internal fun mergeLine(pull: PullDetail, login: String? = null): PullStatusLine {
     val summary = pull.summary
+    val caveats = summary.mergeCaveats(asked = pull.asks(login))
     val base = summary.base
     val blocked = ForgeState(LineIcons.lockKeyhole, "", null)
     return when (summary.state) {
@@ -175,7 +179,7 @@ internal fun mergeLine(pull: PullDetail): PullStatusLine {
             )
         "closed" ->
             PullStatusLine(
-                ForgeState(LineIcons.circleX, "", ColorTokens.githubClosed),
+                ForgeState(LineIcons.gitPullRequestClosed, "", ColorTokens.githubClosed),
                 "Closed",
                 "Not merged",
             )
@@ -187,12 +191,21 @@ internal fun mergeLine(pull: PullDetail): PullStatusLine {
             )
         else ->
             when (summary.mergeable) {
-                "clean" ->
-                    PullStatusLine(
-                        ForgeState(LineIcons.gitMerge, "", ColorTokens.statusDone),
-                        "Ready to merge",
-                        "Nothing stands in the way",
-                    )
+                "clean",
+                "unstable" ->
+                    if (caveats.isEmpty())
+                        PullStatusLine(
+                            ForgeState(LineIcons.gitMerge, "", ColorTokens.githubOpen),
+                            "Ready to merge",
+                            if (summary.mergeable == "clean") "Nothing blocks it"
+                            else "Some checks did not pass, but they are not required",
+                        )
+                    else
+                        PullStatusLine(
+                            ForgeState(LineIcons.gitMerge, "", null),
+                            "Can be merged",
+                            caveats.joinToString(". "),
+                        )
                 "conflicting" ->
                     PullStatusLine(
                         ForgeState(LineIcons.triangleAlert, "", ColorTokens.statusError),
@@ -205,8 +218,6 @@ internal fun mergeLine(pull: PullDetail): PullStatusLine {
                         "Behind $base",
                         "Bring in the latest changes from $base",
                     )
-                "unstable" ->
-                    PullStatusLine(blocked, "Checks are not all passing", "It can still be merged")
                 "blocked" -> {
                     val needs =
                         listOfNotNull(
@@ -234,7 +245,7 @@ internal fun mergeLine(pull: PullDetail): PullStatusLine {
 @Composable
 internal fun PullHeader(pull: ForgePull, now: Long, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val state = pullPill(pull)
+    val state = pull.pullState()
     Column(modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 4.dp)) {
         Text(
             remember(pull.title) { revealHidden(pull.title.forgePlain()) },
@@ -322,14 +333,6 @@ private fun branches(head: String, base: String) = buildAnnotatedString {
     append(" into ")
     withStyle(code) { append(revealHidden(base.forgePlain())) }
 }
-
-private fun pullPill(pull: ForgePull) =
-    when (pull.state) {
-        "merged" -> ForgeState(LineIcons.gitMerge, "Merged", ColorTokens.githubMerged)
-        "closed" -> ForgeState(LineIcons.circleX, "Closed", ColorTokens.githubClosed)
-        "draft" -> ForgeState(LineIcons.pencil, "Draft", null)
-        else -> ForgeState(LineIcons.gitPullRequest, "Open", ColorTokens.githubOpen)
-    }
 
 /** The tabs of a pull request, with an underline under the chosen one. */
 @Composable
@@ -674,7 +677,7 @@ internal fun LazyListScope.overviewItems(
             CardLine(reviewLine(pull, view.login), "status-review", divided = true) {
                 store.section(PullTab.Activity)
             }
-            CardLine(mergeLine(pull), "status-merge", divided = true)
+            CardLine(mergeLine(pull, view.login), "status-merge", divided = true)
         }
     }
     if (failed.isNotEmpty() && pull.summary.state in setOf("open", "draft"))

@@ -45,14 +45,14 @@ internal val settingsEntries =
             "Appearance",
             "This phone",
             LineIcons.moon,
-            "theme colour color mode light dark system full screen sessions",
+            "theme colours colour color mode light dark system full screen sessions message size code font",
         ),
         SettingsEntry(
             "dictation",
             "Dictation",
             "This phone",
             LineIcons.mic,
-            "voice speech microphone cloud model key clean up",
+            "voice speech microphone cloud model key clean up conversation pause read answers",
         ),
         SettingsEntry(
             "notifications",
@@ -88,14 +88,14 @@ internal val settingsEntries =
             "Sessions",
             "Agents",
             LineIcons.squarePen,
-            "new sessions agent model thinking level title writer model api permission mode trust project limit reset continue snooze composer suggest next prompt prediction",
+            "new sessions agent model thinking level title writer written by titles model api key default permission mode permissions trust project limit resets continue snooze until composer suggest next message prompt prediction power keep awake",
         ),
         SettingsEntry(
             "worktrees",
             "Worktrees",
             "Agents",
             LineIcons.gitBranch,
-            "branch names prefix semantic custom instructions fetch cleanup remove merged folder",
+            "branch names prefix kind of work semantic your own rules custom instructions fetch first before creating newest cleanup clean up suggest propose remove merged automatically by itself folder",
         ),
         SettingsEntry("mcp", "MCP servers", "Agents", LineIcons.plug, "tools servers"),
         SettingsEntry(

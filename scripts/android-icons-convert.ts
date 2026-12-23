@@ -52,6 +52,7 @@ export const lucideIcons = {
   history: "rotate-ccw-clock",
   gitPullRequest: "git-pull-request",
   gitPullRequestClosed: "git-pull-request-closed",
+  gitPullRequestDraft: "git-pull-request-draft",
   globe: "globe",
   gripVertical: "grip-vertical",
   image: "image",
