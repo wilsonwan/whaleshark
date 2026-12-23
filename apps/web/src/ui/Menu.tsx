@@ -1,8 +1,9 @@
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { Check, ChevronRight } from "lucide-react";
-import type { ReactElement, ReactNode } from "react";
+import { useRef, type ReactElement, type ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 import { KeyHint } from "./KeyHint";
+import { noted, noteReturnedFocus } from "./returned-focus";
 
 export interface MenuProps {
   /** The control that opens the menu. It must spread the props it receives onto its element. */
@@ -26,16 +27,20 @@ export function Menu({
   onOpenChange,
   finalFocus,
 }: MenuProps) {
+  const opener = useRef<HTMLButtonElement>(null);
   return (
     <BaseMenu.Root
       open={open}
-      onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}
+      onOpenChange={(next) => {
+        if (!next) noteReturnedFocus(opener.current);
+        onOpenChange?.(next);
+      }}
     >
-      <BaseMenu.Trigger render={trigger} />
+      <BaseMenu.Trigger ref={opener} render={trigger} />
       <BaseMenu.Portal>
         <BaseMenu.Positioner sideOffset={4} align={align} className="z-50 outline-none">
           <BaseMenu.Popup
-            finalFocus={finalFocus}
+            finalFocus={finalFocus && noted(finalFocus)}
             className={cx(
               "floating-layer min-w-52 rounded-card p-1",
               wide
@@ -77,7 +82,7 @@ export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: An
           className="z-50 outline-none"
         >
           <BaseMenu.Popup
-            finalFocus={finalFocus}
+            finalFocus={noted(finalFocus)}
             className="floating-layer max-w-80 min-w-52 rounded-card p-1"
           >
             {children}
