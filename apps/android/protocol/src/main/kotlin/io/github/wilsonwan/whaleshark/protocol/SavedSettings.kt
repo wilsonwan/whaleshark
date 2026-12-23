@@ -172,6 +172,7 @@ enum class FollowedSetting(val wire: String) {
     SNOOZE_UNTIL_LIMIT("snoozeUntilLimit"),
     WORKTREE_SWEEP("worktreeSweep"),
     WORKTREE_IDLE_DAYS("worktreeIdleDays"),
+    UPDATE_BY_ITSELF("updateByItself"),
     PRICE_OVERRIDES("priceOverrides"),
     ONLY_MODELS("onlyModels"),
     AGENT_PREFERENCES("agentPreferences");

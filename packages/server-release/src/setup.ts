@@ -40,9 +40,34 @@ free=$4
 case "$free" in ''|*[!0-9]*) exit 4 ;; esac
 `;
 
+/** The files that a running or finished update keeps in the program folder. */
+const updateFiles = `case "$XDG_CONFIG_HOME" in /*) config=$XDG_CONFIG_HOME ;; *) config=$HOME/.config ;; esac
+unit=whaleshark-update.service
+unitFile=$config/systemd/user/$unit
+link=$program/.update
+running() {
+  id=
+  target=$(readlink "$link" 2>/dev/null) || return 1
+  id=\${target#.update-}
+  case "$id" in *[!0-9a-f]*|'') return 1 ;; esac
+  job=$program/.update-$id
+  read -r version by < "$job/job" 2>/dev/null
+}
+report() {
+  if running; then
+    state=$(cat "$job/state" 2>/dev/null) || state=download
+    echo "update=$id $by \${state:-download} $version"
+  else echo update=none
+  fi
+  result=$(head -c 500 "$program/.update-result" 2>/dev/null) || result=
+  echo "result=\${result:-none}"
+}
+`;
+
 export const probeScript =
   common +
   space +
+  updateFiles +
   `printf 'free=%s\\n' "$free"
 printf 'os=%s\\n' "$(uname -s)"
 printf 'arch=%s\\n' "$(uname -m)"
@@ -78,8 +103,8 @@ if [ -L "$program/current" ]; then
 elif [ -e "$program/current" ] || { [ -d "$program" ] && [ ! -x "$program" ]; }; then exit 4
 else echo current=none
 fi
-case "$XDG_CONFIG_HOME" in /*) config=$XDG_CONFIG_HOME ;; *) config=$HOME/.config ;; esac
 if [ -e "$config/systemd/user/whaleshark-server.service" ]; then echo service=yes; else echo service=no; fi
+report
 count=0
 for dir in "$program"/[0-9]*; do
   [ -d "$dir" ] && [ ! -L "$dir" ] || continue
@@ -294,3 +319,211 @@ run='${run}'
     installIfStopped: start + install(true),
   };
 }
+
+/** Exit codes of the update scripts, which the server never exits with. */
+export const updateCodes = {
+  /** Another update is there than the one the app knows. */
+  changed: 21,
+  /** The computer cannot take the update over, so the app has to stay. */
+  notTaken: 22,
+  /** The install has begun, so it cannot be cancelled. */
+  tooLate: 23,
+} as const;
+
+export interface HandOver {
+  /** `itself` when no person pressed Update. */
+  by: "person" | "itself";
+  /** Does not wait until nothing runs there. */
+  now: boolean;
+  /** The id of the update that this one replaces, as the last probe gave it. */
+  replaces?: string;
+}
+
+const updateRun = `state() { printf '%s' "$1" > "$job/state.new" && mv -f "$job/state.new" "$job/state"; }
+giveUp() {
+  if [ "$(readlink "$link")" = ".update-$run" ]; then
+    printf 'failed %s %s\\n' "$version" "$1" > "$job/result" && mv -f "$job/result" "$program/.update-result"
+    systemctl --user disable "$unit" >/dev/null 2>&1
+    rm -f -- "$unitFile" "$link"
+    systemctl --user daemon-reload
+  fi
+  rm -rf -- "$stage" "$job"
+  exit 0
+}
+[ "$(readlink "$link")" = ".update-$run" ] || exit 0
+starts=$(cat "$job/starts" 2>/dev/null) || starts=0
+[ "$starts" -lt 5 ] || giveUp 'The update stopped again and again.'
+echo "$((starts+1))" > "$job/starts"
+if [ ! -d "$bundle" ]; then
+  state download
+  tries=0
+  until rm -rf -- "$stage"; sh "$job/stage.sh" > "$job/log" 2>&1; do
+    if grep -q '^SPACE ' "$job/log"; then giveUp 'There is not enough free space. The server needs 700 MB.'; fi
+    if grep -q '^MISSING$' "$job/log"; then giveUp 'This version can no longer be downloaded. Update the app first.'; fi
+    tries=$((tries+1))
+    if [ "$tries" -ge 3 ] || grep -q 'did not match the checksum' "$job/log"; then
+      giveUp "$(grep -v '^STEP ' "$job/log" | tail -n 1 | tr -cd '[:print:]' | head -c 200)"
+    fi
+    sleep "$((tries*10))"
+  done
+fi
+ln -sfT "$$" "$stage/.active"
+(cd "$bundle" && ./node --version >/dev/null 2>&1) || giveUp 'The new server cannot run on this computer.'
+cd "$bundle" || exit 1
+exec ./node --disable-sigusr1 lib/main.js update "$job"`;
+
+const quoted = (text: string) => `'${text.replaceAll("'", () => `'\\''`)}'`;
+
+const variables = [
+  "PATH",
+  "XDG_DATA_HOME",
+  "XDG_CONFIG_HOME",
+  "http_proxy",
+  "https_proxy",
+  "all_proxy",
+  "no_proxy",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "CURL_CA_BUNDLE",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+].join(" ");
+
+/**
+ * Leaves the whole update to a user service on the computer: the download, the wait until nothing
+ * runs there, the install, and the way back when the new server does not start. It goes on after a
+ * restart of that computer. Prints `HANDED` when the service has begun, and else exits with one of
+ * `updateCodes`.
+ */
+export function handOverScript(
+  release: ServerRelease,
+  arch: BundleArch,
+  run: string,
+  { by, now, replaces = "none" }: HandOver,
+) {
+  const { stage: stageScript } = scripts(release, arch, run, undefined, true);
+  if (!/^([a-f0-9]{12}|none)$/.test(replaces)) throw new SetupError("Invalid update.");
+  const values = stageScript.slice(common.length, stageScript.indexOf(folders));
+  const job = "job=$program/.update-$run\n";
+  return (
+    common +
+    values +
+    `by='${by === "itself" ? "itself" : "person"}'
+now='${now ? "yes" : "no"}'
+replaces='${replaces}'
+` +
+    updateFiles +
+    folders +
+    handOver(
+      quoted(stageScript + "\n"),
+      quoted(common + values + updateFiles + folders + job + updateRun + "\n"),
+    )
+  );
+}
+
+const handOver = (stageScript: string, runScript: string) => `newVersion=$version
+newBy=$by
+fail() { echo "$1" >&2; rm -rf -- "$made"; exit ${updateCodes.notTaken}; }
+made=
+safe "$program" || fail 'The program folder cannot be used.'
+if running; then found=$id; else found=none; fi
+if [ "$found" != "$replaces" ]; then echo CHANGED; exit ${updateCodes.changed}; fi
+if [ "$found" != none ] && ! ln -sT cancel "$job/verdict" 2>/dev/null &&
+  [ "$(readlink "$job/verdict")" = install ]; then echo CHANGED; exit ${updateCodes.changed}; fi
+old=
+if [ "$found" != none ]; then old=$job; fi
+version=$newVersion
+by=$newBy
+made=$program/.update-$run
+job=$made
+mkdir "$made" || fail 'The program folder cannot be used.'
+echo "$version $by" > "$job/job" && printf download > "$job/state" || fail 'The disk is full.'
+if [ "$now" = yes ]; then : > "$job/now"; fi
+for name in ${variables}; do
+  eval "value=\\\${$name-}"
+  if [ -n "$value" ]; then
+    printf "%s='%s'\\nexport %s\\n" "$name" "$(printf '%s' "$value" | sed "s/'/'\\\\\\\\''/g")" "$name"
+  fi
+done > "$job/env"
+printf '%s' ${stageScript} > "$job/stage.sh" && {
+  printf '. "%s"\\n' '$(dirname "$0")/env'
+  printf '%s' ${runScript}
+} > "$job/run.sh" || fail 'The disk is full.'
+case "$job" in *[\\"\\\\]*) fail 'The program folder has a name that systemd cannot use.' ;; esac
+path=$(printf '%s' "$job/run.sh" | sed 's/%/%%/g; s/[$]/$$/g')
+begin() {
+  ln -sT ".update-$run" "$job/link" && mv -fT "$job/link" "$link" || return 1
+  mkdir -p "$config/systemd/user" || return 1
+  cat > "$job/unit" <<UNIT && mv -f "$job/unit" "$unitFile" || return 1
+[Unit]
+Description=Whaleshark server update
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/bin/sh "$path"
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+SyslogIdentifier=whaleshark-update
+
+[Install]
+WantedBy=default.target
+UNIT
+  systemctl --user daemon-reload && systemctl --user enable "$unit" 2>/dev/null && systemctl --user restart "$unit"
+}
+handed() { [ ! -d "$job" ] || { [ -e "$unitFile" ] && [ "$(readlink "$link")" = ".update-$run" ]; }; }
+begin && handed || { sleep 1; begin && handed; } || {
+  systemctl --user stop "$unit" 2>/dev/null
+  rm -f -- "$unitFile" "$link"
+  fail 'The service manager there did not take the update.'
+}
+if [ -n "$old" ]; then rm -rf -- "$old" "$program/.stage-\${old##*/.update-}"; fi
+echo HANDED`;
+
+const known = (id: string) => {
+  if (!/^[a-f0-9]{12}$/.test(id)) throw new SetupError("Invalid update.");
+  return `${common}${updateFiles}running && [ "$id" = '${id}' ] || { echo CHANGED; exit ${updateCodes.changed}; }
+`;
+};
+
+/** Cancels the update `id`, or exits with `tooLate` when its install has begun. */
+export const cancelUpdateScript = (id: string) =>
+  known(id) +
+  `ln -sT cancel "$job/verdict" 2>/dev/null
+[ "$(readlink "$job/verdict")" = cancel ] || exit ${updateCodes.tooLate}
+systemctl --user stop "$unit" 2>/dev/null
+if [ "$(readlink "$link")" = ".update-$id" ]; then
+  systemctl --user disable "$unit" 2>/dev/null
+  rm -f -- "$unitFile" "$link"
+  systemctl --user daemon-reload
+fi
+echo "cancelled $version" > "$program/.update-result"
+rm -rf -- "$job" "$program/.stage-$id"
+echo CANCELLED`;
+
+/** Lets the update `id` go on without waiting until nothing runs there. */
+export const hurryUpdateScript = (id: string) => known(id) + `: > "$job/now" && echo HURRIED`;
+
+/**
+ * Prints the lines `update=` and `result=` of a probe, and again after each change, until no
+ * update is left. Starts the service of an update that waits for one. An empty line now and then
+ * ends it when nobody reads any more.
+ */
+export const watchUpdateScript =
+  common +
+  updateFiles +
+  `last=
+checked=0
+while :; do
+  shown=$(report)
+  if [ "$shown" != "$last" ]; then printf '%s\\n' "$shown" || exit 0; last=$shown; fi
+  running || exit 0
+  if [ "$checked" = 0 ]; then
+    echo
+    systemctl --user is-active --quiet "$unit" || systemctl --user start "$unit" 2>/dev/null
+  fi
+  checked=$(((checked+1)%30))
+  sleep 1
+done`;

@@ -836,6 +836,7 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     promptSuggestions: true,
     keepAwake: true,
     keepRecord: true,
+    updateByItself: true,
     priceOverrides,
   },
 });
@@ -2347,6 +2348,7 @@ const settingsUpdate = {
     { promptSuggestions: false },
     { keepAwake: false },
     { keepRecord: false },
+    { updateByItself: false },
     { onlyModels: { fake: ["fake-small", "fake-large"], other: [] } },
     { onlyModels: {} },
     { priceOverrides },

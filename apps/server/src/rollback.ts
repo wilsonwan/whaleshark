@@ -30,12 +30,15 @@ import { busyTimeoutMs, databaseFileName, readNumber } from "./database.ts";
 import { ExitError, exitCode, isSystemError } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { defaultDataDir } from "./paths.ts";
+import { writeResult } from "./self-update/job.ts";
 import { programDir, ServiceManager, unitPath, type ServiceContext } from "./service.ts";
 import { unitName } from "./unit.ts";
 
 export interface RollbackOptions {
   dryRun: boolean;
   json: boolean;
+  /** The kept version to go back to, in place of the newest older one. */
+  to?: string;
 }
 
 /** The changes a rollback makes, in order, once it holds the data folder's lock. */
@@ -98,7 +101,7 @@ export async function runRollback(
 ): Promise<number> {
   let plan: Plan;
   try {
-    plan = planRollback(entry, context);
+    plan = planRollback(entry, context, options.to);
   } catch (error) {
     return report(context, error);
   }
@@ -128,7 +131,7 @@ function report(context: ServiceContext, error: unknown): number {
   return error.exitCode;
 }
 
-function planRollback(entry: string, context: ServiceContext): Plan {
+function planRollback(entry: string, context: ServiceContext, to: string | undefined): Plan {
   let bundle;
   try {
     bundle = findRunningBundle(entry);
@@ -140,7 +143,7 @@ function planRollback(entry: string, context: ServiceContext): Plan {
   }
   const program = programDir(context);
   const current = readCurrentVersion(program, context.uid);
-  const previous = previousVersion(program, current);
+  const previous = previousVersion(program, current, to);
   if (current.database === undefined || previous.database === undefined) {
     throw new ExitError(
       exitCode.unusable,
@@ -205,7 +208,11 @@ function readCurrentVersion(program: string, uid: number): BundleManifest {
   return manifest;
 }
 
-function previousVersion(program: string, current: BundleManifest): BundleManifest {
+function previousVersion(
+  program: string,
+  current: BundleManifest,
+  to: string | undefined,
+): BundleManifest {
   const currentVersion = parseVersion(current.version) as ServerVersion;
   let names: string[];
   try {
@@ -218,7 +225,9 @@ function previousVersion(program: string, current: BundleManifest): BundleManife
   const older = names
     .flatMap((name) => {
       const version = parseVersion(name);
-      return version === undefined || compareVersions(version, currentVersion) >= 0
+      return version === undefined ||
+        compareVersions(version, currentVersion) >= 0 ||
+        (to !== undefined && name !== to)
         ? []
         : [{ name, version }];
     })
@@ -302,6 +311,7 @@ async function apply(
     }
     return code;
   }
+  if (options.to === undefined) writeResult(context, "undone", plan.from);
   if (options.json) {
     context.out(
       JSON.stringify({

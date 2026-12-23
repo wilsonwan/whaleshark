@@ -49,6 +49,7 @@ const privateNames = [
   "agentAnswerScope",
   "allowPortForwardStreams",
   "agentPreferences",
+  "updateByItself",
   "onlyModels",
   "titleWriter",
   "titleApi",
@@ -308,7 +309,11 @@ test.each(["default", "widened"])(
       expect(
         await h.update({ branchPrefix: "new", worktreeSweep: true, [name]: values[name] }),
       ).toEqual(
-        refusal(["titleApi", "keepRecord"].includes(name) ? "invalid_input" : "not_allowed"),
+        refusal(
+          ["titleApi", "keepRecord", "updateByItself"].includes(name)
+            ? "invalid_input"
+            : "not_allowed",
+        ),
       );
     }
     expect(

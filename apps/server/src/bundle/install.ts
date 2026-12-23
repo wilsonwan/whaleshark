@@ -81,8 +81,15 @@ export interface Current {
  * is older than the installed server. It deletes only what an earlier install made.
  */
 export function installBundle(context: ServiceContext, bundle: RunningBundle): number {
+  return reported(context, () => {
+    const prepared = prepareInstall(context, bundle);
+    return typeof prepared === "number" ? prepared : prepared();
+  });
+}
+
+function reported<T>(context: ServiceContext, step: () => T): T | number {
   try {
-    return run(context, bundle);
+    return step();
   } catch (error) {
     if (!(error instanceof ExitError)) throw error;
     context.err(error.message);
@@ -90,7 +97,19 @@ export function installBundle(context: ServiceContext, bundle: RunningBundle): n
   }
 }
 
-function run(context: ServiceContext, bundle: RunningBundle): number {
+/**
+ * Checks and copies the bundle, which takes most of the time of an install and leaves the running
+ * server alone. Returns the rest of the install, which restarts the server and returns the exit
+ * code, or the exit code when the install cannot go on.
+ */
+export function prepareInstall(
+  context: ServiceContext,
+  bundle: RunningBundle,
+): (() => number) | number {
+  return reported(context, () => prepare(context, bundle));
+}
+
+function prepare(context: ServiceContext, bundle: RunningBundle): (() => number) | number {
   const { manifest } = bundle;
   const problem = verifyBundle(bundle.dir, manifest);
   if (problem !== undefined) {
@@ -121,6 +140,26 @@ function run(context: ServiceContext, bundle: RunningBundle): number {
   }
 
   const copied = copyUnlessInstalled(program, bundle);
+  return () =>
+    reported(context, () => switchTo(context, manager, { program, manifest, previous, copied }));
+}
+
+function switchTo(
+  context: ServiceContext,
+  manager: ServiceManager,
+  {
+    program,
+    manifest,
+    previous,
+    copied,
+  }: {
+    program: string;
+    manifest: BundleManifest;
+    previous: Current | undefined;
+    copied: boolean;
+  },
+): number {
+  const current = join(program, "current");
   const moved = previous?.target !== manifest.version;
   const marker = join(program, restartMarker);
   if (moved) markRestart(marker);

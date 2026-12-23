@@ -20,6 +20,9 @@ data class Probe(
     val missing: String?,
     /** Whether a Whaleshark server is set up to run there, by whatever means. */
     val service: Boolean,
+    /** The update that the computer has taken over and not finished. */
+    val update: RunningUpdate?,
+    val result: UpdateResult?,
 ) {
     val previous = current?.let { installed ->
         versions.filter { it < installed }.sorted().lastOrNull()
@@ -39,6 +42,8 @@ private val required =
         "free",
         "current",
         "service",
+        "update",
+        "result",
     )
 private val tools = listOf("sha256sum", "tar", "gzip")
 private val installCommands =
@@ -96,7 +101,7 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
             if (
                 key !in required ||
                     key in fields ||
-                    value.encodeToByteArray().size > 256 ||
+                    value.encodeToByteArray().size > (if (key == "result") 512 else 256) ||
                     value.any { it.isISOControl() || it == '\ufffd' } ||
                     (value.isEmpty() && key != "tools")
             )
@@ -130,6 +135,14 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
             free > MAX_SAFE_INTEGER
     )
         return null
+    val update =
+        fields.getValue("update").let {
+            if (it == "none") null else RunningUpdate.parse(it) ?: return null
+        }
+    val result =
+        fields.getValue("result").let {
+            if (it == "none") null else UpdateResult.parse(it) ?: return null
+        }
     val cpu =
         when (arch) {
             "x86_64" -> Cpu.X64
@@ -163,5 +176,7 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
         unsupported?.let(::display),
         missingTools(name, fetch, found, packages)?.let(::display),
         service == "yes",
+        update,
+        result,
     )
 }

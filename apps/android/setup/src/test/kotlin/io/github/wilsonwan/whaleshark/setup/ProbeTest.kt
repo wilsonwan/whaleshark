@@ -16,6 +16,8 @@ tools=sha256sum tar gzip
 free=716800
 current=1.2.3
 service=yes
+update=none
+result=none
 """
 
 class ProbeTest {
@@ -65,6 +67,13 @@ class ProbeTest {
                 "linger=1",
                 "systemd=true",
                 "service=1",
+                "update=0123456789ab person wait",
+                "update=0123456789a person wait 2.0.0",
+                "update=0123456789ab person later 2.0.0",
+                "update=0123456789ab someone wait 2.0.0",
+                "result=failed",
+                "result=later 2.0.0",
+                "result=failed 2.0.0 " + "a".repeat(500),
                 "os=foo\u0000",
                 "arch=x\u0080",
                 "libc=\ufffd",
@@ -93,6 +102,30 @@ class ProbeTest {
         assertEquals(9007199254740991L, info.free)
         assertNull(info.current)
         assertNull(info.previous)
+    }
+
+    @Test
+    fun readsAnUpdateThatTheComputerTookOverAndHowTheLastOneEnded() {
+        val info =
+            checkNotNull(
+                parse(
+                    FACTS.replace("update=none", "update=0123456789ab itself wait 2.0.0")
+                        .replace("result=none", "result=failed 2.0.0 It did not start.")
+                )
+            )
+        val update = checkNotNull(info.update)
+        assertEquals("0123456789ab", update.id)
+        assertFalse(update.byPerson)
+        assertEquals(RunningUpdate.State.WAIT, update.state)
+        assertEquals("2.0.0", update.version.text)
+        val result = checkNotNull(info.result)
+        assertEquals(UpdateResult.Outcome.FAILED, result.outcome)
+        assertEquals("2.0.0", result.version.text)
+        assertEquals("It did not start.", result.problem)
+        val done = checkNotNull(parse(FACTS.replace("result=none", "result=done 2.0.0 ")))
+        assertEquals(UpdateResult.Outcome.DONE, done.result?.outcome)
+        assertEquals("", done.result?.problem)
+        assertNull(done.update)
     }
 
     @Test

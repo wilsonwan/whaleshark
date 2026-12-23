@@ -62,6 +62,8 @@ private fun offer(
             null,
             null,
             replaces,
+            update = null,
+            result = null,
         )
     return ServerOffer(
         facts,

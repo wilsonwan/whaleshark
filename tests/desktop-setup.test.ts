@@ -277,6 +277,8 @@ test("probe, stage and install from a private directory through the command befo
     tools: ["sha256sum", "tar", "gzip"],
     free: 716800,
     service: false,
+    update: null,
+    result: null,
     current: null,
     versions: [],
   });

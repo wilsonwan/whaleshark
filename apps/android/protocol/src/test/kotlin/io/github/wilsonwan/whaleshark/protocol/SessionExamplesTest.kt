@@ -1482,6 +1482,7 @@ private val changeKeys =
         "keepRecord",
         "worktreeSweep",
         "worktreeIdleDays",
+        "updateByItself",
         "allowPortForwardStreams",
         "scope",
     )
@@ -1526,6 +1527,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         keepRecord = flag("keepRecord"),
         worktreeSweep = flag("worktreeSweep"),
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
+        updateByItself = flag("updateByItself"),
         allowPortForwardStreams = flag("allowPortForwardStreams"),
         scope = text("scope")?.let { wire -> SettingsScope.entries.first { it.wire == wire } },
     )

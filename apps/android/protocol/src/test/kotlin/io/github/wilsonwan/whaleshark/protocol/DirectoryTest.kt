@@ -436,6 +436,7 @@ class DirectoryTest {
                         "branchInstructions":"Say why","continueAfterLimit":true,
                         "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"keepRecord":false,"worktreeSweep":false,
                         "worktreeIdleDays":14,
+                        "updateByItself":false,
                         "onlyHere":["branchPrefix","later"],"later":1}""",
                     )
                 )
@@ -458,6 +459,7 @@ class DirectoryTest {
                 keepRecord = false,
                 worktreeSweep = false,
                 worktreeIdleDays = 14,
+                updateByItself = false,
                 onlyHere = setOf(FollowedSetting.BRANCH_PREFIX),
             ),
             full,

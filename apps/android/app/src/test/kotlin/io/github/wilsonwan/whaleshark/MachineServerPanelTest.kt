@@ -119,6 +119,8 @@ tools=sha256sum tar gzip
 free=800000
 current=$installed
 service=$service
+update=none
+result=none
 versions=0.9.0
 """
                         }

@@ -25,6 +25,7 @@ const labels: Record<FollowedSetting, string> = {
   continueAfterLimit: "continuing after a limit",
   snoozeUntilLimit: "snoozing until a limit resets",
   worktreeSweep: "removing merged worktrees",
+  updateByItself: "updating by itself",
   worktreeIdleDays: "days until a worktree is proposed",
   priceOverrides: "prices",
   onlyModels: "models shown",
