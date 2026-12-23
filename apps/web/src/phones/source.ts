@@ -34,9 +34,11 @@ export type PairingStep =
   | { step: "code"; code: PairingCode; note?: string }
   | { step: "unavailable"; refusal: Omit<PairingRefusal, "state"> }
   | { step: "asked"; name: string; number: string }
-  | { step: "let-in" | "connected" | "refused"; name: string }
+  | { step: "let-in" | "refused"; name: string }
+  | { step: "connected"; name: string }
   | { step: "failed"; message: string }
-  | { step: "already" | "expired" | "left" | "lost" };
+  | { step: "already" }
+  | { step: "expired" | "left" | "lost" };
 
 export interface Pairing {
   step(this: void): PairingStep;

@@ -1,6 +1,13 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PairingCode } from "@whaleshark/protocol";
-import { pressYes, type DesktopPhones, type DoorAgreement, type PhonesDoor } from "../desktop";
+import { useDesktop } from "../connection";
+import {
+  pressYes,
+  useBackground,
+  type DesktopPhones,
+  type DoorAgreement,
+  type PhonesDoor,
+} from "../desktop";
 import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -157,14 +164,37 @@ interface Windows {
   first: boolean;
 }
 
+const slowMs = 20_000;
+
+/** The phone connects by itself, and the window closes then. */
+function LetIn({ phone, name }: { phone: string; name: string }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), slowMs);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <p role="status" className="wrap-anywhere">
+      {slow
+        ? `${phone} is let in, but it has not connected yet. Check that Whaleshark is open on it, and that it can reach ${name}: on the same network, or over Tailscale.`
+        : `${phone} is let in. It connects in a moment.`}
+    </p>
+  );
+}
+
 interface View {
   title: string;
   body: ReactNode;
   footer?: ReactNode;
 }
 
+type Waiting = Exclude<PairingStep, { step: "connected" | "already" }>;
+
+const isIn = (now: PairingStep): now is Exclude<PairingStep, Waiting> =>
+  now.step === "connected" || now.step === "already";
+
 function viewOf(
-  now: PairingStep,
+  now: Waiting,
   name: string,
   tools: {
     answer: (letIn: boolean) => void;
@@ -174,8 +204,6 @@ function viewOf(
     byHand?: () => void;
     close: () => void;
     making: string;
-    /** Follows the news that a phone is in. */
-    afterwards?: ReactNode;
   },
 ): View {
   const title = "Add a phone";
@@ -194,20 +222,6 @@ function viewOf(
           New code
         </Button>
       </>
-    ),
-  });
-  const done = (text: string): View => ({
-    title,
-    body: (
-      <>
-        <p role="status">{text}</p>
-        {tools.afterwards}
-      </>
-    ),
-    footer: (
-      <Button variant="primary" onClick={tools.close}>
-        Done
-      </Button>
     ),
   });
   switch (now.step) {
@@ -261,11 +275,11 @@ function viewOf(
         ),
       };
     case "let-in":
-      return done(`${now.name} is let in. It connects in a moment.`);
-    case "connected":
-      return done(`${now.name} is connected.`);
-    case "already":
-      return done(`This phone could already reach ${name}, so there was nothing to add.`);
+      return {
+        title,
+        body: <LetIn phone={now.name} name={name} />,
+        footer: <Button onClick={tools.close}>Close</Button>,
+      };
     case "refused":
       return over(`${now.name} was not let in.`);
     case "left":
@@ -315,6 +329,29 @@ function viewOf(
   }
 }
 
+/** The list shows the phone. The window stays only for a choice that is still open. */
+function PhoneIsIn({ offers, onClose }: { offers: boolean; onClose: () => void }) {
+  const [stays] = useState(offers);
+  useEffect(() => {
+    if (!stays) onClose();
+  }, [stays, onClose]);
+  if (!stays) return null;
+  return (
+    <Dialog
+      open
+      title="Add a phone"
+      onOpenChange={onClose}
+      footer={
+        <Button variant="primary" onClick={onClose}>
+          Done
+        </Button>
+      }
+    >
+      <OfferKeepRunning />
+    </Dialog>
+  );
+}
+
 function Steps({
   pairing,
   name,
@@ -332,8 +369,12 @@ function Steps({
   const [answering, setAnswering] = useState(false);
   const [byHand, setByHand] = useState(false);
   const [first] = useState(windows?.first === true);
+  const background = useDesktop().linux?.background;
+  const { on: keepsRunning } = useBackground(background);
   const [code, setCode] = useState<PairingCode>();
   if (now.step === "code" && now.code !== code) setCode(now.code);
+  if (isIn(now))
+    return <PhoneIsIn offers={first && !!background && !keepsRunning} onClose={onClose} />;
   if (byHand && now.step !== "asked")
     return (
       <Dialog
@@ -354,7 +395,6 @@ function Steps({
     again: onAgain,
     byHand: windows ? undefined : () => setByHand(true),
     close: onClose,
-    afterwards: first ? <OfferKeepRunning /> : undefined,
     making: windows?.step ? makingText[windows.step] : "Making a code…",
   });
   return (
