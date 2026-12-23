@@ -109,9 +109,13 @@ export function PullRequest({
           <span className="min-w-0 truncate text-primary">
             <Revealed controls text={c.headline} />
           </span>
-          <Revealed controls text={who(c.author?.login)} />
-          <code className="font-code text-code">{c.id.slice(0, 7)}</code>
-          <Ago time={c.committedAt} />
+          <span className="max-w-32 shrink-0 truncate">
+            <Revealed controls text={who(c.author?.login)} />
+          </span>
+          <code className="shrink-0 font-code text-code">{c.id.slice(0, 7)}</code>
+          <span className="shrink-0 whitespace-nowrap">
+            <Ago time={c.committedAt} />
+          </span>
         </Event>
       ),
     })),

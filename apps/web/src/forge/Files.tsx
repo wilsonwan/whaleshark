@@ -232,7 +232,7 @@ function FileDiff({
   return (
     <section
       aria-label={"Changes in " + plainText(path)}
-      className="mb-2 rounded-card border border-line"
+      className="@container mb-2 rounded-card border border-line"
     >
       {file && lineCountsText(file.added, file.removed) && (
         <p className="sr-only">{lineCountsText(file.added, file.removed)}</p>
@@ -248,10 +248,14 @@ function FileDiff({
             annotations={(oldLine, newLine) => [
               ...threads
                 .filter((t) => t.line === (t.side === "old" ? oldLine : newLine))
-                .map(renderThread),
+                .map((t) => <InView key={t.id}>{renderThread(t)}</InView>),
               ...waiting
                 .filter((c) => c.line === (c.side === "old" ? oldLine : newLine))
-                .map((c, i) => <WaitingComment key={"waiting:" + i} body={c.body} />),
+                .map((c, i) => (
+                  <InView key={"waiting:" + i}>
+                    <WaitingComment body={c.body} />
+                  </InView>
+                )),
             ]}
           />
         ) : (
@@ -263,6 +267,10 @@ function FileDiff({
         ))}
     </section>
   );
+}
+
+function InView({ children }: { children: ReactNode }) {
+  return <div className="sticky left-0 w-[100cqw]">{children}</div>;
 }
 
 function WaitingComment({ body }: { body: string }) {

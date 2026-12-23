@@ -328,14 +328,9 @@ describe("item detail", () => {
     ]);
     expect(groups[4]?.getAttribute("aria-label")).toContain("new line 20–22");
     expect(groups[4]?.textContent).toContain("new line 20–22");
-    expect(groups.map((g) => g.previousElementSibling?.getAttribute("data-line"))).toEqual([
-      "context",
-      null,
-      "removed",
-      "added",
-      "context",
-      null,
-    ]);
+    expect(
+      groups.map((g) => g.parentElement?.previousElementSibling?.getAttribute("data-line")),
+    ).toEqual(["context", null, "removed", "added", "context", null]);
     await tab("Activity");
     expect(content()).toContain("thread 9");
     const unplaced = within(region()).getByText("thread 6").closest('[role="group"]')!;
