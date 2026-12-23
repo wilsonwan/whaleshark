@@ -382,6 +382,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
     }
 
     internal fun TestScope.supply(fake: FakeMachine) {
+        val phone = app.phone
         app.sessions = { connection, project ->
             MachineSessions(
                     fake,
@@ -393,7 +394,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
                     drafts = app.drafts,
                     clock = testScheduler.timeSource,
                 )
-                .also { it.fetchFirst = { app.phone.fetchBeforeWorktree } }
+                .also { it.fetchFirst = { phone.fetchBeforeWorktree } }
         }
     }
 

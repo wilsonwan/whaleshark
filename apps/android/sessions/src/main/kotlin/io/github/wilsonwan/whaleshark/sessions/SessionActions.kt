@@ -530,8 +530,9 @@ class SessionActions(
                 writeOn = connection,
             )
 
-        suspend fun changeSettings(change: SettingsChange) =
-            client.call(settingsCall(change), writeOn = connection)
+        suspend fun changeSettings(change: SettingsChange) = send(settingsCall(change))
+
+        suspend fun send(call: SessionCall<Unit>) = client.call(call, writeOn = connection)
 
         suspend fun enableMcp(id: String, enabled: Boolean) =
             client.call(enableMcpServer(id, enabled), writeOn = connection)

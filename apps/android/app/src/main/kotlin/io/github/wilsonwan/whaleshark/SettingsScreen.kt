@@ -78,7 +78,7 @@ internal val settingsEntries =
             "Connections",
             "Agents",
             LineIcons.server,
-            "machines servers ssh connect add",
+            "machines servers ssh connect add same settings everywhere all devices share synchronise sync",
         ),
         SettingsEntry(
             "new-sessions",
@@ -232,6 +232,7 @@ internal fun ConnectionsPage(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             if (sources.isEmpty()) Quiet(LineIcons.server, "No connections yet.")
             ConnectionRows(sources, machines, dialogs, actions)
+            ShareSwitch()
         }
     }
 }
@@ -257,6 +258,7 @@ internal fun ConnectionPage(
                 Arrangement.spacedBy(6.dp),
             ) {
                 ConnectionStatus(state, !connected && directory.cursor != null)
+                InStepLine(machine.entry.id)
                 directory.machine?.awakeProblem?.let {
                     Text(
                         awakeProblemText(it),

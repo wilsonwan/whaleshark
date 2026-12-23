@@ -375,6 +375,9 @@ internal fun ShellScreen(shell: Shell) {
         LocalReading provides (app?.reading ?: LocalReading.current),
         LocalVoice provides (app?.voice ?: LocalVoice.current),
         LocalStart provides (app?.start ?: LocalStart.current),
+        LocalSharers provides
+            (app?.let { Sharers(it.shared, machines.orEmpty().size > 1) } ?: LocalSharers.current),
+        LocalOpenSettings provides { show(it) },
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
     ) {
         Surface(Modifier.fillMaxSize()) {
@@ -662,6 +665,7 @@ internal fun ShellScreen(shell: Shell) {
                                 ),
                                 opening = pending != null,
                                 notice = {
+                                    MeetingNotices(all)
                                     if (activity != null)
                                         SharedLine((activity.application as WhalesharkApp).sharing)
                                     if (activity != null)

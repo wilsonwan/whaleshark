@@ -1,4 +1,5 @@
-import type { KeptSetting, NewestSetting, SettingStamp } from "./settings-sync.ts";
+import type { FollowedSetting } from "./server-settings.ts";
+import type { KeptSetting, NewestSetting, SavedSetting, SettingStamp } from "./settings-sync.ts";
 
 const now = 1_790_000_000_000;
 const day = 24 * 60 * 60 * 1000;
@@ -148,4 +149,185 @@ export const forEveryDeviceExamples: readonly {
   { name: "dictation.cloud/local", value: true, everywhere: false },
   { name: "dictation.cloud", value: true, everywhere: false },
   { name: "theme/local", value: "dark", everywhere: false },
+];
+
+const price = { agent: null, model: "Large", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
+
+/** The value that the parts of a setting make on a computer that has `preferences`. */
+export const settingOfPartsExamples: readonly {
+  setting: FollowedSetting;
+  parts: Readonly<Record<string, unknown>>;
+  preferences?: Readonly<Record<string, object>>;
+  value: unknown;
+}[] = [
+  { setting: "branchPrefix", parts: { "": "feat/" }, value: "feat/" },
+  { setting: "newSessionAgent", parts: { "": null }, value: null },
+  {
+    setting: "priceOverrides",
+    parts: { "fake/b": { ...price, agent: "fake", model: "b" }, "/large": price },
+    value: [price, { ...price, agent: "fake", model: "b" }],
+  },
+  { setting: "onlyModels", parts: { fake: ["b", "a"] }, value: { fake: ["b", "a"] } },
+  {
+    setting: "agentPreferences",
+    parts: { fake: { hidden: ["b"] }, "fake/a/new": { name: "New" }, "other/x": {} },
+    preferences: {
+      fake: { off: true, hidden: ["a"], order: ["a"], startWith: "a", env: [] },
+      third: { hidden: ["c"] },
+    },
+    value: {
+      fake: {
+        off: true,
+        startWith: "a",
+        env: [],
+        hidden: ["b"],
+        added: [{ id: "a/new", name: "New" }],
+      },
+      other: { added: [{ id: "x" }] },
+    },
+  },
+];
+
+const by = (server: string) => `server-00000000-0000-4000-8000-00000000000${server}-00000000`;
+const made = (server: string, name: string, value: unknown, at = 0): SavedSetting => ({
+  name: `server.${name}`,
+  value,
+  stamp: stamp(at, 0, by(server)),
+});
+const word = "words/0123456789abcdef0123456789abcdef";
+const whale = (heardAs: string[]) => ({ term: "Whaleshark", heardAs, updated: 1 });
+
+/**
+ * What an app ends with that knew no computer and then connects to some for the first time, one
+ * after the other, and which settings it says differed on each.
+ */
+export const meetingExamples: readonly {
+  says: string;
+  now: number;
+  computers: readonly { computer: string; settings: readonly SavedSetting[] }[];
+  /** The stamp's `at` and `count`, or only the value where the app made a change of its own. */
+  ends: Readonly<Record<string, { value: unknown; at?: number; count?: number }>>;
+  differed: Readonly<Record<string, readonly FollowedSetting[]>>;
+}[] = [
+  {
+    says: "the computer met first wins where nobody knows when a value was chosen",
+    now,
+    computers: [
+      { computer: "kiln", settings: [made("a", "branchPrefix", "kiln/")] },
+      { computer: "forge", settings: [made("f", "branchPrefix", "forge/")] },
+    ],
+    ends: { "server.branchPrefix": { value: "kiln/", at: 0, count: 1 } },
+    differed: { forge: ["branchPrefix"] },
+  },
+  {
+    says: "the one changed last wins where that is known",
+    now,
+    computers: [
+      {
+        computer: "kiln",
+        settings: [
+          made("a", "branchPrefix", "kiln/", now - 2000),
+          made("a", "worktreeIdleDays", 7, now - 2000),
+        ],
+      },
+      {
+        computer: "forge",
+        settings: [
+          made("f", "branchPrefix", "forge/", now - 1000),
+          made("f", "worktreeIdleDays", 30, now - 3000),
+        ],
+      },
+    ],
+    ends: {
+      "server.branchPrefix": { value: "forge/", at: now - 1000, count: 0 },
+      "server.worktreeIdleDays": { value: 7, at: now - 2000, count: 0 },
+    },
+    differed: { forge: ["branchPrefix", "worktreeIdleDays"] },
+  },
+  {
+    says: "lists join, and a word has the spellings of both",
+    now,
+    computers: [
+      {
+        computer: "kiln",
+        settings: [
+          made("a", word, whale(["whale shark"])),
+          made("a", "favorites/fake/a", { name: "A" }),
+        ],
+      },
+      {
+        computer: "forge",
+        settings: [
+          made("f", word, whale(["Whale Shark", "wale"])),
+          made("f", "favorites/fake/b", { name: "B" }),
+        ],
+      },
+    ],
+    ends: {
+      [`server.${word}`]: { value: whale(["whale shark", "wale"]) },
+      "server.favorites/fake/a": { value: { name: "A" }, at: 0, count: 1 },
+      "server.favorites/fake/b": { value: { name: "B" }, at: 0, count: 1 },
+    },
+    differed: {},
+  },
+  {
+    says: "a removed word does not come back",
+    now,
+    computers: [
+      { computer: "kiln", settings: [made("a", word, null, now - 1000)] },
+      { computer: "forge", settings: [made("f", word, whale(["wale"]))] },
+    ],
+    ends: { [`server.${word}`]: { value: null, at: now - 1000, count: 0 } },
+    differed: {},
+  },
+  {
+    says: "values that two devices met first on different computers differ too",
+    now,
+    computers: [
+      { computer: "kiln", settings: [made("a", "branchPrefix", "kiln/")] },
+      {
+        computer: "forge",
+        settings: [
+          { ...made("f", "branchPrefix", "forge/"), stamp: stamp(0, 1, "zz-other") },
+          made("f", "worktreeSweep", true, now - 1000),
+        ],
+      },
+    ],
+    ends: {
+      "server.branchPrefix": { value: "forge/", at: 0, count: 1 },
+      "server.worktreeSweep": { value: true, at: now - 1000, count: 0 },
+    },
+    differed: { forge: ["branchPrefix"] },
+  },
+  {
+    says: "a computer that met the others before only brings changes",
+    now,
+    computers: [
+      { computer: "kiln", settings: [made("a", "branchPrefix", "kiln/", now - 2000)] },
+      {
+        computer: "forge",
+        settings: [
+          made("f", "branchPrefix", "forge/", now - 1000),
+          made("a", "worktreeIdleDays", 7, now - 3000),
+        ],
+      },
+    ],
+    ends: {
+      "server.branchPrefix": { value: "forge/", at: now - 1000, count: 0 },
+      "server.worktreeIdleDays": { value: 7, at: now - 3000, count: 0 },
+    },
+    differed: {},
+  },
+  {
+    says: "a setting unknown here is kept as it came",
+    now,
+    computers: [
+      {
+        computer: "kiln",
+        settings: [{ name: "later.version", value: { any: [1, null] }, stamp: stamp(now - 5) }],
+      },
+    ],
+    ends: { "later.version": { value: { any: [1, null] }, at: now - 5, count: 0 } },
+    differed: {},
+  },
 ];

@@ -117,19 +117,21 @@ internal fun SearchChips(
 @Composable
 internal fun ConnectionChip(
     machines: List<Machine>,
-    current: Machine,
+    current: Machine?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    all: (() -> Unit)? = null,
     choose: (String) -> Unit,
 ) {
     if (machines.size < 2) return
     var open by rememberSaveable { mutableStateOf(false) }
+    val name = current?.name ?: "All computers"
     Chip(
-        current.name,
+        name,
         "choose-connection",
         modifier,
-        label = "Connection: ${current.name}",
-        icon = { ConnectionIcon(current.icon) },
+        label = "Connection: $name",
+        icon = current?.let { { ConnectionIcon(it.icon) } },
         opens = true,
         enabled = enabled,
     ) {
@@ -141,11 +143,18 @@ internal fun ConnectionChip(
                 Modifier.weight(1f, fill = false),
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
+                if (all != null)
+                    item {
+                        Option("All computers", "connection-all", current == null) {
+                            open = false
+                            all()
+                        }
+                    }
                 items(machines, { it.entry.id }) { machine ->
                     Option(
                         machine.name,
                         "connection-${machine.entry.id}",
-                        machine.entry.id == current.entry.id,
+                        machine.entry.id == current?.entry?.id,
                         detail = trouble(machine.name, machine.state())?.let { "Not connected" },
                     ) {
                         open = false

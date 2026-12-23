@@ -1,0 +1,333 @@
+package io.github.wilsonwan.whaleshark.saved
+
+import io.github.wilsonwan.whaleshark.protocol.SettingStamp
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SharedSettingsTest {
+    private val theme = Settings.theme.name
+    private val dark = text("dark")
+
+    private fun TestScope.quiet() {
+        advanceTimeBy(QUIET + 1.milliseconds)
+        runCurrent()
+    }
+
+    @Test
+    fun aBrokenOrUnknownValueReadsAsTheDefaultAndStaysKept() = runTest {
+        val storage =
+            MemoryStorage()
+                .earlier("theme", text("a later one"))
+                .earlier("sidebar.order", texts("usage", "bots"))
+        storage.texts["setting.newSession.fetchFirst"] = "{"
+        val phone = phone(storage)
+        assertEquals("system", phone[Settings.theme])
+        assertTrue(phone[Settings.fetchFirst])
+        assertEquals(
+            listOf("usage", "bots", "forge", "automations"),
+            phone[Settings.sidebarOrder],
+        )
+        assertEquals(text("a later one"), storage.value("theme"))
+        assertEquals(phone[Settings.dictationWith], null)
+    }
+
+    @Test
+    fun severalQuickChangesGoOutAsOneMessageAndThenNothingMore() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        for (pause in listOf(600, 1200, 1800)) {
+            phone[Settings.conversationPause] = pause
+            advanceTimeBy(QUIET / 2)
+        }
+        assertEquals(emptyList<Any>(), kiln.puts())
+        assertEquals(InStep.Exchanging, phone.inStep.value["kiln"])
+        quiet()
+        assertEquals(listOf(mapOf("conversation.pause" to JsonPrimitive(1800))), kiln.puts())
+        assertEquals(InStep.Same, phone.inStep.value["kiln"])
+        val calls = kiln.calls.size
+        phone[Settings.conversationPause] = 1800
+        advanceTimeBy(5.hours)
+        assertEquals(calls, kiln.calls.size)
+    }
+
+    @Test
+    fun aChangeElsewhereShowsAtOnceAndALaterOneHereWins() = runTest {
+        val storage = MemoryStorage()
+        val phone = phone(storage)
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        val changed = mutableListOf<String>()
+        phone.onChange(changed::add)
+        kiln.savedSettings.keep(theme, dark, NOW + 60_000)
+        kiln.emit(kiln.savedSettings.changed(theme))
+        runCurrent()
+        assertEquals("dark", phone[Settings.theme])
+        assertEquals(listOf(theme), changed)
+        phone[Settings.theme] = "light"
+        assertEquals(1L, storage.stamp(theme)?.count)
+        quiet()
+        assertEquals(text("light"), kiln.savedSettings[theme])
+    }
+
+    @Test
+    fun thePhoneAloneCarriesSettingsBetweenTwoComputersAlsoThoseItDoesNotHave() = runTest {
+        val phone = phone()
+        val (forge, kiln) = computer() to computer()
+        meet(phone, "forge", forge)
+        meet(phone, "kiln", kiln)
+        val carried =
+            mapOf(
+                "codeFont" to text("geist-mono"),
+                "server.branchPrefix" to text("feat/"),
+                "later.version" to texts("any", "thing"),
+            )
+        for ((name, value) in carried) forge.savedSettings.keep(name, value, NOW)
+        forge.emit(forge.savedSettings.changed(*carried.keys.toTypedArray()))
+        quiet()
+        for ((name, value) in carried) assertEquals(value, kiln.savedSettings[name])
+        assertEquals(listOf(carried.keys), kiln.puts().map { it.keys })
+        assertEquals(emptyList<Any>(), forge.puts())
+    }
+
+    @Test
+    fun whatStaysWithADeviceIsNeitherTakenNorCarried() = runTest {
+        val storage = MemoryStorage()
+        val phone = phone(storage)
+        val (forge, kiln) = computer() to computer()
+        forge.savedSettings.keep("messageTextSize", JsonPrimitive(20), NOW)
+        forge.savedSettings.keep("dictation.cloud/0123456789ab", JsonPrimitive(true), NOW)
+        meet(phone, "forge", forge)
+        meet(phone, "kiln", kiln)
+        assertNull(storage.value("messageTextSize"))
+        assertEquals(emptyList<Any>(), kiln.puts())
+    }
+
+    @Test
+    fun aChangeMadeOfflineAndAComputerThatWasOffCatchUp() = runTest {
+        val storage = MemoryStorage()
+        val (forge, kiln) = computer() to computer()
+        val phone = phone(storage)
+        meet(phone, "forge", forge)
+        meet(phone, "kiln", kiln)
+        kiln.drop()
+        runCurrent()
+        val last = NOW + testScheduler.currentTime
+        assertEquals(InStep.NotConnected(last), phone.inStep.value["kiln"])
+        forge.drop()
+        runCurrent()
+        phone[Settings.theme] = "dark"
+        val restarted = phone(storage)
+        meet(restarted, "forge", forge)
+        forge.connect()
+        runCurrent()
+        assertEquals(dark, forge.savedSettings[theme])
+        meet(restarted, "kiln", kiln)
+        kiln.connect()
+        runCurrent()
+        assertEquals(dark, kiln.savedSettings[theme])
+    }
+
+    @Test
+    fun aValueFromBeforeThereWereStampsLosesToAnyOtherAndADefaultIsNotSent() = runTest {
+        val storage =
+            MemoryStorage()
+                .earlier(theme, dark)
+                .earlier("conversation.read", text("full"))
+                .earlier("newSession.fetchFirst", JsonPrimitive(false))
+        val phone = phone(storage)
+        val kiln = computer()
+        kiln.savedSettings.keep("newSession.fetchFirst", JsonPrimitive(true), 0, by = "0")
+        meet(phone, "kiln", kiln)
+        assertEquals(listOf(mapOf(theme to dark)), kiln.puts())
+        assertTrue(checkNotNull(storage.stamp(theme)).lowest)
+        assertTrue(phone[Settings.fetchFirst])
+    }
+
+    @Test
+    fun whatAComputerRefusesIsCountedAndAFailedExchangeIsTriedAgain() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        kiln.savedSettings.full = setOf(theme)
+        phone[Settings.theme] = "dark"
+        quiet()
+        assertEquals(InStep.Refused(1), phone.inStep.value["kiln"])
+        kiln.savedSettings.full = emptySet()
+        kiln.failNext("savedSettings.put", "busy", "Later.")
+        phone[Settings.theme] = "light"
+        quiet()
+        assertTrue(phone.inStep.value["kiln"] is InStep.Failed)
+        advanceTimeBy(5.seconds + 1.milliseconds)
+        runCurrent()
+        assertEquals(InStep.Same, phone.inStep.value["kiln"])
+        assertEquals(text("light"), kiln.savedSettings[theme])
+    }
+
+    @Test
+    fun switchedOffThePhoneSendsAndTakesNothingAndOnAgainItCatchesUp() = runTest {
+        val storage = MemoryStorage()
+        val phone = phone(storage)
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        phone.shareWithOthers(false)
+        val calls = kiln.calls.size
+        phone[Settings.fetchFirst] = false
+        kiln.savedSettings.keep(theme, dark, NOW)
+        kiln.emit(kiln.savedSettings.changed(theme))
+        quiet()
+        assertEquals("system", phone[Settings.theme])
+        assertEquals(calls, kiln.calls.size)
+        assertEquals(InStep.Off, phone.inStep.value["kiln"])
+        assertFalse(phone(storage).sharing.value)
+        phone.shareWithOthers(true)
+        quiet()
+        assertEquals("dark", phone[Settings.theme])
+        assertEquals(JsonPrimitive(false), kiln.savedSettings["newSession.fetchFirst"])
+    }
+
+    @Test
+    fun aServerWithoutTheFeatureIsAskedNothing() = runTest {
+        val phone = phone()
+        val kiln = computer(keeps = false)
+        meet(phone, "kiln", kiln)
+        phone[Settings.theme] = "dark"
+        quiet()
+        assertEquals(InStep.OldServer, phone.inStep.value["kiln"])
+        assertEquals(emptyList<Any>(), kiln.calls.filter { "ettings" in it.method })
+    }
+
+    @Test
+    fun aClockYearsAheadIsNamedAndItsChangeTakenNowhere() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        kiln.savedSettings.keep(theme, dark, NOW + SettingStamp.MAX_AHEAD_MS * 900)
+        meet(phone, "kiln", kiln)
+        assertEquals("system", phone[Settings.theme])
+        assertEquals(InStep.Clock, phone.inStep.value["kiln"])
+    }
+
+    @Test
+    fun joiningTellsOnceThatChoicesChangedAndUndoBringsThemBackAndStopsSharing() = runTest {
+        val storage =
+            MemoryStorage()
+                .earlier(theme, text("light"))
+                .earlier("conversation.read", text("first"))
+        val phone = phone(storage)
+        val kiln = computer()
+        kiln.savedSettings.keep(theme, dark, NOW - 1000)
+        kiln.savedSettings.keep("codeFont", text("inter"), NOW - 1000)
+        kiln.savedSettings.keep("conversation.read", text("full"), NOW - 1000)
+        meet(phone, "kiln", kiln)
+        assertEquals("dark", phone[Settings.theme])
+        assertTrue(phone.joinedToTell.value)
+        assertTrue(phone(storage).joinedToTell.value)
+        phone[Settings.conversationPause] = 600
+        phone.undoJoined()
+        assertEquals("light", phone[Settings.theme])
+        assertEquals("first", phone[Settings.conversationRead])
+        assertEquals(600, phone[Settings.conversationPause])
+        assertNull(storage.value("codeFont"))
+        assertFalse(phone.sharing.value)
+        assertFalse(phone.joinedToTell.value)
+    }
+
+    @Test
+    fun joiningSaysNothingWhenNoOwnChoiceChangedOrAfterItWasRead() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        kiln.savedSettings.keep(theme, dark, NOW - 1000)
+        meet(phone, "kiln", kiln)
+        assertFalse(phone.joinedToTell.value)
+        val other = phone(MemoryStorage().earlier(theme, text("light")))
+        meet(other, "kiln", kiln)
+        assertTrue(other.joinedToTell.value)
+        other.dismissJoined()
+        val forge = computer()
+        forge.savedSettings.keep(theme, text("light"), NOW + 60_000)
+        meet(other, "forge", forge)
+        assertEquals("light", other[Settings.theme])
+        assertFalse(other.joinedToTell.value)
+    }
+
+    @Test
+    fun whatAnEarlierVersionKeptMovesOnceAndGivesWayToWhatIsThere() = runTest {
+        val storage = MemoryStorage().earlier(theme, dark)
+        val phone = phone(storage)
+        phone.moveEarlier("reading") {
+            this[Settings.theme] = "light"
+            this[Settings.fetchFirst] = false
+            this[Settings.dictationWith] = null
+        }
+        assertEquals("dark", phone[Settings.theme])
+        assertFalse(phone[Settings.fetchFirst])
+        assertNull(storage.stamp("newSession.fetchFirst"))
+        assertNull(storage.value("dictation.with"))
+        phone[Settings.fetchFirst] = true
+        phone(storage).moveEarlier("reading") { this[Settings.sidebarBots] = false }
+        assertNull(storage.value("sidebar.bots"))
+    }
+
+    @Test
+    fun aComputerChosenEarlierIsGivenToTheSettingsThatFollowIt() = runTest {
+        val storage = MemoryStorage()
+        val phone = phone(storage)
+        phone.copyWhereMissing("dictation.computer", listOf("dictation.modelComputer"))
+        assertNull(storage.value("dictation.modelComputer"))
+        val kiln = computer()
+        kiln.savedSettings.keep("dictation.computer", text("session"), NOW)
+        kiln.savedSettings.keep("dictation.cloudComputer", JsonNull, NOW)
+        meet(phone, "kiln", kiln)
+        phone.copyWhereMissing(
+            "dictation.computer",
+            listOf("dictation.modelComputer", "dictation.cloudComputer"),
+        )
+        assertEquals(text("session"), storage.value("dictation.modelComputer"))
+        assertEquals(JsonNull, storage.value("dictation.cloudComputer"))
+    }
+
+    @Test
+    fun aChangeByAnotherDeviceIsNewUntilItIsSeen() = runTest {
+        val watched = listOf(Settings.dictationWith, Settings.dictationService)
+        val storage = MemoryStorage()
+        val phone = phone(storage)
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        phone[Settings.dictationWith] = "model"
+        assertFalse(phone.changedElsewhere(watched))
+        phone.markSeen(watched, "the computer")
+        kiln.savedSettings.keep("dictation.with", text("cloud"), NOW + 60_000)
+        kiln.emit(kiln.savedSettings.changed("dictation.with"))
+        runCurrent()
+        assertTrue(phone.changedElsewhere(watched))
+        assertEquals("the computer", phone(storage).seenBeside)
+        phone.markSeen(watched, "Groq")
+        assertFalse(phone.changedElsewhere(watched))
+    }
+
+    @Test
+    fun whichValuesAreForEveryDeviceIsTheSameInEveryApp() {
+        for (example in syncExamples.list("forEveryDevice")) {
+            val name = (example.getValue("name") as JsonPrimitive).content
+            assertEquals(
+                name,
+                example["everywhere"],
+                JsonPrimitive(isForEveryDevice(name, example.getValue("value"))),
+            )
+        }
+    }
+}

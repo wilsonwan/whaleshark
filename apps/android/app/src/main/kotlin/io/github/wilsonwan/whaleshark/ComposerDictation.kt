@@ -236,6 +236,8 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                     val attempt =
                         Attempt(owner, connection, place.agent, engine ?: state.provider, engine)
                     active = attempt
+                    if (engine != null && (owner as? ComposerState)?.conversation == null)
+                        attempt.moved = machine.movedSpeech(engine)
                     attempt.start(microphone, place.project, state.cleanUp != null)
                 }
             }
@@ -292,6 +294,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         var finishing by mutableStateOf(false)
         var model by mutableStateOf(if (provider == "local") "" else "cloud.$provider")
         var notice by mutableStateOf<String?>(null)
+        var moved by mutableStateOf<String?>(null)
         var preview by mutableStateOf<DictationEvent.Preview?>(null)
         private var liveText = false
         private val loudness = MutableStateFlow(emptyList<Float>())

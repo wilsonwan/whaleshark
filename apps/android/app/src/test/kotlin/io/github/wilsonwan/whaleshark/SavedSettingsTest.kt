@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
+import io.github.wilsonwan.whaleshark.saved.SettingNames
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -72,64 +73,12 @@ private val sharedPlaces =
         }
     }
 
-/** Settings of the shared list that this app does not have. */
-private val notHere =
-    setOf(
-        "sameEverywhere",
-        "font",
-        "interfaceSize",
-        "sidebar.grouping",
-        "sidebar.sort",
-        "sidebar.foldAfter",
-        "sidebar.needsYouFirst",
-        "sidebar.width",
-        "tools.width",
-        "bottom.height",
-        "session.summary",
-        "forge.width",
-        "automations.width",
-        "forge.pullRequests",
-        "forge.issues",
-        "ask.archive",
-        "ask.deleteAutomation",
-        "ask.stopAgent",
-        "ask.closeTerminal",
-        "dictation.modelComputer",
-        "dictation.cloudComputer",
-        "dictation.computer",
-        "dictation.sendRecordings",
-        "dictation.shortcut",
-        "dictation.microphone",
-        "readAloud.with",
-        "readAloud.service",
-        "readAloud.modelComputer",
-        "readAloud.cloudComputer",
-        "readAloud.xaiVoice",
-        "readAloud.groqModel",
-        "readAloud.groqVoice",
-        "readAloud.openrouterModel",
-        "readAloud.openrouterVoice",
-        "readAloud.elevenlabsModel",
-        "readAloud.elevenlabsVoice",
-        "readAloud.customModel",
-        "readAloud.customVoice",
-        "readAloud.from",
-        "readAloud.modelVoice",
-        "readAloud.deviceVoice",
-        "readAloud.speed",
-        "readAloud.skipCode",
-        "notify.approval",
-        "notify.question",
-        "notify.finished",
-        "notify.failed",
-        "notify.automation",
-        "notify.badge",
-        "shown.notes",
-        "gettingStarted.step",
-    )
-
 /** Settings of the shared list that this app keeps outside the classes of [stateNames]. */
 private val keptElsewhere = setOf("notify.asked")
+
+/** Settings of the shared list that this app has too. */
+private val here
+    get() = stateNames.values.flatMap { it.values.flatten() }.toSet() + keptElsewhere
 
 /**
  * What each state a settings class holds is called in the shared list; empty when it is not there.
@@ -146,7 +95,7 @@ private val stateNames =
             mapOf(
                 "messages" to setOf("messageTextSize"),
                 "code" to setOf("codeTextSize"),
-                "font" to setOf("codeFont"),
+                "font" to emptySet(),
                 "order" to setOf("sidebar.order"),
                 "hidden" to setOf("sidebar.forge", "sidebar.bots", "sidebar.automations"),
             ),
@@ -218,7 +167,7 @@ class SavedSettingsTest {
         }
         assertEquals(
             "The settings compared one by one",
-            sharedSettings.keys - notHere - setOf("sidebar.order", "codeFont"),
+            here - "sidebar.order",
             settings.keys,
         )
     }
@@ -240,7 +189,7 @@ class SavedSettingsTest {
     }
 
     @Test
-    fun everySettingOfEitherSideIsAccountedFor() {
+    fun everyStateOfThisAppIsAccountedFor() {
         for ((settings, names) in stateNames) {
             val states =
                 settings.declaredFields
@@ -249,8 +198,18 @@ class SavedSettingsTest {
                     .map { it.removeSuffix("\$delegate") }
             assertEquals("The states of ${settings.simpleName}", names.keys, states.toSet())
         }
-        val here = stateNames.values.flatMap { it.values.flatten() }.toSet() + keptElsewhere
-        assertEquals("In both lists", emptySet<String>(), here intersect notHere)
-        assertEquals("The shared list", sharedSettings.keys, here + notHere)
+    }
+
+    @Test
+    fun theSharedListSaysOfEverySettingWhomItFollowsAsThisAppDoes() {
+        fun names(test: (JsonObject) -> Boolean) =
+            sharedSettings.filterValues { test(it.jsonObject) }.keys
+        val everywhere = names { it["belongs"] == JsonPrimitive("everywhere") }
+        val perComputer = names { it["perComputer"] == JsonPrimitive(true) }
+        val computer = names { it["kind"] == JsonPrimitive("computer") } intersect everywhere
+        assertEquals(sharedSettings.keys - everywhere, SettingNames.device)
+        assertEquals(perComputer, SettingNames.perComputer)
+        assertEquals(computer, SettingNames.computer)
+        assertEquals(everywhere - perComputer - computer, SettingNames.everywhere)
     }
 }

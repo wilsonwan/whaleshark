@@ -17,6 +17,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.saved.Settings
+import io.github.wilsonwan.whaleshark.saved.SharedSettings
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -43,12 +45,27 @@ internal fun placesIn(order: List<Place>, hidden: Set<Place>): List<Place> {
     return listOf(Place.SESSIONS) + complete.filter { it !in hidden }
 }
 
-/** How text reads on this phone, and which places the bar shows. Kept on this phone only. */
+/** What the person's other devices call a place, and whether they show it. */
+private val sharedPlaces =
+    mapOf(
+        Place.FORGE to Settings.sidebarForge,
+        Place.BOTS to Settings.sidebarBots,
+        Place.AUTOMATIONS to Settings.sidebarAutomations,
+    )
+
+private val Place.word
+    get() = name.lowercase()
+
+/**
+ * How text reads, which stays on this phone, and which places the bar shows, which the person's
+ * other devices share. Only this app has Usage among them, and hides it for itself.
+ */
 @Stable
 internal class ReadingSettings(
     scope: CoroutineScope? = null,
     context: Context? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
+    private val shared: SharedSettings = sharedSettings(scope, context, io),
 ) {
     private val store = OrderedPreferences("reading", scope, context, io)
 
@@ -73,7 +90,29 @@ internal class ReadingSettings(
 
     private var changed = false
 
+    init {
+        shared.onChange { name ->
+            if (name == Settings.sidebarOrder.name) showOrder()
+            sharedPlaces.entries
+                .find { it.value.name == name }
+                ?.let { (place, shown) -> setHidden(place, !shared[shown]) }
+        }
+    }
+
+    private fun showOrder() {
+        val places =
+            shared[Settings.sidebarOrder].mapNotNull { word ->
+                Place.entries.find { it.word == word }
+            }
+        order = placesIn(places, emptySet()).drop(1)
+    }
+
+    private fun setHidden(place: Place, hide: Boolean) {
+        hidden = if (hide) hidden + place else hidden - place
+    }
+
     suspend fun load() {
+        shared.load()
         val stored =
             store.read {
                 listOf(
@@ -84,21 +123,23 @@ internal class ReadingSettings(
                     it.getString(HIDDEN, null),
                 )
             } ?: return
-        if (changed) return
         val (messages, code, font, order, hidden) = stored
+        val hiddenPlaces = hidden?.let(::places).orEmpty()
+        shared.moveEarlier("reading") {
+            this[Settings.sidebarOrder] = order?.let(::places)?.map { it.word }
+            for ((place, shown) in sharedPlaces) if (place in hiddenPlaces) this[shown] = false
+        }
+        if (changed) return
         TextSize.entries.find { it.name == messages }?.let { this.messages = it }
         TextSize.entries.find { it.name == code }?.let { this.code = it }
         CodeFont.entries.find { it.name == font }?.let { this.font = it }
-        order?.let { names ->
-            this.order = placesIn(names.split(',').mapNotNull(::place), emptySet()).drop(1)
-        }
-        hidden?.let { names ->
-            this.hidden =
-                names.split(',').mapNotNull(::place).filter { it != Place.SESSIONS }.toSet()
-        }
+        setHidden(Place.USAGE, Place.USAGE in hiddenPlaces)
     }
 
-    private fun place(name: String) = Place.entries.find { it.name == name }
+    private fun places(names: String) =
+        names.split(',').mapNotNull { name ->
+            Place.entries.find { it.name == name && it != Place.SESSIONS }
+        }
 
     fun messages(size: TextSize) {
         messages = size
@@ -116,9 +157,12 @@ internal class ReadingSettings(
     }
 
     fun show(place: Place, shown: Boolean) {
-        if (place == Place.SESSIONS) return
-        hidden = if (shown) hidden - place else hidden + place
-        save { putString(HIDDEN, hidden.joinToString(",") { it.name }) }
+        val setting = sharedPlaces[place]
+        if (setting != null) shared[setting] = shown
+        else if (place == Place.USAGE) {
+            setHidden(place, !shown)
+            save { putString(HIDDEN, if (shown) "" else place.name) }
+        }
     }
 
     /** Moves [place] one step towards the start for a negative [by], towards the end otherwise. */
@@ -126,8 +170,8 @@ internal class ReadingSettings(
         val from = order.indexOf(place)
         val to = from + by
         if (from < 0 || to !in order.indices) return
-        order = order.toMutableList().apply { add(to, removeAt(from)) }
-        save { putString(ORDER, order.joinToString(",") { it.name }) }
+        val moved = order.toMutableList().apply { add(to, removeAt(from)) }.map { it.word }
+        shared[Settings.sidebarOrder] = moved + (shared[Settings.sidebarOrder] - moved.toSet())
     }
 
     private fun save(change: android.content.SharedPreferences.Editor.() -> Unit) {

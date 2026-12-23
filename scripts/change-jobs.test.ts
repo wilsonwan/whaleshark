@@ -96,6 +96,15 @@ test("the Android version alone runs both the version comparison and Android", (
 test("the protocol package's source sets android and test", () => {
   expect(jobsForPaths(["packages/protocol/src/examples.ts"])).toEqual({ ...all, android: true });
 });
+test.each([
+  "apps/web/src/saved-settings/sync.ts",
+  "apps/server/src/saved-settings/keeper.ts",
+  "tests/android-settings-partner.ts",
+  "tests/saved-settings-app.ts",
+  "tests/desktop-support.ts",
+])("%s, which a test of the phone runs, sets android", (path) => {
+  expect(jobsForPaths([path])).toMatchObject({ android: true, test: true });
+});
 test("the tokens set android and the web jobs", () => {
   expect(jobsForPaths(["apps/web/src/theme/tokens.css"])).toEqual({
     ...all,

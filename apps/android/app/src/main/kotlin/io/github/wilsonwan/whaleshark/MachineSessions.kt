@@ -61,6 +61,11 @@ internal class MachineSessions(
 
     /** The engine the person chose for dictation on this connection. */
     var dictationEngine: () -> String = { LOCAL_ENGINE }
+
+    /**
+     * What to say as a dictation starts with an engine that another device chose since the last.
+     */
+    var movedSpeech: (engine: String) -> String? = { null }
     val selected = MutableStateFlow<String?>(null)
 
     /** What the list shows until the server sent its own. */

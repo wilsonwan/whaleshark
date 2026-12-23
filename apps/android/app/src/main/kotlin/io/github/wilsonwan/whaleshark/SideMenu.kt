@@ -181,6 +181,7 @@ private fun ConnectionRow(
                         else colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            InStepProblem(source.id)
             if (machine?.server != null) ServerRow(machine, source.state, machine.server, dialogs)
         }
         if (quiet) Box(Modifier.size(8.dp).background(tokens[ColorTokens.statusDone], CircleShape))

@@ -93,6 +93,7 @@ internal fun AgentPage(
                             .testTag("agent-older"),
                     )
                 }
+            if (kept) item { SharedModels(sessions) }
             store.failure?.let {
                 item { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
             }

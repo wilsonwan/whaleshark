@@ -7,8 +7,10 @@ import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
+import io.github.wilsonwan.whaleshark.protocol.followSharedSettings
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
@@ -59,6 +61,20 @@ internal class ServerSettings(private val machine: MachineSessions) {
             try {
                 val result = machine.actions.write(connection) { changeSettings(change) }
                 report(result, titleWriter)
+            } finally {
+                saves--
+            }
+        }
+    }
+
+    /** Makes the computer use the values that the person's others have for [settings]. */
+    fun follow(settings: Set<FollowedSetting>) {
+        val connection = machine.connection ?: return
+        lastFailure = null
+        saves++
+        machine.scope.launch {
+            try {
+                report(machine.actions.write(connection) { send(followSharedSettings(settings)) })
             } finally {
                 saves--
             }

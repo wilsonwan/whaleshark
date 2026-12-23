@@ -135,7 +135,10 @@ internal fun AppearancePage(back: (() -> Unit)?) {
     }
 }
 
-/** A page of settings the server of [machine] keeps for every device that connects to it. */
+/**
+ * A page of settings that servers keep for every device. While [forAll] and two or more computers
+ * can share them, it is for all of them until the person chooses one.
+ */
 @Composable
 private fun ServerPage(
     title: String,
@@ -144,39 +147,55 @@ private fun ServerPage(
     machines: List<Machine>,
     pick: (String) -> Unit,
     back: (() -> Unit)?,
-    content: @Composable ColumnScope.(MachineSessions, EntityData.Settings, Boolean) -> Unit,
+    forAll: Boolean = false,
+    content: @Composable ColumnScope.(SettingsTargets) -> Unit,
 ) {
+    var one by rememberSaveable { mutableStateOf(!forAll) }
     Page(title, back, Modifier.testTag(tag)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            if (machine != null) AppliesTo(machines, machine, pick)
-            val sessions = machine?.sessions
-            val directory = machine?.directory()
-            val connected = machine?.state() is MachineState.Connected
-            val settings =
-                directory?.entities?.get(EntityKey("settings", "machine"))?.data
-                    as? EntityData.Settings
+            val several = machines.size > 1
+            val connected = connectedTargets(machines)
+            val offersAll = forAll && several && connected.any { it.settings.onlyHere != null }
+            val all = offersAll && !one
+            if (machine != null)
+                AppliesTo(
+                    machines,
+                    machine.takeUnless { all },
+                    if (offersAll) ({ one = false }) else null,
+                ) {
+                    one = true
+                    pick(it)
+                }
+            val target = machine?.settingsTarget()
             when {
-                machine == null || sessions == null ->
+                machine?.sessions == null ->
                     Quiet(LineIcons.server, "Add a connection to change these settings.")
-                settings == null ->
+                all ->
+                    ServerSettingsOf(
+                        SettingsTargets(
+                            connected.sortedBy { it.settings.onlyHere == null },
+                            all = true,
+                            several = true,
+                        ),
+                        content,
+                    )
+                target == null ->
                     Quiet(
                         LineIcons.server,
-                        if (connected)
+                        if (machine.state() is MachineState.Connected)
                             "Update the server on ${machine.name} to change these settings."
                         else "Connect to ${machine.name} to change these settings.",
                     )
                 else -> {
-                    if (!connected)
+                    if (!target.connected)
                         Caption(
                             "Not connected to ${machine.name}. Connect to change these settings.",
                             Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                         )
-                    sessions.serverSettings.failure?.let {
-                        Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                            MessageLine(it)
-                        }
-                    }
-                    content(sessions, settings, connected && !sessions.serverSettings.saving)
+                    ServerSettingsOf(
+                        SettingsTargets(listOf(target), all = false, several),
+                        content,
+                    )
                 }
             }
         }
@@ -184,7 +203,24 @@ private fun ServerPage(
 }
 
 @Composable
-private fun AppliesTo(machines: List<Machine>, machine: Machine, pick: (String) -> Unit) {
+private fun ColumnScope.ServerSettingsOf(
+    targets: SettingsTargets,
+    content: @Composable ColumnScope.(SettingsTargets) -> Unit,
+) {
+    for (failure in targets.failures) Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        MessageLine(failure)
+    }
+    content(targets)
+}
+
+/** Without a [machine] it is all of them, which [all] chooses. */
+@Composable
+private fun AppliesTo(
+    machines: List<Machine>,
+    machine: Machine?,
+    all: (() -> Unit)?,
+    pick: (String) -> Unit,
+) {
     if (machines.size < 2) return
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
@@ -196,9 +232,19 @@ private fun AppliesTo(machines: List<Machine>, machine: Machine, pick: (String) 
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelLarge,
         )
-        ConnectionChip(machines, machine, choose = pick)
+        ConnectionChip(machines, machine, all = all, choose = pick)
     }
 }
+
+/** Names the settings of a page that every computer has for itself. */
+@Composable
+private fun OfEachComputer(settings: String) =
+    Caption(
+        "$settings. Choose a computer above to see its own.",
+        Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp).testTag("of-each-computer"),
+    )
+
+private fun onOff(on: Boolean?) = if (on == true) "On" else "Off"
 
 @Composable
 internal fun NewSessionsPage(
@@ -217,10 +263,12 @@ internal fun NewSessionsPage(
             confirmButton = { Action("OK", "api-interrupted") { interrupted = null } },
         )
     }
-    ServerPage("Sessions", "new-sessions", machine, machines, pick, back) {
-        sessions,
-        settings,
-        enabled ->
+    ServerPage("Sessions", "new-sessions", machine, machines, pick, back, forAll = true) { targets
+        ->
+        val sessions = targets.sessions
+        val settings = targets.settings
+        val enabled = targets.enabled
+        val all = targets.all
         val writer = sessions.serverSettings
         Group("New sessions")
         if (settings.knowsNewSessionAgent)
@@ -228,33 +276,40 @@ internal fun NewSessionsPage(
                 "Agent and model",
                 "preset",
                 value = presetText(sessions, settings.newSessionAgent),
-                enabled = enabled,
+                enabled = targets.enabled(FollowedSetting.NEW_SESSION_AGENT),
             ) {
                 writer.presetSheet.show()
             }
-        settings.titleWriter?.let { titleWriter ->
-            key(sessions) {
-                TitleWriterRow(sessions, titleWriter, settings.titleApi, enabled) { message ->
-                    interrupted = "${sessions.name}: $message"
+        targets.Apart(FollowedSetting.NEW_SESSION_AGENT) {
+            presetText(it.sessions, it.settings.newSessionAgent)
+        }
+        settings.titleWriter
+            ?.takeUnless { all }
+            ?.let { titleWriter ->
+                key(sessions) {
+                    TitleWriterRow(sessions, titleWriter, settings.titleApi, enabled) { message ->
+                        interrupted = "${sessions.name}: $message"
+                    }
                 }
             }
-        }
-        NavRow(
-            "Default permission mode",
-            "default-mode",
-            value = settings.defaultPermissionMode.modeName(),
-            enabled = enabled,
-        ) {
-            sheet = "mode"
-        }
-        NavRow(
-            "Default project trust",
-            "default-trust",
-            value = trustNames.getValue(settings.defaultProjectTrust),
-            enabled = enabled,
-        ) {
-            sheet = "trust"
-        }
+        if (!all)
+            NavRow(
+                "Default permission mode",
+                "default-mode",
+                value = settings.defaultPermissionMode.modeName(),
+                enabled = enabled,
+            ) {
+                sheet = "mode"
+            }
+        if (!all)
+            NavRow(
+                "Default project trust",
+                "default-trust",
+                value = trustNames.getValue(settings.defaultProjectTrust),
+                enabled = enabled,
+            ) {
+                sheet = "trust"
+            }
         if (settings.continueAfterLimit != null || settings.snoozeUntilLimit != null) {
             Group(
                 "When a limit stops a turn",
@@ -265,9 +320,12 @@ internal fun NewSessionsPage(
                     "Continue after the limit resets",
                     "continue-after-limit",
                     it,
-                    enabled = enabled,
+                    enabled = targets.enabled(FollowedSetting.CONTINUE_AFTER_LIMIT),
                 ) { on ->
-                    writer.save(SettingsChange(continueAfterLimit = on))
+                    targets.save(SettingsChange(continueAfterLimit = on))
+                }
+                targets.Apart(FollowedSetting.CONTINUE_AFTER_LIMIT) { target ->
+                    onOff(target.settings.continueAfterLimit)
                 }
             }
             settings.snoozeUntilLimit?.let {
@@ -275,24 +333,28 @@ internal fun NewSessionsPage(
                     "Snooze until the limit resets",
                     "snooze-until-limit",
                     it,
-                    enabled = enabled,
+                    enabled = targets.enabled(FollowedSetting.SNOOZE_UNTIL_LIMIT),
                 ) { on ->
-                    writer.save(SettingsChange(snoozeUntilLimit = on))
+                    targets.save(SettingsChange(snoozeUntilLimit = on))
+                }
+                targets.Apart(FollowedSetting.SNOOZE_UNTIL_LIMIT) { target ->
+                    onOff(target.settings.snoozeUntilLimit)
                 }
             }
         }
-        settings.keepAwake?.let {
-            Group("Power")
-            SwitchRow(
-                "Keep awake while an agent works",
-                "keep-awake",
-                it,
-                "The computer does not go to sleep by itself until every agent is done or waits for you. Closing the lid, choosing Sleep and a low battery still put it to sleep.",
-                enabled = enabled,
-            ) { on ->
-                writer.save(SettingsChange(keepAwake = on))
+        if (!all)
+            settings.keepAwake?.let {
+                Group("Power")
+                SwitchRow(
+                    "Keep awake while an agent works",
+                    "keep-awake",
+                    it,
+                    "The computer does not go to sleep by itself until every agent is done or waits for you. Closing the lid, choosing Sleep and a low battery still put it to sleep.",
+                    enabled = enabled,
+                ) { on ->
+                    targets.save(SettingsChange(keepAwake = on))
+                }
             }
-        }
         settings.promptSuggestions?.let {
             Group("Composer")
             SwitchRow(
@@ -300,13 +362,25 @@ internal fun NewSessionsPage(
                 "prompt-suggestions",
                 it,
                 "After a turn, show the message the agent predicts you send next. Tap Use or swipe right on the empty composer to put it in the composer. For some agents each suggestion counts toward usage: for Codex each one is an extra small request.",
-                enabled = enabled,
+                enabled = targets.enabled(FollowedSetting.PROMPT_SUGGESTIONS),
             ) { on ->
-                writer.save(SettingsChange(promptSuggestions = on))
+                targets.save(SettingsChange(promptSuggestions = on))
+            }
+            targets.Apart(FollowedSetting.PROMPT_SUGGESTIONS) { target ->
+                onOff(target.settings.promptSuggestions)
             }
         }
+        if (all)
+            OfEachComputer(
+                "Every computer has its own title writer, permission mode, project trust and power setting"
+            )
         if (writer.presetSheet.open)
-            PresetSheet(sessions, settings.newSessionAgent, writer.presetSheet)
+            PresetSheet(
+                sessions,
+                settings.newSessionAgent,
+                writer.presetSheet,
+                save = targets::save,
+            )
         val close = { sheet = null }
         when (sheet) {
             "mode" ->
@@ -321,7 +395,7 @@ internal fun NewSessionsPage(
                             "mode-${mode.wire}",
                             settings.defaultPermissionMode == mode.wire,
                         ) {
-                            writer.save(SettingsChange(defaultPermissionMode = mode))
+                            targets.save(SettingsChange(defaultPermissionMode = mode))
                             close()
                         }
                     }
@@ -338,7 +412,7 @@ internal fun NewSessionsPage(
                             "trust-${trust.wire}",
                             settings.defaultProjectTrust == trust,
                         ) {
-                            writer.save(SettingsChange(defaultProjectTrust = trust))
+                            targets.save(SettingsChange(defaultProjectTrust = trust))
                             close()
                         }
                     }
@@ -370,6 +444,7 @@ internal fun PresetSheet(
     sheet: AgentSheetState,
     titleWriter: TitleWriter? = null,
     api: TitleApi? = null,
+    save: (SettingsChange) -> Unit = sessions.serverSettings::save,
 ) {
     val titles = titleWriter != null
     val writer = sessions.serverSettings
@@ -384,8 +459,8 @@ internal fun PresetSheet(
     DisposableEffect(lists, agent?.id) { onDispose(agent?.let { lists.hold(it.id) } ?: {}) }
     fun offered(id: String) = connection?.let { lists.offered(it, id) }
     val models = agent?.let { offered(it.id) }
-    fun save(next: NewSessionAgent) =
-        writer.save(
+    fun choose(next: NewSessionAgent) =
+        save(
             if (titles)
                 SettingsChange(
                     titleWriter = TitleWriter.Chosen(next.agent, next.model, next.thinkingLevel)
@@ -407,7 +482,7 @@ internal fun PresetSheet(
             chooseModel = { next ->
                 if (agent != null) {
                     val model = next.running(models.orEmpty())
-                    save(
+                    choose(
                         NewSessionAgent(
                             agent.id,
                             model?.id ?: next.model,
@@ -423,7 +498,7 @@ internal fun PresetSheet(
             stars = sessions.stars.on(connection),
             chooseOther = { (id, wanted) ->
                 val model = ModelChoice(wanted).running(offered(id).orEmpty())
-                save(NewSessionAgent(id, model?.id ?: wanted, model?.defaultThinkingLevel))
+                choose(NewSessionAgent(id, model?.id ?: wanted, model?.defaultThinkingLevel))
             },
             speed = !titles,
             ultracode = false,
@@ -441,14 +516,14 @@ internal fun PresetSheet(
         title = if (titles) "Title writer" else "Model",
         automatic =
             Automatic("The agent used last, or the first ready one", preset == null) {
-                    writer.save(SettingsChange(clearNewSessionAgent = true))
+                    save(SettingsChange(clearNewSessionAgent = true))
                 }
                 .takeUnless { titles },
         options =
             titleWriter?.let {
                 {
                     TitleOptions(it, api, writer.saving, writer.titleWriterFailure) { next ->
-                        writer.save(SettingsChange(titleWriter = next))
+                        save(SettingsChange(titleWriter = next))
                     }
                 }
             },
@@ -464,51 +539,61 @@ internal fun WorktreesPage(
 ) {
     val phone = LocalPhoneSettings.current
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
-    ServerPage("Worktrees", "worktrees", machine, machines, pick, back) {
-        sessions,
-        settings,
-        enabled ->
-        val writer = sessions.serverSettings
+    ServerPage("Worktrees", "worktrees", machine, machines, pick, back, forAll = true) { targets ->
+        val settings = targets.settings
+        val owner = if (targets.all) "" else targets.sessions.machineId
         Group("New worktrees")
-        InfoRow(
-            "Worktree folder",
-            settings.worktreeFolder ?: "worktrees in the data folder",
-            "worktree-folder",
-        )
+        if (!targets.all)
+            InfoRow(
+                "Worktree folder",
+                settings.worktreeFolder ?: "worktrees in the data folder",
+                "worktree-folder",
+            )
         val naming = settings.branchNaming
         if (naming != null)
             NavRow(
                 "Branch names",
                 "branch-naming",
                 value = branchNames.getValue(naming),
-                enabled = enabled,
+                enabled = targets.enabled(FollowedSetting.BRANCH_NAMING),
             ) {
                 sheet = "naming"
             }
-        if (naming == BranchNaming.PREFIX || naming == null && settings.branchPrefix != null)
+        targets.Apart(FollowedSetting.BRANCH_NAMING) { target ->
+            target.settings.branchNaming?.let(branchNames::getValue).orEmpty()
+        }
+        if (naming == BranchNaming.PREFIX || naming == null && settings.branchPrefix != null) {
             TextSetting(
-                sessions.machineId,
+                owner,
                 "Branch name prefix",
                 "branch-prefix",
                 settings.branchPrefix.orEmpty(),
                 "Leave empty for no prefix.",
-                enabled,
+                targets.enabled(FollowedSetting.BRANCH_PREFIX),
             ) {
-                writer.save(SettingsChange(branchPrefix = it))
+                targets.save(SettingsChange(branchPrefix = it))
             }
-        if (naming == BranchNaming.CUSTOM)
+            targets.Apart(FollowedSetting.BRANCH_PREFIX) { target ->
+                target.settings.branchPrefix.orEmpty().ifEmpty { "no prefix" }
+            }
+        }
+        if (naming == BranchNaming.CUSTOM) {
             TextSetting(
-                sessions.machineId,
+                owner,
                 "Branch name instructions",
                 "branch-instructions",
                 settings.branchInstructions.orEmpty(),
                 "A model follows these for the whole name. Leave empty for a short description without a prefix.",
-                enabled,
+                targets.enabled(FollowedSetting.BRANCH_INSTRUCTIONS),
                 lines = 3,
             ) {
-                writer.save(SettingsChange(branchInstructions = it))
+                targets.save(SettingsChange(branchInstructions = it))
             }
-        Group("Fetching", "On this phone")
+            targets.Apart(FollowedSetting.BRANCH_INSTRUCTIONS) { target ->
+                target.settings.branchInstructions.orEmpty().ifEmpty { "none" }
+            }
+        }
+        Group("Fetching")
         SwitchRow(
             "Fetch before creating a worktree",
             "fetch-before-worktree",
@@ -524,9 +609,12 @@ internal fun WorktreesPage(
                 "idle-days",
                 "Inactivity alone never causes automatic removal.",
                 "$days days",
-                enabled = enabled,
+                enabled = targets.enabled(FollowedSetting.WORKTREE_IDLE_DAYS),
             ) {
                 sheet = "idle"
+            }
+            targets.Apart(FollowedSetting.WORKTREE_IDLE_DAYS) { target ->
+                "${target.settings.worktreeIdleDays} days"
             }
         }
         settings.worktreeSweep?.let { on ->
@@ -535,11 +623,15 @@ internal fun WorktreesPage(
                 "worktree-sweep",
                 on,
                 "Removes merged worktrees and their branches only when nothing is uncommitted or unpushed. Each removal is reported in its session.",
-                enabled,
+                targets.enabled(FollowedSetting.WORKTREE_SWEEP),
             ) {
-                if (it) sheet = "sweep" else writer.save(SettingsChange(worktreeSweep = false))
+                if (it) sheet = "sweep" else targets.save(SettingsChange(worktreeSweep = false))
+            }
+            targets.Apart(FollowedSetting.WORKTREE_SWEEP) { target ->
+                onOff(target.settings.worktreeSweep)
             }
         }
+        if (targets.all) OfEachComputer("Every computer has its own worktree folder")
         val close = { sheet = null }
         when (sheet) {
             "naming" ->
@@ -551,14 +643,14 @@ internal fun WorktreesPage(
                             naming == choice,
                             detail = branchNamingText.getValue(choice),
                         ) {
-                            writer.save(SettingsChange(branchNaming = choice))
+                            targets.save(SettingsChange(branchNaming = choice))
                             close()
                         }
                     }
                 }
             "idle" ->
                 IdleDaysSheet(settings.worktreeIdleDays ?: 30, close) {
-                    writer.save(SettingsChange(worktreeIdleDays = it))
+                    targets.save(SettingsChange(worktreeIdleDays = it))
                 }
             "sweep" ->
                 AlertDialog(
@@ -566,12 +658,14 @@ internal fun WorktreesPage(
                     title = { Text("Remove merged worktrees automatically?") },
                     text = {
                         Text(
-                            "The server on ${sessions.name} starts within a minute and then checks every day, even while no app is open. It removes merged worktrees and their branches when nothing is uncommitted or unpushed."
+                            (if (targets.all) "The server on each computer"
+                            else "The server on ${targets.sessions.name}") +
+                                " starts within a minute and then checks every day, even while no app is open. It removes merged worktrees and their branches when nothing is uncommitted or unpushed."
                         )
                     },
                     confirmButton = {
                         Action("Turn on", "confirm-sweep", look = Look.FILLED) {
-                            writer.save(SettingsChange(worktreeSweep = true))
+                            targets.save(SettingsChange(worktreeSweep = true))
                             close()
                         }
                     },
@@ -661,7 +755,9 @@ internal fun McpPage(
     pick: (String) -> Unit,
     back: (() -> Unit)?,
 ) {
-    ServerPage("MCP servers", "mcp", machine, machines, pick, back) { sessions, _, enabled ->
+    ServerPage("MCP servers", "mcp", machine, machines, pick, back) { targets ->
+        val sessions = targets.sessions
+        val enabled = targets.enabled
         val writer = sessions.serverSettings
         val mcp =
             sessions.link.directory.snapshot

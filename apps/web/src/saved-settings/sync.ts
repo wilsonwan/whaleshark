@@ -3,6 +3,7 @@ import {
   isForEveryDevice,
   isLowest,
   isTooFarAhead,
+  isUndated,
   maxSavedSettingsPut,
   newestSetting,
   savedSettingRefusals,
@@ -193,7 +194,8 @@ export function createSync(kept: Kept, storage: () => Storage) {
     /** Joins what the computer has from before it met any other with what the others have. */
     #meet(settings: readonly SavedSetting[]) {
       const isFirst = lastTimes()[this.#computer] === undefined && isUnmet(settings);
-      const isMet = ({ stamp }: SavedSetting) => isFirst || isLowest(stamp);
+      const isMet = ({ name, stamp }: SavedSetting) =>
+        isFirst || isLowest(stamp) || (isUndated(stamp) && isUndated(kept.get(name)?.stamp));
       meetings.note(this.#computer, settings, isMet, isNewer);
       for (const setting of settings) {
         const { name, value } = setting;

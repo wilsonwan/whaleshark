@@ -36,6 +36,8 @@ class DictationEngineTest {
         assertEquals(LOCAL_ENGINE, dictationEngine("groq", state(), engines = true))
         assertEquals(LOCAL_ENGINE, dictationEngine(null, all, engines = true))
         assertNull(dictationEngine("groq", all, engines = false))
+        assertEquals("groq", dictationEngine(FIRST_PROVIDER, all, engines = true))
+        assertEquals(LOCAL_ENGINE, dictationEngine(FIRST_PROVIDER, state(), engines = true))
     }
 }
 
@@ -82,6 +84,43 @@ class VoiceSettingsTest {
         assertEquals(LOCAL_ENGINE, voice.engine("m1"))
         assertEquals("groq", stored.getString("engine.m1", null))
         assertEquals("elsewhere", stored.getString("engine.m4", null))
+    }
+
+    @Test
+    fun aDesktopAppsChoiceIsUsedAndADictationSaysOnceWhereSpeechGoesNow() = runTest {
+        val app = RuntimeEnvironment.getApplication()
+        val shared = sharedSettings(backgroundScope)
+        val voice = VoiceSettings(null, app, shared = shared)
+        val kiln = FakeMachine(backgroundScope)
+        kiln.keepsSettings()
+        kiln.savedSettings.keep("dictation.cloud/s1", JsonPrimitive(true), 1)
+        voice.load()
+        shared.follow("kiln", kiln)
+        kiln.connect()
+        testScheduler.runCurrent()
+        assertEquals(FIRST_PROVIDER, voice.engine("s1"))
+        assertEquals(LOCAL_ENGINE, voice.engine("s2"))
+        assertNull(voice.movedSpeech(LOCAL_ENGINE, "Kiln"))
+        suspend fun choose(name: String, value: String, at: Long) {
+            kiln.savedSettings.keep(name, JsonPrimitive(value), at)
+            kiln.emit(kiln.savedSettings.changed(name))
+            testScheduler.runCurrent()
+        }
+        choose("dictation.service", "groq", 2)
+        choose("dictation.with", "cloud", 2)
+        assertEquals("groq", voice.engine("s2"))
+        assertEquals(
+            "Speech now goes to Groq through Kiln, as chosen on another device.",
+            voice.movedSpeech("groq", "Kiln"),
+        )
+        assertNull(voice.movedSpeech("groq", "Kiln"))
+        voice.chooseCloud("xai")
+        assertNull(voice.movedSpeech("xai", "Kiln"))
+        choose("dictation.with", "model", System.currentTimeMillis() + 60_000)
+        assertEquals(
+            "Speech now goes to Kiln, as chosen on another device.",
+            voice.movedSpeech(LOCAL_ENGINE, "Kiln"),
+        )
     }
 
     @Test

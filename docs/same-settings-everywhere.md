@@ -2,7 +2,8 @@
 
 When you change how Whaleshark looks or works on one device, your other devices follow. You do not
 need an account for it. Each of your computers with a server keeps a copy of your settings, and
-the desktop app brings the copies together whenever it is connected.
+the desktop app and the phone app bring the copies together whenever they are connected. A phone alone
+is enough: connect it to two computers, and both have the same settings.
 
 Someone who only ever used one computer sees no difference.
 
@@ -27,20 +28,21 @@ message box says where it goes now.
 ## What stays on each device
 
 - Sizes: the zoom, the text sizes and the width of each part of the window.
+- The code font of the phone, which has fonts of its own, and whether it shows **Usage**.
 - The microphone, the dictation shortcut and the voices that belong to the device.
 - Notifications.
 
 Passwords, keys and tokens are never copied from one computer to another.
 
 Settings that belong to a computer itself stay with that computer: its name, its worktree folder, and
-everything that decides what an agent may do there. The phone app keeps its own settings for now. It
-shows and changes what a computer uses.
+everything that decides what an agent may do there.
 
 ## A setting for one computer only
 
-At the top of a page in **Settings**, choose one connection instead of **All connections**. What you
-change then is for that computer only, and the setting says **Only on this computer**. Changes for all
-computers leave it alone. **Use the shared value** makes it the same as on the others again.
+At the top of a page in **Settings**, choose one connection instead of **All connections**, or on
+the phone one computer instead of **All computers**. What you change then is for that computer only,
+and the setting says **Only on this computer**. Changes for all computers leave it alone. **Use the
+shared value** makes it the same as on the others again.
 
 On an agent's page and for prices, **Keep for this computer only** does the same.
 
@@ -56,8 +58,8 @@ not known, the computer you connected to first. **Undo** lets that computer keep
 
 ## Switch it off
 
-Open **Settings**, then **General**, and switch off **Same settings on all my devices**. This device
-keeps the settings it has. It sends no more changes and takes none.
+Open **Settings**, then **General**, or **Connections** on the phone, and switch off **Same settings
+on all my devices**. This device keeps the settings it has. It sends no more changes and takes none.
 
 ## See if it works
 
@@ -66,7 +68,8 @@ keeps the settings it has. It sends no more changes and takes none.
 - **The server there is too old:** update the server on that computer.
 - **The clocks are more than a day apart:** set the right date and time on both computers.
 
-The details of a computer there say when its settings were last the same as here.
+The details of a computer there, or its own page on the phone, say when its settings were last the same
+as here.
 
 A setting can name a computer that this device does not know. It then says **Not connected here**. Add
 the connection, or choose another computer.

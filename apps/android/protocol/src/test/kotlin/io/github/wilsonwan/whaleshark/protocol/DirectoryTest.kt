@@ -434,7 +434,7 @@ class DirectoryTest {
                         "branchInstructions":"Say why","continueAfterLimit":true,
                         "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"worktreeSweep":false,
                         "worktreeIdleDays":14,
-                        "later":1}""",
+                        "onlyHere":["branchPrefix","later"],"later":1}""",
                     )
                 )
                 .getOrThrow()
@@ -455,6 +455,7 @@ class DirectoryTest {
                 keepAwake = false,
                 worktreeSweep = false,
                 worktreeIdleDays = 14,
+                onlyHere = setOf(FollowedSetting.BRANCH_PREFIX),
             ),
             full,
         )

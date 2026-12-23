@@ -118,6 +118,16 @@ data class McpServer(
     val target: String,
 )
 
+/**
+ * Whom a change of a setting that follows the person is for. Only a server that gives
+ * [EntityData.Settings.onlyHere] knows them. Without one, a computer with a value of its own
+ * changes that one, and any other the value of all.
+ */
+enum class SettingsScope(val wire: String) {
+    EVERYWHERE("everywhere"),
+    HERE("here"),
+}
+
 /** Each value that is not null is changed; [clearNewSessionAgent] clears that setting. */
 data class SettingsChange(
     val defaultPermissionMode: PermissionMode? = null,
@@ -140,6 +150,7 @@ data class SettingsChange(
     val agentPreferences: Map<String, AgentPreference>? = null,
     /** Replaces every agent's list. Only for a server that gives one. */
     val onlyModels: Map<String, List<String>>? = null,
+    val scope: SettingsScope? = null,
 ) {
     internal fun json(): JsonObject = buildJsonObject {
         defaultPermissionMode?.let { put("defaultPermissionMode", it.wire) }
@@ -195,6 +206,10 @@ data class SettingsChange(
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
         onlyModels?.let { put("onlyModels", onlyModelsJson(it)) }
     }
+
+    /** The settings this changes, by their names on the server. */
+    val names
+        get() = json().keys
 }
 
 /** Fails when [change] changes nothing or holds a value the server would refuse. */
@@ -207,7 +222,8 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
     change.agentPreferences?.let(::checkAgentPreferences)
     change.onlyModels?.let(::checkOnlyModels)
-    return SessionCall(SessionMethods.updateSettings, params)
+    val scope = change.scope?.let { mapOf("scope" to JsonPrimitive(it.wire)) }.orEmpty()
+    return SessionCall(SessionMethods.updateSettings, JsonObject(params + scope))
 }
 
 /** Turns an MCP server on or off for every agent and project that has no switch of its own. */

@@ -130,6 +130,11 @@ sealed interface EntityData {
         val worktreeSweep: Boolean? = null,
         val worktreeIdleDays: Int? = null,
         val agentPreferences: Map<String, AgentPreference>? = null,
+        /**
+         * The settings with a value for this computer only, among those that follow the person.
+         * Null for an older server, whose settings all stay with it.
+         */
+        val onlyHere: Set<FollowedSetting>? = null,
     ) : EntityData {
         override val kind: String
             get() = "settings"
@@ -308,6 +313,12 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         data
                             .optional("agentPreferences", ::readAgentPreferences)
                             ?.limitedTo(data.optional("onlyModels", ::readOnlyModels).orEmpty()),
+                    onlyHere =
+                        data.optional("onlyHere") { value, path ->
+                            readArray(value, path)
+                                .mapNotNull { FollowedSetting.of(readString(it, path)) }
+                                .toSet()
+                        },
                 )
             },
         "mcp" to { data -> EntityData.Mcp(data.list("servers", read = ::readMcpServer)) },
