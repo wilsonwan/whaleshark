@@ -50,6 +50,7 @@ describe("the dictation methods", () => {
         "new-folder",
         "other-computers",
         "git-folders",
+        "github-repositories",
       ],
     });
   });
