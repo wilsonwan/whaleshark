@@ -564,7 +564,7 @@ describe("cleaning up worktrees", () => {
     const late = deferred<Outcome<CleanupPlan>>();
     check.mockReturnValueOnce(late.promise).mockResolvedValueOnce(ok({ ...plan, proposed: [] }));
     act(() => openSettings("worktrees"));
-    const opener = await screen.findByRole("button", { name: command.title });
+    const opener = await screen.findByRole("button", { name: "Look at them…" });
     await user.click(opener);
     expect(await screen.findByText("Checking worktrees…")).toBeTruthy();
     await user.keyboard("{Escape}");

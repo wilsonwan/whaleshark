@@ -483,7 +483,10 @@ async function checkWordList() {
   const term = "WhalesharkSmoke";
   const remove = () =>
     page()?.querySelector<HTMLButtonElement>('[aria-label="Delete ' + term + '"]');
-  await until(() => !!page() && !!buttonWithText(page()!, "Add a word"), "the personal word list");
+  await until(
+    () => !!page() && buttonWithText(page()!, "Add a word")?.disabled === false,
+    "the personal word list",
+  );
   buttonWithText(page()!, "Add a word")!.click();
   const input = () =>
     document.querySelector<HTMLInputElement>('input[aria-label="Word"]') ??
