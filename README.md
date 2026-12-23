@@ -32,7 +32,8 @@ the newest work. No person has to try it first, so it can break.
 1. Open the [list of releases](https://github.com/wilsonwan/whaleshark/releases).
 2. Take the newest one that is called **Whaleshark**, then a version with **nightly** in it. Skip
    **Nightly feed**: there is nothing to install in it.
-3. Scroll down past the list of changes, open **Assets**, and download the file for your system:
+3. Under **Download**, press the file for your system. If you see no links there, open **Assets**
+   below the list of changes:
 
 | For                               | File                                       |
 | --------------------------------- | ------------------------------------------ |

@@ -76,6 +76,22 @@ export function payload(version: string, bounds = limits) {
   ];
 }
 
+/** Markdown with a link to the file of `version` for each system. The notes of a release begin with it. */
+export function downloads(version: string) {
+  const files = payload(version);
+  const systems = { android: "Android", windows: "Windows", linux: "Linux" };
+  const links = Object.entries(systems).map(([group, system]) => {
+    const { name } = files.find((file) => file.group === group)!;
+    return `- ${system}: [${name}](https://github.com/wilsonwan/whaleshark/releases/download/v${version}/${name})\n`;
+  });
+  return `**Download**
+
+${links.join("")}
+Chrome and Android ask before an install. That is normal for an app that is not from a store.
+
+`;
+}
+
 export function readSums(bytes: Buffer) {
   if (bytes.length > limits.sums) throw Error("Checksums too large.");
   const lines = bytes.toString("latin1").split("\n");
