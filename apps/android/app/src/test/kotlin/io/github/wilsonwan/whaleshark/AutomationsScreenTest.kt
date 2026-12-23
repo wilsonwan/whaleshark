@@ -297,6 +297,8 @@ class AutomationsScreenTest : ShellFixture() {
         text("In a way this version of the app does not know.").assertExists()
         tag("automation-unknown").assertTextEquals(AUTOMATION_UNKNOWN)
         tag("automation-edit").assertIsNotEnabled()
+        tag("menu-future").performClick()
+        tag("automation-duplicate").assertIsNotEnabled()
     }
 
     @Test

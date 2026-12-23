@@ -81,7 +81,11 @@ export function mockSchedules(session?: Session) {
     }
     if (!current && records.size >= 100)
       return { code: "limit", message: "This connection already has 100 automations." };
-    const { script, ...fields } = params as Params<"schedules.create">;
+    const { script, ifUpdatedAt, ...fields } = params as Params<"schedules.create"> & {
+      ifUpdatedAt?: number;
+    };
+    if (current && ifUpdatedAt !== undefined && ifUpdatedAt !== current.updatedAt)
+      return { code: "conflict", message: "The automation changed" };
     const schedule: Schedule = {
       createdAt: now,
       createdBy: { kind: "person" },

@@ -241,16 +241,16 @@ internal fun AutomationsScreen(
             make(it)
         }
     replacing?.let { draft ->
-        Confirm(
-            "Replace the new automation you began and did not save?",
-            "Replace",
-            { replacing = null },
-        ) {
+        ReplaceBegun({ replacing = null }) {
             replacing = null
             form(draft)
         }
     }
 }
+
+@Composable
+internal fun ReplaceBegun(dismiss: () -> Unit, replace: () -> Unit) =
+    Confirm("Replace the new automation you began and did not save?", "Replace", dismiss, replace)
 
 /** What a connection that shows no automations, or old ones, needs. */
 private fun LazyListScope.connections(sources: List<HomeSource>) {

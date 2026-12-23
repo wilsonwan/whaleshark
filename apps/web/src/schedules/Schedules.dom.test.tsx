@@ -182,11 +182,13 @@ test("the editor keeps unsaved inputs on changes, omits unchanged CRLF text and 
   const field = screen.getByLabelText("Name");
   await user.type(field, "r");
   act(() => fake.changed(1, "e", 1, 2, [summary(2)]));
-  expect(button("Reload")).toBeTruthy();
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
   expect(screen.getByDisplayValue(sample.name + "r")).toBe(field);
   await reply();
+  await reply();
+  expect(screen.queryByRole("button", { name: "Keep my changes" })).toBeNull();
   await user.click(button("Save"));
-  expect(requests()[0]?.params).toEqual({ id, name: sample.name + "r" });
+  expect(requests()[0]?.params).toEqual({ id, name: sample.name + "r", ifUpdatedAt: 2 });
   await act(async () =>
     fake.replyTo("schedules.update", {
       outcome: "error",
@@ -197,7 +199,99 @@ test("the editor keeps unsaved inputs on changes, omits unchanged CRLF text and 
   expect(screen.getByText("Invalid name")).toBeTruthy();
   await user.click(screen.getByRole("switch", { name: "Run a script first" }));
   await user.click(button("Save"));
-  expect(requests()[0]?.params).toEqual({ id, name: sample.name + "r", script: null });
+  expect(requests()[0]?.params).toEqual({
+    id,
+    name: sample.name + "r",
+    script: null,
+    ifUpdatedAt: 2,
+  });
+});
+const theirs: Schedule = {
+  ...sample,
+  prompt: "Theirs",
+  updatedAt: 3,
+  trigger: {
+    kind: "time",
+    time: { kind: "daily", times: ["08:30"], days: ["mon"], zone: "Europe/London" },
+  },
+};
+const newer = (seq: number) => ({
+  ...summary(seq),
+  data: { enabled: false, updatedAt: 3, nextDueAt: null, lastRun: null },
+});
+async function edit() {
+  const data = await start();
+  button(sample.name).focus();
+  await data.user.keyboard("{Enter}");
+  await data.reply();
+  return data;
+}
+test("a change made elsewhere is said, and keeping mine writes only what I touched", async () => {
+  const { user, fake, reply, requests } = await edit();
+  await user.type(screen.getByLabelText("Name"), "r");
+  act(() => fake.changed(1, "e", 1, 2, [newer(2)]));
+  await reply(theirs);
+  await reply(theirs);
+  expect(screen.getByText(/was changed since you opened it/)).toBeTruthy();
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText<HTMLTextAreaElement>(/^Prompt/).value).toBe("Theirs");
+  expect(screen.getByLabelText<HTMLInputElement>(/^Times/).value).toBe("08:30");
+  await user.click(button("Keep my changes"));
+  expect(screen.getByDisplayValue(sample.name + "r")).toBeTruthy();
+  await user.click(button("Save"));
+  expect(requests().find((r) => r.method === "schedules.update")?.params).toEqual({
+    id,
+    name: sample.name + "r",
+    ifUpdatedAt: 3,
+  });
+});
+test("a refusal by the server shows the newer automation, and it can replace my changes", async () => {
+  const { user, fake, reply } = await edit();
+  await user.type(screen.getByLabelText("Name"), "r");
+  await user.click(button("Save"));
+  await act(async () => {
+    fake.replyTo("schedules.update", { outcome: "error", code: "conflict", message: "Changed" });
+    await flush();
+  });
+  expect(screen.getByText("The automation just changed. Save again.")).toBeTruthy();
+  expect(screen.getByDisplayValue(sample.name + "r")).toBeTruthy();
+  await reply(theirs);
+  expect(screen.queryByText("The automation just changed. Save again.")).toBeNull();
+  await user.click(button("Take the new one"));
+  expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(sample.name);
+  expect(screen.getByLabelText<HTMLTextAreaElement>(/^Prompt/).value).toBe("Theirs");
+  expect(screen.queryByText(/was changed since/)).toBeNull();
+  expect(button("Save").hasAttribute("disabled")).toBe(false);
+});
+test("a form that nobody touched shows the newer automation without a question", async () => {
+  const { fake, reply } = await edit();
+  act(() => fake.changed(1, "e", 1, 2, [newer(2)]));
+  await reply(theirs);
+  await reply(theirs);
+  expect(screen.getByLabelText<HTMLTextAreaElement>(/^Prompt/).value).toBe("Theirs");
+  expect(screen.queryByRole("button", { name: "Keep my changes" })).toBeNull();
+});
+test("what was typed stays when the automation is removed or cannot be read again", async () => {
+  const { user, fake, reply } = await edit();
+  await user.type(screen.getByLabelText("Name"), "r");
+  act(() => fake.changed(1, "e", 1, 2, [newer(2)]));
+  await reply();
+  await act(async () => {
+    fake.replyTo("schedules.get", { outcome: "error", code: "busy", message: "Try later" });
+    await flush();
+  });
+  expect(screen.getByText("Try later")).toBeTruthy();
+  expect(button("Retry")).toBeTruthy();
+  act(() => fake.changed(1, "e", 2, 3, [newer(3)]));
+  await reply();
+  await reply();
+  expect(screen.queryByText("Try later")).toBeNull();
+  act(() =>
+    fake.changed(1, "e", 3, 4, [{ kind: "schedule", id, seq: 4, data: { removed: true } }]),
+  );
+  expect(screen.getByText(/was removed. Your changes are not saved/)).toBeTruthy();
+  expect(screen.getByDisplayValue(sample.name + "r")).toBeTruthy();
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
 });
 test("a manual reply appears before history, then pages merge and refresh with the latest outcome", async () => {
   const { user, fake, requests } = await start();
@@ -375,6 +469,7 @@ test("an agent schedule stays in its creator's project and the server chooses pe
   await user.click(button("Save"));
   expect(write.mock.calls[0]?.[2]).toEqual({
     id: "1".padStart(22, "0"),
+    ifUpdatedAt: expect.any(Number),
     target: { kind: "new", agent: "sample-ready", project: "p1" },
   });
 });
