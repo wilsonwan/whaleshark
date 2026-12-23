@@ -10,7 +10,7 @@ if (isLead(args)) {
   const socket = lead(process.env, process.platform, connect);
   if (!socket) fail();
   socket.on("error", fail);
-  socket.on("close", () => process.exit(0));
+  socket.on("close", () => process.stdout.write("", () => process.exit(0)));
   process.stdout.on("error", fail);
   process.stdin.on("error", fail);
   process.stdin.pipe(socket).pipe(process.stdout);

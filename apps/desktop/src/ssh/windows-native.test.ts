@@ -206,8 +206,9 @@ describe.runIf(process.platform === "win32")("Windows OpenSSH", () => {
       socket.on("error", () => {});
       socket.once("data", (chunk: Buffer) => {
         said.push(chunk);
-        socket.destroy();
+        socket.end("SSH-1.0-Old\r\n");
       });
+      socket.resume();
     })!;
     onTestFinished(() => way.end());
     const args = sshArguments({ ...entry, host: "127.0.0.1", user: "tester", port: 1 }, undefined, {
@@ -218,6 +219,7 @@ describe.runIf(process.platform === "win32")("Windows OpenSSH", () => {
     const result = await run(ssh, args.args, Buffer.alloc(0), undefined, way.askpass);
     expect(result.code).toBe(255);
     expect(Buffer.concat(said).toString()).toMatch(/^SSH-2\.0-OpenSSH/);
+    expect(result.err).toMatch(/protocol/i);
   }, 60000);
   test("native ssh calls the helper for each person command and never for background", async ({
     onTestFinished,
