@@ -30,7 +30,30 @@ data class QueueEntry(
     val text: String,
     val at: Long,
     val attachments: List<Attachment>,
+    /** The session that sent it, or null for the person. */
+    val from: String? = null,
 )
+
+/** What the server queued for a subagent: the report of its turn, or its [question]. */
+data class SubagentWord(val title: String, val question: Boolean)
+
+private const val WORD_START = "Subagent \""
+
+/** Null for every other entry. */
+fun QueueEntry.subagentWord(): SubagentWord? {
+    if (from == null || !text.startsWith(WORD_START)) return null
+    val closing = "\" ($from) "
+    val end = text.indexOf(closing)
+    if (end == -1) return null
+    val title = text.substring(WORD_START.length, end)
+    val at = end + closing.length
+    return when {
+        text.startsWith("ended its turn: ", at) -> SubagentWord(title, question = false)
+        text.startsWith("is waiting for an answer to question ", at) ->
+            SubagentWord(title, question = true)
+        else -> null
+    }
+}
 
 internal val queueId = Regex("[A-Za-z0-9-]{1,${Limits.MAX_QUEUE_ENTRY_ID_LENGTH}}")
 private val attachmentId = Regex("[A-Za-z0-9-]{1,${Limits.MAX_ATTACHMENT_ID_LENGTH}}")
@@ -70,6 +93,9 @@ internal fun readQueueEntry(f: Fields): QueueEntry {
         text,
         f.count("at"),
         attachments,
+        f.optional("from") { _, _ ->
+            f.fields("from").text("session", Limits.MAX_ENTITY_ID_LENGTH)
+        },
     )
 }
 

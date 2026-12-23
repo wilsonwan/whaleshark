@@ -1,3 +1,4 @@
+import type { SubagentWord } from "@whaleshark/protocol";
 import { OriginLine, useOrigin, type QueueEntry } from "../sessions";
 import { Pencil, Send, X } from "lucide-react";
 import { useId } from "react";
@@ -5,6 +6,7 @@ import { cut } from "../ui/cut";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
+import { waitingWord } from "./waiting-word";
 
 export const rowTextLimit = 300;
 export const fullTextLimit = 2000;
@@ -78,17 +80,35 @@ function EntryRow({ entry, ...actions }: { entry: QueueEntry } & Actions) {
                 onClick={() => actions.onSendNow(entry)}
               />
             )}
-            <IconButton
-              label="Remove"
-              icon={<X />}
-              disabled={busy}
-              onClick={() => actions.onRemove(entry)}
-            />
+            <RemoveButton entry={entry} {...actions} />
           </span>
         ) : entry.kind === "steer" ? (
           <span className="shrink-0 text-muted">Waiting for the agent</span>
         ) : null}
       </div>
+    </li>
+  );
+}
+
+function RemoveButton({ entry, ...actions }: { entry: QueueEntry } & Actions) {
+  return (
+    <IconButton
+      label="Remove"
+      icon={<X />}
+      disabled={actions.pending.has(entry.id)}
+      onClick={() => actions.onRemove(entry)}
+    />
+  );
+}
+
+function SubagentRow({ word, ...props }: { word: SubagentWord; entry: QueueEntry } & Actions) {
+  return (
+    <li className="flex min-h-7 shrink-0 items-center gap-2 text-small text-muted">
+      <span className="min-w-0 flex-1 truncate">
+        {word.kind === "report" ? "Report" : "Question"} of <Revealed text={word.title} /> is
+        waiting
+      </span>
+      {props.entry.kind === "follow-up" && <RemoveButton {...props} />}
     </li>
   );
 }
@@ -114,9 +134,14 @@ export function QueueList({
       {waiting ? <p className="text-small text-muted">{waitingLine}</p> : null}
       {entries.length > 0 ? (
         <ul aria-label="Queued messages" className="flex max-h-35 flex-col overflow-y-auto">
-          {entries.map((entry) => (
-            <EntryRow key={entry.id} entry={entry} {...actions} />
-          ))}
+          {entries.map((entry) => {
+            const word = waitingWord(entry);
+            return word ? (
+              <SubagentRow key={entry.id} word={word} entry={entry} {...actions} />
+            ) : (
+              <EntryRow key={entry.id} entry={entry} {...actions} />
+            );
+          })}
         </ul>
       ) : null}
     </div>

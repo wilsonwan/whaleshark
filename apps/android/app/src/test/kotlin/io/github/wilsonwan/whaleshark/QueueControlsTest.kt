@@ -272,4 +272,29 @@ class QueueControlsTest : ConversationFixture() {
             fake.params("sessions.send"),
         )
     }
+
+    @Test
+    fun aSubagentsReportIsOneLineThatCanOnlyBeRemoved() = runTest {
+        fun word(id: String, rest: String) =
+            queued(id, "Subagent \"Collect the opening hours\" (ac8d0959) $rest").changed {
+                putJsonObject("from") { put("session", "ac8d0959") }
+            }
+        val fake =
+            open(0) {
+                setQueue(
+                    "s",
+                    listOf(
+                        word("r", "ended its turn: done. The following report comes from"),
+                        word("q", "is waiting for an answer to question 7. Use subagent_read"),
+                    ),
+                )
+            }
+        await(hasContentDescription("Report of Collect the opening hours is waiting"))
+        await(hasContentDescription("Question of Collect the opening hours is waiting"))
+        for (action in listOf("edit", "now")) tag("$action-r").assertDoesNotExist()
+        tag("remove-r").performClick()
+        settle()
+        assertEquals(listOf(unqueueMessage("s", "r").params), fake.params("sessions.unqueue"))
+        tag("remove-r").assertDoesNotExist()
+    }
 }

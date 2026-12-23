@@ -1096,10 +1096,14 @@ class SessionExamplesTest {
                         if (method == SessionMethods.queue) {
                             val entries =
                                 raw.getValue("entries").jsonArray.map {
-                                    it.jsonObject.with(
-                                        "attachments",
-                                        it.jsonObject["attachments"] ?: JsonArray(emptyList()),
-                                    )
+                                    val entry = it.jsonObject
+                                    val from = entry["from"]?.jsonObject?.get("session")
+                                    entry
+                                        .with(
+                                            "attachments",
+                                            entry["attachments"] ?: JsonArray(emptyList()),
+                                        )
+                                        .with("from", from ?: JsonNull)
                                 }
                             compareFields(JsonArray(entries), result)
                             continue

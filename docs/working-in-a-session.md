@@ -58,7 +58,7 @@ You can write while the agent works.
 | Send a message when it is finished | Alt+Enter              | Hold **Send now**, then **Send when done** |
 | Stop it                            | **Stop**               | **Stop**                                   |
 
-Some agents cannot be corrected while they work. The button then says **Send when done**. A message in the queue has **Edit**, **Send now** and **Remove**.
+Some agents cannot be corrected while they work. The button then says **Send when done**. A message in the queue has **Edit**, **Send now** and **Remove**. A report or a question of a subagent that waits there has only **Remove**.
 
 ## See where a session stands
 

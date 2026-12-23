@@ -149,6 +149,16 @@ internal fun QueuedMessages(
         )
     for (entry in if (expanded) entries else entries.take(3)) {
         val free = !controls.busy(Operation.UNQUEUE)
+        val word = remember(entry) { entry.subagentWord() }
+        if (word != null) {
+            SubagentWordLine(word) {
+                if (entry.kind == "follow-up")
+                    IconAction(LineIcons.x, "Remove", "remove-${entry.id}", enabled = free) {
+                        controls.unqueue(connection, session.agent, entry, QueueAction.REMOVE)
+                    }
+            }
+            continue
+        }
         val recover = free && controls.canRecover
         val problem = if (!session.running) entry.asDraft().attachmentProblem(agent) else null
         fun act(action: QueueAction) = controls.unqueue(connection, session.agent, entry, action)
@@ -184,6 +194,24 @@ internal fun QueuedMessages(
     }
     if (!expanded && entries.size > 3)
         Chip("${entries.size - 3} more", "more-queued") { expanded = true }
+}
+
+@Composable
+private fun SubagentWordLine(word: SubagentWord, end: @Composable () -> Unit) {
+    val kind = if (word.question) "Question" else "Report"
+    val line = remember(word) { revealHidden("$kind of ${word.title} is waiting") }
+    Row(Modifier.heightIn(min = touchTarget), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            line,
+            Modifier.weight(1f).clearAndSetSemantics { contentDescription = line.text },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            inlineContent = marks,
+            maxLines = lineLimit,
+            overflow = TextOverflow.Ellipsis,
+            style = quietText,
+        )
+        end()
+    }
 }
 
 @Composable
