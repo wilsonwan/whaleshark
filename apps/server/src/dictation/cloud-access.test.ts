@@ -61,7 +61,7 @@ beforeEach(() => {
   path = join(keys, "groq");
   consent = join(folder, "consent.json");
   logs = [];
-  access = new CloudAccess(folder, (line) => logs.push(line));
+  access = new CloudAccess(folder, "dictation", (line) => logs.push(line));
   mask = process.umask(0);
 });
 
@@ -83,7 +83,7 @@ test.each([0, 0o777])("private keys and consent survive a restart with umask %i"
   expect(statSync(path).mode & 0o7777).toBe(0o600);
   expect(statSync(consent).mode & 0o7777).toBe(0o600);
   expect(readFileSync(path, "utf8") === secret).toBe(true);
-  const reopened = new CloudAccess(folder, (line) => logs.push(line));
+  const reopened = new CloudAccess(folder, "dictation", (line) => logs.push(line));
   expect(reopened.readKey("groq") === secret).toBe(true);
   expect(reopened.consented("groq", null)).toBe(true);
   expect(reopened.readKey("openai") === undefined).toBe(true);
@@ -119,6 +119,7 @@ test.each([
   ["groq", "dictation"],
   ["title-api", "title API"],
 ] as const)("%s errors identify the right key and private storage", (provider, name) => {
+  const access = new CloudAccess(folder, name, () => {});
   expect(() => access.setKey(provider, "not valid")).toThrow(`Invalid ${name} key`);
   access.setKey(provider, randomUUID());
   chmodSync(join(keys, provider), 0o644);
@@ -256,7 +257,7 @@ test("a bad file logs once until it is repaired", () => {
 });
 
 test("only the saved provider and exact custom address have consent on this machine", () => {
-  const peer = new CloudAccess(folder, () => {});
+  const peer = new CloudAccess(folder, "dictation", () => {});
   expect(peer.consented("groq", null)).toBe(false);
   access.consent("groq", address, true, at);
   access.consent("custom", address, true, at);
@@ -269,7 +270,9 @@ test("only the saved provider and exact custom address have consent on this mach
   expect(peer.consented("custom", null)).toBe(false);
   expect(peer.consented("custom", address)).toBe(true);
   expect(peer.consented("custom", address + "/other")).toBe(false);
-  expect(new CloudAccess(join(root, "elsewhere"), () => {}).consented("groq", null)).toBe(false);
+  expect(
+    new CloudAccess(join(root, "elsewhere"), "dictation", () => {}).consented("groq", null),
+  ).toBe(false);
   peer.consent("custom", address + "/other", true, at);
   expect(access.consented("custom", address)).toBe(false);
   expect(access.consented("custom", address + "/other")).toBe(true);

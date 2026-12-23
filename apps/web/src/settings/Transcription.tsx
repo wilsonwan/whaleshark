@@ -1,24 +1,22 @@
 import {
-  cloudKeySchema,
   cloudModelSchema,
   customAddressSchema,
   type CloudProvider,
   type ModelDownload,
 } from "@whaleshark/protocol";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { shownProvider, type SpeechChoice } from "../dictation/place";
 import { useCloudActions } from "../dictation/cloud-actions";
 import { dictationMessage, downloadPercent, providerNames } from "../dictation/display";
 import { useDictationSource, type CloudSettings } from "../dictation/source";
 import type { Outcome } from "../sessions";
-import { Button } from "../ui/Button";
-import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/SearchSelect";
+import { CloudDialog, ConsentRow, KeyRow } from "./CloudRows";
 import { SettingsRow } from "./SettingsGroup";
 
 type Entry = CloudSettings["providers"][number];
-export type Prompt =
+type Prompt =
   | { kind: "key" | "remove"; provider: CloudProvider }
   | { kind: "consent"; provider: CloudProvider; address?: string };
 
@@ -41,7 +39,7 @@ function VoiceDetection({ download }: { download: ModelDownload }) {
   }
 }
 
-export function providerLabel(provider: CloudProvider) {
+function providerLabel(provider: CloudProvider) {
   return provider === "custom" ? "Custom (OpenAI-compatible)" : providerNames[provider];
 }
 
@@ -182,187 +180,64 @@ function ProviderFields({
           />
         )}
       />
-      <SettingsRow
-        name="Key"
-        description={
-          entry.keySet
-            ? `Key saved on ${machine}`
-            : `No key yet. Add a key to use ${providerLabel(entry.id)}.`
-        }
+      <KeyRow
+        name={providerLabel(entry.id)}
+        machine={machine}
+        keySet={entry.keySet}
+        pending={pending}
         failure={error("key") ?? error("remove")}
-        control={() => (
-          <div className="flex gap-2">
-            <Button
-              focusableWhenDisabled
-              disabled={pending}
-              aria-label={entry.keySet ? "Replace key" : undefined}
-              onClick={(event) => show({ kind: "key", provider: entry.id }, event.currentTarget)}
-            >
-              {entry.keySet ? "Replace" : "Add key"}
-            </Button>
-            {entry.keySet && (
-              <Button
-                focusableWhenDisabled
-                disabled={pending}
-                aria-label="Remove key"
-                onClick={(event) =>
-                  show({ kind: "remove", provider: entry.id }, event.currentTarget)
-                }
-              >
-                Remove
-              </Button>
-            )}
-          </div>
-        )}
+        onAdd={(opener) => show({ kind: "key", provider: entry.id }, opener)}
+        onRemove={(opener) => show({ kind: "remove", provider: entry.id }, opener)}
       />
-      <SettingsRow
-        name="Consent"
-        description={entry.consented ? "Allowed" : "Not allowed"}
+      <ConsentRow
+        consented={entry.consented}
+        ready={ready}
+        pending={pending}
         failure={error("consent")}
-        control={() =>
-          entry.consented ? (
-            <Button
-              focusableWhenDisabled
-              disabled={pending}
-              onClick={() =>
-                void run("consent", entry.id, () =>
-                  source.consent({ provider: entry.id, given: false }),
-                )
-              }
-            >
-              Withdraw
-            </Button>
-          ) : (
-            <Button
-              focusableWhenDisabled={pending}
-              disabled={pending || !ready}
-              onClick={(event) =>
-                show(
-                  {
-                    kind: "consent",
-                    provider: entry.id,
-                    ...(custom && { address: cloud.customAddress! }),
-                  },
-                  event.currentTarget,
-                )
-              }
-            >
-              Allow…
-            </Button>
+        onAllow={(opener) =>
+          show(
+            {
+              kind: "consent",
+              provider: entry.id,
+              ...(custom && { address: cloud.customAddress! }),
+            },
+            opener,
           )
+        }
+        onWithdraw={() =>
+          void run("consent", entry.id, () => source.consent({ provider: entry.id, given: false }))
         }
       />
     </>
   );
 }
 
-export function CloudDialog({
+function DictationTerms({
   prompt,
   machine,
   keySet,
-  close,
-  submit,
-  opener,
 }: {
   prompt: Prompt;
   machine: string;
   keySet: boolean;
-  close: () => void;
-  submit: (key?: string) => void;
-  opener: HTMLElement | null;
 }) {
-  const cancel = useRef<HTMLButtonElement>(null);
-  const password = useRef<HTMLInputElement>(null);
-  const clearOnDismiss = useCallback((field: HTMLInputElement | null) => {
-    password.current = field;
-    if (field)
-      return () => {
-        field.value = "";
-      };
-  }, []);
-  const [invalid, setInvalid] = useState(false);
   const name = providerNames[prompt.provider];
-  const consent = prompt.kind === "consent";
-  const setting = prompt.kind === "key";
-  const title = consent
-    ? `Send dictation to ${name}?`
-    : setting
-      ? `${keySet ? "Replace" : "Add"} the ${name} key`
-      : `Remove the ${name} key from ${machine}?`;
-  function confirm() {
-    if (!setting) return submit();
-    const field = password.current!;
-    const key = field.value.trim();
-    field.value = "";
-    if (!cloudKeySchema.safeParse(key).success) {
-      setInvalid(true);
-      field.focus();
-      return;
-    }
-    submit(key);
-  }
+  if (prompt.kind !== "consent") return null;
   return (
-    <Dialog
-      open
-      title={title}
-      initialFocus={setting ? password : cancel}
-      finalFocus={() => opener}
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-      footer={
+    <>
+      <p>
+        When you dictate with {name}, {machine} sends your recorded audio and the terms of your word
+        list to {name} to be transcribed, with the key saved on {machine}. {name}'s own terms apply
+        to what it receives. Silence is removed first. No audio or word list is sent until you
+        dictate.
+      </p>
+      {prompt.address && (
         <>
-          <Button ref={cancel} onClick={close}>
-            Cancel
-          </Button>
-          <Button variant="primary" onClick={confirm}>
-            {consent ? "Allow" : setting ? "Save" : "Remove"}
-          </Button>
-        </>
-      }
-    >
-      {setting && (
-        <>
-          <label>
-            API key
-            <Input
-              type="password"
-              ref={clearOnDismiss}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={invalid}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  confirm();
-                }
-              }}
-            />
-          </label>
-          {invalid && (
-            <p role="alert" className="text-error">
-              Use 1 to 1,024 printable ASCII characters without spaces.
-            </p>
-          )}
+          <p className="font-code whitespace-pre-wrap wrap-anywhere">{prompt.address}</p>
+          {keySet && <p>The saved Custom key will be sent to this address when dictating.</p>}
         </>
       )}
-      {consent && (
-        <>
-          <p>
-            When you dictate with {name}, {machine} sends your recorded audio and the terms of your
-            word list to {name} to be transcribed, with the key saved on {machine}. {name}'s own
-            terms apply to what it receives. Silence is removed first. No audio or word list is sent
-            until you dictate.
-          </p>
-          {prompt.address && (
-            <>
-              <p className="font-code whitespace-pre-wrap wrap-anywhere">{prompt.address}</p>
-              {keySet && <p>The saved Custom key will be sent to this address when dictating.</p>}
-            </>
-          )}
-        </>
-      )}
-    </Dialog>
+    </>
   );
 }
 
@@ -458,13 +333,17 @@ export function Transcription({
       />
       {prompt && showing && (
         <CloudDialog
-          prompt={prompt}
+          kind={prompt.kind}
+          name={providerNames[prompt.provider]}
+          question={`Send dictation to ${providerNames[prompt.provider]}?`}
           machine={machine}
           keySet={showing.keySet}
           close={() => setPrompt(undefined)}
           submit={submit}
           opener={prompt.opener}
-        />
+        >
+          <DictationTerms prompt={prompt} machine={machine} keySet={showing.keySet} />
+        </CloudDialog>
       )}
     </>
   );

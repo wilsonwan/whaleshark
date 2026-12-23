@@ -808,7 +808,7 @@ function serverHandlers(
     "titleApi.setKey": (params) => titleApi.setKey(params),
     "titleApi.removeKey": () => titleApi.removeKey(),
     "titleApi.check": (params) => titleApi.check(params),
-    ...createReadAloudHandlers(parts, options.readAloud),
+    ...createReadAloudHandlers(parts, { clock: sessionClock, ...options.readAloud }),
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       const disconnect = setups.connect(peer);

@@ -4,5 +4,6 @@ export {
   resetSavedSettings,
   storedSetting,
   useSavedSetting,
+  watchSavedSettings,
   writeSavedSetting,
 } from "./store";

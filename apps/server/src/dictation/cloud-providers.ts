@@ -1,10 +1,8 @@
 import { dictationSampleRate, type CloudProvider } from "@whaleshark/protocol";
-import { request as httpRequest, type IncomingMessage } from "node:http";
-import { request as httpsRequest } from "node:https";
-import { isSystemError } from "../exit.ts";
-import { MethodError } from "../method-error.ts";
+import type { IncomingMessage } from "node:http";
 import type { SessionClock } from "../timeline.ts";
 import { checkedLookup, parseAddress, type Resolve } from "./cloud-address.ts";
+import { askProvider, ProviderError, readBody, refusal, unreadable } from "./cloud-request.ts";
 import { cutText } from "./piece-text.ts";
 
 export const providers = {
@@ -103,28 +101,6 @@ function multipart(
   return new Response(form);
 }
 
-function readBody(response: IncomingMessage, limit: number): Promise<Buffer | undefined> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let length = 0;
-    response.on("readable", () => {
-      const available = response.readableLength;
-      if (length + available > limit) {
-        resolve(undefined);
-        response.destroy();
-        return;
-      }
-      const chunk: unknown = response.read();
-      if (Buffer.isBuffer(chunk)) {
-        chunks.push(chunk);
-        length += chunk.length;
-      }
-    });
-    response.on("error", reject);
-    response.on("end", () => resolve(Buffer.concat(chunks)));
-  });
-}
-
 function parseBody(
   body: Buffer | undefined,
 ): { text?: unknown; error?: { message?: unknown } } | null {
@@ -145,21 +121,7 @@ function parseBody(
   }
 }
 
-class ProviderError extends Error {}
-
-export class ProviderReplyError extends ProviderError {
-  constructor(name: string, status: number, detail: string) {
-    const reason = status < 500 ? "refused the request" : "failed";
-    super(`${name} ${reason}: ${detail || `HTTP ${status}`}`);
-    this.logMessage = `${name} ${reason}: HTTP ${status}`;
-  }
-
-  readonly logMessage: string;
-}
-
-function unreadable(name: string): ProviderError {
-  return new ProviderError(`${name} gave an answer the server cannot read.`);
-}
+const errorMessage = (body: Buffer | undefined) => parseBody(body)?.error?.message;
 
 async function readReply(response: IncomingMessage, name: string, key: string): Promise<string> {
   const status = response.statusCode ?? 0;
@@ -168,30 +130,8 @@ async function readReply(response: IncomingMessage, name: string, key: string): 
     if (typeof text !== "string") throw unreadable(name);
     return cutText(text.replace(/\p{Cc}/gu, " ").replaceAll(key, " "), 20_000);
   }
-  if (status >= 300 && status < 400) {
-    throw new ProviderError(`${name} answered with a redirect, which is not followed.`);
-  }
-  if (status === 401 || status === 403) {
-    throw new ProviderError(`${name} refused the key. Set a new key in Dictation settings.`);
-  }
   if (status === 413) throw new ProviderError(`${name} refused the audio as too large.`);
-  if (status === 429)
-    throw new ProviderError(`${name} is limiting requests. Try again in a while.`);
-  if (status >= 400 && status < 600) {
-    const raw = parseBody(await readBody(response, 64 * 1024))?.error?.message;
-    const detail =
-      typeof raw === "string"
-        ? cutText(
-            raw
-              .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "")
-              .replaceAll(key, " ")
-              .trim(),
-            300,
-          )
-        : "";
-    throw new ProviderReplyError(name, status, detail);
-  }
-  throw unreadable(name);
+  throw await refusal(response, { name, key, page: "Dictation", detail: errorMessage });
 }
 
 export function createCloudTranscriber(options: CloudOptions): CloudTranscriber {
@@ -204,48 +144,21 @@ export function createCloudTranscriber(options: CloudOptions): CloudTranscriber 
       const body = Buffer.from(await form.arrayBuffer());
       signal.throwIfAborted();
       const key = options.key();
-      const deadline = new AbortController();
-      const timer = clock.setTimeout(() => deadline.abort(), 30_000);
-      let response: IncomingMessage | undefined;
-      try {
-        response = await new Promise<IncomingMessage>((resolve, reject) => {
-          const send = url.protocol === "http:" ? httpRequest : httpsRequest;
-          const request = send(
-            url,
-            {
-              method: "POST",
-              agent: false,
-              signal: AbortSignal.any([signal, deadline.signal]),
-              lookup: provider === "custom" ? checkedLookup(options.resolve) : undefined,
-              maxHeaderSize: 8 * 1024,
-              headers: {
-                Authorization: `Bearer ${key}`,
-                "Content-Type": form.headers.get("content-type")!,
-                "Content-Length": body.length,
-              },
-            },
-            resolve,
-          );
-          request.on("error", reject);
-          request.on("upgrade", (_, socket) => {
-            socket.destroy();
-            reject(unreadable(name));
-          });
-          request.end(body);
-        });
-        return await readReply(response, name, key);
-      } catch (error) {
-        if (deadline.signal.aborted)
-          throw new ProviderError(`${name} did not answer within 30 seconds.`);
-        if (error instanceof MethodError || error instanceof ProviderError) throw error;
-        if (isSystemError(error) && error.code.startsWith("HPE_")) throw unreadable(name);
-        throw new ProviderError(
-          `Could not reach ${name}. Check the network of this connection's computer.`,
-        );
-      } finally {
-        clock.clearTimeout(timer);
-        response?.destroy();
-      }
+      return askProvider({
+        name,
+        url,
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": form.headers.get("content-type")!,
+          "Content-Length": body.length,
+        },
+        body,
+        ...(provider === "custom" && { lookup: checkedLookup(options.resolve) }),
+        clock,
+        signal,
+        read: (response) => readReply(response, name, key),
+      });
     },
   };
 }

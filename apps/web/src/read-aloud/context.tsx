@@ -4,7 +4,7 @@ import type { ReadAloudSource } from "./source";
 
 export interface ReadAloudTools {
   player: Player;
-  /** By the name `readAloud.from` gives the computer. */
+  /** By the id of a connection, or of its computer. */
   sourceFor: (computer: string) => ReadAloudSource | undefined;
 }
 

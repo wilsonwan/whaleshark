@@ -54,6 +54,13 @@ function fakeSource(options: { fail?: string } = {}) {
     download: () => Promise.resolve(ok(undefined)),
     cancelDownload: () => Promise.resolve(ok(undefined)),
     deleteModel: () => Promise.resolve(ok(undefined)),
+    configure: () => Promise.resolve(ok(undefined)),
+    setKey: () => Promise.resolve(ok(undefined)),
+    useDictationKey: () => Promise.resolve(ok(undefined)),
+    removeKey: () => Promise.resolve(ok(undefined)),
+    consent: () => Promise.resolve(ok(undefined)),
+    cloudModels: () => Promise.resolve(ok({ models: [] })),
+    cloudVoices: () => Promise.resolve(ok({ voices: [] })),
     start,
     next: vi.fn((params: Params<"readAloud.next">): Promise<Outcome<Result<"readAloud.next">>> => {
       asked.push(params);
@@ -316,4 +323,21 @@ test("with only network voices and none chosen, this device's voice says nothing
 test("samples decode from little-endian 16-bit PCM, and sentences split at their marks", () => {
   expect([...decodePcm("AAABAP9/AIA=")]).toEqual([0, 1 / 32768, 32767 / 32768, -1]);
   expect(sentencesOf("One. Two! Three")).toEqual(["One.", "Two!", "Three"]);
+});
+
+test("a cloud voice is asked for by its service, and a stop also ends a reading that was just asked for", async () => {
+  const { source, start, stopped, asked } = fakeSource();
+  const player = createPlayer({
+    sourceFor: () => source,
+    output: fakeOutput,
+    speech: () => undefined,
+  });
+  const cloud = { service: "xai", model: null, voice: "eve" } as const;
+  player.play({ target, units, from: "local", voice: null, cloud, speed: 1 });
+  expect(start.mock.calls[0]![0]).toMatchObject({ cloud, speed: 1 });
+  expect(start.mock.calls[0]![0]).not.toHaveProperty("voice");
+  player.stop();
+  await flush();
+  expect(stopped).toEqual(["r1"]);
+  expect(asked).toEqual([]);
 });

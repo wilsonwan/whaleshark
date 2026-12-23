@@ -67,6 +67,7 @@ test("the state names the model, its size and its voices, and nothing is downloa
       { id: "two", name: "Two", language: "Test English" },
     ],
     engine: { state: "stopped" },
+    cloud: expect.objectContaining({ customAddress: null }),
   });
   expect(() => readAloud.start(owner, { text: "Hi.", voice: "one", speed: 1 }, () => {})).toThrow(
     expect.objectContaining({ code: "model_missing" }),

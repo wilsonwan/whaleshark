@@ -13,6 +13,8 @@ your own computers.
 - Whaleshark collects no usage statistics and sends no crash reports.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
   sound goes no further.
+- **Read aloud** with **A model on a computer** sends the text to the computer you choose and no
+  further.
 
 ## What goes to others
 
@@ -23,6 +25,9 @@ your own computers.
   **Written by**.
 - **Dictation**, if you choose **A cloud service**, sends your recordings to the company you choose.
   The computer you choose holds the key and sends them.
+- **Read aloud**, if you choose **A cloud service**, sends the text of the answers you listen to, also
+  in a voice conversation, to the company you choose. It may charge you for that. The computer you
+  choose holds the key and sends the text.
 - **GitHub** gets what you publish, and is asked about the pull requests of your projects, if you are
   signed in there.
 - **Git** can contact the place your project comes from, for example before it makes a worktree.

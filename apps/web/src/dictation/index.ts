@@ -17,7 +17,12 @@ export {
   usedHere,
   useOngoingLevel,
 } from "./ongoing";
-export { type SpeechTarget, useSessionSpeechTarget, useSpeechTarget } from "./place";
+export {
+  type SpeechTarget,
+  useSessionSpeechTarget,
+  useSpeechMachines,
+  useSpeechTarget,
+} from "./place";
 export { registerDictation, toggleDictation } from "./shortcut";
 export {
   type DictationSource,

@@ -180,6 +180,30 @@ const readAloudStates = [
     },
   },
   readAloudState,
+  {
+    ...readAloudState,
+    cloud: {
+      customAddress: "https://speech.example/v1",
+      services: [
+        {
+          id: "elevenlabs",
+          keySet: true,
+          consented: true,
+          hasModels: true,
+          model: "eleven_flash_v2_5",
+          voice: "JBFqnCBsd6RMkjVDRZzb",
+        },
+        {
+          id: "custom",
+          keySet: false,
+          consented: false,
+          hasModels: true,
+          model: null,
+          voice: null,
+        },
+      ],
+    },
+  },
 ];
 const phoneId = "0123456789abcdef0123456789abcdef";
 const phonePublicKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
@@ -289,7 +313,18 @@ const readAloudExamples = {
   "readAloud.cancelDownload": { params: [{}], result: [{}] },
   "readAloud.deleteModel": { params: [{}], result: [{}] },
   "readAloud.start": {
-    params: [{ text: "The build passed.\nTwo tests were slow.", voice: "af_heart", speed: 1 }],
+    params: [
+      { text: "The build passed.\nTwo tests were slow.", voice: "af_heart", speed: 1 },
+      {
+        text: "The build passed.\nTwo tests were slow.",
+        cloud: {
+          service: "openrouter",
+          model: "microsoft/mai-voice-2",
+          voice: "en-US-Harper:MAI-Voice-2",
+        },
+        speed: 1,
+      },
+    ],
     result: [
       {
         reading: "r1",
@@ -308,6 +343,35 @@ const readAloudExamples = {
     ],
   },
   "readAloud.stop": { params: [{ reading: "r1" }], result: [{}] },
+  "readAloud.configure": {
+    params: [{ customAddress: "https://speech.example/v1" }, { customAddress: null }],
+    result: [{}],
+  },
+  "readAloud.setKey": { params: [{ service: "xai", key: "example" }], result: [{}] },
+  "readAloud.useDictationKey": { params: [{ service: "groq" }], result: [{}] },
+  "readAloud.removeKey": { params: [{ service: "xai" }], result: [{}] },
+  "readAloud.consent": {
+    params: [
+      { service: "custom", address: "https://speech.example/v1", given: true },
+      { service: "xai", given: false },
+    ],
+    result: [{}],
+  },
+  "readAloud.cloudModels": {
+    params: [{ service: "elevenlabs" }],
+    result: [{ models: [{ id: "eleven_flash_v2_5", name: "Eleven Flash v2.5" }] }, { models: [] }],
+  },
+  "readAloud.cloudVoices": {
+    params: [
+      { service: "elevenlabs", model: "eleven_flash_v2_5" },
+      { service: "xai", model: null },
+    ],
+    result: [
+      { voices: [{ id: "JBFqnCBsd6RMkjVDRZzb", name: "George", note: "British, male" }] },
+      { voices: [{ id: "eve", name: "Eve" }] },
+      { voices: [] },
+    ],
+  },
 } as const;
 const mcpSource = { agent: "claudecode", file: ".claude.json" };
 const offered = {

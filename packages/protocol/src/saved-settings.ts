@@ -1,5 +1,5 @@
 import { cloudProviders } from "./dictation.ts";
-import { maxReadAloudSpeed, minReadAloudSpeed } from "./read-aloud.ts";
+import { maxReadAloudSpeed, minReadAloudSpeed, readAloudServices } from "./read-aloud.ts";
 
 const maxNames = 64;
 const maxNameLength = 64;
@@ -199,6 +199,26 @@ export const savedSettings = {
   "conversation.pause": everywhere(oneOf([600, 900, 1200, 1800], 900)),
   "conversation.read": everywhere(oneOf(["full", "first"], "full")),
 
+  /**
+   * What reads aloud, or null until one is chosen: `readAloud.from` then says it, as an earlier
+   * version kept it.
+   */
+  "readAloud.with": everywhere(oneOf(["model", "cloud", "device", null], null)),
+  /** The cloud service, or null for the first one with a key. */
+  "readAloud.service": everywhere(oneOf([...readAloudServices, null], null)),
+  /** As `dictation.modelComputer` and `dictation.cloudComputer`. */
+  "readAloud.modelComputer": everywhere(computer(null)),
+  "readAloud.cloudComputer": everywhere(computer(null)),
+  /** The model and voice chosen for each cloud service, or null for what the service begins with. */
+  "readAloud.xaiVoice": everywhere(text(null)),
+  "readAloud.groqModel": everywhere(text(null)),
+  "readAloud.groqVoice": everywhere(text(null)),
+  "readAloud.openrouterModel": everywhere(text(null)),
+  "readAloud.openrouterVoice": everywhere(text(null)),
+  "readAloud.elevenlabsModel": everywhere(text(null)),
+  "readAloud.elevenlabsVoice": everywhere(text(null)),
+  "readAloud.customModel": everywhere(text(null)),
+  "readAloud.customVoice": everywhere(text(null)),
   /**
    * The computer whose model speaks, `local` for the one the app runs on, or `device` for a voice of
    * the device itself.

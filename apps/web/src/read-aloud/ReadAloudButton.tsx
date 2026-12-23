@@ -1,37 +1,16 @@
 import { Square, Volume2 } from "lucide-react";
-import { useContext, useSyncExternalStore } from "react";
+import { useContext } from "react";
 import { openSettings } from "../shell/overlays";
-import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
-import { chosenVoice, deviceVoice } from "./choice";
+import { readSavedSetting } from "../saved-settings/store";
+import { useVoice } from "./choice";
 import { ReadingSession, usePlayerState, useReadAloud } from "./context";
-import { deviceSpeech, voiceFor } from "./device";
-import type { ReadAloudSource } from "./source";
 import { spokenUnits } from "./speech";
-
-const never = () => () => {};
-const none = () => undefined;
-
-/** Whether the chosen voice can read now. */
-export function useVoiceReady(source: ReadAloudSource | undefined, from: string): boolean {
-  const status = useSyncExternalStore(
-    source?.subscribe ?? never,
-    source?.status ?? none,
-    source?.status ?? none,
-  );
-  if (from === deviceVoice)
-    return (
-      voiceFor(deviceSpeech()?.getVoices() ?? [], readSavedSetting("readAloud.deviceVoice")) !==
-      undefined
-    );
-  return status?.status === "available" && status.state.model.download.state === "ready";
-}
 
 export function ReadAloudButton({ item, text }: { item: string; text: string }) {
   const tools = useReadAloud();
   const where = useContext(ReadingSession);
-  const [from] = useSavedSetting("readAloud.from");
   const state = usePlayerState();
-  const ready = useVoiceReady(tools?.sourceFor(from), from);
+  const voice = useVoice(where?.machine ?? "");
   if (!tools || !where) return null;
   const reading =
     state?.status !== "idle" &&
@@ -41,16 +20,17 @@ export function ReadAloudButton({ item, text }: { item: string; text: string }) 
   return (
     <button
       type="button"
-      title={ready || reading ? label : "Read aloud: choose a voice"}
+      title={voice.ready || reading ? label : "Read aloud: choose a voice"}
       aria-label={label}
       aria-pressed={reading}
       onClick={() => {
         if (reading) return tools.player.stop();
-        if (!ready) return openSettings("read-aloud");
+        const chosen = voice.read();
+        if (!chosen) return openSettings("read-aloud");
         tools.player.play({
           target: { session: where.session, item },
           units: spokenUnits(text, readSavedSetting("readAloud.skipCode")),
-          ...chosenVoice(),
+          ...chosen,
         });
       }}
       className="rounded-mark p-1 hover:bg-hover hover:text-primary"

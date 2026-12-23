@@ -19,6 +19,17 @@ export interface ReadAloudSource {
   download(): Promise<Outcome<void>>;
   cancelDownload(): Promise<Outcome<void>>;
   deleteModel(): Promise<Outcome<void>>;
+  configure(params: Params<"readAloud.configure">): Promise<Outcome<void>>;
+  setKey(params: Params<"readAloud.setKey">): Promise<Outcome<void>>;
+  useDictationKey(params: Params<"readAloud.useDictationKey">): Promise<Outcome<void>>;
+  removeKey(params: Params<"readAloud.removeKey">): Promise<Outcome<void>>;
+  consent(params: Params<"readAloud.consent">): Promise<Outcome<void>>;
+  cloudModels(
+    params: Params<"readAloud.cloudModels">,
+  ): Promise<Outcome<Result<"readAloud.cloudModels">>>;
+  cloudVoices(
+    params: Params<"readAloud.cloudVoices">,
+  ): Promise<Outcome<Result<"readAloud.cloudVoices">>>;
   start(params: Params<"readAloud.start">): Promise<Outcome<Result<"readAloud.start">>>;
   next(params: Params<"readAloud.next">): Promise<Outcome<Result<"readAloud.next">>>;
   stop(reading: string): void;
@@ -135,6 +146,13 @@ export function createReadAloudServerSource(server: DesktopServer): ReadAloudSou
     download: () => done("readAloud.download", {}),
     cancelDownload: () => done("readAloud.cancelDownload", {}),
     deleteModel: () => done("readAloud.deleteModel", {}),
+    configure: (params) => done("readAloud.configure", params),
+    setKey: (params) => done("readAloud.setKey", params),
+    useDictationKey: (params) => done("readAloud.useDictationKey", params),
+    removeKey: (params) => done("readAloud.removeKey", params),
+    consent: (params) => done("readAloud.consent", params),
+    cloudModels: (params) => request("readAloud.cloudModels", params),
+    cloudVoices: (params) => request("readAloud.cloudVoices", params),
     start: (params) => request("readAloud.start", params),
     next: (params) => request("readAloud.next", params),
     stop: (reading) => void request("readAloud.stop", { reading }),

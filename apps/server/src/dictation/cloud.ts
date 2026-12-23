@@ -10,7 +10,8 @@ import { readMachineName } from "../machine.ts";
 import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
 import { CloudAccess } from "./cloud-access.ts";
-import { createCloudTranscriber, ProviderReplyError, providers } from "./cloud-providers.ts";
+import { createCloudTranscriber, providers } from "./cloud-providers.ts";
+import { ProviderReplyError } from "./cloud-request.ts";
 import type { DictationHold } from "./dictation.ts";
 import type { DictationSettings } from "./settings.ts";
 
@@ -36,7 +37,7 @@ export class Cloud {
   readonly #active = new Map<AbortController, { choice: CloudChoice; events?: CloudEvents }>();
 
   constructor(folder: string, log: (line: string) => void, clock: SessionClock) {
-    this.access = new CloudAccess(folder, log);
+    this.access = new CloudAccess(folder, "dictation", log);
     this.#clock = clock;
   }
 

@@ -1,26 +1,47 @@
+import type { ReadAloudCloud, ReadAloudState } from "@whaleshark/protocol";
 import { useState, useSyncExternalStore } from "react";
-import { downloadPercent, formatSize } from "../dictation/display";
-import { computerOf, connectionTo, isConnected, oncePerComputer } from "../machines";
-import { useMachines } from "../machines/context";
+import { downloadPercent, formatSize } from "../dictation";
 import {
-  deviceVoice,
+  chosenConnection,
+  computerOf,
+  inSentence,
+  isConnected,
+  oncePerComputer,
+  sessionComputer,
+  useMachines,
+  useSessionMachine,
+} from "../machines";
+import {
+  chooseVoice,
+  serviceNames,
+  serviceReady,
+  shownService,
+  speedLabel,
   speeds,
+  unavailableLines,
+  useDeviceVoices,
   usePlayerState,
   useReadAloud,
-  useDeviceVoices,
+  useVoice,
+  useVoiceChoice,
   voiceFor,
-  speedLabel,
-  unavailableLines,
   type ReadAloudSource,
   type ReadAloudStatus,
+  type VoiceChoice,
 } from "../read-aloud";
-import { useSavedSetting } from "../saved-settings/store";
+import { useSavedSetting } from "../saved-settings";
 import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select, type SelectItem } from "../ui/Select";
 import { Switch } from "../ui/Switch";
+import { CloudVoice } from "./CloudVoice";
+import { ComputerRow } from "./ComputerRow";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+
+type MachineRow = ReturnType<typeof useMachines>["machines"][number];
+type ServiceState = ReadAloudCloud["services"][number];
 
 export const sampleText =
   "Here is how replies will sound. The build passed, and two tests were slow.";
@@ -37,96 +58,141 @@ function useStatus(source: ReadAloudSource | undefined): ReadAloudStatus | undef
   );
 }
 
+const kinds = [
+  { value: "model", label: "A model on a computer" },
+  { value: "cloud", label: "A cloud service" },
+  { value: "device", label: "This device's voice" },
+] as const;
+
+interface Places {
+  machines: readonly MachineRow[];
+  /** The connection chosen, `sessionComputer`, or null when the one chosen is gone. */
+  value: string | null;
+  machine: MachineRow | undefined;
+  sentence: string;
+}
+
+function usePlaces({ kind, cloudComputer, modelComputer }: VoiceChoice): Places {
+  const { machines } = useMachines();
+  const active = machines.filter((machine) => machine.active);
+  const rows = oncePerComputer(active, isConnected).toSorted(
+    (a, b) => Number(b.kind === "local") - Number(a.kind === "local"),
+  );
+  const session = useSessionMachine();
+  const computer = kind === "cloud" ? cloudComputer : modelComputer;
+  const chosen = chosenConnection(computer, active, isConnected);
+  const machine = active.find((row) => row.id === (chosen ?? session));
+  if (chosen === null)
+    return {
+      machines: rows,
+      value: sessionComputer,
+      machine: machine ?? rows[0],
+      sentence:
+        rows.length > 1
+          ? "the computer of the session"
+          : inSentence(machine?.name ?? "this connection"),
+    };
+  return {
+    machines: rows,
+    value: machine?.id ?? null,
+    machine,
+    sentence: machine ? inSentence(machine.name) : "a computer that is gone",
+  };
+}
+
+function whereTextGoes(
+  kind: VoiceChoice["kind"],
+  computer: string,
+  service: ServiceState | undefined,
+): string {
+  if (kind === "device") return "Text goes to the voice you choose on this device.";
+  if (kind === "model") return `Text goes to ${computer} and no further.`;
+  if (!service) return `Text goes to ${computer}, and from there to the service.`;
+  const name = serviceNames[service.id];
+  return serviceReady(service)
+    ? `Text goes to ${computer}, and from there to ${name}, which may cost money.`
+    : `Nothing is read aloud until ${name} has a key, is allowed${service.hasModels ? " and has a model" : ""}.`;
+}
+
 export function ReadAloudPage() {
   const tools = useReadAloud();
-  const { machines } = useMachines();
-  const [chosenFrom, setFrom] = useSavedSetting("readAloud.from");
-  const [modelVoice, setModelVoice] = useSavedSetting("readAloud.modelVoice");
-  const [ownVoice, setOwnVoice] = useSavedSetting("readAloud.deviceVoice");
-  const [speed, setSpeed] = useSavedSetting("readAloud.speed");
-  const [skipCode, setSkipCode] = useSavedSetting("readAloud.skipCode");
-  const deviceVoices = useDeviceVoices();
-  const player = usePlayerState();
-  const connections = oncePerComputer(
-    machines.filter((machine) => machine.active),
-    isConnected,
-  ).toSorted((a, b) => Number(b.kind === "local") - Number(a.kind === "local"));
-  const fromItems: SelectItem<string>[] = [
-    ...connections.map((machine) => ({
-      value: computerOf(machine),
-      label: machine.kind === "local" ? "This computer's model" : `${machine.name}'s model`,
-      ...(machine.kind === "local" && { note: machine.name }),
-    })),
-    ...(deviceVoices.length ? [{ value: deviceVoice, label: "This device's voice" }] : []),
-  ];
-  const chosen = connectionTo(chosenFrom, connections, isConnected);
-  const wanted = chosen ? computerOf(chosen) : chosenFrom;
-  const from = fromItems.some((item) => item.value === wanted) ? wanted : fromItems[0]?.value;
-  const source = from && from !== deviceVoice ? tools?.sourceFor(from) : undefined;
+  const session = useSessionMachine();
+  const choice = useVoiceChoice();
+  const places = usePlaces(choice);
+  const { kind } = choice;
+  const source =
+    kind === "device" || !places.machine ? undefined : tools?.sourceFor(places.machine.id);
   const status = useStatus(source);
   const state = status?.status === "available" ? status.state : undefined;
-  const voiceItems: SelectItem<string>[] =
-    from === deviceVoice
-      ? deviceVoices.map((voice) => ({
-          value: voice.voiceURI,
-          label: voice.name,
-          note: voice.localService ? voice.lang : `${voice.lang}, online`,
-        }))
-      : (state?.voices.map((voice) => ({
-          value: voice.id,
-          label: voice.name,
-          note: voice.language,
-        })) ?? []);
-  const voice =
-    from === deviceVoice
-      ? (voiceFor(deviceVoices, ownVoice)?.voiceURI ?? null)
-      : (modelVoice ?? voiceItems[0]?.value ?? null);
-  const ready = from === deviceVoice ? voice !== null : state?.model.download.state === "ready";
-  const sampling = player?.target?.item === sampleTarget.item;
-  const playing = sampling && player?.status !== "idle";
+  const service = state?.cloud && shownService(choice.service, state.cloud);
+  const [speed, setSpeed] = useSavedSetting("readAloud.speed");
+  const [skipCode, setSkipCode] = useSavedSetting("readAloud.skipCode");
 
   return (
     <SettingsPageBody>
-      <p className="text-muted">
-        Replies are read aloud with the voice chosen here, in this app. Text is read only by the
-        connection or device chosen.
-      </p>
+      <SettingsGroup label="Read with">
+        <SettingsRow
+          name="Read with"
+          control={(id) => (
+            <SegmentedControl
+              aria-labelledby={id}
+              options={kinds}
+              value={kind}
+              onValueChange={(next) => chooseVoice({ kind: next })}
+            />
+          )}
+        />
+        {kind !== "device" && (
+          <ComputerRow
+            computers={places.machines.map((machine) => ({
+              id: machine.id,
+              name: machine.name,
+              local: machine.kind === "local",
+              detail: isConnected(machine) ? undefined : "Not connected",
+            }))}
+            cloud={kind === "cloud"}
+            value={places.value}
+            onChange={(value) => {
+              const machine = places.machines.find((row) => row.id === value);
+              const computer = machine ? computerOf(machine) : sessionComputer;
+              chooseVoice(
+                kind === "cloud" ? { cloudComputer: computer } : { modelComputer: computer },
+              );
+            }}
+          />
+        )}
+        <p className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
+          {whereTextGoes(kind, places.sentence, service)}
+        </p>
+      </SettingsGroup>
       <SettingsGroup title="Voice">
-        <SettingsRow
-          name="Voice from"
-          description={
-            fromItems.length === 0 ? "No connection or voice of this device is available." : null
-          }
-          control={(id) => (
-            <Select
-              aria-labelledby={id}
-              items={fromItems}
-              value={from ?? null}
-              disabled={!fromItems.length}
-              onValueChange={setFrom}
-              className="w-64"
-            />
-          )}
-        />
-        {source && <ModelRow source={source} status={status} />}
-        <SettingsRow
-          name="Voice"
-          description={
-            from === deviceVoice && deviceVoices.length > 0 && voice === null
-              ? "No voice on this device works without the network. Choose one to use it."
-              : null
-          }
-          control={(id) => (
-            <Select
-              aria-labelledby={id}
-              items={voiceItems}
-              value={voice}
-              disabled={!voiceItems.length}
-              onValueChange={from === deviceVoice ? setOwnVoice : setModelVoice}
-              className="w-64"
-            />
-          )}
-        />
+        {kind === "device" ? (
+          <DeviceVoiceRow />
+        ) : !source || !state ? (
+          <UnavailableRow status={status} />
+        ) : kind === "model" ? (
+          <>
+            <ModelRow source={source} state={state} />
+            <ModelVoiceRow state={state} />
+          </>
+        ) : state.cloud && service ? (
+          <CloudVoice
+            key={places.machine?.id}
+            source={source}
+            cloud={state.cloud}
+            service={service}
+            machine={inSentence(places.machine?.name ?? "this connection")}
+            connection={places.machine?.id}
+          />
+        ) : (
+          <SettingsRow
+            name="Service"
+            description="This server cannot use a cloud service. Update it to read with one."
+            control={() => null}
+          />
+        )}
+      </SettingsGroup>
+      <SettingsGroup title="Reading">
         <SettingsRow
           name="Speed"
           control={(id) => (
@@ -146,40 +212,124 @@ export function ReadAloudPage() {
             <Switch aria-labelledby={id} checked={skipCode} onCheckedChange={setSkipCode} />
           )}
         />
-        <SettingsRow
-          name="Sample"
-          failure={sampling && player?.status === "idle" ? player.failure : null}
-          control={() => (
-            <Button
-              disabled={!tools || !from || (!ready && !playing)}
-              onClick={() => {
-                if (!tools || !from) return;
-                if (playing) return tools.player.stop();
-                tools.player.play({
-                  target: sampleTarget,
-                  units: [{ text: sampleText, leaf: 0 }],
-                  from,
-                  voice,
-                  speed,
-                });
-              }}
-            >
-              {playing ? "Stop" : "Play a sample"}
-            </Button>
-          )}
-        />
+        <SampleRow session={session} />
       </SettingsGroup>
     </SettingsPageBody>
   );
 }
 
-function ModelRow({
-  source,
-  status,
+function SampleRow({ session }: { session: string }) {
+  const tools = useReadAloud();
+  const player = usePlayerState();
+  const voice = useVoice(session);
+  const sampling = player?.target?.item === sampleTarget.item;
+  const playing = sampling && player?.status !== "idle";
+  return (
+    <SettingsRow
+      name="Sample"
+      failure={sampling && player?.status === "idle" ? player.failure : null}
+      control={() => (
+        <Button
+          disabled={!tools || (!voice.ready && !playing)}
+          onClick={() => {
+            if (playing) return tools?.player.stop();
+            const chosen = voice.read();
+            if (!chosen) return;
+            tools?.player.play({
+              target: sampleTarget,
+              units: [{ text: sampleText, leaf: 0 }],
+              ...chosen,
+            });
+          }}
+        >
+          {playing ? "Stop" : "Play a sample"}
+        </Button>
+      )}
+    />
+  );
+}
+
+function VoiceRow({
+  items,
+  value,
+  description,
+  onChange,
 }: {
-  source: ReadAloudSource;
-  status: ReadAloudStatus | undefined;
+  items: SelectItem<string>[];
+  value: string | null;
+  description?: string | null;
+  onChange: (voice: string) => void;
 }) {
+  return (
+    <SettingsRow
+      name="Voice"
+      description={description}
+      control={(id) => (
+        <Select
+          aria-labelledby={id}
+          items={items}
+          value={value}
+          disabled={!items.length}
+          onValueChange={onChange}
+          className="w-64"
+        />
+      )}
+    />
+  );
+}
+
+function DeviceVoiceRow() {
+  const [chosen, choose] = useSavedSetting("readAloud.deviceVoice");
+  const voices = useDeviceVoices();
+  const voice = voiceFor(voices, chosen)?.voiceURI ?? null;
+  return (
+    <VoiceRow
+      items={voices.map((each) => ({
+        value: each.voiceURI,
+        label: each.name,
+        note: each.localService ? each.lang : `${each.lang}, online`,
+      }))}
+      value={voice}
+      description={
+        !voices.length
+          ? "This device has no voice."
+          : voice === null
+            ? "No voice on this device works without the network. Choose one to use it."
+            : null
+      }
+      onChange={choose}
+    />
+  );
+}
+
+function ModelVoiceRow({ state }: { state: ReadAloudState }) {
+  const [chosen, choose] = useSavedSetting("readAloud.modelVoice");
+  return (
+    <VoiceRow
+      items={state.voices.map((voice) => ({
+        value: voice.id,
+        label: voice.name,
+        note: voice.language,
+      }))}
+      value={chosen ?? state.voices[0]?.id ?? null}
+      onChange={choose}
+    />
+  );
+}
+
+function UnavailableRow({ status }: { status: ReadAloudStatus | undefined }) {
+  return (
+    <SettingsRow
+      name="Voice"
+      description={
+        unavailableLines[status?.status === "unavailable" ? status.reason : "not-connected"]
+      }
+      control={() => null}
+    />
+  );
+}
+
+function ModelRow({ source, state }: { source: ReadAloudSource; state: ReadAloudState }) {
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function run(action: () => Promise<Outcome<void>>) {
@@ -189,17 +339,7 @@ function ModelRow({
     setBusy(false);
     if (!outcome.ok) setFailure(outcome.failure.message);
   }
-  if (!status || status.status !== "available")
-    return (
-      <SettingsRow
-        name="Model"
-        description={
-          unavailableLines[status?.status === "unavailable" ? status.reason : "subscribing"]
-        }
-        control={() => null}
-      />
-    );
-  const { model, engine } = status.state;
+  const { model, engine } = state;
   const { download } = model;
   const facts = `${model.name} · ${formatSize(model.bytes)} · ${model.licence}`;
   const line =

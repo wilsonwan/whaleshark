@@ -17,7 +17,8 @@ should be and what must stay as it is.
   desktop you can open another page while you speak. A bar at the top shows that Whaleshark listens and
   which session it writes to. Press **Go back** to see the text, or **Stop** when you are done. The text
   waits in its box until you send it.
-- Press **+**, then **Voice conversation** to talk and hear the answers.
+- Press **+**, then **Voice conversation** to talk and hear the answers. In **Settings**, then
+  **Read aloud**, choose what reads: a model on a computer, a cloud service, or this device's voice.
 
 ## Answer the agent
 

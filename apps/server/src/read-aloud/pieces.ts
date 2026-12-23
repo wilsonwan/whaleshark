@@ -48,11 +48,11 @@ function cutAt(text: string, piece: Piece, limit: number): number {
   return piece.start + (space > 0 ? space : limit);
 }
 
-function shortened(text: string, piece: Piece): Piece[] {
+function shortened(text: string, piece: Piece, longest: number): Piece[] {
   const out: Piece[] = [];
   let rest: Piece | undefined = piece;
-  while (rest && rest.end - rest.start > longPiece) {
-    const cut = cutAt(text, rest, longPiece);
+  while (rest && rest.end - rest.start > longest) {
+    const cut = cutAt(text, rest, longest);
     const head = trimmed(text, rest.start, cut);
     if (head) out.push(head);
     rest = trimmed(text, cut, rest.end);
@@ -73,17 +73,37 @@ function quickFirst(text: string, piece: Piece): Piece[] {
 }
 
 /**
- * The text cut into sentences, in order, none crossing a line break, each at most `longPiece`
+ * The text cut into sentences, in order, none crossing a line break, each at most `longest`
  * long, the first short enough to be made quickly. Offsets are in UTF-16 code units.
  */
-export function piecesOf(text: string): Piece[] {
+export function piecesOf(text: string, longest = longPiece): Piece[] {
   const pieces: Piece[] = [];
   let start = 0;
   for (const line of text.split("\n")) {
     for (const sentence of sentences(text, start, start + line.length))
-      pieces.push(...shortened(text, sentence));
+      pieces.push(...shortened(text, sentence, longest));
     start += line.length + 1;
   }
   const [first, ...rest] = pieces;
   return first ? [...quickFirst(text, first), ...rest] : [];
+}
+
+/**
+ * The same pieces with neighbours of one line put together up to `longest`, so that a voice asked
+ * over the network gets fewer requests. The first stays as it is, to be heard early.
+ */
+export function joined(text: string, pieces: readonly Piece[], longest: number): Piece[] {
+  const out: Piece[] = [];
+  for (const piece of pieces) {
+    const last = out.at(-1);
+    if (
+      out.length > 1 &&
+      last &&
+      piece.end - last.start <= longest &&
+      !text.slice(last.end, piece.start).includes("\n")
+    )
+      last.end = piece.end;
+    else out.push({ ...piece });
+  }
+  return out;
 }

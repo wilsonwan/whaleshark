@@ -1,9 +1,57 @@
-import { readAloudSampleRate, type ReadAloudState } from "@whaleshark/protocol";
+import {
+  readAloudSampleRate,
+  type ReadAloudCloud,
+  type ReadAloudService,
+  type ReadAloudState,
+} from "@whaleshark/protocol";
 import { failed, ok } from "../sessions";
 import type { ReadAloudSource, ReadAloudStatus } from "./source";
 
 /** How long the sample voice takes to say one character. */
 const msPerCharacter = 55;
+
+const service = (
+  id: ReadAloudService,
+  model: string | null,
+  voice: string | null,
+  hasModels = true,
+) => ({ id, keySet: false, consented: false, hasModels, model, voice });
+
+const sampleCloud: ReadAloudCloud = {
+  customAddress: null,
+  services: [
+    service("xai", null, "eve", false),
+    service("groq", "canopylabs/orpheus-v1-english", "hannah"),
+    service("openrouter", null, null),
+    {
+      ...service("elevenlabs", "eleven_flash_v2_5", "george"),
+      keySet: true,
+      consented: true,
+    },
+    service("custom", null, null),
+  ],
+};
+
+const sampleModels: Partial<Record<ReadAloudService, { id: string; name: string }[]>> = {
+  groq: [{ id: "canopylabs/orpheus-v1-english", name: "Orpheus English" }],
+  openrouter: [{ id: "hexgrad/kokoro-82m", name: "Kokoro 82M" }],
+  elevenlabs: [
+    { id: "eleven_flash_v2_5", name: "Eleven Flash v2.5" },
+    { id: "eleven_multilingual_v2", name: "Eleven Multilingual v2" },
+  ],
+};
+
+const sampleVoices: Partial<
+  Record<ReadAloudService, { id: string; name: string; note?: string }[]>
+> = {
+  xai: [{ id: "eve", name: "Eve" }],
+  groq: [{ id: "hannah", name: "Hannah" }],
+  openrouter: [{ id: "af_heart", name: "af_heart" }],
+  elevenlabs: [
+    { id: "george", name: "George", note: "british, male" },
+    { id: "sarah", name: "Sarah", note: "american, female" },
+  ],
+};
 
 const sampleState: ReadAloudState = {
   model: {
@@ -19,6 +67,7 @@ const sampleState: ReadAloudState = {
     { id: "am_michael", name: "Michael", language: "American English" },
   ],
   engine: { state: "stopped" },
+  cloud: sampleCloud,
 };
 
 /** Silence as base64 PCM, in whole groups of three samples, which are six bytes. */
@@ -30,17 +79,30 @@ function silence(characters: number, speed: number): string {
 
 /** A voice that says nothing, at the pace of speech, for sample data and tests. */
 export function createMockReadAloud(): ReadAloudSource {
-  let status: ReadAloudStatus = { status: "available", state: sampleState };
+  let state = sampleState;
+  let status: ReadAloudStatus = { status: "available", state };
   const listeners = new Set<() => void>();
   const readings = new Map<
     string,
     { text: string; pieces: { start: number; end: number }[]; next: number; speed: number }
   >();
   let count = 0;
-  const publish = (state: ReadAloudState) => {
+  const publish = (change: Partial<ReadAloudState>) => {
+    state = { ...state, ...change };
     status = { status: "available", state };
     for (const listener of listeners) listener();
+    return Promise.resolve(ok(undefined));
   };
+  const cloud = () => state.cloud ?? sampleCloud;
+  const change = (id: ReadAloudService, next: { keySet?: boolean; consented?: boolean }) =>
+    publish({
+      cloud: {
+        ...cloud(),
+        services: cloud().services.map((entry) =>
+          entry.id === id ? { ...entry, ...next } : entry,
+        ),
+      },
+    });
   return {
     sample: true,
     status: () => status,
@@ -50,15 +112,19 @@ export function createMockReadAloud(): ReadAloudSource {
         listeners.delete(listener);
       };
     },
-    download: () => {
-      publish({ ...sampleState, model: { ...sampleState.model, download: { state: "ready" } } });
-      return Promise.resolve(ok(undefined));
-    },
+    download: () => publish({ model: { ...state.model, download: { state: "ready" } } }),
     cancelDownload: () => Promise.resolve(ok(undefined)),
-    deleteModel: () => {
-      publish({ ...sampleState, model: { ...sampleState.model, download: { state: "absent" } } });
-      return Promise.resolve(ok(undefined));
+    deleteModel: () => publish({ model: { ...state.model, download: { state: "absent" } } }),
+    async configure({ customAddress }) {
+      if (customAddress !== cloud().customAddress) await change("custom", { consented: false });
+      return publish({ cloud: { ...cloud(), customAddress } });
     },
+    setKey: ({ service }) => change(service, { keySet: true }),
+    useDictationKey: ({ service }) => change(service, { keySet: true }),
+    removeKey: ({ service }) => change(service, { keySet: false }),
+    consent: ({ service, given }) => change(service, { consented: given }),
+    cloudModels: ({ service }) => Promise.resolve(ok({ models: sampleModels[service] ?? [] })),
+    cloudVoices: ({ service }) => Promise.resolve(ok({ voices: sampleVoices[service] ?? [] })),
     start({ text, speed }) {
       const pieces: { start: number; end: number }[] = [];
       for (const match of text.matchAll(/[^\n.!?]+[.!?]*/g)) {
