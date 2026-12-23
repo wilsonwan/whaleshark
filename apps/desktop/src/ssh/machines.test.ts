@@ -15,7 +15,7 @@ import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
 import type { FindWay, Way } from "./join";
 import type { KnownKeys } from "./known-keys";
-import { MachineRegistry } from "./machines";
+import { MachineRegistry, type RegistryOptions } from "./machines";
 import { OwnSshFiles } from "./own-files";
 import { MachineStore, storeFileName } from "./store";
 import { temporaryFolder } from "./test-support";
@@ -58,6 +58,7 @@ interface Options {
   raw?: string;
   findWay?: FindWay;
   knownKeys?: KnownKeys;
+  target?: RegistryOptions["target"];
   files?: OwnSshFiles;
 }
 
@@ -110,6 +111,7 @@ function setup(options: Options = {}) {
     pollMs: onlinePollMs,
     ...(options.findWay && { findWay: options.findWay }),
     ...(options.knownKeys && { knownKeys: options.knownKeys }),
+    ...(options.target && { target: options.target }),
     ...(options.files && { files: options.files }),
     deviceName: () => "Bellows",
   });
@@ -1345,6 +1347,44 @@ describe("the id of a server", () => {
     });
     await reply;
     expect(ids(t)).toEqual([server]);
+  });
+});
+
+describe("the trusted way to a computer", () => {
+  const pinned = [{ type: "ssh-ed25519", encoded: "AAAA" }];
+  const known = [{ type: "ssh-ed25519", encoded: "BBBB" }];
+
+  function trusting(entry: MachineEntry, proxy = false) {
+    return setup({
+      entries: [entry],
+      knownKeys: async () => known,
+      target: async ({ host }) => ({ hostname: `${host}.example`, port: 2222, proxy }),
+    }).registry;
+  }
+
+  test("has the address ssh goes to, with the keys this computer accepted there", async () => {
+    const entry = machine(1);
+    expect(await trusting(entry).trustedWay(entry.id)).toEqual({
+      addresses: [{ address: `${entry.host}.example`, port: 2222 }],
+      hostKeys: known,
+    });
+  });
+
+  test("has the pinned keys of a computer of the list and no other", async () => {
+    const entry = machine(1, { hostKeys: pinned, user: "ada" });
+    expect(await trusting(entry).trustedWay(entry.id)).toMatchObject({ hostKeys: pinned });
+  });
+
+  test("has no address when another computer is in between", async () => {
+    const entry = machine(1);
+    expect(await trusting(entry, true).trustedWay(entry.id)).toEqual({
+      addresses: [],
+      hostKeys: known,
+    });
+  });
+
+  test("is unknown for this computer itself", async () => {
+    expect(await trusting(machine(1)).trustedWay("local")).toBeUndefined();
   });
 });
 

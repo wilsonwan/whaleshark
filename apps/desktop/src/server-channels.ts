@@ -28,6 +28,7 @@ export const machinesChannels = {
   chosen: "machines:chosen",
   describe: "machines:describe",
   reached: "machines:reached",
+  trustedWay: "machines:trusted-way",
   check: "machines:check",
   storeProblem: "machines:store-problem",
   device: "machines:device",

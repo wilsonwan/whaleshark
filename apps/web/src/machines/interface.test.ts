@@ -324,6 +324,28 @@ describe("the actions", () => {
     expect(await machines.reached(id)).toBeUndefined();
   });
 
+  test("the trusted way keeps what another computer can use, and is absent from older apps", async () => {
+    const { raw } = rawMachines();
+    expect(readMachines(raw)!.trustedWay).toBeUndefined();
+    const trustedWay = vi.fn(async (_id: unknown): Promise<unknown> => undefined);
+    const machines = readMachines({ ...raw, trustedWay })!;
+    const address = { address: "192.0.2.7", port: 22 };
+    const key = (index: number) => ({ type: "ssh-ed25519", encoded: `KEY${index}` });
+    const keys = Array.from({ length: 9 }, (_, index) => key(index));
+    trustedWay.mockResolvedValueOnce({
+      addresses: [{ address: "fe80::1%eth0", port: 22 }, address],
+      hostKeys: [{ type: "ssh ed", encoded: "x" }, ...keys],
+    });
+    expect(await machines.trustedWay!(id)).toEqual({
+      addresses: [address],
+      hostKeys: keys.slice(0, 8),
+    });
+    expect(trustedWay).toHaveBeenCalledWith(id);
+    expect(await machines.trustedWay!(id)).toBeUndefined();
+    trustedWay.mockRejectedValueOnce(new Error("bridge"));
+    expect(await machines.trustedWay!(id)).toBeUndefined();
+  });
+
   test("the error of a view is cut to the limit", async () => {
     const { raw } = rawMachines();
     raw.describe.mockResolvedValueOnce({ error: "é".repeat(maxNoteLength + 5) });

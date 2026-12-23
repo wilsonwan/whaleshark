@@ -1,7 +1,7 @@
 import { useRef, useSyncExternalStore } from "react";
 import { type InStep, ownSync } from "./sync";
 
-export { type Kept, ownKept } from "./kept";
+export { createKept, type Kept, ownKept } from "./kept";
 export { JoinedNotice } from "./JoinedNotice";
 export { MetNotice } from "./MetNotice";
 export { changedOnAnotherDevice, markSeen, seenBeside } from "./seen";

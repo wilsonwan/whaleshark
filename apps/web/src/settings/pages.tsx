@@ -11,6 +11,7 @@ import {
   MessagesSquare,
   Mic,
   Plug,
+  Router,
   Server,
   SlidersHorizontal,
   Volume2,
@@ -20,6 +21,7 @@ import {
 import type { ReactNode } from "react";
 import { AgentsPage } from "../agents";
 import type { DesktopPlatform } from "../desktop";
+import { HubPage } from "../hub";
 import { LicencesPage, OwnLicencePage } from "../licences";
 import { McpPage } from "../mcp";
 import type { SettingsPage } from "../shell";
@@ -158,6 +160,14 @@ const categories: readonly Category[] = [
         terms: "machines computers rename name local remote ssh android pair phone",
         holdsAll: true,
         render: () => <ConnectionsPage />,
+      },
+      {
+        id: "hub",
+        icon: Router,
+        title: "Hub",
+        terms: "phone notifications notices always on server collect sleep background",
+        holdsAll: true,
+        render: () => <HubPage />,
       },
       {
         id: "windows",

@@ -12,6 +12,7 @@ export type SettingsPage =
   | "shortcuts"
   | "notifications"
   | "connections"
+  | "hub"
   | "windows"
   | "agent-tools"
   | "projects"

@@ -4,6 +4,7 @@ import { Select } from "../ui/SearchSelect";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { confirmations, type Confirmation } from "./confirmations";
+import { SameEverywhereSetting } from "./SameEverywhereSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { PixelSetting, ZoomSetting } from "./SizeSettings";
 import { SidebarEntriesSetting } from "./SidebarEntriesSetting";
@@ -75,17 +76,6 @@ export function GeneralPage() {
         ))}
       </SettingsGroup>
     </SettingsPageBody>
-  );
-}
-
-function SameEverywhereSetting() {
-  const [on, setOn] = useSavedSetting("sameEverywhere");
-  return (
-    <SettingsRow
-      name="Same settings on all my devices"
-      description="Sizes, the microphone and notifications stay as they are on this device"
-      control={(id) => <Switch aria-labelledby={id} checked={on} onCheckedChange={setOn} />}
-    />
   );
 }
 

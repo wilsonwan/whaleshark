@@ -142,6 +142,7 @@ export function installMachinesBridge(
   answer(machinesChannels.chosen, () => machines.chosen());
   answer(machinesChannels.describe, (id) => machines.describe(id));
   answer(machinesChannels.reached, (id) => machines.reached(id));
+  answer(machinesChannels.trustedWay, (id) => machines.trustedWay(id));
   answer(machinesChannels.check, (id, step) => machines.check(id, step));
   answer(machinesChannels.storeProblem, () => machines.storeProblem());
   answer(machinesChannels.device, () => machines.device());

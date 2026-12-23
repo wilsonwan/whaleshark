@@ -110,6 +110,7 @@ describe("hello and states", () => {
         "other-computers",
         "git-folders",
         "github-repositories",
+        "hub",
         "clientRequests",
         "browserActions",
         "grown-items",

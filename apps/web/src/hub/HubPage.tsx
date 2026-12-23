@@ -1,0 +1,451 @@
+import { X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { GuideLink } from "../help";
+import { ConnectionIcon, useMachines } from "../machines";
+import { useSavedSetting } from "../saved-settings";
+import { agoText, useMinuteClock } from "../sessions";
+import { SameEverywhereSetting, SettingsGroup, SettingsPageBody } from "../settings";
+import { openSettings } from "../shell";
+import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { Command } from "../ui/Command";
+import { Dialog, DialogClose } from "../ui/Dialog";
+import { IconButton } from "../ui/IconButton";
+import type { NamedComputer } from "./choice";
+import type { HubComputers, HubPicture } from "./computers";
+import { useChosenHub, useHub, useHubPicture } from "./context";
+import { asHub, candidates, placesOf, type Place } from "./words";
+
+const another = "Another computer";
+
+export function HubPage() {
+  const hub = useHub();
+  return (
+    <SettingsPageBody>
+      <p className="text-ui text-muted">
+        A hub is one of your computers that is always on. It collects the notices of the others, so
+        that your phone gets them also when its app is closed and nothing is working. This app needs
+        no hub. <GuideLink page="docs/hub.md">More about the hub</GuideLink>
+      </p>
+      {hub ? (
+        <Hub hub={hub} />
+      ) : (
+        <p className="text-muted">
+          This window shows sample data. It is not connected to a server.
+        </p>
+      )}
+      <SettingsGroup title="What the hub can see">
+        <Words>
+          The titles and short texts of these notices, and which computer sent them. It cannot open
+          your other computers or answer for you.
+        </Words>
+      </SettingsGroup>
+      {hub ? <TurnOff hub={hub} /> : null}
+    </SettingsPageBody>
+  );
+}
+
+function Hub({ hub }: { hub: HubComputers }) {
+  const [isShared] = useSavedSetting("sameEverywhere");
+  const { computer, used, left } = useChosenHub(hub);
+  const picture = useHubPicture(hub);
+  const [isChanging, setChanging] = useState(false);
+  if (!isShared)
+    return (
+      <SettingsGroup label="Shared settings">
+        <Words>Your computers hear which one is the hub through your shared settings.</Words>
+        <SameEverywhereSetting />
+      </SettingsGroup>
+    );
+  const choose = (id: string) => {
+    setChanging(false);
+    void hub.choose(id);
+  };
+  return (
+    <>
+      {computer !== null && used === null ? (
+        <ChosenElsewhere hub={hub} computer={computer} />
+      ) : null}
+      {used !== null ? (
+        <>
+          <Used
+            hub={hub}
+            computer={used}
+            picture={picture}
+            onChange={isChanging ? undefined : () => setChanging(true)}
+          />
+          <Computers hub={hub} computer={used} picture={picture} />
+        </>
+      ) : null}
+      {used === null || isChanging ? (
+        <Candidates
+          chosen={computer}
+          picture={picture}
+          onChoose={choose}
+          onCancel={isChanging ? () => setChanging(false) : undefined}
+        />
+      ) : null}
+      <Unclean hub={hub} computer={computer} picture={picture} left={left} />
+    </>
+  );
+}
+
+function Words({ children }: { children: ReactNode }) {
+  return <p className="px-3.5 text-ui text-muted">{children}</p>;
+}
+
+function Failure({ children }: { children: ReactNode }) {
+  return <p className="px-3.5 text-small text-error wrap-anywhere">{children}</p>;
+}
+
+function ChosenElsewhere({ hub, computer }: { hub: HubComputers; computer: string }) {
+  const { machines } = useMachines();
+  const name = hub.nameOf(computer) ?? another;
+  const isOwn = machines.some(({ serverId }) => serverId === computer);
+  return (
+    <SettingsGroup title={`${name} is chosen as the hub`}>
+      <Words>
+        It was chosen on another of your devices.{" "}
+        {isOwn
+          ? "This app does not use it yet."
+          : "This app has no connection to it. Add one to use it here."}
+      </Words>
+      <div className="px-3.5 pt-2">
+        {isOwn ? (
+          <Button variant="primary" onClick={() => void hub.choose(computer)}>
+            Use it in this app
+          </Button>
+        ) : (
+          <Button onClick={() => openSettings("connections")}>Open Connections</Button>
+        )}
+      </div>
+    </SettingsGroup>
+  );
+}
+
+function Used({
+  hub,
+  computer,
+  picture,
+  onChange,
+}: {
+  hub: HubComputers;
+  computer: string;
+  picture: HubPicture;
+  onChange: (() => void) | undefined;
+}) {
+  const state = picture.states.get(computer);
+  return (
+    <SettingsGroup
+      title={`${hub.nameOf(computer) ?? another} is the hub`}
+      actions={onChange ? <Button onClick={onChange}>Choose another computer</Button> : null}
+    >
+      <Words>{state ? asHub(state) : "Not connected"}</Words>
+      {state?.problem ? <Failure>{state.problem}</Failure> : null}
+    </SettingsGroup>
+  );
+}
+
+function Computers({
+  hub,
+  computer,
+  picture,
+}: {
+  hub: HubComputers;
+  computer: string;
+  picture: HubPicture;
+}) {
+  const now = useMinuteClock();
+  useMachines();
+  const [removing, setRemoving] = useState<NamedComputer>();
+  const places = placesOf(computer, hub.known(), picture, (time) => agoText(time, now));
+  const state = picture.states.get(computer);
+  const removed = state?.removed ?? [];
+  return (
+    <>
+      <SettingsGroup title="Computers that send their notices">
+        {places.length ? (
+          places.map((place) => (
+            <PlaceRow
+              key={place.computer}
+              place={place}
+              onRetry={() => void hub.join(place.computer)}
+              onRemove={state && place.isMember ? () => setRemoving(place) : undefined}
+            />
+          ))
+        ) : (
+          <Words>No other computer. The hub tells your phone of its own sessions.</Words>
+        )}
+      </SettingsGroup>
+      {removed.length ? (
+        <SettingsGroup title="Removed" caption="These send nothing to the hub">
+          {removed.map((gone) => {
+            const name = hub.nameOf(gone.computer) ?? gone.name;
+            const isConnected = picture.states.has(gone.computer);
+            return (
+              <ComputerLine
+                key={gone.computer}
+                name={name}
+                detail={isConnected ? undefined : "Not connected"}
+                end={
+                  <Button
+                    aria-label={`Add ${name} to the hub`}
+                    disabled={!isConnected || picture.joining.has(gone.computer)}
+                    onClick={() => void hub.join(gone.computer, true)}
+                  >
+                    Add
+                  </Button>
+                }
+              />
+            );
+          })}
+        </SettingsGroup>
+      ) : null}
+      {removing ? (
+        <RemoveFromHub hub={hub} computer={removing} onClose={() => setRemoving(undefined)} />
+      ) : null}
+    </>
+  );
+}
+
+function ComputerLine({
+  icon,
+  name,
+  mark,
+  detail,
+  end,
+}: {
+  icon?: ReactNode;
+  name: string;
+  mark?: ReactNode;
+  detail?: string | undefined;
+  end?: ReactNode;
+}) {
+  return (
+    <div role="group" aria-label={name} className="flex min-h-11 items-center gap-3 px-3.5 py-1.5">
+      {icon}
+      <div className="flex min-w-0 flex-1 flex-col wrap-anywhere">
+        <span className="flex items-center gap-2 text-ui">
+          {name}
+          {mark}
+        </span>
+        {detail ? <span className="text-small text-muted">{detail}</span> : null}
+      </div>
+      {end}
+    </div>
+  );
+}
+
+function PlaceRow({
+  place: { name, text, problem, canRetry },
+  onRetry,
+  onRemove,
+}: {
+  place: Place;
+  onRetry: () => void;
+  onRemove: (() => void) | undefined;
+}) {
+  return (
+    <div className="flex flex-col">
+      <ComputerLine
+        name={name}
+        detail={text}
+        end={
+          <span className="flex items-center gap-2">
+            {canRetry ? (
+              <Button aria-label={`Try again with ${name}`} onClick={onRetry}>
+                Try again
+              </Button>
+            ) : null}
+            {onRemove ? (
+              <IconButton label={`Remove ${name} from the hub`} icon={<X />} onClick={onRemove} />
+            ) : null}
+          </span>
+        }
+      />
+      {problem ? (
+        <div className="flex flex-col gap-2 pb-2">
+          <Failure>{problem.message}</Failure>
+          {problem.command === undefined ? null : (
+            <div className="px-3.5 text-small">
+              <Command text={problem.command} />
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RemoveFromHub({
+  hub,
+  computer: { computer, name },
+  onClose,
+}: {
+  hub: HubComputers;
+  computer: NamedComputer;
+  onClose: () => void;
+}) {
+  const [isRemoving, setRemoving] = useState(false);
+  const [hasFailed, setFailed] = useState(false);
+  const remove = async () => {
+    setRemoving(true);
+    setFailed(false);
+    if (await hub.remove({ computer, name })) return onClose();
+    setRemoving(false);
+    setFailed(true);
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={onClose}
+      title={`Remove ${name} from the hub?`}
+      description={`Its notices then reach your phone only while the phone is connected to ${name} itself.`}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button variant="danger" disabled={isRemoving} onClick={() => void remove()}>
+            Remove
+          </Button>
+        </>
+      }
+    >
+      {hasFailed ? (
+        <p role="alert" className="text-small text-error">
+          The hub did not answer. Check that it is connected, then try again.
+        </p>
+      ) : null}
+    </Dialog>
+  );
+}
+
+function Candidates({
+  chosen,
+  picture,
+  onChoose,
+  onCancel,
+}: {
+  chosen: string | null;
+  picture: HubPicture;
+  onChoose: (computer: string) => void;
+  onCancel: (() => void) | undefined;
+}) {
+  const { machines } = useMachines();
+  const all = candidates(machines, picture).filter(
+    ({ computer }) => computer === undefined || computer !== chosen,
+  );
+  const best = chosen === null && all[0]?.isGood ? all[0] : undefined;
+  return (
+    <SettingsGroup
+      title={chosen === null ? "Choose the hub" : "Choose another computer"}
+      actions={onCancel ? <Button onClick={onCancel}>Cancel</Button> : null}
+    >
+      <Words>
+        Best is one that is never turned off, such as a small server at home. With a single
+        computer, choose that one.
+      </Words>
+      {all.map((one) => (
+        <ComputerLine
+          key={one.connection}
+          icon={
+            <ConnectionIcon
+              machine={one.connection}
+              className="size-4 shrink-0 stroke-[1.75] text-muted"
+            />
+          }
+          name={one.name}
+          mark={one === best ? <Badge variant="accent">Suggested</Badge> : null}
+          detail={one.detail}
+          end={
+            <Button
+              variant={one === best ? "primary" : "default"}
+              aria-label={`Choose ${one.name}`}
+              disabled={!one.canBe}
+              onClick={() => one.computer !== undefined && onChoose(one.computer)}
+            >
+              Choose
+            </Button>
+          }
+        />
+      ))}
+      {machines.length ? null : <Words>Add a connection first.</Words>}
+    </SettingsGroup>
+  );
+}
+
+/** What an earlier hub left behind on a computer, until that computer is connected again. */
+function Unclean({
+  hub,
+  computer,
+  picture,
+  left,
+}: {
+  hub: HubComputers;
+  computer: string | null;
+  picture: HubPicture;
+  left: readonly NamedComputer[];
+}) {
+  const problems = [...picture.states].flatMap(([id, { problem }]) =>
+    id === computer || problem === undefined ? [] : [{ id, problem }],
+  );
+  if (!left.length && !problems.length) return null;
+  return (
+    <SettingsGroup title="Still to clean up">
+      {left.map((one) => (
+        <ComputerLine
+          key={one.computer}
+          name={one.name}
+          detail={
+            picture.states.has(one.computer)
+              ? "Cleaning up…"
+              : "The earlier hub is taken off there when this app or your phone is next connected to it"
+          }
+        />
+      ))}
+      {problems.map(({ id, problem }) => (
+        <Failure key={id}>
+          {hub.nameOf(id) ?? another}: {problem}
+        </Failure>
+      ))}
+    </SettingsGroup>
+  );
+}
+
+function TurnOff({ hub }: { hub: HubComputers }) {
+  const [isShared] = useSavedSetting("sameEverywhere");
+  const { computer } = useChosenHub(hub);
+  const [isAsking, setAsking] = useState(false);
+  if (computer === null || !isShared) return null;
+  const name = hub.nameOf(computer) ?? another;
+  return (
+    <div>
+      <Button onClick={() => setAsking(true)}>Turn off the hub</Button>
+      {isAsking ? (
+        <Dialog
+          open
+          onOpenChange={() => setAsking(false)}
+          title="Turn off the hub on all your devices?"
+          description={`Your computers forget the way to ${name}, and ${name} lets them in no more. One that is not connected now does so when it is next connected.`}
+          footer={
+            <>
+              <DialogClose>
+                <Button>Cancel</Button>
+              </DialogClose>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setAsking(false);
+                  void hub.choose(null);
+                }}
+              >
+                Turn off
+              </Button>
+            </>
+          }
+        />
+      ) : null}
+    </div>
+  );
+}

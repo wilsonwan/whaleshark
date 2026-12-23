@@ -7,7 +7,7 @@ import {
 import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import { localMachine, localName } from "../server-state";
-import { checkSteps, type CheckStep, type StepResult } from "./check";
+import { checkSteps, type CheckStep, type StepResult, type Target } from "./check";
 import type { MachineView } from "./describe";
 import {
   checkEntry,
@@ -87,6 +87,8 @@ export interface Machines {
   describe(id: unknown): Promise<MachineView>;
   /** Where this computer reaches an SSH connection. Undefined for the local server. */
   reached(id: unknown): Promise<Reached | undefined>;
+  /** Undefined for the local server. */
+  trustedWay(id: unknown): Promise<TrustedWay | undefined>;
   /** One step of the check of an SSH connection. The local server has none to check. */
   check(id: unknown, step: unknown): Promise<StepResult>;
   storeProblem(): string | null;
@@ -94,6 +96,13 @@ export interface Machines {
   device(): { name: string; key: string } | undefined;
   /** Connects to a computer of the list, when this app gets in there. */
   join(listed: unknown, way: unknown): Promise<JoinResult>;
+}
+
+/** How this computer gets to another one, with the host keys that it accepts there already. */
+export interface TrustedWay {
+  /** Empty when another computer is in between. */
+  addresses: ListedComputer["addresses"];
+  hostKeys: HostKey[];
 }
 
 export type MachineServers = MachineRegistry["server"];
@@ -113,6 +122,8 @@ export interface RegistryOptions {
   pollMs?: number;
   findWay?: FindWay;
   knownKeys?: KnownKeys;
+  /** Where `ssh` goes for the entry, or why that cannot be read. */
+  target?: (entry: MachineEntry) => Promise<Target | string>;
   files?: OwnSshFiles;
   /** This computer's own name, for when no server here has one. */
   deviceName?: () => string;
@@ -644,6 +655,21 @@ export class MachineRegistry {
     return entry && this.#options.reached?.(entry);
   }
 
+  async trustedWay(id: unknown): Promise<TrustedWay | undefined> {
+    const entry = this.#link(id)?.entry;
+    if (!entry) return undefined;
+    const { target, knownKeys = async () => [] } = this.#options;
+    const [where, hostKeys] = await Promise.all([
+      target?.(entry),
+      entry.hostKeys ?? knownKeys(entry),
+    ]);
+    const direct = typeof where === "object" && !where.proxy;
+    return {
+      addresses: direct ? [{ address: where.hostname, port: where.port }] : [],
+      hostKeys,
+    };
+  }
+
   async check(id: unknown, step: unknown): Promise<StepResult> {
     const entry = this.#link(id)?.entry;
     if (!entry || !checkSteps.includes(step as CheckStep) || !this.#options.check)
@@ -769,6 +795,7 @@ export class MachineRegistry {
       chosen: () => this.#current?.id ?? null,
       describe: (id) => this.describe(id),
       reached: (id) => this.reached(id),
+      trustedWay: (id) => this.trustedWay(id),
       check: (id, step) => this.check(id, step),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
       device: () => this.device(),

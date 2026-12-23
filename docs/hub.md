@@ -1,0 +1,100 @@
+# The hub: notices also when nothing is open
+
+Your phone keeps a connection to a computer only while a session there works or needs you. When an
+automation starts at night, or you start a session on your desktop while the phone sleeps, the phone
+does not hear of it.
+
+A **hub** solves this. It is one of your own computers that is always on. Your other computers hand
+their notices to it, and the phone keeps one quiet connection to the hub instead of one to each
+computer. There is no account and no service of ours or of Google in the middle.
+
+You do not need a hub. Without one, everything works as before.
+
+## Which computer to choose
+
+Choose one that is never turned off, such as a small server at home. If you have only one computer,
+choose that one: your phone then hears of its sessions also when nothing was working before.
+
+- **A laptop or a desktop** can be the hub, but notices wait while it sleeps or is off.
+- **A Windows computer** works only for its own notices for now. Other computers cannot hand theirs
+  to it yet. The page says so before you choose.
+- Your other computers and your phone must be able to reach it: on the same network, or through
+  [Tailscale](connect-a-computer.md#from-outside-your-home).
+
+## Turn it on
+
+You can do this in the desktop app or on the phone. Both have the same page.
+
+1. Open **Settings**, then **Hub**.
+2. Choose a computer. The page marks one as **Suggested**. On the desktop, press **Choose** next to
+   it.
+
+The computers that the app is connected to join by themselves. One that is not connected now says
+**Joins when it is connected**, and does so the next time.
+
+The choice goes to your other devices with [your settings](same-settings-everywhere.md), so **Same
+settings on all my devices** must be on. Another device does not use the hub before you say so there:
+its **Hub** page names the computer. Press **Use it on this phone** or **Use it in this app**. If you
+did not choose that computer yourself, do not press it, and press **Turn off the hub**.
+
+## On the phone
+
+The phone needs two things from Android, and the **Hub** page asks for what is missing:
+
+- **Allow notifications**, to show you the notices.
+- **Allow background use**, so that Android does not cut the connection while the phone sleeps.
+
+Android shows a small lasting notification while the phone listens to the hub. It makes no sound. When
+the phone is in deep sleep, a notice can come some minutes late. The phone fetches what it missed, and
+the hub keeps notices for a day.
+
+Tap a notice to open its session. The phone then connects to that computer itself, so it must be able
+to reach it. Your answers never go through the hub.
+
+To stop this for one phone only, switch off **Get notices on this phone**.
+
+The desktop app does not use the hub for itself, because it is connected to your computers while it
+runs.
+
+## See who has joined
+
+The page lists your computers under **Computers that send their notices**:
+
+| You see                             | What it means                                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------------- |
+| **Reaches the hub**                 | It works                                                                                    |
+| **Last heard …**                    | It has joined. This device is not connected to it, so the hub says when it last heard of it |
+| **Joins when it is connected**      | Connect this device to that computer once                                                   |
+| **Joins when the hub is connected** | Connect this device to the hub once                                                         |
+| **Update its server to join**       | The server there is too old. Update it                                                      |
+| **Could not join**                  | The line below says why. Do what it says, then press **Try again**                          |
+| **Cannot reach the hub**            | The computer has no way to the hub. The line below says what helps                          |
+
+**This app has no host key for the hub** means that the desktop app cannot be sure which computer the
+hub is, so it does not pass its address on. Run `ssh` with the address of the hub once in a terminal,
+compare the fingerprint, and try again.
+
+Press the cross next to a computer to remove it. The hub takes nothing more from it at once. It stays
+away, also when you choose another hub, until you press **Add**.
+
+## What the hub can see and do
+
+- The hub sees the titles and short texts of the notices, and which computer sent them.
+- It has no key to your other computers. It cannot open them, read your code there or answer for you.
+- A computer that has joined can only hand over notices, and only in its own name. It cannot open the
+  hub or read the notices of others.
+
+So someone who takes over your hub can read these notices, hold them back, or invent some. They can do
+nothing on your other computers through it. When a notice surprises you, open the session: the app
+shows what the computer itself says.
+
+Each computer makes a key of its own for this and never sends the private half. The hub keeps the
+public half in `~/.ssh/authorized_keys`, on a line that allows nothing but handing over notices.
+
+## Turn it off, or choose another
+
+Open **Settings**, then **Hub**, and press **Turn off the hub**. This is for all your devices. The keys
+and lines go away on every computer that is connected. The page names the others under **Still to clean
+up**. They clean up by themselves when one of your apps is next connected to them.
+
+**Choose another computer** moves everything to the new hub.
