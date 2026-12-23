@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -339,11 +340,12 @@ private fun ForgeRows(
             }
     val waiting = shown.filter { overview.read(it) == null && overview.loading(it) }
     val failures = shown.mapNotNull { s -> overview.read(s)?.failure?.let { s to it } }
-    val (outside, failed) =
-        failures.partition { (s, failure) ->
+    val (elsewhere, broken) = failures.partition { (_, failure) -> failure.code in outsideGitHub }
+    val (unsigned, failed) =
+        broken.partition { (s, failure) ->
             failure.code == "forge_signed_out" && s.sessions.gitHub.offered
         }
-    val signedOut = outside.groupBy({ it.first.sessions }, { it.first })
+    val signedOut = unsigned.groupBy({ it.first.sessions }, { it.first })
     val offline = machines.filter { m ->
         !m.online && (!single || m.sources.any { s -> s in shown })
     }
@@ -469,6 +471,21 @@ private fun ForgeRows(
                 )
             }
         }
+        if (elsewhere.isNotEmpty())
+            item(key = "outside", contentType = "outside") {
+                if (single)
+                    Quiet(LineIcons.anvil, outsideText(elsewhere.first().second.code.orEmpty()))
+                else
+                    Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        ForgeQuiet(
+                            "Not on GitHub, so left out: " +
+                                elsewhere.joinToString { (s, _) ->
+                                    s.projectName.forgePlain().oneLine()
+                                } +
+                                "."
+                        )
+                    }
+            }
         items(
             failed,
             key = { (s, _) -> "failed-${s.machine}\u0000${s.project}" },
@@ -514,6 +531,13 @@ private fun ForgeRows(
         item(key = "end", contentType = "end") { Spacer(Modifier.height(12.dp)) }
     }
 }
+
+internal val outsideGitHub =
+    setOf(ErrorCodes.NO_REMOTE, ErrorCodes.NOT_A_REPOSITORY, "not_on_forge")
+
+internal fun outsideText(code: String) =
+    if (code == "not_on_forge") "This project is not on GitHub. Only GitHub is supported for now."
+    else "There is nothing on GitHub for this project yet."
 
 @Composable
 private fun GreyLine(text: String, tag: String, retry: () -> Unit) =

@@ -356,7 +356,10 @@ internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: 
             return
         }
         val update = if (failure.code == "unknown_method") " Update the server." else ""
-        Text(fileLabel(failure.message.shortenPulls() + update), inlineContent = marks)
+        val text =
+            if (failure.code in outsideGitHub) outsideText(failure.code.orEmpty())
+            else failure.message.shortenPulls() + update
+        Text(fileLabel(text), inlineContent = marks)
         Action("Try again", "retry-$part", enabled = enabled) { store.retry(part) }
     }
 }

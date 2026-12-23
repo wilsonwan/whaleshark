@@ -10,10 +10,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+/** The preferred mode, or else the nearest stricter one. Null when the agent offers neither. */
 internal fun startingMode(offers: List<OfferedMode>, preferred: String?): PermissionMode? {
     val limit = PermissionMode.entries.find { it.wire == preferred } ?: PermissionMode.FULL_ACCESS
-    return offers.lastOrNull { it.mode <= limit }?.mode ?: offers.firstOrNull()?.mode
+    return offers.lastOrNull { it.mode <= limit }?.mode
 }
+
+/** The project [id], made while the lists showed the project [under], if only one. */
+internal data class MadeProject(val id: String, val under: String?)
 
 internal data class StartChoices(
     val project: ProjectChoice?,
@@ -23,9 +27,17 @@ internal data class StartChoices(
     val choice: ModelChoice,
     val epoch: String?,
     val base: Base?,
+    /** The mode that [mode] stands for. */
+    val wanted: String? = null,
 ) {
     val attachmentProblem
         get() = draft.attachmentProblem(agent)
+
+    val modeProblem
+        get() =
+            if (agent == null || agent.offers().isEmpty() || mode != null) null
+            else
+                "${agent.displayName.oneLine()} does not offer ${wanted.orEmpty().modeName()}. Choose a permission level to start."
 }
 
 internal class NewSessionState(override val machine: MachineSessions) : Dictated {
@@ -60,7 +72,6 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     val waiting = WaitingFiles(input)
     private var projectId by mutableStateOf<String?>(null)
     private var agentId by mutableStateOf<String?>(null)
-    private var chosenMode by mutableStateOf<PermissionMode?>(null)
     private var chosen by mutableStateOf(ModelChoice())
     private var savedModel = false
     var unavailable by mutableStateOf(false)
@@ -93,12 +104,16 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     val modelAgent
         get() = agentId.takeIf { opened || pending != null }
 
-    private var lastAgent: String? = null
+    private var followed: KeptModel? = null
     var visit = 0
         private set
 
     var lastProject: String? = null
-    private var nextProject: String? = null
+
+    /** The project made or added last, where new sessions start until another is chosen. */
+    var made by mutableStateOf<MadeProject?>(null)
+        private set
+
     var pending by mutableStateOf<StartChoices?>(null)
         private set
 
@@ -190,28 +205,49 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val kept = proposal == null && !machine.drafts[key].empty && project(projectId) && visit > 1
         if (pending == null && !kept) {
             val list = directory.projectList(filter)
+            if (made?.under != filter) made = null
             projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject ?: newestProject()
             updateProjects(list.projects)
-            agentId = lastAgent
-            resetModel(lastAgent)
-            chosenMode = null
-            if (lastAgent == null)
-                preset()?.let {
-                    agentId = it.agent
-                    chosen = ModelChoice(it.model, it.thinkingLevel, it.fast)
-                    savedModel = false
-                }
+            followModel()
         }
         resume()
-        takeNextProject()
+        takeMadeProject()
         noteOrigin()
         machine.connection?.let(agents::refresh)
         observePlaces(fresh = true)
     }
 
-    private fun preset() =
-        (directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings)
-            ?.newSessionAgent
+    private fun settings(snapshot: DirectorySnapshot = directory) =
+        snapshot.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
+
+    /** Takes the agent and model chosen last, or else those that are set. */
+    private fun followModel() {
+        val kept = machine.kept.model
+        followed = kept
+        val agent = kept?.agent ?: settings()?.newSessionAgent?.agent
+        agentId = agent
+        resetModel(agent)
+        if (kept != null) {
+            chosen = kept.choice
+            savedModel = true
+        }
+    }
+
+    private fun keepModel(agent: String, choice: ModelChoice) {
+        val over = settings()?.agentDefault(agent).orEmpty()
+        val kept = KeptModel(agent, choice.copy(ultracode = false), over)
+        followed = kept
+        machine.keep(machine.kept.copy(model = kept))
+    }
+
+    private fun followDefaults() {
+        val settings = settings() ?: return
+        machine.keep(machine.kept.under(settings))
+        if (visit != 0 && pending == null && machine.kept.model != followed) {
+            followModel()
+            if (agents.cached.isNotEmpty()) updateAgents(agents.cached)
+        }
+    }
 
     private fun project(id: String?) = id != null && EntityKey("project", id) in directory.entities
 
@@ -267,8 +303,15 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.models.observe()
     }
 
-    /** Starts [agent] with the model saved for it, until the person chooses. */
+    /** Starts [agent] with the model set or saved for it, until the person chooses. */
     private fun resetModel(agent: String?) {
+        val preset = settings()?.newSessionAgent
+        if (preset != null && preset.agent == agent) {
+            chosen = ModelChoice(preset.model, preset.thinkingLevel, preset.fast)
+            savedModel = false
+            unavailable = false
+            return
+        }
         val saved = agent?.let { machine.agentPreferences.current?.get(it)?.startWith }
         chosen = ModelChoice(saved)
         savedModel = saved != null
@@ -303,6 +346,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         chosen = choice
         savedModel = false
         unavailable = false
+        keepModel(agent, choice)
     }
 
     private fun updateProjects(projects: List<ProjectChoice>) {
@@ -314,23 +358,24 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     fun updateDirectory(snapshot: DirectorySnapshot) {
         if (visit != 0 && EntityKey("project", projectId.orEmpty()) !in snapshot.entities)
             updateProjects(snapshot.projectList(null).projects)
+        followDefaults()
         resume()
-        takeNextProject()
+        takeMadeProject()
         noteOrigin()
         observePlaces()
     }
 
     private fun readyAgent(list: List<Agent>): Agent? {
         val preferences = machine.agentPreferences.current
-        return list.find {
-            it.id == agentId && it.state == AgentState.READY && !preferences.off(it.id)
-        } ?: list.firstOrNull { it.state == AgentState.READY && !preferences.off(it.id) }
+        val ready = list.filter { it.state == AgentState.READY && !preferences.off(it.id) }
+        return ready.find { it.id == agentId }
+            ?: ready.find { it.id == settings()?.newSessionAgent?.agent }
+            ?: ready.firstOrNull()
     }
 
     fun updateAgents(list: List<Agent>) {
+        if (visit != 0 && pending == null && machine.kept.model != followed) followModel()
         val agent = readyAgent(list)
-        if (agent?.id != agentId || agent?.offers().orEmpty().none { it.mode == chosenMode })
-            chosenMode = null
         if (agent?.id != agentId) resetModel(agent?.id)
         if (agent?.models != true && chosen.model != null)
             if (savedModel) dropSavedModel() else unavailable = true
@@ -340,19 +385,22 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     /** Lets the form be in a project that was just made, which the directory may not list yet. */
     fun startIn(project: String) {
-        nextProject = project
-        takeNextProject()
+        made = MadeProject(project, machine.project.value)
+        takeMadeProject()
     }
 
-    private fun takeNextProject() {
-        val project = nextProject ?: return
+    fun leaveMade() {
+        made = null
+    }
+
+    private fun takeMadeProject() {
+        val project = made?.id ?: return
         if (visit == 0 || pending != null || proposal != null || !project(project)) return
-        nextProject = null
         projectId = project
     }
 
     fun chooseProject(id: String) {
-        nextProject = null
+        made = null
         if (pending == null && EntityKey("project", id) in directory.entities) {
             machine.drafts.settle(key)
             proposal = null
@@ -372,12 +420,11 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             pending != null || agents.cached.none { it.id == agent && it.state == AgentState.READY }
         )
             return
-        if (agentId != agent) chosenMode = null
         agentId = agent
-        lastAgent = agent
         chosen = ModelChoice(model)
         savedModel = false
         unavailable = false
+        keepModel(agent, chosen)
         machine.connection?.let { connection ->
             machine.models.offered(connection, agent)?.let { checkModels(agent, it) }
         }
@@ -392,19 +439,23 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 agent.offers().any { it.mode == mode }
         ) {
             agentId = agent.id
-            chosenMode = mode
+            val over = settings()?.defaultPermissionMode.orEmpty()
+            machine.keep(machine.kept.copy(mode = KeptMode(mode, over)))
         }
     }
 
     fun edit(text: String) = input.edit(text)
 
-    private fun mode(agent: Agent?, snapshot: DirectorySnapshot): PermissionMode? {
-        val offers = agent?.offers().orEmpty()
-        val settings =
-            snapshot.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
-        return chosenMode?.takeIf { mode -> offers.any { it.mode == mode } }
-            ?: startingMode(offers, settings?.defaultPermissionMode)
+    private fun wantedMode(snapshot: DirectorySnapshot): String {
+        val settings = settings(snapshot)
+        val kept = if (settings == null) machine.kept else machine.kept.under(settings)
+        return kept.mode?.mode?.wire
+            ?: settings?.defaultPermissionMode
+            ?: PermissionMode.FULL_ACCESS.wire
     }
+
+    private fun mode(agent: Agent?, snapshot: DirectorySnapshot) =
+        startingMode(agent?.offers().orEmpty(), wantedMode(snapshot))
 
     fun choices(snapshot: DirectorySnapshot, list: ProjectList): StartChoices {
         pending?.let {
@@ -421,6 +472,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             chosen,
             snapshot.cursor?.epoch,
             worktree.base,
+            wantedMode(snapshot),
         )
     }
 
@@ -440,6 +492,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 agentId == agent.id &&
                 agent.state == AgentState.READY &&
                 agent in read.value &&
+                sent.modeProblem == null &&
                 sent.mode == mode(agent, snapshot) &&
                 sent.epoch == snapshot.cursor?.epoch &&
                 sent.base == worktree.base &&
@@ -458,7 +511,6 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             return false
         input.invalidatePicker()
         val origin = visit
-        lastAgent = agent.id
         input.focus(false)
         pending = sent
         failure = null
@@ -496,6 +548,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         failure =
                             "The session may have been created. Check the session list before starting again."
                     is StartResult.Started -> {
+                        made = null
                         machine.used(connection, agent.id, sent.choice)
                         finish(result, connection, sent.draft, origin)
                     }

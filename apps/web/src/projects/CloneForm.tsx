@@ -16,7 +16,14 @@ import { PathText } from "../git/PathText";
 import { hasHiddenCharacters } from "../git/paths";
 import { showView } from "../history/history";
 import { chooseTarget } from "../new-session/start";
-import { memoryFor, newSessionKey, remember, useMemory } from "../new-session/memory";
+import {
+  memoryFor,
+  newMachine,
+  newSessionKey,
+  remember,
+  selectTarget,
+  useMemory,
+} from "../new-session/memory";
 import {
   ready as connected,
   checkClone,
@@ -160,7 +167,10 @@ export function CloneForm({
     )
       return;
     if (session) openSession(project.id, source.machineId);
-    else showAddedProject(project.id, source);
+    else {
+      selectTarget(source.machineId ?? newMachine(), project.id);
+      showAddedProject(project.id, source);
+    }
   }, [active, project, confirm, session, source, snapshot.target, opening]);
 
   function edit() {

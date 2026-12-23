@@ -53,10 +53,10 @@ export const trustNames: Record<ProjectTrust, string> = {
 export const fallbackDefaultMode: PermissionMode = "full-access";
 
 /**
-  The mode a new session starts in, by the server's rule: the preferred mode when offered, else
-  the most permissive offered mode below it on the ladder, else the least permissive offered mode.
-  A preferred mode this app does not know counts as the fallback default. Null when nothing is
-  offered.
+  The mode a new session starts in: the preferred mode when offered, else the nearest stricter one.
+  Null when the agent offers none as strict, as a looser one is only for the person to choose. A
+  preferred mode this app does not know counts as the fallback default. The Android app has the
+  same rule.
 */
 export function startingMode(
   offered: readonly PermissionMode[],
@@ -65,8 +65,5 @@ export function startingMode(
   const wanted =
     preferred !== null && isPermissionMode(preferred) ? preferred : fallbackDefaultMode;
   const limit = permissionModes.indexOf(wanted);
-  const ordered = permissionModes.filter((mode) => offered.includes(mode));
-  return (
-    ordered.filter((mode) => permissionModes.indexOf(mode) <= limit).at(-1) ?? ordered[0] ?? null
-  );
+  return permissionModes.findLast((mode, at) => at <= limit && offered.includes(mode)) ?? null;
 }

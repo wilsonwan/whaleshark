@@ -520,7 +520,11 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
 
 /** What was asked, in full, and what came of it. */
 @Composable
-internal fun RecordSheet(record: ItemContent.Request, close: () -> Unit) {
+internal fun RecordSheet(
+    record: ItemContent.Request,
+    actions: @Composable () -> Unit = {},
+    close: () -> Unit,
+) {
     val details = record.details
     Sheet(record.result(), close) {
         Column(
@@ -539,6 +543,7 @@ internal fun RecordSheet(record: ItemContent.Request, close: () -> Unit) {
                 RequestSubject(details.subject)
                 details.reason?.let { Revealed(it) }
             }
+            actions()
         }
     }
 }

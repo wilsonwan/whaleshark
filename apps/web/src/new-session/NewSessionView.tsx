@@ -47,7 +47,6 @@ import {
   useStartConversation,
 } from "../conversation";
 import { MessageField } from "../composer/MessageField";
-import { modeName, startingMode } from "../permissions";
 import {
   ready,
   noCapabilities,
@@ -61,8 +60,17 @@ import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { useOfferedAgents, useListAgentsWhenShown } from "./agents";
 import { canRun, pickable, startingProject } from "./choose";
-import { newMachine, newSessionKey, remember, selectTarget, useMemory } from "./memory";
-import { carriedText, pickedMode, startingChoice, useModelsOf, usePreset } from "./starting";
+import {
+  newMachine,
+  newSessionKey,
+  pickedIn,
+  pickMode,
+  pickModel,
+  remember,
+  selectTarget,
+  useMemory,
+} from "./memory";
+import { carriedText, modeToStart, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { automationRequest, chooseTarget, startNewSession } from "./start";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
@@ -122,15 +130,14 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const {
     draft: rememberedDraft,
     project: rememberedProject,
-    agent: rememberedAgent,
-    prepared,
     starting,
     creating,
-    picked,
-    pickedModel,
+    kept,
     carried,
-    carriedMode,
+    prepared,
   } = useMemory();
+  const picked = pickedIn({ carried, kept });
+  const insisted = carried.model || prepared.model ? picked.model?.agent : null;
   const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
   const target = state?.machines.find((row) => row.id === source.machineId);
@@ -161,12 +168,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   useLayoutEffect(() => {
     if (project) inputs.belongsTo(project);
   }, [inputs, project]);
-  const agents = list.status === "listed" ? pickable(list.agents, rememberedAgent) : [];
+  const agents = list.status === "listed" ? pickable(list.agents, insisted) : [];
   const preset = usePreset(source, list.status === "listed" ? list.agents : null);
-  const choice = startingChoice(agents, { agent: rememberedAgent, pickedModel, prepared }, preset);
+  const choice = startingChoice(agents, picked.model, preset);
   const agent = choice?.agent ?? null;
   const chosenAgent = agents.find((entry) => entry.id === agent);
-  const offered = chosenAgent?.modes ?? [];
   const unable = automation && chosenAgent?.tools === false;
   const able = agents.find((entry) => canRun(entry) && entry.tools !== false);
   const offersModels = chosenAgent?.capabilities.models ?? false;
@@ -176,23 +182,20 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const listed = models.status === "listed" || (models.status === "failed" && !!source.forMachine);
   const model = listed ? (modelEntry?.id ?? null) : wanted;
   const level = listed ? keptLevel(modelEntry, choice?.level ?? null) : (choice?.level ?? null);
-  const starts = startingMode(
-    offered.map((entry) => entry.mode),
+  const { mode, note: modeNote } = modeToStart(
+    picked.mode,
     state?.settings?.defaultPermissionMode ?? null,
+    chosenAgent ?? { name: "", modes: null },
   );
-  const mode = pickedMode(picked, agent, offered, !!carriedMode) ?? starts;
+  const unpermitted = mode === null ? modeNote : null;
   const field = useRef<HTMLTextAreaElement>(null);
   const draft = source.forMachine ? text : rememberedDraft;
   const message = messageText(draft);
   const running = modelEntry ?? (wanted === null ? defaultModel(models) : undefined);
   const place = target?.name ?? "this connection";
-  const modeNote =
-    carriedMode && picked && mode !== null && mode !== picked.mode && chosenAgent
-      ? `${modeName(picked.mode)} is not offered by ${chosenAgent.name} on ${place}; using ${modeName(mode)}.`
-      : null;
-  const modelNote = carried
+  const modelNote = carried.model
     ? carriedText(
-        pickedModel,
+        carried.model,
         choice,
         models,
         place,
@@ -206,6 +209,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const reason =
     offline ??
     (unable ? `${chosenAgent.name} cannot make automations` : undefined) ??
+    unpermitted ??
     blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const tree = useWorktreeChoice(
@@ -378,17 +382,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                         (next.model === null
                           ? agents.find((entry) => entry.id === id)?.name
                           : undefined);
-                      remember({
-                        agent: id,
-                        prepared: true,
-                        carried: false,
-                        ...(id !== agent && { picked: undefined }),
-                        pickedModel: { agent: id, ...next, ...(name && { name }) },
-                      });
+                      pickModel({ agent: id, ...next, ...(name && { name }) }, state?.settings);
                     }}
-                    onPickMode={(mode) =>
-                      agent && remember({ picked: { agent, mode }, carriedMode: false })
-                    }
+                    onPickMode={(mode) => pickMode(mode, state?.settings)}
                     ultracode={ultracode}
                     toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
                     disabled={starting}
@@ -495,11 +491,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                   disabled={starting}
                   onClick={() =>
                     remember({
-                      agent: able.id,
-                      prepared: true,
-                      carried: false,
-                      picked: undefined,
-                      pickedModel: { agent: able.id, model: null, level: null },
+                      carried: { ...carried, model: { agent: able.id, model: null, level: null } },
+                      prepared: { ...prepared, model: true },
                     })
                   }
                 >

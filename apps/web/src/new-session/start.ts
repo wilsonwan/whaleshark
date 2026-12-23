@@ -152,7 +152,7 @@ export async function startNewSession(
       }
       if (source.forMachine) draft.update({ chips: [], text: "", failure: null });
       else clearNewSessionAttachments();
-      remember({ starting: false, draft: "", choice: undefined, prepared: false });
+      remember({ starting: false, draft: "", choice: undefined, carried: {}, prepared: {} });
       if (currentView(getHistory()).kind !== "new") return;
       if (failure === null) continueIn(id);
       openSession(source, session);

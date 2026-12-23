@@ -10,8 +10,8 @@ describe("the mode a new session starts in", () => {
     expect(startingMode(["ask", "accept-edits", "full-access"], "auto")).toBe("accept-edits");
   });
 
-  test("is the least permissive offered mode when none is below the preferred one", () => {
-    expect(startingMode(["accept-edits", "full-access"], "ask")).toBe("accept-edits");
+  test("is none when only looser modes are offered", () => {
+    expect(startingMode(["accept-edits", "full-access"], "ask")).toBeNull();
   });
 
   test("prefers full access when there are no settings, or their mode is unknown", () => {

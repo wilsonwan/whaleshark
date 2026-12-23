@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -529,6 +530,73 @@ class StartComposerTest : ShellFixture() {
         awaitTag("conversation")
         assertEquals(JsonPrimitive("p1"), studio.params("sessions.start").single()["project"])
         assertTrue(attic.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun aProjectMadeOnAnotherConnectionTakesTheMessageBoxThere() = runTest {
+        val studio =
+            FakeMachine(
+                backgroundScope,
+                listOf(projectEntry("p", "Here"), FakeMachine.session("s", "p")),
+            )
+        val attic = FakeMachine(backgroundScope, listOf(projectEntry("q", "There")))
+        val machines =
+            mapOf("m" to studio, "n" to attic).mapValues { (id, fake) ->
+                fake.connect()
+                MachineSessions(
+                    fake,
+                    id,
+                    backgroundScope,
+                    MutableStateFlow(null),
+                    StandardTestDispatcher(testScheduler),
+                    clock = testScheduler.timeSource,
+                )
+            }
+        app.sessions = { connection, _ -> machines.getValue(connection.entry.id) }
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+            .write(
+                listOf("m", "n").map {
+                    MachineEntry(it, it, "sam", listOf(Address("$it.example", 22)))
+                }
+            )
+        shell.load()
+        awaitTag("new-session")
+        testScheduler.runCurrent()
+        tap("new-session")
+        testScheduler.runCurrent()
+        tag("new-project").assertContentDescriptionEquals("Project: Here")
+        tag("message").performTextReplacement("begin")
+        attic.change(projectEntry("made", "Made"))
+        compose.runOnIdle { machines.getValue("n").newSession.startIn("made") }
+        testScheduler.runCurrent()
+        tag("new-project").assertContentDescriptionEquals("Project: Made")
+        tag("message").assertTextContains("begin")
+    }
+
+    @Test
+    fun startingWaitsForAPermissionLevelWhenTheAgentHasNoneAsStrict() = runTest {
+        val fake =
+            openList().also {
+                it.agents = catalogue(agentEntry("fake", modes = listOf("full-access")))
+                it.change(settings("ask"))
+                it.drop()
+                it.connect()
+            }
+        flush()
+        tap("new-session")
+        flush()
+        tag("message").performTextReplacement("go")
+        tag("start").assertIsNotEnabled()
+        compose
+            .onNodeWithText(
+                "Agent fake does not offer Ask for everything. Choose a permission level to start."
+            )
+            .assertExists()
+        chooseMode("full-access")
+        flush()
+        tag("start").assertIsEnabled()
+        assertMode("Full access")
+        assertTrue(fake.params("sessions.start").isEmpty())
     }
 
     private suspend fun TestScope.openWithModels(): FakeMachine {

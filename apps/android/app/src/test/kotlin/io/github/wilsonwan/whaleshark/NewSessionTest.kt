@@ -82,12 +82,13 @@ class NewSessionTest {
         newSession.start(checkNotNull(connection), choices)
 
     @Test
-    fun modeUsesTheHighestOfferAtOrBelowTheDefaultThenTheLowest() {
+    fun modeUsesTheHighestOfferAtOrBelowTheDefaultAndNeverALooserOne() {
         val offers =
             listOf(PermissionMode.ACCEPT_EDITS, PermissionMode.FULL_ACCESS).map {
                 OfferedMode(it, ModeEnforcer.AGENT)
             }
-        for (mode in listOf("ask", "accept-edits", "auto")) assertEquals(
+        assertNull(startingMode(offers, "ask"))
+        for (mode in listOf("accept-edits", "auto")) assertEquals(
             PermissionMode.ACCEPT_EDITS,
             startingMode(offers, mode),
         )
@@ -99,7 +100,7 @@ class NewSessionTest {
     }
 
     @Test
-    fun onlyAnExplicitOfferedModeSurvivesSettingsAndOfferChanges() = runTest {
+    fun theChosenModeHoldsUntilItsDefaultChangesAndNeverTurnsLooser() = runTest {
         val first = agentEntry("one", modes = listOf("full-access", "ask", "accept-edits"))
         val second = agentEntry("two", modes = listOf("ask", "auto"))
         val list = catalogue(first, second)
@@ -118,13 +119,22 @@ class NewSessionTest {
         fake.change(settings("auto"))
         assertEquals(PermissionMode.ACCEPT_EDITS, mode())
         form.chooseMode(machine.choices().agent!!, PermissionMode.ASK)
-        fake.change(settings("full-access"))
         assertEquals(PermissionMode.ASK, mode())
-        refresh(agentEntry("one", modes = listOf("accept-edits")), second)
-        assertEquals(PermissionMode.ACCEPT_EDITS, mode())
-        refresh(first, second)
+        fake.change(settings("full-access"))
         assertEquals(PermissionMode.FULL_ACCESS, mode())
         form.chooseMode(machine.choices().agent!!, PermissionMode.ASK)
+        refresh(agentEntry("one", modes = listOf("accept-edits")), second)
+        assertNull(mode())
+        assertEquals(
+            "Agent one does not offer Ask for everything. Choose a permission level to start.",
+            machine.choices().modeProblem,
+        )
+        machine.tap()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        refresh(first, second)
+        assertEquals(PermissionMode.ASK, mode())
+        form.chooseMode(machine.choices().agent!!, PermissionMode.FULL_ACCESS)
         val old = machine.choices()
         form.chooseModelOf("two", null)
         assertEquals(PermissionMode.AUTO, mode())
@@ -769,6 +779,101 @@ class NewSessionTest {
         machine.newSession.open(null)
         testScheduler.runCurrent()
         assertEquals("one", machine.choices().agent?.id)
+    }
+
+    @Test
+    fun whatWasChosenLastStartsTheNextSessionUntilTheDefaultChanges() = runTest {
+        val kept = KeptChoices()
+        val agents =
+            catalogue(
+                capable("one", "models"),
+                capable("two", "models").changed {
+                    putJsonArray("permissionModes") {
+                        for (mode in listOf("ask", "full-access")) addJsonObject {
+                            put("mode", mode)
+                            put("enforcedBy", "agent")
+                        }
+                    }
+                },
+            )
+        fun preset(model: String) = buildJsonObject {
+            put("agent", "one")
+            put("model", model)
+            put("thinkingLevel", JsonNull)
+            put("fast", false)
+        }
+        fun settings(model: String) = FakeMachine.settings("newSessionAgent" to preset(model))
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), settings("a")),
+                agents = agents,
+            )
+        fake.models["one"] = fullList
+        fake.models["two"] = fullList
+        fake.connect()
+        fun launched() =
+            MachineSessions(
+                    fake,
+                    "office",
+                    backgroundScope,
+                    MutableStateFlow(null),
+                    StandardTestDispatcher(testScheduler),
+                    keptChoices = kept,
+                )
+                .also {
+                    it.newSession.open(null)
+                    testScheduler.runCurrent()
+                }
+        val first = launched()
+        assertEquals("one", first.choices().agent?.id)
+        assertEquals(ModelChoice("a"), first.choices().choice)
+        first.newSession.chooseModelOf("two", "b")
+        testScheduler.runCurrent()
+        first.newSession.chooseMode(first.choices().agent!!, PermissionMode.FULL_ACCESS)
+        first.newSession.edit("go")
+        first.tap()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.start").size)
+        for (form in listOf(first.also { it.newSession.open(null) }, launched())) {
+            testScheduler.runCurrent()
+            assertEquals("two", form.choices().agent?.id)
+            assertEquals(ModelChoice("b"), form.choices().choice)
+            assertEquals(PermissionMode.FULL_ACCESS, form.choices().mode)
+        }
+        fake.change(settings("b"))
+        testScheduler.runCurrent()
+        assertEquals("one", first.choices().agent?.id)
+        assertEquals(ModelChoice("b"), first.choices().choice)
+        assertNull(kept.on("office").model)
+        assertEquals(PermissionMode.FULL_ACCESS, kept.on("office").mode?.mode)
+    }
+
+    @Test
+    fun aProjectJustMadeStaysTheChosenOneUntilAnotherIsChosen() = runTest {
+        val entries = listOf(projectEntry("old", "Old"), FakeMachine.session("s", "old"))
+        val fake = FakeMachine(backgroundScope, entries)
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        form.edit("")
+        fun project() = machine.choices().project?.id
+        assertEquals("old", project())
+        form.startIn("new")
+        assertEquals("old", project())
+        fake.change(projectEntry("new", "New"))
+        testScheduler.runCurrent()
+        assertEquals("new", project())
+        form.close()
+        form.open(null)
+        assertEquals("new", project())
+        form.chooseProject("old")
+        form.open(null)
+        assertEquals("old", project())
+        form.startIn("new")
+        form.leaveMade()
+        form.open(null)
+        assertEquals("old", project())
     }
 
     @Test

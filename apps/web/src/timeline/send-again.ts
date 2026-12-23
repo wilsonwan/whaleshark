@@ -5,6 +5,7 @@ import type { TimelineItem } from "./model";
 export interface SendAgain {
   /** The turn end that the conversation ends with. */
   end: string;
+  project: string;
   /** Sends the turn's message again. Gives why it could not, or null. */
   send: () => Promise<string | null>;
 }
@@ -17,19 +18,23 @@ export function useSendAgain() {
   return useContext(SendAgainContext);
 }
 
-/** Null unless the conversation ends with a turn that failed because no one is signed in. */
+/**
+ * Null unless the conversation ends with a turn that failed because no one is signed in, or
+ * because its project is not trusted.
+ */
 export function sendAgain(
   source: Pick<SessionSource, "send">,
-  session: Pick<Session, "id" | "archivedAt">,
+  session: Pick<Session, "id" | "project" | "archivedAt">,
   items: readonly TimelineItem[],
 ): SendAgain | null {
   const end = items.at(-1);
   if (session.archivedAt !== null || end?.kind !== "turn-end") return null;
-  if (end.outcome !== "failed" || !end.signedOut) return null;
+  if (end.outcome !== "failed" || !(end.signedOut ?? end.untrusted)) return null;
   const message = items.findLast((item) => item.kind === "user");
   if (!message) return null;
   return {
     end: end.id,
+    project: session.project,
     async send() {
       const sent = await source.send(
         session.id,

@@ -2824,6 +2824,14 @@ export const itemExamples: readonly unknown[] = [
     signedOut: { words: "No API key found for the selected model." },
   },
   {
+    ...envelope(782),
+    kind: "turn-end",
+    outcome: "failed",
+    error:
+      "Codex cannot run in a project that is not trusted yet. Trust the project, then send the message again.",
+    untrusted: true,
+  },
+  {
     ...envelope(79),
     kind: "notice",
     text: "Whaleshark continued this session because the usage limit reset.",

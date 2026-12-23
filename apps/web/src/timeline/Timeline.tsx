@@ -166,8 +166,13 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     if (selected && canQuote) quote(selected.text, false);
   }
   const again = useMemo(
-    () => sendAgain(source, { id: session.id, archivedAt: session.archivedAt }, items),
-    [source, session.id, session.archivedAt, items],
+    () =>
+      sendAgain(
+        source,
+        { id: session.id, project: session.project, archivedAt: session.archivedAt },
+        items,
+      ),
+    [source, session.id, session.project, session.archivedAt, items],
   );
   const active = session.state === "working" || session.state === "needs-you";
   const { list: models } = useModelList(source, session.agent, false);

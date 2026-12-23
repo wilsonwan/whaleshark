@@ -52,6 +52,7 @@ import { CodexSuggestions } from "./codex-suggestions.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
 import { CodexAnswerError, CodexRpc, countCodexDrop, isFields, type Fields } from "./codex-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import { UntrustedError } from "./untrusted.ts";
 
 export interface CodexProgram {
   command: string;
@@ -163,7 +164,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
     async open(open) {
       if (!open.trusted) {
         open.report({ type: "commands", commands: [] });
-        throw new Error(untrustedText);
+        throw new UntrustedError(untrustedText);
       }
       const program = options.locate(open.env);
       if (program === undefined) throw new Error(notInstalledText);

@@ -504,6 +504,7 @@ describe("a turn", () => {
     expect(known(await timeline(client, session)).at(-1)).toMatchObject({
       outcome: "failed",
       error: untrustedText,
+      untrusted: true,
     });
     expect(agentPids(server, session)).toEqual([]);
   });

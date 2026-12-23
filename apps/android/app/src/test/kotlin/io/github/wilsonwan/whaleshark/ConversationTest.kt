@@ -219,6 +219,7 @@ class ConversationTest {
                 78 to "Failed\nPlan limit reached",
                 79 to "Message from fake",
                 781 to "Failed\nYou are not signed in to Pi.",
+                782 to "Failed\nCodex cannot run in a project that is not trusted yet.",
                 80 to "You: Continue where you stopped.",
                 85 to "Switched from Claude Code to Codex",
                 90 to "Package registry token\nWaiting for you",

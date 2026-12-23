@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   canRun,
   memoryFor,
+  pickedIn,
   startingAgent,
   useAgentList,
   useListAgentsWhenShown,
@@ -30,7 +31,10 @@ export function useStartAgent(machine: string) {
   const [first, setFirst] = useState<string | null>(null);
   const isReady = (id: string | null | undefined) => ready.some((agent) => agent.id === id);
   const saved = setting.value?.agent;
-  const automatic = startingAgent(ready, isReady(first) ? first : memoryFor(machine).agent);
+  const automatic = startingAgent(
+    ready,
+    isReady(first) ? first : (pickedIn(memoryFor(machine)).model?.agent ?? null),
+  );
   if (automatic !== null && automatic !== first) setFirst(automatic);
   const chosen = saved !== undefined && isReady(saved) ? saved : automatic;
   const choose = (agent: string) => {

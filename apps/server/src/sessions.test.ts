@@ -36,6 +36,7 @@ import {
   type ProjectTrust,
   type SessionState,
   type TimelineItem,
+  trustWhyText,
 } from "@whaleshark/protocol";
 import { afterAll, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
@@ -61,7 +62,6 @@ import {
   Sessions,
   type SessionsOptions,
   stopTimeoutMs,
-  trustWhyText,
 } from "./sessions.ts";
 import { manyChanges } from "./test-adapters.ts";
 import { memoryDatabase } from "./test-connection.ts";

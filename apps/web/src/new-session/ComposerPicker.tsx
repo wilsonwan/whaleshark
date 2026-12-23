@@ -724,7 +724,7 @@ export function ComposerPicker({
                   </button>
                 )}
               </div>
-              {agent && mode && (
+              {agent && (mode || (onPickMode && agent.modes?.length)) && (
                 <PermissionRow
                   agent={agent}
                   mode={mode}

@@ -16,6 +16,7 @@ import { renderApp } from "../test/app";
 import { connectedState } from "../test/server";
 import { closeAddProject, openSettings } from "../shell/overlays";
 import { project, session } from "../test/sessions";
+import { getMemory } from "../new-session";
 import { typedParent, typedPlace } from "./AddProjectDialog";
 import { restoreRealTimers } from "../test/timers";
 
@@ -425,7 +426,8 @@ describe("adding", () => {
     const group = within(projects).getByRole("region", { name: "Projects" });
     expect(within(group).getByText("beta")).toBeTruthy();
     expect(within(group).getByText("/home/u/beta")).toBeTruthy();
-    expect(source.getState()!.projects.map((entry) => entry.path)).toContain("/home/u/beta");
+    const added = source.getState()!.projects.find((entry) => entry.path === "/home/u/beta")!;
+    expect(getMemory().project).toBe(added.id);
   });
 
   test("a failure keeps the dialog open and announces the source's message until the field changes, and a typed path never browsed is added", async () => {

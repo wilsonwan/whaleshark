@@ -1,10 +1,10 @@
 import type { NewSessionAgent } from "@whaleshark/protocol";
-import { permissionModes, type OfferedMode, type PermissionMode } from "../permissions";
+import { modeName, type OfferedMode, type PermissionMode, startingMode } from "../permissions";
 import { chosenModel, defaultModel, findModel } from "../agent-line/choices";
 import { useKnownAgent } from "./agents";
 import { useSourceState, type Agent, type SessionSource } from "../sessions";
-import { canRun, newSessionAgent } from "./choose";
-import type { NewSessionMemory } from "./memory";
+import { automaticAgent, canRun } from "./choose";
+import type { PickedModel } from "./kept-choices";
 import { useModelList, type ModelList } from "./models";
 
 export type AgentChoice = Pick<NewSessionAgent, "agent" | "model"> & {
@@ -77,27 +77,23 @@ export function useModelsOf(
 }
 
 /**
-  What a new session starts with: the pick for the session being prepared, then what is set while it
-  is listed, then the last pick, and at last the first agent that can run with its own default.
+  What a new session starts with: what was picked while its agent is listed, then what is set while
+  it is listed, and at last the first agent that can run with its own default.
 */
 export function startingChoice(
   agents: readonly Agent[],
-  { agent, pickedModel, prepared }: Pick<NewSessionMemory, "agent" | "pickedModel" | "prepared">,
+  picked: PickedModel | undefined,
   { choice, problem }: Pick<Preset, "choice" | "problem">,
 ): AgentChoice | null {
-  const picked = prepared && agents.some((entry) => entry.id === agent);
+  const listed = (id: string) => agents.some((entry) => entry.id === id);
+  if (picked && listed(picked.agent)) {
+    const { agent, model, level, fast = false } = picked;
+    return { agent, model, level, fast };
+  }
   const usable = problem === null || problem === "cannot-run";
-  if (!picked && choice && usable && agents.some((entry) => entry.id === choice.agent))
-    return choice;
-  const id = newSessionAgent(agents, agent);
-  if (id === null) return null;
-  const last = pickedModel?.agent === id ? pickedModel : undefined;
-  return {
-    agent: id,
-    model: last?.model ?? null,
-    level: last?.level ?? null,
-    fast: last?.fast ?? false,
-  };
+  if (choice && usable && listed(choice.agent)) return choice;
+  const id = automaticAgent(agents);
+  return id === null ? null : { agent: id, model: null, level: null, fast: false };
 }
 
 /**
@@ -105,7 +101,7 @@ export function startingChoice(
  * instead. Null while it is kept, or while the models are not listed yet.
  */
 export function carriedText(
-  pick: NewSessionMemory["pickedModel"],
+  pick: PickedModel | undefined,
   choice: AgentChoice | null,
   models: ModelList,
   place: string,
@@ -120,21 +116,30 @@ export function carriedText(
 }
 
 /**
- * The mode the person picked, while the agent offers it. A pick brought from another connection
- * also applies to the agent used here, falling back to the strictest mode it offers.
+ * The mode a new session starts in, and a line where that is not the wanted one: the picked mode,
+ * or the default where none was picked. No mode while the agent offers none as strict, until the
+ * person picks one.
  */
-export function pickedMode(
-  picked: NewSessionMemory["picked"],
-  agent: string | null,
-  offered: readonly OfferedMode[],
-  carried: boolean,
-): PermissionMode | null {
-  if (!picked) return null;
-  const offers = (mode: PermissionMode) => offered.some((entry) => entry.mode === mode);
-  if (picked.agent === agent && offers(picked.mode)) return picked.mode;
-  if (!carried) return null;
-  if (offers(picked.mode)) return picked.mode;
-  return permissionModes.find(offers) ?? null;
+export function modeToStart(
+  picked: PermissionMode | undefined,
+  preferred: string | null,
+  { name, modes }: { name: string; modes: readonly OfferedMode[] | null },
+): { mode: PermissionMode | null; note: string | null } {
+  const wanted = picked ?? preferred;
+  const mode = startingMode(
+    (modes ?? []).map((entry) => entry.mode),
+    wanted,
+  );
+  if (!modes?.length || wanted === null || mode === wanted) return { mode, note: null };
+  if (mode === null)
+    return {
+      mode,
+      note: `${name} does not offer ${modeName(wanted)}. Choose a permission level to start.`,
+    };
+  return {
+    mode,
+    note: picked ? `${name} does not offer ${modeName(picked)}; using ${modeName(mode)}.` : null,
+  };
 }
 
 /** The name of an agent, or its id until it has been listed. */

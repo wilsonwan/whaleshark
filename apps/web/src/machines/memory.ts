@@ -1,16 +1,34 @@
-import { forgetTarget, newMachine, returnToWritten } from "../new-session/memory";
+import { followDefaults, forgetTarget, newMachine, returnToWritten } from "../new-session/memory";
 import { dropMachineUploads } from "../composer/drafts";
 import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
 import { abandonStart } from "../new-session/start";
-import type { SessionSource } from "../sessions";
+import type { MachineSettings, SessionSource } from "../sessions";
+
+function followSettings(source: SessionSource) {
+  const seen = new Map<string, MachineSettings>();
+  return () => {
+    const machines = source.forMachine
+      ? (source.getState()?.machines ?? []).map(({ id }) => [id, source.forMachine?.(id)] as const)
+      : [[newMachine(), source] as const];
+    for (const [id, own] of machines) {
+      const settings = own?.getState()?.settings;
+      if (!settings || seen.get(id) === settings) continue;
+      seen.set(id, settings);
+      followDefaults(id, settings);
+    }
+  };
+}
 
 export function keepConversations(source: SessionSource): () => void {
+  const followed = followSettings(source);
+  followed();
   if (source.forMachine) {
     const written = () =>
       returnToWritten((source.getState()?.machines ?? []).map((machine) => machine.id));
     written();
     return source.subscribe((change) => {
       written();
+      followed();
       for (const id of change.retired ?? []) {
         if (id === newMachine()) abandonStart();
         forgetTarget(id, !change.machines?.some((row) => row.id === id));
@@ -47,7 +65,11 @@ export function keepConversations(source: SessionSource): () => void {
     if (sessions.some((session) => session.id === id)) showView({ kind: "session", id });
   };
   follow();
-  const ends = [subscribeHistory(record), source.subscribeConnection(follow)];
+  const ends = [
+    subscribeHistory(record),
+    source.subscribeConnection(follow),
+    source.subscribe(followed),
+  ];
   return () => {
     for (const end of ends) end();
   };

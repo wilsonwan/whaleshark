@@ -270,9 +270,9 @@ internal fun Conversation(
     if (state.current && rows.isEmpty() && !works)
         Quiet(LineIcons.messagesSquare, "No messages yet.")
     val open = remember { { key: String -> opened = key } }
-    val signedOut =
+    val mendable =
         remember(state, session.archivedAt) {
-            if (session.archivedAt == null) state.signedOutEnd() else null
+            if (session.archivedAt == null) state.mendableEnd() else null
         }
     fun keep(key: String, grown: Float) {
         val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
@@ -309,14 +309,23 @@ internal fun Conversation(
                             book?.own,
                             { machine.links.visit(store.session, it) },
                             {
-                                if (signedOut != null && signedOut.id == row.item.id)
-                                    SignedOutActions(
-                                        machine,
-                                        session.agent,
-                                        store.session,
-                                        signedOut.message,
-                                        connected,
-                                    )
+                                if (mendable != null && mendable.id == row.item.id)
+                                    if (mendable.end.untrusted)
+                                        UntrustedActions(
+                                            machine,
+                                            session.project,
+                                            store.session,
+                                            mendable.message,
+                                            connected,
+                                        )
+                                    else
+                                        SignedOutActions(
+                                            machine,
+                                            session.agent,
+                                            store.session,
+                                            mendable.message,
+                                            connected,
+                                        )
                             },
                         ) {
                             if (near && !page.snapshot.detached)
@@ -364,7 +373,14 @@ internal fun Conversation(
             when (shown.part) {
                 RowPart.STEPS -> StepsSheet(shown, close)
                 RowPart.CHANGES -> ChangesSheet(shown.steps, close)
-                else -> (shown.item.content as? ItemContent.Request)?.let { RecordSheet(it, close) }
+                else ->
+                    (shown.item.content as? ItemContent.Request)?.let {
+                        RecordSheet(
+                            it,
+                            { TrustLater(machine, session.project, it, connected) },
+                            close,
+                        )
+                    }
             }
         }
     }

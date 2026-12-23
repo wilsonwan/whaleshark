@@ -6,7 +6,7 @@ import { defaultModel, findModel, keptLevel, chosenModel } from "../agent-line/c
 import { useOfferedAgents, useListAgentsWhenShown } from "../new-session/agents";
 import { canRun, startingAgent } from "../new-session/choose";
 import { ComposerPicker } from "../new-session/ComposerPicker";
-import { memoryFor, newMachine } from "../new-session/memory";
+import { memoryFor, newMachine, pickedIn } from "../new-session/memory";
 import { useModelsOf, usePreset } from "../new-session/starting";
 import { offered } from "../new-session/WorktreeChoice";
 import { modeItems, modeName, isPermissionMode, type PermissionMode } from "../permissions";
@@ -387,7 +387,8 @@ export function Editor({
   const agents = list.status === "listed" ? list.agents : [];
   const preset = usePreset(source, list.status === "listed" ? list.agents : null);
   const set = !place.agent && !preset.problem && preset.agent ? preset.choice : null;
-  const agent = place.agent ?? set?.agent ?? startingAgent(agents, memory.agent);
+  const agent =
+    place.agent ?? set?.agent ?? startingAgent(agents, pickedIn(memory).model?.agent ?? null);
   const entry = agents.find((a) => a.id === agent);
   const models = useModelsOf(source, entry, preset, kind === "new");
   const model = set ? set.model : place.model;

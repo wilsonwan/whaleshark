@@ -394,7 +394,10 @@ describe("folder trust", () => {
     expect(lastAgentText(await finish(pending, choose(pending, true)))).toBe(askText("allow_once"));
     await waitForExit(server, session);
     expect(await turn(client, session, "mode")).toBe("error");
-    expect((await items()).at(-1)).toMatchObject({ error: acpTexts.untrusted(antigravity.name) });
+    expect((await items()).at(-1)).toMatchObject({
+      error: acpTexts.untrusted(antigravity.name),
+      untrusted: true,
+    });
     expect(agentPids(server, session)).toHaveLength(1);
     await client.client.call("projects.setTrust", { project, trust: "trusted" });
     expect(await turn(client, session, "mode")).toBe("done");

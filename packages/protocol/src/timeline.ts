@@ -511,9 +511,12 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
        * what the agent itself said, or null.
        */
       signedOut: z.object({ words: z.string().nullable() }).optional(),
+      /** The turn failed because the agent does not run in a project that is not trusted. */
+      untrusted: z.literal(true).optional(),
     })
     .refine((end) => end.limit === undefined || end.outcome === "failed")
     .refine((end) => end.signedOut === undefined || end.outcome === "failed")
+    .refine((end) => end.untrusted === undefined || end.outcome === "failed")
     .refine((end) => (end.outcome === "failed") === (end.error !== undefined), {
       path: ["error"],
       message: "expected an error on a failed turn end, and only on one",

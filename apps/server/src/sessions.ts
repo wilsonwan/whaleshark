@@ -51,6 +51,7 @@ import {
   planStepSchema,
   maxPlanSteps,
   promptSuggestionSchema,
+  trustWhyText,
 } from "@whaleshark/protocol";
 import type {
   AdapterAttachment,
@@ -62,6 +63,7 @@ import type {
 } from "./adapter.ts";
 import { takenKinds } from "./adapter.ts";
 import type { AgentChecks } from "./agent-checks.ts";
+import { UntrustedError } from "./untrusted.ts";
 import { isOurOwn, saysSignedOut, signedOutError } from "./signed-out.ts";
 import { buildHandover, handoverOpening } from "./handover.ts";
 import { isStorageError } from "./database.ts";
@@ -195,6 +197,7 @@ export type TurnOutcome =
       error: string;
       limit?: { resetsAt: number | null };
       signedOut?: { words: string | null };
+      untrusted?: true;
     }
   /** The user stopped it. */
   | { kind: "stopped" }
@@ -213,6 +216,7 @@ function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: Sessi
           error: outcome.error,
           ...(outcome.limit && { limit: outcome.limit }),
           ...(outcome.signedOut && { signedOut: outcome.signedOut }),
+          ...(outcome.untrusted && { untrusted: outcome.untrusted }),
         },
         state: "error",
       };
@@ -231,9 +235,6 @@ const reportedPlanSchema = z.array(planStepSchema).max(maxPlanSteps);
 
 /** The shortest time between two changes of a session's context figure. */
 export const contextIntervalMs = 2000;
-
-export const trustWhyText =
-  "Trusting this folder lets an agent that starts here run the folder's own agent settings, hooks and MCP servers.";
 
 const maxReferenceLength = 1024;
 
@@ -3104,7 +3105,13 @@ export class Sessions implements ToolSessions {
       }
     } catch (error) {
       if (this.#closed || live.turn !== turn) return;
-      outcome = turn.stop ? { kind: "stopped" } : { kind: "failed", error: describe(error) };
+      outcome = turn.stop
+        ? { kind: "stopped" }
+        : {
+            kind: "failed",
+            error: describe(error),
+            ...(error instanceof UntrustedError && { untrusted: true }),
+          };
     }
     if (outcome === undefined || this.#closed || live.turn !== turn) return;
     const settled = outcome;

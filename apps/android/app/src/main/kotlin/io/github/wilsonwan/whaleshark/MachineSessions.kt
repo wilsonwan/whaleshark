@@ -33,6 +33,7 @@ internal class MachineSessions(
     val drafts: Drafts = Drafts(),
     val clock: TimeSource = TimeSource.Monotonic,
     private val recentModels: RecentModels = RecentModels(),
+    private val keptChoices: KeptChoices = KeptChoices(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)
@@ -99,6 +100,12 @@ internal class MachineSessions(
     val icons = ProjectIcons(this)
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
+
+    /** What was last chosen for a new session on this connection. */
+    val kept
+        get() = keptChoices.on(machineId)
+
+    fun keep(kept: Kept) = keptChoices.keep(machineId, kept)
 
     /** The models last used on this connection, the newest first. */
     val recent

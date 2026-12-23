@@ -204,6 +204,19 @@ internal class ComposerState(
         }
     }
 
+    /** Trusts the session's [project], and sends the [message] again only once it is trusted. */
+    fun trustAndSendAgain(connection: Connected, project: String, message: ItemContent.User) {
+        fun allowed(session: EntityData.Session) =
+            !session.running && session.archivedAt == null && session.project == project
+        write(connection, Operation.AGAIN, ::allowed) {
+            when (val trusted = setTrust(project, ProjectTrust.TRUSTED)) {
+                is SessionResult.Failure -> trusted
+                is SessionResult.Success ->
+                    send(id, message.text, attachments = message.attachments, again = true)
+            }
+        }
+    }
+
     fun unqueue(connection: Connected, agent: String, entry: QueueEntry, action: QueueAction) {
         val operation = QueueOperation(this, connection, agent, entry, action)
         if (busy(Operation.UNQUEUE) || !operation.eligible()) return

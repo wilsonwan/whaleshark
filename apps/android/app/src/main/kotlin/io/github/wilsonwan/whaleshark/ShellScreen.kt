@@ -197,6 +197,7 @@ internal fun ShellScreen(shell: Shell) {
         place = Place.SESSIONS
         selected = machine.entry.id
         session = id
+        for (other in machines.orEmpty()) other.sessions?.newSession?.leaveMade()
         machine.sessions?.let { sessions ->
             sessions.selected.value = id
             sessions.reads.open(id) {
@@ -436,13 +437,15 @@ internal fun ShellScreen(shell: Shell) {
                             pages = pages.dropLast(1)
                     }
                     val drafting = all.find {
+                        val form = it.sessions?.newSession
                         it.entry.id == composingOn &&
-                            (composing || it.sessions?.newSession?.draft?.empty == false)
+                            (composing || form?.draft?.empty == false || form?.made != null)
                     }
                     val written = all.find {
                         composingOn == null && it.entry.id == it.sessions?.drafts?.newestStart()
                     }
                     val starting = drafting ?: written ?: startingMachine(all, only, selected)
+                    StartWhereMade(all, starting) { composingOn = it.entry.id }
                     val showStart = wide && bare() && opened == null && pending == null
                     val form = starting?.sessions?.newSession.takeIf { composing || showStart }
                     if (form != null) {
@@ -1479,6 +1482,24 @@ private fun SettingsPage(
                 Page("Agents", back) {
                     Quiet(LineIcons.bot, "Add a connection to see its agents.")
                 }
+    }
+}
+
+/** Moves the message box to the connection where a project was just made, with its text. */
+@Composable
+private fun StartWhereMade(machines: List<Machine>, starting: Machine?, move: (Machine) -> Unit) {
+    val current by rememberUpdatedState(starting)
+    for (machine in machines) key(machine.entry.id) {
+        val form = machine.sessions?.newSession
+        LaunchedEffect(form, form?.made) {
+            if (form?.made == null) return@LaunchedEffect
+            val before = current?.takeIf { it.entry.id != machine.entry.id }
+            for (other in machines) if (other !== machine) other.sessions?.newSession?.leaveMade()
+            before?.sessions?.newSession?.let {
+                if (!it.draft.empty) form.exchangeText(it, before.name)
+            }
+            move(machine)
+        }
     }
 }
 

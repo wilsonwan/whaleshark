@@ -17,6 +17,7 @@ import { plainText } from "../git/paths";
 import { CloneForm } from "./CloneForm";
 import { holdsProjects, useOffersNewFolder } from "./new-folder";
 import { NewFolderForm } from "./NewFolderForm";
+import { newMachine, selectTarget } from "../new-session";
 import { Tabs } from "../ui/Tabs";
 import {
   ready,
@@ -478,8 +479,10 @@ export function FolderDialog({
     )
       return;
     setAdding(false);
-    if (outcome.ok) showAddedProject(outcome.value.id, source);
-    else setAddFailure(outcome.failure.message);
+    if (outcome.ok) {
+      selectTarget(source.machineId ?? newMachine(), outcome.value.id);
+      showAddedProject(outcome.value.id, source);
+    } else setAddFailure(outcome.failure.message);
   }
 
   let message: string | null = null;

@@ -16,15 +16,23 @@ import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.SetupAction.SIGN_IN
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 
-/** The turn end [id] that a conversation ends with, and the [message] that its turn was for. */
-internal class SignedOutEnd(val id: String, val message: ItemContent.User)
+/** The turn [end] that a conversation ends with, and the [message] that its turn was for. */
+internal class MendableEnd(
+    val id: String,
+    val end: ItemContent.TurnEnd,
+    val message: ItemContent.User,
+)
 
-/** Null unless the conversation ends with a turn that failed because no one is signed in. */
-internal fun TimelineSnapshot.signedOutEnd(): SignedOutEnd? {
-    val end = items.lastOrNull()?.takeUnless { detached } ?: return null
-    if ((end.content as? ItemContent.TurnEnd)?.signedOut == null) return null
+/**
+ * Null unless the conversation ends with a turn that failed for want of a sign-in or of the
+ * project's trust.
+ */
+internal fun TimelineSnapshot.mendableEnd(): MendableEnd? {
+    val last = items.lastOrNull()?.takeUnless { detached } ?: return null
+    val end = last.content as? ItemContent.TurnEnd ?: return null
+    if (end.signedOut == null && !end.untrusted) return null
     val message = items.asReversed().firstNotNullOfOrNull { it.content as? ItemContent.User }
-    return message?.let { SignedOutEnd(end.id, it) }
+    return message?.let { MendableEnd(last.id, end, it) }
 }
 
 /** What to do about a turn that failed because no one is signed in to [agentId]. */
