@@ -6,6 +6,7 @@ import { ready, type Clone, useClones, useConnection, useSource, entryPath } fro
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { openAddProject, reviewClone } from "../shell/overlays";
 import { Button } from "../ui/Button";
+import { Progress } from "../ui/Progress";
 
 const phases = {
   connecting: "Connecting",
@@ -29,7 +30,7 @@ function stateText(job: Clone) {
   }
 }
 
-function Progress({ job }: { job: Clone }) {
+function CloneProgress({ job }: { job: Clone }) {
   const { phase, percent, received, state } = job;
   const [shown, setShown] = useState({ phase, percent, received });
   const last = useRef(Date.now());
@@ -54,12 +55,7 @@ function Progress({ job }: { job: Clone }) {
       {stateText(job)} · {phases[progress.phase]}
       {progress.percent !== null && ` · ${progress.percent}%`}
       {progress.received !== null && ` · ${progress.received} bytes`}
-      <progress
-        className="block w-full"
-        aria-label="Clone progress"
-        max={100}
-        value={progress.percent ?? undefined}
-      />
+      {state === "running" && <Progress aria-label="Clone progress" value={progress.percent} />}
       {state === "failed" && (
         <p className="text-error">
           <PathText text={job.message} />
@@ -118,7 +114,7 @@ export function CloneRow({
       <p className="font-code whitespace-pre-wrap">
         <PathText text={destination} />
       </p>
-      <Progress job={job} />
+      <CloneProgress job={job} />
       {stop && stop !== "waiting" && (
         <p role="alert">
           <PathText text={stop.message} />

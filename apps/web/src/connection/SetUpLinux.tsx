@@ -4,6 +4,7 @@ import { downloadPercent, formatSize } from "../dictation";
 import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { Progress } from "../ui/Progress";
 
 /** The installer of WSL and the image of Ubuntu together, rounded up. */
 const downloads = 760_000_000;
@@ -77,13 +78,9 @@ export function SetUpLinux({
       ) : setup ? (
         <>
           <p role="status">{progressText(setup)}</p>
-          <progress
-            className="block w-full"
+          <Progress
             aria-label="Setting up Linux"
-            max={100}
-            value={
-              setup.step === "download" ? downloadPercent(setup.received, setup.total) : undefined
-            }
+            value={setup.step === "download" ? downloadPercent(setup.received, setup.total) : null}
           />
         </>
       ) : (

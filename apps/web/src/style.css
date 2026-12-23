@@ -19,6 +19,13 @@
 @theme {
   --animate-spin: spin 1s linear infinite;
   --animate-breathe: breathe 2.4s ease-in-out infinite;
+  --animate-glide: glide 1.8s ease-in-out infinite alternate;
+
+  @keyframes glide {
+    to {
+      transform: translateX(200%);
+    }
+  }
 
   @keyframes breathe {
     50% {
