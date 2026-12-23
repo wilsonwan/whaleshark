@@ -38,7 +38,7 @@ private const val CHUNK = 16 * 1024
 
 internal enum class NotesFailure(val text: String, val retried: Boolean, val released: Boolean) {
     DEVELOPMENT(
-        "This is an own build. It has no release, so it has no release notes.",
+        "This is your own build, not a release, so it has no release notes.",
         retried = false,
         released = false,
     ),

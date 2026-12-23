@@ -91,7 +91,7 @@ test("a development build, empty notes and a plain browser each say why there is
   read.mockResolvedValueOnce({ failure: "development" }).mockResolvedValueOnce({ notes: " \n" });
   const first = renderApp({ desktop });
   act(() => openHelp("notes"));
-  await (await shown()).findByText(/^This is an own build\./);
+  await (await shown()).findByText(/^This is your own build, not a release/);
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   act(() => closeHelp());
   act(() => openHelp("notes"));

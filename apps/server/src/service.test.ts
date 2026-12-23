@@ -103,6 +103,7 @@ describe("install", () => {
     answer("loginctl", "enable-linger", 1, "Access denied");
     expect(install(context)).toBe(0);
     expect(out).toContain("Starts with this computer: no");
+    expect(err.join("\n")).toMatch(/^Warning: the server could not be set to keep running/m);
     expect(err.join("\n")).toMatch(/only at your first login and stop at your last logout/);
     expect(err.join("\n")).toContain("sudo loginctl enable-linger tester");
   });
@@ -156,7 +157,7 @@ describe("uninstall", () => {
     expect(existsSync(unitPath(context))).toBe(false);
     expect(existsSync(dataDir)).toBe(true);
     expect(out.at(-1)).toBe(
-      "The program folder, the data folder and the lingering setting are unchanged.",
+      "The program folder, the data folder and the setting that keeps the server running after you log out are unchanged.",
     );
     expect(takeCalls()).toEqual([
       "systemctl --user show --property=Version",
@@ -261,7 +262,7 @@ describe("status", () => {
       "Program: none",
       "Enabled: no",
       "Running: no",
-      "Starts with this computer: no, lingering is off",
+      "Starts with this computer: no, it stops when you log out",
       `Socket: ${join(dataDir(), "server.sock")}`,
       "Server answers: no",
     ]);
