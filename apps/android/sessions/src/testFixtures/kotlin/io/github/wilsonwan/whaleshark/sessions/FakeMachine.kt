@@ -152,43 +152,6 @@ class FakeMachine(
             )
         }
 
-        /** [servers] are pairs of name and whether it is on; the first is remote. */
-        fun mcp(vararg servers: Pair<String, Boolean>) = buildJsonObject {
-            put("id", "machine")
-            put("seq", 4)
-            put("kind", "mcp")
-            putJsonObject("data") {
-                putJsonArray("servers") {
-                    servers.forEachIndexed { index, (name, on) ->
-                        addJsonObject {
-                            put("id", "m$index")
-                            put("name", name)
-                            put("enabled", on)
-                            put("status", if (index == 1) "needs-secret" else "ok")
-                            put("createdAt", 1)
-                            put("updatedAt", 1)
-                            putJsonObject("transport") {
-                                if (index == 0) {
-                                    put("kind", "http")
-                                    put("url", "https://tools.example/mcp")
-                                    putJsonObject("headers") {}
-                                    put("auth", "none")
-                                    putJsonArray("secretHeaders") {}
-                                } else {
-                                    put("kind", "command")
-                                    put("command", name)
-                                    putJsonArray("args") {}
-                                    putJsonObject("env") {}
-                                    putJsonArray("secretEnv") {}
-                                }
-                            }
-                        }
-                    }
-                }
-                putJsonArray("switches") {}
-            }
-        }
-
         private fun defaultAgents() = buildJsonObject {
             putJsonArray("agents") {
                 addJsonObject {
@@ -250,6 +213,15 @@ class FakeMachine(
             inspectSecret(key)
             return message.copy(params = params.updated { put("key", "[redacted]") })
         }
+        if (message.method == "mcp.setSecret" || message.method == "mcp.signInFinish") {
+            val key = if (message.method == "mcp.setSecret") "value" else "code"
+            val value = message.params.jsonObject.getValue(key)
+            if (value == JsonNull) return message
+            inspectSecret(value)
+            return message.copy(
+                params = message.params.jsonObject.updated { put(key, "[redacted]") }
+            )
+        }
         if (message.method != "sessions.answer") return message
         val params = message.params.jsonObject
         val answer = params.getValue("answer").jsonObject
@@ -292,6 +264,14 @@ class FakeMachine(
     fun automations(vararg added: JsonObject) {
         features = features + SCHEDULES
         for (entity in added) entries[EntityKey("schedule", entity.string("id"))] = entity
+    }
+
+    private var mcp: ScriptedMcp? = null
+
+    /** Gives the server MCP servers. Without them it is one that is too old for them. */
+    fun mcpServers(servers: ScriptedMcp) {
+        mcp = servers
+        entries[EntityKey("mcp", "machine")] = servers.entity()
     }
 
     val savedSettings = ScriptedSavedSettings()
@@ -727,6 +707,17 @@ class FakeMachine(
                 return ok(answer)
             }
         }
+        mcp?.let {
+            if (!call.method.startsWith("mcp.")) return@let
+            return try {
+                val before = it.entity()
+                val result = it.answer(call.method, params)
+                if (it.entity() != before) change(it.entity())
+                ok(result)
+            } catch (e: ScriptedMcp.Refused) {
+                Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
+            }
+        }
         if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
             return ok(forge.answer(call.method, params))
         if (call.method.startsWith("schedules.")) {
@@ -849,25 +840,6 @@ class FakeMachine(
             }
             "savedSettings.subscribe" -> return ok(savedSettings.all())
             "savedSettings.put" -> return ok(savedSettings.put(params))
-            "mcp.update" -> {
-                val key = EntityKey("mcp", "machine")
-                val stored = entries[key] ?: return refused("unknown_method")
-                val data = stored.getValue("data").jsonObject
-                val servers = data.getValue("servers").jsonArray.map { it.jsonObject }
-                if (servers.none { it["id"] == params["id"] }) return refused("not_found")
-                val next = servers.map { server ->
-                    if (server["id"] != params["id"]) server
-                    else JsonObject(server + params.filterKeys { it != "id" })
-                }
-                change(
-                    stored.updated {
-                        put("data", JsonObject(data + ("servers" to JsonArray(next))))
-                    }
-                )
-                return ok(
-                    buildJsonObject { put("server", next.first { it["id"] == params["id"] }) }
-                )
-            }
             "directory.subscribe" ->
                 return ok(
                     buildJsonObject {

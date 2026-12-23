@@ -17,6 +17,7 @@ An **app** is where you talk to them: the desktop app, the phone app, or both.
 - [Connect your phone](connect-your-phone.md): work from Android.
 - [Your computers on every device](your-computers-everywhere.md): add a computer once, and connect to it from everywhere.
 - [Agents](agents.md): install them, sign in, choose models and permission modes.
+- [MCP servers](mcp-servers.md): give agents extra tools, such as your issues or notes.
 - [Working in a session](working-in-a-session.md): ask, answer, steer, and see changes.
 - [The same settings everywhere](same-settings-everywhere.md): what your devices share, and how to stop it.
 - [Pull requests and automations](pull-requests-and-automations.md): GitHub, and work on a schedule.
@@ -27,6 +28,7 @@ An **app** is where you talk to them: the desktop app, the phone app, or both.
 ## Words
 
 - **Agent:** a program that reads and changes code for you, such as Claude Code or Codex.
+- **MCP server:** a program or a website that gives agents extra tools.
 - **Connection:** a computer with a server that the app knows.
 - **Project:** a folder with your code on one of those computers.
 - **Session:** one conversation with one agent in one project.

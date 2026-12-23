@@ -386,13 +386,6 @@ class SessionExamplesTest {
             "savedSettings.subscribe" -> SavedSettings.subscribe()
             "savedSettings.put" ->
                 SavedSettings.put(checkNotNull(SavedSettings.changed(Event("", p))))
-            "mcp.update" ->
-                if (p.keys != setOf("id", "enabled")) null
-                else
-                    enableMcpServer(
-                        p.getValue("id").jsonPrimitive.content,
-                        p.getValue("enabled").jsonPrimitive.boolean,
-                    )
             "notifications.subscribe" -> subscribeNotifications()
             "titleApi.state" -> titleApiState()
             "titleApi.setKey" ->
@@ -753,7 +746,6 @@ class SessionExamplesTest {
                 "titleApi.setKey",
                 "titleApi.removeKey",
                 "titleApi.check",
-                "mcp.update",
                 "sessions.setModel",
                 "sessions.compact",
                 "pages.list",
@@ -792,10 +784,11 @@ class SessionExamplesTest {
                 "timeline.subscribe",
                 "timeline.unsubscribe",
                 "timeline.fetch",
-            )
+            ) + McpMethods.all.map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
         for ((name, method) in SessionMethods.readers) {
+            if (method in McpMethods.all) continue
             val table = ExportedExamples.table("methods").obj(name)
             val calls =
                 table.objects("params").mapNotNull { raw ->
@@ -1094,6 +1087,10 @@ class SessionExamplesTest {
                                     }
                             compareFields(
                                 withUnattended(fields)
+                                    .with(
+                                        "mcpServers",
+                                        capabilities?.get("relayedServers") ?: JsonNull,
+                                    )
                                     .with(
                                         "canWriteTitles",
                                         agent["canWriteTitles"] ?: JsonPrimitive(false),

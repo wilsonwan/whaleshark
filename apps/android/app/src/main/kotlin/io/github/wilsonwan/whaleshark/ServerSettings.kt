@@ -3,7 +3,6 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
@@ -16,9 +15,6 @@ import kotlinx.coroutines.launch
 
 /** Changes to the settings a server keeps for every device that connects to it. */
 internal class ServerSettings(private val machine: MachineSessions) {
-    /** The MCP servers being turned on or off. */
-    val switching = mutableStateSetOf<String>()
-
     var removedTitleKey by mutableStateOf<TitleEndpoint?>(null)
 
     val presetSheet = AgentSheetState()
@@ -42,11 +38,6 @@ internal class ServerSettings(private val machine: MachineSessions) {
         get() =
             machine.link.directory.snapshot.value.entities[EntityKey("settings", "machine")]?.data
                 as? EntityData.Settings
-
-    val mcp
-        get() =
-            machine.link.directory.snapshot.value.entities[EntityKey("mcp", "machine")]?.data
-                as? EntityData.Mcp
 
     fun save(change: SettingsChange) {
         val connection = machine.connection
@@ -77,19 +68,6 @@ internal class ServerSettings(private val machine: MachineSessions) {
                 report(machine.actions.write(connection) { send(followSharedSettings(settings)) })
             } finally {
                 saves--
-            }
-        }
-    }
-
-    fun enable(server: String, on: Boolean) {
-        val connection = machine.connection
-        if (connection == null || !switching.add(server)) return
-        lastFailure = null
-        machine.scope.launch {
-            try {
-                report(machine.actions.write(connection) { enableMcp(server, on) })
-            } finally {
-                switching.remove(server)
             }
         }
     }

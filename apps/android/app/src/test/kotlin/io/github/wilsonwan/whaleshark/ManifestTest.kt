@@ -79,7 +79,7 @@ class ManifestTest {
                 "WatchService" to
                     "Keeps the SSH connections to the user's own computers open while an agent session runs there, to notify the user when it needs them or finishes.",
                 "SignInService" to
-                    "Keeps the SSH connection to the user's own computer open while the user enters a one-time code for it in a browser.",
+                    "Keeps the SSH connection to the user's own computer open while the user signs in for it in a browser.",
             )
         for ((name, purpose) in purposes) {
             val service = component(name)

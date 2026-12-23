@@ -99,25 +99,6 @@ enum class BranchNaming(val wire: String) {
     CUSTOM("custom"),
 }
 
-enum class McpStatus(val wire: String) {
-    OK("ok"),
-    NEEDS_SECRET("needs-secret"),
-    NEEDS_SIGN_IN("needs-sign-in"),
-}
-
-/**
- * [target] is the command for a local server and the address for a remote one. A status this
- * version does not know is null.
- */
-data class McpServer(
-    val id: String,
-    val name: String,
-    val enabled: Boolean,
-    val status: McpStatus?,
-    val remote: Boolean,
-    val target: String,
-)
-
 /**
  * Whom a change of a setting that follows the person is for. Only a server that gives
  * [EntityData.Settings.onlyHere] knows them. Without one, a computer with a value of its own
@@ -226,19 +207,6 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     return SessionCall(SessionMethods.updateSettings, JsonObject(params + scope))
 }
 
-/** Turns an MCP server on or off for every agent and project that has no switch of its own. */
-fun enableMcpServer(id: String, enabled: Boolean) =
-    SessionCall(
-        SessionMethods.updateMcpServer,
-        buildJsonObject {
-            require(mcpId.matches(id))
-            put("id", id)
-            put("enabled", enabled)
-        },
-    )
-
-private val mcpId = Regex("[A-Za-z0-9_-]{1,64}")
-
 internal fun readBoolean(value: JsonElement, path: String): Boolean {
     if (value !is JsonPrimitive || value.isString || value.content !in setOf("true", "false"))
         invalid(path, "expected a boolean")
@@ -261,19 +229,4 @@ internal fun readNewSessionAgent(value: JsonElement, path: String): NewSessionAg
 internal fun readBranchNaming(value: JsonElement, path: String): BranchNaming? {
     val wire = readText(value, path, Limits.MAX_MODE_ID_LENGTH)
     return BranchNaming.entries.find { it.wire == wire }
-}
-
-internal fun readMcpServer(data: Fields): McpServer {
-    val id = data.string("id")
-    if (!mcpId.matches(id)) invalid(data.at("id"), "invalid id")
-    val transport = data.fields("transport")
-    val remote = transport.string("kind") == "http"
-    return McpServer(
-        id = id,
-        name = data.text("name", 32),
-        enabled = data.boolean("enabled"),
-        status = data.string("status").let { wire -> McpStatus.entries.find { it.wire == wire } },
-        remote = remote,
-        target = if (remote) transport.text("url", 2048) else transport.text("command", 1024),
-    )
 }

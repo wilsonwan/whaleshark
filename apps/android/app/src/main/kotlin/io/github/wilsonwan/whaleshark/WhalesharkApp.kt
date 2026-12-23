@@ -159,10 +159,13 @@ open class WhalesharkApp : Application() {
                 drafts = drafts,
                 recentModels = recentModels,
                 keptChoices = keptChoices,
+                awake = SleepingClock,
             )
             .also { sessions ->
                 sessions.gitHub.keepOpen = { signInHold.keep(connection) }
                 sessions.setups.keepOpen = { signInHold.keep(connection) }
+                sessions.mcp.signIn.keepOpen = { signInHold.keep(connection) }
+                sessions.mcp.signIn.leaveBrowser = { comeToFront() }
                 sessions.closing = { updates.install?.closing == true }
                 sessions.drawing = { drawing.busy }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }

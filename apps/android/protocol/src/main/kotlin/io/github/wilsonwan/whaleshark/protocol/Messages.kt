@@ -32,7 +32,12 @@ data class Request(val id: Long, val method: String, val params: JsonElement) : 
 
     override fun toString() =
         "Request(id=$id, method=$method, params=" +
-            (if (secret || method == SessionMethods.setProjectSecret.name) "[redacted]"
+            (if (
+                secret ||
+                    method == SessionMethods.setProjectSecret.name ||
+                    method in McpMethods.withSecret
+            )
+                "[redacted]"
             else params.toString()) +
             ")"
 }
@@ -64,6 +69,7 @@ object ErrorCodes {
     const val NOT_ALLOWED = "not_allowed"
     const val ALREADY_ADDED = "already_added"
     const val ALREADY_EXISTS = "already_exists"
+    const val CONFLICT = "conflict"
     const val TOO_MANY_PROJECTS = "too_many_projects"
     const val TIMED_OUT = "timed_out"
     const val UNKNOWN_AGENT = "unknown_agent"

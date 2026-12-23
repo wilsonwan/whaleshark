@@ -350,7 +350,14 @@ class ClientConnection(
                         continuation.resumeWithException(
                             CallException(
                                 CallFailure.Server(
-                                    if (pending.secret) message.error.forSecret() else message.error
+                                    when {
+                                        pending.secret -> message.error.forSecret()
+                                        pending.method in McpMethods.withSecret ->
+                                            message.error.copy(
+                                                message = "The computer did not take it."
+                                            )
+                                        else -> message.error
+                                    }
                                 )
                             )
                         )
