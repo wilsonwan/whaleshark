@@ -1,9 +1,12 @@
 import type { MachineSummary } from "./interface";
 
-function address({ kind, host, user, port }: MachineSummary): string {
-  if (kind === "local") return "this computer";
+/** Where a saved connection leads, as `user@host:port`, with only the parts that were typed. */
+export function sshAddress({ host, user, port }: MachineSummary): string {
   return `${user ? `${user}@` : ""}${host}${port === undefined ? "" : `:${port}`}`;
 }
+
+const address = (machine: MachineSummary) =>
+  machine.kind === "local" ? "this computer" : sshAddress(machine);
 
 /** Adds the address after each name that more than one connection has. */
 export function withDistinctNames(machines: MachineSummary[]): MachineSummary[] {
