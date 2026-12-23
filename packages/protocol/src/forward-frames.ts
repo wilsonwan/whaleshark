@@ -11,6 +11,8 @@ import {
 export const maxStream = 0xffff_ffff;
 export const streamWindow = 64 * 1024;
 export const maxStreamData = maxStreamDataBody - 4;
+/** Where that SSH server listens, on the loopback address of its own computer. */
+export const phoneSshPort = 28223;
 export const forwardingDisabledMessage = "Port forwarding is turned off on this connection.";
 
 const stream = z.int().min(1).max(maxStream);
@@ -20,6 +22,8 @@ const open = z.strictObject({
   session: entityIdSchema,
   port: z.int().min(1).max(65535),
 });
+/** Leads to the SSH server that Whaleshark set up for phones, and to no other port. */
+const openPhones = z.strictObject({ type: z.literal("open-phones"), stream });
 const result = z.strictObject({
   type: z.literal("result"),
   stream,
@@ -36,13 +40,14 @@ const result = z.strictObject({
 });
 const control = z.discriminatedUnion("type", [
   open,
+  openPhones,
   result,
   z.strictObject({ type: z.literal("credit"), stream, bytes: z.int().min(1).max(streamWindow) }),
   z.strictObject({ type: z.literal("end"), stream }),
   z.strictObject({ type: z.literal("reset"), stream }),
 ]);
 
-export type StreamOpen = z.output<typeof open>;
+export type StreamOpen = z.output<typeof open> | z.output<typeof openPhones>;
 export type StreamResult = z.output<typeof result>["code"];
 export type StreamControl = z.output<typeof control>;
 export type StreamFrame =
@@ -89,7 +94,10 @@ export function decodeStreamFrame({ kind, body }: Frame): StreamFrame | undefine
   const header = envelope.safeParse(value);
   if (!header.success) return;
   return {
-    type: header.data.type === "open" ? "invalid_open" : "invalid",
+    type:
+      header.data.type === "open" || header.data.type === "open-phones"
+        ? "invalid_open"
+        : "invalid",
     stream: header.data.stream,
   };
 }

@@ -6,6 +6,8 @@ import type { Hello } from "./messages.ts";
  */
 export const protocolMajor = 1;
 
+export const phoneDoorFeature = "phoneDoor";
+
 /**
  * The feature flags this version supports and announces in its hello. A feature is used on a
  * connection only when both sides announced it.
@@ -48,7 +50,9 @@ export const androidAppName = "whaleshark-android";
  * with the client method `visual.check`. `grown-items`: to a client that also announces it, a
  * `timeline.changed` event sends only the text added to an item, in `grown`.
  * `timeline-edits`: it answers `timeline.edits`. `agent-fields`: it keeps
- * the variables of agents when a phone without the flag saves `agentPreferences`.
+ * the variables of agents when a phone without the flag saves `agentPreferences`. `phoneDoor`: with
+ * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
+ * `phones.pair` takes `door`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -69,6 +73,7 @@ export const serverFeatures: readonly string[] = [
   "grown-items",
   "timeline-edits",
   agentFieldsFeature,
+  phoneDoorFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

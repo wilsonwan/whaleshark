@@ -47,6 +47,10 @@ export interface ForwardCarrier {
   onOpen?(open: StreamOpen, request: ForwardRequest): void;
 }
 
+export type StreamTarget =
+  | { type: "open"; session: string; port: number }
+  | { type: "open-phones" };
+
 export interface ForwardHandle {
   result: Promise<StreamResult | "reset">;
   reset(): void;
@@ -105,11 +109,11 @@ export class ForwardStreams {
     this.#carrier = carrier;
   }
 
-  open(session: string, port: number, endpoint: ForwardEndpoint): ForwardHandle {
+  open(target: StreamTarget, endpoint: ForwardEndpoint): ForwardHandle {
     if (this.#closed || this.#carrier.onOpen) throw new Error("Cannot open a stream");
     if (this.#entries.size >= maxForwardStreams) throw new RangeError("Too many streams");
     const stream = nextStreamNumber(this.#highest);
-    const bytes = encodeStreamControl({ type: "open", stream, session, port });
+    const bytes = encodeStreamControl({ ...target, stream });
     this.#highest = stream;
     let resolve!: (code: StreamResult | "reset") => void;
     const result = new Promise<StreamResult | "reset">((done) => {
@@ -139,7 +143,7 @@ export class ForwardStreams {
     if (!entry) {
       if (
         this.#carrier.onOpen &&
-        (type === "open" || type === "invalid_open") &&
+        (type === "open" || type === "open-phones" || type === "invalid_open") &&
         stream > this.#highest
       ) {
         this.#highest = stream;

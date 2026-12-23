@@ -6,7 +6,7 @@ import {
   type Readable,
   type Writable,
 } from "node:stream";
-import { type ClientConnection, type StreamResult } from "@whaleshark/protocol";
+import type { ForwardEndpoint, ForwardHandle, StreamResult } from "@whaleshark/protocol";
 import { controlFor, launcherFor, stopChild, type sshCarrier } from "../ssh/carrier";
 import { forcedOptions, sshSpawnOptions } from "../ssh/command";
 import { checkEntry, sshHost } from "../ssh/entry";
@@ -22,7 +22,10 @@ export interface Stream {
   report: (status: StreamStatus) => void;
 }
 
-export async function appStream(client: ClientConnection, stream: Stream) {
+export async function appStream(
+  open: (endpoint: ForwardEndpoint) => ForwardHandle,
+  stream: Pick<Stream, "socket" | "signal" | "current" | "report">,
+) {
   const { socket, signal, current, report } = stream;
   let finish!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -30,7 +33,7 @@ export async function appStream(client: ClientConnection, stream: Stream) {
   });
   const reset = () => handle.reset();
   const endpoint = socketEndpoint(socket, current, reset, finish);
-  const handle = client.openPortForward(stream.session, stream.remote, endpoint);
+  const handle = open(endpoint);
   const timeout = setTimeout(() => {
     if (current()) report("timed_out");
     reset();

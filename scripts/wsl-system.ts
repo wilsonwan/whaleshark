@@ -72,3 +72,4 @@ export function removeWslSystem(): void {
 const tests = join("apps", "desktop", "src", "wsl");
 export const wslSetupTest = join(tests, "real-setup.test.ts");
 export const wslTest = join(tests, "real.test.ts");
+export const wslPhonesTest = join("scripts", "wsl-phones.test.ts");

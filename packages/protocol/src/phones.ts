@@ -101,6 +101,19 @@ export const phoneMethods = {
       reached: z
         .object({ host: z.string().min(1).max(253), port, keys: z.array(hostKey).max(8) })
         .optional(),
+      /**
+       * Where the client itself takes phones to the SSH server that Whaleshark set up for them.
+       * The code then holds these addresses and no other, best first.
+       */
+      door: z
+        .object({
+          port,
+          addresses: z
+            .array(z.object({ address: z.string().min(1).max(255), tailnet: z.boolean() }))
+            .min(1)
+            .max(8),
+        })
+        .optional(),
     }),
     result: z.discriminatedUnion("state", [madePairingSchema, refusedPairingSchema]),
   },

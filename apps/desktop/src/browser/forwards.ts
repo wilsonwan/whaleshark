@@ -432,7 +432,11 @@ export class Forwards {
     };
     const setup = this.#options.commands.get(connection);
     const run = this.#windows
-      ? appStream(connection.forwardClient!, stream)
+      ? appStream(
+          (endpoint) =>
+            connection.forwardClient!.openPortForward(stream.session, stream.remote, endpoint),
+          stream,
+        )
       : setup
         ? sshStream(setup, stream)
         : Promise.reject(new Error("Missing SSH link"));

@@ -23,7 +23,7 @@ export function attach(channel: Duplex, ports: number[], drop: () => void) {
     unsentBytes: () => channel.writableLength,
     cut: drop,
     onOpen(open, request) {
-      if (open.session !== session || !ports.includes(open.port))
+      if (open.type !== "open" || open.session !== session || !ports.includes(open.port))
         return request.refuse("invalid_params");
       const socket = connect({ host: "127.0.0.1", port: open.port, allowHalfOpen: true });
       request.signal.addEventListener("abort", () => socket.destroy(), { once: true });

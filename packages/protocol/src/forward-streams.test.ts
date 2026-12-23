@@ -502,7 +502,7 @@ test("both EOFs keep the shared window charged until the destination finishes wr
       remaining -= size;
       done(size ? new Uint8Array(size) : null);
     };
-    sender.open("s", 1, input.endpoint);
+    sender.open({ type: "open", session: "s", port: 1 }, input.endpoint);
     run();
     return input;
   });
@@ -611,4 +611,16 @@ test("ready bytes and pending reads each reserve space exactly once while the ca
   expect(sizes.reduce((a, b) => a + b, 0)).toBe(262144);
   expect(waits).toHaveLength(32);
   client.close();
+});
+
+test("a stream for phones needs both sides to know it", () => {
+  const { client, connect, written, send } = setup();
+  connect(["portForwardStreams", "phoneDoor"]);
+  client.openPhones(source().endpoint);
+  expect(raw(written[0]!)).toEqual({ type: "open-phones", stream: 1 });
+  send(ok(1));
+  const older = setup();
+  older.connect(["portForwardStreams"]);
+  expect(() => older.client.openPhones(source().endpoint)).toThrow();
+  expect(older.written).toEqual([]);
 });

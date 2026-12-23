@@ -38,7 +38,13 @@ import {
 } from "./methods.ts";
 import { MessageReader } from "./reader.ts";
 import { grownItemsFeature } from "./grown-items.ts";
-import { compatible, featuresInUse, protocolMajor, supportedFeatures } from "./version.ts";
+import {
+  compatible,
+  featuresInUse,
+  phoneDoorFeature,
+  protocolMajor,
+  supportedFeatures,
+} from "./version.ts";
 import {
   maxVisualChecks,
   maxVisualReplyBytes,
@@ -220,7 +226,7 @@ export class ClientConnection {
       type: "hello",
       protocol: protocolMajor,
       features: this.#streams
-        ? [...supportedFeatures, "portForwardStreams"]
+        ? [...supportedFeatures, "portForwardStreams", phoneDoorFeature]
         : [...supportedFeatures],
       app: { name: options.app.name, version: options.app.version },
     };
@@ -264,6 +270,13 @@ export class ClientConnection {
     if (this.#serverHello) this.#features = featuresInUse(this.hello, this.#serverHello);
   }
 
+  /** Only while `features` holds `phoneDoor`. */
+  openPhones(endpoint: ForwardEndpoint): ForwardHandle {
+    if (!this.#agreed() || !this.#streams || !this.#features.includes(phoneDoorFeature))
+      throw new Error("The way to the SSH server for phones was not negotiated");
+    return this.#streams.open({ type: "open-phones" }, endpoint);
+  }
+
   #agreed(): boolean {
     return this.#opened && !this.#end && this.#features.includes("portForwardStreams");
   }
@@ -271,7 +284,7 @@ export class ClientConnection {
   openPortForward(session: string, port: number, endpoint: ForwardEndpoint): ForwardHandle {
     if (!this.#agreed() || !this.#streams)
       throw new Error("Port forward streams were not negotiated");
-    return this.#streams.open(session, port, endpoint);
+    return this.#streams.open({ type: "open", session, port }, endpoint);
   }
 
   /** Calls a method and resolves with its result, or rejects with a CallError. */

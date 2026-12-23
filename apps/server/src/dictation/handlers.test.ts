@@ -43,6 +43,7 @@ describe("the dictation methods", () => {
         "grown-items",
         "timeline-edits",
         "agent-fields",
+        "phoneDoor",
       ],
     });
   });

@@ -173,21 +173,24 @@ export class KeyHolder {
   readonly #options: string[];
   readonly #children = new Set<ChildProcess>();
   readonly #port: number;
+  readonly #target: string;
 
   constructor(
     folder: string,
-    server: { port: number; hostKey: string },
+    server: { port: number; hostKey: string; host?: string; user?: string },
     seed: Uint8Array = randomBytes(32),
   ) {
     this.publicKey = publicHalf(seed);
     this.#port = server.port;
+    const { host = "127.0.0.1", user = userInfo().username } = server;
+    this.#target = `${user}@${host}`;
     const name = join(folder, `key-${randomBytes(6).toString("hex")}`);
     writeFileSync(name, privateKeyFile(seed), { mode: 0o600 });
-    writeFileSync(`${name}.known`, `[127.0.0.1]:${server.port} ${server.hostKey}\n`);
+    writeFileSync(`${name}.known`, `[${host}]:${server.port} ${server.hostKey}\n`);
     this.#options = [
       "BatchMode=yes",
       "ControlPath=none",
-      "GlobalKnownHostsFile=/dev/null",
+      "GlobalKnownHostsFile=none",
       "IdentitiesOnly=yes",
       "IdentityAgent=none",
       `IdentityFile=${name}`,
@@ -196,16 +199,21 @@ export class KeyHolder {
     ].flatMap((option) => ["-o", option]);
   }
 
+  /** The key as `authorized_keys` holds it. */
+  get sshKey(): string {
+    return field("ssh-ed25519", this.publicKey).toString("base64");
+  }
+
   /** The arguments that `ssh`, `scp` and `sftp` share. */
   get options(): string[] {
-    return ["-F", "/dev/null", ...this.#options];
+    return ["-F", "none", ...this.#options];
   }
 
   spawn(args: readonly string[], command?: string, program = "ssh"): ChildProcess {
     const target = [
       "-p",
       String(this.#port),
-      `${userInfo().username}@127.0.0.1`,
+      this.#target,
       ...(command === undefined ? [] : [command]),
     ];
     // `ssh` takes the first value of an option, so these arguments win over the shared ones.

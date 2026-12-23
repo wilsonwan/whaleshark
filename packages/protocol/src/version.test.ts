@@ -72,6 +72,7 @@ describe("compatibility", () => {
       "grown-items",
       "timeline-edits",
       "agent-fields",
+      "phoneDoor",
     ]);
   });
 
