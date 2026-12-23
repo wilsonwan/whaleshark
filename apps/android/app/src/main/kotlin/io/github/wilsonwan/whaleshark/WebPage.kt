@@ -34,6 +34,7 @@ import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -78,8 +79,32 @@ private fun empty(storage: WebStorage, done: () -> Unit) {
     else throw missing()
 }
 
-private suspend fun emptyProfile() = suspendCancellableCoroutine { done ->
-    empty(profileStorage()) { done.resume(Unit) }
+/** Android sends loopback addresses past a proxy unless that rule is removed. */
+private fun rulesFor(port: Int) =
+    ProxyConfig.Builder().addProxyRule("http://127.0.0.1:$port").removeImplicitRules().build()
+
+private object AppWebViews : WebViewGround {
+    override suspend fun route(port: Int) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            val controller = ProxyController.getInstance()
+            suspendCancellableCoroutine<Unit> { done ->
+                controller.setProxyOverride(rulesFor(port), Runnable::run) { done.resume(Unit) }
+            }
+        } else throw missing()
+    }
+
+    override suspend fun unroute() {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            val controller = ProxyController.getInstance()
+            suspendCancellableCoroutine<Unit> { done ->
+                controller.clearProxyOverride(Runnable::run) { done.resume(Unit) }
+            }
+        } else throw missing()
+    }
+
+    override suspend fun empty() = suspendCancellableCoroutine { done ->
+        empty(profileStorage()) { done.resume(Unit) }
+    }
 }
 
 /**
@@ -100,12 +125,10 @@ internal class WebPages(
     /** Deletes what a page left when the app ended while it was open. */
     suspend fun clean() = turn.withLock {
         val left = withContext(Dispatchers.IO) { mark().exists() }
-        if (left && keepsPagesApart()) empty()
-    }
-
-    private suspend fun empty() {
-        emptyProfile()
-        withContext(Dispatchers.IO) { mark().delete() }
+        if (left && keepsPagesApart()) {
+            AppWebViews.empty()
+            withContext(Dispatchers.IO) { mark().delete() }
+        }
     }
 
     override suspend fun open(
@@ -114,46 +137,17 @@ internal class WebPages(
         leaving: (url: String) -> Unit,
     ): PageView? = turn.withLock {
         if (!keepsPagesApart()) return null
-        val proxy =
-            withContext(Dispatchers.IO) {
-                mark().createNewFile()
-                PageProxy(origin, scope, open = stream)
-            }
-        route(proxy)
-        emptyProfile()
-        WebPage(context, proxy, leaving) { turn.withLock { empty() } }
+        PageRoom.enter(AppWebViews, mark, { PageProxy(origin, scope, open = stream) }) { room ->
+            WebPage(context, room.proxy, leaving) { turn.withLock { room.leave() } }
+        }
     }
-}
-
-/** Android sends loopback addresses past a proxy unless that rule is removed. */
-private suspend fun route(proxy: PageProxy) {
-    val rules =
-        ProxyConfig.Builder()
-            .addProxyRule("http://127.0.0.1:${proxy.port}")
-            .removeImplicitRules()
-            .build()
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-        val controller = ProxyController.getInstance()
-        suspendCancellableCoroutine<Unit> { done ->
-            controller.setProxyOverride(rules, Runnable::run) { done.resume(Unit) }
-        }
-    } else throw missing()
-}
-
-private suspend fun unroute() {
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-        val controller = ProxyController.getInstance()
-        suspendCancellableCoroutine<Unit> { done ->
-            controller.clearProxyOverride(Runnable::run) { done.resume(Unit) }
-        }
-    } else throw missing()
 }
 
 private class WebPage(
     private val app: Context,
     private val proxy: PageProxy,
     private val leaving: (url: String) -> Unit,
-    private val empty: suspend () -> Unit,
+    private val leave: suspend () -> Unit,
 ) : PageView {
     override val facts = PageFacts()
 
@@ -287,12 +281,7 @@ private class WebPage(
         proxy.stop()
         (view.parent as? ViewGroup)?.removeView(view)
         view.destroy()
-        try {
-            empty()
-        } finally {
-            unroute()
-            proxy.close()
-        }
+        withContext(NonCancellable) { leave() }
     }
 
     private fun isHere(url: Uri) =

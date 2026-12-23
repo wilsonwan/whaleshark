@@ -10,9 +10,11 @@ import io.github.wilsonwan.whaleshark.connection.PageOrigin
 import io.github.wilsonwan.whaleshark.connection.PageProblem
 import io.github.wilsonwan.whaleshark.protocol.PortStream
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** What the browser knows of the page it shows. */
 internal class PageFacts {
@@ -49,7 +51,7 @@ internal interface PageView {
 
     @Composable fun Show(modifier: Modifier)
 
-    /** Ends the page and deletes everything it stored. */
+    /** Ends the page and deletes everything it stored, also when the caller is cancelled. */
     suspend fun close()
 }
 
@@ -59,7 +61,8 @@ internal interface PageViews {
 
     /**
      * Returns null when Android System WebView cannot keep a page apart. [stream] connects to the
-     * port of [origin], and [leaving] hears of another address that the page wants to open.
+     * port of [origin], and [leaving] hears of another address that the page wants to open. Leaves
+     * nothing behind when it fails or is cancelled.
      */
     suspend fun open(
         origin: PageOrigin,
@@ -90,7 +93,7 @@ internal class Browsers(private val views: PageViews, private val scope: Corouti
         open?.let {
             open = null
             it.taken()
-            it.view.close()
+            withContext(NonCancellable) { it.view.close() }
         }
         views.open(origin, stream, leaving)?.also { open = Open(it, taken) }
     }

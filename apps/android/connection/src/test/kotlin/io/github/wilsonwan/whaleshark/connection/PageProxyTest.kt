@@ -245,6 +245,17 @@ class PageProxyTest {
         assertNull(proxy.problem.value)
     }
 
+    /** Linux frees the port only after the call that waited for clients has returned. */
+    private fun assertFree(port: Int) {
+        val free =
+            (1..100).any {
+                val bound = runCatching { ServerSocket(port, 1, loopback).close() }.isSuccess
+                if (!bound) Thread.sleep(50)
+                bound
+            }
+        assertTrue("Port $port is still taken", free)
+    }
+
     @Test
     fun aStoppedProxyPassesNothingOnAndKeepsItsPort() {
         proxy.stop()
@@ -253,7 +264,7 @@ class PageProxyTest {
         assertEquals(0, opened.get())
         assertTrue(runCatching { ServerSocket(proxy.port, 1, loopback) }.isFailure)
         proxy.close()
-        ServerSocket(proxy.port, 1, loopback).close()
+        assertFree(proxy.port)
     }
 
     @Test

@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.graphics.createBitmap
 import io.github.wilsonwan.whaleshark.connection.PageOrigin
 import io.github.wilsonwan.whaleshark.protocol.PortStream
+import kotlinx.coroutines.Job
 
 /** Pages without a WebView, which has no profiles and no proxy here. */
 internal class ScriptedPages : PageViews {
@@ -64,7 +65,11 @@ internal class ScriptedPage(
         Box(modifier)
     }
 
+    /** Closing waits for this. */
+    var mayClose: Job? = null
+
     override suspend fun close() {
+        mayClose?.join()
         closed = true
     }
 }
