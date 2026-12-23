@@ -305,6 +305,7 @@ export class ConnectionPool {
       connection.cut("its phone is not let in");
       return false;
     }
+    connection.phone = phone;
     socket.once("close", ended);
     return true;
   }

@@ -266,6 +266,7 @@ const phoneExamples = {
     result: [{ state: "waiting" }, { state: "used" }],
   },
   "phones.arrived": { params: [{ oneTimeKey: phonePublicKey }], result: [{}] },
+  "phones.introduce": { params: [{ name: "Pixel 11" }], result: [{}] },
 };
 const phonePairings = [
   { state: "asked", name: "Pixel 11", number: "042917" },

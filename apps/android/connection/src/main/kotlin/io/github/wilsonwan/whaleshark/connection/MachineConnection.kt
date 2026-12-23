@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -59,6 +60,8 @@ class ConnectionParts(
     val log: ConnectionLog,
     val appVersion: String,
     val limits: AttachLimits = AttachLimits(),
+    /** What this phone calls itself, for the servers it connects to. */
+    val phoneName: String? = null,
     /** Milliseconds since the epoch, for the times in [MachineState]. */
     val now: () -> Long = System::currentTimeMillis,
     /** A number from 0 to 1, which shortens a wait by up to a fifth. */
@@ -609,6 +612,8 @@ internal constructor(
                         val lasting = launch { delay(LASTING_CONNECTION) }
                         launch { session.answerChecks() }
                         launch { session.answerVisualChecks() }
+                        if (parts.phoneName != null && Phones.NAMES in open.features)
+                            launch { session.introduce(parts.phoneName) }
                         note(address, "connected")
                         connected.complete(
                             Connected(

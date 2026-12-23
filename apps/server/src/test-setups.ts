@@ -424,6 +424,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "phones.remove": noSessions,
     "phones.ask": noSessions,
     "phones.arrived": noSessions,
+    "phones.introduce": noSessions,
     "forge.markSeen": noProjects,
   };
 };

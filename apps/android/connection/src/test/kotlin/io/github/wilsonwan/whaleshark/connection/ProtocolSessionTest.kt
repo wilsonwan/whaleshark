@@ -41,6 +41,7 @@ class ProtocolSessionTest {
                     "dictation-engines",
                     "favorites",
                     "phones",
+                    "phone-names",
                     "project-icons",
                     "session-links",
                     "schedule-checks",

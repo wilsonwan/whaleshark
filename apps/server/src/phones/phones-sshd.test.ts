@@ -4,11 +4,13 @@ import { describe, expect, test } from "vite-plus/test";
 import { entryPath } from "../paths.ts";
 import { connect, dataDir, home, root, start, stop } from "../test-session-server.ts";
 import { withTimeout } from "../test-support.ts";
+import { phoneLineText } from "./key-lines.ts";
 import { installProgram } from "./test-sshd.ts";
 import {
   change,
   holder,
   keys,
+  keysPath,
   letIn,
   list,
   makeCode,
@@ -115,6 +117,22 @@ describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 
     }
     expect((await other.again()).stdout).toBe("in\n");
     expect(await list(app)).toMatchObject([{ name: "three", connected: true }]);
+  });
+
+  test("a phone whose line came without a code is listed by the name it tells", async () => {
+    await start("phones");
+    installProgram(home, entryPath, dataDir);
+    const app = await connect();
+    const phone = holder();
+    const id = "ab".repeat(16);
+    writeFileSync(keysPath, `${mine}\n${phoneLineText(id, phone.publicKey)}\n`);
+    const attached = await phone.attach();
+    await attached.client.call("phones.introduce", { name: "Pixel 11" });
+    await app.client.call("phones.introduce", { name: "Not a phone" });
+    const [entry, ...rest] = await list(app);
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({ id, name: "Pixel 11", connected: true });
+    expect(entry!.addedAt).toBeGreaterThan(0);
   });
 
   test("a refused phone is told, and its key does not work", async () => {

@@ -104,6 +104,8 @@ export interface Call {
   subscriptions(): readonly string[];
   /** The connection's data transfers, the same object for every call on it. */
   transfers: Transfers;
+  /** The id of the phone whose connection this is. */
+  phone?: string;
   /** Runs `callback` right after this call's reply is written, and never if it is not. */
   afterReply(callback: () => void): void;
 }

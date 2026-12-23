@@ -143,6 +143,8 @@ export class ServerConnection {
   #subscriptions = new Map<string, { unsubscribe: () => void }>();
   #transfers = new Map<number, { ended: () => void; received?: (data: Uint8Array) => void }>();
   #strayFrames = 0;
+  /** The id of the phone whose connection this is. */
+  phone?: string;
   readonly #transferPort: Transfers = {
     open: (transfer, ended, received) => {
       if (this.#state === "closed" || this.#transfers.has(transfer)) return false;
@@ -377,6 +379,7 @@ export class ServerConnection {
       },
       subscriptions: () => this.subscriptions,
       transfers: this.#transferPort,
+      phone: this.phone,
       afterReply: (callback) => afterReply.push(callback),
     };
     const failed = (error?: unknown) => {

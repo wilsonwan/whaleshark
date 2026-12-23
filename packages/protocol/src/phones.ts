@@ -119,6 +119,8 @@ export const phoneMethods = {
   },
   /** Sent by a phone that scanned a code and got in with its own key, so nobody need be asked. */
   "phones.arrived": { params: z.object({ oneTimeKey: publicKey }), result: z.object({}) },
+  /** Sent by a phone once it is connected. A phone that has a name keeps it. */
+  "phones.introduce": { params: z.object({ name: z.string().max(1024) }), result: z.object({}) },
 };
 
 export const phoneEvents = {

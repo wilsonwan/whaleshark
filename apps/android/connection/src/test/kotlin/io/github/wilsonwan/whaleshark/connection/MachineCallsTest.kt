@@ -1,10 +1,13 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.Bye
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
@@ -358,5 +361,29 @@ class MachineCallsTest {
         val second = phone.connected(machine)
         assertEquals(first.app, second.app)
         assertFalse(first == second)
+    }
+
+    @Test
+    fun onlyAServerThatTakesNamesIsToldTheNameOfThisPhone() = phoneTest { phone ->
+        for (takes in listOf(false, true)) {
+            phone.server.received.clear()
+            phone.server.greeting =
+                Hello(
+                    1,
+                    if (takes) listOf(Phones.NAMES) else listOf(Phones.FEATURE),
+                    AppInfo("whaleshark-server", "3.2.1"),
+                )
+            val machine = phone.machine()
+            phone.connected(machine)
+            phone.settle()
+            assertEquals(
+                if (takes) listOf(Phones.introduce("Pixel 11").params) else emptyList(),
+                phone.server.requests
+                    .filter { it.method == Phones.introduce.name }
+                    .map { it.params },
+            )
+            assertTrue(machine.state.value is MachineState.Connected)
+            machine.close()
+        }
     }
 }
