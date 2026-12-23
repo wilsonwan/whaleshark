@@ -262,6 +262,7 @@ describe("Send while the microphone is on", () => {
     const workspace = createWorkspace({});
     const { user } = renderApp({ workspace });
     await machinesConnected(workspace.source, 2);
+    act(() => showView({ kind: "usage" }));
     const ticks = new Set<() => void>();
     workspace.tools.get("local")!.dictation = createMockDictationSource({
       pieces: ["Fix the build"],
@@ -275,6 +276,7 @@ describe("Send while the microphone is on", () => {
         watchInputs: () => () => {},
       },
     });
+    act(() => showView({ kind: "new" }));
     const local = workspace.source.forMachine!("local");
     const started = vi.spyOn(local, "startSession");
     await user.click(await screen.findByRole("button", { name: "Dictate" }));
