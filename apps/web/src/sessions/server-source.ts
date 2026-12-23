@@ -1762,6 +1762,15 @@ export function createServerSource(
       const arriving = before === undefined && follows.get(session)?.newest;
       return (arriving && (await arriving)) || fetchPage(session, before);
     },
+    fetchEdits: async (session, before) => {
+      if (state.state === "connected" && !state.features.includes("timeline-edits"))
+        return undefined;
+      const outcome = await ask("timeline.edits", { session, before });
+      if (outcome.outcome === "error") throw new Error(outcome.message);
+      if (outcome.outcome === "failure") throw new Error(appFailures[outcome.reason]);
+      const { items, older, commandsRan } = outcome.result;
+      return { items: items.map(timelineItem), hasOlder: older, commandsRan };
+    },
     subscribeTimeline: (session, listener) => {
       let follow = follows.get(session);
       const entry = { ...listener };

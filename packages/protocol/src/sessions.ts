@@ -32,6 +32,8 @@ export const maxMessageLength = 100_000;
 export const maxPageItems = 50;
 /** The most bytes of encoded items one page of `timeline.fetch` holds: 8 MiB. */
 export const maxPageBytes = 8 * 1024 * 1024;
+/** The most items one page of `timeline.edits` holds. Its bytes have the limit of `timeline.fetch`. */
+export const maxEditsPageItems = 200;
 
 /** A message a user sends: 1 to 100,000 characters, counted as code points, not only white space. */
 export const messageTextSchema = z.string().refine((text) => {
@@ -243,6 +245,19 @@ export const timelineFetchResultSchema = z.object({
 });
 
 export type TimelineFetchResult = z.output<typeof timelineFetchResultSchema>;
+
+export const timelineEditsParamsSchema = timelineFetchParamsSchema;
+
+export const timelineEditsResultSchema = z.object({
+  /** The newest edits in the range, tool items of the kind `edit`, oldest first. */
+  items: z.array(timelineItemSchema),
+  /** Whether edits before the first one exist. */
+  older: z.boolean(),
+  /** Whether a command that was not declined is anywhere below `before`. */
+  commandsRan: z.boolean(),
+});
+
+export type TimelineEditsResult = z.output<typeof timelineEditsResultSchema>;
 
 /** The fewest characters, counted as code points, of a secret. */
 export const minSecretLength = 4;

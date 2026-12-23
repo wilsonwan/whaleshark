@@ -180,6 +180,12 @@ export interface TimelinePage {
   hasOlder: boolean;
 }
 
+/** A page of the edits in a timeline, oldest first, each in its latest version. */
+export interface EditsPage extends TimelinePage {
+  /** Whether a command that was not declined is anywhere before the place the page was asked for. */
+  commandsRan: boolean;
+}
+
 export const pageSize = 50;
 
 export const outcomeLabels: Record<TurnOutcome, string> = {

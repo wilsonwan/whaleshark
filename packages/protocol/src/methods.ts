@@ -150,6 +150,8 @@ import {
   sessionsStopSubagentResultSchema,
   sessionsUnqueueParamsSchema,
   sessionsUnqueueResultSchema,
+  timelineEditsParamsSchema,
+  timelineEditsResultSchema,
   timelineFetchParamsSchema,
   timelineFetchResultSchema,
 } from "./sessions.ts";
@@ -306,6 +308,8 @@ export const methods = {
   /** Reads sessions by id, archived or not. */
   "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
+  /** Only the edits of a session's timeline. For servers with the feature `timeline-edits`. */
+  "timeline.edits": { params: timelineEditsParamsSchema, result: timelineEditsResultSchema },
   "pages.list": { params: pagesListParamsSchema, result: pagesListResultSchema },
   "pages.read": { params: pagesReadParamsSchema, result: pagesReadResultSchema },
   "pages.restore": { params: pagesRestoreParamsSchema, result: pagesRestoreResultSchema },

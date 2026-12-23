@@ -35,7 +35,7 @@ import {
 import type { ServerState } from "../desktop/server";
 import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions";
 import type { Answer, Request } from "../requests/model";
-import type { TimelineItem, TimelinePage } from "../timeline/model";
+import type { EditsPage, TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
 import type { Failure, FolderListing, ListFolderParams, Outcome } from "./project-actions";
 
@@ -536,6 +536,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     all when it is missing. The fetch is the truth.
   */
   fetchTimeline: (session: string, before?: number) => Promise<TimelinePage>;
+  /**
+    A page of the edits placed before `before`, newest first as `fetchTimeline`. Nothing when the
+    session's server gives only whole timelines.
+  */
+  fetchEdits: (session: string, before: number) => Promise<EditsPage | undefined>;
   /**
     Calls the listener with every version of an item written to the session's timeline after
     the subscription began, as whole items, in `rev` order, or with a reload when what came

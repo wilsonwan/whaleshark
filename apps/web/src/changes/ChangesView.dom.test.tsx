@@ -17,6 +17,22 @@ const change = (path: string, text: string): FileChange => ({
   hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text }] }],
 });
 
+function startLong() {
+  const items = Array.from({ length: 400 }, (_, index) =>
+    index % 40 === 1
+      ? toolItem(index + 1, { kind: "edit", changes: [change(`src/e${index}.ts`, "one")] })
+      : userItem(index + 1),
+  );
+  items[4] = toolItem(5, { kind: "command", command: "touch x", exitCode: 0, output: null });
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s1", { title: "Alpha" })],
+    timelines: { s1: items },
+  });
+  const git = createMockGitSource({ repositories: { s1: repositoryOf() } });
+  return { source, git, edited: items.flatMap((_, i) => (i % 40 === 1 ? [`src/e${i}.ts`] : [])) };
+}
+
 function start(extra: ReturnType<typeof toolItem>[] = []) {
   const source = createMockSource({
     projects: [project("p1")],
@@ -259,4 +275,49 @@ test("Show in Changes opens This session at the file from an edit card, and Not 
     expect(document.activeElement).toBe(within(section!).getAllByRole("button")[0]),
   );
   expect(range(panel).textContent).toBe("Not committed");
+});
+
+test("This session of a long conversation reads its edits and not the conversation, and adds a later one", async () => {
+  const { source, git, edited } = startLong();
+  const page = source.fetchTimeline;
+  source.fetchTimeline = (id, before) =>
+    before === undefined ? page(id) : new Promise<never>(() => {});
+  const edits = vi.spyOn(source, "fetchEdits");
+  renderApp({ source, git });
+  const panel = await showChanges();
+  await within(panel).findByRole("region", { name: edited[0] });
+  expect(files(panel)).toEqual(edited);
+  await within(panel).findByText("Files changed by commands are not listed here.");
+  expect(edits).toHaveBeenCalledOnce();
+  act(() => {
+    source.write("s1", {
+      ...toolItem(401, { kind: "edit", changes: [change("src/later.ts", "one")] }),
+      id: "later",
+    });
+  });
+  await within(panel).findByRole("region", { name: "src/later.ts" });
+  expect(files(panel)).toEqual([...edited, "src/later.ts"]);
+});
+
+test("This session reads the whole conversation from a server that does not give its edits alone", async () => {
+  const { source, git, edited } = startLong();
+  source.fetchEdits = () => Promise.resolve(undefined);
+  renderApp({ source, git });
+  const panel = await showChanges();
+  await within(panel).findByRole("region", { name: edited[0] });
+  expect(files(panel)).toEqual(edited);
+  await within(panel).findByText("Files changed by commands are not listed here.");
+});
+
+test("Edits that could not be read are read again on Try again", async () => {
+  const { source, git, edited } = startLong();
+  const read = source.fetchEdits;
+  source.fetchEdits = () => Promise.reject(new Error("lost"));
+  const { user } = renderApp({ source, git });
+  const panel = await showChanges();
+  await within(panel).findByText("Could not read the earlier conversation.");
+  source.fetchEdits = read;
+  await user.click(within(panel).getByRole("button", { name: "Try again" }));
+  await within(panel).findByRole("region", { name: edited[0] });
+  expect(files(panel)).toEqual(edited);
 });

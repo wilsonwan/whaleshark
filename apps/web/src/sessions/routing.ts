@@ -168,6 +168,14 @@ export function routed(
       if (target.retired.aborted) throw Error(appFailures.connection_lost);
       return target.translate.page(page);
     },
+    async fetchEdits(whole, before) {
+      const parsed = splitId(whole);
+      const target = parsed && part(parsed.machine);
+      if (!parsed || !target?.ready()) throw Error(problem(parsed?.machine ?? ""));
+      const page = await target.source.fetchEdits(parsed.id, before);
+      if (target.retired.aborted) throw Error(appFailures.connection_lost);
+      return page && { ...target.translate.page(page), commandsRan: page.commandsRan };
+    },
     showReference: (whole, settled) =>
       subscribe(whole, (target, id) => {
         if (!settled) return target.source.showReference(id);

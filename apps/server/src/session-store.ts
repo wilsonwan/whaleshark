@@ -10,6 +10,7 @@ import {
   maxCatchUpBytes,
   maxCatchUpItems,
   maxPageBytes,
+  maxEditsPageItems,
   maxPageItems,
   permissionModeSchema,
   planStepSchema,
@@ -358,6 +359,8 @@ export class SessionStore {
   #insertItem: StatementSync;
   #updateItem: StatementSync;
   #page: StatementSync;
+  #edits: StatementSync;
+  #commandsRan: StatementSync;
   #changed: StatementSync;
   #item: StatementSync;
   #itemKind: StatementSync;
@@ -409,6 +412,12 @@ export class SessionStore {
     );
     this.#page = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND seq < ? ORDER BY seq DESC",
+    );
+    this.#edits = db.prepare(
+      "SELECT body FROM timeline_items WHERE session_id = ? AND seq < ? AND json_extract(body, '$.tool.kind') = 'edit' ORDER BY seq DESC",
+    );
+    this.#commandsRan = db.prepare(
+      "SELECT EXISTS (SELECT 1 FROM timeline_items WHERE session_id = ? AND seq < ? AND json_extract(body, '$.tool.kind') = 'command' AND json_extract(body, '$.status') <> 'declined') AS ran",
     );
     this.#changed = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND rev > ? ORDER BY rev",
@@ -977,13 +986,27 @@ export class SessionStore {
    * so that no more than the page is held.
    */
   page(sessionId: string, before = Number.MAX_SAFE_INTEGER): StoredPage {
+    return this.#readPage(this.#page, maxPageItems, sessionId, before);
+  }
+
+  /** As `page`, of the edits alone, at most 200. */
+  edits(sessionId: string, before = Number.MAX_SAFE_INTEGER): StoredPage {
+    return this.#readPage(this.#edits, maxEditsPageItems, sessionId, before);
+  }
+
+  /** Whether a command that was not declined is placed below `before`. */
+  commandsRan(sessionId: string, before = Number.MAX_SAFE_INTEGER): boolean {
+    return this.#commandsRan.get(sessionId, before)?.ran === 1;
+  }
+
+  #readPage(rows: StatementSync, maxItems: number, sessionId: string, before: number): StoredPage {
     const bodies: string[] = [];
     let bytes = 0;
     let older = false;
-    for (const row of this.#page.iterate(sessionId, before)) {
+    for (const row of rows.iterate(sessionId, before)) {
       const body = String(row.body);
       const size = Buffer.byteLength(body) + 1;
-      if (bodies.length === maxPageItems || (bodies.length > 0 && bytes + size > maxPageBytes)) {
+      if (bodies.length === maxItems || (bodies.length > 0 && bytes + size > maxPageBytes)) {
         older = true;
         break;
       }

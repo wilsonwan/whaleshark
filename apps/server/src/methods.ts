@@ -903,6 +903,7 @@ function serverHandlers(
       return {};
     },
     "timeline.fetch": (params) => sessions.fetch(params),
+    "timeline.edits": (params) => sessions.edits(params),
     "timeline.subscribe": (params, call) => {
       sessions.check(params.session);
       const stream = timelineStream(params.session);
