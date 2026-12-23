@@ -46,6 +46,15 @@ internal interface Dictated {
 internal val Dictated.dictating
     get() = machine.dictation.locked(this)
 
+/** Whether the message goes out once the words are written. */
+internal val Dictated.sendsWhenWritten
+    get() = machine.dictation.current(this)?.send != null
+
+private fun unsent(problem: String) =
+    (if (problem.last() in ".!?") problem else "$problem.") + " Nothing was sent."
+
+private const val NOTHING_UNDERSTOOD = "Nothing was understood, so nothing was sent."
+
 private fun Dictated.live(connection: Connected) = place?.takeIf {
     shown && machine.connection === connection
 }
@@ -65,6 +74,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     }
 
     private var downloading by mutableStateOf<Download?>(null)
+    private var unready: Dictated? = null
     private var cancelled: Pair<String, Dictated>? = null
     private var active by mutableStateOf<Attempt?>(null)
     val busy
@@ -107,6 +117,21 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         current(owner)?.recording?.stop()
     }
 
+    /**
+     * Ends the dictation and calls [send] once the words are written. It is not called when nothing
+     * was understood, when writing them failed or after [cancel]. It returns false when it could
+     * not send.
+     */
+    fun finishAndSend(owner: Dictated, send: () -> Boolean) {
+        if (waiting === owner) {
+            waiting = null
+            owner.failure = NOTHING_UNDERSTOOD
+        }
+        val attempt = current(owner) ?: return
+        attempt.send = send
+        attempt.recording.stop()
+    }
+
     fun leave(owner: Dictated) {
         (owner as? ComposerState)?.conversation?.let {
             return it.left()
@@ -117,12 +142,15 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
     fun shutdown() {
         waiting = null
-        active?.recording?.cancel()
+        active?.let { cancel(it.owner) }
     }
 
     fun cancel(owner: Dictated) {
         if (waiting === owner) waiting = null
-        current(owner)?.recording?.cancel()
+        current(owner)?.let {
+            it.send = null
+            it.recording.cancel()
+        }
     }
 
     private fun update(state: DictationState) {
@@ -136,6 +164,9 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     }
 
     private fun selected() = settings?.let { s -> s.models.find { it.id == s.model } }
+
+    /** Whether the last dictation of [owner] needs the cloud service set up first. */
+    fun needsSetUp(owner: Dictated) = unready === owner
 
     fun offer(owner: Dictated) = selected()?.takeIf { offered === owner }
 
@@ -180,6 +211,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         if (busy || !eligible(owner, connection) || !visible()) return
         owner.failure = null
         offered = null
+        unready = null
         if (machine.closing()) {
             owner.failure = CLOSING
             return
@@ -291,6 +323,8 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         private val insertion =
             owner.input.value.selection.let { Insertion(expected.text, it.start, it.end) }
         val since = machine.clock.markNow()
+        var send by mutableStateOf<(() -> Boolean)?>(null)
+        private var understood = false
         var finishing by mutableStateOf(false)
         var model by mutableStateOf(if (provider == "local") "" else "cloud.$provider")
         var notice by mutableStateOf<String?>(null)
@@ -356,6 +390,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                     if (value.piece > insertion.next)
                         return recording.cancel("A piece of dictation is missing.")
                     preview = null
+                    if (value.text.isNotBlank()) understood = true
                     apply(insertion.insert(value.text))
                 }
                 is DictationEvent.Revised -> insertion.revise(value.piece, value.text)?.let(::apply)
@@ -379,18 +414,35 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             active = null
             preview = null
             end?.cleanUp?.failure?.let { owner.cleanUpFailure = it.dictationMessage() }
+            val problem = problem(message, code, end)
+            val send = send
             when {
-                connection !== machine.connection -> owner.failure = lost
-                code == "dictation_busy" -> owner.failure = busyMessage
-                code == "cloud_consent_needed" || code == "cloud_key_missing" ->
-                    owner.failure = "Finish cloud dictation setup in Settings, Dictation."
-                code == "model_missing" && settings?.provider == "local" && selected() != null ->
-                    offered = owner
-                message != null -> owner.failure = message.dictationMessage()
-                end?.reason == "limit" -> owner.failure = "Dictation stops after 10 minutes."
-                end?.reason == "failed" || end?.reason == "too_slow" ->
-                    owner.failure = end.message?.dictationMessage() ?: "Dictation failed."
+                problem != null -> owner.failure = if (send == null) problem else unsent(problem)
+                send == null || offered === owner -> Unit
+                end?.reason != "finished" || !valid() ->
+                    owner.failure = "The message changed, so nothing was sent."
+                !understood -> owner.failure = NOTHING_UNDERSTOOD
+                !send() -> owner.failure = owner.failure ?: "The message could not be sent."
             }
         }
+
+        private fun problem(message: String?, code: String?, end: DictationEvent.Ended?): String? =
+            when {
+                connection !== machine.connection -> lost
+                code == "dictation_busy" -> busyMessage
+                code == "cloud_consent_needed" || code == "cloud_key_missing" -> {
+                    unready = owner
+                    "Finish cloud dictation setup in Settings, Dictation."
+                }
+                code == "model_missing" && settings?.provider == "local" && selected() != null -> {
+                    offered = owner
+                    null
+                }
+                message != null -> message.dictationMessage()
+                end?.reason == "limit" -> "Dictation stops after 10 minutes."
+                end?.reason == "failed" || end?.reason == "too_slow" ->
+                    end.message?.dictationMessage() ?: "Dictation failed."
+                else -> null
+            }
     }
 }

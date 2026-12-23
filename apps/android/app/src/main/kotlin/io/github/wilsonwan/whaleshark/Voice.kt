@@ -242,7 +242,7 @@ internal fun DictationPage(machines: List<Machine>, back: (() -> Unit)?) {
             }
             DictateWithSection(able, voice)
             for (machine in able) key(machine.entry.id) { MachineDictation(machine, voice) }
-            if (VOICE_CONVERSATION_OFFERED) ConversationSection(voice)
+            ConversationSection(voice)
         }
     }
 }

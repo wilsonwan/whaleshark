@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,13 +41,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -64,12 +59,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -78,7 +69,6 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
-import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -110,8 +100,8 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
 /**
  * The [room] is the height of the pane the box stands in. An [open] box has its controls in a row
  * under the text, with [middle] between them, and a closed one is a single row. While the owner
- * dictates, the row holds the recording. A [prediction] takes the place of the [placeholder]. The
- * line of a [waiting] request stands above the text.
+ * dictates, the row holds the recording and the [actions]. A [prediction] takes the place of the
+ * [placeholder]. The line of a [waiting] request stands above the text.
  */
 @Composable
 internal fun MessageBox(
@@ -186,7 +176,7 @@ internal fun MessageBox(
                                 content = middle,
                             )
                         if (dictate != null) Dictate(owner, dictate, activate)
-                        if (!recording) actions()
+                        actions()
                     }
                 }) { (field, start, end), constraints ->
                     val width = constraints.maxWidth
@@ -420,84 +410,3 @@ internal fun clearField() =
         disabledIndicatorColor = Color.Transparent,
         errorIndicatorColor = Color.Transparent,
     )
-
-internal class Alternative(
-    val label: String,
-    val detail: String? = null,
-    val icon: ImageVector? = null,
-    val act: () -> Unit,
-)
-
-/**
- * The [disabled] text says why the button cannot be used. The alternatives open on a long press.
- */
-@Composable
-internal fun SendButton(
-    label: String,
-    tag: String,
-    disabled: String?,
-    alternatives: List<Alternative> = emptyList(),
-    send: () -> Unit,
-) {
-    val enabled = disabled == null
-    val offered = alternatives.takeIf { enabled }.orEmpty()
-    var open by remember(enabled) { mutableStateOf(false) }
-    Box {
-        Box(
-            Modifier.size(touchTarget)
-                .clip(CircleShape)
-                .testTag(tag)
-                .semantics {
-                    contentDescription = label
-                    if (disabled != null) stateDescription = disabled
-                    if (offered.isNotEmpty())
-                        customActions = offered.map {
-                            CustomAccessibilityAction(it.label) {
-                                it.act()
-                                true
-                            }
-                        }
-                }
-                .combinedClickable(
-                    enabled = enabled,
-                    role = Role.Button,
-                    onLongClickLabel = "More".takeIf { offered.isNotEmpty() },
-                    onLongClick = { open = true }.takeIf { offered.isNotEmpty() },
-                    onClick = send,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Disc(enabled, size = 40.dp) {
-                Icon(LineIcons.arrowUp, contentDescription = null, Modifier.size(20.dp))
-            }
-        }
-        RoundMenu(open && offered.isNotEmpty(), { open = false }) {
-            for (item in offered) MenuItem(
-                item.label,
-                item.icon,
-                "send-${item.label}",
-                item.detail,
-            ) {
-                open = false
-                item.act()
-            }
-        }
-    }
-}
-
-@Composable
-internal fun StopButton(enabled: Boolean, stop: () -> Unit) {
-    Box(
-        Modifier.size(touchTarget)
-            .clip(CircleShape)
-            .testTag("stop")
-            .semantics { contentDescription = "Stop" }
-            .combinedClickable(enabled = enabled, role = Role.Button, onClick = stop),
-        contentAlignment = Alignment.Center,
-    ) {
-        val color = LocalContentColor.current.copy(alpha = if (enabled) 1f else DISABLED_ALPHA)
-        QuietDisc {
-            Box(Modifier.size(15.dp).border(2.dp, color, RoundedCornerShape(4.dp)))
-        }
-    }
-}

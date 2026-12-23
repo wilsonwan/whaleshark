@@ -714,4 +714,151 @@ class ComposerDictationTest {
             assertEquals("fix the search now", sent.single().getValue("text").jsonPrimitive.content)
         }
     }
+
+    private fun Rig.finishAndSend(chosen: SendAction = SendAction.SEND) {
+        val connection = checkNotNull(machine.connection)
+        controller.finishAndSend(owner) { owner.sendWritten(connection, chosen) { 7 } }
+        run()
+    }
+
+    private fun Rig.sentTexts() = sent.map { it.getValue("text").jsonPrimitive.content }
+
+    @Test
+    fun sendWritesTheLastWordsAndSendsThemOnce() = runTest {
+        for (away in listOf(false, true)) with(Rig(this)) {
+            open()
+            press()
+            fake.piece("fix")
+            run()
+            finishAndSend()
+            finishAndSend()
+            assertTrue(owner.sendsWhenWritten)
+            assertEquals("Writing, then sending…", owner.listening())
+            assertEquals(1, mic.releases)
+            if (away) {
+                machine.selected.value = "other"
+                run()
+            }
+            fake.piece("the search", 1)
+            run()
+            assertTrue(sent.isEmpty())
+            fake.ended()
+            run()
+            assertEquals(listOf("fix the search"), sentTexts())
+            assertEquals("s", sent.single().getValue("session").jsonPrimitive.content)
+            assertTrue(owner.draft.empty)
+            assertNull(owner.failure)
+            assertEquals(!away, owner.sent != null)
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun cancelAfterSendKeepsTheWordsAndSendsNothing() = runTest {
+        with(Rig(this)) {
+            open()
+            press()
+            fake.piece("stay")
+            run()
+            finishAndSend()
+            controller.cancel(owner)
+            fake.ended("cancelled")
+            run()
+            assertTrue(sent.isEmpty())
+            assertEquals("stay", owner.draft.text)
+            assertNull(owner.failure)
+        }
+    }
+
+    @Test
+    fun whatCannotBeSentStaysInTheBoxAndSaysSo() = runTest {
+        val lines =
+            mapOf(
+                "silence" to "Nothing was understood, so nothing was sent.",
+                "failed" to "error failed. Nothing was sent.",
+                "limit" to "Dictation stops after 10 minutes. Nothing was sent.",
+                "edited" to "The message changed, so nothing was sent.",
+                "drop" to "Lost the connection to desk. Dictation stopped. Nothing was sent.",
+            )
+        for ((case, line) in lines) with(Rig(this)) {
+            open()
+            owner.input.edit("typed")
+            press()
+            if (case != "silence") fake.piece("words")
+            run()
+            finishAndSend()
+            when (case) {
+                "edited" -> {
+                    owner.draft = Draft("other")
+                    fake.ended()
+                }
+                "drop" -> fake.drop()
+                "silence" -> fake.ended()
+                else -> fake.ended(case)
+            }
+            run()
+            assertTrue(case, sent.isEmpty())
+            assertEquals(case, line, owner.failure)
+            assertTrue(case, owner.draft.text.isNotEmpty())
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun sendBeforeTheMicrophoneOpensSaysThatNothingWasUnderstood() = runTest {
+        with(Rig(this)) {
+            open()
+            val gate = fake.hold("dictation.subscribe")
+            press()
+            finishAndSend()
+            assertFalse(owner.dictating)
+            assertEquals("Nothing was understood, so nothing was sent.", owner.failure)
+            gate.complete(Unit)
+            run()
+            assertEquals(0, mic.starts)
+        }
+    }
+
+    @Test
+    fun aTurnThatStartsWhileTheWordsAreWrittenIsSteered() = runTest {
+        with(Rig(this)) {
+            open()
+            fake.setQueue("s", emptyList())
+            run()
+            press()
+            finishAndSend()
+            fake.play("s", Turn.APPROVAL)
+            fake.piece("also this")
+            fake.ended()
+            run()
+            assertEquals(
+                sendMessage("s", "also this", Delivery.STEER).params,
+                sent.single(),
+            )
+        }
+    }
+
+    @Test
+    fun sendStartsANewSessionOnceTheWordsAreWritten() = runTest {
+        with(Rig(this)) {
+            open()
+            val form = machine.newSession
+            form.open(null)
+            run()
+            val connection = checkNotNull(machine.connection)
+            controller.toggle(form, connection, mic) { true }
+            run()
+            controller.finishAndSend(form) {
+                val snapshot = fake.directory.snapshot.value
+                form.start(connection, form.choices(snapshot, snapshot.projectList(null)))
+            }
+            fake.piece("begin here")
+            run()
+            assertTrue(fake.params("sessions.start").isEmpty())
+            fake.ended()
+            run()
+            assertEquals(1, fake.params("sessions.start").size)
+            assertEquals(listOf("begin here"), sentTexts())
+        }
+    }
 }

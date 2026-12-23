@@ -163,7 +163,8 @@ internal class ComposerState(
         sent: Draft,
         agent: String,
         action: SendAction,
-    ) {
+        away: Boolean = false,
+    ): Boolean {
         fun eligible(row: EntityData.Session): Boolean {
             if (dictating || reserved || row.agent != agent || draft !== sent || !sent.sendable)
                 return false
@@ -171,9 +172,30 @@ internal class ComposerState(
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
             return row.sendAction(current) == required && sent.attachmentProblem(current) == null
         }
-        write(connection, Operation.SEND, ::eligible, sent, agent, action) {
+        return write(connection, Operation.SEND, ::eligible, sent, agent, action, away = away) {
             send(id, sent.text, action.delivery, sent.attachments)
         }
+    }
+
+    /**
+     * Sends the draft as dictation left it, also after the person went to another page. The turn
+     * may have started or ended since the press, so [chosen] counts only where it still applies.
+     * The [after] is as in [Sent]. False when it could not send.
+     */
+    fun sendWritten(connection: Connected, chosen: SendAction, after: () -> Long): Boolean {
+        val session = session() ?: return false
+        val now =
+            session.sendAction(machine.agents.agent(connection, session.agent)) ?: return false
+        val action = if (chosen == SendAction.INSTEAD && now == SendAction.STEER) chosen else now
+        val written = draft
+        val place = if (shown) after() else null
+        val sends = send(connection, written, session.agent, action, away = true)
+        if (sends && place != null) showSent(written, action, place)
+        return sends
+    }
+
+    fun showSent(draft: Draft, action: SendAction, after: Long) {
+        if (action == SendAction.SEND || action == SendAction.STEER) sent = Sent(draft.text, after)
     }
 
     /** Sends an earlier [message] again as it was, and leaves the draft alone. */
@@ -307,10 +329,16 @@ internal class ComposerState(
         agent: String? = null,
         action: SendAction? = null,
         explain: (SessionResult.Failure) -> String = { it.displayMessage() },
+        away: Boolean = false,
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
-    ) {
-        fun eligible() = live(connection)?.let(allowed) == true
-        if (busy(operation) || !eligible()) return
+    ): Boolean {
+        fun eligible(): Boolean {
+            val session =
+                if (away) session().takeIf { machine.connection === connection }
+                else live(connection)
+            return session?.let(allowed) == true
+        }
+        if (busy(operation) || !eligible()) return false
         val dialog = contextFor
         if (operation == Operation.SEND) {
             input.invalidatePicker()
@@ -351,6 +379,7 @@ internal class ComposerState(
                 else pending -= operation
             }
         }
+        return true
     }
 }
 

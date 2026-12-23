@@ -159,7 +159,7 @@ class DictationControlsTest : ConversationFixture() {
         }
         settle()
         text("Live text live?").assertExists()
-        compose.onNodeWithTag("send").assertDoesNotExist()
+        compose.onNodeWithTag("send").assertIsEnabled()
         compose.onNodeWithTag("model").assertDoesNotExist()
         compose
             .onNodeWithTag("dictation-status")
@@ -276,5 +276,31 @@ class DictationControlsTest : ConversationFixture() {
         assertEquals(0f, levels.first())
         assertEquals(1f, levels.last(), 0.01f)
         assertTrue(ShortArray(400) { 600 }.levels().all { it > 0.2f && it < 0.5f })
+    }
+
+    @Test
+    fun theEmptyBoxOffersVoiceAndSendBesideTheMicrophoneWhileItListens() = runTest {
+        val fake = show()
+        val talk = compose.onNodeWithTag("talk")
+        val send = compose.onNodeWithTag("send")
+        talk.assertContentDescriptionEquals("Voice conversation").assertIsEnabled()
+        val microphone = button.getBoundsInRoot()
+        val end = talk.getBoundsInRoot()
+        button.performClick()
+        settle()
+        assertEquals(microphone.left, button.getBoundsInRoot().left)
+        assertEquals(end.left, send.getBoundsInRoot().left)
+        talk.assertDoesNotExist()
+        send.assertContentDescriptionEquals("Send").assertIsEnabled().performClick()
+        settle()
+        send.assertIsNotEnabled()
+        compose.onNodeWithTag("cancel-dictation").assertExists()
+        fake.piece("go")
+        fake.ended()
+        settle()
+        assertEquals(
+            "go",
+            fake.params("sessions.send").single().getValue("text").jsonPrimitive.content,
+        )
     }
 }

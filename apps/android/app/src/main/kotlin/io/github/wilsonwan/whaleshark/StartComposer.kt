@@ -101,7 +101,7 @@ internal fun StartComposer(
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val offline = if (connection == null) "Not connected to ${machine.name}." else null
     val agent = choices.agent
-    val disabled =
+    val blocked =
         when {
             busy -> "Starting the session."
             offline != null -> offline
@@ -118,12 +118,22 @@ internal fun StartComposer(
             form.waiting.files.isNotEmpty() -> "Shared files wait to be attached."
             warning != null -> warning
             problem != null -> problem
-            !draft.sendable -> "Enter a message."
             else -> null
         }
-    val start = { sent: StartChoices ->
-        if (connection != null && form.start(connection, sent)) actions.started()
+    val disabled = blocked ?: "Enter a message.".takeIf { !draft.sendable }
+    fun begin(sent: StartChoices): Boolean {
+        val began = connection != null && form.start(connection, sent)
+        if (began && form.shown) actions.started()
+        return began
     }
+    fun start(sent: StartChoices) {
+        begin(sent)
+    }
+    fun finishAndStart() =
+        sessions.dictation.finishAndSend(form) {
+            val now = sessions.link.directory.snapshot.value
+            begin(form.choices(now, now.projectList(null)))
+        }
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     val options = opened || wide
@@ -234,10 +244,27 @@ internal fun StartComposer(
                 ModelButton(agentChoices, form.modelSheet)
             },
         ) {
-            if (draft.text.isNotBlank() || draft.chips.isNotEmpty() || draft.attempted != null)
-                SendButton("Start", "start", disabled) {
-                    if (options) start(choices) else actions.open()
+            EndButton(
+                EndAction(
+                    EndLook.SEND,
+                    "Start",
+                    "start",
+                    disabled =
+                        when {
+                            form.sendsWhenWritten -> "Writing the last words, then starting."
+                            form.dictating -> blocked
+                            else -> disabled
+                        },
+                    effect = "end dictation and start the session".takeIf { form.dictating },
+                    working = busy || form.sendsWhenWritten,
+                ) {
+                    when {
+                        form.dictating -> finishAndStart()
+                        options -> start(choices)
+                        else -> actions.open()
+                    }
                 }
+            )
         }
     }
     if (permitting.value) PermissionSheet(agentChoices) { permitting.value = false }

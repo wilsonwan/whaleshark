@@ -17,20 +17,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.dictation.Microphone
-import io.github.wilsonwan.whaleshark.theme.LineIcons
 
-/** Starts a voice conversation in the session, asking for the microphone first. */
+/** What starts a voice conversation in the session. It asks for the microphone first. */
 @Composable
-internal fun TalkButton(
-    composer: ComposerState,
-    connection: Connected,
-    speaker: () -> Speaker = rememberPhoneSpeaker(),
-) {
+internal fun rememberTalk(composer: ComposerState): () -> Unit {
     val context = LocalContext.current
+    val open = LocalOpenSettings.current
     val voice = LocalVoice.current
     fun begin() {
+        val connection = composer.machine.connection ?: return
         if (composer.conversation != null) return
         if (!composer.draft.text.isBlank() || composer.draft.attachments.isNotEmpty()) {
             composer.failure = "Send or clear the message before a voice conversation."
@@ -44,9 +40,10 @@ internal fun TalkButton(
                 composer,
                 connection,
                 microphone,
-                speaker(),
+                PhoneSpeaker(context),
                 { voice.pauseMs },
                 { voice.firstPart },
+                { open("dictation") },
             )
         composer.conversation = conversation
         conversation.start()
@@ -56,7 +53,7 @@ internal fun TalkButton(
             if (it) begin()
             else composer.failure = "Whaleshark needs the microphone for a voice conversation."
         }
-    IconAction(LineIcons.audioLines, "Talk with the agent", "talk") {
+    return {
         if (
             composer.machine.microphone == null &&
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
@@ -65,12 +62,6 @@ internal fun TalkButton(
             launcher.launch(Manifest.permission.RECORD_AUDIO)
         else begin()
     }
-}
-
-@Composable
-private fun rememberPhoneSpeaker(): () -> Speaker {
-    val context = LocalContext.current
-    return remember(context) { { PhoneSpeaker(context) } }
 }
 
 /** What the conversation is doing, and the way to end it. */
