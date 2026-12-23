@@ -25,12 +25,14 @@ Start with the check in the app. It tries each step and says which one fails.
 
 On Windows, the server runs in Linux on the same computer:
 
-| You see                                     | What to do                                                                               |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **This computer has no Linux yet**          | [Get Linux on Windows](get-started.md#linux-on-windows)                                  |
-| **Linux on this computer needs one change** | Press **Turn it on**. This restarts that Linux system                                    |
-| **… has no user yet**                       | Open it from the Start menu, choose a user name and a password, then press **Try again** |
-| **virtualisation is off on this computer**  | Turn it on in the settings that the computer shows before Windows starts                 |
+| You see                                     | What to do                                                                                                      |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **This computer has no Linux yet**          | Press **Set up Linux on this computer**. [What that does](get-started.md#linux-on-windows)                      |
+| **Linux on this computer needs one change** | Press **Turn it on**. This restarts that Linux system                                                           |
+| **… has no user yet**                       | Open it from the Start menu, choose a user name and a password, then press **Try again**                        |
+| **Windows did not get permission**          | Press **Try again**, then **Yes** when Windows asks                                                             |
+| **do not allow Linux on it**                | The people who manage the computer forbid it. Ask them, or [connect to another computer](connect-a-computer.md) |
+| **virtualisation is turned off**            | Turn it on in the settings that the computer shows before Windows starts                                        |
 
 If **Keep it running** needs an administrator, run this on the Linux computer, with your user name:
 

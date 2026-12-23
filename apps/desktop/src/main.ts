@@ -4,6 +4,7 @@ import { windowsUpdate } from "./update/windows";
 import { installation } from "./update/installation";
 import { releaseFeed } from "./update/feed";
 import { releaseNotes } from "./update/notes";
+import { Requests } from "./update/requests";
 import { Updates } from "./update/controller";
 import { UpdateStore } from "./update/store";
 import { updateBridge } from "./update/bridge";
@@ -154,6 +155,11 @@ const linux =
           const id = powerSaveBlocker.start("prevent-app-suspension");
           return () => powerSaveBlocker.stop(id);
         },
+        install: {
+          download: (url, signal, limit, receive) =>
+            new Requests(app.getVersion()).file(url, signal, limit, receive),
+          app: process.execPath,
+        },
       })
     : undefined;
 const localServer = platform.localServer || !!linux;
@@ -256,6 +262,7 @@ const helper = platform.sshMultiplexing
   : join(app.isPackaged ? process.resourcesPath : __dirname, "whaleshark-askpass.exe");
 const prepared = prompts.listen(links.folder, process.execPath, helper, platform);
 registry.start();
+void linux?.setup?.resume();
 app.on("will-quit", () => {
   panes?.close();
   updater?.stop();

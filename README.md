@@ -16,8 +16,9 @@ You need one computer for the server, and at least one of the two apps. The serv
 not need a screen.
 
 **A Windows computer alone is enough.** The server then runs in the Linux that Windows can have in
-it, called WSL 2. This is new: it works on a test computer with Windows Server, and has not been tried
-on a person's own computer yet. A phone cannot reach such a computer yet.
+it, called WSL 2, and the app can set that Linux up for you. This is new: it works on a test computer
+with Windows Server. It has not been tried on a person's own computer yet, and neither has the restart
+that Windows can need during the setup. A phone cannot reach such a computer yet.
 
 macOS and iOS are not supported. **If you only have a Mac, you cannot run the server yet.** You need
 a Linux or Windows computer.

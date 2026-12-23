@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
 import { callable } from "./callable";
 
+/** Putting Linux on this Windows computer, while that goes on or after it failed. */
+export type LinuxSetup =
+  | { step: "check" | "permission" | "linux" | "restart" }
+  | { step: "download"; received: number; total: number }
+  | { step: "failed"; message: string };
+
 /** The Linux systems of this Windows computer. The server of this computer runs in the chosen one. */
 export interface LinuxState {
   systems: { id: string; name: string }[];
   chosen: string | null;
+  setup?: LinuxSetup;
 }
 
 export type LinuxFolder = { path: string } | { message: string };
@@ -18,6 +25,10 @@ export interface DesktopLinux {
   folder(): Promise<LinuxFolder | undefined>;
   /** Restarts that Linux system. */
   enableSystemd(): Promise<LinuxReply>;
+  /** Puts Linux on this computer. Windows then asks for permission. */
+  setUp(): void;
+  /** Whether Windows restarts. */
+  restartWindows(): Promise<boolean>;
 }
 
 const none: LinuxState = { systems: [], chosen: null };
@@ -28,14 +39,36 @@ const record = (value: unknown) =>
 const text = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 4096;
 
+function readSetup(value: unknown): LinuxSetup | undefined {
+  const { step, received, total, message } = record(value) ?? {};
+  switch (step) {
+    case "check":
+    case "permission":
+    case "linux":
+    case "restart":
+      return { step };
+    case "download":
+      return typeof received === "number" && typeof total === "number"
+        ? { step, received, total }
+        : undefined;
+    case "failed":
+      return { step, message: text(message) ? message : unreadable };
+  }
+}
+
 function readState(value: unknown): LinuxState {
-  const { systems, chosen } = record(value) ?? {};
+  const { systems, chosen, setup } = record(value) ?? {};
   if (!Array.isArray(systems)) return none;
   const read = systems.flatMap((item: unknown) => {
     const { id, name } = record(item) ?? {};
     return text(id) && text(name) ? [{ id, name }] : [];
   });
-  return { systems: read, chosen: read.find(({ id }) => id === chosen)?.id ?? null };
+  const going = readSetup(setup);
+  return {
+    systems: read,
+    chosen: read.find(({ id }) => id === chosen)?.id ?? null,
+    ...(going && { setup: going }),
+  };
 }
 
 function readFolder(value: unknown): LinuxFolder | undefined {
@@ -48,13 +81,15 @@ function readFolder(value: unknown): LinuxFolder | undefined {
 export function readLinux(value: unknown): DesktopLinux | undefined {
   const source = record(value);
   if (!source) return;
-  const { state, onChange, choose, folder, enableSystemd } = source;
+  const { state, onChange, choose, folder, enableSystemd, setUp, restartWindows } = source;
   if (
     !callable(state) ||
     !callable(onChange) ||
     !callable(choose) ||
     !callable(folder) ||
-    !callable(enableSystemd)
+    !callable(enableSystemd) ||
+    !callable(setUp) ||
+    !callable(restartWindows)
   )
     return;
   const answer = (ask: () => unknown) =>
@@ -75,6 +110,8 @@ export function readLinux(value: unknown): DesktopLinux | undefined {
       const { ok, message } = record(await answer(() => enableSystemd())) ?? {};
       return ok === true ? { ok } : { ok: false, message: text(message) ? message : unreadable };
     },
+    setUp: () => void setUp(),
+    restartWindows: async () => (await answer(() => restartWindows())) === true,
   };
 }
 

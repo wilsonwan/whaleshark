@@ -4,6 +4,7 @@ import {
   type Desktop,
   type DesktopLinux,
   type DesktopSetup,
+  type LinuxSetup,
   type LinuxState,
   type NotInstalledReason,
   readDesktop,
@@ -11,6 +12,7 @@ import {
   type SetupReport,
 } from "../desktop";
 import { openAddProject } from "../shell";
+import { finishGettingStarted } from "../start";
 import { renderApp } from "../test/app";
 import { openConnections } from "../test/connection-notice";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
@@ -39,16 +41,36 @@ const report: SetupReport = { current: null, version: "2.0.0", size: 1_000_000, 
 
 function setup(
   state: ServerState,
-  options: { systems?: LinuxState["systems"]; report?: SetupReport; others?: boolean } = {},
+  options: {
+    systems?: LinuxState["systems"];
+    report?: SetupReport;
+    others?: boolean;
+    setup?: LinuxSetup;
+  } = {},
 ) {
   const { systems = [ubuntu], report: info = report } = options;
+  const told = new Set<(state: LinuxState) => void>();
+  const now = (going?: LinuxSetup) => ({
+    systems,
+    chosen: systems[0]?.id ?? null,
+    ...(going && { setup: going }),
+  });
   const linux = {
-    state: vi.fn(async () => ({ systems, chosen: systems[0]?.id ?? null })),
-    onChange: vi.fn(() => () => {}),
+    state: vi.fn(async () => now(options.setup)),
+    onChange: vi.fn((listener: (state: LinuxState) => void) => {
+      told.add(listener);
+      return () => told.delete(listener);
+    }),
     choose: vi.fn(),
     folder: vi.fn<DesktopLinux["folder"]>(async () => ({ path: "/mnt/c/Users/me/site" })),
     enableSystemd: vi.fn<DesktopLinux["enableSystemd"]>(async () => ({ ok: true })),
+    setUp: vi.fn(),
+    restartWindows: vi.fn(async () => true),
   } satisfies DesktopLinux;
+  const goes = (going?: LinuxSetup) =>
+    act(() => {
+      for (const listener of told) listener(now(going));
+    });
   const done = async () => ({ ok: true as const });
   const api = {
     jobs: async () => [],
@@ -77,7 +99,7 @@ function setup(
     setup: api,
   };
   const rendered = renderApp({ source: sourceOf(fake), desktop, fresh: true });
-  return { ...rendered, linux, api, fake };
+  return { ...rendered, linux, api, fake, goes };
 }
 
 const step = () => screen.findByRole("region", { name: "This computer" });
@@ -129,6 +151,70 @@ test("without Linux it says so and offers another computer", async () => {
   expect(api.probe).not.toHaveBeenCalled();
 });
 
+test("Linux is set up only after the person read what that means", async () => {
+  const { user, linux, goes } = setup(missing("no-linux"), { systems: [] });
+  const here = within(await step());
+  await user.click(await here.findByRole("button", { name: "Set up Linux on this computer" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/part of Windows from Microsoft/)).toBeTruthy();
+  expect(dialog.getByText("It downloads about 760 MB.")).toBeTruthy();
+  expect(dialog.getByText(/asks for permission/)).toBeTruthy();
+  expect(dialog.getByText(/may need a restart/)).toBeTruthy();
+  expect(linux.setUp).not.toHaveBeenCalled();
+  await user.click(dialog.getByRole("button", { name: "Set up Linux" }));
+  expect(linux.setUp).toHaveBeenCalledOnce();
+  goes({ step: "download", received: 92_000_000, total: 368_000_000 });
+  expect(here.getByRole("status").textContent).toContain("25% of 368 MB");
+  expect(here.queryByRole("button", { name: "Try again" })).toBeNull();
+  goes({ step: "failed", message: "Virtualisation is off." });
+  expect(here.getByRole("alert").textContent).toBe("Virtualisation is off.");
+  await user.click(here.getByRole("button", { name: "Try again" }));
+  expect(linux.setUp).toHaveBeenCalledTimes(2);
+});
+
+test("Windows restarts only when asked, and a refusal is said", async () => {
+  const { user, linux } = setup(missing("no-linux"), { systems: [], setup: { step: "restart" } });
+  const here = within(await step());
+  const button = await here.findByRole("button", { name: "Restart Windows" });
+  expect(here.getByText(/Save your work in other programs first/)).toBeTruthy();
+  expect(linux.restartWindows).not.toHaveBeenCalled();
+  linux.restartWindows.mockResolvedValueOnce(false);
+  await user.click(button);
+  expect((await here.findByRole("alert")).textContent).toContain("did not restart");
+});
+
+test("Connections shows one Try again after Linux could not be set up", async () => {
+  const { user, linux } = setup(missing("no-linux"), {
+    systems: [],
+    setup: { step: "failed", message: "No." },
+  });
+  openConnections();
+  const row = within(await screen.findByRole("group", { name: "This computer" }));
+  expect(await row.findByRole("alert")).toBeTruthy();
+  await user.click(row.getByRole("button", { name: "Try again" }));
+  expect(linux.setUp).toHaveBeenCalledOnce();
+});
+
+test("the app opens where Linux is being set up, also for someone past Getting started", async () => {
+  finishGettingStarted();
+  setup(missing("no-linux"), { systems: [], setup: { step: "linux" } });
+  expect(await within(await step()).findByText(/installing Ubuntu/)).toBeTruthy();
+});
+
+test("one main button and a quiet one show, and the rest is under Details", async () => {
+  setup(missing("missing"));
+  const here = within(await step());
+  await here.findByRole("button", { name: "Install the server" });
+  const folded = here.getByText("Details").closest("details")!;
+  const names = (within_: HTMLElement[]) => within_.map((button) => button.textContent);
+  const buttons = here.getAllByRole("button").filter((button) => !folded.contains(button));
+  expect(names(buttons.slice(1))).toEqual(["Install the server", "Try again"]);
+  expect(names(within(folded).getAllByRole("button", { hidden: true }))).toEqual([
+    "Check the connection",
+    "Check again",
+  ]);
+});
+
 test("Connections says what happens when the app closes, and that no phone can come in", async () => {
   setup(connectedState(1), { systems: [ubuntu, debian] });
   await flush();
@@ -138,6 +224,9 @@ test("Connections says what happens when the app closes, and that no phone can c
   expect(row.getByText(/agents that are working finish first/)).toBeTruthy();
   expect(row.getByRole("combobox", { name: "Linux system" })).toBeTruthy();
   expect(row.queryByRole("button", { name: "Add a phone" })).toBeNull();
+  expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
+  expect(screen.getByText(/open the pages that programs in Linux serve/)).toBeTruthy();
+  expect(screen.queryByText(/SSH forwarding rules/)).toBeNull();
 });
 
 test("a Windows folder is chosen in the dialog of Windows, with a word about its speed", async () => {
@@ -180,6 +269,8 @@ test("the reader takes only well formed answers", async () => {
     choose: () => {},
     folder: vi.fn(async (): Promise<unknown> => ({ path: "C:\\x" })),
     enableSystemd: async (): Promise<unknown> => "yes",
+    setUp: () => {},
+    restartWindows: async (): Promise<unknown> => "yes",
   };
   const linux = readDesktop({ linux: raw }).linux!;
   expect(await linux.state()).toEqual({ systems: [ubuntu], chosen: null });
@@ -187,5 +278,6 @@ test("the reader takes only well formed answers", async () => {
   raw.folder.mockResolvedValueOnce(undefined);
   expect(await linux.folder()).toBeUndefined();
   expect(await linux.enableSystemd()).toMatchObject({ ok: false });
+  expect(await linux.restartWindows()).toBe(false);
   expect(readDesktop({ linux: { ...raw, choose: undefined } }).linux).toBeUndefined();
 });

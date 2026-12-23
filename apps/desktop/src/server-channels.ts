@@ -71,6 +71,10 @@ export const linuxChannels = {
   choose: "linux:choose",
   /** Invoke: the person picks a Windows folder, and the page gets the path Linux has for it. */
   folder: "linux:folder",
+  /** The person agreed to put Linux on this computer. */
+  setUp: "linux:set-up",
+  /** Invoke: restarts Windows, and answers whether it does. */
+  restartWindows: "linux:restart-windows",
 } as const;
 
 export const mcpSignInChannels = {

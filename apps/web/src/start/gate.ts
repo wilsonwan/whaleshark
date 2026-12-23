@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { localMachine } from "../desktop/server";
+import { type DesktopLinux, localMachine } from "../desktop";
 import { currentView, getHistory, showView } from "../history/history";
 import type { SessionSource } from "../sessions";
 import { finishGettingStarted, gettingStartedDone } from "./progress";
@@ -20,6 +20,19 @@ export function startDecision(source: SessionSource): StartDecision {
   if (server.state === "not-installed" || server.state === "not-running") return "show";
   if (server.state === "connected" && status.live && state) return "show";
   return "wait";
+}
+
+/** Shows how Linux is being put on this computer, when the app starts in the middle of that. */
+export function useLinuxSetupGate(linux: DesktopLinux | undefined) {
+  useEffect(() => {
+    let active = true;
+    void linux?.state().then(({ setup }) => {
+      if (active && setup && currentView(getHistory()).kind === "new") showView({ kind: "start" });
+    });
+    return () => {
+      active = false;
+    };
+  }, [linux]);
 }
 
 /** Opens Getting started on a first start, or marks it finished for someone who has projects. */

@@ -1,3 +1,4 @@
+import { formatSize } from "../dictation";
 import { useRef, useState } from "react";
 import type { RollbackPreview, SetupReport } from "../desktop/desktop";
 import { Button } from "../ui/Button";
@@ -120,7 +121,7 @@ export function SetupDialog({
               Version {info.version}{" "}
               {local
                 ? "comes with this app"
-                : `will download on ${name} (${info.size?.toLocaleString()} bytes)`}
+                : `will download on ${name}${info.size ? ` (${formatSize(info.size)})` : ""}`}
               . It installs a user service that starts with {linux ? "Linux" : "the computer"} and
               can replace an existing service, including one running from a checkout.
             </p>

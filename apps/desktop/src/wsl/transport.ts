@@ -43,14 +43,19 @@ export function wslErrorCode({ stdout, stderr }: Printed): string | undefined {
 }
 
 /** `HCS_E_HYPERV_NOT_INSTALLED`, and what Windows answers while virtualisation is off. */
-const noVirtualisation =
+export const noVirtualisation =
   /HCS_E_HYPERV_NOT_INSTALLED|HCS_E_SERVICE_NOT_AVAILABLE|WSL_E_VIRTUAL_MACHINE_PLATFORM_REQUIRED|0x80370102|0x80370114/i;
+
+/** A company can forbid WSL. */
+export const noPermission = /ERROR_ACCESS_DISABLED_BY_POLICY/;
 
 export function wslProblem(code: string, name: string): string {
   const system = plainText(name);
   if (/WSL_E_DISTRO_NOT_FOUND/.test(code))
     return `Windows no longer has the Linux system ${system}. Choose another one.`;
   if (/WSL_E_USER_NOT_FOUND/.test(code)) return `${system} has no such user.`;
+  if (noPermission.test(code))
+    return "The people who manage this computer do not allow Linux on it. Ask them to allow WSL, or connect to another computer.";
   if (noVirtualisation.test(code))
     return `Windows cannot start ${system}, because virtualisation is off on this computer. Turn it on in the computer's firmware (UEFI or BIOS), and turn on "Virtual Machine Platform" under "Turn Windows features on or off". Windows reported ${code}.`;
   return `Windows could not start ${system}. Restart Windows, then try again. Windows reported ${code}.`;

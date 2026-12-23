@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { localMachine, type ServerState, useLinux } from "../desktop";
-import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
 import { useDesktop } from "./ServerSetup";
+import { SetUpLinux } from "./SetUpLinux";
 
 /** What a person can expect of a server whose Linux stops with the app. */
 export function LinuxLifetime() {
@@ -18,7 +18,7 @@ export function LinuxLifetime() {
   );
 }
 
-function Systemd({ name }: { name: string }) {
+function Systemd({ name, children }: { name: string; children?: ReactNode }) {
   const { linux } = useDesktop();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -43,6 +43,7 @@ function Systemd({ name }: { name: string }) {
         <Button variant="primary" disabled={busy} onClick={() => setAsking(true)}>
           Turn it on
         </Button>
+        {!busy && children}
         {busy && <span role="status">Turning it on and restarting {name}…</span>}
       </div>
       <Dialog
@@ -71,14 +72,18 @@ function Systemd({ name }: { name: string }) {
 }
 
 /** The Linux system that the server of this Windows computer runs in, and what it still needs. */
-export function LinuxHere({ state }: { state: ServerState }) {
+export function LinuxHere({ state, children }: { state: ServerState; children?: ReactNode }) {
   const { linux } = useDesktop();
-  const { systems, chosen } = useLinux(linux);
+  const { systems, chosen, setup } = useLinux(linux);
   if (!linux || state.machine !== localMachine) return null;
   const reason = state.state === "not-installed" ? state.reason : undefined;
   const name = systems.find((system) => system.id === chosen)?.name ?? "Linux";
   if (reason === "no-linux")
-    return <GuideLink page="docs/get-started.md">How to get Linux on Windows</GuideLink>;
+    return (
+      <SetUpLinux linux={linux} setup={setup}>
+        {children}
+      </SetUpLinux>
+    );
   return (
     <div className="flex flex-col gap-2 text-small [overflow-wrap:anywhere]">
       {systems.length > 1 ? (
@@ -92,7 +97,11 @@ export function LinuxHere({ state }: { state: ServerState }) {
           />
         </label>
       ) : null}
-      {reason === "no-systemd" ? <Systemd key={chosen} name={name} /> : null}
+      {reason === "no-systemd" ? (
+        <Systemd key={chosen} name={name}>
+          {children}
+        </Systemd>
+      ) : null}
     </div>
   );
 }
