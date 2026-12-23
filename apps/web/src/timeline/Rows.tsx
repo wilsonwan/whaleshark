@@ -1,0 +1,117 @@
+import { memo } from "react";
+import { Revealed } from "../ui/Revealed";
+import { FileActivity } from "./EditCards";
+import { TimelineEntry } from "./Items";
+import { rowKey } from "./keep-rows";
+import type { Mode } from "./reader";
+import { activityOf, failedSteps, itemsOf, type StepRow, type WorkRow } from "./work";
+import { WorkLine } from "./WorkLine";
+
+export interface RowLook {
+  mode: Mode;
+  reasoning: boolean;
+  /** The time the view opened, which decides how times read. */
+  now: number;
+}
+
+/** One item or one group of file calls. A change of `mode` or `reasoning` starts it anew. */
+export const StepView = memo(function StepView({
+  row,
+  mode,
+  reasoning,
+  now,
+  tight = row.tight,
+  alone = false,
+  quiet = false,
+  target = false,
+  last = false,
+}: RowLook & {
+  row: StepRow;
+  tight?: boolean;
+  /** Whether it is all that its work line opens to. */
+  alone?: boolean;
+  /** Whether a failed step starts closed. */
+  quiet?: boolean;
+  /** Marked as the place the person asked to go to. */
+  target?: boolean;
+  /** Whether it is the newest message. */
+  last?: boolean;
+}) {
+  const full = mode === "Full" || alone;
+  if (row.kind === "files") {
+    return (
+      <div data-seq={row.calls[0]!.seq} className={tight ? "-mt-3 min-w-0" : "min-w-0"}>
+        <FileActivity key={mode} calls={row.calls} full={full} quiet={quiet} />
+      </div>
+    );
+  }
+  const { item, divider } = row;
+  return (
+    <>
+      {divider && (
+        <p className="truncate text-center text-meta text-muted">
+          <Revealed text={divider} />
+        </p>
+      )}
+      <TimelineEntry
+        key={item.kind === "thinking" ? String(reasoning) : item.kind === "tool" ? mode : item.id}
+        item={item}
+        tight={tight}
+        now={now}
+        full={full}
+        quiet={quiet}
+        reasoning={reasoning}
+        target={target}
+        last={last}
+      />
+    </>
+  );
+});
+
+export const WorkView = memo(function WorkView({
+  row: { steps },
+  working,
+  newest,
+  since,
+  toggled,
+  onToggle,
+  ...look
+}: RowLook & {
+  row: WorkRow;
+  /** Whether the agent is at work. */
+  working: boolean;
+  /** Whether the conversation ends with these steps. */
+  newest: boolean;
+  /** When the turn started, in milliseconds since the epoch. */
+  since: number | undefined;
+  /** The items whose steps the person opened or closed. */
+  toggled: ReadonlyMap<string, boolean>;
+  onToggle: (steps: readonly StepRow[], open: boolean) => void;
+}) {
+  const items = steps.flatMap(itemsOf);
+  const chosen = items.find((item) => toggled.has(item.id));
+  const open = chosen
+    ? toggled.get(chosen.id)!
+    : look.reasoning && items.some((item) => item.kind === "thinking" && item.text !== "");
+  return (
+    <>
+      <WorkLine
+        steps={steps}
+        live={working && (newest || activityOf(steps) !== null)}
+        since={since}
+        open={open}
+        onToggle={() => onToggle(steps, !open)}
+      />
+      {(open ? steps : failedSteps(steps)).map((step) => (
+        <StepView
+          key={rowKey(step)}
+          row={step}
+          {...look}
+          tight
+          alone={open && steps.length === 1}
+          quiet={!open}
+        />
+      ))}
+    </>
+  );
+});

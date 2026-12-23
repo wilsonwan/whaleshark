@@ -1,7 +1,7 @@
 import { ChevronRight, FileDiff } from "lucide-react";
 import { showInChanges } from "../changes";
 import { plainText } from "../git/paths";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { DiffView, lineCounts, type FileChange } from "../diff";
 import { IconButton } from "../ui/IconButton";
 import { useKeepInPlace } from "../ui/keep-in-place";
@@ -211,7 +211,13 @@ function FileRow({ changes }: { changes: FileChange[] }) {
   );
 }
 
-export function EditCards({ edits, full = false }: { edits: EditCall[]; full?: boolean }) {
+export const EditCards = memo(function EditCards({
+  edits,
+  full = false,
+}: {
+  edits: EditCall[];
+  full?: boolean;
+}) {
   const { open, trigger, panel } = useDisclosure(full);
   const [all, setAll] = useState(false);
   const keep = useKeepInPlace();
@@ -269,4 +275,4 @@ export function EditCards({ edits, full = false }: { edits: EditCall[]; full?: b
       </div>
     </article>
   );
-}
+});
