@@ -29,6 +29,9 @@ A pull request offers your changes to a project on GitHub, so that someone can l
 3. Press **Publish**. Whaleshark can write the title and the description. Read them.
 4. Press **Publish** again. This sends your changes to GitHub.
 
+On the phone, choose **Changes** in the menu of the session, then **Open pull request** at the bottom or
+in the menu of that page.
+
 You can also ask the agent to do it.
 
 The same place shows the checks and the reviews. Turn on **Watch pull request** to wake the agent when a check

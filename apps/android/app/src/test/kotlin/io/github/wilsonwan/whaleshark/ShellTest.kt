@@ -404,11 +404,15 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
                 backgroundScope,
                 listOf(FakeMachine.project()) + (1..count).map { FakeMachine.session("s$it") },
             )
+        openList(fake)
+        return fake
+    }
+
+    internal suspend fun TestScope.openList(fake: FakeMachine) {
         fake.connect()
         supply(fake)
         openSavedMachine()
         awaitTag("sessions")
-        return fake
     }
 
     internal fun FakeMachine.timelineCalls() =

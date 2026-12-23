@@ -249,9 +249,32 @@ class SessionExamplesTest {
     private fun params(name: String, p: JsonObject): SessionCall<*>? {
         if (name.startsWith("forge.")) return forgeParams(name, p)
         fun session() = p.str("session")
+        fun target() =
+            p.obj("target").let {
+                if ("session" in it) FileTarget.Session(it.str("session"))
+                else FileTarget.Project(it.str("project"))
+            }
+        fun paths() = p["paths"]?.jsonArray?.map { it.jsonPrimitive.content }
         fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
         return when (name) {
             "pullRequests.get" -> getPullRequest(session())
+            "pullRequests.generate" ->
+                proposePullRequest(
+                    session(),
+                    p["base"]?.jsonPrimitive?.content,
+                    p.flag("includeChanges"),
+                )
+            "pullRequests.publish" ->
+                publishPullRequest(
+                    session(),
+                    PullPlan(
+                        p.str("title"),
+                        p.str("body"),
+                        p.str("base"),
+                        p.flag("draft"),
+                        p.obj("commit").let { PullCommit(it.str("message"), it.flag("all")) },
+                    ),
+                )
             "pullRequests.watch" ->
                 watchPullRequest(
                     session(),
@@ -468,12 +491,16 @@ class SessionExamplesTest {
             "sessions.stop" -> stopSession(session())
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
+            "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
+            "git.stage" -> gitStage(target(), paths())
+            "git.unstage" -> gitUnstage(target(), paths())
+            "git.commit" -> gitCommit(target(), p.str("message"))
+            "git.fetch" -> gitFetch(target())
+            "git.pull" -> gitPull(target())
+            "git.push" -> gitPush(target())
             "git.status",
             "git.diff" -> {
-                val t = p.obj("target")
-                val target =
-                    if ("session" in t) FileTarget.Session(t.str("session"))
-                    else FileTarget.Project(t.str("project"))
+                val target = target()
                 if (name == "git.status") gitStatus(target)
                 else if (
                     GitSide.entries.none { it.wire == p.str("side") } ||
@@ -619,6 +646,8 @@ class SessionExamplesTest {
                 "projects.rename",
                 "pullRequests.get",
                 "pullRequests.watch",
+                "pullRequests.generate",
+                "pullRequests.publish",
                 "forge.lineComment",
                 "forge.reply",
                 "forge.review",
@@ -709,6 +738,13 @@ class SessionExamplesTest {
                 "sessions.switchAgent",
                 "git.status",
                 "git.diff",
+                "git.baseFiles",
+                "git.stage",
+                "git.unstage",
+                "git.commit",
+                "git.fetch",
+                "git.pull",
+                "git.push",
                 "usage.report",
                 "usage.limits",
                 "favorites.add",
@@ -748,6 +784,30 @@ class SessionExamplesTest {
                     is LogMatches,
                     is ForgeStartText,
                     is GitStatus -> compareFields(raw, result)
+                    is GitWritten -> {
+                        val status = raw["status"] as? JsonObject
+                        assertEquals(status == null, result.status == null)
+                        if (status != null) compareFields(status, result.status)
+                        assertEquals(raw["commit"]?.jsonPrimitive?.content, result.commit)
+                    }
+                    is GitBranchChanges -> {
+                        assertEquals(raw["base"]?.jsonPrimitive?.contentOrNull, result.base)
+                        assertEquals(
+                            raw.getValue("files").jsonArray.map { it.jsonObject.str("path") },
+                            result.paths,
+                        )
+                        assertEquals(raw.flag("more"), result.more)
+                    }
+                    is PullProposal -> {
+                        assertEquals(raw.str("title"), result.title)
+                        assertEquals(raw.str("body"), result.body)
+                        assertEquals(raw.str("base"), result.base)
+                        assertEquals(raw.flag("generated"), result.generated)
+                    }
+                    is PublishedPull -> {
+                        assertEquals(raw.flag("created"), result.created)
+                        compareFields(raw.obj("pullRequest"), result.pullRequest)
+                    }
                     is TitleApiState -> compareFields(raw, result)
                     is DictationBegin -> compareFields(raw, result)
                     is DictationState -> {

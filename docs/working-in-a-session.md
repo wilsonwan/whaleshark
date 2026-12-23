@@ -59,10 +59,19 @@ or hides it. In a small window the same button opens it over the page.
 ## See what changed
 
 On the desktop, press **Tools pane** and open **Changes**. Choose what to see: **Last turn**, **This
-session**, **Not committed** or **Against base branch**. **Files** shows the whole project. The phone
-shows the changes of a session too.
+session**, **Not committed** or **Against base branch**. **Files** shows the whole project. On the phone,
+choose **Changes** in the menu of a session.
 
 If you do not like a change, say so in the session, or undo it with Git.
+
+## Commit and push from the phone
+
+1. In the menu of the session, choose **Changes**. All files are chosen. Uncheck the ones to leave out.
+2. Write a message and press **Commit**.
+3. The button at the bottom then offers what comes next: **Pull**, **Push** or **Open pull request**.
+
+**Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
+agent** puts a request into the message box.
 
 ## Worktrees
 

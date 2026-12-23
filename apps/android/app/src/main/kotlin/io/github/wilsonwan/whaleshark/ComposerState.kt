@@ -74,6 +74,18 @@ internal class ComposerState(
             machine.drafts[key] = value
         }
 
+    /** Puts [text] into the message box, after what is there. */
+    fun suggest(text: String) {
+        val written = draft
+        draft =
+            written.edit(
+                listOf(written.text.trimEnd(), text)
+                    .filter { it.isNotEmpty() }
+                    .joinToString("\n\n"),
+                ProtocolLimits.MAX_MESSAGE_LENGTH,
+            )
+    }
+
     override val input: MessageInput =
         MessageInput(
             machine,

@@ -79,7 +79,8 @@ class SessionChangesTest : ShellFixture() {
         assertTrue("${counted.size} files were counted", counted.size <= 50)
         tag("changes").performScrollToKey("file0")
         settleCounts()
-        assertEquals(counted.size, fake.params("git.diff").size)
+        val asked = fake.params("git.diff").map { it["path"] }
+        assertEquals("A file was counted twice", asked.distinct(), asked)
     }
 
     @Test

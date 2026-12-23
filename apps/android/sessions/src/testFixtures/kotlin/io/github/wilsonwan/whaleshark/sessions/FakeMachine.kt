@@ -1027,6 +1027,13 @@ class FakeMachine(
                 val key = "${params.string("side")}:${params.string("path")}"
                 return ok(files.diffs[key] ?: return refused("not_found"))
             }
+            "git.baseFiles" -> return ok(files.branchChanges())
+            "git.stage",
+            "git.unstage",
+            "git.commit",
+            "git.fetch",
+            "git.pull",
+            "git.push" -> return ok(files.write(call.method))
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)

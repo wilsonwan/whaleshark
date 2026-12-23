@@ -43,7 +43,19 @@ internal val GitEntry.isNew
 
 /** The session's changes since its last commit, as Git sees them. */
 internal class SessionChanges(private val machine: MachineSessions, val session: String) {
+    val work = GitWork(machine, this)
+
     var showing by mutableStateOf(machine.filesShowChanges)
+
+    /** Starts anew for a page that opens. What was typed for a commit stays. */
+    fun enter() {
+        showing = machine.filesShowChanges
+        close()
+        source = null
+        status = null
+        failure = null
+        work.leaveForm()
+    }
 
     var status by mutableStateOf<GitStatus?>(null)
         private set
@@ -99,13 +111,25 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                 loading = false
                 when (result) {
                     is SessionResult.Failure -> failure = result.displayMessage()
-                    is SessionResult.Success -> {
-                        status = result.value
-                        counts.clear()
-                        reads++
-                    }
+                    is SessionResult.Success -> show(result.value)
                 }
             }
+    }
+
+    private fun show(read: GitStatus) {
+        status = read
+        counts.clear()
+        reads++
+        work.accept(read.repository)
+    }
+
+    /** Shows the status that came with a change, or reads it again when none did. */
+    fun take(read: GitStatus?) {
+        if (read == null) return load()
+        task?.cancel()
+        loading = false
+        failure = null
+        show(read)
     }
 
     /** Counts the lines of [entry] for its row. Cancelling gives up its turn. */
