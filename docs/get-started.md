@@ -24,7 +24,8 @@ one Linux system, choose one under **Linux system**.
   your work in it first. Windows does not restart.
 - When you close the app, agents that are working finish first. Then the server stops. Automations do
   not run while the app is closed or Windows sleeps, and
-  [your phone](connect-your-phone.md#a-windows-computer) cannot connect.
+  [your phone](connect-your-phone.md#a-windows-computer) cannot connect. The app can also
+  [keep running when you close its window](connect-your-phone.md#keep-whaleshark-running).
 
 Do you have a Linux computer as well? You can [connect to it](connect-a-computer.md) instead.
 
