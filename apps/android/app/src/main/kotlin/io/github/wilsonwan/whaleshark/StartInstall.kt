@@ -78,7 +78,6 @@ internal fun InstallPage(
                     panel.sendIfCurrent(ServerCommand.CANCEL, view)
                 }
         },
-        later = !installing,
     ) {
         if (installing) {
             KeepAwake()

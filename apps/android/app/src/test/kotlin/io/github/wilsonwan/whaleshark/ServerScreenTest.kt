@@ -299,8 +299,10 @@ class ServerScreenTest : ShellFixture() {
         panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
         tag("server-dialog").assertDoesNotExist()
         tag("server-offer-m").assertDoesNotExist()
+        text("Installing Whaleshark")
         text("Downloading")
         card()
+        tag("connect").assertDoesNotExist()
         tag("server-step")
             .assertTextEquals("Downloading, running")
             .assert(
@@ -931,6 +933,7 @@ class ServerScreenTest : ShellFixture() {
         panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
         tag("server-step").assertTextEquals("Downloading, running")
         tag("start-install").assertIsNotEnabled()
+        tag("start-later").assertExists()
         tap("server-cancel")
         assertEquals(ServerCommand.CANCEL, panel.calls.last())
         tag("server-dialog").assertDoesNotExist()

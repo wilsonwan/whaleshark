@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -178,6 +179,9 @@ internal fun CancelInstall(
         Action(text, "server-cancel$suffix") { panel.sendIfCurrent(ServerCommand.CANCEL, view) }
 }
 
+@Composable
+internal fun Machine.installs() = server?.let { key(it) { it.view() } }?.installing == true
+
 /** What the page a person is on tells about the install on a computer that was just added. */
 @Composable
 internal fun InstallNotice(machine: Machine, dialogs: ServerDialogs) {
@@ -191,14 +195,22 @@ internal fun InstallNotice(machine: Machine, dialogs: ServerDialogs) {
             .testTag("install-${machine.entry.id}")
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        if (view.installing) {
-            KeepAwake()
-            Text(
-                "Installing Whaleshark on ${machine.name}",
-                style = MaterialTheme.typography.titleMedium,
-            )
+        if (!view.installing) return@Column ServerRow(machine, state, panel, dialogs)
+        KeepAwake()
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Installing Whaleshark on ${machine.name}",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                ServerReport(machine.name, view, compact = true)
+            }
+            CancelInstall(panel, view, suffix = "-${machine.entry.id}")
         }
-        ServerRow(machine, state, panel, dialogs)
     }
 }
 

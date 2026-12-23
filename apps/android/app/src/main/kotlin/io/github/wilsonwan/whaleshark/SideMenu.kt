@@ -144,7 +144,7 @@ private fun ConnectionRow(
     val colors = MaterialTheme.colorScheme
     val tokens = LocalWhalesharkColors.current
     val trouble = source.trouble
-    val words = source.state.brief()
+    val words = if (machine?.installs() == true) "Installing Whaleshark" else source.state.brief()
     val quiet = words == CONNECTED
     Row(
         Modifier.fillMaxWidth()
