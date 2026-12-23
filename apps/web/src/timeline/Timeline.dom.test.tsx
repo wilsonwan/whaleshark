@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
 import { Profiler } from "react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { App } from "../App";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { DictationProvider } from "../dictation/source";
@@ -1957,6 +1957,39 @@ describe("the timeline in the app", () => {
     });
   });
 
+  test("the page before is fetched several screens ahead of a reader who scrolls up, and not while following", async () => {
+    const screen = 500;
+    const { source } = setUp({
+      items: Array.from({ length: 120 }, (_, index) => userDraft(`u${index + 1}`)),
+    });
+    let above = 6 * screen;
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect");
+    onTestFinished(() => rect.mockRestore());
+    rect.mockImplementation(function (this: Element) {
+      return new DOMRect(0, this.hasAttribute("data-seq") ? -above : 0, 100, screen);
+    });
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(screen);
+    onTestFinished(() => height.mockRestore());
+    const fetches = vi.spyOn(source, "fetchTimeline");
+    const region = await open();
+    fakeScroll(region, { scrollHeight: 5000, clientHeight: screen });
+    await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+    fetches.mockClear();
+    above = 4 * screen;
+    region.scrollTop = 4500;
+    fireEvent.scroll(region);
+    expect(fetches).not.toHaveBeenCalled();
+    above = 6 * screen;
+    fireEvent.wheel(region, { deltaY: -100 });
+    region.scrollTop = 4000;
+    fireEvent.scroll(region);
+    expect(fetches).not.toHaveBeenCalled();
+    above = 4 * screen;
+    region.scrollTop = 3500;
+    fireEvent.scroll(region);
+    expect(fetches).toHaveBeenCalledExactlyOnceWith("a", 71);
+  });
+
   describe("times of messages", () => {
     test("follow the day when it changes while the view is open", async () => {
       vi.setSystemTime(new Date(2026, 2, 18, 23, 50));
@@ -2025,31 +2058,38 @@ describe("the timeline in the app", () => {
   }
 
   describe("keeping what the user reads in place", () => {
-    test("an agent message keeps its text in place when the page before it loads", async () => {
-      const items = [
-        userDraft("u0"),
-        ...Array.from({ length: 59 }, (_, index) =>
-          agentDraft(`a${index + 1}`, `Reply ${index + 1}`, { author: "Codex", model: null }),
-        ),
-      ];
-      setUp({ items });
-      const region = await open();
-      expect(articles(region)).toHaveLength(50);
-      fakeLayout(region, 500);
-      region.scrollTop = 4000;
-      fireEvent.scroll(region);
-      fireEvent.wheel(region, { deltaY: -100 });
-      region.scrollTop = 0;
-      fireEvent.scroll(region);
-      const oldest = region.querySelector<HTMLElement>('[data-seq="11"]')!;
-      expect(screen.getByText("Loading earlier messages")).toBeTruthy();
-      const body = oldest.querySelector<HTMLElement>("[data-body]")!;
-      const before = body.getBoundingClientRect().top;
+    test.each([
+      ["", 0],
+      [" while the view scrolls", 150],
+    ])(
+      "an agent message keeps its text in place when the page before it loads%s",
+      async (_, scrolled) => {
+        const items = [
+          userDraft("u0"),
+          ...Array.from({ length: 59 }, (_, index) =>
+            agentDraft(`a${index + 1}`, `Reply ${index + 1}`, { author: "Codex", model: null }),
+          ),
+        ];
+        setUp({ items });
+        const region = await open();
+        expect(articles(region)).toHaveLength(50);
+        fakeLayout(region, 500);
+        region.scrollTop = 4000;
+        fireEvent.scroll(region);
+        fireEvent.wheel(region, { deltaY: -100 });
+        region.scrollTop = scrolled;
+        fireEvent.scroll(region);
+        region.scrollTop = 0;
+        const oldest = region.querySelector<HTMLElement>('[data-seq="11"]')!;
+        expect(screen.getByText("Loading earlier messages")).toBeTruthy();
+        const body = oldest.querySelector<HTMLElement>("[data-body]")!;
+        const before = body.getBoundingClientRect().top;
 
-      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
-      expect(articles(region)).toHaveLength(60);
-      expect(body.getBoundingClientRect().top).toBe(before);
-    });
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+        expect(articles(region)).toHaveLength(60);
+        expect(body.getBoundingClientRect().top).toBe(before);
+      },
+    );
   });
 
   describe("the resize observer", () => {

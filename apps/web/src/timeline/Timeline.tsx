@@ -41,6 +41,7 @@ const intentWindow = 250;
 const targetShownMs = 2000;
 const targetMargin = 48;
 const requestMargin = 16;
+const screensAhead = 5;
 
 function useToday() {
   const today = new Date().setHours(0, 0, 0, 0);
@@ -265,16 +266,21 @@ export function Timeline({
       return;
     }
     const fromTop = oldest.getBoundingClientRect().top - element.getBoundingClientRect().top;
-    if (fromTop > -element.clientHeight) loadOlder();
+    const ahead = following.current ? 1 : screensAhead;
+    if (fromTop > -element.clientHeight * ahead) loadOlder();
   }, [loadOlder, items.length]);
 
-  const restoreAnchor = useCallback((element: HTMLElement) => {
+  /** `scrolled` is how far the view scrolled since the anchor was taken. */
+  const restoreAnchor = useCallback((element: HTMLElement, scrolled = 0) => {
     if (!anchor.current) return;
     const { seq, offset } = anchor.current;
     const entry = entryAt(content.current, seq);
     if (!entry) return;
     const moved =
-      bodyOf(entry).getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
+      bodyOf(entry).getBoundingClientRect().top -
+      element.getBoundingClientRect().top -
+      offset +
+      scrolled;
     if (Math.abs(moved) >= 0.5) element.scrollTop += moved;
   }, []);
 
@@ -283,11 +289,10 @@ export function Timeline({
     if (!element) return;
     if (following.current) {
       element.scrollTop = element.scrollHeight;
-    } else if (element.scrollTop !== lastTop.current) {
-      // The view scrolled since the anchor was taken, and its scroll event has not run yet.
-      recordAnchor();
     } else {
-      restoreAnchor(element);
+      const scrolled = element.scrollTop - lastTop.current;
+      const cutShort = scrolled < 0 && distanceFromEnd(element) < 1;
+      restoreAnchor(element, cutShort ? 0 : scrolled);
     }
     lastTop.current = element.scrollTop;
     noteView(element);
