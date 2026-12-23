@@ -15,6 +15,7 @@ import {
   turnedOffText,
 } from "@whaleshark/protocol";
 import { audioFeature } from "./attachments/older-clients.ts";
+import { keepVariables, leavesOutVariables } from "./older-phones.ts";
 import { userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
@@ -91,6 +92,8 @@ import { catalogueOf } from "./tools/find-tools.ts";
 export interface Call {
   requester?: ClientRequester;
   features?: readonly string[];
+  /** The `app.name` of the client's hello. */
+  app?: string;
   /** Sends an event to the client, as long as the connection is open. */
   sendEvent<N extends EventName>(name: N, data: EventData<N>): void;
   /**
@@ -870,8 +873,17 @@ function serverHandlers(
         params.handle !== undefined,
       ),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
-    "settings.update": (params) => {
-      settings.update("person", params);
+    "settings.update": (params, call) => {
+      settings.update("person", {
+        ...params,
+        ...(params.agentPreferences &&
+          leavesOutVariables(call) && {
+            agentPreferences: keepVariables(
+              settings.values.agentPreferences ?? {},
+              params.agentPreferences,
+            ),
+          }),
+      });
       return {};
     },
     "agents.setSecret": ({ agent, name, value }) => {

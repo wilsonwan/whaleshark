@@ -5,6 +5,9 @@ const val PROTOCOL_MAJOR = 1
 
 const val ANDROID_APP_NAME = "whaleshark-android"
 
+/** Tells the server that this app sends back the fields of `agentPreferences` it does not know. */
+const val AGENT_FIELDS = "agent-fields"
+
 fun compatible(server: Hello): Boolean = server.protocol == PROTOCOL_MAJOR.toLong()
 
 /** The features both sides announced, in the order of [ours]. */

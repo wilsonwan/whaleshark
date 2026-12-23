@@ -42,6 +42,7 @@ describe("the dictation methods", () => {
         "visualChecks",
         "grown-items",
         "timeline-edits",
+        "agent-fields",
       ],
     });
   });

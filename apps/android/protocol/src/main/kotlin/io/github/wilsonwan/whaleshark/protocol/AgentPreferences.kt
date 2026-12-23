@@ -8,13 +8,23 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** A model added to an agent by its id. A null [name] shows the id. */
-data class AddedModel(val id: String, val name: String? = null)
+private val noFields = JsonObject(emptyMap())
+
+/**
+ * A model added to an agent by its id. A null [name] shows the id. [others] has the fields this
+ * version does not know, which are saved as they came.
+ */
+data class AddedModel(
+    val id: String,
+    val name: String? = null,
+    val others: JsonObject = noFields,
+)
 
 /**
  * How one agent is set up on a connection. [hidden] models are left out of pickers except where a
  * session already uses one; [order] comes before the agent's own order; a null [startWith] is the
- * agent's own model.
+ * agent's own model. [others] has the fields this version does not know, such as the agent's
+ * variables, which are saved as they came.
  */
 data class AgentPreference(
     val off: Boolean = false,
@@ -22,11 +32,13 @@ data class AgentPreference(
     val order: List<String> = emptyList(),
     val added: List<AddedModel> = emptyList(),
     val startWith: String? = null,
+    val others: JsonObject = noFields,
 ) {
     val empty
         get() = this == AgentPreference()
 
     internal fun json(): JsonObject = buildJsonObject {
+        others.forEach(::put)
         if (off) put("off", true)
         if (hidden.isNotEmpty()) put("hidden", buildJsonArray { hidden.forEach { add(it) } })
         if (order.isNotEmpty()) put("order", buildJsonArray { order.forEach { add(it) } })
@@ -37,6 +49,7 @@ data class AgentPreference(
                     added.forEach { model ->
                         add(
                             buildJsonObject {
+                                model.others.forEach(::put)
                                 put("id", model.id)
                                 model.name?.let { put("name", it) }
                             }
@@ -102,6 +115,7 @@ private fun readAgentPreference(data: Fields): AgentPreference {
                     model.optional("name") { value, path ->
                         readText(value, path, Limits.MAX_MODEL_NAME_LENGTH)
                     },
+                    model.without("id", "name"),
                 )
             }
         else emptyList()
@@ -112,6 +126,7 @@ private fun readAgentPreference(data: Fields): AgentPreference {
         order = readModelIds(data, "order"),
         added = added,
         startWith = data.nullable("startWith", ::readModelId),
+        others = data.without("off", "hidden", "order", "added", "startWith"),
     )
 }
 

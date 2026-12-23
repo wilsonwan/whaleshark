@@ -25,6 +25,14 @@ export const supportedFeatures: readonly string[] = [
 ];
 
 /**
+ * A phone that announces it sends back the fields of `agentPreferences` that it does not know. An
+ * earlier phone leaves them out, and with them the variables.
+ */
+export const agentFieldsFeature = "agent-fields";
+/** The `app.name` in the hello of the Android app. */
+export const androidAppName = "whaleshark-android";
+
+/**
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
  * `dictation.*` methods. `project-icons`: it answers `projects.icon`.
  * `dictation-engines`: `dictation.begin` takes `engine` and `terms`. `audio-attachments`: it stores
@@ -39,7 +47,8 @@ export const supportedFeatures: readonly string[] = [
  * `visualChecks`: it may ask the client to draw a visual out of sight,
  * with the client method `visual.check`. `grown-items`: to a client that also announces it, a
  * `timeline.changed` event sends only the text added to an item, in `grown`.
- * `timeline-edits`: it answers `timeline.edits`.
+ * `timeline-edits`: it answers `timeline.edits`. `agent-fields`: it keeps
+ * the variables of agents when a phone without the flag saves `agentPreferences`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -59,6 +68,7 @@ export const serverFeatures: readonly string[] = [
   "visualChecks",
   "grown-items",
   "timeline-edits",
+  agentFieldsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

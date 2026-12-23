@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
@@ -78,6 +79,7 @@ internal class ProtocolSession(
                 SESSION_LINKS,
                 SCHEDULES,
                 AUTOMATION_NOTICES,
+                AGENT_FIELDS,
                 visuals?.let { VisualChecks.FEATURE },
             ),
         )
