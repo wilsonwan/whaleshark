@@ -246,6 +246,8 @@ test("keys move over headings and open rows, and Enter opens a section and picks
     document.activeElement!.getAttribute("aria-label") ?? document.activeElement!.textContent;
   await user.click(screen.getByRole("searchbox"));
   await user.keyboard("{ArrowDown}");
+  expect(focused()).toBe("Step 5 Default");
+  await user.keyboard("{Home}");
   expect(focused()).toBe("First, 4 models");
   await user.keyboard("{ArrowDown}{ArrowDown}");
   expect(focused()).toContain("Step 5");
@@ -494,6 +496,7 @@ describe("favorite models kept by the server", () => {
     const star = (name: string) => screen.getByRole("button", { name: `Favorite ${name}` });
     await user.click(await screen.findByRole("button", { name: /Agent and model, Fake Small/ }));
     expect(star("Small").getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Fake" }));
     await user.click(star("Large"));
     expect(star("Large").getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem(key)).toBeNull();

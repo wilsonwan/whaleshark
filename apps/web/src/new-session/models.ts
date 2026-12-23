@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 import { useConnection, type Model, type SessionSource } from "../sessions";
 
 export type ModelList =
@@ -10,6 +10,8 @@ interface ModelStore {
   lists: Map<string, ModelList>;
   latest: Map<string, number>;
   listeners: Set<() => void>;
+  /** Counts the changes of `lists`. */
+  version: number;
 }
 
 const stores = new WeakMap<SessionSource, ModelStore>();
@@ -18,7 +20,7 @@ const loading: ModelList = { status: "loading" };
 function storeOf(source: SessionSource): ModelStore {
   let store = stores.get(source);
   if (!store) {
-    store = { lists: new Map(), latest: new Map(), listeners: new Set() };
+    store = { lists: new Map(), latest: new Map(), listeners: new Set(), version: 0 };
     stores.set(source, store);
   }
   return store;
@@ -26,6 +28,7 @@ function storeOf(source: SessionSource): ModelStore {
 
 function set(store: ModelStore, agent: string, list: ModelList) {
   store.lists.set(agent, list);
+  store.version++;
   for (const listener of store.listeners) listener();
 }
 
@@ -79,4 +82,32 @@ export function useModelList(
     if (offered && !away) listModels(source, agent);
   }, [source, agent, offered, connected, away]);
   return { list, reload };
+}
+
+/** The model lists of several agents. Those not read yet are asked for once they are wanted. */
+export function useModelLists(
+  source: SessionSource,
+  agents: readonly string[],
+  wanted: boolean,
+): (agent: string) => ModelList {
+  const store = storeOf(source);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      store.listeners.add(listener);
+      return () => {
+        store.listeners.delete(listener);
+      };
+    },
+    [store],
+  );
+  const read = () => store.version;
+  useSyncExternalStore(subscribe, read, read);
+  const ask = useEffectEvent(() => {
+    for (const agent of agents) if (!store.lists.has(agent)) listModels(source, agent);
+  });
+  const names = agents.join(" ");
+  useEffect(() => {
+    if (wanted) ask();
+  }, [source, names, wanted]);
+  return (agent) => store.lists.get(agent) ?? loading;
 }

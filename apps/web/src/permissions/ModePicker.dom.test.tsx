@@ -172,15 +172,16 @@ describe("the session's mode picker", () => {
     expect(screen.queryByRole("group", { name: "Permission mode" })).toBeNull();
   });
 
-  test("the picker's button names a mode below full access, and says nothing of full access", async () => {
+  test("the picker's button has a mark only while the agent has full access", async () => {
     const { user } = start([session("a", { mode: "ask", agent: "sample-careful" })]);
     await open();
     await modeIn(user);
-    expect(picker().getAttribute("aria-label")).toMatch(/, Ask for everything$/);
-    expect(within(picker()).getByRole("img", { name: "Ask for everything" })).toBeTruthy();
+    expect(picker().getAttribute("aria-label")).not.toMatch(/Ask for everything/);
+    expect(within(picker()).queryByRole("img")).toBeNull();
     await chooseMode(user, "Full access");
     await waitFor(() => expect(shownMode()).toBe("Full access"));
-    expect(picker().getAttribute("aria-label")).not.toMatch(/access/);
+    expect(picker().getAttribute("aria-label")).toMatch(/, Full access$/);
+    expect(within(picker()).getByRole("img", { name: "Full access" })).toBeTruthy();
   });
 
   test("works while the agent works and while it needs the user", async () => {
