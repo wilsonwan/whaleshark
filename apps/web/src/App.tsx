@@ -43,7 +43,7 @@ import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider, deviceSpeech, createPlayer, webAudioOutput } from "./read-aloud";
-import { useStartGate } from "./start";
+import { useLinuxSetupGate, useStartGate } from "./start";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { useOverlays } from "./shell/overlays";
 import { CrashBoundary } from "./shell/CrashBoundary";
@@ -183,6 +183,7 @@ function AppContent({
   );
   useRetainHistory(source, forge);
   useStartGate(source);
+  useLinuxSetupGate(desktop?.linux);
   const readAloud = useMemo(() => {
     const sourceFor = (computer: string) => {
       const reached = connectionTo(computer, workspace?.store.get().machines ?? [], isConnected);

@@ -366,7 +366,7 @@ test("the setup message still retries this computer after choosing another machi
 });
 
 const missing = { state: "not-installed", reason: "missing" };
-const available = { current: null, version: carriedServer.version, size: 512 };
+const available = { current: null, version: carriedServer.version, size: 68_000_000 };
 const system = {
   os: "Linux",
   arch: "x86_64",
@@ -454,7 +454,7 @@ test("a keyboard install returns focus, explains both folders and keeps progress
   await user.keyboard("{Enter}");
   const title = "Install the server on Forge";
   const dialog = await screen.findByRole("dialog", { name: title });
-  expect(dialog.textContent).toContain("512 bytes");
+  expect(dialog.textContent).toContain("68 MB");
   expect(dialog.textContent).toContain("~/.local/share/whaleshark/server");
   expect(dialog.textContent).toContain("~/.whaleshark");
   expect(dialog.textContent).toContain("user service");

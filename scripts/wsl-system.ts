@@ -1,21 +1,18 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { wslServers } from "./wsl-servers.ts";
 
-/** A name with what a command line could trip over. No person has a system of this name. */
-export const wslSystem = "Whaleshark-check.1";
-const image = "Ubuntu-24.04";
+/** The system that the app itself sets up. */
+export const wslSystem = "Ubuntu-24.04";
 const releaseHost = "github.com";
 
 /**
- * Makes the system as a person's may be: with a user of its own, systemd off and no program that
- * downloads. The release's address then leads to a server in the system itself, so the download is
+ * Changes the system to what another person's may be: systemd off and no program that downloads. The release's address then leads to a server in the system itself, so the download is
  * the real one but for where the file comes from. Everything else in the check is real.
  */
 export const prepareScript = `set -eu
 export DEBIAN_FRONTEND=noninteractive
 servers=$(wslpath -u "$1")
-useradd --create-home --shell /bin/bash person
 install -d /srv/release
 cp "$servers"/*.tar.gz /srv/release/
 cd /srv
@@ -43,7 +40,7 @@ UNIT
 ln -s /etc/systemd/system/release.service /etc/systemd/system/multi-user.target.wants/
 echo '127.0.0.1 ${releaseHost}' >> /etc/hosts
 apt-get remove -y curl wget >/dev/null
-printf '[network]\\ngenerateHosts=false\\n\\n[boot]\\nsystemd=false\\n\\n[user]\\ndefault=person\\n' > /etc/wsl.conf
+printf '[network]\\ngenerateHosts=false\\n\\n[boot]\\nsystemd=false\\n' > /etc/wsl.conf
 `;
 
 function wsl(args: string[], input?: string) {
@@ -54,13 +51,17 @@ function wsl(args: string[], input?: string) {
   });
 }
 
-export function makeWslSystem(): void {
-  wsl(["--install", image, "--name", wslSystem, "--no-launch"]);
+/** The first call can fail while Windows still works on WSL. */
+export function removeWsl(): void {
+  const uninstall = () => spawnSync("wsl.exe", ["--uninstall"], { stdio: "inherit" }).status === 0;
+  if (!uninstall() && !uninstall()) throw new Error("WSL could not be removed.");
+}
+
+export function prepareWslSystem(): void {
   wsl(
     ["-d", wslSystem, "--user", "root", "--cd", "/", "--exec", "/bin/sh", "-s", "--", wslServers],
     prepareScript,
   );
-  wsl(["--manage", wslSystem, "--set-default-user", "person"]);
   wsl(["--terminate", wslSystem]);
 }
 
@@ -68,4 +69,6 @@ export function removeWslSystem(): void {
   wsl(["--unregister", wslSystem]);
 }
 
-export const wslTest = join("apps", "desktop", "src", "wsl", "real.test.ts");
+const tests = join("apps", "desktop", "src", "wsl");
+export const wslSetupTest = join(tests, "real-setup.test.ts");
+export const wslTest = join(tests, "real.test.ts");

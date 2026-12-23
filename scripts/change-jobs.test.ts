@@ -183,6 +183,7 @@ test.each([
   "apps/desktop/src/wsl/transport.ts",
   "apps/desktop/src/setup/actions.ts",
   "apps/desktop/src/ssh/carrier.ts",
+  "apps/desktop/src/update/requests.ts",
   "apps/server/src/hold.ts",
   "packages/server-release/src/setup.ts",
   "scripts/wsl-system.ts",

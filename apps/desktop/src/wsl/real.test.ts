@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ServerRelease } from "@whaleshark/server-release";
@@ -14,11 +14,14 @@ import { temporaryFolder } from "../ssh/test-support";
 import { Setup } from "../setup/actions";
 import { ChoiceStore } from "./choice";
 import { LinuxHere } from "./local";
+import { linuxUser } from "./setup";
 import { readSystems } from "./systems";
 import { wslArguments } from "./transport";
 
 const { WHALESHARK_WSL_SYSTEM: name = "", WHALESHARK_WSL_SERVERS: servers = "" } = process.env;
 const minute = 60_000;
+const user = linuxUser(userInfo().username);
+const home = `/home/${user}`;
 
 function releases(): ServerRelease[] {
   return readdirSync(servers)
@@ -145,10 +148,10 @@ describe.skipIf(!name)(
       expect(await app.setup.invoke("install", "local")).toMatchObject({ ok: true });
       await app.until({ state: "connected", server: { version: first!.version } });
       expect([...app.seen]).not.toContain("not-running");
-      expect(await inLinux("loginctl show-user person --property=Linger --value")).toBe("yes\n");
+      expect(await inLinux(`loginctl show-user ${user} --property=Linger --value`)).toBe("yes\n");
       expect(await app.linux.connection.request("folders.list", {}, undefined)).toMatchObject({
         outcome: "result",
-        result: { home: "/home/person" },
+        result: { home },
       });
     });
 
@@ -165,9 +168,9 @@ describe.skipIf(!name)(
           result: { path },
         },
       );
-      expect(await app.linux.logs()).toContain(`\\${name}\\home\\person\\.whaleshark\\logs`);
-      const own = await app.linux.folder(`\\\\wsl.localhost\\${name}\\home\\person`);
-      expect(own).toEqual({ path: "/home/person" });
+      expect(await app.linux.logs()).toContain(`\\${name}\\home\\${user}\\.whaleshark\\logs`);
+      const own = await app.linux.folder(`\\\\wsl.localhost\\${name}\\home\\${user}`);
+      expect(own).toEqual({ path: home });
     });
 
     test("updates to the server of a newer app, and goes back", async () => {

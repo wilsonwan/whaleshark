@@ -15,8 +15,8 @@ The app opens **Getting started** the first time. **Help**, then **Getting start
 **On Linux**, press **Install the server** and confirm. The server starts now, and again each time
 the computer starts. It keeps working when you close the app.
 
-**On Windows**, the server runs in Linux, which is a part of Windows that you add once.
-[Linux on Windows](#linux-on-windows) tells how. Then press **Install the server** and confirm. It is
+**On Windows**, the server runs in Linux, which you add once. Press **Set up Linux on this
+computer**; [Linux on Windows](#linux-on-windows) says what that does. Then press **Install the server** and confirm. It is
 downloaded, and starts each time you open the app. If you have more than one Linux system, choose
 one under **Linux system**.
 
@@ -65,13 +65,20 @@ Next: [Working in a session](working-in-a-session.md).
 
 Windows 11 can have Linux in it. The part that does this is called WSL 2 and comes from Microsoft.
 
-1. Right-click the Start button and choose **Terminal (Admin)**. Windows asks for permission.
-2. Type `wsl --install -d Ubuntu` and press Enter.
-3. Restart the computer if it asks for that.
-4. Open **Ubuntu** from the Start menu. Choose a user name and a password when it asks. Nothing shows
-   while you type the password.
-5. Close that window, and open Whaleshark again.
+Whaleshark sets it up for you:
 
-If Windows says that virtualisation is off, it has to be turned on in the settings that the computer
+1. Press **Set up Linux on this computer**, then **Set up Linux**. This downloads about 760 MB.
+2. Press **Yes** when Windows asks for permission.
+3. If Windows needs a restart, save your work and press **Restart Windows**. Whaleshark opens again
+   after you sign in, and goes on by itself. It also goes on if you close it in between.
+
+This adds Ubuntu, a Linux system, with a user named after your Windows user. That user has no
+password, and Linux does not ask for one before a program changes the system. Agents run as that user,
+so they can change everything in that Linux. As in any Linux on Windows, programs in it can also reach
+your Windows files.
+
+**You already have Linux in WSL 2?** Whaleshark uses it and sets up nothing.
+
+If Whaleshark says that virtualisation is off, it has to be turned on in the settings that the computer
 shows before Windows starts. The maker of the computer explains how. On a computer from work, ask the
 people who manage it.

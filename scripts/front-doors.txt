@@ -146,7 +146,6 @@ desktop/desktop.ts <- test/app.tsx
 desktop/desktop.ts <- test/connection-notice.tsx
 desktop/desktop.ts <- update/Updates.dom.test.tsx
 desktop/server.ts <- agents/Agents.tsx
-desktop/server.ts <- connection/ConnectionNotice.tsx
 desktop/server.ts <- connection/NewerServerNotice.tsx
 desktop/server.ts <- connection/ServerSetup.dom.test.tsx
 desktop/server.ts <- connection/ServerSetup.tsx
@@ -197,7 +196,6 @@ desktop/server.ts <- settings/DictationPage.tsx
 desktop/server.ts <- settings/SpeechPlace.tsx
 desktop/server.ts <- settings/scope.ts
 desktop/server.ts <- start/GettingStarted.tsx
-desktop/server.ts <- start/gate.ts
 desktop/server.ts <- terminals/source.ts
 desktop/server.ts <- test/machines.ts
 desktop/server.ts <- test/server.ts

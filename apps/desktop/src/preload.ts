@@ -119,6 +119,8 @@ contextBridge.exposeInMainWorld("whaleshark", {
       onChange: (listener: unknown) => listen(linuxChannels.changed, listener),
       choose: (id: unknown) => ipcRenderer.send(linuxChannels.choose, id),
       folder: () => ipcRenderer.invoke(linuxChannels.folder),
+      setUp: () => ipcRenderer.send(linuxChannels.setUp),
+      restartWindows: () => ipcRenderer.invoke(linuxChannels.restartWindows),
       enableSystemd: () => ipcRenderer.invoke(setupChannels.action, "enableSystemd", "local"),
     },
   }),

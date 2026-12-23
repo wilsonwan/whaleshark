@@ -1,22 +1,33 @@
 import { useState, type ReactNode } from "react";
 import { LinuxHere } from "./LinuxHere";
 import { ConnectionHelp } from "./ConnectionHelp";
-import { localMachine, type ServerState } from "../desktop/server";
+import { localMachine, type LinuxSetup, type ServerState, useLinux } from "../desktop";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { inSentence, useMachineName, useNoticeMachine } from "../machines/name";
 import { useConnection, useSource } from "../sessions";
 import { Button } from "../ui/Button";
-import { offer, ServerSetup, SetupMessage, useSetupResult, useSetupRows } from "./ServerSetup";
+import {
+  CheckAgain,
+  needsLinux,
+  offer,
+  ServerSetup,
+  SetupMessage,
+  useDesktop,
+  useSetupResult,
+  useSetupRows,
+} from "./ServerSetup";
 import { noticeText, sideToUpdate, type NoticeText } from "./status";
 
 function Retry({
   id,
   needsPerson = false,
   label = "Try again",
+  check = true,
 }: {
   id: string;
   needsPerson?: boolean;
   label?: string;
+  check?: boolean;
 }) {
   const source = useSource();
   const store = useMachinesStore();
@@ -28,16 +39,45 @@ function Retry({
     if (inactive) store.desktop.connect(id);
     else store.desktop.retry(id);
   };
-  const [checking, setChecking] = useState(false);
-  const canCheck = !!store && !store.sample && machines.some((machine) => machine.id === id);
   return (
     <div className="flex flex-wrap gap-2">
       <Button variant={connect ? "primary" : "default"} onClick={retry}>
         {connect ? "Connect" : label}
       </Button>
-      {canCheck && <Button onClick={() => setChecking(true)}>Check the connection</Button>}
-      {checking && <ConnectionHelp machine={id} open onOpenChange={setChecking} />}
+      {check && <CheckConnection id={id} />}
     </div>
+  );
+}
+
+function CheckConnection({ id }: { id: string }) {
+  const store = useMachinesStore();
+  const { machines } = useMachines();
+  const [checking, setChecking] = useState(false);
+  if (!store || store.sample || !machines.some((machine) => machine.id === id)) return null;
+  return (
+    <>
+      <Button onClick={() => setChecking(true)}>Check the connection</Button>
+      {checking && <ConnectionHelp machine={id} open onOpenChange={setChecking} />}
+    </>
+  );
+}
+
+/** One main button and a quiet one. What else a person could look at is folded away. */
+function LinuxActions({ state }: { state: ServerState & { machine: string } }) {
+  const again = <Retry id={state.machine} check={false} />;
+  const waits = needsLinux(state);
+  return (
+    <>
+      <LinuxHere state={state}>{waits && again}</LinuxHere>
+      {!waits && <ServerSetup state={state}>{state.state !== "connecting" && again}</ServerSetup>}
+      <details>
+        <summary className="cursor-pointer text-muted">Details</summary>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <CheckConnection id={state.machine} />
+          {!waits && <CheckAgain id={state.machine} />}
+        </div>
+      </details>
+    </>
   );
 }
 
@@ -62,10 +102,15 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const result = separate ? undefined : localResult;
   const rows = useSetupRows();
   const store = useMachinesStore();
+  const { linux } = useDesktop();
+  const { setup } = useLinux(linux);
   if (store?.sample || status.source !== "server" || status.state.state === "no-machine")
     return null;
   const { state } = status;
-  const text = hasData ? undefined : noticeText(state, machine, status.tooOld);
+  const known = hasData ? undefined : noticeText(state, machine, status.tooOld);
+  const without = state.state === "not-installed" && state.reason === "no-linux";
+  const text = known && without && setup ? setupNotice(setup) : known;
+  const inLinux = !!text && !!linux && machine.local && state.state !== "connected";
   const row = rows[state.machine];
   const stateMessage = row?.info && offer(row.info, state, inSentence(machine.name)).message;
   const show = !!(
@@ -80,10 +125,11 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
     <Notice
       title={text?.title ?? "Server setup on " + (show && !machine.local ? machine.name : local)}
     >
-      {text ? <ConnectionDetails state={state} text={text} /> : null}
-      {text ? <LinuxHere state={state} /> : null}
+      {text ? <ConnectionDetails state={state} text={text} actions={!inLinux} /> : null}
+      {inLinux ? <LinuxActions state={state} /> : null}
       {(!text && show) ||
       (text &&
+        !inLinux &&
         (state.state === "not-installed" ||
           state.state === "needs-person" ||
           state.state === "unavailable" ||
@@ -106,7 +152,25 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   );
 }
 
-function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeText }) {
+function setupNotice(setup: LinuxSetup): NoticeText {
+  return {
+    title:
+      setup.step === "failed"
+        ? "Linux could not be set up on this computer."
+        : "Setting up Linux on this computer",
+  };
+}
+
+function ConnectionDetails({
+  state,
+  text,
+  actions,
+}: {
+  state: ServerState;
+  text: NoticeText;
+  /** Off where the buttons stand below the text. */
+  actions: boolean;
+}) {
   switch (state.state) {
     case "no-machine":
       return undefined;
@@ -126,16 +190,18 @@ function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeTe
             The app connects when the server starts. A server that is updating its database also
             refuses connections until it finishes.
           </p>
-          <ServerSetup state={state}>
-            <Retry id={state.machine} />
-          </ServerSetup>
+          {actions && (
+            <ServerSetup state={state}>
+              <Retry id={state.machine} />
+            </ServerSetup>
+          )}
         </>
       );
     case "unavailable":
       return (
         <>
           <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
-          <Retry id={state.machine} />
+          {actions && <Retry id={state.machine} />}
         </>
       );
     case "incompatible":
@@ -150,9 +216,11 @@ function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeTe
             The server speaks protocol {state.serverProtocol}, and this app speaks protocol{" "}
             {state.appProtocol}. Server version {state.server.version}.
           </p>
-          <ServerSetup state={state}>
-            <Retry id={state.machine} />
-          </ServerSetup>
+          {actions && (
+            <ServerSetup state={state}>
+              <Retry id={state.machine} />
+            </ServerSetup>
+          )}
         </>
       );
     case "needs-person":
@@ -166,8 +234,8 @@ function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeTe
     case "not-installed":
       return (
         <>
-          <p className="text-muted">{text.advice}</p>
-          <Retry id={state.machine} />
+          {text.advice ? <p className="text-muted">{text.advice}</p> : null}
+          {actions && <Retry id={state.machine} />}
         </>
       );
   }

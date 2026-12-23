@@ -13,6 +13,7 @@ import {
 import { protocolMajor } from "@whaleshark/protocol";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { appVersionLabel } from "../help";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
@@ -132,6 +133,7 @@ function MachineRow({
 }) {
   const { app, carriedServer, linux } = useDesktop();
   const { entry, state, summary } = row;
+  const goingOn = !!useLinux(row.local ? linux : undefined).setup;
   const server = serverOf(state);
   const message = messageOf(state);
   return (
@@ -153,7 +155,11 @@ function MachineRow({
             <Button onClick={onConnect}>Connect</Button>
           )
         ) : null}
-        {(entry ? row.active && tryAgainStates.has(state.state) : state.state !== "connected") ? (
+        {(
+          entry
+            ? row.active && tryAgainStates.has(state.state)
+            : state.state !== "connected" && !goingOn
+        ) ? (
           state.state === "needs-person" ? (
             <Button variant="primary" onClick={onTryAgain}>
               Connect

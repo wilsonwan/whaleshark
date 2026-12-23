@@ -55,7 +55,7 @@ const Context = createContext<Setup>({
   dismiss: () => {},
 });
 /** Nothing can be asked of this computer's Linux before it is there and ready. */
-const needsLinux = (state: ServerState) =>
+export const needsLinux = (state: ServerState) =>
   state.state === "not-installed" && (state.reason === "no-linux" || state.reason === "no-systemd");
 const route = (m: MachineSummary) => JSON.stringify([m.host, m.port, m.user, m.identityFile]);
 
@@ -280,6 +280,17 @@ function WaitingActions({ id, disabled }: { id: string; disabled: boolean }) {
   );
 }
 
+export function CheckAgain({ id }: { id: string }) {
+  const { desktop, rows, run } = useContext(Context);
+  const { setup } = desktop;
+  if (!setup) return null;
+  return (
+    <Button disabled={!!rows[id]?.progress} onClick={() => run(id, "probe", () => setup.probe(id))}>
+      Check again
+    </Button>
+  );
+}
+
 export function ServerSetup({
   state,
   children,
@@ -398,9 +409,7 @@ export function ServerSetup({
                 Keep it running
               </Button>
             ) : null}
-            <Button disabled={!!busy} onClick={() => run(id, "probe", () => setup.probe(id))}>
-              Check again
-            </Button>
+            {linux ? null : <CheckAgain id={id} />}
           </>
         )}
         {children}

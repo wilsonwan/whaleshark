@@ -130,7 +130,9 @@ function affectsAndroid(path: string) {
 function affectsWsl(path: string) {
   return (
     /^apps\/desktop\/src\/(wsl|setup|ssh)\//.test(path) ||
-    /^apps\/desktop\/src\/(platform|server-connection|server-state)\.ts$/.test(path) ||
+    /^apps\/desktop\/src\/(platform|server-connection|server-state|update\/requests)\.ts$/.test(
+      path,
+    ) ||
     /^apps\/server\/(node-runtime\.json|package\.json|src\/bundle\/|src\/(attach|cli|hold|main|service)\.ts$)/.test(
       path,
     ) ||

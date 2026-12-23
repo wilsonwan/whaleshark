@@ -154,7 +154,7 @@ export function installMachinesBridge(
 export function installLinuxBridge(
   ipc: ServerIpc,
   window: BridgedWindow,
-  linux: Pick<LinuxHere, "state" | "onChange" | "choose" | "folder">,
+  linux: Pick<LinuxHere, "state" | "onChange" | "choose" | "folder" | "setup">,
   changed: () => void,
   pick: () => Promise<string | undefined>,
 ) {
@@ -164,6 +164,12 @@ export function installLinuxBridge(
   ipc.on(linuxChannels.choose, (event, id) => {
     if (own(event) && linux.choose(id)) changed();
   });
+  ipc.on(linuxChannels.setUp, (event, ...args) => {
+    if (own(event) && !args.length) void linux.setup?.start();
+  });
+  ipc.handle(linuxChannels.restartWindows, (event, ...args) =>
+    own(event) && !args.length ? linux.setup?.restartWindows() : undefined,
+  );
   ipc.handle(linuxChannels.folder, async (event, ...args) => {
     if (!own(event) || args.length) return;
     const path = await pick();

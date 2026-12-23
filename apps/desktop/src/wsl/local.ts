@@ -10,10 +10,13 @@ import { ChoiceStore } from "./choice";
 import { isNetworkFolder, ownFolder, readFolder } from "./folder";
 import { Holder } from "./holder";
 import { folderScript, logsScript } from "./scripts";
+import { LinuxSetup, newSystem, type LinuxSetupOptions, type LinuxSetupState } from "./setup";
 import { readSystems, type LinuxSystem } from "./systems";
 import { wslArguments, wslEnvironment, wslTransport } from "./transport";
 
 export interface LinuxState {
+  /** Putting Linux on this computer, while that goes on or after it failed. */
+  setup?: LinuxSetupState;
   systems: { id: string; name: string }[];
   chosen: string | null;
 }
@@ -32,6 +35,8 @@ export interface LinuxOptions {
   backoff?: Backoff;
   /** Keeps Windows awake until the returned function is called. */
   stayAwake?: () => () => void;
+  /** Without it, this app cannot put Linux on this computer. */
+  install?: Pick<LinuxSetupOptions, "download" | "app" | "user" | "startedAt">;
 }
 
 const name = localName;
@@ -54,6 +59,7 @@ export class LinuxHere {
   #without?: FailureOutcome;
   #listeners = new Set<(state: LinuxState) => void>();
   #letSleep?: () => void;
+  readonly setup?: LinuxSetup;
 
   constructor(options: LinuxOptions) {
     this.#options = options;
@@ -104,6 +110,24 @@ export class LinuxHere {
       this.connection.directory.watch();
     });
     this.connection.directory.onChange(() => this.#sleepOrNot());
+    if (options.install)
+      this.setup = new LinuxSetup({
+        ...options.install,
+        platform: options.platform,
+        env: options.env,
+        folder: options.folder,
+        spawn: this.#spawn,
+        log: options.log,
+        changed: () => {
+          this.#sleepOrNot();
+          this.#tell();
+        },
+        done: () => this.connection.retry("person"),
+      });
+  }
+
+  #tell() {
+    for (const listener of this.#listeners) listener(this.state);
   }
 
   /** After a change to the system, the next attempt looks again. */
@@ -113,7 +137,7 @@ export class LinuxHere {
 
   #sleepOrNot() {
     const { activity, keepAwake } = this.connection.directory;
-    const awake = activity === "busy" && keepAwake !== false;
+    const awake = (activity === "busy" && keepAwake !== false) || !!this.setup?.busy;
     if (awake) this.#letSleep ??= this.#options.stayAwake?.();
     else {
       this.#letSleep?.();
@@ -138,12 +162,14 @@ export class LinuxHere {
 
   async #read(): Promise<boolean> {
     const { env, platform } = this.#options;
-    const systems = await readSystems({ env, platform, spawn: this.#spawn });
-    if (!systems) return false;
+    const found = await readSystems({ env, platform, spawn: this.#spawn });
+    if (!found) return false;
+    const usable = found.some((system) => !system.unopened);
+    const systems =
+      this.setup && !usable ? found.filter((system) => system.name !== newSystem) : found;
     const before = JSON.stringify(this.state);
     this.#systems = systems;
-    if (JSON.stringify(this.state) !== before)
-      for (const listener of this.#listeners) listener(this.state);
+    if (JSON.stringify(this.state) !== before) this.#tell();
     return true;
   }
 
@@ -173,6 +199,7 @@ export class LinuxHere {
     return {
       systems: this.#systems.map(({ id, name }) => ({ id, name: plainText(name) })),
       chosen: this.#current()?.id ?? null,
+      ...(this.setup?.state && { setup: this.setup.state }),
     };
   }
 
@@ -190,7 +217,7 @@ export class LinuxHere {
     this.#keep(id as string, false);
     this.#without = undefined;
     this.#holder.release();
-    for (const listener of this.#listeners) listener(this.state);
+    this.#tell();
     return true;
   }
 
@@ -245,6 +272,7 @@ export class LinuxHere {
   }
 
   close(): void {
+    this.setup?.close();
     this.#listeners.clear();
     this.#letSleep?.();
     this.#letSleep = undefined;

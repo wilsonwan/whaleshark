@@ -58,6 +58,30 @@ else
 fi
 chmod 644 "$new" && mv -f "$new" "$file"`;
 
+/**
+ * Runs as root in a Linux that nobody opened yet, with the wanted name on standard input. The user
+ * has no password. Any program of that user can become root through `wsl.exe` without one, so
+ * `sudo` asks for none either.
+ */
+export const makeUserScript = `set -e
+umask 022
+IFS= read -r wanted
+name=$(awk -F: '$3 == 1000 { print $1 }' /etc/passwd)
+if [ -z "$name" ]; then
+  name=$wanted
+  while grep -q "^$name:" /etc/passwd /etc/group; do name=\${name}1; done
+  useradd --create-home --shell /bin/bash --uid 1000 "$name"
+fi
+for group in adm sudo users; do
+  if grep -q "^$group:" /etc/group; then usermod --append --groups "$group" "$name"; fi
+done
+rules=$(mktemp)
+printf '%s ALL=(ALL) NOPASSWD:ALL\\n' "$name" > "$rules"
+visudo -cqf "$rules"
+install -m 440 "$rules" /etc/sudoers.d/90-whaleshark
+rm -f "$rules"
+printf 'WHALESHARK-USER %s\\n' "$name"`;
+
 export const systemdRunsScript = "[ -d /run/systemd/system ]";
 export const userIdScript = "id -u";
 /** Runs as root. */
