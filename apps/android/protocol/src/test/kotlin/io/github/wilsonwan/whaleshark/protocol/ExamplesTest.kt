@@ -237,6 +237,7 @@ class ExamplesTest {
                 )
             }
             for (result in examples(table.jsonObject, "result")) {
+                assertEquals("Reply.Success(id=0)", Reply.Success(0, result.jsonObject).toString())
                 assertEquals(
                     ParsedMessage.Known(Reply.Success(0, result.jsonObject)),
                     parse(

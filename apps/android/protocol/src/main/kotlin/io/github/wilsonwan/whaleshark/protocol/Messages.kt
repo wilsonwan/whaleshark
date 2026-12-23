@@ -34,12 +34,17 @@ data class Request(val id: Long, val method: String, val params: JsonElement) : 
     override fun toString() = "Request(id=$id, method=$method)"
 }
 
+/** The text form of a reply leaves out what it holds, as that of a [Request] does. */
 sealed interface Reply : Message {
     val id: Long
 
-    data class Success(override val id: Long, val result: JsonObject) : Reply
+    data class Success(override val id: Long, val result: JsonObject) : Reply {
+        override fun toString() = "Reply.Success(id=$id)"
+    }
 
-    data class Failure(override val id: Long, val error: ReplyError) : Reply
+    data class Failure(override val id: Long, val error: ReplyError) : Reply {
+        override fun toString() = "Reply.Failure(id=$id)"
+    }
 }
 
 /** [code] is an open set: [ErrorCodes] holds the known ones. */
