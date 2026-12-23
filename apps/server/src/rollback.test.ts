@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { backupName } from "./backup.ts";
+import { backupName, recordMigration } from "./backup.ts";
 import { makeBundle, setUpFakeService, type FakeService } from "./bundle/test-bundle.ts";
 import { applicationId } from "./database.ts";
 import { exitCode } from "./exit.ts";
@@ -32,6 +32,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 const unit = "whaleshark-server.service";
 const now = new Date("2026-03-04T05:06:07Z");
+const migrationRecord = "last-migration.json";
 const keptName = "server.db.rolled-back-20260304T050607Z";
 
 let root: string;
@@ -205,8 +206,12 @@ function migratedSetUp(): void {
   makeDatabase(dbPath(), 3, "newer", true);
   addBackup(1, "2026-01-01T00:00:00Z", "at 1");
   addBackup(2, "2026-01-02T00:00:00Z", "older at 2");
-  addBackup(2, "2026-01-03T00:00:00Z", "newest at 2");
+  recordBackup(addBackup(2, "2026-01-03T00:00:00Z", "newest at 2"));
   addBackup(3, "2026-01-04T00:00:00Z", "at 3");
+}
+
+function recordBackup(backup: string): void {
+  recordMigration(dataDir(), { backup, from: 2, to: 3 });
 }
 
 describe("what it refuses before changing anything", () => {
@@ -255,6 +260,29 @@ describe("what it refuses before changing anything", () => {
     expect(fake.takeCalls()).toEqual([]);
   });
 
+  test("a backup that another start took is not restored", async () => {
+    addVersion("0.0.1", 2);
+    addVersion("0.0.2", 3);
+    pointCurrent("0.0.2");
+    makeDatabase(dbPath(), 3, "newer");
+    const taken = addBackup(2, "2026-01-03T00:00:00Z", "months old");
+    expect(await rollback()).toBe(exitCode.noBackup);
+    recordMigration(dataDir(), { backup: taken, from: 2, to: 4 });
+    expect(await rollback()).toBe(exitCode.noBackup);
+    expect(markerOf(dbPath())).toBe("newer");
+  });
+
+  test("a database that cannot be read stays as it is", async () => {
+    migratedSetUp();
+    unlinkSync(dbPath());
+    mkdirSync(dbPath());
+    expect(await rollback()).toBe(exitCode.unusable);
+    expect(fake.err).toEqual([
+      "The version of the database cannot be read, so nothing was rolled back.",
+    ]);
+    expect(current()).toBe("0.0.2");
+  });
+
   test("without a backup at the previous version's database it exits with 10 and changes nothing", async () => {
     addVersion("0.0.1", 2);
     addVersion("0.0.2", 3);
@@ -266,7 +294,7 @@ describe("what it refuses before changing anything", () => {
     const before = snapshot();
     expect(await rollback()).toBe(exitCode.noBackup);
     expect(fake.err).toEqual([
-      "No backup of the database at version 2 is kept, so 0.0.1 cannot open it.",
+      "No backup from before the database changed is kept, so 0.0.1 cannot open it.",
     ]);
     expect(snapshot()).toEqual(before);
     expect(fake.takeCalls()).toEqual([]);
@@ -322,7 +350,12 @@ describe("a rollback", () => {
     expect(current()).toBe("0.0.1");
     expect(markerOf(dbPath())).toBe("newest at 2");
     expect(markerOf(join(dataDir(), keptName))).toBe("newer");
-    expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", keptName]);
+    expect(readdirSync(dataDir()).sort()).toEqual([
+      "backups",
+      migrationRecord,
+      "server.db",
+      keptName,
+    ]);
     expect(readdirSync(backups())).toHaveLength(4);
   });
 
@@ -335,7 +368,12 @@ describe("a rollback", () => {
     expect(fake.err).toEqual([]);
     expect(contentOf(join(dataDir(), keptName))).toBe("newer/late");
     expect(contentOf(dbPath())).toBe("newest at 2/none");
-    expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", keptName]);
+    expect(readdirSync(dataDir()).sort()).toEqual([
+      "backups",
+      migrationRecord,
+      "server.db",
+      keptName,
+    ]);
   });
 
   test("a second rollback removes the older kept database", async () => {
@@ -346,7 +384,7 @@ describe("a rollback", () => {
     pointCurrent("0.0.2");
     unlinkSync(dbPath());
     makeDatabase(dbPath(), 3, "newer again");
-    addBackup(2, "2026-02-01T00:00:00Z", "second at 2");
+    recordBackup(addBackup(2, "2026-02-01T00:00:00Z", "second at 2"));
     const later = new Date("2026-03-05T00:00:00Z");
     expect(
       await runRollback(
@@ -357,7 +395,12 @@ describe("a rollback", () => {
       ),
     ).toBe(0);
     const laterKept = "server.db.rolled-back-20260305T000000Z";
-    expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", laterKept]);
+    expect(readdirSync(dataDir()).sort()).toEqual([
+      "backups",
+      migrationRecord,
+      "server.db",
+      laterKept,
+    ]);
     expect(markerOf(join(dataDir(), laterKept))).toBe("newer again");
     expect(markerOf(dbPath())).toBe("second at 2");
   });
@@ -417,6 +460,25 @@ describe("a rollback", () => {
       keptDatabase: null,
     });
     expect(markerOf(dbPath())).toBe("already back");
+  });
+
+  test.each([
+    ["with only an older backup of the same schema", true],
+    ["with no backup", false],
+  ])("a database the newer server never migrated stays, %s", async (_, backup) => {
+    addVersion("0.0.1", 2);
+    addVersion("0.0.2", 3);
+    pointCurrent("0.0.2");
+    installUnit();
+    makeUncleanDatabase(dbPath(), 2, "in use");
+    if (backup) addBackup(2, "2026-01-03T00:00:00Z", "months old");
+    expect(await rollback({ json: true })).toBe(0);
+    expect(JSON.parse(fake.out[0] ?? "")).toMatchObject({
+      restoredBackup: null,
+      keptDatabase: null,
+    });
+    expect(current()).toBe("0.0.1");
+    expect(contentOf(dbPath())).toBe("in use/late");
   });
 
   test("a failed stop starts the service again and changes nothing", async () => {
@@ -542,7 +604,12 @@ describe("a crash", () => {
       const kept = readdirSync(dataDir()).filter((name) => name.startsWith("server.db."));
       expect(kept).toHaveLength(1);
       expect(contentOf(join(dataDir(), kept[0] ?? ""))).toBe("newer/late");
-      expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", kept[0]]);
+      expect(readdirSync(dataDir()).sort()).toEqual([
+        "backups",
+        migrationRecord,
+        "server.db",
+        kept[0],
+      ]);
     },
   );
 });

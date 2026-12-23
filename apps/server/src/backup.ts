@@ -7,8 +7,11 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
+  writeFileSync,
   type Stats,
 } from "node:fs";
 import { join } from "node:path";
@@ -60,6 +63,54 @@ export function listBackups(folder: string): FoundBackup[] {
 
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+const migrationRecordName = "last-migration.json";
+
+/** The change of schema that a start of the server began, and the backup it took right before. */
+export interface MigrationRecord {
+  backup: string;
+  from: number;
+  to: number;
+}
+
+/** Reaches the disk before it returns, so that no migration runs without its record. */
+export function recordMigration(dataDir: string, record: MigrationRecord): void {
+  const path = join(dataDir, migrationRecordName);
+  const partial = `${path}.partial`;
+  try {
+    writeFileSync(partial, JSON.stringify(record), { mode: 0o600 });
+    syncFile(partial);
+    renameSync(partial, path);
+    syncFile(dataDir);
+  } catch (error) {
+    throw unusable(`Cannot write ${path}`, error);
+  }
+}
+
+export function forgetMigration(dataDir: string): void {
+  const path = join(dataDir, migrationRecordName);
+  try {
+    rmSync(path, { force: true });
+  } catch (error) {
+    throw unusable(`Cannot remove ${path}`, error);
+  }
+}
+
+/** Undefined when no start recorded one, or when its backup is gone. */
+export function readMigration(dataDir: string): (MigrationRecord & FoundBackup) | undefined {
+  let value: Partial<MigrationRecord> | null;
+  try {
+    value = JSON.parse(
+      readFileSync(join(dataDir, migrationRecordName), "utf8"),
+    ) as Partial<MigrationRecord> | null;
+  } catch {
+    return undefined;
+  }
+  const { backup, from, to } = value ?? {};
+  if (typeof from !== "number" || typeof to !== "number") return undefined;
+  const found = listBackups(join(dataDir, backupsFolderName)).find(({ name }) => name === backup);
+  return found?.version === from ? { ...found, backup: found.name, from, to } : undefined;
 }
 
 /** The newest backup in a folder, or undefined when there is none or the folder cannot be read. */

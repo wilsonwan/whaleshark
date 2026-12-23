@@ -16,6 +16,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { readMigration } from "./backup.ts";
 import { applicationId } from "./database.ts";
 import { latestVersion, migrations, type Migration } from "./migrations.ts";
 import { ExitError } from "./exit.ts";
@@ -216,6 +217,7 @@ describe("a migrating start", () => {
     expect(names).toHaveLength(1);
     const [name] = names as [string];
     expect(name).toMatch(backupName);
+    expect(readMigration(dataDir)).toMatchObject({ backup: name, from: 1, to: 3 });
     const copy = join(backups, name);
     expect(mode(copy)).toBe(0o600);
     expect(existsSync(`${copy}-wal`)).toBe(false);
@@ -233,6 +235,14 @@ describe("a migrating start", () => {
     expect(log).toContain("Running migration 3");
     expect(log).toContain(`Migrated the database ${dbPath} from version 1 to version 3`);
     expect(log.indexOf("Backed up")).toBeLessThan(log.indexOf("Running migration 2"));
+  });
+
+  test("a new database forgets the change that an earlier one went through", async () => {
+    makeDatabase(1);
+    expect((await openWith("three")).code).toBe(0);
+    rmSync(dbPath);
+    expect((await openWith("three")).code).toBe(0);
+    expect(readMigration(dataDir)).toBeUndefined();
   });
 
   test("runs every pending migration in one transaction: one that throws leaves the old version", async () => {
