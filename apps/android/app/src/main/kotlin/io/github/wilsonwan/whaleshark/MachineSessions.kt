@@ -94,6 +94,7 @@ internal class MachineSessions(
     val agents = AgentList(this, clock)
     val setups = AgentSetups(this)
     val gitHub = GitHubSignIn(this)
+    val clones = MachineClones(this)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
     val stars = ServerStars(this)
@@ -205,6 +206,7 @@ internal class MachineSessions(
                         selectedProject = null
                     }
                 newSession.updateDirectory(snapshot)
+                clones.observe()
                 visuals?.let {
                     when {
                         row == null || it.store.session != id -> showVisuals(null)

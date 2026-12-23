@@ -164,7 +164,12 @@ internal fun Sheet(
 
 /** A search over the list of a sheet, which owns its text. */
 @Composable
-internal fun SheetSearch(field: TextFieldState, label: String, tag: String) {
+internal fun SheetSearch(
+    field: TextFieldState,
+    label: String,
+    tag: String,
+    hint: String = label,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -197,7 +202,7 @@ internal fun SheetSearch(field: TextFieldState, label: String, tag: String) {
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (field.text.isEmpty())
                             Text(
-                                label,
+                                hint,
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

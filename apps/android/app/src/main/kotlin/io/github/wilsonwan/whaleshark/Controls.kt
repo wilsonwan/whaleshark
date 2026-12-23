@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.agentMarks
+import io.github.wilsonwan.whaleshark.theme.cardCorner
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 internal val touchTarget = 48.dp
@@ -428,7 +430,8 @@ internal class Segment(val text: String, val tag: String, val icon: ImageVector?
 
 /**
  * A few choices in one bar that fills the width, of which one holds; [quiet] draws no bar. With
- * [fit] a longer word gets a wider part, so that each fits on one line in a narrow bar.
+ * [fit] a longer word gets a wider part, so that each fits on one line in a narrow bar. With
+ * [stacks] the choices are under each other where the text is large.
  */
 @Composable
 internal fun Segments(
@@ -438,54 +441,74 @@ internal fun Segments(
     enabled: Boolean = true,
     quiet: Boolean = false,
     fit: Boolean = false,
+    stacks: Boolean = false,
     choose: (Int) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Row(
+    val stacked = stacks && LocalDensity.current.fontScale > LARGE_TEXT
+    val bar =
         modifier
             .fillMaxWidth()
             .background(
                 if (quiet) Color.Transparent else fillColor(),
-                CircleShape,
+                if (stacked) RoundedCornerShape(cardCorner) else CircleShape,
             )
-            .height(IntrinsicSize.Min)
-            .selectableGroup()
-            .padding(4.dp),
-        Arrangement.spacedBy(4.dp),
-    ) {
-        segments.forEachIndexed { index, segment ->
-            val holds = index == selected
-            Surface(
-                Modifier.weight(if (fit) segment.text.length + 6f else 1f)
-                    .fillMaxHeight()
-                    .heightIn(min = touchTarget)
-                    .clip(CircleShape)
-                    .selectable(holds, enabled, Role.RadioButton) { choose(index) }
-                    .testTag(segment.tag),
-                CircleShape,
-                when {
-                    !holds -> Color.Transparent
-                    quiet -> fillColor()
-                    else -> LocalLookColors.current.raised
-                },
-                if (holds) colors.onSurface else colors.onSurfaceVariant,
-                shadowElevation = if (holds && !quiet) 1.dp else 0.dp,
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    Alignment.CenterVertically,
-                ) {
-                    segment.icon?.let { Icon(it, contentDescription = null, Modifier.size(18.dp)) }
-                    Text(
-                        segment.text,
-                        Modifier.weight(1f, fill = false),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
+    val part: @Composable (Int, Modifier) -> Unit = { index, room ->
+        SegmentPart(segments[index], index == selected, room, enabled, quiet) { choose(index) }
+    }
+    if (stacked)
+        Column(bar.selectableGroup().padding(4.dp), Arrangement.spacedBy(4.dp)) {
+            segments.indices.forEach { part(it, Modifier.fillMaxWidth()) }
+        }
+    else
+        Row(
+            bar.height(IntrinsicSize.Min).selectableGroup().padding(4.dp),
+            Arrangement.spacedBy(4.dp),
+        ) {
+            segments.forEachIndexed { index, segment ->
+                val share = if (fit) segment.text.length + 6f else 1f
+                part(index, Modifier.weight(share).fillMaxHeight())
             }
+        }
+}
+
+@Composable
+private fun SegmentPart(
+    segment: Segment,
+    holds: Boolean,
+    modifier: Modifier,
+    enabled: Boolean,
+    quiet: Boolean,
+    choose: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier
+            .heightIn(min = touchTarget)
+            .clip(CircleShape)
+            .selectable(holds, enabled, Role.RadioButton, onClick = choose)
+            .testTag(segment.tag),
+        CircleShape,
+        when {
+            !holds -> Color.Transparent
+            quiet -> fillColor()
+            else -> LocalLookColors.current.raised
+        },
+        if (holds) colors.onSurface else colors.onSurfaceVariant,
+        shadowElevation = if (holds && !quiet) 1.dp else 0.dp,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            Alignment.CenterVertically,
+        ) {
+            segment.icon?.let { Icon(it, contentDescription = null, Modifier.size(18.dp)) }
+            Text(
+                segment.text,
+                Modifier.weight(1f, fill = false),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
 }

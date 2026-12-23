@@ -53,6 +53,7 @@ class ProtocolSessionTest {
                     "github-sign-in",
                     "github-tool",
                     "new-folder",
+                    "github-repositories",
                     "saved-settings",
                 ),
                 (server.received.first() as Hello).features,

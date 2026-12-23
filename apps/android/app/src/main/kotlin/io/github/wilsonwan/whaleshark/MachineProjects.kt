@@ -100,7 +100,17 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     private fun closeBrowser() {
         browser?.close()
+        browser?.repositories?.leavePlace()
         browser = null
+        forSession = false
+    }
+
+    /** Leaves the ways to add a project for [project], chosen for the next session. */
+    fun goTo(project: String) {
+        startsSession = forSession
+        closeBrowser()
+        highlight = project
+        machine.newSession.startIn(project)
     }
 
     fun open(id: String, epoch: String) {
@@ -172,10 +182,21 @@ internal class MachineProjects(private val machine: MachineSessions) {
         }
     }
 
-    fun browse() {
+    /** True once a project was added for a new session, until that shows. */
+    var startsSession by mutableStateOf(false)
+
+    private var forSession = false
+
+    /** Opens the ways to add a project. With [forSession] New session follows it. */
+    fun browse(way: AddWay? = null, forSession: Boolean = false) {
+        browser?.let { open ->
+            way?.let(open::choose)
+            this.forSession = forSession
+        }
         if (browser != null || machine.connection == null || directory.cursor == null) return
         highlight = null
-        browser = FolderBrowser(machine)
+        this.forSession = forSession
+        browser = FolderBrowser(machine, way)
         browser?.observe()
     }
 

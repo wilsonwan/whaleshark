@@ -26,7 +26,7 @@ internal fun notSignedIn(computer: String) = "GitHub is not signed in on $comput
 /** Opens the sign-in to GitHub, where the computer's server can do that. */
 @Composable
 internal fun GitHubSignInButton(signIn: GitHubSignIn, tag: String, modifier: Modifier = Modifier) {
-    if (signIn.offered) Action("Sign in", tag, modifier, look = Look.FILLED, onClick = signIn::open)
+    if (signIn.offered) Action("Sign in", tag, modifier, look = Look.FILLED) { signIn.open() }
 }
 
 /** Calls [read] after a sign-in to GitHub, for what was read without one. */

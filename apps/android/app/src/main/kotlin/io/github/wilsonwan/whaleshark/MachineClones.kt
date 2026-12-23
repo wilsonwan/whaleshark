@@ -1,0 +1,161 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.*
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * The clones on one computer. They go on there while the phone is away, and a computer that lists
+ * repositories is asked about them on each connection.
+ */
+internal class MachineClones(private val machine: MachineSessions) {
+    private var source: Connected? = null
+    private var listening: Job? = null
+
+    /** Null until the computer told, and again once the connection is lost. */
+    var known by mutableStateOf<List<Clone>?>(null)
+        private set
+
+    private var last by mutableStateOf<List<Clone>>(emptyList())
+
+    /** Those that ran while the app was open. A failure among them is news. */
+    private var seen by mutableStateOf<Set<String>>(emptySet())
+    private var dismissed by mutableStateOf<Set<String>>(emptySet())
+
+    /** Those that ran and are no longer known to the computer, as after it was started again. */
+    private var lost by mutableStateOf<Set<String>>(emptySet())
+
+    /** Those asked for here, whose project becomes the chosen one. */
+    private val started = mutableSetOf<String>()
+
+    /** Why a clone could not be cancelled or begun again, by its id. */
+    val problems = mutableStateMapOf<String, String>()
+    private val busy = mutableStateMapOf<String, Unit>()
+
+    /** Those that run, and those that failed while the app was open. */
+    val open
+        get() = last.filter {
+            it.state is CloneState.Running ||
+                it.state is CloneState.Failed && it.id in seen && it.id !in dismissed
+        }
+
+    fun find(id: String) = last.find { it.id == id }
+
+    fun busy(id: String) = id in busy
+
+    fun lost(id: String) = id in lost
+
+    fun observe() {
+        val connection = machine.connection
+        if (connection !== source) {
+            source = connection
+            listening?.cancel()
+            listening = null
+            known = null
+            if (connection != null && (connection.lists || started.isNotEmpty())) follow(connection)
+        }
+        finish()
+    }
+
+    private fun follow(connection: Connected) {
+        if (listening != null) return
+        listening =
+            machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    machine.link.events.collect {
+                        if (it.name == CLONES_CHANGED && connection === source)
+                            receive(readClonesEvent(it.data))
+                    }
+                }
+                val reply = machine.actions.clones(connection, subscribeClones())
+                if (connection === source && known == null && reply is SessionResult.Success)
+                    receive(reply.value)
+            }
+    }
+
+    private fun receive(clones: List<Clone>) {
+        lost =
+            lost +
+                last
+                    .filter {
+                        it.state is CloneState.Running && clones.none { one -> one.id == it.id }
+                    }
+                    .map { it.id }
+        known = clones
+        last = clones
+        seen = seen + clones.filter { it.state is CloneState.Running }.map { it.id }
+        finish()
+    }
+
+    private fun finish() {
+        for (clone in known.orEmpty()) {
+            val done = clone.state as? CloneState.Done ?: continue
+            if (clone.id !in started) continue
+            if (machine.link.directory.snapshot.value.project(done.project) == null) continue
+            started -= clone.id
+            if (machine.projects.browser?.repositories?.following == clone.id)
+                machine.projects.goTo(done.project)
+            else if (!machine.drafts.writesNew) machine.newSession.startIn(done.project)
+        }
+    }
+
+    suspend fun begin(connection: Connected, request: CloneRequest): SessionResult<String> {
+        follow(connection)
+        val reply = machine.actions.clones(connection, cloneRepository(request))
+        if (reply is SessionResult.Success) {
+            started += reply.value
+            seen = seen + reply.value
+            finish()
+        }
+        return reply
+    }
+
+    fun cancel(id: String) =
+        act(id) { connection ->
+            machine.actions.clones(connection, cancelClone(id))
+        }
+
+    /** Begins the failed clone [id] again, and calls [begun] with the new one. */
+    fun again(id: String, begun: (String) -> Unit = {}) {
+        val clone = find(id) ?: return
+        act(id) { connection ->
+            val reply = begin(connection, clone.again(connection.lists))
+            if (reply is SessionResult.Success) {
+                dismiss(id)
+                begun(reply.value)
+            }
+            reply
+        }
+    }
+
+    private fun act(id: String, call: suspend (Connected) -> SessionResult<*>) {
+        val connection = machine.connection ?: return
+        if (busy(id)) return
+        busy[id] = Unit
+        problems -= id
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val reply = call(connection)
+                if (reply is SessionResult.Failure) problems[id] = reply.projectMessage()
+            } finally {
+                busy -= id
+            }
+        }
+    }
+
+    fun dismiss(id: String) {
+        dismissed = dismissed + id
+        problems -= id
+    }
+}
+
+/** The same clone. A folder name the server chose is chosen anew where it can do that. */
+internal fun Clone.again(serverChooses: Boolean): CloneRequest {
+    val usual = (repositoryAddress(url) as? RepositoryAddress.Found)?.folder.orEmpty()
+    val numbered = usual.isNotEmpty() && Regex(Regex.escape(usual) + "(-\\d+)?").matches(name)
+    return CloneRequest(url, parent, name.takeUnless { serverChooses && numbered })
+}

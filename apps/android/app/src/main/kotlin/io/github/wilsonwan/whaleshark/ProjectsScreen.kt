@@ -92,13 +92,18 @@ internal fun ProjectsScreen(
         if (browser == null) choose()
         if (connection == null || epoch == null) ConnectionStatus(state, epoch != null)
         if (browser != null) {
-            FolderScreen(browser, projects, connection, directory)
+            FolderScreen(browser, machine.sessions, machine.name, connection, directory)
         } else {
             if (epoch != null && projects != null) {
                 val rows = remember(directory) { directory.projects() }
                 val highlighted = projects.highlight
                 val index = rows.indexOfFirst { it.id == highlighted }
                 LaunchedEffect(highlighted, index) { if (index >= 0) list.scrollToItem(index) }
+                CloneNotices(
+                    machine.sessions,
+                    connection,
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
                 if (rows.isEmpty() && connection != null) {
                     Quiet(LineIcons.folder, "No projects on ${machine.name} yet.")
                 }

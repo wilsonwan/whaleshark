@@ -16,30 +16,33 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
-import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
 internal fun FolderScreen(
     view: FolderBrowser,
-    projects: MachineProjects,
+    sessions: MachineSessions,
+    computer: String,
     connection: Connected?,
     directory: DirectorySnapshot,
 ) {
-    if (connection != null && NEW_FOLDER in connection.features) {
-        val makesNew = view.makesNew(connection, directory)
+    val projects = sessions.projects
+    if (connection != null) {
+        val ways = AddWay.entries.filter { it != AddWay.NEW || NEW_FOLDER in connection.features }
+        val way = view.way(connection, directory)
         Segments(
-            listOf(
-                Segment("New folder", "project-new", LineIcons.plus),
-                Segment("Existing folder", "project-existing", LineIcons.folder),
-            ),
-            if (makesNew) 0 else 1,
+            ways.map { Segment(it.words, it.tag) },
+            ways.indexOf(way),
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            fit = true,
+            stacks = true,
         ) {
-            if (!projects.adding) view.chooseNew(it == 0)
+            if (!projects.adding) view.choose(ways[it])
         }
-        if (makesNew) {
-            NewFolder(view, projects, connection)
-            return
+        when (way) {
+            AddWay.NEW -> return NewFolder(view, projects, connection)
+            AddWay.GITHUB ->
+                return RepositoryScreen(sessions, view, connection, computer, directory)
+            AddWay.EXISTING -> Unit
         }
     }
     val listing = view.listing(connection, directory)
@@ -154,6 +157,22 @@ internal fun FolderScreen(
         }
     }
 }
+
+private val AddWay.words
+    get() =
+        when (this) {
+            AddWay.NEW -> "New folder"
+            AddWay.GITHUB -> "From GitHub"
+            AddWay.EXISTING -> "Existing folder"
+        }
+
+private val AddWay.tag
+    get() =
+        when (this) {
+            AddWay.NEW -> "project-new"
+            AddWay.GITHUB -> "project-github"
+            AddWay.EXISTING -> "project-existing"
+        }
 
 @Composable
 private fun NewFolder(view: FolderBrowser, projects: MachineProjects, connection: Connected) {
