@@ -1,6 +1,9 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
+import { text as streamText } from "node:stream/consumers";
 import { expect, test, vi } from "vite-plus/test";
 import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
 import {
@@ -119,6 +122,56 @@ test("a session full of secrets, names and paths leaves none of them in the reco
     "The preview",
   ].filter((piece) => text.includes(piece));
   expect(found).toEqual([]);
+});
+
+test("the server's program answers from the record while the server runs and after it", async () => {
+  const server = await start();
+  const client = await connect();
+  const project = await projectAt(client, folder);
+  const session = await startSession(client, "fake", project, "ask");
+  await turn(client, session, "tools");
+  const ask = async (...args: string[]) => {
+    const child = spawn(
+      process.execPath,
+      [join(import.meta.dirname, "../main.ts"), "record", ...args, "--data-dir", dataDir],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const [out, err, [code]] = await Promise.all([
+      streamText(child.stdout),
+      streamText(child.stderr),
+      once(child, "close"),
+    ]);
+    return { out, err, code: code as number };
+  };
+  await vi.waitFor(
+    async () => {
+      const shown = await ask("show", session);
+      expect(shown).toMatchObject({ code: 0, err: "" });
+      expect(shown.out).toContain("of the test agent");
+      expect(shown.out).toContain("done");
+    },
+    { timeout: 20_000, interval: 200 },
+  );
+  await stop(server);
+
+  const summary = await ask("summary", "--json");
+  expect(summary.code).toBe(0);
+  expect(JSON.parse(summary.out)).toMatchObject({ format: 1, question: "summary" });
+  expect(summary.out).not.toContain("\u001b");
+  const shared = await ask("export");
+  expect(shared.code).toBe(0);
+  expect(shared.out).toContain('"gen_ai.conversation.id":"session-1"');
+  const ids = readSpans(recordFolder()).flatMap(({ trace, span, attributes, resource }) => [
+    trace,
+    span,
+    ...Object.entries({ ...attributes, ...resource }).flatMap(([name, value]) =>
+      name.endsWith(".id") ? [String(value)] : [],
+    ),
+  ]);
+  expect(ids).toContain(session);
+  expect(ids).toContain(project);
+  expect(ids.filter((id) => shared.out.includes(id))).toEqual([]);
+  expect((await ask("nothing")).code).toBe(2);
 });
 
 test("a turn says where its time went, in files for this user only", async () => {

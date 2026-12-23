@@ -21,6 +21,9 @@ export {
 
 export const manifestFileName = "bundle.json";
 export const nodeFileName = "node";
+/** Runs the server's program from any folder, such as over SSH. */
+export const launcherFileName = "whaleshark";
+export const executableFiles: ReadonlySet<string> = new Set([nodeFileName, launcherFileName]);
 
 export const maxBundleFiles = 20_000;
 export const maxPathBytes = 512;
@@ -265,7 +268,7 @@ export function verifyBundle(dir: string, manifest: BundleManifest): string | un
       return `${shown} cannot be read: ${osReason(error)}`;
     }
     if (sha256 !== file.sha256) return `${shown} does not match its SHA-256`;
-    if (file.path === nodeFileName && (lstatSync(join(dir, file.path)).mode & 0o100) === 0) {
+    if (executableFiles.has(file.path) && (lstatSync(join(dir, file.path)).mode & 0o100) === 0) {
       return `${shown} is not executable`;
     }
     tree.delete(file.path);

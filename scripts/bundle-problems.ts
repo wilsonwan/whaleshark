@@ -1,7 +1,7 @@
 import { closeSync, constants, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
-import { listTree, type BundleTree } from "../apps/server/src/bundle/manifest.ts";
+import { launcherFileName, listTree, type BundleTree } from "../apps/server/src/bundle/manifest.ts";
 import type { BundlePlatform } from "./server-bundle.ts";
 
 export const maxBundleBytes = 256 * 1024 * 1024;
@@ -14,6 +14,7 @@ export const libraryFileName = "libatomic.so.1";
 const topLevelFiles: ReadonlySet<string> = new Set([
   "node",
   "NODE-LICENSE",
+  launcherFileName,
   libraryFileName,
   noticesFileName,
   "package.json",

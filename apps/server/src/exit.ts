@@ -25,6 +25,10 @@ export const exitCode = {
   notRunning: 9,
   /** `rollback` needs a backup of the database that is not kept. */
   noBackup: 10,
+  /** `record check` found something that is worth a look. */
+  found: 11,
+  /** `record show` knows nothing with the given id. */
+  notFound: 12,
 } as const;
 
 /** A failure that ends the process with a given exit code and a message for the log. */

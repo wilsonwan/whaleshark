@@ -18,6 +18,7 @@ import { parseArgs, promisify } from "node:util";
 import { build, normalizePath, type Plugin } from "vite-plus";
 import {
   hashFile,
+  launcherFileName,
   listTree,
   manifestFileName,
   maxManifestBytes,
@@ -161,6 +162,11 @@ export async function stripProgram(path: string): Promise<void> {
   await run("strip", ["--strip-all", path], { timeout: stripTimeoutMs });
 }
 
+const launcherText = `#!/bin/sh
+self=$(readlink -f -- "$0") || exit 4
+dir=\${self%/*}
+exec "$dir/node" --disable-sigusr1 "$dir/lib/main.js" "$@"
+`;
 const executableMode = 0o755;
 const folderMode = 0o755;
 const fileMode = 0o644;
@@ -476,6 +482,8 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
       join(partial, "package.json"),
       `${JSON.stringify({ name: "whaleshark-server", version, type: "module", private: true }, null, 2)}\n`,
     );
+    writeFileSync(join(partial, launcherFileName), launcherText);
+    chmodSync(join(partial, launcherFileName), executableMode);
     const manifest = writeManifest(partial, {
       version,
       arch: platform.arch,

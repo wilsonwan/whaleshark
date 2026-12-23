@@ -34,6 +34,7 @@ All changes in this repository are made by AI coding agents. This file is the ro
 - A pull request is ready when its checks on GitHub are green. Look at a failed one before you run it again.
 - `pnpm check`, which is `pnpm lint` and every test, also enforces this repository's mechanical rules: the lint rules in the root `vite.config.ts` and the repository rule tests under `scripts/`. A failure says what the rule is. Fix the cause; change a rule or its test only when the owner says to.
 - When a change can affect how the apps are built or how they start, also run `pnpm build` and then `pnpm smoke`. If `pnpm smoke` cannot start on the machine, say so in the pull request.
+- Before you guess why something was slow or failed, ask the record of the server: `pnpm -s server record summary --since 1h`, with `--data-dir <path>` for a server that you started. `pnpm -s server record help` explains the rest.
 - New behaviour comes with a test.
 - After you push, confirm that GitHub marks every commit in the pull request as Verified, whatever its target branch.
 

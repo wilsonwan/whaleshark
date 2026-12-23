@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ServiceContext } from "../service.ts";
-import type { BundleFile, BundleManifest } from "./manifest.ts";
+import { executableFiles, type BundleFile, type BundleManifest } from "./manifest.ts";
 import type { RunningBundle } from "./install.ts";
 
 const fakeProgram = `#!/bin/sh
@@ -102,7 +102,7 @@ export function makeBundle(dir: string, options: TestBundleOptions = {}): Runnin
   for (const [path, text] of Object.entries(contents).sort(([a], [b]) => (a < b ? -1 : 1))) {
     const target = join(dir, path);
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, text, { mode: path === "node" ? 0o700 : 0o600 });
+    writeFileSync(target, text, { mode: executableFiles.has(path) ? 0o700 : 0o600 });
     files.push({
       path,
       size: Buffer.byteLength(text),

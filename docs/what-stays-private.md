@@ -44,6 +44,21 @@ something was slow or failed. It is on by default because it never leaves the co
 - **How to switch it off:** open **Settings**, then **Sessions**, and turn off **Keep a record of what
   happened**. That also deletes it. Each computer has its own switch.
 
+### A file to pass on
+
+When you want someone else to look at a problem, this makes a file from the last three hours of the
+record:
+
+```sh
+~/.local/share/whaleshark/server/current/whaleshark record export --since 3h --out what-happened.jsonl
+```
+
+- Sessions, projects and everything else with an id get a short number in place of it, such as
+  "session-1". The id of the computer's server is left out.
+- The times stay as they were, and so do the versions, the agent and the names of public models.
+- It is plain text with one entry on each line. Read it before you pass it on.
+- Nothing sends it or attaches it to a report. You do that yourself.
+
 ## What goes to others
 
 - **The company behind the agent** gets what the agent sends it: your messages, and the code and

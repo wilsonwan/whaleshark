@@ -14,6 +14,9 @@ if (command === "attach") {
 } else if (command === "hold") {
   const { runHold } = await import("./hold.ts");
   await runHold(args);
+} else if (command === "record") {
+  const { runRecordCommand } = await import("./record/ask/command.ts");
+  await runRecordCommand(args);
 } else {
   const [
     { checkCacheMs },

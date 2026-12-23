@@ -84,6 +84,19 @@ Each computer keeps [a record of what happened](what-stays-private.md#the-record
 its server did, how long that took and what failed, without your messages, names or code. It is in
 `~/.whaleshark/record` and stays on that computer.
 
+Ask it on that computer in a terminal, also while the server does not run:
+
+```sh
+~/.local/share/whaleshark/server/current/whaleshark record summary --since 1h
+```
+
+It lists what failed and what was slow. `record show` with an id from that list, or with the id of a
+session, says where the time went, such as "4 min 10 s: 2 min waited for you, 1 min 30 s the tests".
+`record help` explains the rest. From another computer, put `ssh` and the name of the computer before
+the command, and leave out the `~/`.
+
+To let someone else look, [make a file to pass on](what-stays-private.md#a-file-to-pass-on).
+
 ## Report a problem
 
 1. On the desktop, choose **Help**, then **Report a problem…**. On the phone, open **Settings**, then
