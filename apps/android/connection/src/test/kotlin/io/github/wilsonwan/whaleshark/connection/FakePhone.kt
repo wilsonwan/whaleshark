@@ -78,6 +78,7 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
             vpn = { vpnIsActive },
             log = fixture.log,
             appVersion = AttachFixture.APP_VERSION,
+            phoneName = "Pixel 11",
             now = { NOW },
             random = { shortening },
         )

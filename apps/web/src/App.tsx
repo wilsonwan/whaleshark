@@ -247,7 +247,7 @@ function AppContent({
                     </SourceProvider>
                     <SourceProvider source={settingsSource}>
                       <Voice source={settings?.dictation}>
-                        <SettingsWindow />
+                        <SettingsWindow inUse={open} />
                       </Voice>
                     </SourceProvider>
                     <AddProjectDialog />

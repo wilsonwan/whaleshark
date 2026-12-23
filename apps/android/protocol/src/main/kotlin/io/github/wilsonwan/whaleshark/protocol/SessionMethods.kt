@@ -260,6 +260,7 @@ object SessionMethods {
                 dictationSetKey,
                 dictationConsent,
                 Phones.arrived,
+                Phones.introduce,
                 notifications,
                 schedule,
                 createSchedule,

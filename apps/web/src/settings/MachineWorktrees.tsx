@@ -18,7 +18,7 @@ import {
   worktreeIdleDays,
   worktreeSweep,
 } from "./machine-settings";
-import { appScope, MachineCaption } from "./MachineCaption";
+import { appScope } from "./MachineCaption";
 import { useScope } from "./scope";
 import { useDraft, useSetting } from "./setting";
 import { NumberSetting, SelectSetting, SettingRow, SwitchSetting } from "./SettingRows";
@@ -206,7 +206,6 @@ export function WorktreesPage() {
   const [fetchBeforeWorktree, setFetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
   return (
     <SettingsPageBody>
-      <MachineCaption />
       <SettingsGroup title="New worktrees">
         <WorktreeFolder />
         <BranchNames />

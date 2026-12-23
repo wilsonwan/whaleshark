@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import type { FileChange } from "../diff";
 import { createMockGitSource } from "../git/mock-source";
 import { createMockSource } from "../sessions/mock";
@@ -8,6 +8,7 @@ import { renderApp } from "../test/app";
 import { openSession, repositoryOf } from "../test/git";
 import { project, session } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
+import { filledAtOnce } from "./filling";
 
 const change = (path: string, text: string): FileChange => ({
   change: "modified",
@@ -155,6 +156,79 @@ test("Not committed reads the diffs of many files in a few requests, a few at a 
   expect(asked.flat()).toEqual(files.map((file) => file.path));
   expect(within(panel).queryByText("Reading the diff…")).toBeNull();
   expect(within(panel).getAllByRole("region", { name: /^Diff of / })).toHaveLength(200);
+});
+
+test("files in view are read and drawn first, and those out of view a few at a time once these are done", async () => {
+  const observed: { targets: Element[]; show: (target: Element) => void }[] = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      targets: Element[] = [];
+      constructor(callback: IntersectionObserverCallback) {
+        observed.push({
+          targets: this.targets,
+          show: (target) =>
+            callback(
+              [{ isIntersecting: true, target } as IntersectionObserverEntry],
+              {} as IntersectionObserver,
+            ),
+        });
+      }
+      observe(target: Element) {
+        this.targets.push(target);
+      }
+      disconnect() {}
+    },
+  );
+  const idle: (() => void)[] = [];
+  vi.stubGlobal("requestIdleCallback", (run: () => void) => idle.push(run));
+  try {
+    const files = Array.from({ length: 40 }, (_, index) => ({
+      path: `src/part${String(index).padStart(2, "0")}.ts`,
+      head: "one\n",
+      index: "one\n",
+      worktree: "one\ntwo\n",
+    }));
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [session("s1", { title: "Alpha" })],
+      timelines: { s1: [userItem(1)] },
+    });
+    const git = createMockGitSource({ repositories: { s1: repositoryOf({ files }) } });
+    const asked = vi.spyOn(git, "diff");
+    const { user } = renderApp({ source, git });
+    const panel = await showChanges();
+    await chooseRange(user, panel, "Not committed");
+    await within(panel).findByRole("region", { name: "src/part39.ts" });
+    const paths = () =>
+      asked.mock.calls.map(([, { path, more = [] }]) => [path, ...more.map((file) => file.path)]);
+    const drawn = () => within(panel).queryAllByRole("region", { name: /^Diff of / }).length;
+    expect(paths()).toEqual([]);
+
+    const view = files.slice(30, 32).map(({ path }) => path);
+    await act(async () => {
+      for (const { targets, show } of observed)
+        for (const target of targets)
+          if (view.includes(target.getAttribute("data-path") ?? "")) show(target);
+      await Promise.resolve();
+    });
+    expect(paths()).toEqual([view]);
+    await waitFor(() => expect(drawn()).toBe(2));
+
+    const rest = files.map(({ path }) => path).filter((path) => !view.includes(path));
+    for (const count of [filledAtOnce, 2 * filledAtOnce, rest.length]) {
+      await waitFor(() => expect(idle).not.toEqual([]));
+      await act(async () => {
+        for (const run of idle.splice(0)) run();
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(drawn()).toBe(view.length + count));
+      expect(paths().flat()).toEqual([...view, ...rest.slice(0, count)]);
+    }
+    expect(asked).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test("Show in Changes opens This session at the file from an edit card, and Not committed at the file from Git's list", async () => {

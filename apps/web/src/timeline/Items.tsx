@@ -1,7 +1,7 @@
 import { QuoteContext, selectedMessage } from "../composer/quote";
 import { useScheduleLabel } from "../schedules/Links";
 import { LimitStop } from "../usage";
-import { OriginLine, useOrigin } from "../sessions";
+import { OriginLine, useOrigin, useSource } from "../sessions";
 import type { SessionHold } from "@whaleshark/protocol";
 import { useDesktop } from "../connection";
 import { Revealed } from "../ui/Revealed";
@@ -201,6 +201,7 @@ function LimitEnd({ error, resetsAt }: { error: string; resetsAt: number | null 
 
 function TurnEndView({ item }: { item: TurnEnd }) {
   const agent = useSessionAgent();
+  const source = useSource();
   const limit = item.outcome === "failed" ? item.limit : undefined;
   return (
     <article aria-label={outcomeLabels[item.outcome]} className="flex flex-col gap-1">
@@ -221,7 +222,7 @@ function TurnEndView({ item }: { item: TurnEnd }) {
         <button
           type="button"
           className="self-start text-small text-muted underline hover:text-primary"
-          onClick={() => openAgentSettings(agent.id)}
+          onClick={() => openAgentSettings(agent.id, source.machineId)}
         >
           Open {agent.name} in Settings
         </button>

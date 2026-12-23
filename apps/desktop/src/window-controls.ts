@@ -1,14 +1,21 @@
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import { windowChannels } from "./window-channels";
 
-export interface ControlledWindow {
+export interface PageWindow {
   webContents: {
     mainFrame: unknown;
     isDestroyed(): boolean;
     send(channel: string, ...args: unknown[]): void;
   };
-  isMaximized(): boolean;
   isDestroyed(): boolean;
+}
+
+export interface ControlledWindow extends PageWindow {
+  webContents: PageWindow["webContents"] & {
+    getZoomFactor(): number;
+    setZoomFactor(factor: number): void;
+  };
+  isMaximized(): boolean;
   minimize(): void;
   maximize(): void;
   unmaximize(): void;
@@ -17,7 +24,7 @@ export interface ControlledWindow {
 }
 
 export interface WindowIpc {
-  on(channel: string, listener: (event: IpcMainEvent) => void): unknown;
+  on(channel: string, listener: (event: IpcMainEvent, value: unknown) => void): unknown;
   handle(channel: string, listener: (event: IpcMainInvokeEvent) => unknown): unknown;
 }
 
@@ -56,6 +63,17 @@ export function installWindowControls(
     windowChannels.close,
     act(() => window.close()),
   );
+  ipc.on(windowChannels.zoom, (event) => {
+    event.returnValue =
+      fromOwnPage(window, event) && !window.isDestroyed()
+        ? window.webContents.getZoomFactor()
+        : undefined;
+  });
+  ipc.on(windowChannels.setZoom, (event, factor) => {
+    if (!fromOwnPage(window, event) || window.isDestroyed()) return;
+    if (typeof factor === "number" && factor >= 0.5 && factor <= 2)
+      window.webContents.setZoomFactor(factor);
+  });
   ipc.handle(windowChannels.isMaximised, (event) =>
     fromOwnPage(window, event) && !window.isDestroyed() ? window.isMaximized() : undefined,
   );
@@ -70,7 +88,7 @@ export function installWindowControls(
 
 /** Tells the window's page each time the screen locks or the computer goes to sleep. Returns an unsubscribe. */
 export function reportScreenLock(
-  window: Pick<ControlledWindow, "webContents" | "isDestroyed">,
+  window: PageWindow,
   power: {
     on(event: "lock-screen" | "suspend", listener: () => void): unknown;
     off(event: "lock-screen" | "suspend", listener: () => void): unknown;

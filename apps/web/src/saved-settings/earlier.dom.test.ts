@@ -12,7 +12,9 @@ function stored(name: string): unknown {
   return text === null ? undefined : (JSON.parse(text) as { value: unknown }).value;
 }
 
-test.each<[key: string, text: string, settings: Record<string, unknown>]>([
+test.each<
+  [key: string, text: string, settings: Record<string, unknown>, readAs?: Record<string, unknown>]
+>([
   [
     "whaleshark.appearance",
     '{"mode":"dark","font":"inter","scale":"compact","messageSize":"large","codeSize":"small","codeFont":"jetbrains-mono"}',
@@ -24,6 +26,7 @@ test.each<[key: string, text: string, settings: Record<string, unknown>]>([
       codeTextSize: "small",
       codeFont: "jetbrains-mono",
     },
+    { interfaceSize: 92, messageTextSize: 16, codeTextSize: 11 },
   ],
   [
     "whaleshark.layout",
@@ -91,14 +94,14 @@ test.each<[key: string, text: string, settings: Record<string, unknown>]>([
   ],
   ["whaleshark.gettingStarted", "done", { "shown.gettingStarted": true }],
   ["whaleshark.notes-read", "0.4.1", { "shown.notes": "0.4.1" }],
-])("%s moves over and stays for an earlier version", (key, text, settings) => {
+])("%s moves over and stays for an earlier version", (key, text, settings, readAs) => {
   localStorage.setItem(key, text);
   moveEarlierSettings();
   for (const [name, value] of Object.entries(settings)) {
     expect([name, stored(name)]).toEqual([name, value]);
     const [setting, computer] = name.split("/");
     const read = readSavedSetting as (name: SavedSettingName, computer?: string) => unknown;
-    expect(read(setting as SavedSettingName, computer)).toEqual(value);
+    expect(read(setting as SavedSettingName, computer)).toEqual(readAs?.[name] ?? value);
   }
   expect(
     Object.keys(localStorage).filter((key) => key.startsWith("whaleshark.setting.")),

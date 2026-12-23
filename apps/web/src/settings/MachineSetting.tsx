@@ -10,8 +10,8 @@ export function DefaultPermissionMode() {
   return (
     <SelectSetting
       setting={defaultPermissionMode}
-      name="Default permission mode"
-      description="New sessions start in this mode, or in the nearest mode their agent offers."
+      name="Permissions"
+      description="What a new session may do without asking"
       items={modeItems}
     />
   );

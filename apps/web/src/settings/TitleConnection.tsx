@@ -49,7 +49,15 @@ const needsKey = "Anthropic needs a key.";
 const partialSave =
   "The connection was saved, but the key was not. Reopen the connection and add the key again.";
 
-export function TitleConnection({ target, status, refresh }: ConnectionProps) {
+export function TitleConnection({
+  target,
+  many,
+  status,
+  refresh,
+}: ConnectionProps & {
+  /** Whether other computers are chosen too, which this setting is not for. */
+  many: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const saved = target.settings?.titleApi;
   const keySet = status?.ok && status.value.keySet;
@@ -57,13 +65,13 @@ export function TitleConnection({ target, status, refresh }: ConnectionProps) {
   const removed = !!saved && notice?.kind === saved.kind && notice.address === saved.address;
   return (
     <SettingsRow
-      name="Model API"
+      name="Model by API key"
       description={
         <span className="block wrap-anywhere">
-          {target.name} only.{" "}
+          {many && `${target.name} only. `}
           {saved
             ? `${plainText(saved.model)} at ${saved.address}.`
-            : "Set up a connection before or after choosing the title writer."}{" "}
+            : "For titles and dictation, instead of an agent"}{" "}
           {saved &&
             status?.ok &&
             (keySet ? (
@@ -84,7 +92,7 @@ export function TitleConnection({ target, status, refresh }: ConnectionProps) {
             <Button onClick={refresh}>Try again</Button>
           ) : (
             <Button disabled={!status} onClick={() => setOpen(true)}>
-              {saved ? "Edit connection…" : "Set up…"}
+              {saved ? "Edit…" : "Set up…"}
             </Button>
           )}
           {open && (
@@ -264,7 +272,7 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
   return (
     <Dialog
       open
-      title={`Model API on ${name}`}
+      title={`Model by API key on ${name}`}
       onOpenChange={(open) => {
         if (!open && !busy) close();
       }}
@@ -295,9 +303,8 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
       }
     >
       <p className="text-small text-muted wrap-anywhere">
-        When Model API is the title writer, session text for titles, branch names, pull request text
-        and dictation clean-up is sent to {!address || addressError ? "the address below" : address}
-        .
+        When it writes the titles, session text for titles, branch names, pull request text and
+        dictation clean-up is sent to {!address || addressError ? "the address below" : address}.
       </p>
       <div className="flex items-center justify-between gap-2">
         Kind

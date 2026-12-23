@@ -1,10 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -231,24 +228,16 @@ private fun EndMark(mark: RowMark, time: String, modifier: Modifier) {
         RowMark.NEEDS_YOU -> Dot(colors[ColorTokens.highlightIcon], modifier.testTag("row-needs"))
         RowMark.NEW -> Dot(colors[ColorTokens.statusWorking], modifier.testTag("row-new"))
         RowMark.WORKING -> {
-            val pulse =
-                rememberInfiniteTransition("working")
-                    .animateFloat(
-                        PULSE_LOW,
-                        1f,
-                        infiniteRepeatable(tween(PULSE), RepeatMode.Reverse),
-                        "pulse",
-                    )
+            val pulse = rememberMovement(rowPulse)
             Dot(
                 colors[ColorTokens.statusWorking],
-                modifier.testTag("row-working").graphicsLayer { alpha = pulse.value },
+                modifier.testTag("row-working").graphicsLayer { alpha = pulse.floatValue },
             )
         }
     }
 }
 
-private const val PULSE = 1100
-private const val PULSE_LOW = 0.35f
+private val rowPulse = pulse(1100, FastOutSlowInEasing)
 
 @Composable
 private fun Dot(color: Color, modifier: Modifier) {

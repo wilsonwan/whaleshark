@@ -27,7 +27,7 @@ export function renderNotice({
         <TooltipProvider>
           <SetupProvider desktop={desktop}>
             <ConnectionNotice hasData={false} />
-            <SettingsWindow />
+            <SettingsWindow inUse="local" />
           </SetupProvider>
         </TooltipProvider>
       </MachinesProvider>

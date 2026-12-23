@@ -40,6 +40,22 @@ function numberFrom(limits: { min: number; max: number; whole: boolean }, initia
   };
 }
 
+/** Reads as whole numbers, and as the words an earlier version stored for some of them. */
+function sizeFrom(
+  limits: { min: number; max: number },
+  words: Readonly<Record<string, number>>,
+  initial: number,
+) {
+  const number = numberFrom({ ...limits, whole: true }, initial);
+  return {
+    ...number,
+    kind: "size" as const,
+    words,
+    read: (value: unknown) =>
+      typeof value === "string" && Object.hasOwn(words, value) ? words[value] : number.read(value),
+  };
+}
+
 const pixels = (min: number, initial: number) =>
   numberFrom({ min, max: 100_000, whole: true }, initial);
 
@@ -103,7 +119,6 @@ const everywherePerComputer = <Values>(values: Values) => ({
   ...values,
 });
 
-const textSizes = ["small", "default", "large", "larger"] as const;
 const alerts = ["sound", "quiet", "quiet-away", "off"] as const;
 
 /**
@@ -115,9 +130,18 @@ export const savedSettings = {
   theme: everywhere(oneOf(["system", "light", "dark"], "system")),
   font: everywhere(oneOf(["geist", "inter", "system"], "geist")),
   codeFont: everywhere(oneOf(["match", "geist-mono", "jetbrains-mono", "system"], "match")),
-  interfaceSize: onDevice(oneOf(["compact", "default", "comfortable"], "default")),
-  messageTextSize: onDevice(oneOf(textSizes, "default")),
-  codeTextSize: onDevice(oneOf(textSizes, "default")),
+  /** The zoom of the whole interface, in per cent. */
+  interfaceSize: onDevice(
+    sizeFrom({ min: 50, max: 200 }, { compact: 92, default: 100, comfortable: 108 }, 100),
+  ),
+  /** In pixels, before the zoom. */
+  messageTextSize: onDevice(
+    sizeFrom({ min: 12, max: 22 }, { small: 13, default: 15, large: 16, larger: 18 }, 15),
+  ),
+  /** In pixels, before the zoom. */
+  codeTextSize: onDevice(
+    sizeFrom({ min: 10, max: 20 }, { small: 11, default: 13, large: 14, larger: 16 }, 13),
+  ),
 
   "sidebar.order": everywhere(orderOf(["forge", "bots", "automations"])),
   "sidebar.forge": everywhere(yesNo(true)),

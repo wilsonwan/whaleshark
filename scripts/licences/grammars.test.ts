@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
+import webApp from "../../apps/web/vite.config.ts";
 import { withheldLanguages } from "../../apps/web/src/markdown/withheld.ts";
 import { grammarNotices } from "./grammars.ts";
 import { withoutGrammars } from "./withheld-grammars.ts";
@@ -52,4 +53,9 @@ test("a withheld grammar loses its import, and one that Shiki's list imports in 
     `[() => Promise.resolve({ default: [] }), () => import("@shikijs/langs/ab")]`,
   );
   expect(() => withoutGrammars(list, ["c"])).toThrow("c");
+});
+
+test("the highlighter's worker, a build of its own, leaves the withheld grammars out too", () => {
+  const plugins = webApp.worker?.plugins?.().flat() ?? [];
+  expect(plugins).toContainEqual(expect.objectContaining({ name: "withheld-grammars" }));
 });

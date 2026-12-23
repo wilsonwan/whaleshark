@@ -143,6 +143,10 @@ contextBridge.exposeInMainWorld("whaleshark", {
     },
     onScreenLock: (listener: unknown) => listen(windowChannels.screenLocked, listener),
   },
+  zoom: {
+    get: () => ipcRenderer.sendSync(windowChannels.zoom) as unknown,
+    set: (factor: unknown) => ipcRenderer.send(windowChannels.setZoom, factor),
+  },
   notifications: {
     supported: () => ipcRenderer.invoke(notificationChannels.supported),
     focused: () => ipcRenderer.invoke(notificationChannels.focused),

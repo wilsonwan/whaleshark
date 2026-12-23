@@ -73,6 +73,7 @@ internal class ProtocolSession(
                 "dictation-engines",
                 "favorites",
                 Phones.FEATURE,
+                Phones.NAMES,
                 "project-icons",
                 SESSION_LINKS,
                 SCHEDULES,
@@ -125,6 +126,14 @@ internal class ProtocolSession(
     suspend fun watchCarrier() {
         val end = carrier.awaitEnd()
         delivery.withLock { end(ended(end.message)) }
+    }
+
+    /** A server that does not take the name is no reason to end the connection. */
+    suspend fun introduce(phone: String) {
+        val call = Phones.introduce(phone)
+        try {
+            client.call(call.method.name, call.params)
+        } catch (_: CallException) {}
     }
 
     fun check() {

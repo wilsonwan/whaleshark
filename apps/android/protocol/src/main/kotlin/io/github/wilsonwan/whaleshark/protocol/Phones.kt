@@ -6,8 +6,13 @@ import kotlinx.serialization.json.put
 
 private const val PUBLIC_KEY_BYTES = 32
 
+/** The protocol's limit for `phones.introduce`. */
+private const val MAX_SENT_NAME = 1024
+
 object Phones {
     const val FEATURE = "phones"
+
+    const val NAMES = "phone-names"
 
     val arrived = SessionMethod("phones.arrived") { Unit }
 
@@ -17,4 +22,10 @@ object Phones {
         val encoded = Base64.getEncoder().encodeToString(oneTimeKey)
         return SessionCall(arrived, buildJsonObject { put("oneTimeKey", encoded) })
     }
+
+    val introduce = SessionMethod("phones.introduce") { Unit }
+
+    /** Tells a server that announced [NAMES] what this phone calls itself. */
+    fun introduce(name: String) =
+        SessionCall(introduce, buildJsonObject { put("name", name.take(MAX_SENT_NAME)) })
 }

@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
 import { readOutcome } from "../desktop/server";
 import { deferred } from "../test/agents";
@@ -152,6 +152,7 @@ test("a fetched page, live progress and catch-up across a turn end revise the sa
     connection: 1,
     data: { session: "s", epoch: "e", previous: 1, seq: 3, items: [updated, end] },
   });
+  await vi.waitFor(() => expect(fake.waiting()).toContain("timeline.fetch"));
   fake.replyTo("timeline.fetch", reply({ items: [run], older: false }));
   await change;
   expect(feed.latest(run.id)).toEqual(updated);

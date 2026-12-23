@@ -75,7 +75,7 @@ internal fun VisualScreen(visuals: Visuals, full: FullVisual) {
     val visual = full.visual
     val progress = remember { Animatable(0f) }
     val travels by remember { derivedStateOf { progress.value < 1f } }
-    val place = remember(full.closing) { visual.place }
+    val place = remember(full.closing) { visual.bounds }
     LaunchedEffect(full.closing) {
         progress.animateTo(if (full.closing) 0f else 1f, tween(GROW, easing = FastOutSlowInEasing))
         if (full.closing) visuals.closeFull()
@@ -111,22 +111,32 @@ internal fun VisualScreen(visuals: Visuals, full: FullVisual) {
                 .safeDrawingPadding()
         ) {
             OnSheet {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
-                    Arrangement.spacedBy(6.dp),
-                    Alignment.CenterVertically,
+                VisualBar(
+                    visuals,
+                    visual,
+                    LocalContentColor.current,
+                    Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                    gap = 6.dp,
+                    title = {
+                        IconAction(
+                            LineIcons.x,
+                            "Close",
+                            "visual-close",
+                            onClick = visuals::leaveFull,
+                        )
+                        Text(
+                            remember(visual.title) { revealHidden(visual.title) },
+                            Modifier.weight(1f).semantics { heading() },
+                            inlineContent = marks,
+                            maxLines = lineLimit,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    },
                 ) {
-                    IconAction(LineIcons.x, "Close", "visual-close", onClick = visuals::leaveFull)
-                    Text(
-                        remember(visual.title) { revealHidden(visual.title) },
-                        Modifier.weight(1f).semantics { heading() },
-                        inlineContent = marks,
-                        maxLines = lineLimit,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
                     VisualMenu(visuals, visual, LocalContentColor.current, upright = true)
                 }
+                VisualProblem(visual, Modifier.padding(horizontal = pageSide))
                 val notice = visuals.notice(visual)
                 val room =
                     Modifier.align(Alignment.CenterHorizontally)

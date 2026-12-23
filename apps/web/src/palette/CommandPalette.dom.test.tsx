@@ -116,11 +116,11 @@ describe("command palette", () => {
       "Use light mode",
       "Use dark mode",
       "Colour mode…",
-      "Colour mode",
+      "Colours",
       "Agent and model",
-      "Title writer",
-      "Model API",
-      "Default permission mode",
+      "Permissions",
+      "Written by",
+      "Model by API key",
     ]);
     await user.clear(search);
     await user.paste("nothing like this");

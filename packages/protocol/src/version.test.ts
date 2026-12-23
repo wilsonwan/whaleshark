@@ -65,6 +65,7 @@ describe("compatibility", () => {
       "automation-notifications",
       "session-links",
       "phones",
+      "phone-names",
       "visualChecks",
       "grown-items",
     ]);

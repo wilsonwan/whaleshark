@@ -91,6 +91,7 @@ export function withPreference(
   return next;
 }
 
+/** Shows models in the picker, or hides those there is room for. Hiding more than fit changes less. */
 export function shown(
   preference: AgentPreference,
   ids: readonly string[],
@@ -99,53 +100,42 @@ export function shown(
   const hidden = new Set(preference.hidden);
   for (const id of ids) {
     if (show) hidden.delete(id);
-    else hidden.add(id);
+    else if (hidden.size < maxPreferredModels) hidden.add(id);
   }
-  return { ...preference, hidden: [...hidden].slice(0, maxPreferredModels) };
+  return { ...preference, hidden: [...hidden] };
 }
 
-/** Moves a model one place up (-1) or down (1) inside its provider group. */
-export function moved(
+/**
+ * Moves a model to a place among those of its provider, counted from 0. Null when it is there
+ * already, or when the order would name more models than a server keeps.
+ */
+export function placed(
   preference: AgentPreference,
   models: readonly Model[],
   id: string,
-  step: -1 | 1,
-): AgentPreference {
-  const ordered = orderedModels(models, preference.order);
-  const at = ordered.findIndex((model) => model.id === id);
-  const other = ordered[at + step];
-  if (at < 0 || !other || groupOf(other) !== groupOf(ordered[at]!)) return preference;
-  [ordered[at], ordered[at + step]] = [other, ordered[at]!];
-  return { ...preference, order: ordered.map((model) => model.id).slice(0, maxPreferredModels) };
-}
-
-/** Moves a model to the place of another of its provider group, as a drag does. */
-export function movedTo(
-  preference: AgentPreference,
-  models: readonly Model[],
-  id: string,
-  target: string,
-): AgentPreference {
-  const ordered = orderedModels(models, preference.order);
-  const from = ordered.findIndex((model) => model.id === id);
-  const to = ordered.findIndex((model) => model.id === target);
-  if (from < 0 || to < 0 || from === to || groupOf(ordered[from]!) !== groupOf(ordered[to]!))
-    return preference;
-  const [model] = ordered.splice(from, 1);
-  ordered.splice(to, 0, model!);
-  return { ...preference, order: ordered.map((entry) => entry.id).slice(0, maxPreferredModels) };
-}
-
-export function canMove(
-  models: readonly Model[],
-  preference: AgentPreference | undefined,
-  id: string,
-  step: -1 | 1,
-) {
-  const ordered = orderedModels(models, preference?.order);
-  const at = ordered.findIndex((model) => model.id === id);
-  const other = ordered[at + step];
-  return at >= 0 && !!other && groupOf(other) === groupOf(ordered[at]!);
+  place: number,
+): AgentPreference | null {
+  const model = models.find((entry) => entry.id === id);
+  if (!model) return null;
+  const group = orderedModels(models, preference.order)
+    .filter((entry) => groupOf(entry) === groupOf(model))
+    .map((entry) => entry.id);
+  const from = group.indexOf(id);
+  if (place === from || place < 0 || place >= group.length) return null;
+  const named = new Set(preference.order);
+  const last = Math.max(
+    from,
+    place,
+    group.findLastIndex((entry) => named.has(entry)),
+  );
+  group.splice(from, 1);
+  group.splice(place, 0, id);
+  const inGroup = new Set(group);
+  const order = [
+    ...(preference.order ?? []).filter((entry) => !inGroup.has(entry)),
+    ...group.slice(0, last + 1),
+  ];
+  return order.length > maxPreferredModels ? null : { ...preference, order };
 }
 
 export type Added = { preference: AgentPreference } | { error: string };
@@ -193,14 +183,4 @@ export function removed(preference: AgentPreference, id: string): AgentPreferenc
     order: preference.order?.filter((entry) => entry !== id),
     ...(preference.startWith === id && { startWith: undefined }),
   };
-}
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-
-export function modelsSummary(models: readonly Model[], hidden: number, favorites: number) {
-  return [
-    plural(models.length, "model", "models"),
-    `${models.length - hidden} shown`,
-    plural(favorites, "favorite", "favorites"),
-  ].join(", ");
 }

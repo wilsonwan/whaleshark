@@ -7,9 +7,10 @@ import { languageNames } from "./tokenize";
 import { withheldLanguages } from "./withheld";
 
 test("the module the main chunk loads imports nothing from shiki", () => {
-  const text = readFileSync(new URL("./highlight.ts", import.meta.url), "utf8");
-  expect(text).not.toMatch(/^import[^;]*from\s+["']shiki/m);
-  expect(text).toMatch(/import\("\.\/tokenize"\)/);
+  const read = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
+  for (const text of [read("./highlight.ts"), read("./tokenizer.ts")])
+    expect(text).not.toMatch(/^import[^;]*from\s+["'](shiki|\.\/tokenize["'])/m);
+  expect(read("./tokenizer.ts")).toMatch(/import\("\.\/tokenize"\)/);
 });
 
 test("a language reads as written until the highlighter has loaded, then by its name", async () => {

@@ -38,6 +38,7 @@ describe("the dictation methods", () => {
         "automation-notifications",
         "session-links",
         "phones",
+        "phone-names",
         "visualChecks",
         "grown-items",
       ],

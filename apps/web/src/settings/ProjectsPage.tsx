@@ -15,7 +15,6 @@ import { Button } from "../ui/Button";
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "../ui/Menu";
 import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
-import { MachineCaption } from "./MachineCaption";
 import { DefaultProjectTrust } from "./MachineSetting";
 import { chooseScope, ownScope, useScope } from "./scope";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
@@ -74,7 +73,6 @@ export function ProjectsPage() {
     if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
   return (
     <SettingsPageBody>
-      <MachineCaption />
       {source.forMachine ? (
         state?.machines
           .filter((machine) => machine.active)

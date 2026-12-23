@@ -5,6 +5,8 @@ export const windowChannels = {
   minimise: "window:minimise",
   toggleMaximise: "window:toggle-maximise",
   close: "window:close",
+  zoom: "window:zoom",
+  setZoom: "window:set-zoom",
   isMaximised: "window:is-maximised",
   maximisedChanged: "window:maximised-changed",
   screenLocked: "window:screen-locked",

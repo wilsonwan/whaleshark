@@ -117,6 +117,7 @@ describe("hello and ping", () => {
         "automation-notifications",
         "session-links",
         "phones",
+        "phone-names",
         "visualChecks",
         "grown-items",
       ],

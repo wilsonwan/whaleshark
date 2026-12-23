@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { maxPhones, pairingLifetimeMs } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../test-support.ts";
-import { encodedKey } from "./key-lines.ts";
+import { encodedKey, phoneLineText } from "./key-lines.ts";
 import { phoneNumber } from "./code.ts";
 import { phoneName } from "./phones.ts";
 import { fakeSsh, hostKey, phoneKey, PhonesWorld, TestPeer } from "./test-phones.ts";
@@ -287,6 +287,42 @@ test("a phone taken out of the file by hand leaves the list, and one without not
   ]);
   world.write(mine);
   expect(world.phones.list().phones).toEqual([]);
+});
+
+test("a phone that let itself in gets its date when it first connects, and its name once it tells it", async () => {
+  const id = "ab".repeat(16);
+  world.write(`${mine}\n${phoneLineText(id, Buffer.alloc(32, 7))}\n`);
+  const lines = world.keys();
+  const changes: string[][] = [];
+  world.phones.follow((phones) => changes.push(phones.map(({ name }) => name)));
+  const entry = () => world.phones.list().phones[0];
+  expect(entry()).toMatchObject({ name: "Phone", addedAt: null });
+
+  const addedAt = world.clock.time;
+  const ended = world.phones.connected(id, () => {})!;
+  world.phones.introduce({ name: " \u202e\n" }, { phone: id });
+  expect(entry()).toMatchObject({ name: "Phone", addedAt });
+  world.phones.introduce({ name: 'Pixel"\r\nssh-rsa EVIL' }, { phone: id });
+  expect(changes).toEqual([["Phone"], ['Pixel" ssh-rsa EVIL']]);
+  world.phones.introduce({ name: "Other" }, { phone: id });
+  world.clock.advance(5000);
+  ended();
+  world.restart();
+  expect(entry()).toMatchObject({
+    name: 'Pixel" ssh-rsa EVIL',
+    addedAt,
+    lastConnectedAt: addedAt + 5000,
+  });
+  expect(world.keys()).toBe(lines);
+});
+
+test("a name does not replace the one a person let in, or come from what is no phone", async () => {
+  const { id } = await world.letIn(2, "Pixel");
+  world.phones.connected(id, () => {});
+  world.phones.introduce({ name: "Other" }, { phone: id });
+  world.phones.introduce({ name: "Other" }, {});
+  world.phones.introduce({ name: "Other" }, { phone: "cd".repeat(16) });
+  expect(world.phones.list().phones).toMatchObject([{ name: "Pixel" }]);
 });
 
 test("there is a limit to the phones a computer lets in", async () => {
