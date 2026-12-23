@@ -66,6 +66,7 @@ describe("approvals and permissions through a real server", () => {
       agentAnswerScope: "started",
       agentPreferences: {},
       onlyModels: {},
+      onlyHere: [],
       promptSuggestions: true,
       keepAwake: true,
     });
@@ -183,6 +184,7 @@ describe("approvals and permissions through a real server", () => {
       agentAnswerScope: "started",
       agentPreferences: {},
       onlyModels: {},
+      onlyHere: [],
       promptSuggestions: true,
       keepAwake: true,
     });

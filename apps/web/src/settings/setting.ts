@@ -1,3 +1,4 @@
+import { isFollowedSetting, type SettingsScope } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import {
@@ -7,6 +8,7 @@ import {
   type SettingsChange,
   appFailures,
   type Failure,
+  type Outcome,
 } from "../sessions";
 import { useScope, useTargets, type SettingsTarget } from "./scope";
 
@@ -22,6 +24,12 @@ export interface Setting<Value> {
   /** Whether two values are equal. Identity by default. */
   same?: (a: Value, b: Value) => boolean;
 }
+
+/** Whether the server shares the setting with the person's other computers. */
+const isShared = (settings: MachineSettings | null, id: string) =>
+  settings?.onlyHere !== undefined && isFollowedSetting(id);
+const isOnlyHere = (settings: MachineSettings | null, id: string) =>
+  isShared(settings, id) && settings!.onlyHere!.includes(id);
 
 interface Save {
   connection: ConnectionStatus;
@@ -90,7 +98,7 @@ const unconfirmed = (failure: Failure) =>
 async function put(
   target: SettingsTarget,
   setting: Pick<Setting<never>, "id" | "group">,
-  change: SettingsChange,
+  change: () => Promise<Outcome<void>>,
 ): Promise<boolean> {
   const { saves } = editsOf(target);
   const key = saveKey(target, setting.id);
@@ -113,7 +121,7 @@ async function put(
     return false;
   }
   try {
-    const outcome = await target.source.updateSettings(change);
+    const outcome = await change();
     finish(
       outcome.ok
         ? null
@@ -146,10 +154,12 @@ function unavailable(target: SettingsTarget): string {
 /**
   A setting as the chosen connections have it. Writing sends the change once to each of them that is
   connected and has the setting. With `own`, it is only of the connection the page's source is for.
+  A shared setting changes for every computer while all are chosen, apart from those with a value of
+  their own, and otherwise for the chosen one only.
 */
 export function useSetting<Value>(setting: Setting<Value>, own = false) {
   const targets = useTargets(own);
-  const { all: whole } = useScope();
+  const { all: whole, several } = useScope();
   const all = whole && !own;
   useSyncExternalStore(
     subscribe,
@@ -161,20 +171,26 @@ export function useSetting<Value>(setting: Setting<Value>, own = false) {
     value: target.settings ? setting.read(target.settings) : undefined,
     online: target.machine !== null && ready(target.connection),
     failure: editsOf(target).saves.get(saveKey(target, setting.id))?.failure ?? null,
+    apart: all && isOnlyHere(target.settings, setting.id),
   }));
-  const writable = rows.filter((row) => row.online && row.value !== undefined);
-  const known = rows.filter((row) => row.value !== undefined);
+  const writable = rows.filter((row) => row.online && row.value !== undefined && !row.apart);
+  const apart = rows.filter((row) => row.apart && row.value !== undefined);
+  const together = rows.filter((row) => row.value !== undefined && !row.apart);
+  const known = together.length > 0 ? together : apart;
   const shown = writable.length > 0 ? writable : known;
   const value = shown[0]?.value;
   const { show, same = Object.is } = setting;
   const mixed = shown.some((row) => !same(row.value!, value!));
   const group = setting.group ?? setting.id;
-  const groupSaving = () => writable.some(({ target }) => saving(target, group));
+  const groupSaving = () => rows.some(({ target }) => saving(target, group));
   const tooOld = rows.filter((row) => row.online && row.value === undefined);
 
   const lines: string[] = [];
-  if (mixed && show)
+  if (mixed && show && shown !== apart)
     lines.push(shown.map((row) => `${row.target.name}: ${show(row.value!)}`).join(" · "));
+  if (show) for (const row of apart) lines.push(`Only on ${row.target.name}: ${show(row.value!)}`);
+  if (known === apart && apart.length > 0)
+    lines.push("Each computer has its own. Choose one of them to change it.");
   if (all && writable.length > 0 && tooOld.length > 0) {
     const names = listNames(tooOld.map((row) => row.target.name));
     lines.push(
@@ -201,13 +217,34 @@ export function useSetting<Value>(setting: Setting<Value>, own = false) {
     saving: writable.some(({ target }) => saving(target, group, setting.id)),
     lines,
     failure: failures.length > 0 ? failures.join("\n") : null,
+    /** The connections with a value of their own, which a change for all of them leaves. */
+    apart: apart.map((row) => row.target),
+    onlyHere: rows.length === 1 && isOnlyHere(rows[0]!.target.settings, setting.id),
+    /** Goes back to the value that the computers share. */
+    async follow() {
+      if (groupSaving()) return;
+      await Promise.all(
+        writable.map(({ target }) =>
+          put(target, setting, () => target.source.followSharedSettings([setting.id])),
+        ),
+      );
+    },
     /** The targets a change goes to. */
     targets: writable.map((row) => row.target),
     /** Resolves once every server has answered, with whether one or more took the change. */
     async write(next: Value): Promise<boolean> {
       if (writable.length === 0 || groupSaving()) return false;
-      const change = setting.change(next);
-      const taken = await Promise.all(writable.map(({ target }) => put(target, setting, change)));
+      const scope: SettingsScope = all || !several ? "everywhere" : "here";
+      const taken = await Promise.all(
+        writable.map(({ target }) =>
+          put(target, setting, () =>
+            target.source.updateSettings({
+              ...setting.change(next),
+              ...(!own && isShared(target.settings, setting.id) && { scope }),
+            }),
+          ),
+        ),
+      );
       return taken.includes(true);
     },
     forget() {

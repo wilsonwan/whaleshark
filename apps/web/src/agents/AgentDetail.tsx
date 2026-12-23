@@ -15,6 +15,7 @@ import {
   type AgentChoices,
   type AgentSetup,
 } from "./preferences";
+import { SharedOrOnlyHere } from "../settings";
 import { EnvironmentVariables } from "../settings/EnvironmentVariables";
 import { plainText } from "../git/paths";
 
@@ -57,6 +58,7 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
   const locked = preferences.disabled || preferences.value === undefined;
   const secrets = preferences.targets[0]?.source;
   const source = useSource();
+  const settings = preferences.targets[0]?.settings;
   function recheck() {
     for (const each of new Set([source, ...preferences.targets.map((target) => target.source)])) {
       listAgents(each, true, true);
@@ -77,6 +79,19 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
         <p role="alert" className="text-small text-error whitespace-pre-line">
           {preferences.failure}
         </p>
+      )}
+      {value && (
+        <SharedOrOnlyHere
+          source={source}
+          settings={settings}
+          names={["agentPreferences", ...(value.onlyModels ? (["onlyModels"] as const) : [])]}
+          value={{
+            agentPreferences: value.agentPreferences,
+            ...(value.onlyModels && { onlyModels: value.onlyModels }),
+          }}
+          shared="Which models agents show is the same on all your computers."
+          disabled={locked}
+        />
       )}
       {agent.capabilities.models ? (
         <AgentModels agent={agent} setup={setup} locked={locked} change={change} />

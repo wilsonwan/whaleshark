@@ -304,6 +304,8 @@ export function routed(
         }
         return source.updateSettings(change);
       }),
+    followSharedSettings: (machine, names) =>
+      call(machine, (source) => source.followSharedSettings(names)),
     setAgentSecret: (machine, agent, name, value) =>
       call(machine, (source) => source.setAgentSecret(agent, name, value)),
     addProject: (machine, path) =>
@@ -363,6 +365,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     listFolder: (params) => source.listFolder(machine, params),
     addProject: (path) => source.addProject(machine, path),
     updateSettings: (change) => source.updateSettings(machine, change),
+    followSharedSettings: (names) => source.followSharedSettings(machine, names),
     titleApiState: () => source.titleApiState(machine),
     checkTitleApi: (params) => source.checkTitleApi(machine, params),
     setTitleKey: (params) => source.setTitleKey(machine, params),

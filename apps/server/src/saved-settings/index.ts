@@ -1,29 +1,91 @@
+import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { SavedSetting } from "@whaleshark/protocol";
+import {
+  serverSettingName,
+  splitServerSettingName,
+  type SavedSetting,
+  type SettingParts,
+} from "@whaleshark/protocol";
+import { readServerId } from "../machine.ts";
 import type { Handlers } from "../methods.ts";
 import { SavedSettingsKeeper } from "./keeper.ts";
 
-/** Answers for the settings that follow a person. Only a connection reaches them, no agent tool. */
-export function savedSettingsHandlers(
-  db: DatabaseSync,
-  now: () => number,
-): Pick<Handlers, "savedSettings.subscribe" | "savedSettings.put"> {
-  const keeper = new SavedSettingsKeeper(db, now);
-  const followers = new Map<object, (settings: SavedSetting[]) => void>();
-  return {
+type SavedSettingsHandlers = Pick<Handlers, "savedSettings.subscribe" | "savedSettings.put">;
+
+/**
+ * The settings that follow a person, as this server keeps them, and among them the ones that the
+ * server uses itself. Only a connection reaches the rest, no agent tool.
+ */
+export class SavedSettings {
+  readonly #keeper: SavedSettingsKeeper;
+  readonly #db: DatabaseSync;
+  readonly #run = randomBytes(4).toString("hex");
+  readonly #followers = new Map<object, (settings: SavedSetting[]) => void>();
+  readonly #uses = new Map<string, () => void>();
+
+  constructor(db: DatabaseSync, now: () => number) {
+    this.#keeper = new SavedSettingsKeeper(db, now);
+    this.#db = db;
+  }
+
+  get #by() {
+    return `server-${readServerId(this.#db)}-${this.#run}`;
+  }
+
+  /** The parts kept of a setting or list of the server. A part that was removed is null. */
+  parts(setting: string): Map<string, unknown> {
+    return new Map(
+      this.#keeper.list().flatMap(({ name, value }): [string, unknown][] => {
+        const own = splitServerSettingName(name);
+        return own?.setting === setting ? [[own.part, value]] : [];
+      }),
+    );
+  }
+
+  /** Calls the listener after an app brought a change of the setting or list. */
+  onTaken(setting: string, listener: () => void) {
+    this.#uses.set(setting, listener);
+  }
+
+  /**
+   * Keeps a change of parts made on this server, inside the caller's transaction, with null for one
+   * removed. Give the result to `tell` once the transaction is through.
+   */
+  change(setting: string, parts: SettingParts): SavedSetting[] {
+    return this.#keeper.change(this.#named(setting, parts), this.#by);
+  }
+
+  /** Keeps parts from before there were stamps, where none are kept yet. */
+  keepEarlier(setting: string, parts: SettingParts) {
+    this.#keeper.change(this.#named(setting, parts), this.#by, { lowest: true });
+  }
+
+  #named(setting: string, parts: SettingParts) {
+    return new Map([...parts].map(([part, value]) => [serverSettingName(setting, part), value]));
+  }
+
+  tell(settings: SavedSetting[], except?: object) {
+    if (!settings.length) return;
+    for (const [connection, follower] of this.#followers)
+      if (connection !== except) follower(settings);
+  }
+
+  readonly handlers: SavedSettingsHandlers = {
     "savedSettings.subscribe": (_params, call) => {
       const follower = (settings: SavedSetting[]) =>
         call.sendEvent("savedSettings.changed", { settings });
       call.subscribe("saved-settings", () => {
-        if (followers.get(call.transfers) === follower) followers.delete(call.transfers);
+        if (this.#followers.get(call.transfers) === follower)
+          this.#followers.delete(call.transfers);
       });
-      followers.set(call.transfers, follower);
-      return { settings: keeper.list() };
+      this.#followers.set(call.transfers, follower);
+      return { settings: this.#keeper.list() };
     },
     "savedSettings.put": ({ settings }, call) => {
-      const { kept, refused } = keeper.put(settings);
-      if (kept.length)
-        for (const [connection, tell] of followers) if (connection !== call.transfers) tell(kept);
+      const { kept, refused } = this.#keeper.put(settings);
+      this.tell(kept, call.transfers);
+      const taken = new Set(kept.map(({ name }) => splitServerSettingName(name)?.setting));
+      for (const setting of taken) if (setting !== undefined) this.#uses.get(setting)?.();
       return { refused };
     },
   };

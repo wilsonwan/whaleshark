@@ -8,6 +8,7 @@ import { memoryDatabase, setupConnection, setupHandlers } from "../test-connecti
 import type { Dictation } from "./dictation.ts";
 import { TestClock } from "../test-sessions.ts";
 import type { FakeScript } from "./fake-backend.ts";
+import { SavedSettings } from "../saved-settings/index.ts";
 import { createDictationHandlers } from "./handlers.ts";
 import { placeTestModels, testDictation } from "./test-dictation.ts";
 
@@ -80,7 +81,13 @@ export function setup(options: SetupOptions = {}) {
   const stops: (() => Promise<void>)[] = [];
   const db = memoryDatabase();
   const made = createDictationHandlers(
-    { db, dataDir, log: (line) => logs.push(line), onStop: (close) => stops.push(close) },
+    {
+      db,
+      dataDir,
+      saved: new SavedSettings(db, () => clock.now()),
+      log: (line) => logs.push(line),
+      onStop: (close) => stops.push(close),
+    },
     testDictation(() => scripts[Math.min(starts++, scripts.length - 1)] as FakeScript, clock),
   );
   if (!options.kept) dictations.push(made.dictation);

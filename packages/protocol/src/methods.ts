@@ -157,7 +157,11 @@ import {
   timelineFetchResultSchema,
 } from "./sessions.ts";
 import { savedSettingsEvents, savedSettingsMethods } from "./settings-sync.ts";
-import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
+import {
+  settingsFollowParamsSchema,
+  settingsUpdateParamsSchema,
+  settingsUpdateResultSchema,
+} from "./settings.ts";
 import { titleEndpointSchema, titleModelSchema } from "./title-api.ts";
 import {
   agentLimitsSchema,
@@ -253,6 +257,8 @@ export const methods = {
     result: projectsSetTrustResultSchema,
   },
   "settings.update": { params: settingsUpdateParamsSchema, result: settingsUpdateResultSchema },
+  /** Answered by a server whose settings have `onlyHere`. */
+  "settings.follow": { params: settingsFollowParamsSchema, result: settingsUpdateResultSchema },
   "usage.limits": { params: usageLimitsParamsSchema, result: usageLimitsResultSchema },
   "usage.spendReset": { params: usageSpendResetParamsSchema, result: agentLimitsSchema },
   "usage.report": { params: usageReportParamsSchema, result: usageReportResultSchema },

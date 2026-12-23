@@ -547,6 +547,7 @@ export function createServerSource(
           onlyModels,
           promptSuggestions,
           keepAwake,
+          onlyHere,
         } = entity.data;
         const next = {
           defaultPermissionMode,
@@ -575,6 +576,7 @@ export function createServerSource(
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
           ...(keepAwake !== undefined && { keepAwake }),
+          ...(onlyHere !== undefined && { onlyHere }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
         settings = next;
@@ -1776,6 +1778,7 @@ export function createServerSource(
       const error = machineSettingsError(change);
       return error ? failed(error, "invalid_params") : call("settings.update", change, done);
     },
+    followSharedSettings: (names) => call("settings.follow", { names }, done),
     setAgentSecret: (agent, name, value) => call("agents.setSecret", { agent, name, value }, done),
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     restorePage: (session, page, version) =>

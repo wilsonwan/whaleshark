@@ -14,6 +14,7 @@ import type {
   AgentVariable,
   Notification,
   PriceRow,
+  SettingsScope,
   EventData,
   Params,
   Result,
@@ -71,6 +72,11 @@ export interface MachineSettings {
   onlyModels?: OnlyModels;
   promptSuggestions?: boolean;
   keepAwake?: boolean;
+  /**
+    The settings that follow the person and have a value for this computer only. Absent from an older
+    server, whose settings do not follow.
+  */
+  onlyHere?: string[];
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -85,7 +91,10 @@ export type CleanupPlan = Result<"worktrees.cleanupPlan"> & {
 export type CleanupResult = Result<"worktrees.cleanUp">["results"][number];
 export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 
-export type SettingsChange =
+export type SettingsChange = {
+  /** Whom a setting that follows the person is changed for. The server decides without it. */
+  scope?: SettingsScope;
+} & (
   | { priceOverrides: PriceRow[] }
   | { agentSettingsAccess: "default" | "widened" }
   | { agentAnswerScope: "started" | "any" }
@@ -109,7 +118,8 @@ export type SettingsChange =
   | { branchInstructions: string }
   | { displayName: string; displayIcon?: MachineIcon | "" }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
-  | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
+  | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust }
+);
 
 export interface ArchivedList {
   next?: import("./archived").ArchivedPlace | null;
@@ -584,6 +594,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
+  /** Goes back to the values shared by every computer, for settings with one for this computer only. */
+  followSharedSettings: (...args: [...T, names: string[]]) => Promise<Outcome<void>>;
   titleApiState: (...args: T) => Promise<Outcome<Result<"titleApi.state">>>;
   checkTitleApi: (
     ...args: [...T, params: Params<"titleApi.check">]

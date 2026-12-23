@@ -17,6 +17,7 @@ export {
   usedHere,
   useOngoingLevel,
 } from "./ongoing";
+export { movedSpeech, recordingsTurnedOn } from "./moved";
 export {
   type SpeechTarget,
   useSessionSpeechTarget,

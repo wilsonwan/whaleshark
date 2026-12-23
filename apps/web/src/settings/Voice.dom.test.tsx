@@ -864,7 +864,9 @@ describe("Word list page", () => {
     await user.click(within(row).getByRole("button", { name: /^Actions for / }));
     await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
     expect(
-      await screen.findByText(/Personal terms are used in every dictation on build-linux/),
+      await screen.findByText(
+        /A project's terms are used when you dictate in that project on build-linux/,
+      ),
     ).toBeTruthy();
     const projectId = row.dataset.projectId!.slice(machine.length + 1);
     expect(read).toHaveBeenCalledExactlyOnceWith(projectId);

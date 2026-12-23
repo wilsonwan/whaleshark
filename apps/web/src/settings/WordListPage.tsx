@@ -58,8 +58,8 @@ export function WordListPage() {
               )}
             />
             <p className="px-3.5 py-2 text-small text-muted">
-              Personal terms are used in every dictation on <Revealed text={name} />. A project's
-              terms are used when you dictate in that project, and come first.
+              Personal terms are the same on all your computers. A project's terms are used when you
+              dictate in that project on <Revealed text={name} />, and come first.
             </p>
           </SettingsGroup>
           <Terms

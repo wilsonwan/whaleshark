@@ -86,6 +86,14 @@ export type SettingsValues = {
   keepAwake?: boolean;
 };
 
+/**
+ * Whom a person's change of a setting that follows them is for: every computer, or only the one
+ * asked. A computer asked for `everywhere` drops a value it had for itself. Without one, a
+ * computer with a value for itself changes that one, and any other the common one.
+ */
+export const settingsScopeSchema = z.enum(["everywhere", "here"]);
+export type SettingsScope = z.output<typeof settingsScopeSchema>;
+
 /** Each setting to change. At least one is required, and a name this version does not know fails. */
 export const settingsUpdateParamsSchema = z
   .strictObject({
@@ -121,6 +129,7 @@ export const settingsUpdateParamsSchema = z
     onlyModels: onlyModelsSchema.optional(),
     promptSuggestions: z.boolean().optional(),
     keepAwake: z.boolean().optional(),
+    scope: settingsScopeSchema.optional(),
   })
   .refine(
     (params) =>
@@ -154,3 +163,8 @@ export const settingsUpdateParamsSchema = z
   );
 
 export const settingsUpdateResultSchema = z.object({});
+
+/** The settings that a computer has a value for itself for go back to the common value. */
+export const settingsFollowParamsSchema = z.object({
+  names: z.array(z.string().max(64)).min(1).max(64),
+});

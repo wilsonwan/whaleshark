@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { applicationId } from "./database.ts";
 
@@ -781,6 +781,30 @@ export const migrations: readonly Migration[] = [
           count INTEGER NOT NULL,
           "by" TEXT NOT NULL
         ) STRICT, WITHOUT ROWID;`);
+    },
+  },
+  {
+    number: 41,
+    name: "keep favorite models and personal words with the settings that follow a person",
+    run(db) {
+      db.function("sha256", (text) => createHash("sha256").update(String(text)).digest("hex"));
+      db.exec(`
+        DELETE FROM saved_settings WHERE name LIKE 'server.%';
+        INSERT INTO saved_settings
+          SELECT 'server.favorites/' || agent || '/' || model,
+            json_object('name', name, 'provider', provider, 'starred', position),
+            0, 0, 'server-' || (SELECT id FROM server)
+          FROM favorite_models;
+        INSERT INTO saved_settings
+          SELECT 'server.words/' || substr(sha256(term_key), 1, 32),
+            json_object('id', id, 'term', term, 'heardAs', json(heard_as), 'updated', updated),
+            0, 0, 'server-' || (SELECT id FROM server)
+          FROM word_list_terms WHERE project_id IS NULL;
+        DROP TABLE favorite_models;
+        DELETE FROM word_list_terms WHERE project_id IS NULL;
+        CREATE TABLE settings_only_here (name TEXT NOT NULL PRIMARY KEY) STRICT, WITHOUT ROWID;
+        CREATE TABLE settings_to_share (name TEXT NOT NULL PRIMARY KEY) STRICT, WITHOUT ROWID;
+        INSERT INTO settings_to_share SELECT name FROM settings;`);
     },
   },
 ];

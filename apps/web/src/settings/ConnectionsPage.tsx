@@ -30,7 +30,7 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { ForwardSetting } from "./ForwardSetting";
-import { InStepLine } from "./InStepLine";
+import { InStepProblem, InStepText } from "./InStepLine";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 import { WindowsSettings } from "./WindowsSettings";
 
@@ -214,6 +214,9 @@ function MachineRow({
             <Detail term="Server in this app">{carriedServer.version}</Detail>
           ) : null}
           {!entry ? <Detail term="App protocol">{protocolMajor}</Detail> : null}
+          <Detail term="Settings">
+            <InStepText computer={row.id} />
+          </Detail>
           {message ? (
             <Detail term="Message">
               <span className="whitespace-pre-line">{message}</span>
@@ -221,7 +224,7 @@ function MachineRow({
           ) : null}
         </dl>
       </details>
-      <InStepLine computer={row.id} />
+      <InStepProblem computer={row.id} />
       {row.awakeProblem && (
         <p role="status" className="text-small text-muted">
           {awakeProblemText(row.awakeProblem)}

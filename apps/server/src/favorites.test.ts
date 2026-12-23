@@ -8,12 +8,20 @@ import {
 import { expect, test } from "vite-plus/test";
 import { Directory } from "./directory.ts";
 import { Favorites } from "./favorites.ts";
+import { SavedSettings } from "./saved-settings/index.ts";
 import { memoryDatabase } from "./test-connection.ts";
 
 function setup(db = memoryDatabase(), containsToken: (text: string) => boolean = () => false) {
   const directory = new Directory();
   const logs: string[] = [];
-  const favorites = new Favorites({ db, directory, containsToken, log: (line) => logs.push(line) });
+  const favorites = new Favorites({
+    saved: new SavedSettings(db, () => Date.now()),
+    now: () => Date.now(),
+    db,
+    directory,
+    containsToken,
+    log: (line) => logs.push(line),
+  });
   favorites.load();
   const changes: DirectoryChanged[] = [];
   directory.subscribe(undefined, (change) => changes.push(change));
@@ -86,7 +94,7 @@ test("private text is refused", () => {
 test("a stored row that cannot be read is left out and logged", () => {
   const { db, favorites } = setup();
   favorites.add(small);
-  db.exec("INSERT INTO favorite_models (agent, model, name) VALUES ('fake', 'a b', 'Bad')");
+  new SavedSettings(db, () => 0).keepEarlier("favorites", new Map([["fake/a b", { name: "Bad" }]]));
   const next = setup(db);
   expect(next.models()).toEqual([small]);
   expect(next.logs).toHaveLength(1);

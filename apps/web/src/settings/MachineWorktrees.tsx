@@ -69,7 +69,7 @@ function BranchInstructions() {
     <SettingRow
       name="Branch name instructions"
       description="A model follows these for the whole name. Leave empty for a short description without a prefix."
-      state={{ ...state, lines: state.mixed ? state.lines : [] }}
+      state={{ ...state, lines: state.mixed || state.apart.length > 0 ? state.lines : [] }}
       error={draft.error}
       below={(id) => (
         <textarea

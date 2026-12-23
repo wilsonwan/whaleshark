@@ -100,6 +100,7 @@ describe("the Connections page with machines", () => {
       "Connects as",
       "Server version",
       "Server protocol",
+      "Settings",
     ]);
     expect(forge.getByText("Connected")).toBeTruthy();
     expect(forge.getByText("ada@forge.example.com:22")).toBeTruthy();

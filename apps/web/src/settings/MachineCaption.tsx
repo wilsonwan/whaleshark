@@ -1,6 +1,7 @@
 import { Layers } from "lucide-react";
 import { directorySummary } from "../connection";
 import { ConnectionIcon, inSentence } from "../machines";
+import { useSavedSetting } from "../saved-settings";
 import { ready, useSource } from "../sessions";
 import { getOverlays, openSettings } from "../shell/overlays";
 import { Select } from "../ui/SearchSelect";
@@ -50,6 +51,7 @@ export function MachineScope({ own }: { own: boolean }) {
 /** Names the connections that a change leaves as they are, while all are chosen. */
 export function LeftOut() {
   const { machines, all } = useScope();
+  const [sameEverywhere] = useSavedSetting("sameEverywhere");
   const names = machines
     .filter((machine) => !ready(machine.connection))
     .map((machine) => inSentence(machine.name));
@@ -60,6 +62,7 @@ export function LeftOut() {
       {names.length === 1
         ? "is not connected and keeps its settings."
         : "are not connected and keep their settings."}
+      {sameEverywhere && " What your computers share follows at the next connection."}
     </p>
   );
 }

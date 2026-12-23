@@ -294,6 +294,16 @@ test("with several machines the price dialog saves the overrides to the machine 
     expect(dialog.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true),
   );
   expect(dialog.getByRole<HTMLInputElement>("textbox", { name: "Row 1 Model" }).value).toBe("Reef");
+
+  expect(dialog.getByText("These prices are the same on all your computers.")).toBeTruthy();
+  await user.click(dialog.getByRole("button", { name: "Keep for this computer only" }));
+  expect(remote).toHaveBeenLastCalledWith({
+    priceOverrides: [expect.objectContaining({ model: "Reef" })],
+    scope: "here",
+  });
+  expect(await dialog.findByText("Only on this computer")).toBeTruthy();
+  await user.click(dialog.getByRole("button", { name: "Use the shared value" }));
+  expect(await dialog.findByText("These prices are the same on all your computers.")).toBeTruthy();
 });
 
 afterEach(() => {

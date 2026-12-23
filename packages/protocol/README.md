@@ -171,6 +171,7 @@ The server also treats any message of a known type other than `hello` before the
 | `projects.remove`         | `id`: a project's id.                                                                             | `kept`: the worktrees kept on disk. See [Removing a project](#removing-a-project).                                                |
 | `projects.setTrust`       | `project`: a project's id. `trust`: `ask`, `trusted` or `untrusted`.                              | An empty object. See [Project trust](#project-trust).                                                                             |
 | `settings.update`         | One or more machine settings.                                                                     | An empty object. See [Settings](#settings).                                                                                       |
+| `settings.follow`         | `names`: 1 to 64 settings.                                                                        | An empty object. See [Settings that follow the person](#settings-that-follow-the-person).                                         |
 | `favorites.add`           | `agent`, `model`, `name` and an optional `provider`.                                              | An empty object. See [Favorite models](#favorite-models).                                                                         |
 | `favorites.remove`        | `agent` and `model`.                                                                              | An empty object. See [Favorite models](#favorite-models).                                                                         |
 | `savedSettings.subscribe` | None.                                                                                             | `settings`, all that the server keeps. See [Keeping settings the same](#keeping-settings-the-same).                               |
@@ -219,7 +220,7 @@ The server also treats any message of a known type other than `hello` before the
 | `phones.changed`        | `phones`, the whole list as in `phones.subscribe`.                                                                                       |
 | `phones.pairing`        | `pairing` and `change`: what happened to a code this connection made.                                                                    |
 | `phones.answered`       | `answer`: what became of the phone that asked on this connection.                                                                        |
-| `savedSettings.changed` | `settings`, those that another connection changed.                                                                                       |
+| `savedSettings.changed` | `settings`, those that another connection or the server changed.                                                                         |
 
 The client connection checks each event's `data` against the event table in `src/methods.ts`. A known event whose `data` fails its schema, such as one with a value from a newer server, is dropped and the connection stays: the client reports it through `onUnreadableEvent`, and a client that follows what the event changes reads it again. For `directory.changed`, the client subscribes to the directory again. An event of a name it does not know is ignored.
 
@@ -827,6 +828,32 @@ The machine's default settings are one entity of the kind `settings`, with the i
 - With `agentSettingsAccess` set to `default`, agents cannot read or change the default permission mode, default project trust or the three subagent limits. With `widened`, agents can read them and propose changes. A person decides each proposal. Changes to the worktree folder, automatic sweep, automatic continuation and snoozing until reset always require confirmation.
 - With `agentAnswerScope` set to `started` (the default), agents can answer or dismiss ordinary questions only in sessions they started directly. With `any`, they can do so in other sessions on this machine at or below their permission mode. Approvals, secrets, trust decisions and questions marked for a person still require a person.
 
+## Settings that follow the person
+
+Some settings of a server are the same on every computer of the person. `followedSettings` in `src/server-settings.ts` lists them:
+
+- `newSessionAgent`, `branchPrefix`, `branchNaming`, `branchInstructions`, `promptSuggestions`, `continueAfterLimit`, `snoozeUntilLimit`, `worktreeSweep` and `worktreeIdleDays`, each as one value.
+- `priceOverrides` price by price and `onlyModels` agent by agent.
+- Of `agentPreferences`, only which models an agent shows: `hidden` and `order` agent by agent, and `added` model by model. `off`, `startWith` and `env` stay with the computer.
+
+The [favorite models](#favorite-models) and the personal [word list](#dictation) follow too, entry by entry. Everything else stays with its computer: its name and icon, its folders, keys, and all that decides what an agent may do there.
+
+- The server keeps each value with the settings that [follow the person](#keeping-settings-the-same), as `server.<setting>`, or `server.<setting>/<entry>` for each entry of a list. A removed entry is `null`, so it does not come back from a computer that still has it. The names are the app's to carry, not to read.
+- The server stamps a change of its own with `by` set to `server-`, its id, `-` and 8 hexadecimal digits.
+- When another computer's change arrives, the server checks it as it checks `settings.update`, uses it and changes its `settings` entity. A value it cannot use stays kept and is handed on, and the server uses the default. It never uses a kept value of a setting that is not in the list, whatever its name.
+- `onlyHere` in the `settings` entity names the followed settings that have a value for this computer only. It is absent from older servers, whose settings do not follow. A change made elsewhere does not touch such a value.
+- `settings.update` takes an optional `scope`, which a client sends only to a server that gives `onlyHere`:
+
+| `scope`      | Meaning                                                                                                   |
+| ------------ | --------------------------------------------------------------------------------------------------------- |
+| `everywhere` | It changes the value for every computer. A value for this computer only is dropped.                       |
+| `here`       | The value is for this computer only.                                                                      |
+| absent       | It changes the value for this computer only where there is one, and otherwise the one for every computer. |
+
+- `settings.follow` takes `names` and goes back to the values for every computer. A name without a value for this computer only is ignored.
+- An agent's change is always for its own computer only, with the confirmation it needs anyway.
+- A value from before settings followed the person gets the lowest stamp once, unless it is the default. An app that hears such a value first gives it a stamp with `at` 0 and `count` 1 (`firstMetStamp`), so the computer it met first wins over one it meets later. It joins the heard spellings of a word that both have, and tells the person once which settings differed.
+
 ## Settings an app keeps
 
 `savedSettings` in `src/saved-settings.ts` lists every setting an app keeps for its person: its name, the values it allows, its default, and where it belongs.
@@ -836,7 +863,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 | `device`     | It stays on the device, such as the size of the interface.                                          |
 | `everywhere` | It follows the person to every device, see [Keeping settings the same](#keeping-settings-the-same). |
 
-- A setting that `settings.update` changes belongs to a computer and stays with its server, see [Settings](#settings). It is not in this list. It would be an entry whose `belongs` is `computer`, with the server's `settings` entity in place of the device's storage.
+- A setting that `settings.update` changes belongs to a server, see [Settings](#settings), also when it [follows the person](#settings-that-follow-the-person). It is not in this list.
 - A setting with `perComputer` has a value for each computer, such as the speech engine used there. The value of a setting whose `kind` is `computer` names one. Both name it by [the server's id](#the-servers-id), and by the app's own id of the connection for a server that has none.
 - A value this version does not allow reads as the default. An app leaves it stored until the person changes that setting, because a newer version may know it.
 - The web app stores each setting on its own, under `whaleshark.setting.<name>`, or `whaleshark.setting.<name>/<computer>` with `perComputer`, as `{"value": ..., "stamp": ...}`. A value without a stamp is one of the device, or was stored before there were stamps.
@@ -860,7 +887,7 @@ Earlier versions of the web app kept these choices under keys of their own. The 
 
 ## Keeping settings the same
 
-Every server keeps a copy of the settings whose `belongs` is `everywhere`. An app that connects compares its copy with the server's, and the newest change of each setting wins. An app that is connected to several servers so carries the changes between them. No server leads, and the servers do not talk to each other. A server that keeps a copy announces the feature `saved-settings`. An app shares nothing with any other.
+Every server keeps a copy of the settings whose `belongs` is `everywhere`, and of the settings of a server that [follow the person](#settings-that-follow-the-person). An app that connects compares its copy with the server's, and the newest change of each setting wins. An app that is connected to several servers so carries the changes between them. No server leads, and the servers do not talk to each other. A server that keeps a copy announces the feature `saved-settings`. An app shares nothing with any other.
 
 A setting on the wire has a `name`, a `value` and a `stamp`. The name is the one in the list, with `/` and the computer behind it for one with `perComputer`.
 
@@ -875,14 +902,14 @@ A setting on the wire has a `name`, a `value` and a `stamp`. The name is the one
 - A stamp more than 24 hours ahead of the clock that reads it, `maxStampAheadMs`, counts as none. A clock that is years ahead so wins nowhere. A server refuses such a setting, and an app does not take it.
 - A value without a stamp loses to any with one. When the server has none, the app sends it with the lowest stamp, whose `at` and `count` are 0. A value that was never changed, or that has no stamp and is the default, is not sent: a later version may have another default.
 - The server is a keeper and judges nothing. It compares stamps, keeps names and values it does not know, and hands them on as they came. So does an app.
-- `savedSettings.subscribe` gives everything the server keeps. Each later change by another connection follows as `savedSettings.changed`.
+- `savedSettings.subscribe` gives everything the server keeps. Each later change by another connection or by the server itself follows as `savedSettings.changed`.
 - `savedSettings.put` offers settings. Each is kept or refused by itself, with one of these reasons. The set is open.
 
 | Reason      | Meaning                                                                                             |
 | ----------- | --------------------------------------------------------------------------------------------------- |
 | `older`     | The server has a newer change.                                                                      |
 | `ahead`     | The stamp is too far ahead of the server's clock.                                                   |
-| `too_large` | The name takes more than 256 bytes, or the value more than 16 KiB encoded.                          |
+| `too_large` | The name takes more than 256 bytes, or the value more than 32 KiB encoded.                          |
 | `full`      | The server has no room: it keeps at most 4,000 settings, whose names and values take at most 1 MiB. |
 
 - A value that names a computer by the app's own id of a connection stays on the device, since the id means nothing elsewhere. One that names it by [the server's id](#the-servers-id) is shared. An app without a connection to that computer keeps the value and says that it is not connected here.
@@ -892,7 +919,7 @@ A setting on the wire has a `name`, a `value` and a `stamp`. The name is the one
 
 ## Favorite models
 
-The models people starred are one list for each server, which every client of it shares. A server that has them announces the feature `favorites`. Against any other, a client keeps its own list.
+The models people starred are one list, which every client of a server shares and which [follows the person](#settings-that-follow-the-person) to their other computers. A server that has them announces the feature `favorites`. Against any other, a client keeps its own list.
 
 The list is one entity of the kind `favorites`, with the id `machine`. Its `data` has `models`, a list in the order the models were starred in, empty at first:
 

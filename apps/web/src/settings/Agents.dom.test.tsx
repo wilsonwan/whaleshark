@@ -646,10 +646,12 @@ describe("Agents and agent tools", () => {
       await user.click(popup().getByRole("button", { name: "Opus Default" }));
       expect(update).toHaveBeenLastCalledWith({
         newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: false },
+        scope: "everywhere",
       });
       await user.click(popup().getByRole("button", { name: "Fast mode" }));
       expect(update).toHaveBeenLastCalledWith({
         newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: true },
+        scope: "everywhere",
       });
     });
 
@@ -685,7 +687,10 @@ describe("Agents and agent tools", () => {
       await page.findByRole("button", { name: /Agent and model, Codex Small High/ });
       expect(page.queryByText(/Chosen automatically/)).toBeNull();
       await user.click(page.getByRole("button", { name: "Use automatic" }));
-      expect(update).toHaveBeenCalledExactlyOnceWith({ newSessionAgent: null });
+      expect(update).toHaveBeenCalledExactlyOnceWith({
+        newSessionAgent: null,
+        scope: "everywhere",
+      });
       expect(await page.findByText(/Chosen automatically/)).toBeTruthy();
       expect(page.queryByRole("button", { name: "Use automatic" })).toBeNull();
     });
@@ -793,8 +798,8 @@ describe("Sessions page", () => {
     await user.click(snooze);
     expect(snooze.getAttribute("aria-checked")).toBe("true");
     expect(write.mock.calls).toEqual([
-      [{ continueAfterLimit: true }],
-      [{ snoozeUntilLimit: true }],
+      [{ continueAfterLimit: true, scope: "everywhere" }],
+      [{ snoozeUntilLimit: true, scope: "everywhere" }],
     ]);
     await act(async () => pending.resolve(failed("Write failed")));
     expect(page.getByText("Write failed")).toBeTruthy();
@@ -806,7 +811,7 @@ describe("Sessions page", () => {
     expect(page.getByText(/With Codex, each one costs a little usage/u)).toBeTruthy();
     expect(page.getByText("Up to three times in a row")).toBeTruthy();
     await user.click(suggest);
-    expect(write).toHaveBeenLastCalledWith({ promptSuggestions: false });
+    expect(write).toHaveBeenLastCalledWith({ promptSuggestions: false, scope: "everywhere" });
     const awake = page.getByRole("switch", { name: "Keep awake while an agent works" });
     expect(awake.getAttribute("aria-checked")).toBe("true");
     await user.click(awake);

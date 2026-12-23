@@ -27,9 +27,15 @@ function inStepText(inStep: InStep, now: number): string {
 const lastText = (last: number | undefined, now: number) =>
   last === undefined ? "" : ` They were last the same ${agoText(last, now)}.`;
 
-/** Says when the settings here and on a computer were last the same, or why they are not. */
-export function InStepLine({ computer }: { computer: string }) {
+/** When the settings here and on a computer were last the same, or why they are not. */
+export function InStepText({ computer }: { computer: string }) {
+  return inStepText(useInStep(computer), useMinuteClock());
+}
+
+/** Why the settings on a computer are not shared, when the person can do something about it. */
+export function InStepProblem({ computer }: { computer: string }) {
   const inStep = useInStep(computer);
   const now = useMinuteClock();
+  if (inStep.state !== "old-server" && inStep.state !== "clock") return null;
   return <p className="text-small text-muted wrap-anywhere">{inStepText(inStep, now)}</p>;
 }

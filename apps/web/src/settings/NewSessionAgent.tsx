@@ -37,15 +37,21 @@ function PresetLine({
   target: { name },
   preset,
   mixed,
+  apart = false,
 }: {
   target: SettingsTarget;
   preset: Preset;
   mixed: boolean;
+  apart?: boolean;
 }) {
   const problem = problemText(preset, name);
   return (
     <>
-      {mixed && <span className="block wrap-anywhere">{`${name}: ${presetText(preset)}`}</span>}
+      {(mixed || apart) && (
+        <span className="block wrap-anywhere">
+          {`${apart ? "Only on " : ""}${name}: ${presetText(preset)}`}
+        </span>
+      )}
       {problem && (
         <span role="status" className="block wrap-anywhere">
           {problem}
@@ -55,7 +61,7 @@ function PresetLine({
   );
 }
 
-function OtherLine(props: { target: SettingsTarget; mixed: boolean }) {
+function OtherLine(props: { target: SettingsTarget; mixed: boolean; apart?: boolean }) {
   const source = useSource();
   useListAgentsWhenShown(source, "settings");
   const { list } = useAgentList(source);
@@ -93,17 +99,22 @@ export function NewSessionAgentSetting() {
             (state.targets.length > 1 && here
               ? `Chosen automatically on each computer. Shown for ${here.name}.`
               : "Chosen automatically")}
-          {state.targets.map((target) =>
+          {[...state.targets, ...state.apart].map((target) =>
             target.source === source ? (
               <PresetLine
                 key={target.machine}
                 target={target}
                 preset={preset}
                 mixed={state.mixed}
+                apart={state.apart.includes(target)}
               />
             ) : (
               <SourceProvider key={target.machine} source={target.source}>
-                <OtherLine target={target} mixed={state.mixed} />
+                <OtherLine
+                  target={target}
+                  mixed={state.mixed}
+                  apart={state.apart.includes(target)}
+                />
               </SourceProvider>
             ),
           )}

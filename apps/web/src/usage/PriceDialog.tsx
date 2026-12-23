@@ -2,6 +2,7 @@ import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { CircleDollarSign } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSourceState, type MachineSettings, type SessionSource } from "../sessions";
+import { SharedOrOnlyHere } from "../settings";
 import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/SearchSelect";
@@ -38,14 +39,23 @@ function MachinePrices({
   if (!table.report) return <p role="alert">{table.error}</p>;
   const prices = settings.priceOverrides ?? [];
   return (
-    <PriceOverrides
-      key={JSON.stringify(prices)}
-      machine={machine.id}
-      connection={machine.connection}
-      source={machine.source}
-      date={table.report.pricesAsOf}
-      prices={prices}
-    />
+    <>
+      <SharedOrOnlyHere
+        source={machine.source}
+        settings={settings}
+        names={["priceOverrides"]}
+        value={{ priceOverrides: prices }}
+        shared="These prices are the same on all your computers."
+      />
+      <PriceOverrides
+        key={JSON.stringify(prices)}
+        machine={machine.id}
+        connection={machine.connection}
+        source={machine.source}
+        date={table.report.pricesAsOf}
+        prices={prices}
+      />
+    </>
   );
 }
 
