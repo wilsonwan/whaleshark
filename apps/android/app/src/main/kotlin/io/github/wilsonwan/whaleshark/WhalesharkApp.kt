@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.Phones
+import io.github.wilsonwan.whaleshark.saved.SharedSettings
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
 import io.github.wilsonwan.whaleshark.setup.MachineSetup
 import java.io.File
@@ -51,6 +52,7 @@ open class WhalesharkApp : Application() {
     internal lateinit var captures: Deferred<File>
     internal lateinit var shell: Shell
     internal lateinit var watch: WatchOwner
+    internal lateinit var shared: SharedSettings
     internal lateinit var phone: PhoneSettings
     internal lateinit var reading: ReadingSettings
     internal lateinit var voice: VoiceSettings
@@ -156,18 +158,17 @@ open class WhalesharkApp : Application() {
                 sessions.drawing = { drawing.busy }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
                 sessions.dictationEngine = { voice.engine(shell.computer(connection.entry.id)) }
+                sessions.movedSpeech = { voice.movedSpeech(it, sessions.name) }
             }
 
     override fun onCreate() {
         super.onCreate()
         captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
-        phone = PhoneSettings(scope, this)
-        scope.launch { phone.load() }
+        shared = sharedSettings(scope, this)
+        phone = PhoneSettings(scope, this, shared = shared)
         scope.launch { recentModels.load() }
-        reading = ReadingSettings(scope, this)
-        voice = VoiceSettings(scope, this)
-        scope.launch { voice.load() }
-        scope.launch { reading.load() }
+        reading = ReadingSettings(scope, this, shared = shared)
+        voice = VoiceSettings(scope, this, shared = shared)
         val prompts = PromptQueue()
         machines = createMachines(prompts)
         shell =
@@ -201,6 +202,12 @@ open class WhalesharkApp : Application() {
             launch { drafts.automations.keep() }
             shell.load()
             start.load { !shell.machines.value.isNullOrEmpty() }
+        }
+        scope.launch {
+            phone.load()
+            reading.load()
+            voice.load()
+            shared.followAll(scope, shell.machines)
         }
         scope.launch { lock.load() }
         Shortcuts(this).follow(scope, shell.machines, lock.settings)

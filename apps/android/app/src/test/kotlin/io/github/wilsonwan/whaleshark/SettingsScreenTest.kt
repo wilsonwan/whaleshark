@@ -9,6 +9,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.saved.Setting
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
@@ -599,6 +601,11 @@ class SettingsScreenTest : ShellFixture() {
         assertFalse(fake.lastChange().getValue("worktreeSweep").jsonPrimitive.boolean)
     }
 
+    private fun stored(setting: Setting<*>) =
+        app.getSharedPreferences("saved-settings", Context.MODE_PRIVATE)
+            .getString("setting.${setting.name}", null)
+            ?.let { Json.parseToJsonElement(it).jsonObject["value"] }
+
     @Test
     fun fetchingBeforeAWorktreeIsKeptOnThePhone() = runTest {
         val fake = connected(FakeMachine.settings())
@@ -608,8 +615,7 @@ class SettingsScreenTest : ShellFixture() {
         tag("fetch-before-worktree").performScrollTo().performClick()
         settle()
         assertFalse(app.phone.fetchBeforeWorktree)
-        val prefs = app.getSharedPreferences("phone", Context.MODE_PRIVATE)
-        compose.waitUntil(5000) { !prefs.getBoolean("fetch-before-worktree", true) }
+        compose.waitUntil(5000) { stored(Settings.fetchFirst) == JsonPrimitive(false) }
         assertTrue(fake.params("settings.update").isEmpty())
     }
 
@@ -637,8 +643,7 @@ class SettingsScreenTest : ShellFixture() {
         tap("theme-DARK")
         settle()
         tag("theme-DARK").assertIsSelected()
-        val prefs = app.getSharedPreferences("phone", Context.MODE_PRIVATE)
-        compose.waitUntil(5000) { prefs.getString("theme", null) == "DARK" }
+        compose.waitUntil(5000) { stored(Settings.theme) == JsonPrimitive("dark") }
     }
 
     @Test

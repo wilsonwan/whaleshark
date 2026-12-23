@@ -3,7 +3,9 @@ import {
   forEveryDeviceExamples,
   newestSettingExamples,
   nextStampExamples,
+  settingOfPartsExamples,
 } from "./settings-sync-examples.ts";
+import { settingOfParts } from "./server-settings.ts";
 import {
   compareStamps,
   isForEveryDevice,
@@ -25,6 +27,14 @@ test.each(nextStampExamples)("$says has its stamp", ({ now, before, next }) => {
 test.each(forEveryDeviceExamples)("$name as $value", ({ name, value, everywhere }) => {
   expect(isForEveryDevice(name, value)).toBe(everywhere);
 });
+
+test.each(settingOfPartsExamples)(
+  "$setting is made of its parts",
+  ({ setting, parts, preferences, value }) => {
+    const now = setting === "agentPreferences" ? preferences : undefined;
+    expect(settingOfParts(setting, new Map(Object.entries(parts)), now as never)).toEqual(value);
+  },
+);
 
 describe("devices whose clocks disagree by hours", () => {
   const clocks = [0, 13 * 3_600_000, -13 * 3_600_000];

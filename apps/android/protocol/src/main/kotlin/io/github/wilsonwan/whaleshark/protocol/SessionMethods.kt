@@ -139,6 +139,7 @@ object SessionMethods {
             fields.array("models").mapIndexed { index, id -> readText(id, "models[$index]", 256) }
         }
     val updateSettings = SessionMethod("settings.update") { Unit }
+    val followSettings = SessionMethod("settings.follow") { Unit }
     val updateMcpServer = SessionMethod("mcp.update") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
     val setProjectSecret = SessionMethod("projects.setSecret") { Unit }
@@ -212,6 +213,9 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                SavedSettings.subscribe,
+                SavedSettings.put,
+                followSettings,
                 PullWatching.get,
                 PullWatching.watch,
                 PullWrites.lineComment,

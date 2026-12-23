@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.app.Application
+import io.github.wilsonwan.whaleshark.saved.Settings
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
@@ -48,6 +49,54 @@ class OrderedPreferencesTest {
         assertEquals(Theme.DARK, again.theme)
         assertFalse(again.fetchBeforeWorktree)
         assertTrue(again.fullScreenSessions)
+    }
+
+    @Test
+    fun whatEarlierVersionsKeptMovesToTheSharedSettingsAndStaysWhereItWas() = runTest {
+        val phone = app.getSharedPreferences("phone", 0)
+        phone.edit().putString("theme", "DARK").putBoolean("fetch-before-worktree", false).commit()
+        val reading = app.getSharedPreferences("reading", 0)
+        reading
+            .edit()
+            .putString("order", "USAGE,BOTS,FORGE,AUTOMATIONS")
+            .putString("hidden", "USAGE,BOTS")
+            .commit()
+        val voice = app.getSharedPreferences("voice", 0)
+        voice
+            .edit()
+            .putString("dictation.with", "cloud")
+            .putString("dictation.service", "groq")
+            .putInt("conversation.pause", 1200)
+            .putBoolean("conversation.first", true)
+            .commit()
+        val before = listOf(phone, reading, voice).map { it.all.toMap() }
+        val shared = sharedSettings(backgroundScope, app, storage)
+        val phones = PhoneSettings(null, app, shared = shared)
+        val readings = ReadingSettings(null, app, shared = shared)
+        val voices = VoiceSettings(null, app, shared = shared)
+        val loading = launch {
+            phones.load()
+            readings.load()
+            voices.load()
+        }
+        val end = System.currentTimeMillis() + 10_000
+        while (!loading.isCompleted && System.currentTimeMillis() < end) {
+            storage.runAll()
+            testScheduler.runCurrent()
+        }
+        assertEquals(Theme.DARK, phones.theme)
+        assertFalse(phones.fetchBeforeWorktree)
+        assertEquals(
+            listOf(Place.USAGE, Place.BOTS, Place.FORGE, Place.AUTOMATIONS),
+            readings.order,
+        )
+        assertEquals(setOf(Place.USAGE, Place.BOTS), readings.hidden)
+        assertEquals("groq", voices.engine("m1"))
+        assertEquals(1200, voices.pauseMs)
+        assertTrue(voices.firstPart)
+        assertEquals(before, listOf(phone, reading, voice).map { it.all })
+        assertEquals("dark", shared[Settings.theme])
+        assertEquals(listOf("usage", "bots", "forge", "automations"), shared[Settings.sidebarOrder])
     }
 
     @Test

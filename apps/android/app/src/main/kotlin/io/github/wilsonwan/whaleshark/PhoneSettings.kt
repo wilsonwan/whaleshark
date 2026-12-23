@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.core.content.edit
+import io.github.wilsonwan.whaleshark.saved.Settings
+import io.github.wilsonwan.whaleshark.saved.SharedSettings
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,15 +17,18 @@ import kotlinx.coroutines.Dispatchers
 internal enum class Theme(val label: String, val night: Int) {
     SYSTEM("System", UiModeManager.MODE_NIGHT_AUTO),
     LIGHT("Light", UiModeManager.MODE_NIGHT_NO),
-    DARK("Dark", UiModeManager.MODE_NIGHT_YES),
+    DARK("Dark", UiModeManager.MODE_NIGHT_YES);
+
+    val word = name.lowercase()
 }
 
-/** Settings that live on this phone only. */
+/** How the app looks and starts sessions, which the person's other devices share. */
 @Stable
 internal class PhoneSettings(
     scope: CoroutineScope? = null,
     context: Context? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
+    private val shared: SharedSettings = sharedSettings(scope, context, io),
 ) {
     private val store = OrderedPreferences("phone", scope, context, io)
     private val modes = context?.getSystemService(UiModeManager::class.java)
@@ -31,46 +36,64 @@ internal class PhoneSettings(
     var theme by mutableStateOf(Theme.SYSTEM)
         private set
 
-    private var themeChosen = false
-
     var fetchBeforeWorktree by mutableStateOf(true)
         private set
 
-    private var fetchChosen = false
-
-    /** Whether an open session covers the tab bar on a phone, instead of sitting above it. */
+    /**
+     * Whether an open session covers the tab bar on a phone, instead of sitting above it. It stays
+     * on this phone.
+     */
     var fullScreenSessions by mutableStateOf(false)
         private set
 
     private var fullScreenChosen = false
+    private var loaded = false
+
+    init {
+        shared.onChange { name ->
+            when (name) {
+                Settings.theme.name -> showTheme()
+                Settings.fetchFirst.name -> fetchBeforeWorktree = shared[Settings.fetchFirst]
+            }
+        }
+    }
+
+    private fun showTheme() {
+        val next = Theme.entries.first { it.word == shared[Settings.theme] }
+        if (next == theme) return
+        theme = next
+        if (loaded) keepColours()
+    }
+
+    /** The system keeps the choice and recreates the screen in the chosen colours. */
+    private fun keepColours() = modes?.setApplicationNightMode(theme.night)
 
     suspend fun load() {
+        shared.load()
         val (fetch, theme, fullScreen) =
             store.read {
                 if (it.contains(FORMER_ICON)) it.edit { remove(FORMER_ICON) }
                 Triple(
-                    it.getBoolean(FETCH, true),
+                    if (it.contains(FETCH)) it.getBoolean(FETCH, true) else null,
                     it.getString(THEME, null),
                     it.getBoolean(FULL_SCREEN_SESSIONS, false),
                 )
             } ?: return
-        if (!fetchChosen) fetchBeforeWorktree = fetch
+        shared.moveEarlier("phone") {
+            this[Settings.fetchFirst] = fetch
+            this[Settings.theme] = Theme.entries.find { it.name == theme }?.word
+        }
+        loaded = true
         if (!fullScreenChosen) fullScreenSessions = fullScreen
-        if (!themeChosen) Theme.entries.find { it.name == theme }?.let { this.theme = it }
     }
 
-    /** The system keeps the choice and recreates the screen in the chosen colours. */
     fun choose(theme: Theme) {
-        themeChosen = true
-        this.theme = theme
-        modes?.setApplicationNightMode(theme.night)
-        store.save { putString(THEME, theme.name) }
+        shared[Settings.theme] = theme.word
+        if (!loaded) keepColours()
     }
 
     fun fetchBeforeWorktree(fetch: Boolean) {
-        fetchChosen = true
-        fetchBeforeWorktree = fetch
-        store.save { putBoolean(FETCH, fetch) }
+        shared[Settings.fetchFirst] = fetch
     }
 
     fun fullScreenSessions(fullScreen: Boolean) {

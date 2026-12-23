@@ -862,7 +862,7 @@ The [favorite models](#favorite-models) and the personal [word list](#dictation)
 
 - `settings.follow` takes `names` and goes back to the values for every computer. A name without a value for this computer only is ignored.
 - An agent's change is always for its own computer only, with the confirmation it needs anyway.
-- A value from before settings followed the person gets the lowest stamp once, unless it is the default. An app that hears such a value first gives it a stamp with `at` 0 and `count` 1 (`firstMetStamp`), so the computer it met first wins over one it meets later. It joins the heard spellings of a word that both have, and tells the person once which settings differed.
+- A value from before settings followed the person gets the lowest stamp once, unless it is the default. An app that hears such a value first gives it a stamp with `at` 0 and `count` 1 (`firstMetStamp`), so the computer it met first wins over one it meets later. It joins the heard spellings of a word that both have, and tells the person once which settings differed. It does the same when both have a stamp with `at` 0, as after two devices met their first computers apart.
 
 ## Settings an app keeps
 

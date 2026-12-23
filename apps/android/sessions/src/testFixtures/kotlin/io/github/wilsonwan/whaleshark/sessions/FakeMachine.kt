@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
+import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
@@ -289,6 +290,16 @@ class FakeMachine(
         features = features + SCHEDULES
         for (entity in added) entries[EntityKey("schedule", entity.string("id"))] = entity
     }
+
+    val savedSettings = ScriptedSavedSettings()
+
+    /** Gives the server the `saved-settings` feature. */
+    fun keepsSettings() {
+        features = features + SavedSettings.FEATURE
+    }
+
+    /** What the person's other computers have, for a setting that goes back to it. */
+    var sharedValues = JsonObject(emptyMap())
 
     /** Each project's icon as its version, type and padded base64 bytes. Others have none. */
     val icons = ConcurrentHashMap<String, Triple<String, String, String>>()
@@ -767,9 +778,53 @@ class FakeMachine(
                     )
                         titleKeySet = false
                 }
-                change(stored.updated { put("data", JsonObject(data + params)) })
+                val chosen = params - "scope"
+                val own = data["onlyHere"]?.jsonArray?.toSet()
+                val names = chosen.keys.map(::JsonPrimitive).toSet()
+                val onlyHere =
+                    when (params["scope"]) {
+                        JsonPrimitive("here") -> own.orEmpty() + names
+                        JsonPrimitive("everywhere") -> own.orEmpty() - names
+                        else -> own
+                    }
+                change(
+                    stored.updated {
+                        put(
+                            "data",
+                            data.updated {
+                                chosen.forEach { (name, value) -> put(name, value) }
+                                if (onlyHere != null) put("onlyHere", JsonArray(onlyHere.toList()))
+                            },
+                        )
+                    }
+                )
                 return ok()
             }
+            "settings.follow" -> {
+                val key = EntityKey("settings", "machine")
+                val stored = entries[key] ?: return refused("unknown_method")
+                val names = params.getValue("names").jsonArray.toSet()
+                change(
+                    stored.updated {
+                        put(
+                            "data",
+                            stored.getValue("data").jsonObject.updated {
+                                for (name in names.map { it.jsonPrimitive.content }) {
+                                    sharedValues[name]?.let { put(name, it) }
+                                }
+                                val own = stored.getValue("data").jsonObject["onlyHere"]
+                                put(
+                                    "onlyHere",
+                                    JsonArray(own?.jsonArray.orEmpty().filter { it !in names }),
+                                )
+                            },
+                        )
+                    }
+                )
+                return ok()
+            }
+            "savedSettings.subscribe" -> return ok(savedSettings.all())
+            "savedSettings.put" -> return ok(savedSettings.put(params))
             "mcp.update" -> {
                 val key = EntityKey("mcp", "machine")
                 val stored = entries[key] ?: return refused("unknown_method")

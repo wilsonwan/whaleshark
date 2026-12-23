@@ -8,36 +8,21 @@ import {
   type ServerProcess,
 } from "../apps/server/src/test-support";
 import type { DesktopServer, ServerState } from "../apps/web/src/desktop";
-import { createKept } from "../apps/web/src/saved-settings/kept";
-import { createSync } from "../apps/web/src/saved-settings/sync";
 import type { MachineSettings, SettingsChange } from "../apps/web/src/sessions/data";
 import { connectDesktop, fastBackoff, until, type Desktop } from "./desktop-support";
+import { desktopApp } from "./saved-settings-app";
 
 const hour = 60 * 60 * 1000;
 
-function memoryStorage(): Storage {
-  const values = new Map<string, string>();
-  return {
-    get length() {
-      return values.size;
-    },
-    key: (index) => [...values.keys()][index] ?? null,
-    getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => void values.set(key, value),
-    removeItem: (key) => void values.delete(key),
-    clear: () => values.clear(),
-  };
-}
-
 let folder: { path: string; remove: () => Promise<void> };
 const desktops = new Set<Desktop>();
-const apps = new Set<ReturnType<typeof createSync>>();
+const apps = new Set<App>();
 
 beforeEach(async () => {
   folder = await temporaryFolder();
 });
 afterEach(async () => {
-  for (const app of apps) app.reset();
+  for (const app of apps) app.close();
   for (const desktop of desktops) desktop.close();
   apps.clear();
   desktops.clear();
@@ -53,35 +38,14 @@ async function stop(server: ServerProcess) {
   await server.exited;
 }
 
-/** An app of the person, with a clock that is off by some time. */
+const socketOf = (computer: string) => join(dataDir(computer), "server.sock");
 function app(clockOff = 0) {
-  const storage = memoryStorage();
-  const kept = createKept(
-    () => storage,
-    () => Date.now() + clockOff,
-  );
-  const sync = createSync(kept, () => storage);
-  apps.add(sync);
-  return {
-    kept,
-    sync,
-    value: (name: string) => kept.get(name)?.value,
-    connect(computer: string, change: (server: DesktopServer) => DesktopServer = (own) => own) {
-      const desktop = connectDesktop(join(dataDir(computer), "server.sock"), fastBackoff);
-      desktops.add(desktop);
-      const leave = sync.follow(computer, change(desktop.server));
-      return () => {
-        leave();
-        desktop.close();
-        desktops.delete(desktop);
-      };
-    },
-    inStep: (computer: string) =>
-      until(() => sync.inStep(computer).state === "in-step", `settings in step with ${computer}`),
-  };
+  const made = desktopApp(socketOf, clockOff);
+  apps.add(made);
+  return made;
 }
 
-type App = ReturnType<typeof app>;
+type App = ReturnType<typeof desktopApp>;
 const has = (one: App, name: string, value: unknown) =>
   until(
     () => JSON.stringify(one.value(name)) === JSON.stringify(value),
@@ -191,7 +155,7 @@ describe("two servers and two apps", () => {
 
 /** A computer's own server, as an app connected to it alone uses it. */
 async function computer(name: string) {
-  const desktop = connectDesktop(join(dataDir(name), "server.sock"), fastBackoff);
+  const desktop = connectDesktop(socketOf(name), fastBackoff);
   desktops.add(desktop);
   const { source, server } = desktop;
   await until(() => !!source.getState()?.settings, `the settings of ${name}`);

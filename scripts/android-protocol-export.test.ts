@@ -5,16 +5,21 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import {
   eventExamples,
+  forEveryDeviceExamples,
   forgeCommentFooter,
   hiddenKeyExamples,
   keyShapeExamples,
   machineIcons,
+  meetingExamples,
   messageExamples,
   methodExamples,
+  newestSettingExamples,
+  nextStampExamples,
   nextTimeExamples,
   protocolMajor,
   savedSettings,
   sessionStates,
+  settingOfPartsExamples,
 } from "../packages/protocol/src/index.ts";
 import {
   exportText,
@@ -169,6 +174,13 @@ test("the export holds the major, the limits, the states and every example of ev
   expect(exported.streamFrames.map((bytes: number[]) => bytes[4])).toEqual([3, 4]);
   expect(exported.streamFrames[1]).toEqual([0, 0, 0, 7, 4, 0, 0, 0, 1, 0, 255]);
   expect(exported.machineIcons).toEqual([...machineIcons]);
+  expect(exported.settingsSync).toEqual({
+    newest: newestSettingExamples,
+    nextStamps: nextStampExamples,
+    forEveryDevice: forEveryDeviceExamples,
+    ofParts: settingOfPartsExamples,
+    meetings: meetingExamples,
+  });
   expect(Object.keys(exported.savedSettings)).toEqual(Object.keys(savedSettings));
   expect(exported.savedSettings.theme).toEqual({
     belongs: "everywhere",

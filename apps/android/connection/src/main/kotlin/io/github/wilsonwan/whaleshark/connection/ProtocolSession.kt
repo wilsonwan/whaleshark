@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
+import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
@@ -88,6 +89,7 @@ internal class ProtocolSession(
                 GITHUB_SIGN_IN,
                 GITHUB_TOOL,
                 NEW_FOLDER,
+                SavedSettings.FEATURE,
                 visuals?.let { VisualChecks.FEATURE },
             ),
         )

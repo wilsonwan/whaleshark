@@ -48,6 +48,9 @@ export const lowestStamp = (by: string): SettingStamp => ({ at: 0, count: 0, by 
 /** Whether a value is as a server or device kept it before there were stamps, and never exchanged. */
 export const isLowest = (stamp: SettingStamp) => stamp.at === 0 && stamp.count === 0;
 
+/** Whether a value is from before there were stamps, so that nobody knows when it was chosen. */
+export const isUndated = (stamp: SettingStamp | undefined) => stamp?.at === 0;
+
 /**
  * The stamp for such a value of a computer when nothing else is known. It is newer than that of
  * any computer met later, so the one met first wins.

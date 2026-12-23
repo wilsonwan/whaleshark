@@ -327,6 +327,15 @@ class SessionExamplesTest {
                         p["displayIcon"]?.jsonPrimitive?.content,
                     )
                 else settingsChange(p)?.let(::changeSettings)
+            "settings.follow" ->
+                followSharedSettings(
+                    p.getValue("names").jsonArray.map {
+                        checkNotNull(FollowedSetting.of(it.jsonPrimitive.content))
+                    }
+                )
+            "savedSettings.subscribe" -> SavedSettings.subscribe()
+            "savedSettings.put" ->
+                SavedSettings.put(checkNotNull(SavedSettings.changed(Event("", p))))
             "mcp.update" ->
                 if (p.keys != setOf("id", "enabled")) null
                 else
@@ -641,6 +650,9 @@ class SessionExamplesTest {
                 "projects.removal",
                 "projects.remove",
                 "settings.update",
+                "settings.follow",
+                "savedSettings.subscribe",
+                "savedSettings.put",
                 "titleApi.state",
                 "titleApi.setKey",
                 "titleApi.removeKey",
@@ -818,6 +830,17 @@ class SessionExamplesTest {
                         assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
                     }
                     is List<*> -> {
+                        if (method == SavedSettings.subscribe) {
+                            assertEquals(
+                                raw["settings"],
+                                JsonArray(result.map { (it as SavedSetting).json() }),
+                            )
+                            continue
+                        }
+                        if (method == SavedSettings.put) {
+                            compareFields(raw["refused"], result)
+                            continue
+                        }
                         if (method == SessionMethods.usageLimits) {
                             val agents = raw.objects("agents")
                             assertEquals(agents.size, result.size)
@@ -1162,6 +1185,7 @@ private val changeKeys =
         "keepAwake",
         "worktreeSweep",
         "worktreeIdleDays",
+        "scope",
     )
 
 private fun settingsChange(p: JsonObject): SettingsChange? {
@@ -1203,5 +1227,6 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         keepAwake = flag("keepAwake"),
         worktreeSweep = flag("worktreeSweep"),
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
+        scope = text("scope")?.let { wire -> SettingsScope.entries.first { it.wire == wire } },
     )
 }

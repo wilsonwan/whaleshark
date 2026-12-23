@@ -25,6 +25,8 @@ import io.github.wilsonwan.whaleshark.protocol.DictationEvent
 import io.github.wilsonwan.whaleshark.protocol.DictationState
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.protocol.readDictationEvent
+import io.github.wilsonwan.whaleshark.saved.Settings
+import io.github.wilsonwan.whaleshark.saved.SharedSettings
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.CoroutineDispatcher
@@ -33,6 +35,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 internal const val LOCAL_ENGINE = "local"
+
+/** The first cloud provider that a computer has a key for, until the person chooses one. */
+internal const val FIRST_PROVIDER = "first"
 
 internal val providerNames =
     mapOf(
@@ -58,8 +63,11 @@ internal fun dictationEngine(
 ): String? {
     if (!engines) return null
     if (chosen == null || chosen == LOCAL_ENGINE) return LOCAL_ENGINE
-    return chosen.takeIf { id -> state.cloud.any { it.id == id && it.usable() } } ?: LOCAL_ENGINE
+    return state.provider(chosen)?.takeIf { it.usable() }?.id ?: LOCAL_ENGINE
 }
+
+private fun DictationState.provider(chosen: String) =
+    if (chosen == FIRST_PROVIDER) cloud.find { it.keySet } else cloud.find { it.id == chosen }
 
 /** Whether a model on a computer or a cloud service turns speech into text. */
 internal enum class DictateWith(val word: String) {
@@ -67,12 +75,22 @@ internal enum class DictateWith(val word: String) {
     CLOUD("cloud"),
 }
 
-/** How dictation and voice conversations work, as the person chose it on this phone. */
+/** Settings that say where dictated speech goes, on this phone or on a desktop app. */
+private val speechPlace =
+    listOf(
+        Settings.dictationWith,
+        Settings.dictationService,
+        Settings.dictationCloud,
+        Settings.dictationProvider,
+    )
+
+/** How dictation and voice conversations work, which the person's other devices share. */
 @Stable
 internal class VoiceSettings(
     scope: CoroutineScope? = null,
     context: Context? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
+    private val shared: SharedSettings = sharedSettings(scope, context, io),
 ) {
     private val store = OrderedPreferences("voice", scope, context, io)
 
@@ -80,15 +98,14 @@ internal class VoiceSettings(
     var kind by mutableStateOf<DictateWith?>(null)
         private set
 
-    /** The cloud service, also while a model is used. */
+    /** The cloud service, also while a model is used. Null until one is chosen. */
     var service by mutableStateOf<String?>(null)
         private set
 
-    /** The engine each computer used in an earlier version. */
+    /** The engine each computer used in an earlier version of this app. */
     var engines by mutableStateOf(emptyMap<String, String>())
         private set
 
-    private var changed = false
     private val renamed = mutableMapOf<String, String>()
 
     /** How long a pause ends what is said in a voice conversation, in milliseconds. */
@@ -99,69 +116,90 @@ internal class VoiceSettings(
     var firstPart by mutableStateOf(false)
         private set
 
+    init {
+        shared.onChange { name ->
+            when (name) {
+                Settings.dictationWith.name ->
+                    kind = DictateWith.entries.find { it.word == shared[Settings.dictationWith] }
+                Settings.dictationService.name -> service = shared[Settings.dictationService]
+                Settings.conversationPause.name -> pauseMs = shared[Settings.conversationPause]
+                Settings.conversationRead.name ->
+                    firstPart = shared[Settings.conversationRead] == FIRST
+            }
+        }
+    }
+
     fun choosePause(ms: Int) {
-        if (ms !in CONVERSATION_PAUSES) return
-        changed = true
-        pauseMs = ms
-        store.save { putInt(PAUSE, ms) }
+        if (ms in CONVERSATION_PAUSES) shared[Settings.conversationPause] = ms
     }
 
     fun chooseFirstPart(only: Boolean) {
-        changed = true
-        firstPart = only
-        store.save { putBoolean(FIRST_PART, only) }
+        shared[Settings.conversationRead] = if (only) FIRST else FULL
     }
 
     suspend fun load() {
-        val conversation = store.read {
-            it.getInt(PAUSE, DEFAULT_PAUSE_MS) to it.getBoolean(FIRST_PART, false)
-        }
-        val stored =
-            store.read {
-                it.all.mapNotNull { (key, value) ->
-                    val id = key.removePrefix(ENGINE)
-                    (id to value as? String).takeIf { key.startsWith(ENGINE) && value is String }
-                }
-            } ?: return
-        val shared = store.read { it.getString(KIND, null) to it.getString(SERVICE, null) }
-        if (changed) return
-        shared?.let { (word, provider) ->
-            kind = DictateWith.entries.find { it.word == word }
-            service = provider?.takeIf { it in cloudProviders }
-        }
-        conversation?.let { (pause, first) ->
-            pauseMs = pause.takeIf { it in CONVERSATION_PAUSES } ?: DEFAULT_PAUSE_MS
-            firstPart = first
+        shared.load()
+        val stored = store.read { it.all } ?: return
+        fun text(key: String) = stored[key] as? String
+        shared.moveEarlier("voice") {
+            this[Settings.dictationWith] = DictateWith.entries.find { it.word == text(KIND) }?.word
+            this[Settings.dictationService] = text(SERVICE)?.takeIf { it in cloudProviders }
+            this[Settings.conversationPause] =
+                (stored[PAUSE] as? Int)?.takeIf { it in CONVERSATION_PAUSES }
+            this[Settings.conversationRead] =
+                (stored[FIRST_PART] as? Boolean)?.let { if (it) FIRST else FULL }
         }
         engines =
-            stored
-                .sortedBy { (id, _) -> id in renamed }
-                .mapNotNull { (id, engine) -> engine?.let { (renamed[id] ?: id) to it } }
+            stored.keys
+                .filter { it.startsWith(ENGINE) }
+                .map { it.removePrefix(ENGINE) }
+                .sortedBy { it in renamed }
+                .mapNotNull { id -> text(ENGINE + id)?.let { (renamed[id] ?: id) to it } }
                 .filter { (_, engine) -> engine == LOCAL_ENGINE || engine in cloudProviders }
                 .toMap()
     }
 
+    /** [LOCAL_ENGINE], a cloud provider, or [FIRST_PROVIDER]. */
     fun engine(computer: String) =
         when (kind) {
-            null -> engines[computer]
-            DictateWith.MODEL -> null
-            DictateWith.CLOUD -> service
-        } ?: LOCAL_ENGINE
+            null -> engines[computer] ?: earlierOnDesktop(computer)
+            DictateWith.MODEL -> LOCAL_ENGINE
+            DictateWith.CLOUD -> service ?: FIRST_PROVIDER
+        }
 
-    fun chooseModel() {
-        changed = true
-        kind = DictateWith.MODEL
-        store.save { putString(KIND, DictateWith.MODEL.word) }
-    }
+    private fun earlierOnDesktop(computer: String) =
+        if (shared.of(Settings.dictationCloud, computer) != true) LOCAL_ENGINE
+        else shared.of(Settings.dictationProvider, computer) ?: FIRST_PROVIDER
+
+    fun chooseModel() = choose(DictateWith.MODEL)
 
     fun chooseCloud(provider: String) {
-        changed = true
-        kind = DictateWith.CLOUD
-        service = provider
-        store.save {
-            putString(KIND, DictateWith.CLOUD.word)
-            putString(SERVICE, provider)
-        }
+        shared[Settings.dictationService] = provider
+        choose(DictateWith.CLOUD)
+    }
+
+    private fun choose(kind: DictateWith) {
+        shared.copyWhereMissing(
+            "dictation.computer",
+            listOf("dictation.modelComputer", "dictation.cloudComputer"),
+        )
+        shared[Settings.dictationWith] = kind.word
+    }
+
+    /**
+     * Says where speech goes as a dictation on the computer [name] starts with [engine], when
+     * another device moved it since the last one here. Null otherwise.
+     */
+    fun movedSpeech(engine: String, name: String): String? {
+        val moved =
+            shared.seenBeside.let { last ->
+                if (last == null) engine != LOCAL_ENGINE else last != engine
+            } && shared.changedElsewhere(speechPlace)
+        shared.markSeen(speechPlace, engine)
+        if (!moved) return null
+        val to =
+            if (engine == LOCAL_ENGINE) name else "${providerNames[engine] ?: engine} through $name"
+        return "Speech now goes to $to, as chosen on another device."
     }
 
     /**
@@ -180,6 +218,8 @@ internal class VoiceSettings(
         const val ENGINE = "engine."
         const val PAUSE = "conversation.pause"
         const val FIRST_PART = "conversation.first"
+        const val FIRST = "first"
+        const val FULL = "full"
     }
 }
 
@@ -212,7 +252,7 @@ internal fun DictationPage(machines: List<Machine>, back: (() -> Unit)?) {
 private fun DictateWithSection(machines: List<Machine>, voice: VoiceSettings) {
     val used = machines.map { voice.engine(it.computer) }.distinct()
     val engine = used.singleOrNull()
-    val service = voice.service ?: used.find { it != LOCAL_ENGINE } ?: cloudProviders.first()
+    val service = voice.service ?: used.find { it in cloudProviders } ?: cloudProviders.first()
     Group(
         "Dictate with",
         if (engine == null) "Until you choose, each computer keeps what was chosen for it before."
@@ -307,12 +347,14 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
             }
     val chosen = voice.engine(machine.computer)
     val model = current.models.find { it.id == current.model }
-    val provider = current.cloud.find { it.id == chosen }
-    val name = providerNames[chosen] ?: chosen
+    val provider = current.provider(chosen)
+    val name = (provider?.id ?: chosen).let { providerNames[it] ?: it }
     Caption(
         when {
             !engines -> "Update the server on ${machine.name} to choose here how it dictates."
             chosen == LOCAL_ENGINE -> model?.let { "Uses ${it.name}." } ?: "Has no model."
+            provider == null && chosen == FIRST_PROVIDER ->
+                "This server has no key for a service. Its model is used."
             provider == null -> "This server has no $name. Its model is used."
             provider.usable() -> "Uses ${provider.model ?: "the standard model"} of $name."
             !provider.keySet -> "$name needs a key here. Until then the model is used."

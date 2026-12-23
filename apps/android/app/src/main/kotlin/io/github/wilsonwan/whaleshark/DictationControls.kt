@@ -251,6 +251,12 @@ internal fun DictationNotes(owner: Dictated) {
     val controller = owner.machine.dictation
     val attempt = controller.current(owner)
     attempt?.notice?.let { MessageLine(it) }
+    attempt?.moved?.let {
+        val open = LocalOpenSettings.current
+        SlimLine(it, "Change", "speech-moved", LineIcons.mic, announced = true) {
+            open("dictation")
+        }
+    }
     attempt?.preview?.let {
         val muted = LocalWhalesharkColors.current[ColorTokens.textMuted]
         Text(
