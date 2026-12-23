@@ -1,17 +1,22 @@
-import { newFolderFeature } from "@whaleshark/protocol";
+import { gitFoldersFeature, newFolderFeature } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
 import { useConnection, useSource, type ConnectionStatus, type FolderListing } from "../sessions";
 
 /** Null while the connection cannot tell. */
-function offers(connection: ConnectionStatus): boolean | null {
+function offers(connection: ConnectionStatus, feature: string): boolean | null {
   if (connection.source === "sample") return true;
   const { state } = connection;
-  return state.state === "connected" ? state.features.includes(newFolderFeature) : null;
+  return state.state === "connected" ? state.features.includes(feature) : null;
 }
 
 /** Whether the server can make a folder. A lost connection keeps the last answer. */
-export function useOffersNewFolder(): boolean {
-  const now = offers(useConnection());
+export const useOffersNewFolder = () => useOffers(newFolderFeature);
+
+/** Whether the server can look for Git folders. A lost connection keeps the last answer. */
+export const useOffersGitFolders = () => useOffers(gitFoldersFeature);
+
+function useOffers(feature: string): boolean {
+  const now = offers(useConnection(), feature);
   const [known, setKnown] = useState(now ?? false);
   if (now !== null && now !== known) setKnown(now);
   return now ?? known;

@@ -11,6 +11,7 @@ export const protocolMajor = 1;
 
 export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
+export const gitFoldersFeature = "git-folders";
 
 /**
  * The feature flags this version supports and announces in its hello. A feature is used on a
@@ -33,6 +34,7 @@ export const supportedFeatures: readonly string[] = [
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
+  gitFoldersFeature,
 ];
 
 /**
@@ -67,7 +69,7 @@ export const androidAppName = "whaleshark-android";
  * the settings that follow a person, with the `savedSettings.*` methods. `new-folder`: it makes the
  * folder of a new project with `projects.create`. `other-computers`: it tells how other devices reach
  * its computer and carries requests for access, with the `computers.*` and `access.*` methods and
- * `phones.letIn`.
+ * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -94,6 +96,7 @@ export const serverFeatures: readonly string[] = [
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
+  gitFoldersFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

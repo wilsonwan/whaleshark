@@ -289,6 +289,7 @@ export function routed(
             : { ...entry, project: target.translate.key(entry.project) };
         return ok({ ...qualify(reply.value), entries: reply.value.entries.map(qualify) });
       }),
+    findGitFolders: (machine) => call(machine, (source) => source.findGitFolders()),
     titleApiState: (machine) => call(machine, (source) => source.titleApiState()),
     checkTitleApi: (machine, params) => call(machine, (source) => source.checkTitleApi(params)),
     setTitleKey: (machine, params) => call(machine, (source) => source.setTitleKey(params)),
@@ -368,6 +369,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     uploadRecording: (...args) => source.uploadRecording(machine, ...args),
     readRecording: (id) => source.readRecording(machine, id),
     listFolder: (params) => source.listFolder(machine, params),
+    findGitFolders: () => source.findGitFolders(machine),
     addProject: (path) => source.addProject(machine, path),
     createProject: (input) => source.createProject(machine, input),
     updateSettings: (change) => source.updateSettings(machine, change),

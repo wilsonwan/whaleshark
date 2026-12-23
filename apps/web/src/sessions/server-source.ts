@@ -1847,6 +1847,7 @@ export function createServerSource(
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });
       return call("folders.list", path === undefined ? { hidden } : { path, hidden }, (r) => r);
     },
+    findGitFolders: () => call("folders.repositories", {}, (result) => result),
     addProject: (path) => {
       const invalid = checkPath(path);
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });

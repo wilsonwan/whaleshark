@@ -19,6 +19,7 @@ import { Button } from "../ui/Button";
 import { DialogFrame } from "../ui/Dialog";
 import { useStartAgent } from "./agent";
 import { ComputerStep, type ServerStanding } from "./ComputerStep";
+import { useGitFolders } from "./git-folders";
 import { useGitHubAccount } from "./github";
 import { GitHubStep } from "./GitHubStep";
 import { LookStep } from "./LookStep";
@@ -173,9 +174,20 @@ function Sheet({
   const { computer, terminal } = usePlaces(machine);
   const titleId = useId();
   const [adding, setAdding] = useState(false);
+  const gitFolders = useGitFolders(step === "project" && running, projects);
+  const [addingFolders, setAddingFolders] = useState(false);
+  const [failures, setFailures] = useState<readonly string[]>([]);
+  const sheetOpen = useRef(false);
+  useEffect(() => {
+    sheetOpen.current = true;
+    return () => {
+      sheetOpen.current = false;
+    };
+  }, []);
 
+  const { ticked } = gitFolders;
   const last = at === steps.length - 1;
-  const canStart = running && agents.chosen !== null && projects.length > 0;
+  const canStart = running && agents.chosen !== null && projects.length + ticked.length > 0;
   const blocked = last
     ? canStart
       ? null
@@ -190,15 +202,38 @@ function Sheet({
     (!running || !(github.reading.state === "checking" || github.reading.state === "signed-in"));
 
   function forward() {
-    if (blocked) return;
+    if (blocked || addingFolders) return;
+    if (last && ticked.length > 0) return void addTicked();
     if (step === "agents" || last) agents.keep();
     setPosition(positionAfter(step, position));
     if (!last) return open(steps[at + 1]!);
+    const { project: chosen } = memoryFor(machine ?? localMachine);
+    start((projects.find(({ id }) => id === chosen) ?? projects[0])?.id);
+  }
+
+  async function addTicked() {
+    setAddingFolders(true);
+    setFailures([]);
+    const added: string[] = [];
+    const failed: string[] = [];
+    for (const { path, name } of ticked) {
+      const outcome = await source.addProject(path);
+      if (outcome.ok) added.push(outcome.value.id);
+      else failed.push(`${name} could not be added. ${outcome.failure.message}`);
+    }
+    if (!sheetOpen.current) return;
+    setAddingFolders(false);
+    setFailures(failed);
+    if (failed.length > 0 || shown.current !== "project") return;
+    agents.keep();
+    setPosition(positionAfter("project", position));
+    start(added[0]);
+  }
+
+  function start(project: string | undefined) {
     onStart();
     finishGettingStarted();
-    const { project: chosen } = memoryFor(machine ?? localMachine);
-    const first = projects.find(({ id }) => id === chosen) ?? projects[0];
-    if (machine && first) selectTarget(machine, first.id);
+    if (machine && project !== undefined) selectTarget(machine, project);
     closeStart();
     showView({ kind: "new" });
     queueMicrotask(() => focusComposer(newSessionKey));
@@ -266,9 +301,18 @@ function Sheet({
         };
       case "project":
         return {
-          title: "Add a project",
-          sentence: `A project is a folder with your code on ${computer}.`,
-          content: <ProjectStep projects={projects} machine={machine} />,
+          title: projects.length > 0 ? "Add a project" : "Add your first project",
+          sentence: "A folder that agents work in. You can add more later.",
+          content: (
+            <ProjectStep
+              projects={projects}
+              machine={machine}
+              computer={computer}
+              choice={gitFolders}
+              adding={addingFolders}
+              failures={failures}
+            />
+          ),
         };
     }
   }
@@ -358,17 +402,22 @@ function Sheet({
           {at > 0 && <Button onClick={() => open(steps[at - 1]!)}>Back</Button>}
           <Button
             variant="primary"
-            disabled={blocked !== null}
+            disabled={blocked !== null || addingFolders}
             focusableWhenDisabled
             aria-describedby={blocked ? `${titleId}-hint` : undefined}
             onClick={forward}
           >
-            {last ? "Start" : skips ? "Skip" : "Continue"}
+            {last ? startLabel(ticked.length) : skips ? "Skip" : "Continue"}
           </Button>
         </div>
       </footer>
     </div>
   );
+}
+
+function startLabel(ticked: number) {
+  if (ticked === 0) return "Start";
+  return ticked === 1 ? "Add it and start" : "Add them and start";
 }
 
 function Loading() {

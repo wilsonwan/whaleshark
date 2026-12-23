@@ -24,6 +24,8 @@ import {
 } from "../test/server";
 import { project } from "../test/sessions";
 import { closeSettings, openSettings } from "../shell";
+import { treeWith } from "../test/folders";
+import type { SessionSource } from "../sessions";
 import { gettingStartedDone } from "./progress";
 
 beforeEach(() => localStorage.clear());
@@ -99,7 +101,7 @@ test("a fresh profile opens on the agents when the server runs, and Set up later
   expect(steps()[0]).toBe("Computer");
   expect(steps()).toHaveLength(7);
   await user.click(button("Project"));
-  expect(await heading("Add a project")).toBeTruthy();
+  expect(await heading("Add your first project")).toBeTruthy();
 });
 
 test("Escape, a press outside and shortcuts leave it open", async () => {
@@ -372,7 +374,7 @@ test("Start waits for a project, then opens a new session with it", async () => 
   const { fake, source } = await liveSource({ agents: [readyAgent("fake", "Fake")] });
   const { user } = renderApp({ source, fresh: true });
   await answerAgents(fake);
-  await heading("Add a project");
+  await heading("Add your first project");
   expect(isOff("Start")).toBe(true);
   act(() => fake.changed(1, "e1", 1, 2, [projectEntity("p1", "alpha")]));
   await waitFor(() => expect(isOff("Start")).toBe(false));
@@ -389,8 +391,8 @@ test("adding a project comes back to the step with the project listed", async ()
   const source = createMockSource({ projects: [], sessions: [] });
   const { user } = renderApp({ source, fresh: true });
   await act(async () => showView({ kind: "start" }));
-  await heading("Add a project");
-  await user.click(button("Open a folder"));
+  await heading("Add your first project");
+  await user.click(button("Another folder"));
   const dialog = await screen.findByRole("dialog", { name: "Add project" });
   const field = within(dialog).getByLabelText<HTMLInputElement>("Folder");
   await user.clear(field);
@@ -403,10 +405,10 @@ test("adding a project comes back to the step with the project listed", async ()
 
 test("the first project can be a new folder, which only needs a name", async () => {
   writeSavedSetting("gettingStarted.step", "project");
-  const source = createMockSource({ projects: [], sessions: [] });
+  const source = createMockSource({ projects: [], sessions: [], folders: treeWith() });
   const { user } = renderApp({ source, fresh: true });
   await act(async () => showView({ kind: "start" }));
-  await heading("Add a project");
+  await heading("Add your first project");
   expect(screen.getByText(/^No code yet\?/)).toBeTruthy();
   await user.click(button("Make a new folder"));
   const dialog = await screen.findByRole("dialog", { name: "Add project" });
@@ -417,6 +419,89 @@ test("the first project can be a new folder, which only needs a name", async () 
   await sheet();
   expect(screen.getByRole("list", { name: "Projects" }).textContent).toContain("My app");
   expect(screen.queryByText(/^No code yet\?/)).toBeNull();
+});
+
+const tickFolders = async (...repositories: string[]) => {
+  writeSavedSetting("gettingStarted.step", "project");
+  const source = createMockSource({
+    projects: [],
+    sessions: [],
+    folders: treeWith(...repositories),
+  });
+  const view = renderApp({ source, fresh: true });
+  await act(async () => showView({ kind: "start" }));
+  await screen.findByRole("list", { name: "Git folders on this computer" });
+  return { ...view, source };
+};
+const projectNames = (source: SessionSource) => source.getState()!.projects.map(({ name }) => name);
+
+test("Git folders are listed with their use, and nothing is ticked or added by itself", async () => {
+  const { user, source } = await tickFolders("whaleshark", "api-gateway", "docs-site");
+  const boxes = screen.getAllByRole("checkbox");
+  expect(boxes).toHaveLength(3);
+  expect(boxes.filter((box) => box.getAttribute("aria-checked") === "true")).toEqual([]);
+  expect(
+    screen.getByRole("checkbox", { name: /^whaleshark ~\/code\/whaleshark used today$/ }),
+  ).toBeTruthy();
+  expect(isOff("Start")).toBe(true);
+  await user.click(screen.getByRole("checkbox", { name: /^whaleshark/ }));
+  expect(button("Add it and start")).toBeTruthy();
+  await user.click(screen.getByRole("checkbox", { name: /^docs-site/ }));
+  expect(button("Add them and start")).toBeTruthy();
+  expect(projectNames(source)).toEqual([]);
+});
+
+test("the ticked folders become projects that are not trusted yet, and a session starts in the first", async () => {
+  const { user, source } = await tickFolders("whaleshark", "api-gateway", "docs-site");
+  await user.click(screen.getByRole("checkbox", { name: /^api-gateway/ }));
+  await user.click(screen.getByRole("checkbox", { name: /^docs-site/ }));
+  await user.click(button("Add them and start"));
+  await waitFor(noSheet);
+  expect(projectNames(source).sort()).toEqual(["api-gateway", "docs-site"]);
+  expect(source.getState()!.projects.map(({ trust }) => trust)).not.toContain("trusted");
+  expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain(
+    "api-gateway",
+  );
+});
+
+test("a folder that cannot be added keeps the step open and says why", async () => {
+  const { user, source } = await tickFolders("whaleshark", "api-gateway", "docs-site");
+  const add = source.addProject.bind(source);
+  vi.spyOn(source, "addProject").mockImplementation((path) =>
+    path.endsWith("docs-site")
+      ? Promise.resolve({ ok: false, failure: { message: "It is gone." } } as never)
+      : add(path),
+  );
+  await user.click(screen.getByRole("checkbox", { name: /^api-gateway/ }));
+  await user.click(screen.getByRole("checkbox", { name: /^docs-site/ }));
+  await user.click(button("Add them and start"));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "docs-site could not be added. It is gone.",
+  );
+  await sheet();
+  expect(screen.getByRole("list", { name: "Projects" }).textContent).toBe("api-gateway");
+  expect(screen.queryByRole("checkbox", { name: /^api-gateway/ })).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: /^docs-site/ }));
+  await user.click(button("Start"));
+  await waitFor(noSheet);
+});
+
+test("more than five Git folders wait behind Show all", async () => {
+  const { user } = await tickFolders("a", "b", "c", "d", "e", "f", "g");
+  expect(screen.getAllByRole("checkbox")).toHaveLength(5);
+  await user.click(button("Show all 7"));
+  expect(screen.getAllByRole("checkbox")).toHaveLength(7);
+});
+
+test("a server that cannot look for Git folders is not asked", async () => {
+  writeSavedSetting("gettingStarted.step", "project");
+  const { fake, source } = await liveSource({ agents: [readyAgent("fake", "Fake")] });
+  renderApp({ source, fresh: true });
+  await answerAgents(fake);
+  await heading("Add your first project");
+  expect(fake.waiting()).not.toContain("folders.repositories");
+  expect(screen.queryByText("Looking for Git folders…")).toBeNull();
+  expect(button("Another folder")).toBeTruthy();
 });
 
 test("the new session opens in the folder that was just made, also with other projects", async () => {

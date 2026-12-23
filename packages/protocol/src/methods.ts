@@ -77,7 +77,7 @@ import {
   filesSearchParamsSchema,
   filesSearchResultSchema,
 } from "./files.ts";
-import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
+import { foldersListParamsSchema, foldersListResultSchema, gitFolderMethods } from "./folders.ts";
 import {
   gitCommitParamsSchema,
   gitCommitResultSchema,
@@ -238,6 +238,7 @@ export const methods = {
   ...setupMethods,
   ...cloneMethods,
   ...projectCreationMethods,
+  ...gitFolderMethods,
   ...phoneMethods,
   ...computersMethods,
   ...accessMethods,

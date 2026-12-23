@@ -1387,6 +1387,21 @@ const projectsAdd = {
   ],
 };
 
+const foldersRepositories = {
+  params: [{}],
+  result: [
+    {
+      home: "/home/ada",
+      folders: [
+        { path: "/home/ada/code/api", used: 1790164800000 },
+        { path: "/home/ada/code/clients/web", used: null },
+      ],
+      complete: true,
+    },
+    { home: "/home/ada", folders: [], complete: false },
+  ],
+};
+
 const projectsCreate = {
   params: [{ name: "My first app" }, { name: "api", parent: "/home/ada/code" }],
   result: [
@@ -5025,6 +5040,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("folders.list", 200, foldersList.params),
     ...requests("projects.add", 220, projectsAdd.params),
     ...requests("projects.create", 248, projectsCreate.params),
+    ...requests("folders.repositories", 215, foldersRepositories.params),
     ...requests("projects.clone", 225, projectsClone.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
@@ -5176,6 +5192,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(200, foldersList.result),
     ...replies(220, projectsAdd.result),
     ...replies(248, projectsCreate.result),
+    ...replies(215, foldersRepositories.result),
     ...replies(225, projectsClone.result),
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
@@ -6165,6 +6182,7 @@ export const methodExamples: Record<
   "folders.list": foldersList,
   "projects.add": projectsAdd,
   "projects.create": projectsCreate,
+  "folders.repositories": foldersRepositories,
   "projects.clone": projectsClone,
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,

@@ -264,6 +264,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
       fakeDictation,
     ).handlers,
     "folders.list": noProjects,
+    "folders.repositories": noProjects,
     "projects.add": noProjects,
     "projects.create": noProjects,
     "projects.clone": noProjects,

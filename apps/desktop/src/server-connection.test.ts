@@ -108,6 +108,7 @@ describe("hello and states", () => {
         "saved-settings",
         "new-folder",
         "other-computers",
+        "git-folders",
         "clientRequests",
         "browserActions",
         "grown-items",

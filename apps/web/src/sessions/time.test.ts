@@ -1,9 +1,32 @@
 import { describe, expect, test } from "vite-plus/test";
 import { day, hour, minute, T0 } from "../test/sessions";
-import { agoText, aheadText, mondayAtNine, sinceText, tomorrowAtNine, untilText } from "./time";
+import {
+  agoText,
+  aheadText,
+  dayText,
+  mondayAtNine,
+  sinceText,
+  tomorrowAtNine,
+  untilText,
+} from "./time";
 
 const at = (...parts: [number, number, number, number?, number?]) =>
   new Date(parts[0], parts[1], parts[2], parts[3] ?? 0, parts[4] ?? 0).getTime();
+
+test.each([
+  [[2026, 11, 23, 0, 5], "today"],
+  [[2026, 11, 24, 9], "today"],
+  [[2026, 11, 22, 23, 59], "yesterday"],
+  [[2026, 11, 17, 23], "6 days ago"],
+  [[2026, 11, 16, 23], "last week"],
+  [[2026, 11, 10, 1], "last week"],
+  [[2026, 11, 9, 23], "9 Dec"],
+  [[2025, 2, 12], "12 Mar 2025"],
+] as const)("the day of %j is %s", (parts, text) => {
+  expect(dayText(at(...(parts as unknown as Parameters<typeof at>)), at(2026, 11, 23, 9))).toBe(
+    text,
+  );
+});
 
 describe("time since", () => {
   test.each([
