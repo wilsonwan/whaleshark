@@ -162,6 +162,22 @@ class TimelineBoundsTest {
     }
 
     @Test
+    fun leftSessionsShareEightMebibytes() = runTest {
+        val machine = fake((1..3).map { it.toString() })
+        val actions = testActions(machine)
+        val stores =
+            (1..3).map { id ->
+                actions.open("$id").also { store ->
+                    settle()
+                    for (index in 1..4) machine.publish("$id", large(index))
+                    settle()
+                    store.leave()
+                }
+            }
+        assertEquals(listOf(0, 4, 4), stores.map { it.view.items.size })
+    }
+
+    @Test
     fun waitingCountOverflowsOnlyAfterOneThousandAndCoalesces() = runTest {
         for (count in listOf(1000, 1001, 2300)) {
             val machine = fake(rows = listOf(row(1)))

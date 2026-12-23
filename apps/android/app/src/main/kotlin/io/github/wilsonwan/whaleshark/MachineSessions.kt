@@ -239,7 +239,9 @@ internal class MachineSessions(
                 retryStore.compareAndSet(retry, null)
                 showVisuals(null)
                 opened.value = null
-                store?.close()
+                if (retry === store || directory.session(store?.session.orEmpty()) == null)
+                    store?.close()
+                else store?.leave()
                 opened.value =
                     if (id != null && directory.session(id) != null) actions.open(id) else null
                 showVisuals(opened.value)
