@@ -241,7 +241,15 @@ internal fun ServerReport(
                 }
         )
     when (val result = progress.result) {
-        is Outcome.Installed -> Text(result.message)
+        is Outcome.Installed ->
+            Text(
+                when {
+                    result.version != null -> "Installed ${result.version}."
+                    view.asksSignIn ->
+                        "The installer finished. Sign in to see the installed version."
+                    else -> "The installer finished. Check again for the installed version."
+                }
+            )
         is Outcome.RolledBack -> Text(result.change.message)
         is Outcome.UnexpectedRollback ->
             Text(result.message, color = MaterialTheme.colorScheme.error)

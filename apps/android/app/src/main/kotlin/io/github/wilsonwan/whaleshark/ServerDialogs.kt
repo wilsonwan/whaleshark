@@ -205,9 +205,13 @@ private fun InstallConfirmation(
     val name = machine.name
     val install = offer.install
     val verb = if (install) "Install" else "Update"
-    Text(
-        "$verb server ${view.release} on $name? Download ${offer.facts.size} bytes for ${offer.facts.cpu?.name?.lowercase()}."
-    )
+    val download =
+        offer.facts.size
+            ?.let {
+                " Download ${fileSize(it.toLong())} for ${offer.facts.cpu?.name?.lowercase()}."
+            }
+            .orEmpty()
+    Text("$verb server ${view.release} on $name?$download")
     Text(
         "The program goes in ~/.local/share/whaleshark/server or \$XDG_DATA_HOME/whaleshark/server if XDG_DATA_HOME is absolute. Data stays in ~/.whaleshark."
     )

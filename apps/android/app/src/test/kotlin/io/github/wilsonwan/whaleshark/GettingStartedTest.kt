@@ -49,10 +49,11 @@ class StartSettingTest {
 
     private fun stored() = app.getSharedPreferences("start", 0)
 
-    private fun awaitStored() {
+    private fun awaitStored(finished: Boolean) {
         val deadline = System.currentTimeMillis() + 5000
-        while (!stored().contains("finished") && System.currentTimeMillis() < deadline) Thread
+        while (stored().all["finished"] != finished && System.currentTimeMillis() < deadline) Thread
             .sleep(10)
+        assertEquals(finished, stored().all["finished"])
     }
 
     @Test
@@ -61,11 +62,22 @@ class StartSettingTest {
         val fresh = StartSetting(backgroundScope, app)
         fresh.load { false }
         assertEquals(false, fresh.finished)
+        awaitStored(false)
+        stored().edit().clear().commit()
         val upgraded = StartSetting(backgroundScope, app)
         upgraded.load { true }
         assertEquals(true, upgraded.finished)
-        awaitStored()
-        assertTrue(stored().getBoolean("finished", false))
+        awaitStored(true)
+    }
+
+    @Test
+    fun aFreshPhoneThatGotAConnectionIsStillUnfinishedAfterARestart() = runTest {
+        stored().edit().clear().commit()
+        StartSetting(backgroundScope, app).load { false }
+        awaitStored(false)
+        val restarted = StartSetting(null, app)
+        runBlocking { restarted.load { true } }
+        assertEquals(false, restarted.finished)
     }
 
     @Test
@@ -74,17 +86,14 @@ class StartSettingTest {
         val setting = StartSetting(backgroundScope, app)
         setting.load { false }
         setting.finish()
-        awaitStored()
+        awaitStored(true)
         assertEquals(
             true,
             StartSetting(null, app).also { runBlocking { it.load { false } } }.finished,
         )
         setting.reopen()
         assertTrue(setting.showing)
-        val deadline = System.currentTimeMillis() + 5000
-        while (
-            stored().getBoolean("finished", true) && System.currentTimeMillis() < deadline
-        ) Thread.sleep(10)
+        awaitStored(false)
         assertEquals(
             false,
             StartSetting(null, app).also { runBlocking { it.load { true } } }.finished,

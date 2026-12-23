@@ -78,7 +78,7 @@ internal class StartSetting(
             if (it.contains(FINISHED)) it.getBoolean(FINISHED, false) else null
         }
         if (finished != null) return
-        finished = stored ?: hadConnections().also { if (it) save(true) }
+        finished = stored ?: hadConnections().also(::save)
     }
 
     fun finish() {
