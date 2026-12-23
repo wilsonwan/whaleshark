@@ -93,15 +93,25 @@ export function attemptResults(
       return {
         ...signedIn,
         server:
-          state.reason === "missing"
+          state.reason === "no-linux"
             ? failed(
-                `Whaleshark is not installed on ${where}.`,
-                "Install the server there, then try again.",
+                "This computer has no Linux for the server to run in.",
+                "Set up Linux on this computer, then try again.",
               )
-            : failed(
-                `The server on ${where} is too old for this app.`,
-                "Update the server there, then try again.",
-              ),
+            : state.reason === "no-systemd"
+              ? failed(
+                  "Linux on this computer has systemd turned off.",
+                  "Turn it on under This computer in Connections.",
+                )
+              : state.reason === "missing"
+                ? failed(
+                    `Whaleshark is not installed on ${where}.`,
+                    "Install the server there, then try again.",
+                  )
+                : failed(
+                    `The server on ${where} is too old for this app.`,
+                    "Update the server there, then try again.",
+                  ),
       };
     case "not-running":
       return {

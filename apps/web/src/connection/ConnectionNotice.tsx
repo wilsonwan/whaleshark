@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { LinuxHere } from "./LinuxHere";
 import { ConnectionHelp } from "./ConnectionHelp";
 import { localMachine, type ServerState } from "../desktop/server";
 import { useMachines, useMachinesStore } from "../machines/context";
@@ -80,6 +81,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
       title={text?.title ?? "Server setup on " + (show && !machine.local ? machine.name : local)}
     >
       {text ? <ConnectionDetails state={state} text={text} /> : null}
+      {text ? <LinuxHere state={state} /> : null}
       {(!text && show) ||
       (text &&
         (state.state === "not-installed" ||

@@ -1,4 +1,4 @@
-import type { NeedsPersonReason, ServerState } from "../desktop/server";
+import type { NeedsPersonReason, NotInstalledReason, ServerState } from "../desktop/server";
 import type { MachineSummary } from "../machines/interface";
 import { inSentence } from "../machines/name";
 import type { ConnectionStatus } from "../sessions";
@@ -14,6 +14,13 @@ const needsPersonText = {
   auth: "Sign-in needed",
   "host-key-unknown": "Host key not known",
   "host-key-changed": "Host key changed",
+} as const;
+
+const notInstalledText = {
+  missing: "Server not installed",
+  old: "Server needs an update",
+  "no-linux": "Linux not set up",
+  "no-systemd": "Linux needs a change",
 } as const;
 
 export function stateSummary(state: ServerState): Summary {
@@ -37,9 +44,7 @@ export function stateSummary(state: ServerState): Summary {
     case "needs-person":
       return { text: needsPersonText[state.reason], tone: "failed" };
     case "not-installed":
-      return state.reason === "missing"
-        ? { text: "Server not installed", tone: "failed" }
-        : { text: "Server needs an update", tone: "failed" };
+      return { text: notInstalledText[state.reason], tone: "failed" };
   }
 }
 
@@ -95,15 +100,36 @@ export function noticeText(
     case "needs-person":
       return needsPersonNotice(state.reason, machine.name);
     case "not-installed":
-      return state.reason === "missing"
-        ? {
-            title: `Whaleshark is not installed on ${where}.`,
-            advice: "Install the server there. This app checks again every 5 minutes.",
-          }
-        : {
-            title: `The server on ${where} is too old for this app. Update the server.`,
-            advice: "This app checks again every 5 minutes.",
-          };
+      return notInstalledNotice(state.reason, where, machine.local);
+  }
+}
+
+function notInstalledNotice(reason: NotInstalledReason, where: string, local: boolean): NoticeText {
+  switch (reason) {
+    case "missing":
+      return {
+        title: `Whaleshark is not installed on ${where}.`,
+        advice: local
+          ? "Its server runs in Linux on this computer. Install it there with one press."
+          : "Install the server there. This app checks again every 5 minutes.",
+      };
+    case "old":
+      return {
+        title: `The server on ${where} is too old for this app. Update the server.`,
+        ...(!local && { advice: "This app checks again every 5 minutes." }),
+      };
+    case "no-linux":
+      return {
+        title: "This computer has no Linux yet.",
+        advice:
+          "Whaleshark's server runs in Linux, which Windows can run beside your other programs. Set it up, or add a connection to another computer.",
+      };
+    case "no-systemd":
+      return {
+        title: "Linux on this computer needs one change.",
+        advice:
+          "The server needs systemd, the part of Linux that keeps programs running. It is turned off.",
+      };
   }
 }
 
@@ -185,6 +211,13 @@ export function allSummary(machines: readonly import("../sessions").SourceMachin
   for (const machine of machines) {
     if (!machine.active) continue;
     const status = machine.connection;
+    if (
+      machines.length > 1 &&
+      status.source === "server" &&
+      status.state.state === "not-installed" &&
+      status.state.reason === "no-linux"
+    )
+      continue;
     const state =
       status.source === "sample"
         ? "connected"

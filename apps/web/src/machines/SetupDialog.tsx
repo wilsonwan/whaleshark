@@ -9,6 +9,7 @@ interface Props {
   action: Change;
   name: string;
   local: boolean;
+  linux?: boolean;
   sshMultiplexing?: boolean;
   info: SetupReport;
   exception: boolean;
@@ -31,6 +32,7 @@ export function SetupDialog({
   action,
   name,
   local,
+  linux = false,
   sshMultiplexing,
   info,
   exception,
@@ -108,13 +110,19 @@ export function SetupDialog({
           </p>
         ) : change ? (
           <>
+            {linux && info.adds?.length ? (
+              <p>
+                The Linux on this computer lacks {info.adds.join(", ")}. This installs that first,
+                as the administrator of that Linux.
+              </p>
+            ) : null}
             <p>
               Version {info.version}{" "}
               {local
                 ? "comes with this app"
                 : `will download on ${name} (${info.size?.toLocaleString()} bytes)`}
-              . It installs a user service that starts with the computer and can replace an existing
-              service, including one running from a checkout.
+              . It installs a user service that starts with {linux ? "Linux" : "the computer"} and
+              can replace an existing service, including one running from a checkout.
             </p>
             <p>
               Program folder <code>~/.local/share/whaleshark/server</code> or{" "}

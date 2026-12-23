@@ -27,6 +27,9 @@ export type NeedsPersonReason = "auth" | "host-key-unknown" | "host-key-changed"
 
 export const noMachine = { state: "no-machine", machine: null, socket: "" } as const;
 
+const notInstalledReasons = ["missing", "old", "no-linux", "no-systemd"] as const;
+export type NotInstalledReason = (typeof notInstalledReasons)[number];
+
 export type ServerState = typeof noMachine | MachineState;
 export type MachineState = (
   | { state: "connecting" }
@@ -43,7 +46,7 @@ export type MachineState = (
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
   | { state: "unavailable"; message: string; connectedBefore: boolean }
   | { state: "needs-person"; reason: NeedsPersonReason; message: string }
-  | { state: "not-installed"; reason: "missing" | "old" }
+  | { state: "not-installed"; reason: NotInstalledReason }
 ) & { socket: string; machine: string };
 
 /** The outcome of a request. `invalid` is a reply through the bridge that the page cannot read. */
@@ -141,7 +144,6 @@ function machineOf(value: unknown): string | undefined {
 }
 
 const needsPersonReasons: readonly unknown[] = ["auth", "host-key-unknown", "host-key-changed"];
-const notInstalledReasons: readonly unknown[] = ["missing", "old"];
 
 /** Reads a state from the bridge. Undefined when it is malformed. */
 export function readState(value: unknown): MachineState | undefined {
@@ -213,15 +215,17 @@ export function readState(value: unknown): MachineState | undefined {
             machine,
           }
         : undefined;
-    case "not-installed":
-      return notInstalledReasons.includes(state.reason)
+    case "not-installed": {
+      const reason = notInstalledReasons.find((known) => known === state.reason);
+      return reason
         ? {
             state: "not-installed",
-            reason: state.reason as "missing" | "old",
+            reason,
             socket,
             machine,
           }
         : undefined;
+    }
     default:
       return undefined;
   }

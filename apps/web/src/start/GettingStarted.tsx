@@ -1,7 +1,7 @@
 import { Check } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Agents } from "../agents/Agents";
-import { ConnectionNotice, useDesktop } from "../connection";
+import { ConnectionNotice, LinuxLifetime, useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
 import { GuideLink } from "../help";
 import { showView } from "../history/history";
@@ -76,17 +76,28 @@ export function GettingStarted() {
   const root = useSource();
   const { machines } = useMachines();
   const { localServer } = useDesktop();
-  const client = localServer === false;
-  const first = client ? machines[0]?.id : localMachine;
+  const others = machines.filter((machine) => machine.kind === "ssh");
+  const here = machines.find((machine) => machine.id === localMachine)?.state;
+  const noLinux = here?.state === "not-installed" && here.reason === "no-linux";
+  const client = localServer === false || (noLinux && others.length > 0);
+  const first = client ? others[0]?.id : localMachine;
   const source = (first ? root.forMachine?.(first) : undefined) ?? root;
   return (
     <SourceProvider source={source}>
-      <Steps client={client} machine={first ?? null} />
+      <Steps client={client} noLinux={noLinux} machine={first ?? null} />
     </SourceProvider>
   );
 }
 
-function Steps({ client, machine }: { client: boolean; machine: string | null }) {
+function Steps({
+  client,
+  noLinux,
+  machine,
+}: {
+  client: boolean;
+  noLinux: boolean;
+  machine: string | null;
+}) {
   const source = useSource();
   const connection = useConnection();
   const state = useSourceState();
@@ -158,14 +169,25 @@ function Steps({ client, machine }: { client: boolean; machine: string | null })
               {adding && <ConnectionDialog others={0} onClose={() => setAdding(false)} />}
             </div>
           ) : running ? (
-            <p className="flex items-center gap-2">
-              <Check aria-hidden className="size-4 text-done" />
-              {client ? "Connected" : "Whaleshark is running on this computer"}
-            </p>
+            <>
+              <p className="flex items-center gap-2">
+                <Check aria-hidden className="size-4 text-done" />
+                {client ? "Connected" : "Whaleshark is running on this computer"}
+              </p>
+              {!client && <LinuxLifetime />}
+            </>
           ) : checking ? (
             <p className="text-muted">Checking…</p>
           ) : (
-            <ConnectionNotice hasData={false} />
+            <>
+              <ConnectionNotice hasData={false} />
+              {noLinux && (
+                <div>
+                  <Button onClick={() => setAdding(true)}>Add a connection</Button>
+                  {adding && <ConnectionDialog others={0} onClose={() => setAdding(false)} />}
+                </div>
+              )}
+            </>
           )}
         </Section>
         <Section

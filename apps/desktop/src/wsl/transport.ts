@@ -58,9 +58,9 @@ export interface WslTransportOptions {
   env: NodeJS.ProcessEnv;
   spawn: Spawn;
   /** Read again for each command: a person can rename a system, or remove it. */
-  system(): Promise<{ ok: true; system: LinuxSystem } | { ok: false; outcome: FailureOutcome }>;
+  system: () => Promise<{ ok: true; system: LinuxSystem } | { ok: false; outcome: FailureOutcome }>;
   /** Answers a background attempt without starting Linux for it. */
-  known(): FailureOutcome | undefined;
+  known: () => FailureOutcome | undefined;
 }
 
 export function wslTransport({

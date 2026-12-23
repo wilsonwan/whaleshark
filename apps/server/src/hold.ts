@@ -100,8 +100,11 @@ export async function hold(
 export async function runHold(args: readonly string[]): Promise<void> {
   let given: string | undefined;
   try {
-    given = parseArgs({ args: [...args], options: { "data-dir": { type: "string" } }, strict: true })
-      .values["data-dir"];
+    given = parseArgs({
+      args: [...args],
+      options: { "data-dir": { type: "string" } },
+      strict: true,
+    }).values["data-dir"];
   } catch (error) {
     process.stderr.write(
       errorLine(`hold: ${(error as Error).message} (usage: hold [--data-dir <path>])`),
