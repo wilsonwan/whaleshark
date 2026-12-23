@@ -1,6 +1,9 @@
 import {
+  canGrow,
+  growth,
   maxTimelineEventBytes,
   type Cursor,
+  type GrownItem,
   type TimelineChanged,
   type TimelineItem,
   type TimelineSubscribeResult,
@@ -54,6 +57,12 @@ function items(bodies: readonly string[]): TimelineItem[] {
 
 export type TimelineListener = (change: TimelineChanged) => void;
 
+interface Subscriber {
+  listener: TimelineListener;
+  /** The items that can grow and the `rev` it was sent of each. Nothing when it takes them whole. */
+  sent: Map<string, number> | undefined;
+}
+
 /**
  * Everything here is synchronous: a subscription's reply is built and its listener attached in
  * one step, and a committed batch reaches every listener in the turn of the event loop that
@@ -62,7 +71,9 @@ export type TimelineListener = (change: TimelineChanged) => void;
 export class TimelineFeed {
   readonly #session: string;
   readonly #epoch: string;
-  #listeners = new Set<{ listener: TimelineListener }>();
+  #listeners = new Set<Subscriber>();
+  /** The latest version of each item that can grow, of those a subscriber was sent. */
+  #growing = new Map<string, TimelineItem>();
 
   constructor(session: string, epoch: string) {
     this.#session = session;
@@ -84,6 +95,7 @@ export class TimelineFeed {
     seq: number,
     cursor: Cursor | undefined,
     listener: TimelineListener,
+    takesGrown = false,
   ): { result: TimelineSubscribeResult; unsubscribe: () => void } {
     const changed =
       cursor === undefined || cursor.epoch !== this.#epoch || cursor.seq > seq
@@ -102,25 +114,62 @@ export class TimelineFeed {
     } else {
       result = { epoch: this.#epoch, seq, reset: false, items: items(changed), older: false };
     }
-    const entry = { listener };
+    const entry: Subscriber = { listener, sent: takesGrown ? new Map() : undefined };
     this.#listeners.add(entry);
-    return { result, unsubscribe: () => void this.#listeners.delete(entry) };
+    for (const item of result.items) this.#note(entry, item);
+    return {
+      result,
+      unsubscribe: () => {
+        this.#listeners.delete(entry);
+        if (this.#listeners.size === 0) this.#growing.clear();
+      },
+    };
   }
 
   /** Sends a committed batch to every subscriber, as one event, or as several of at most 8 MiB. */
   publish(batch: CommittedBatch): void {
     if (this.#listeners.size === 0) return;
     for (const part of splitBatch(batch)) {
+      const changed = items(part.bodies);
       const change: TimelineChanged = {
         session: this.#session,
         epoch: this.#epoch,
         previous: part.previous,
         seq: part.seq,
-        items: items(part.bodies),
+        items: changed,
       };
+      const growths = new Map<string, GrownItem>();
+      for (const item of changed) {
+        const before = this.#growing.get(item.id);
+        const more = before && growth(before, item);
+        if (more) growths.set(item.id, more);
+      }
       // A listener may end its own or another subscription while it is called; a Set visits only
       // the entries still in it.
-      for (const entry of this.#listeners) entry.listener(change);
+      for (const entry of this.#listeners) {
+        const { sent } = entry;
+        const grown = [...growths.values()].filter(
+          ({ item, after }) => sent?.get(item.id) === after,
+        );
+        for (const item of changed) this.#note(entry, item);
+        if (grown.length === 0) {
+          entry.listener(change);
+          continue;
+        }
+        const less = new Set(grown.map(({ item }) => item.id));
+        entry.listener({ ...change, items: changed.filter(({ id }) => !less.has(id)), grown });
+      }
+    }
+  }
+
+  #note({ sent }: Subscriber, item: TimelineItem): void {
+    if (!sent) return;
+    if (canGrow(item)) {
+      sent.set(item.id, item.rev);
+      this.#growing.set(item.id, item);
+    } else {
+      sent.delete(item.id);
+      this.#growing.delete(item.id);
     }
   }
 }

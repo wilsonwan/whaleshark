@@ -42,6 +42,7 @@ export * from "./settings.ts";
 export * from "./title-api.ts";
 export * from "./terminals.ts";
 export * from "./timeline.ts";
+export * from "./grown-items.ts";
 export * from "./timeline-sync.ts";
 export * from "./usage.ts";
 export * from "./limits.ts";

@@ -533,7 +533,8 @@ fun fetchTimeline(session: String, before: Long? = null) =
         },
     )
 
-fun subscribeTimeline(session: String, cursor: Cursor? = null) =
+/** With [whole], the server sends this subscription every item whole and none as added text. */
+fun subscribeTimeline(session: String, cursor: Cursor? = null, whole: Boolean = false) =
     SessionCall(
         SessionMethods.subscribe,
         buildJsonObject {
@@ -546,6 +547,7 @@ fun subscribeTimeline(session: String, cursor: Cursor? = null) =
                 )
                 put("cursor", directorySubscribeParams(cursor).getValue("cursor"))
             }
+            if (whole) put("whole", true)
         },
     )
 

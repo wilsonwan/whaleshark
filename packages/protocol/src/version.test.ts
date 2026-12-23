@@ -67,6 +67,7 @@ describe("compatibility", () => {
       "phones",
       "phone-names",
       "visualChecks",
+      "grown-items",
     ]);
   });
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { cursorSchema, entityIdSchema, epochSchema } from "./directory.ts";
+import { grownItemSchema } from "./grown-items.ts";
 import { safeCount } from "./messages.ts";
 import { timelineItemSchema } from "./timeline.ts";
 
@@ -21,6 +22,8 @@ export const timelineSubscribeParamsSchema = z.object({
    * is a reset.
    */
   cursor: cursorSchema.optional(),
+  /** Asks for every version whole in `items`, for a client that could not follow `grown`. */
+  whole: z.boolean().optional(),
 });
 
 export const timelineSubscribeResultSchema = z.object({
@@ -58,6 +61,12 @@ export const timelineChangedSchema = z
     seq: safeCount(),
     /** The items that changed, each whole, in its latest version, in `rev` order. */
     items: z.array(timelineItemSchema),
+    /**
+     * Other items that changed, each in its latest version, in `rev` order, without the text the
+     * receiver already has. Only with the feature `grown-items`, and only for an item whose
+     * earlier version this subscription sent before.
+     */
+    grown: z.array(grownItemSchema).optional(),
   })
   .refine((change) => change.seq > change.previous, {
     message: "expected seq to be above previous",

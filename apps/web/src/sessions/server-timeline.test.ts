@@ -1,7 +1,8 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import type { Entity, TimelineItem as ServerItem } from "@whaleshark/protocol";
+import type { Entity, GrownItem, TimelineItem as ServerItem } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop/server";
 import { connectedState, fakeServer, machine, onLocal, type FakeServer } from "../test/server";
+import type { TimelineItem } from "../timeline";
 import type { TimelineListener } from "./data";
 import { appFailures } from "./project-actions";
 import { createServerSource, subscribeRetryMs } from "./server-source";
@@ -72,7 +73,14 @@ function subscribed(
 
 function changed(
   fake: FakeServer,
-  change: { previous: number; seq: number; items: ServerItem[]; epoch?: string; session?: string },
+  change: {
+    previous: number;
+    seq: number;
+    items: ServerItem[];
+    grown?: GrownItem[];
+    epoch?: string;
+    session?: string;
+  },
   connection = 1,
 ) {
   const { epoch = "e1", session = "s1", ...rest } = change;
@@ -238,6 +246,94 @@ describe("following a timeline", () => {
     const held = vi.fn();
     source.subscribeTimeline("s1", { ...recorder().listener, held });
     expect(held).not.toHaveBeenCalled();
+  });
+
+  test("added text becomes the whole item, and text added to a version not held is asked for", async () => {
+    const { fake, source } = await live();
+    const items: TimelineItem[] = [];
+    source.subscribeTimeline("s1", {
+      item: (item) => items.push(item),
+      reload: (page) => items.push(...page.items),
+    });
+    const reply = (rev: number, text: string): ServerItem => ({
+      id: "r",
+      seq: 1,
+      rev,
+      time: 1,
+      kind: "agent",
+      author: "Agent",
+      model: null,
+      text,
+      streaming: true,
+    });
+    const more = (rev: number, text: string, after: number, length: number) => ({
+      previous: rev - 1,
+      seq: rev,
+      items: [],
+      grown: [{ item: reply(rev, text), after, dropped: 0, length }],
+    });
+    subscribed(fake, { seq: 1, reset: true, items: [reply(1, "One")] });
+    await flush();
+    changed(fake, more(2, " two", 1, 7));
+    changed(fake, more(3, " three", 2, 13));
+    expect(items.map((item) => item.kind === "agent" && item.text)).toEqual([
+      "One",
+      "One two",
+      "One two three",
+    ]);
+    expect(timelineRequests(fake)).toEqual([]);
+
+    changed(fake, more(4, " five", 3, 99));
+    expect(items).toHaveLength(3);
+    expect(timelineRequests(fake)).toEqual([
+      expect.objectContaining({
+        method: "timeline.subscribe",
+        params: { session: "s1", cursor: { epoch: "e1", seq: 3 } },
+      }),
+    ]);
+  });
+
+  test("added text that does not fit twice in a row is asked for whole until the next connection", async () => {
+    const warn = vi.spyOn(console, "warn").mockReturnValue();
+    const { fake, source } = await live();
+    source.subscribeTimeline("s1", recorder().listener);
+    const text = "A private reply";
+    const reply = (rev: number): ServerItem => ({
+      id: "r",
+      seq: 1,
+      rev,
+      time: 1,
+      kind: "agent",
+      author: "Agent",
+      model: null,
+      text,
+      streaming: true,
+    });
+    subscribed(fake, { seq: 1, reset: true, items: [reply(1)] });
+    await flush();
+    const misfit = async (rev: number) => {
+      changed(fake, {
+        previous: rev - 1,
+        seq: rev,
+        items: [],
+        grown: [{ item: reply(rev), after: rev - 1, dropped: 0, length: 1 }],
+      });
+      const params = timelineRequests(fake).at(-1)?.params;
+      subscribed(fake, { seq: rev, reset: false, items: [reply(rev)] });
+      await flush();
+      return params;
+    };
+    const cursor = (seq: number) => ({ session: "s1", cursor: { epoch: "e1", seq } });
+    expect(await misfit(2)).toEqual(cursor(1));
+    expect(warn).not.toHaveBeenCalled();
+    expect(await misfit(3)).toEqual({ ...cursor(2), whole: true });
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.lastCall?.join()).not.toContain(text);
+    fake.setState(connectedState(2));
+    await flush();
+    expect(timelineRequests(fake).at(-1)?.params).toEqual(cursor(3));
+    warn.mockRestore();
+    source.close();
   });
 
   test("a catch-up delivers its items one by one, and an event that follows on is delivered", async () => {

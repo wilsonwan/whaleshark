@@ -1,4 +1,5 @@
 import {
+  GrowingItems,
   maxCatchUpBytes,
   maxCatchUpItems,
   maxTimelineEventBytes,
@@ -74,11 +75,12 @@ function setup() {
     await tick();
     return agent.last().options.report;
   };
-  const subscribe = (session: string, cursor?: Cursor) => {
+  const subscribe = (session: string, cursor?: Cursor, takesGrown = false, whole = false) => {
     const events: TimelineChanged[] = [];
     const subscription = sessions.subscribe(
-      cursor === undefined ? { session } : { session, cursor },
+      { session, ...(cursor && { cursor }), ...(whole && { whole }) },
       (change) => events.push(change),
+      takesGrown,
     );
     return { ...subscription, events };
   };
@@ -377,6 +379,170 @@ describe("ordering", () => {
     report({ type: "item-added", key: "m", content: message("Unseen") });
     clock.advance(batchMs);
     expect(subscription.events).toHaveLength(1);
+  });
+});
+
+describe("text that grows", () => {
+  const word = "a word of the reply, ";
+  const versions = 200;
+
+  test("goes once to a subscriber that takes grown items, and whole to one that does not", async () => {
+    const { clock, start, send, subscribe, fetchAll } = setup();
+    const session = start();
+    const less = subscribe(session, undefined, true);
+    const whole = subscribe(session);
+    const report = await send(session);
+    report({ type: "item-added", key: "m", content: message(word) });
+    clock.advance(batchMs);
+    for (let version = 0; version < versions; version++) {
+      report({ type: "text-appended", key: "m", text: word });
+      clock.advance(batchMs);
+    }
+    report({ type: "turn-ended", outcome: "done" });
+
+    const items = new GrowingItems(less.result.items);
+    const made = less.events.map((change) => items.receive(change)!);
+    expect(merge(...made)).toEqual(fetchAll(session));
+    expect(merge(...whole.events.map((change) => change.items))).toEqual(fetchAll(session));
+    expect(whole.events.every((change) => change.grown === undefined)).toBe(true);
+    const envelope = 500;
+    expect(JSON.stringify(less.events).length).toBeLessThan(
+      versions * (word.length + envelope) + 10 * envelope,
+    );
+    expect(JSON.stringify(whole.events).length).toBeGreaterThan(
+      (versions * versions * word.length) / 2,
+    );
+  });
+
+  test("a version after a new subscription grows only from what that subscription sent, and never when it asks for whole items", async () => {
+    const { clock, directory, start, send, subscribe } = setup();
+    const session = start();
+    const report = await send(session);
+    report({ type: "item-added", key: "m", content: message(word.repeat(9)) });
+    clock.advance(batchMs);
+    const first = subscribe(session, undefined, true);
+    const cursor = { epoch: directory.epoch, seq: first.result.seq };
+    const behind = subscribe(session, cursor, true);
+    const whole = subscribe(session, cursor, true, true);
+    expect(behind.result.items).toEqual([]);
+    for (const text of ["one", "two"]) {
+      report({ type: "text-appended", key: "m", text });
+      clock.advance(batchMs);
+    }
+    const shape = (events: readonly TimelineChanged[]) =>
+      events.map(({ items, grown }) => [items.length, grown?.length ?? 0]);
+    expect(shape(first.events)).toEqual([
+      [0, 1],
+      [0, 1],
+    ]);
+    expect(shape(whole.events)).toEqual([
+      [1, 0],
+      [1, 0],
+    ]);
+    expect(shape(behind.events)).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+  });
+
+  test("several versions in one event come as one, and a subscriber that missed events catches up", async () => {
+    const { clock, directory, start, send, subscribe, fetchAll } = setup();
+    const session = start();
+    const { result, events, unsubscribe } = subscribe(session, undefined, true);
+    const report = await send(session);
+    const write = (...texts: string[]) => {
+      for (const text of texts) report({ type: "text-appended", key: "m", text });
+      clock.advance(batchMs);
+    };
+    report({ type: "item-added", key: "m", content: message(word.repeat(9)) });
+    clock.advance(batchMs);
+    const items = new GrowingItems(result.items);
+    const made = events.splice(0).flatMap((change) => items.receive(change)!);
+    write("one ", "two ", "three ");
+    expect(events).toHaveLength(1);
+    expect(events[0]!.grown).toMatchObject([{ item: { text: "one two three " } }]);
+    made.push(...items.receive(events[0]!)!);
+    unsubscribe();
+    write("missed ");
+    const again = subscribe(session, { epoch: directory.epoch, seq: events[0]!.seq }, true);
+    const held = new GrowingItems(again.result.items);
+    write("after");
+    expect(again.events[0]!.grown).toMatchObject([{ item: { text: "after" } }]);
+    const later = again.events.flatMap((change) => held.receive(change)!);
+    expect(merge(made, again.result.items, later)).toEqual(fetchAll(session));
+  });
+
+  test("a version that masks an earlier part comes whole", async () => {
+    const { clock, start, send, subscribe } = setup();
+    const session = start();
+    const { events } = subscribe(session, undefined, true);
+    const report = await send(session);
+    report({ type: "item-added", key: "m", content: message(word.repeat(9)) });
+    clock.advance(batchMs);
+    report({ type: "item-changed", key: "m", content: message("Other: " + word.repeat(9)) });
+    clock.advance(batchMs);
+    expect(events.at(-1)).toMatchObject({ items: [{ text: "Other: " + word.repeat(9) }] });
+    expect(events.at(-1)!.grown).toBeUndefined();
+  });
+});
+
+describe("text that grows and a given secret", () => {
+  const value = "tok-4f9a2c7e";
+  const text = "The reply says a good deal before the token comes, which is ";
+
+  async function writing(giveFirst: boolean) {
+    const { clock, start, send, sessions, subscribe, fetchAll } = setup();
+    const session = start();
+    const { result, events } = subscribe(session, undefined, true);
+    const report = await send(session);
+    const give = async () => {
+      const supplied = sessions.askForSecret(
+        session,
+        { label: "Token", reason: null },
+        new AbortController().signal,
+      );
+      const request = sessions.read({ sessions: [session] }).sessions[0]!.data.request!.id;
+      sessions.answer({ session, request, answer: { kind: "secret", value } });
+      await supplied;
+    };
+    if (giveFirst) await give();
+    report({ type: "item-added", key: "m", content: message(text) });
+    clock.advance(batchMs);
+    const items = new GrowingItems(result.items);
+    const shown = () => {
+      const made = events.splice(0).flatMap((change) => items.receive(change)!);
+      return made.findLast((item) => item.kind === "agent")?.text;
+    };
+    const append = (more: string) => {
+      report({ type: "text-appended", key: "m", text: more });
+      clock.advance(batchMs);
+    };
+    return { append, give, shown, events, stored: () => fetchAll(session) };
+  }
+
+  test("its first part is never sent, and its last part brings the mask", async () => {
+    const { append, shown, events, stored } = await writing(true);
+    expect(shown()).toBe(text);
+    append(value.slice(0, 7));
+    expect(JSON.stringify(events)).not.toContain(value.slice(0, 4));
+    append(value.slice(7) + " here");
+    expect(JSON.stringify(events)).not.toContain(value.slice(7));
+    const now = shown();
+    expect(now).toMatch(/^The reply says .* which is .+ here$/);
+    expect(now).not.toContain("4f9a");
+    expect(stored()).toContainEqual(expect.objectContaining({ text: now }));
+  });
+
+  test("a value sent before it was given is replaced in the whole text", async () => {
+    const { append, give, shown, events } = await writing(false);
+    append(value + " and more");
+    expect(shown()).toContain(value);
+    await give();
+    append(", the end");
+    expect(events.every((change) => !JSON.stringify(change).includes(value))).toBe(true);
+    const now = shown();
+    expect(now).toMatch(/ and more, the end$/);
+    expect(now).not.toContain(value);
   });
 });
 

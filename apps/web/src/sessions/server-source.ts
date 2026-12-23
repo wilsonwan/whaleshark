@@ -27,6 +27,7 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
+  GrowingItems,
   methods,
   errorCode,
   maxBranchHintCharacters,
@@ -44,8 +45,8 @@ import type {
   ServerState,
 } from "../desktop/server";
 import { receiveNotifications } from "../notifications";
+import type { TimelineItem, TimelinePage } from "../timeline";
 import { requestClosedText, type Request, type SummaryKind } from "../requests/model";
-import type { TimelineItem, TimelinePage } from "../timeline/model";
 import {
   compareArchived,
   drawerSessions,
@@ -277,6 +278,7 @@ interface Follow {
   cursor: Cursor | undefined;
   /** What the listeners have received, up to the cursor. */
   items: FollowedItems;
+  growing: GrowingItems;
   generation: number;
   state: "idle" | "subscribing" | "current";
   held: TimelineChanged[];
@@ -349,6 +351,8 @@ export function createServerSource(
   let mcp: Directory | undefined;
   let data: SourceState | undefined;
   let live = false;
+  /** How often in a row the added text of an event did not fit on this connection. */
+  let misfits = 0;
   let tooOld = false;
   let subscription = 0;
   let subscribing = false;
@@ -690,7 +694,7 @@ export function createServerSource(
     follow.held = [];
     const { cursor } = follow;
     follow.release?.();
-    const params = cursor ? { session, cursor } : { session };
+    const params = { session, ...(cursor && { cursor }), ...(misfits > 1 && { whole: true }) };
     const reply = slots?.start(() => server.request("timeline.subscribe", params));
     follow.release = reply?.cancel;
     const answered = reply ? reply.result : ask("timeline.subscribe", params);
@@ -710,6 +714,7 @@ export function createServerSource(
         const { result } = outcome;
         follow.state = "current";
         follow.cursor = { epoch: result.epoch, seq: result.seq };
+        follow.growing = new GrowingItems(result.items);
         if (page) {
           follow.seen = undefined;
           follow.items.start(page);
@@ -738,9 +743,15 @@ export function createServerSource(
     if (change.epoch !== cursor.epoch) return followTimeline(session, follow);
     if (change.seq <= cursor.seq) return;
     if (change.previous !== cursor.seq) return followTimeline(session, follow);
+    const items = follow.growing.receive(change);
+    if (!items) {
+      misfits++;
+      if (misfits === 2) console.warn("Added text did not fit twice. Reading whole items instead.");
+      return followTimeline(session, follow);
+    }
+    if (change.grown?.length && misfits < 2) misfits = 0;
     follow.cursor = { epoch: change.epoch, seq: change.seq };
-    const items: TimelineItem[] = change.items.map(timelineItem);
-    for (const item of items) deliver(follow, item);
+    for (const item of items.map(timelineItem)) deliver(follow, item);
   }
 
   function followAll() {
@@ -814,6 +825,7 @@ export function createServerSource(
     if (next.state === "connected") {
       if (next.connection !== connection) {
         connection = next.connection;
+        misfits = 0;
         retryReferences();
         live = false;
         tooOld = false;
@@ -1762,6 +1774,7 @@ export function createServerSource(
           listeners: new Set([entry]),
           cursor: before?.cursor,
           items,
+          growing: new GrowingItems(),
           generation: 0,
           state: "idle",
           held: [],

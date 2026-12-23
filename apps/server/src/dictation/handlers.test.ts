@@ -40,6 +40,7 @@ describe("the dictation methods", () => {
         "phones",
         "phone-names",
         "visualChecks",
+        "grown-items",
       ],
     });
   });
