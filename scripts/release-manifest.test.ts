@@ -7,6 +7,7 @@ import {
   payload,
   readSums,
   releaseKind,
+  withoutDownloads,
 } from "./release-manifest.ts";
 
 const version = "1.2.3";
@@ -24,7 +25,9 @@ test("the release tools read exactly the release's seven files in order", () => 
 
 test.each([version, "0.0.1-nightly.20261222.1"])("the downloads of %s name each system", (name) => {
   const address = `https://github.com/wilsonwan/whaleshark/releases/download/v${name}`;
-  expect(downloads(name)).toBe(`**Download**
+  expect(downloads(name)).toBe(`<!-- downloads -->
+
+**Download**
 
 - Android: [whaleshark-android-${name}.apk](${address}/whaleshark-android-${name}.apk)
 - Windows: [Whaleshark-Setup-${name}-x64.exe](${address}/Whaleshark-Setup-${name}-x64.exe)
@@ -32,7 +35,26 @@ test.each([version, "0.0.1-nightly.20261222.1"])("the downloads of %s name each 
 
 Chrome and Android ask before an install. That is normal for an app that is not from a store.
 
+<!-- end of downloads -->
+
 `);
+});
+
+test("the notes without the downloads keep all other text", () => {
+  expect(withoutDownloads(`${downloads(version)}The notes\n`)).toBe("The notes\n");
+  expect(withoutDownloads(`Before\n\n${downloads(version)}After`)).toBe("Before\n\nAfter");
+  expect(withoutDownloads("<!-- downloads -->\nOther words\n<!-- end of downloads -->")).toBe("");
+});
+
+test.each([
+  "",
+  "An automatic build of `main`.\n\nMerged since 1.2.2:\n",
+  "**Download**\n\n- Android: [an app](https://example.com)\n\nThe notes",
+  "<!-- downloads -->\n\nThe notes",
+  "The notes\n<!-- end of downloads -->",
+  "<!-- end of downloads -->\nThe notes\n<!-- downloads -->",
+])("notes that do not hold the whole part stay as they are: %j", (notes) => {
+  expect(withoutDownloads(notes)).toBe(notes);
 });
 
 test.each([

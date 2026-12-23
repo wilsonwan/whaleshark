@@ -72,7 +72,19 @@ private fun notesIn(reply: ByteArray, version: String): String {
     // GitHub gives null for a release that was published without notes.
     val body = release["body"] ?: JsonNull
     if (body == JsonNull) return ""
-    return (body as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw Unreadable()
+    val notes = (body as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw Unreadable()
+    return withoutDownloads(notes)
+}
+
+/** `scripts/release-manifest.ts` writes these around the links to the files of a release. */
+private const val DOWNLOADS_START = "<!-- downloads -->"
+private const val DOWNLOADS_END = "<!-- end of downloads -->"
+
+private fun withoutDownloads(notes: String): String {
+    val start = notes.indexOf(DOWNLOADS_START)
+    val end = notes.indexOf(DOWNLOADS_END, maxOf(start, 0))
+    if (start < 0 || end < 0) return notes
+    return notes.take(start) + notes.drop(end + DOWNLOADS_END.length).trimStart()
 }
 
 private fun published(version: String) = ReleaseChannel.of(version).publishes(version)
