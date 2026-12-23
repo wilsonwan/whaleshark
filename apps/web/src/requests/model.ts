@@ -244,6 +244,24 @@ export function questionAsked(details: RequestDetails, agent: string): string | 
     : null;
 }
 
+const allowEcho = /^(?:(?:allow|approve|accept|yes)(?: once)?|once)$/i;
+const denyEcho = /^(?:deny|reject|decline|no)(?: once)?$/i;
+
+/** Older servers put "Allow — " or "Deny — " before words that say the same. */
+function withoutEcho({ label, allows }: Omit<ApprovalChoice, "id">): string {
+  const echo = allows ? allowEcho : denyEcho;
+  const prefix = allows ? "Allow — " : "Deny — ";
+  if (!label.startsWith(prefix) || !echo.test(label.slice(prefix.length))) return label;
+  return allows ? "Allow once" : "Deny";
+}
+
+/** What the button of a choice says. No two of `choices` say the same. */
+export function choiceLabel(choice: ApprovalChoice, choices: readonly ApprovalChoice[]): string {
+  const label = withoutEcho(choice);
+  const same = choices.some((other) => other !== choice && withoutEcho(other) === label);
+  return same ? choice.label : label;
+}
+
 /** The choices with those that deny first and the usual one, the first that allows, last. */
 export function carefulFirst(choices: ApprovalChoices) {
   const usual = choices.find((choice) => choice.allows)!;
@@ -290,7 +308,8 @@ export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>):
     return `${byYou ? "You dismissed" : "Dismissed"} ${questions}`;
   if (record.outcome === "declined") return "You did not give a secret";
   if ("choice" in record) {
-    const { allows, label } = record.choice;
+    const { allows } = record.choice;
+    const label = withoutEcho(record.choice);
     return `You ${allows ? "allowed" : "denied"} ${approvalWords(record.details)}${choiceEnd(label)}`;
   }
   if ("trusted" in record) return `You ${record.trusted ? "trusted" : "did not trust"} a folder`;

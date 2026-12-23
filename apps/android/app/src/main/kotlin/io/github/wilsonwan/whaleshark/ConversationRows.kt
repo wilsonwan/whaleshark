@@ -17,7 +17,8 @@ internal enum class RowPart {
 /**
  * One line of the conversation. An unchanged row equals the one built from the snapshot before, so
  * that a new word redraws only the row it belongs to. The [steps] are those of a run of steps, or
- * the edits that changed files. The [pulls] are those the agent linked in one turn.
+ * the edits that changed files. Those in [waiting] wait for an answer. The [pulls] are those the
+ * agent linked in one turn.
  */
 @Immutable
 internal data class ConversationRow(
@@ -26,6 +27,7 @@ internal data class ConversationRow(
     val key: String = item.id,
     val part: RowPart = RowPart.ITEM,
     val steps: List<TimelineItem> = emptyList(),
+    val waiting: Set<String> = emptySet(),
     val pulls: List<PullLink> = emptyList(),
 )
 
@@ -41,6 +43,7 @@ internal fun conversationRows(
     items: List<TimelineItem>,
     previousKeys: Set<String> = emptySet(),
 ): List<ConversationRow> = buildList {
+    val waiting = waitingSteps(items)
     var index = 0
     fun following(joins: (ItemContent) -> Boolean): List<TimelineItem> {
         val start = index
@@ -80,6 +83,7 @@ internal fun conversationRows(
                         key = stepsKey(anchor.id),
                         part = RowPart.STEPS,
                         steps = steps,
+                        waiting = steps.map { it.id }.filterTo(HashSet()) { it in waiting },
                     )
                 )
             }

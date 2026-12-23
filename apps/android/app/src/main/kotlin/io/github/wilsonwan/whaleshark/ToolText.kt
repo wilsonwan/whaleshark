@@ -28,6 +28,8 @@ internal fun Tool.subject(display: (String) -> String = { it }): String =
         is Tool.Other -> display(summary.orEmpty())
     }
 
+internal const val WAITING = "waiting for you"
+
 internal data class ToolLine(
     val title: String,
     val status: String,
@@ -38,22 +40,31 @@ internal data class ToolLine(
         get() = listOf(title, status, end).filter(String::isNotEmpty).joinToString(", ")
 }
 
-internal fun ItemContent.ToolRun.line(): ToolLine {
-    fun verb(running: String, past: String) = if (status == ToolStatus.RUNNING) running else past
+/** The words of a step, which has not started while it [waits] for an answer. */
+internal fun ItemContent.ToolRun.line(waits: Boolean = false): ToolLine {
+    val ended = status == ToolStatus.DECLINED || status == ToolStatus.CANCELLED
+    val statusWord = status.name.lowercase()
+    fun verb(running: String, past: String, wants: String) =
+        when {
+            waits -> "Wants to $wants"
+            status == ToolStatus.RUNNING -> running
+            ended -> statusWord.replaceFirstChar(Char::uppercase)
+            else -> past
+        }
     val word =
         when (val value = tool) {
-            is Tool.Command -> verb("Running", "Ran")
+            is Tool.Command -> verb("Running", "Ran", "run")
             is Tool.Edit ->
                 when (value.changes.singleOrNull()?.change) {
-                    ChangeKind.ADDED -> verb("Creating", "Created")
-                    ChangeKind.DELETED -> verb("Deleting", "Deleted")
-                    ChangeKind.RENAMED -> verb("Renaming", "Renamed")
-                    else -> verb("Editing", "Edited")
+                    ChangeKind.ADDED -> verb("Creating", "Created", "create")
+                    ChangeKind.DELETED -> verb("Deleting", "Deleted", "delete")
+                    ChangeKind.RENAMED -> verb("Renaming", "Renamed", "rename")
+                    else -> verb("Editing", "Edited", "edit")
                 }
-            is Tool.Read -> verb("Reading", "Read")
-            is Tool.Search -> verb("Searching", "Searched")
-            is Tool.Fetch -> verb("Fetching", "Fetched")
-            is Tool.Other -> value.name
+            is Tool.Read -> verb("Reading", "Read", "read")
+            is Tool.Search -> verb("Searching", "Searched", "search")
+            is Tool.Fetch -> verb("Fetching", "Fetched", "fetch")
+            is Tool.Other -> if (waits) "Wants to use ${value.name}" else value.name
         }
     val end = buildList {
         (tool as? Tool.Command)?.exitCode?.takeIf { it != 0L }?.let { add("Exit $it") }
@@ -75,7 +86,11 @@ internal fun ItemContent.ToolRun.line(): ToolLine {
             .joinToString(" ")
     return ToolLine(
         title,
-        status.name.lowercase(),
+        when {
+            waits -> WAITING
+            ended && tool !is Tool.Other -> ""
+            else -> statusWord
+        },
         end.joinToString(", "),
         status == ToolStatus.FAILED,
     )

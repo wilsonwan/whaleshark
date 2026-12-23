@@ -1,4 +1,5 @@
 import { checkName } from "./reader";
+import { useWaitingSteps } from "./waiting";
 import { StepIcon, stepPanel, stepRow } from "./Step";
 import { Elapsed } from "./Jobs";
 import { Check, CircleMinus, Clock, X } from "lucide-react";
@@ -202,10 +203,12 @@ export function ToolLine({
       : undefined;
   const result = summary?.match(failed ? /\b[1-9]\d* failed\b/i : /\b[1-9]\d* passed\b/i)?.[0];
   const { open, trigger, panel } = useDisclosure(startsOpen || (failed && !quiet));
-  const name = toolLineName(call);
+  const waits = useWaitingSteps().has(call.id);
+  const state = waits ? "waiting" : status;
+  const name = toolLineName(call, state);
   const subject = toolSubject(tool);
 
-  const verb = toolVerb(tool, status);
+  const verb = toolVerb(tool, state);
 
   const row = (
     <>
@@ -213,7 +216,7 @@ export function ToolLine({
       <span
         className={cx(
           "max-w-[35%] truncate",
-          tool.kind !== "other" && !endedWords[status] && "sr-only",
+          tool.kind !== "other" && !waits && !endedWords[status] && "sr-only",
         )}
       >
         <Revealed text={verb} />
@@ -238,7 +241,7 @@ export function ToolLine({
           </span>
         ) : null}
       </span>
-      {status === "running" ? (
+      {waits ? null : status === "running" ? (
         <span className="shrink-0 text-muted">
           <Elapsed start={call.time} />
         </span>

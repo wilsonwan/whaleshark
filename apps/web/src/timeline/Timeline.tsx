@@ -13,6 +13,7 @@ import { SendAgainProvider, sendAgain } from "./send-again";
 import { createMotion } from "./motion";
 import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
+import { useWaitingStepsOf, WaitingStepsProvider } from "./waiting";
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import {
   Fragment,
@@ -192,6 +193,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const pulls = useMemo(() => (session.links ? openedPulls(items) : []), [session.links, items]);
   const [links, setLinks] = useState<SessionLinks | null>(null);
   const placed = useMemo(() => withPulls(shown, pulls), [shown, pulls]);
+  const waiting = useWaitingStepsOf(items);
   const asking = rows.find((row) => row.kind === "request")?.item;
   const known =
     asking?.kind === "request" && asking.request === request?.id ? asking.details : undefined;
@@ -690,7 +692,11 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                     <QuoteContext.Provider value={canQuote ? quote : null}>
                       <ReadingSession.Provider value={reading}>
                         <SubagentStopContext.Provider value={stop}>
-                          <SendAgainProvider value={again}>{placed.map(showRow)}</SendAgainProvider>
+                          <SendAgainProvider value={again}>
+                            <WaitingStepsProvider value={waiting}>
+                              {placed.map(showRow)}
+                            </WaitingStepsProvider>
+                          </SendAgainProvider>
                         </SubagentStopContext.Provider>
                       </ReadingSession.Provider>
                     </QuoteContext.Provider>

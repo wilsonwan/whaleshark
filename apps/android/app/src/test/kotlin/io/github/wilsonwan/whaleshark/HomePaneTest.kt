@@ -98,6 +98,18 @@ class HomePaneTest : ShellFixture() {
     }
 
     @Test
+    fun nothingIsSaidOfAConnectionWhileItsServerIsInstalled() {
+        val connecting =
+            source("studio", state = MachineState.Connecting(person = false))
+                .copy(directory = DirectorySnapshot(null, emptyMap()))
+        show(connecting)
+        compose.onNodeWithText("Connecting…").assertExists()
+        show(connecting.copy(installs = true))
+        compose.onNodeWithText("Connecting…").assertDoesNotExist()
+        compose.onNodeWithText("Sessions appear here", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun oneListHoldsEveryConnectionAndNamesThemOnlyWhenThereAreSeveral() {
         val here = source("studio", project, "s" to session(SessionState.DONE, 10, title = "Old"))
         show(here)

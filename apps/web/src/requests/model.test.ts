@@ -11,6 +11,7 @@ import {
   type ApprovalDetails,
   type RequestRecord,
   shownHunks,
+  choiceLabel,
 } from "./model";
 
 const allow = { id: "yes", label: "Yes", allows: true } as const;
@@ -101,6 +102,25 @@ describe("titles", () => {
   });
 });
 
+test("a button does not say the same twice, unless two would read the same", () => {
+  const labels = (...given: [label: string, allows: boolean][]) => {
+    const choices = given.map(([label, allows], i) => ({ id: String(i), label, allows }));
+    return choices.map((choice) => choiceLabel(choice, choices));
+  };
+  expect(labels(["Allow — Allow once", true], ["Deny — Deny", false])).toEqual([
+    "Allow once",
+    "Deny",
+  ]);
+  const more = "Allow — Yes, and accept all edits from now on";
+  expect(labels([more, true], ["Deny", false])).toEqual([more, "Deny"]);
+  const twice = ["Allow — Yes", "Allow — Once", "Allow — Yes, and tests"];
+  expect(labels(...twice.map((label): [string, boolean] => [label, true]))).toEqual(twice);
+  expect(labels(["Allow — Deny", true], ["Deny — Allow", false])).toEqual([
+    "Allow — Deny",
+    "Deny — Allow",
+  ]);
+});
+
 describe("how a request ended", () => {
   const approval = details(approvalRequest());
   const questions = details(questionRequest());
@@ -111,6 +131,7 @@ describe("how a request ended", () => {
     expect(chose("Allow once", true)).toBe("You allowed a command once");
     expect(chose("Allow for this session", true)).toBe("You allowed a command for this session");
     expect(chose("Deny", false)).toBe("You denied a command");
+    expect(chose("Deny — No", false)).toBe("You denied a command");
     expect(chose("Allow — Yes, and tests", true)).toBe(
       "You allowed a command: “Allow — Yes, and tests”",
     );

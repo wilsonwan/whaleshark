@@ -6,6 +6,7 @@ import { TimelineEntry } from "./Items";
 import { rowKey } from "./keep-rows";
 import type { Mode } from "./reader";
 import { activityOf, failedSteps, itemsOf, type StepRow, type WorkRow } from "./work";
+import { useWaitingSteps } from "./waiting";
 import { WorkLine } from "./WorkLine";
 
 export interface RowLook {
@@ -92,6 +93,7 @@ export const WorkView = memo(function WorkView({
   toggled: ReadonlyMap<string, boolean>;
   onToggle: (steps: readonly StepRow[], open: boolean) => void;
 }) {
+  const waiting = useWaitingSteps();
   const items = steps.flatMap(itemsOf);
   const chosen = items.find((item) => toggled.has(item.id));
   const open = chosen
@@ -101,7 +103,7 @@ export const WorkView = memo(function WorkView({
     <>
       <WorkLine
         steps={steps}
-        live={working && (newest || activityOf(steps) !== null)}
+        live={working && (newest || activityOf(steps, waiting) !== null)}
         since={since}
         open={open}
         onToggle={() => onToggle(steps, !open)}

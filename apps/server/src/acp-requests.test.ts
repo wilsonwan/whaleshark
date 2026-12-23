@@ -449,10 +449,64 @@ test.each([{ status: "completed" }, { status: "failed" }, { rawInput: { command:
   },
 );
 
+test("a button says what it does, and the agent's words only where two would read the same", () => {
+  const { requests, approval } = harness();
+  const labels = (...choices: [kind: string, name: string][]) => {
+    const options = choices.map(([kind, name], i) => ({ kind, name, optionId: `o${i}` }));
+    void requests.permission(0, ask({ title: "Run" }, options), false, false, false);
+    return approval().choices.map((choice) => choice.label);
+  };
+  expect(labels(["allow_once", "Allow once"], ["reject_once", "Deny"])).toEqual([
+    "Allow once",
+    "Deny",
+  ]);
+  expect(labels(["allow_once", "Yes"], ["allow_once", "Yes"], ["reject_once", "No"])).toEqual([
+    "Allow once — Yes",
+    "Allow once — Yes (2)",
+    "Deny",
+  ]);
+  for (const [yes, no] of [
+    ["Yes", "No"],
+    ["Allow", "Reject"],
+    ["Once", "Decline."],
+    ["Yes, allow once", "Reject once"],
+    ["", ""],
+  ] as const)
+    expect(labels(["allow_once", yes], ["reject_once", no])).toEqual(["Allow once", "Deny"]);
+  requests.end();
+});
+
+test("a button keeps the agent's words when they say more than yes or no", () => {
+  const { requests, approval } = harness();
+  const labels = (yes: [kind: string, name: string], no: string) => {
+    const options = [
+      { kind: yes[0], name: yes[1], optionId: "yes" },
+      { kind: "reject_once", name: no, optionId: "no" },
+    ];
+    void requests.permission(0, ask({ title: "Edit" }, options), false, false, false);
+    return approval().choices.map((choice) => choice.label);
+  };
+  expect(
+    labels(["allow_once", "Yes, and accept all edits from now on"], "No, and stop the session"),
+  ).toEqual(["Allow — Yes, and accept all edits from now on", "Deny — No, and stop the session"]);
+  expect(labels(["allow_once", "Always allow"], "Allow")).toEqual([
+    "Allow — Always allow",
+    "Deny — Allow",
+  ]);
+  expect(labels(["allow_always", "Always allow"], "No")[0]).toBe(
+    "Allow (the agent will remember this)",
+  );
+  expect(labels(["allow_always", "Allow this folder"], "No")[0]).toBe(
+    "Allow — Allow this folder (the agent will remember this)",
+  );
+  requests.end();
+});
+
 test("choice effects, whitespace and hidden characters stay visible", () => {
   const { requests, approval } = harness();
   const choices = [
     { kind: "allow_once", optionId: "a", name: "Deny\u202e" },
+    { kind: "allow_once", optionId: "c", name: "Now" },
     { kind: "allow_unknown", optionId: "u", name: "Not a choice" },
     { kind: "reject_once", optionId: "b", name: "Allow\u200b" },
   ];
@@ -466,6 +520,7 @@ test("choice effects, whitespace and hidden characters stay visible", () => {
   expect(approval().title).toBe("  Save[U+202E] here\r\n ");
   expect(approval().choices.map((c) => c.label)).toEqual([
     "Allow — Deny[U+202E]",
+    "Allow — Now",
     "Deny — Allow[U+200B]",
   ]);
   requests.end();

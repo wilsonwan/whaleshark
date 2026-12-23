@@ -372,19 +372,22 @@ private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawB
     )
 }
 
-/** What an approval is about, in full, in a box that scrolls by itself. */
+/** What an approval is about, in full. Edits, which can be long, scroll in a box of their own. */
 @Composable
-private fun Subject(subject: ApprovalSubject) =
+private fun Subject(subject: ApprovalSubject) {
+    val box =
+        if (subject is Tool.Edit)
+            Modifier.clip(MaterialTheme.shapes.medium)
+                .heightIn(max = tallestSubject)
+                .verticalScroll(rememberScrollState())
+        else Modifier
     Column(
-        Modifier.fillMaxWidth()
-            .testTag("request-subject")
-            .clip(MaterialTheme.shapes.medium)
-            .heightIn(max = tallestSubject)
-            .verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().testTag("request-subject").then(box),
         Arrangement.spacedBy(6.dp),
     ) {
         RequestSubject(subject)
     }
+}
 
 @Composable
 internal fun Explained(text: String) =
@@ -527,10 +530,11 @@ private fun AnswerButton(
 /** The first choice that denies and the first that allows stand side by side, the rest under. */
 @Composable
 private fun ApprovalButtons(
-    choices: List<ApprovalChoice>,
+    offered: List<ApprovalChoice>,
     enabled: Boolean,
     choose: (ApprovalChoice) -> Unit,
 ) {
+    val choices = remember(offered) { offered.inWords() }
     val deny = choices.firstOrNull { !it.allows }
     val allow = choices.firstOrNull { it.allows }
     @Composable

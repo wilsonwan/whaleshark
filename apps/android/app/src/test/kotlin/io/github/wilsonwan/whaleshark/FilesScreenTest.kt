@@ -195,7 +195,7 @@ class FilesScreenTest : ShellFixture() {
         tap("match-0-0")
         settle()
         compose.awaitNodes(hasTestTag("line-75"))
-        tag("line-75").assertIsDisplayed()
+        tag("line-75").assertIsDisplayed().assert(hasAnyDescendant(hasText(" 75  ")))
         tag("line-1").assertDoesNotExist()
         tag("file-lines").performScrollToIndex(81)
         version = "new"

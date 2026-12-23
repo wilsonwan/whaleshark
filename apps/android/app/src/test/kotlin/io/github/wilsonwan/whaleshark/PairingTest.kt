@@ -154,6 +154,9 @@ class PairingTest {
         assertEquals(Triple("ann", "work", "2222"), parts("work:2222"))
         assertEquals(Triple("sam", "fe80::1", "22"), parts("sam@fe80::1"))
         assertEquals(Triple("sam", "::1", "23"), parts("sam@[::1]:23"))
+        assertEquals(Triple("sam", "fe80::", "22"), parts("sam@fe80::"))
+        assertEquals(Triple("ann", "fe80::", "22"), parts("[fe80::]"))
+        assertEquals(Triple("ann", "work", "22"), parts("work:"))
         assertEquals(Triple("ann", "work", "22"), parts("@work"))
         assertEquals(Triple("ann", "", "22"), parts(""))
     }

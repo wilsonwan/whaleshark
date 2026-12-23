@@ -190,7 +190,10 @@ describe("an approval", () => {
     const reason = within(region).getByText("Check the page");
     const tool = within(region).getByText("browser_navigate");
     expect(reason.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(region.querySelector("pre")?.textContent).toBe('{ "url": "https://x" }');
+    expect(within(region).getByText("Url").nextElementSibling?.textContent).toBe("https://x");
+    const details = within(region).getByText("Details").closest("details")!;
+    expect(details.open).toBe(false);
+    expect(details.querySelector("pre")?.textContent).toBe('{ "url": "https://x" }');
   });
 });
 
