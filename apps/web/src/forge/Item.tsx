@@ -20,6 +20,7 @@ import { showView } from "../history/history";
 import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
+import { useListBeside } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
 import { registerActions, repositoryKey, setShownNumber, showListOf } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
@@ -56,7 +57,9 @@ export function Item({
   onRefresh?: () => void;
 }) {
   const access = useForge();
+  const besideList = useListBeside();
   const { forge, view, redirect, scoped } = access;
+  const backShown = !scoped && !besideList;
   const [detail, setDetail] = useState<{
     source: Reply<"issue" | "pullRequest" | "run">;
     row: Detail;
@@ -107,20 +110,10 @@ export function Item({
     window.addEventListener("focus", see);
     return () => window.removeEventListener("focus", see);
   }, [seenNumber, seenAt]);
-  const page = useRef<HTMLDivElement>(null);
+  const { onRead } = access;
   useEffect(() => {
-    if (scoped) return;
-    const leave = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (page.current?.querySelector("[data-forge-form]")) return;
-      if (document.querySelector("[role='dialog'], [role='menu'], [role='listbox']")) return;
-      showListOf(view);
-    };
-    window.addEventListener("keydown", leave);
-    return () => window.removeEventListener("keydown", leave);
-  }, [scoped, view]);
+    if (detail) onRead?.({ repository: detail.repository, row: detail.row });
+  }, [detail, onRead]);
   useLayoutEffect(() => {
     if (row && "stateReason" in row) rememberIssue(view.project, row);
   }, [row, view.project]);
@@ -207,7 +200,7 @@ export function Item({
   useLayoutEffect(() =>
     scoped
       ? undefined
-      : registerActions({
+      : registerActions("item", {
           refresh,
           external: url ? () => window.open(url, "_blank", "noopener,noreferrer") : undefined,
           start: startable ? proposal.start : undefined,
@@ -256,10 +249,10 @@ export function Item({
   );
   const slots = useMemo(() => ({ primary, more, claimPrimary }), [primary, more, claimPrimary]);
   return (
-    <div ref={page} className="@container flex flex-col gap-3">
+    <div className="@container flex flex-col gap-3">
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-start gap-x-2 gap-y-2">
-          {!scoped && (
+          {backShown && (
             <IconButton
               label="Show list"
               tooltip="Back to the list"
@@ -324,7 +317,7 @@ export function Item({
           </div>
           {row && (
             <div className="order-2 min-w-0 basis-full @2xl:order-none">
-              <ItemMeta row={row} indent={!scoped} />
+              <ItemMeta row={row} indent={backShown} />
             </div>
           )}
         </div>

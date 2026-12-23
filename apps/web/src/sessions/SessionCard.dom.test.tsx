@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { restoreRealTimers } from "../test/timers";
-import { cardDelay } from "./hover-card";
+import { cardDelay } from "../ui/hover-card";
 import { rememberIssue, linkIssue } from "./issue-link";
 import { createMockSource } from "./mock";
 import type { Session } from "./model";
@@ -21,7 +21,7 @@ function start(sessions: Session[], links?: string) {
 }
 
 const row = (title: string) => screen.getByRole("button", { name: new RegExp(`^${title},`) });
-const card = () => document.querySelector<HTMLElement>("[data-session-card]");
+const card = () => document.querySelector<HTMLElement>("[data-hover-card]");
 const opened = () => waitFor(() => expect(card()).toBeTruthy(), { timeout: cardDelay * 4 });
 const over = (title: string) =>
   fireEvent.pointerOver(row(title), { pointerType: "mouse", buttons: 0 });
@@ -118,7 +118,7 @@ test("it moves at once to the next row, and closes on leaving, a key, a press an
   over("One");
   await opened();
   over("Two");
-  expect(card()!.dataset.sessionCard).toBe("b");
+  expect(card()!.dataset.hoverCard).toBe("b");
   fireEvent.pointerOver(screen.getByRole("heading", { name: "Recent" }));
   await waitFor(() => expect(card()).toBeNull());
   for (const close of [

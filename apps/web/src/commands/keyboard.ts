@@ -19,7 +19,7 @@ export function handleShortcut(event: KeyboardEvent) {
       !event.target.closest("[data-forge]") ||
       (command.id === "forge.search" &&
         document.querySelector("[data-forge-log]") &&
-        !event.target.closest("[data-forge-log]")) ||
+        !event.target.closest('[data-forge-log], [data-column="list"]')) ||
       !command.available() ||
       document.querySelector('[role="dialog"]:not([data-ending-style])'))
   )

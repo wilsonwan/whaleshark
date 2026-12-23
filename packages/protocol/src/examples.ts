@@ -816,7 +816,7 @@ const directoryChanged = [
             pending: 1,
             watch: { state: "on", wakes: 1 },
           },
-          links: { pulls: 3, issues: 1, state: "attention" },
+          links: { pulls: 3, issues: 1, state: "attention", ready: true },
         },
         "Fix the build",
       ),

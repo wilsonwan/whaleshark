@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { pullRequestLook } from "../sessions";
+import { linkedPullColor, pullRequestLook } from "../sessions";
 import { sampleLinks } from "../sessions/sample-links";
 import { linkColors } from "../ui/github";
 import { attentionColor, linkInput, linkKey, pullFacts, type LinkCounts } from "./words";
@@ -13,11 +13,15 @@ const look = (links?: Partial<LinkCounts>) =>
 
 test("one pull request looks the same with and without the server's links, but for what needs a person", () => {
   expect(look({})).toEqual(look());
-  expect(look()).toMatchObject({ text: "#9", color: linkColors.open });
+  expect(look()).toMatchObject({ text: "#9", color: linkColors.draft });
   expect(look({ state: "attention" })).toMatchObject({
     text: "#9",
     color: attentionColor,
     description: "pull request 9, open, checks passed, needs attention",
+  });
+  expect(look({ state: "attention", ready: true })).toMatchObject({
+    color: linkColors.open,
+    description: "pull request 9, open, checks passed, ready to merge",
   });
   expect(look({ state: "failed" })).toMatchObject({
     color: linkColors.closed,
@@ -26,8 +30,8 @@ test("one pull request looks the same with and without the server's links, but f
 });
 
 test("several show their count in the colour of the state, and an unknown state only the count", () => {
-  const shown = (state: string | null) => {
-    const { text, color, description } = look({ pulls: 3, state });
+  const shown = (state: string | null, ready?: true) => {
+    const { text, color, description } = look({ pulls: 3, state, ready });
     return [text, color, description];
   };
   expect(shown("failed")).toEqual([
@@ -36,8 +40,13 @@ test("several show their count in the colour of the state, and an unknown state 
     "3 pull requests, failed checks or conflicts",
   ]);
   expect(shown("attention")).toEqual(["3", attentionColor, "3 pull requests, needs attention"]);
-  expect(shown("running")).toEqual(["3", linkColors.open, "3 pull requests, checks running"]);
-  expect(shown("open")).toEqual(["3", linkColors.open, "3 pull requests, open"]);
+  expect(shown("attention", true)).toEqual([
+    "3",
+    linkColors.open,
+    "3 pull requests, ready to merge",
+  ]);
+  expect(shown("running")).toEqual(["3", linkColors.draft, "3 pull requests, checks running"]);
+  expect(shown("open")).toEqual(["3", linkColors.draft, "3 pull requests, open"]);
   expect(shown("done")).toEqual(["3", linkColors.merged, "3 pull requests, merged or closed"]);
   expect(shown("constructor")).toEqual(["3", linkColors.draft, "3 pull requests"]);
 });
@@ -72,6 +81,26 @@ test("a pull request says what stands in its way first, and a merged one only th
   ]);
   expect(words({ state: "merged", conflict: true })).toEqual(["Merged"]);
   expect(words({ checks: { ...pull!.checks, summary: "none" }, review: "from-later" })).toEqual([]);
+});
+
+test("a linked pull request is green only when it is ready to merge", () => {
+  const [pull] = sampleLinks(0).pulls;
+  const color = (fields: object) =>
+    linkedPullColor({
+      ...pull!,
+      state: "open",
+      urgency: "open",
+      review: null,
+      reviewRequested: false,
+      ready: false,
+      ...fields,
+    });
+  expect(color({})).toBe(linkColors.draft);
+  expect(color({ urgency: "attention", ready: true })).toBe(linkColors.open);
+  expect(color({ urgency: "attention", ready: true, reviewRequested: true })).toBe(attentionColor);
+  expect(color({ urgency: "attention", review: "changes-requested" })).toBe(attentionColor);
+  expect(color({ urgency: "failed" })).toBe(linkColors.closed);
+  expect(color({ state: "merged", urgency: "done" })).toBe(linkColors.merged);
 });
 
 test("the owner and name of a repository match in any case, and an issue is not a pull request", () => {

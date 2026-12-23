@@ -1,3 +1,4 @@
+import type { SessionPullLink } from "@whaleshark/protocol";
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
 import { attentionColor, linksDescription, linkState } from "../links/words";
 import { linkColors } from "../ui/github";
@@ -24,21 +25,24 @@ export function pullRequestDescription({ number, state, checks, failed, pending,
   return `pull request ${number}, ${state}, ${status[checks]}${suffix}`;
 }
 
-/** The colour of one linked pull request. An unknown urgency looks as if it were open. */
-export function linkedPullColor({ state, urgency }: { state: Summary["state"]; urgency: string }) {
-  if (state !== "open") return linkColors[state];
-  if (urgency === "running") return linkColors.draft;
-  return linkState(urgency)?.color ?? linkColors.open;
+/** The colour of one linked pull request: green only when it is ready to merge. */
+export function linkedPullColor(
+  pull: Pick<SessionPullLink, "state" | "urgency" | "review" | "reviewRequested" | "ready">,
+) {
+  if (pull.state !== "open") return linkColors[pull.state];
+  if (pull.urgency === "failed") return linkColors.closed;
+  if (pull.review === "changes-requested" || pull.reviewRequested) return attentionColor;
+  return pull.ready ? linkColors.open : (linkState(pull.urgency)?.color ?? linkColors.draft);
 }
 
-/** The colour of a session's pull requests in a list: only what ended, waits or fails stands out. */
+/** The colour of a session's pull requests in a list: only what ended, waits, fails or is ready stands out. */
 function markColor({ pullRequest: pr, links }: Pick<Session, "pullRequest" | "links">) {
-  const { state } = links ?? {};
+  const { state, ready } = links ?? {};
   if (state === "failed" || (pr?.checks === "failed" && pr.state === "open"))
     return linkColors.closed;
+  if (ready) return linkColors.open;
   if (state === "attention") return attentionColor;
-  if (state === "running" || pr?.checks === "pending") return linkColors.draft;
-  if (pr && !(links && links.pulls > 1)) return linkColors[pr.state];
+  if (pr && pr.state !== "open" && !(links && links.pulls > 1)) return linkColors[pr.state];
   return linkState(state ?? null)?.color ?? linkColors.draft;
 }
 
@@ -47,7 +51,7 @@ export function pullRequestMark(session: Pick<Session, "pullRequest" | "links">)
   const look = pullRequestLook(session);
   if (!look) return null;
   const count = session.links?.pulls ?? 1;
-  return { ...look, count: count > 1 ? count : null, color: markColor(session) };
+  return { ...look, count: count > 1 ? count : null };
 }
 
 const checkColors = {
@@ -67,27 +71,24 @@ export function pullRequestLook({
       Icon: GitPullRequest,
       icon: links.state ?? "unknown",
       text: String(links.pulls),
-      color: linkState(links.state)?.color ?? linkColors.draft,
+      color: markColor({ pullRequest: pr, links }),
       dot: null,
       description: linksDescription(links),
     };
   if (!pr) return null;
-  const { state } = links ?? {};
+  const { state, ready } = links ?? {};
   return {
     Icon: pullRequestIcons[pr.state],
     icon: pr.state,
     text: "#" + pr.number,
-    color:
-      state === "failed"
-        ? linkColors.closed
-        : state === "attention"
-          ? attentionColor
-          : linkColors[pr.state],
+    color: markColor({ pullRequest: pr, links }),
     dot: checkColors[pr.checks],
     description:
       pullRequestDescription(pr) +
-      (state === "attention" || (state === "failed" && pr.checks !== "failed")
-        ? ", " + linkState(state)!.words
-        : ""),
+      (ready
+        ? ", ready to merge"
+        : state === "attention" || (state === "failed" && pr.checks !== "failed")
+          ? ", " + linkState(state)!.words
+          : ""),
   };
 }

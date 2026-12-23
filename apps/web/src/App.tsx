@@ -1,8 +1,4 @@
-import {
-  createForgeNavigation,
-  setForgeNavigation,
-  type ForgeNavigation,
-} from "./forge/navigation";
+import { createForgeNavigation, setForgeNavigation, type ForgeNavigation } from "./forge";
 import type { Workspace } from "./machines/workspace";
 import { SpeechSourcesContext } from "./dictation/place";
 import { DictationProvider } from "./dictation/source";

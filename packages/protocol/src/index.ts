@@ -30,6 +30,7 @@ export * from "./projects.ts";
 export * from "./clones.ts";
 export * from "./links.ts";
 export * from "./pull-requests.ts";
+export * from "./ready-to-merge.ts";
 export * from "./reader.ts";
 export * from "./read-aloud.ts";
 export * from "./server-version.ts";

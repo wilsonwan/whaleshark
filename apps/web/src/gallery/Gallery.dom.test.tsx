@@ -25,6 +25,7 @@ const issueComponents = [
   "Row",
   "Section heading",
   "Card that needs the owner",
+  "List with details",
 ];
 
 const rendered: Record<string, (section: HTMLElement) => Element[]> = {
@@ -50,6 +51,8 @@ const rendered: Record<string, (section: HTMLElement) => Element[]> = {
   "Section heading": (section) => within(section).getAllByRole("heading", { name: "Yours" }),
   "Card that needs the owner": (section) =>
     within(section).getAllByRole("region", { name: "Run this command?" }),
+  "List with details": (section) =>
+    within(section).getAllByRole("list", { name: "Sample sessions" }),
 };
 
 test("the gallery shows every base component, colour token, type role and radius, with controls for the mode, font preset and UI scale", () => {

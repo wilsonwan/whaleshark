@@ -6,6 +6,13 @@ export function showEverythingInForge() {
   rememberShow("issues", "everything");
 }
 
+/** The item the Forge shows, or its list when nothing is chosen. */
+export function forgeColumn(name?: "list" | "detail") {
+  const page = screen.getByRole("region", { name: "Forge" });
+  const column = (which: string) => page.querySelector<HTMLElement>(`[data-column="${which}"]`);
+  return (name ? column(name) : (column("detail") ?? column("list"))) ?? page;
+}
+
 /** Opens Work on this in the Forge item and picks the entry, or the first entry. */
 export async function workOnThis(entry?: string | RegExp) {
   const region = screen.getByRole("region", { name: "Forge" });

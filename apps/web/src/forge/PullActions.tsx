@@ -12,6 +12,7 @@ import type { LineSelection } from "../diff";
 import { splitId } from "../sessions";
 import { Button } from "../ui/Button";
 import { registerWrites, repositoryKey } from "./navigation";
+import { asksYou } from "./row-words";
 import { useForge } from "./reads";
 import { useReviewGuard } from "./review-guard";
 import { remember, type Work } from "./work";
@@ -266,7 +267,7 @@ export function PullActions({
   }
   const unmerged = p.state === "open" || p.state === "draft";
   const next =
-    unmerged && !!checks.login && p.requestedReviewers.some((r) => r.login === checks.login)
+    unmerged && asksYou(p, checks.login)
       ? "review"
       : merge &&
           (p.mergeable === "clean" || p.mergeable === "unstable") &&

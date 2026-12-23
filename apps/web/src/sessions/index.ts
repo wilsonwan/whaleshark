@@ -68,12 +68,12 @@ export {
   ok,
   type Outcome,
 } from "./project-actions";
-export { pullRequestIcons, pullRequestLook } from "./pull-request-look";
+export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
 export { ready } from "./ready";
 export { matchingSessions, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
 export { families, type Families, runningBelow, sessionTitle } from "./subagents";
-export { agoText, untilText } from "./time";
+export { agoText, sinceText, untilText } from "./time";
 export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";

@@ -1,4 +1,9 @@
-import type { LinkRepository, LinksSummary, PullRequestSummary } from "@whaleshark/protocol";
+import {
+  isReadyToMerge,
+  type LinkRepository,
+  type LinksSummary,
+  type PullRequestSummary,
+} from "@whaleshark/protocol";
 import type { ForgeRepository, PullDetails, PullRequest } from "./forge.ts";
 import { repositoryKey } from "./repository-key.ts";
 
@@ -62,15 +67,24 @@ export function isOpen({ state }: { state: PullRequest["state"] }) {
   return state === "open" || state === "draft";
 }
 
-export function isReady({ state, details }: Pick<PullPlace, "state" | "details">) {
-  return state === "open" && details.mergeable === "clean";
+export function isReady({
+  state,
+  checks,
+  details,
+}: Pick<PullPlace, "state" | "checks" | "details">) {
+  const { mergeable = "unknown", review = null } = details;
+  return isReadyToMerge({ state, mergeable, checks, review });
+}
+
+function waitsForPerson({ details }: Pick<PullPlace, "details">) {
+  return details.review === "changes-requested" || !!details.reviewRequested;
 }
 
 export function urgencyOf(pull: Pick<PullPlace, "state" | "checks" | "details">): Urgency {
   const { checks, details } = pull;
   if (!isOpen(pull)) return "done";
   if (checks === "failed" || details.mergeable === "conflicting") return "failed";
-  if (isReady(pull) || details.review === "changes-requested" || details.reviewRequested)
+  if ((pull.state === "open" && details.mergeable === "clean") || waitsForPerson(pull))
     return "attention";
   return checks === "pending" ? "running" : "open";
 }
@@ -204,11 +218,12 @@ export function linksSummary(
 ): LinksSummary | undefined {
   if (!pulls.length && !issues) return undefined;
   const ranks = pulls.map((pull) => urgencies.indexOf(urgencyOf(pull)));
-  return {
-    pulls: pulls.length,
-    issues,
-    state: ranks.length ? urgencies[Math.min(...ranks)]! : null,
-  };
+  const state = ranks.length ? urgencies[Math.min(...ranks)]! : null;
+  const ready =
+    state !== "failed" &&
+    pulls.some(isReady) &&
+    !pulls.some((pull) => isOpen(pull) && waitsForPerson(pull));
+  return { pulls: pulls.length, issues, state, ...(ready && { ready }) };
 }
 
 export type PullSummaries = {

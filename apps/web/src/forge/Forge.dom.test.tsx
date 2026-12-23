@@ -13,7 +13,7 @@ import { createMockForgeSource } from "./mock-source";
 import { accumulate } from "./List";
 import { appendComments } from "./Comments";
 import type { Reply, ForgeSource } from "./source";
-import { showEverythingInForge, workOnThis, actionButton } from "../test/forge";
+import { showEverythingInForge, workOnThis, actionButton, forgeColumn } from "../test/forge";
 import { draftFor, newSessionKey } from "../composer/drafts";
 import { createMachinesStore } from "../machines/store";
 import { mergedSource } from "../sessions/merged-source";
@@ -47,7 +47,7 @@ describe("lists, search and items", () => {
   };
   const change = async (name: string, value: string) => {
     await act(async () => {
-      fireEvent.change(within(region()).getByLabelText(name), { target: { value } });
+      fireEvent.change(screen.getByLabelText(name, { selector: "input" }), { target: { value } });
     });
   };
   function setup() {
@@ -67,10 +67,8 @@ describe("lists, search and items", () => {
     expect(fireEvent.keyDown(outside, { key: "F5" })).toBe(true);
     expect(fireEvent.keyDown(outside, { key: "f", ctrlKey: true })).toBe(true);
     await click(outside);
-    expect(document.activeElement).toBe(
-      within(region()).getByRole("list", { name: "Pull requests (30)" }),
-    );
-    expect(within(region()).getByRole("tablist")).toBeTruthy();
+    expect(document.activeElement).toBe(within(region()).getByRole("list", { name: "PRs (30)" }));
+    expect(within(region()).getByRole("group", { name: "Forge lists" })).toBeTruthy();
     expect(list).toHaveBeenCalledExactlyOnceWith({
       limit: 30,
       filter: { state: "open", sort: "updated" },
@@ -222,7 +220,7 @@ describe("lists, search and items", () => {
     list.mockResolvedValueOnce(failed("No remote", "not_on_forge"));
     await click(button("Try again"));
     expect(region().textContent).toContain("Only GitHub is supported for now.");
-    expect(within(region()).queryByRole("tablist")).toBeNull();
+    expect(within(region()).queryByRole("group", { name: "Forge lists" })).toBeNull();
     expect(within(region()).getByLabelText("Project")).toBeTruthy();
   });
   test("run details use the run id, reject unsafe links and bypass the cache on refresh", async () => {
@@ -279,12 +277,12 @@ describe("lists, search and items", () => {
     await command("issues");
     await click(row(1));
     const mark = '[data-hidden-character="U+200B"]';
-    const related = within(region()).getAllByRole("button", { name: /^#\d+ / });
+    const related = within(forgeColumn("detail")).getAllByRole("button", { name: /^#\d+ / });
     expect(related).toHaveLength(50);
     expect(related[0]?.querySelector(mark)).toBeTruthy();
     expect(related[0]?.textContent).toContain("**hidden**");
     await click(within(region()).getByRole("tab", { name: "Activity" }));
-    const article = region().querySelector("article")!;
+    const article = forgeColumn("detail").querySelector("article")!;
     expect(article.querySelector("p")?.querySelector(mark)).toBeTruthy();
     expect(article.querySelector("p")?.textContent).toContain("**hidden**");
     expect(article.querySelector("strong")?.textContent).toBe("hidden");
@@ -344,6 +342,67 @@ describe("lists, search and items", () => {
     await click(row(101));
     await act(async () => fireEvent.keyDown(document.body, { key: "Escape" }));
     expect(currentView(getHistory())).toBe(list);
+  });
+  test("the list stays beside the item, says what the item's page read and is not read again for another item", async () => {
+    const { forge } = setup();
+    await command("pullRequests");
+    const list = vi.spyOn(forge, "pullRequests");
+    const read = await forge.pullRequest({ number: 101 });
+    if (!read.ok) throw Error();
+    Object.assign(read.value.pullRequest, { state: "merged", title: "Merged meanwhile" });
+    vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(read);
+    const before = row(101);
+    await click(before);
+    expect(row(101)).toBe(before);
+    expect(before.getAttribute("aria-current")).toBe("true");
+    expect(before.getAttribute("aria-label")).toMatch(/^#101 · Merged meanwhile · merged/);
+    expect(before.closest("ul")!.textContent).toContain("Merged and closed");
+    await click(row(102));
+    expect(row(102).getAttribute("aria-current")).toBe("true");
+    expect(before.hasAttribute("aria-current")).toBe(false);
+    expect(list).not.toHaveBeenCalled();
+    await act(async () => fireEvent.keyDown(row(102), { key: "Escape" }));
+    expect(currentView(getHistory())).not.toHaveProperty("item");
+    expect(document.activeElement).toBe(row(102));
+    expect(region().textContent).toContain("Choose a pull request to see it here");
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+  test("with an item open, F5 and Ctrl+F go to the list where the focus is in it", async () => {
+    const { forge } = setup();
+    await command("pullRequests");
+    await click(row(100));
+    const list = vi.spyOn(forge, "pullRequests");
+    const detail = vi.spyOn(forge, "pullRequest");
+    const press = (key: string, ctrlKey = false) =>
+      act(async () => {
+        fireEvent.keyDown(document.activeElement!, { key, ctrlKey });
+      });
+    await press("F5");
+    expect([list.mock.calls.length, detail.mock.calls.length]).toEqual([0, 1]);
+    act(() => row(100).focus());
+    await press("F5");
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }));
+    expect(detail).toHaveBeenCalledTimes(1);
+    await press("f", true);
+    expect(document.activeElement).toBe(within(region()).getByLabelText("Search"));
+  });
+  test("a filter that is on stands below the search until it is cleared", async () => {
+    const { forge } = setup();
+    await command("issues");
+    const list = vi.spyOn(forge, "issues");
+    await click(button("Filters"));
+    await change("Author", "outside");
+    await change("Label 1", "bug");
+    await act(async () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
+    expect(button("Filters").getAttribute("aria-description")).toBe("2 on");
+    await click(button("Clear filter: Author: outside"));
+    expect(list.mock.lastCall?.[0].filter).toEqual({
+      state: "open",
+      sort: "updated",
+      labels: ["bug"],
+    });
+    await click(button("Clear filter: Label: bug"));
+    expect(within(region()).queryByRole("group", { name: "Filters on" })).toBeNull();
   });
   test("an unread pull request shows a dot until it is opened, and a server without markSeen is ignored", async () => {
     const { forge } = setup();
@@ -464,6 +523,8 @@ describe("machines and routes", () => {
     );
     expect(there.bind).toHaveBeenCalledWith(raw);
     expect(here.bind).not.toHaveBeenCalled();
+    await tick();
+    await click(region().querySelector<HTMLElement>('[data-row="100"]')!);
     await tick();
     const link = within(region()).getByRole("button", { name: /Archived/ });
     expect(link.textContent).toContain(forgeId);
@@ -626,23 +687,22 @@ describe("All projects", () => {
       limit: 30,
       filter: { state: "open", sort: "updated", review: "requested-from-me" },
     });
-    const list = within(region()).getByRole("list", { name: /Pull requests/ });
+    const list = within(region()).getByRole("list", { name: /^PRs/ });
     const names = within(list)
       .getAllByRole("button", { name: /^#/ })
       .map((b) => b.getAttribute("aria-label"));
     expect(names.some((n) => n?.endsWith("· alpha"))).toBe(true);
     expect(names.some((n) => n?.endsWith("· beta"))).toBe(true);
-    expect(names[0]).toMatch(/review waiting/);
+    expect(names[0]).toMatch(/your review is asked for/);
     expect(within(region()).getByText("Not on GitHub, so left out: gamma.")).toBeTruthy();
     await act(async () =>
       fireEvent.click(within(region()).getByRole("button", { name: "Filters" })),
     );
-    expect(within(region()).getByRole("combobox", { name: "Show" }).textContent).toContain(
-      "Needs my review",
-    );
+    expect(screen.getByRole("combobox", { name: "Show" }).textContent).toContain("Needs my review");
   });
 
-  test("a row opens the item in its own project and its back arrow returns to All projects", async () => {
+  test("without room for both, a row opens the item in its place and its back arrow returns to All projects", async () => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(700);
     setup(["alpha", "beta"]);
     await act(async () => showView(allView));
     await settle();
@@ -650,11 +710,13 @@ describe("All projects", () => {
     await act(async () => fireEvent.click(row));
     expect(currentView(getHistory())).toMatchObject({ kind: "forge", project: "beta" });
     expect(currentView(getHistory())).toHaveProperty("item");
+    expect(row.closest("[hidden]")).toBeTruthy();
     await settle();
     await act(async () =>
       fireEvent.click(within(region()).getByRole("button", { name: "Show list" })),
     );
     expect(currentView(getHistory())).toMatchObject({ kind: "forge", all: "chosen", project: "" });
+    expect(document.activeElement).toBe(row);
   });
 
   test("an empty Needs my review offers Show everything", async () => {

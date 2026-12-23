@@ -6,13 +6,16 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Plus } from "lucide-react";
 import { ItemEdits, Slot } from "./ItemFrame";
 import { formKey } from "./keys";
 import type { ForgeIssue } from "@whaleshark/protocol";
 import { showView } from "../history/history";
 import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { Dialog } from "../ui/Dialog";
+import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { initial, posted, prepare, rebase, type Form } from "./draft";
 import { Fields } from "./Fields";
@@ -316,6 +319,8 @@ export function Writes({
       ) {
         const next = { ...view, item: String(created.issue.number), repository: repo };
         createdNotices.set(next, entry.notice!);
+        entry.notice = undefined;
+        latestList.current?.accept(after.value);
         showView(next);
       } else latestList.current?.accept(after.value);
     }
@@ -339,7 +344,7 @@ export function Writes({
           disabled || question
             ? {}
             : {
-                newIssue: !issue && !run ? () => open("createIssue") : undefined,
+                newIssue: creates ? () => open("createIssue") : undefined,
                 comment: issue?.viewer.canComment ? () => open("addComment") : undefined,
                 rerunFailed: failedJobs ? () => rerun(true) : undefined,
               },
@@ -397,12 +402,13 @@ export function Writes({
       ]
     : run
       ? []
-      : ["createIssue"];
+      : [];
+  const creates = !issue && !run && !pull;
   function frame(controls: ReactNode) {
     return (
       <section
-        aria-label="Forge actions"
-        className="flex flex-col gap-2"
+        aria-label={creates ? "New issue" : "Forge actions"}
+        className={cx("flex flex-col gap-2 empty:hidden", creates && "px-2.5")}
         onClickCapture={(e) => {
           if (e.detail > 1) {
             e.preventDefault();
@@ -413,7 +419,7 @@ export function Writes({
           if (e.key === "Enter" && (e.repeat || e.nativeEvent.isComposing)) e.preventDefault();
         }}
       >
-        {login && (
+        {login && !creates && (
           <Slot to="more">
             <p className="px-2 py-1 text-meta text-muted">
               <Revealed controls text={repository.owner + "/" + repository.name + " · @" + login} />
@@ -490,7 +496,23 @@ export function Writes({
       {frame(
         <>
           <Slot to="more">
-            <div className="flex flex-col">
+            {creates && (
+              <IconButton
+                label="New issue"
+                tooltip={
+                  <>
+                    New issue in{" "}
+                    <Revealed controls text={`${repository.owner}/${repository.name}`} />
+                    {login && <> as @{login}</>}
+                  </>
+                }
+                icon={<Plus />}
+                disabled={disabled}
+                focusableWhenDisabled
+                onClick={() => open("createIssue")}
+              />
+            )}
+            <div className="flex flex-col empty:hidden">
               {forms
                 .filter((f) => !issue || editable(f, issue))
                 .filter((f) => !fieldForms.has(f))
@@ -564,6 +586,11 @@ export function Writes({
               )}
             </div>
           </Slot>
+          {edit && creates && (
+            <p className="text-meta text-muted">
+              <Revealed controls text={`${repository.owner}/${repository.name} · @${login}`} />
+            </p>
+          )}
           {edit && (
             <div
               ref={editor}

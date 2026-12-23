@@ -40,7 +40,7 @@ const pull = z.object({
   review: linkWordSchema.nullable(),
   /** Whether it waits for a review by the person signed in to the forge. */
   reviewRequested: z.boolean(),
-  /** Whether the forge says it can be merged as it stands. */
+  /** `isReadyToMerge` of it, whatever else waits. */
   ready: z.boolean(),
   /** `position` counts from 1, the layer closest to the base, to `size`. */
   stack: z

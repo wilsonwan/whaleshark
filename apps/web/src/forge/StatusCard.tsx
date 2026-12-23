@@ -1,4 +1,3 @@
-import { mergeCaveats } from "./ListRow";
 import type { ForgePullRequest } from "@whaleshark/protocol";
 import {
   ChevronDown,
@@ -21,6 +20,7 @@ import { ItemEdits } from "./ItemFrame";
 import { listFor } from "./navigation";
 import { useForge } from "./reads";
 import { date, elapsed, resultTone } from "./Rows";
+import { asksYou, isReady, mergeCaveats } from "./row-words";
 
 const NeedsYou = states["needs-you"][0];
 type Check = ForgePullRequest["checks"]["items"][number];
@@ -287,16 +287,16 @@ const mergeTexts: Record<ForgePullRequest["mergeable"], [string, string]> = {
   unknown: ["Checking whether it can merge", "GitHub has not answered yet"],
 };
 
-function Merging({ pull }: { pull: ForgePullRequest }) {
+function Merging({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
   if (pull.state === "closed") return null;
   if (pull.state === "merged")
     return <Row icon={<GitMerge aria-hidden className="text-github-merged" />} title="Merged" />;
   const allowed = pull.mergeable === "clean" || pull.mergeable === "unstable";
-  const caveats = allowed ? mergeCaveats(pull) : [];
+  const caveats = allowed ? mergeCaveats(pull, asked) : [];
   const [title, detail] = caveats.length
     ? ["Can be merged", caveats.join(". ")]
     : mergeTexts[pull.mergeable];
-  const ready = allowed && !caveats.length;
+  const ready = isReady(pull, asked);
   const bad = pull.mergeable === "conflicting";
   return (
     <Row
@@ -324,7 +324,7 @@ export function StatusCard({
   repository: string;
   login?: string;
 }) {
-  const asked = !!login && pull.requestedReviewers.some((r) => r.login === login);
+  const asked = asksYou(pull, login);
   return (
     <div
       aria-label="Status"
@@ -333,7 +333,7 @@ export function StatusCard({
     >
       <Checks checks={pull.checks} repository={repository} />
       <Review pull={pull} asked={asked} />
-      <Merging pull={pull} />
+      <Merging pull={pull} asked={asked} />
     </div>
   );
 }

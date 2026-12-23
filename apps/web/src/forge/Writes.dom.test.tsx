@@ -12,7 +12,7 @@ import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
 import { classifyFailure, projectWork, remember, type Work } from "./work";
 import { initial, prepare, type Draft, type Form } from "./draft";
-import { showEverythingInForge, actionButton } from "../test/forge";
+import { showEverythingInForge, actionButton, forgeColumn } from "../test/forge";
 import { useContext, useReducer, useState } from "react";
 import {
   maxForgeCommentLength,
@@ -30,7 +30,7 @@ import { ForgeContext } from "./reads";
 describe("issue and run writes", () => {
   beforeEach(showEverythingInForge);
 
-  const region = () => screen.getByRole("region", { name: "Forge" });
+  const region = () => forgeColumn();
   const actions = () => screen.getByRole("region", { name: "Forge actions" });
   const button = (name: string | RegExp) => actionButton(region(), name);
   const field = (name: string) => within(region()).getByLabelText<HTMLInputElement>(name);
