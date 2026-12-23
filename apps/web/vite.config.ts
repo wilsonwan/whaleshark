@@ -32,6 +32,7 @@ export default defineConfig({
       },
     },
   ],
+  worker: { format: "es", plugins: () => [withheldGrammars()] },
   server: {
     host: "127.0.0.1",
     headers: {

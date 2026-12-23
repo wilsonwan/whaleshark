@@ -1,3 +1,5 @@
+import { startTokenizer, type Tokenizer } from "./tokenizer";
+
 /** A run of text and the class that colours it. An empty class keeps the text colour. */
 export interface CodeToken {
   content: string;
@@ -7,6 +9,7 @@ export interface CodeToken {
 export type HighlightedCode = CodeToken[][];
 
 let names: ReadonlyMap<string, string> | null = null;
+let tokenizer: Promise<Tokenizer> | null = null;
 
 /**
   The language's display name, from the name a fence gives it in any case or as an alias. Until
@@ -34,10 +37,11 @@ export function highlight(lang: string, text: string): Promise<HighlightedCode |
   if (results.has(key)) return Promise.resolve(results.get(key)!);
   let pending = running.get(key);
   if (!pending) {
-    pending = import("./tokenize")
-      .then((module) => {
-        names = module.languageNames;
-        return module.tokenize(lang, text);
+    tokenizer ??= startTokenizer();
+    pending = tokenizer
+      .then((started) => {
+        names = started.names;
+        return started.tokenize(lang, text);
       })
       .then(
         (result) => {
