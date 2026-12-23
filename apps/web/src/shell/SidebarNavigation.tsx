@@ -2,7 +2,7 @@ import { Button } from "@base-ui/react/button";
 import { Anvil, CalendarClock, type LucideIcon } from "lucide-react";
 import { commandById, runCommand } from "../commands/registry";
 import { useReviewCount } from "../forge";
-import { seenView, type View, useHistory } from "../history/history";
+import type { View } from "../history";
 import { cx, openInSidebar } from "../ui/classes";
 import { comingSoon } from "./coming-soon";
 import { useSidebarEntries, type SidebarEntryId } from "./sidebar-entries";
@@ -30,26 +30,30 @@ export const sidebarEntryLooks: Record<
   },
 };
 
-export function SidebarNavigation() {
+export function SidebarNavigation({ view }: { view: View }) {
   const entries = useSidebarEntries().filter((entry) => entry.shown);
   if (!entries.length) return null;
   return (
     <nav aria-label="Pages" className="mx-(--sidebar-inset) mb-2 flex shrink-0 flex-col gap-0.5">
       {entries.map(({ id }) =>
-        id === "forge" ? <ForgeEntry key={id} /> : <Entry key={id} id={id} />,
+        id === "forge" ? (
+          <ForgeEntry key={id} view={view} />
+        ) : (
+          <Entry key={id} id={id} view={view} />
+        ),
       )}
     </nav>
   );
 }
 
-function ForgeEntry() {
+function ForgeEntry({ view }: { view: View }) {
   const count = useReviewCount();
-  return <Entry id="forge" count={count ?? 0} />;
+  return <Entry id="forge" view={view} count={count ?? 0} />;
 }
 
-function Entry({ id, count = 0 }: { id: SidebarEntryId; count?: number }) {
+function Entry({ id, view, count = 0 }: { id: SidebarEntryId; view: View; count?: number }) {
   const { name, icon: Icon, command, shows } = sidebarEntryLooks[id];
-  const open = shows(seenView(useHistory()));
+  const open = shows(view);
   const waiting =
     count > 0
       ? `${count} ${count === 1 ? "pull request waits" : "pull requests wait"} for your review`

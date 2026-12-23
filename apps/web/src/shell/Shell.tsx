@@ -306,7 +306,8 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const settings = commandById("settings.open");
   const addProject = commandById("project.add");
   const newSession = commandById("session.new");
-  const usage = seenView(useHistory()).kind === "usage";
+  const view = seenView(useHistory());
+  const usage = view.kind === "usage";
   const search = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -355,7 +356,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         />
         <SortFilterButton />
       </div>
-      <SidebarNavigation />
+      <SidebarNavigation view={view} />
       <SessionLists fallbackFocus={() => search.current} />
       <NewerServerNotice />
       <UpdateNotice />

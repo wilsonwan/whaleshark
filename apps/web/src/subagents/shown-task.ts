@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { showToolsTab } from "../shell/tools-tab";
+import { showToolsTab } from "../shell";
 
 export interface ShownTask {
   /** The id of its timeline item. */

@@ -7,7 +7,6 @@ import type { MockGitSource } from "./mock-source";
 import { sampleGitRepositories } from "./sample-repositories";
 import { openSession, repositoryOf, showGitTab, startGit, startOpen } from "../test/git";
 import { needing, session } from "../test/sessions";
-import { openToolTab } from "../shell/tool-tabs";
 
 afterEach(resetCommitDrafts);
 
@@ -35,6 +34,11 @@ async function showRepository(app: App, change: MockRepositoryInit) {
 }
 
 test("the Git tab asks for a session; hidden, it reads only the composer's branch; shown, it follows the open session", async () => {
+  const tabs = ["git"];
+  localStorage.setItem(
+    "whaleshark.toolTabs",
+    JSON.stringify({ "local:s1": { tabs }, "local:s2": { tabs }, "local:s3": { tabs } }),
+  );
   const { git, user } = startGit({
     repositories: {
       s1: repositoryOf({ branch: "alpha" }),
@@ -56,9 +60,6 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
 
   await user.click(toolsPane());
   expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
-  openToolTab("local:s1", "git");
-  openToolTab("local:s2", "git");
-  openToolTab("local:s3", "git");
   await openSession("s1");
   expect(git.calls.map((c) => c.action)).toEqual(["status"]);
   expect(await within(screen.getByRole("main")).findByTitle("alpha")).toBeTruthy();

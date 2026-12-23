@@ -1,6 +1,5 @@
 import { ChevronRight } from "lucide-react";
 import { memo } from "react";
-import type { Drawer } from "../layout/layout";
 import type { SourceMachine } from "./data";
 import { cx } from "../ui/classes";
 import type { Section, Session, SummaryKind } from "./model";
@@ -16,7 +15,7 @@ const levelIndent = 14;
 export const indentOf = (depth: number) =>
   depth === 0 ? 0 : firstIndent + (depth - 1) * levelIndent;
 
-export type RowList = "sessions" | Drawer;
+export type RowList = "sessions" | "earlier" | "snoozed" | "archived";
 
 export interface RowHandlers {
   focus: (session: Session, element: HTMLElement) => void;

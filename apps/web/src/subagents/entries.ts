@@ -1,4 +1,4 @@
-import { plainText } from "../git/paths";
+import { plainText } from "../git";
 import {
   openSession,
   sessionTitle,
@@ -6,7 +6,7 @@ import {
   type Session,
   type SessionSource,
 } from "../sessions";
-import type { SubagentItem } from "../timeline/model";
+import type { SubagentItem } from "../timeline";
 import { activeSubagent } from "./list";
 import { showTask } from "./shown-task";
 

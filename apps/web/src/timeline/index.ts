@@ -1,2 +1,2 @@
 export type { Feed, FeedView } from "./feed";
-export type { TimelineItem, TimelinePage } from "./model";
+export type { SubagentItem, TimelineItem, TimelinePage } from "./model";
