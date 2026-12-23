@@ -155,6 +155,23 @@ export function forgeFocus() {
   return page && (columnFocus(page) ?? null);
 }
 
+const opened = new Map<string, ForgeView>();
+const listKey = ({ machine, project, tab, all }: ForgeView) =>
+  all ? tab : [tab, machine, project].join("/");
+export const sameItem = (a: ForgeView, b: ForgeView) =>
+  a.item === b.item && a.project === b.project && a.machine === b.machine && a.tab === b.tab;
+
+/** Remembers the item `view` shows as the last one opened from its list. */
+export function rememberOpened(view: ForgeView) {
+  opened.set(listKey(view), view);
+}
+
+/** The item to show beside a list that has none open: the last one opened from it, or its first. */
+export function itemBeside(list: ForgeView, items: readonly ForgeView[]): ForgeView | undefined {
+  const last = opened.get(listKey(list));
+  return (last && items.find((item) => sameItem(item, last))) ?? items[0];
+}
+
 export const anchors = new WeakMap<ForgeView, { id: string; pages: number }>();
 /**
   Shows the list `view` was opened from: the previous view when it is that list, as it was,

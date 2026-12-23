@@ -39,9 +39,12 @@ fails or someone comments. It stops after five times in a row that did not fix t
 **Forge** shows the pull requests, issues and runs of your projects on GitHub. You can read, comment,
 review and merge there. **Work on this** starts a session about the one you opened.
 
-In the desktop app, **PRs**, **Issues** and **Runs** are lists. What you choose opens beside the
-list, or in its place in a small window. Press Escape to close it. Each filter that is on stands
-under the search. Press it to clear it.
+In the desktop app, **PRs**, **Issues** and **Runs** are lists. What waits for you comes first, then
+what is yours, then the rest, and at the end what was merged or closed last. Each filter that is on
+stands under the search. Press it to clear it.
+
+What you choose opens beside the list, or in its place in a small window. In a large window the first
+one is already there. It counts as read only once you open or use it.
 
 The icon in front of a pull request is green when it is ready to merge: GitHub allows it, no check
 failed or still runs, and nobody asked for changes. It is grey while it waits for something, such as
@@ -62,15 +65,15 @@ What you do in Forge happens on GitHub, under your name. Others can see it.
 
 An automation sends a prompt to an agent at the times you choose.
 
-The easy way is to ask an agent. Open **Automations** and press **Create with agent**. In a mode that
-asks, Whaleshark shows you the times, the message and any script before the agent makes it.
+The easy way is to ask an agent. Open **Automations**, press **Create with agent** and write what
+should happen and when. In a mode that asks, Whaleshark shows you the times, the message and any script before the agent makes it.
 
 To fill in the form yourself:
 
 1. Press **New automation**, then **Blank automation** or one of the templates below it.
-2. Give it a **Name** and a **Prompt**, and choose a **Project**.
-3. Choose **Once**, **Every** or **Daily**.
-4. Choose a **Permission mode**. Nobody is there to answer. In a mode that asks, a run can wait for
+2. Give it a name, and write what the agent should do.
+3. Choose **Every…**, **On days** or **Once**. For days, press **+** to add another time.
+4. Choose a **Project** and the **Permissions**. Nobody is there to answer. In a mode that asks, a run can wait for
    you. In **Full access** it does everything without asking.
 5. Press **Save**. An automation from the form is off until you turn it on.
 
@@ -81,7 +84,7 @@ last two as well.
 On the phone, open **Automate** and press **+**. The form asks for the same things. It keeps what you
 typed until you save or discard it.
 
-With **Run a script first**, a small script decides if there is work for the agent. It runs as your
+With **Run a script first**, under **More**, a small script decides if there is work for the agent. It runs as your
 user, without asking, from the moment the automation is on. Read a script before you use it.
 
 **Run now** tries it at once. **Runs** shows what happened, and a press on a run shows its script and

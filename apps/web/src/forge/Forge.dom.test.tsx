@@ -74,12 +74,14 @@ describe("lists, search and items", () => {
     expect(fireEvent.keyDown(outside, { key: "F5" })).toBe(true);
     expect(fireEvent.keyDown(outside, { key: "f", ctrlKey: true })).toBe(true);
     await click(outside);
-    expect(document.activeElement).toBe(within(region()).getByRole("list", { name: "PRs (30)" }));
+    expect(document.activeElement).toBe(within(region()).getByRole("list", { name: /^PRs/ }));
     expect(within(region()).getByRole("group", { name: "Forge lists" })).toBeTruthy();
-    expect(list).toHaveBeenCalledExactlyOnceWith({
-      limit: 30,
-      filter: { state: "open", sort: "updated" },
-    });
+    expect(list.mock.calls.map(([params]) => params?.filter)).toEqual([
+      { state: "open", sort: "updated" },
+      { state: "all", sort: "updated" },
+      { state: "open", sort: "updated", author: "@me" },
+    ]);
+    list.mockClear();
     expect(detail).not.toHaveBeenCalled();
     fireEvent.keyDown(row(100), { key: "f", ctrlKey: true });
     expect(document.activeElement).toBe(within(region()).getByLabelText("Search"));
@@ -88,11 +90,11 @@ describe("lists, search and items", () => {
     act(() => openPalette());
     fireEvent.keyDown(behind, { key: "F5" });
     act(() => closePalette());
-    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.keyDown(row(100), { key: "F5" });
     });
-    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }));
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }));
     await click(row(100));
     expect(document.activeElement?.textContent).toContain("Update the sidebar 100");
     expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
@@ -118,11 +120,12 @@ describe("lists, search and items", () => {
     const { forge } = setup();
     const list = vi.spyOn(forge, "issues");
     await command("issues");
+    list.mockClear();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await change("Search", "is:");
     await change("Search", "is:private");
     await act(() => vi.advanceTimersByTimeAsync(399));
-    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(list.mock.lastCall?.[0].filter?.query).toBe("is:private");
     const pending = deferred<Outcome<Reply<"issues">>>();
@@ -140,7 +143,7 @@ describe("lists, search and items", () => {
     await act(async () => pending.resolve(failed("stale")));
     expect(region().textContent).not.toContain("stale");
     await act(() => vi.advanceTimersByTimeAsync(3600000));
-    expect(list).toHaveBeenCalledTimes(4);
+    expect(list).toHaveBeenCalledTimes(3);
     list.mockResolvedValueOnce(failed("cursor", "invalid_params"));
     await click(button("Load more"));
     expect(list.mock.calls.slice(-2).map(([p]) => p.cursor)).toEqual(["30", undefined]);
@@ -218,6 +221,7 @@ describe("lists, search and items", () => {
       [{ refresh: true }],
       [{ refresh: true }],
       [{}],
+      [{}],
     ]);
     expect(row(1)).toBeTruthy();
     list.mockResolvedValueOnce(failed("**Wait**\u202e", "forge_rate_limited"));
@@ -241,7 +245,7 @@ describe("lists, search and items", () => {
     expect(region().textContent).not.toContain("gh auth login");
     await signInFrom(region, signIn);
     await waitFor(() => expect(row(1)).toBeTruthy());
-    expect(list).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls.filter(([params]) => params?.filter?.state === "open")).toHaveLength(3);
   });
   test("run details use the run id, reject unsafe links and bypass the cache on refresh", async () => {
     const { forge } = setup();
@@ -730,6 +734,7 @@ describe("All projects", () => {
   }
 
   test("All projects lists every project's pull requests waiting for my review, newest first", async () => {
+    rememberShow("pullRequests", "needs-review");
     const reads = vi.fn(createMockForgeSource("alpha").pullRequests);
     setup(["alpha", "beta", "gamma"], {
       alpha: { pullRequests: reads },
@@ -755,6 +760,101 @@ describe("All projects", () => {
     expect(screen.getByRole("combobox", { name: "Show" }).textContent).toContain("Needs my review");
   });
 
+  const headings = () =>
+    [...forgeColumn("list").querySelectorAll("h3")].map((heading) => heading.textContent);
+
+  test("without a filter the open ones stand in groups above the last merged and closed", async () => {
+    setup(["alpha", "beta"]);
+    await act(async () => showView(allView));
+    await settle();
+    expect(headings()).toEqual(["Needs your review", "Yours", "Merged and closed"]);
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Show all merged and closed" })),
+    );
+    await settle();
+    expect(within(region()).getByRole("button", { name: /State: All/ })).toBeTruthy();
+    expect(headings().at(-1)).toBe("Merged and closed");
+    expect(
+      within(region()).queryByRole("button", { name: "Show all merged and closed" }),
+    ).toBeNull();
+    await act(async () => showView({ ...allView, tab: "issues" }));
+    await settle();
+    expect(headings()).toEqual(["Assigned to you", "Other open", "Closed"]);
+  });
+
+  describe("with room for both", () => {
+    const beside = () => region().querySelector<HTMLElement>('[data-column="preview"]');
+    const title = () => beside()?.querySelector("h2")?.textContent;
+    const chosen = () =>
+      region().querySelector<HTMLElement>("[data-row][aria-current]")?.dataset.row;
+
+    test("the first item stands beside the list, reads only its own page and is not seen until it is used", async () => {
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      const mock = createMockForgeSource("alpha");
+      const forge = {
+        pullRequest: vi.fn(mock.pullRequest),
+        markSeen: vi.fn(mock.markSeen),
+        changedFiles: vi.fn(mock.changedFiles),
+        comments: vi.fn(mock.comments),
+        account: vi.fn(mock.account),
+      };
+      setup(["alpha"], { alpha: forge });
+      await act(async () =>
+        showView({ ...allView, project: "alpha", machine: "local", all: undefined }),
+      );
+      await settle();
+      const first = region().querySelector<HTMLElement>("[data-row]")!.dataset.row!;
+      expect(currentView(getHistory())).not.toHaveProperty("item");
+      expect(chosen()).toBe(first);
+      expect(title()).toContain(first);
+      expect(document.activeElement?.closest('[data-column="list"]')).toBeTruthy();
+      expect(forge.pullRequest).toHaveBeenCalledExactlyOnceWith({ number: Number(first) });
+      expect(forge.changedFiles).not.toHaveBeenCalled();
+      expect(forge.comments).not.toHaveBeenCalled();
+      expect(forge.markSeen).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.pointerDown(beside()!.querySelector("h2")!);
+      });
+      expect(forge.markSeen).toHaveBeenCalledTimes(1);
+    });
+
+    test("opening the item beside the list reads nothing again, and the last one opened stands there afterwards", async () => {
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+      const pullRequest = vi.fn(createMockForgeSource("alpha").pullRequest);
+      setup(["alpha"], { alpha: { pullRequest } });
+      const list = { ...allView, project: "alpha", machine: "local", all: undefined };
+      await act(async () => showView(list));
+      await settle();
+      const rows = [...region().querySelectorAll<HTMLElement>("[data-row]")];
+      await act(async () => fireEvent.click(rows[0]!));
+      await settle();
+      expect(currentView(getHistory())).toMatchObject({ item: rows[0]!.dataset.row });
+      expect(pullRequest).toHaveBeenCalledTimes(1);
+      await act(async () => fireEvent.click(rows[2]!));
+      await settle();
+      await act(async () => {
+        fireEvent.keyDown(region(), { key: "Escape" });
+      });
+      await act(async () => showView({ kind: "usage" }));
+      await act(async () => showView(list));
+      await settle();
+      expect(chosen()).toBe(rows[2]!.dataset.row);
+      expect(title()).toContain(rows[2]!.dataset.row);
+    });
+
+    test("without room for both, nothing is read for the place beside the list", async () => {
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(700);
+      const pullRequest = vi.fn(createMockForgeSource("alpha").pullRequest);
+      setup(["alpha"], { alpha: { pullRequest } });
+      await act(async () => showView(allView));
+      await settle();
+      expect(beside()).toBeNull();
+      expect(chosen()).toBeUndefined();
+      expect(pullRequest).not.toHaveBeenCalled();
+    });
+  });
+
   test("without room for both, a row opens the item in its place and its back arrow returns to All projects", async () => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(700);
     setup(["alpha", "beta"]);
@@ -774,6 +874,7 @@ describe("All projects", () => {
   });
 
   test("an empty Needs my review offers Show everything", async () => {
+    rememberShow("pullRequests", "needs-review");
     setup(["alpha", "beta"], {
       alpha: {
         pullRequests: async (p) =>
@@ -886,6 +987,7 @@ describe("All projects", () => {
   }
 
   test("the Forge entry counts pull requests waiting for my review and reads seldom", async () => {
+    rememberShow("pullRequests", "needs-review");
     const { reads } = countSetup();
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(forgeEntry().getAttribute("aria-description")).toBe(
@@ -918,13 +1020,11 @@ describe("All projects", () => {
     expect(forgeEntry().getAttribute("aria-description")).toBeNull();
   });
 
-  test("pull requests start on Needs my review and issues on Assigned to me", () => {
-    expect(defaultFields("pullRequests")).toEqual({
-      state: "open",
-      sort: "updated",
-      review: "requested-from-me",
-    });
-    expect(defaultFields("issues")).toEqual({ state: "open", sort: "updated", assignee: "@me" });
+  test("pull requests and issues start with everything, and a choice made before stays", () => {
+    expect(defaultFields("pullRequests")).toEqual({ state: "open", sort: "updated" });
+    expect(defaultFields("issues")).toEqual({ state: "open", sort: "updated" });
+    rememberShow("pullRequests", "needs-review");
+    expect(defaultFields("pullRequests")).toMatchObject({ review: "requested-from-me" });
     expect(defaultFields("runs")).toEqual({});
     expect(showsFor("issues")).not.toContain("needs-review");
     expect(showsFor("runs")).toEqual([]);
@@ -934,7 +1034,7 @@ describe("All projects", () => {
     rememberShow("pullRequests", "mine");
     rememberShow("issues", "needs-review");
     expect(defaultFields("pullRequests")).toMatchObject({ author: "@me" });
-    expect(defaultFields("issues")).toMatchObject({ assignee: "@me" });
+    expect(defaultFields("issues")).not.toHaveProperty("review");
     const fields = withShow({ state: "open", author: "someone", review: "approved" }, "assigned");
     expect(fields).toEqual({ state: "open", assignee: "@me" });
     expect(showOf(fields)).toBe("assigned");

@@ -139,11 +139,14 @@ function Facts({ value, machine }: { value: Detail; machine: string }) {
         </span>
       </DetailSection>
       {agent && (
-        <DetailSection title="Agent and model">
+        <DetailSection title="Model">
           <span className={line}>
             <AgentMark agent={agent} size="size-4" />
-            <span className="min-w-0 truncate">
-              <Revealed text={[agentName, modelName].filter(Boolean).join(" · ")} controls />
+            <span className="min-w-0 truncate" title={agentName}>
+              <Revealed
+                text={model ? modelName : [agentName, modelName].filter(Boolean).join(" · ")}
+                controls
+              />
             </span>
           </span>
         </DetailSection>
@@ -160,7 +163,7 @@ function Facts({ value, machine }: { value: Detail; machine: string }) {
           </span>
         </DetailSection>
       )}
-      <DetailSection title="Computer">
+      <DetailSection title="Runs on">
         <span className={line}>
           <Server aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
           <span className="min-w-0 truncate">{machine}</span>
@@ -216,7 +219,7 @@ export function Automation({
   const { enabled, nextDueAt } = row.data;
   const time = value?.trigger.time;
   return (
-    <div className="@container mx-auto flex w-full max-w-280 grow flex-col gap-5 p-4">
+    <div className="@container mx-auto flex w-full max-w-210 grow flex-col gap-5 p-4">
       <header className="flex flex-wrap items-start gap-x-2 gap-y-2">
         {!beside && (
           <IconButton

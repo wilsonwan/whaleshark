@@ -7,7 +7,11 @@ export type View =
   | { kind: "usage" }
   | { kind: "coming-soon"; feature: ComingSoonFeature }
   | { kind: "schedules"; machine: string; id?: string }
-  | { kind: "new" }
+  | {
+      kind: "new";
+      /** Whether the session is asked for an automation. */
+      automation?: true;
+    }
   | {
       kind: "start";
       /** Whether every step shows, also one that had nothing to do at the first look. */
@@ -45,7 +49,7 @@ export function sameView(a: View, b: View) {
   if (a.kind === "schedules")
     return b.kind === "schedules" && a.machine === b.machine && a.id === b.id;
   if (a.kind === "session") return b.kind === "session" && a.id === b.id;
-  return b.kind === "new";
+  return b.kind === "new" && !a.automation === !b.automation;
 }
 
 export const initialHistory: ViewHistory = { views: [newView], index: 0 };

@@ -60,11 +60,11 @@ import {
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { useOfferedAgents, useListAgentsWhenShown } from "./agents";
-import { pickable, startingProject } from "./choose";
+import { canRun, pickable, startingProject } from "./choose";
 import { newMachine, newSessionKey, remember, selectTarget, useMemory } from "./memory";
 import { carriedText, pickedMode, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
-import { chooseTarget, startNewSession } from "./start";
+import { automationRequest, chooseTarget, startNewSession } from "./start";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
 function useRetryInputs(
@@ -116,7 +116,7 @@ function useRetryInputs(
 
 const notReadyText = "The session could not start yet.";
 
-export function NewSessionView() {
+export function NewSessionView({ automation = false }: { automation?: boolean | undefined }) {
   const source = useSource();
   const state = useSourceState();
   const {
@@ -167,6 +167,8 @@ export function NewSessionView() {
   const agent = choice?.agent ?? null;
   const chosenAgent = agents.find((entry) => entry.id === agent);
   const offered = chosenAgent?.modes ?? [];
+  const unable = automation && chosenAgent?.tools === false;
+  const able = agents.find((entry) => canRun(entry) && entry.tools !== false);
   const offersModels = chosenAgent?.capabilities.models ?? false;
   const { list: models, reload: reloadModels } = useModelsOf(source, chosenAgent, preset);
   const wanted = offersModels ? (choice?.model ?? null) : null;
@@ -202,7 +204,9 @@ export function NewSessionView() {
   const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
   const offline = live || !target ? undefined : `${target.name} is not connected`;
   const reason =
-    offline ?? blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
+    offline ??
+    (unable ? `${chosenAgent.name} cannot make automations` : undefined) ??
+    blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const tree = useWorktreeChoice(
     project,
@@ -255,7 +259,7 @@ export function NewSessionView() {
       ...(tree.worktree && { worktree: tree.worktree }),
       project,
       agent,
-      text,
+      text: automation ? automationRequest(text) : text,
       ...(usableChips(chips).length && { attachments: readyFiles(chips).map((file) => file.id) }),
       mode,
       model,
@@ -306,7 +310,9 @@ export function NewSessionView() {
   return (
     <div data-view="new-session" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div data-column className="m-auto flex w-full max-w-[712px] flex-col gap-5 p-4">
-        <h1 className="text-center text-heading">What should your agent do?</h1>
+        <h1 className="text-center text-heading">
+          {automation ? "What should run automatically?" : "What should your agent do?"}
+        </h1>
         <div className="flex flex-col">
           {source.forMachine && <DictationBar draft={inputs} bar={dictation} />}
           {conversing && (
@@ -349,7 +355,9 @@ export function NewSessionView() {
               inputs.update({ failure: null });
             }}
             onSend={send}
-            placeholder="Describe a task or ask a question"
+            placeholder={
+              automation ? "Say what to do, and when" : "Describe a task or ask a question"
+            }
             readOnly={starting || (!!source.forMachine && !target) || dictating || sending}
             offline={offline}
             action={
@@ -472,6 +480,34 @@ export function NewSessionView() {
               tree.controls
             )}
           </div>
+          {live && unable && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-2 text-small text-muted"
+            >
+              <span>
+                {chosenAgent.name} cannot make automations.
+                {!able && " No agent here that is ready can."}
+              </span>
+              {able && (
+                <Button
+                  size="small"
+                  disabled={starting}
+                  onClick={() =>
+                    remember({
+                      agent: able.id,
+                      prepared: true,
+                      carried: false,
+                      picked: undefined,
+                      pickedModel: { agent: able.id, model: null, level: null },
+                    })
+                  }
+                >
+                  Use {able.name}
+                </Button>
+              )}
+            </div>
+          )}
           {live && switchedNote && (
             <p role="status" className="px-3 pt-2 text-small text-muted wrap-anywhere">
               {switchedNote}

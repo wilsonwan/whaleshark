@@ -4,10 +4,22 @@ import { useSource, type Project, type Failure } from "../sessions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { filterFor, SharedFilters } from "./Filters";
-import { withRead } from "./List";
 import { Empty, ListFrame, readingText } from "./ListParts";
-import { RowList } from "./ListRow";
-import { forgetLogins, groupRows, isAsked, narrowed, usePeople } from "./groups";
+import { MoreEnded, RowList, useListed, type OnListed } from "./ListRow";
+import {
+  firstRound,
+  forgetLogins,
+  groupRows,
+  inOrder,
+  isAsked,
+  narrowed,
+  useAround,
+  usePeople,
+  withAround,
+  withRead,
+  type Found,
+  type OpenList,
+} from "./groups";
 import {
   listFor,
   listView,
@@ -39,30 +51,26 @@ export function forgetAllProjectsAnswers() {
   for (const tab of Object.keys(filters) as Tab[]) delete filters[tab];
 }
 
-const sortKey = (row: Row, sort?: string) =>
-  "workflow" in row
-    ? row.createdAt
-    : sort === "created"
-      ? row.createdAt
-      : sort === "comments"
-        ? row.comments
-        : row.updatedAt;
-
 export function AllList({
   view,
   projects,
   read,
+  preview,
+  onListed,
 }: {
   view: ForgeView;
   projects: Project[];
   read?: ReadItem;
+  /** The item beside the list that was not opened. */
+  preview?: ForgeView;
+  onListed: OnListed;
 }) {
   const source = useSource();
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => filters[tab] ?? defaultFields(tab));
   const [results, setResults] = useState<Results>({});
   const [loaded, setLoaded] = useState<Fields>();
-  const [round, setRound] = useState(0);
+  const [round, setRound] = useState(firstRound);
   const serial = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const search = useRef<HTMLInputElement>(null);
@@ -71,7 +79,9 @@ export function AllList({
   const people = usePeople(
     source,
     projects,
-    tab === "pullRequests" && show === "everything",
+    tab,
+    show === "everything" &&
+      (tab === "pullRequests" || Object.values(results).some(({ state }) => state === "read")),
     round,
   );
 
@@ -133,13 +143,13 @@ export function AllList({
     else load(next);
   }
   const refresh = () => {
-    setRound((r) => r + 1);
+    setRound({ refresh: true });
     load(fields, { refresh: true });
   };
   const open = view.item !== undefined;
   const wasOpen = useRef(open);
   const readAgain = useEffectEvent(() => {
-    setRound((r) => r + 1);
+    setRound({ refresh: false });
     load(fields, { quiet: results });
   });
   useEffect(() => {
@@ -175,7 +185,8 @@ export function AllList({
   );
 
   const seen = new Map<string, Project>();
-  const rows: { row: Row; project: Project; repository: string }[] = [];
+  const own: Found[] = [];
+  const lists: OpenList[] = [];
   const outside: Project[] = [];
   const accounts = new Map<string, Failure>();
   const limits = new Map<string, Failure>();
@@ -204,11 +215,45 @@ export function AllList({
     seen.set(repository, p);
     if (result.page.next) more = true;
     total += result.page.total;
-    for (const row of result.rows) rows.push({ row, project: p, repository });
+    lists.push({ project: p, total: result.page.total, more: !!result.page.next });
+    for (const row of result.rows) own.push({ row, project: p, repository });
   }
-  rows.sort((a, b) => sortKey(b.row, fields.sort) - sortKey(a.row, fields.sort));
 
   const settled = reading === 0 && Object.keys(results).length > 0;
+  const whole = settled && loaded === fields && show === "everything" && !narrowed(valid);
+  const around = useAround(source, lists, tab, fields.sort, { wanted: whole, round });
+  const rows = whole
+    ? withAround(own, people, around, fields.sort, read)
+    : own.sort(inOrder(fields.sort));
+  const groups = groupRows(
+    rows.map(({ row, project, repository }) => {
+      const item: ForgeView = {
+        ...listView(project, tab),
+        all: view.all,
+        item: rowId(row),
+        repository,
+      };
+      return {
+        key: project.id + "/" + rowId(row),
+        id: rowId(row),
+        row,
+        project,
+        asked: show === "needs-review" || isAsked(people, project.id, row),
+        view: item,
+        open: () => showView(item),
+      };
+    }),
+    { tab, show, people, total: settled ? total : undefined, narrow: narrowed(valid), around },
+  );
+  useListed(
+    onListed,
+    groups,
+    settled &&
+      loaded === fields &&
+      (!whole || around.known) &&
+      (show !== "everything" || people.known),
+  );
+  const keyOf = (item?: ForgeView) => item?.item && item.project + "/" + item.item;
   const only = seen.size === 1 ? [...seen.values()][0] : undefined;
   useLayoutEffect(() => {
     if (view.all === "default" && !open && settled && only && !failures.length && !accounts.size)
@@ -242,23 +287,21 @@ export function AllList({
       <RowList
         tab={tab}
         count={rows.length}
-        chosen={view.item && view.project + "/" + view.item}
-        groups={groupRows(
-          rows.map(({ row, project, repository }) => ({
-            key: project.id + "/" + rowId(row),
-            id: rowId(row),
-            row,
-            project,
-            asked: show === "needs-review" || isAsked(people, project.id, row),
-            open: () =>
-              showView({ ...listView(project, tab), all: view.all, item: rowId(row), repository }),
-          })),
-          tab,
-          show,
-          people,
-          settled ? total : undefined,
-          narrowed(valid),
-        )}
+        chosen={keyOf(view)}
+        previewed={keyOf(preview)}
+        groups={groups}
+        moreOpen={
+          settled &&
+          more &&
+          loaded === fields && (
+            <Button onClick={() => load(fields, { more: results })}>Load more</Button>
+          )
+        }
+        moreEnded={
+          whole && (
+            <MoreEnded tab={tab} groups={groups} show={() => change({ ...fields, state: "all" })} />
+          )
+        }
       />
       {reading > 0 && rows.length === 0 && (
         <p className="px-2.5" role="status">
@@ -280,9 +323,6 @@ export function AllList({
             text={"Not on GitHub, so left out: " + outside.map((p) => p.name).join(", ") + "."}
           />
         </p>
-      )}
-      {settled && more && loaded === fields && (
-        <Button onClick={() => load(fields, { more: results })}>Load more</Button>
       )}
     </ListFrame>
   );

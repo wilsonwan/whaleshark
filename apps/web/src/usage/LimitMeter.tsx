@@ -1,4 +1,5 @@
 import { showView } from "../history";
+import { writeSavedSetting } from "../saved-settings";
 import { useMinuteClock } from "../sessions";
 import { MeterButton } from "../ui/Meter";
 import { Revealed } from "../ui/Revealed";
@@ -24,7 +25,10 @@ export function LimitMeter({
       tone={isLow(left) ? "warning" : "normal"}
       figure={`${left}% left`}
       title={resetTime(window.resetsAt, now)}
-      onClick={() => showView({ kind: "usage" })}
+      onClick={() => {
+        writeSavedSetting("usage.figures", "Limits");
+        showView({ kind: "usage" });
+      }}
     />
   );
 }

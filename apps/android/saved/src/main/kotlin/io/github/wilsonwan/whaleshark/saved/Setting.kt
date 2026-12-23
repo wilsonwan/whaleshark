@@ -173,6 +173,7 @@ object SettingNames {
                 "session.summary",
                 "forge.pullRequests",
                 "forge.issues",
+                "usage.figures",
                 "ask.archive",
                 "ask.deleteAutomation",
                 "ask.stopAgent",

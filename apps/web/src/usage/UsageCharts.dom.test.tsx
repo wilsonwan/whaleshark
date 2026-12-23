@@ -48,12 +48,15 @@ async function openCost(usageReport: SessionSource["usageReport"]) {
   return user;
 }
 
-test("agents without use are counted in one line and not listed", async () => {
+test("agents without use stand below the others with nothing spent", async () => {
   await openCost(reported);
-  expect(await screen.findByText("2 agents without use")).toBeTruthy();
-  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain("Codex$3.00");
-  expect(screen.queryByText("Grok Build")).toBeNull();
-  expect(screen.queryByText("$0.00", { selector: "li *" })).toBeNull();
+  await screen.findByText("Grok Build");
+  const listed = screen.getAllByRole("listitem").map((item) => item.textContent);
+  expect(listed.slice(listed.indexOf("Codex$3.00"))).toEqual([
+    "Codex$3.00",
+    "Grok Build$0.00",
+    "Pi$0.00",
+  ]);
 });
 
 test("the arrow keys read the chart one day at a time", async () => {

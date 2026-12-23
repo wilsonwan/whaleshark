@@ -1,10 +1,10 @@
 import { CalendarClock, CirclePlay, CircleX, Search } from "lucide-react";
-import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { projectName, useMinuteClock, useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
-import { moveAmongRows } from "../ui/ListDetail";
+import { moveAmongRows, useListBeside } from "../ui/ListDetail";
 import { AnchoredMenu } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/Select";
@@ -184,7 +184,9 @@ function ReadRow({
 export function AutomationList({
   store,
   rows,
-  chosen,
+  chosen: opened,
+  previewed,
+  onListed,
   offline,
   busy,
   starting,
@@ -193,6 +195,10 @@ export function AutomationList({
   store: Schedules;
   rows: readonly Row[];
   chosen: string | undefined;
+  /** The one that stands beside the list without being opened, where there is room. */
+  previewed: string | undefined;
+  /** Told the automations shown, in their order. */
+  onListed: (ids: readonly string[]) => void;
   /** Shows what was last read, and changes nothing. */
   offline: boolean;
   busy: (id: string) => boolean;
@@ -202,6 +208,8 @@ export function AutomationList({
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [, read] = useState(0);
+  const beside = useListBeside();
+  const chosen = opened ?? (beside ? previewed : undefined);
   const [used, use] = useState(chosen);
   const [before, setBefore] = useState(chosen);
   if (chosen !== before) {
@@ -217,6 +225,9 @@ export function AutomationList({
   );
   const visible = rows.filter((row) => shown(row, store.known(row.id), filter, query));
   const ids = new Set(visible.map((row) => row.id));
+  const order = [...ids].join("\n");
+  const tell = useEffectEvent(() => onListed([...ids]));
+  useEffect(() => tell(), [order]);
   const tabbable = used !== undefined && ids.has(used) ? used : visible[0]?.id;
   const menuRow = rows.find((row) => row.id === menu?.id);
   const point = menu?.at;

@@ -1,4 +1,6 @@
 import { nextTimes, scheduleSchema, weekdays, type Schedule } from "@whaleshark/protocol";
+import { Toggle } from "@base-ui/react/toggle";
+import { ChevronRight, Plus, X } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { defaultModel, findModel, keptLevel, chosenModel } from "../agent-line/choices";
 import { useOfferedAgents, useListAgentsWhenShown } from "../new-session/agents";
@@ -20,6 +22,7 @@ import {
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { cx, fieldLook } from "../ui/classes";
+import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/SearchSelect";
@@ -28,7 +31,7 @@ import { BasePicker, BasesStatus, useBases } from "../worktrees/Bases";
 import { check, localZone, preserve, type Definition, type Field, type Time } from "./form";
 import { whole } from "./Links";
 import { hidden, ScriptText } from "./Script";
-import { dayText } from "./timing";
+import { dayNames, dayText } from "./timing";
 import { oldScriptAdvice } from "./source";
 
 /** What a new automation starts with, from a template or a copy. */
@@ -58,6 +61,7 @@ interface Target {
   hint: string;
 }
 
+type Daily = Extract<Time, { kind: "daily" }>;
 type Place = Field | "runs" | "project" | "agent" | "mode" | "worktree";
 interface Problem {
   field: Place;
@@ -84,42 +88,47 @@ export function nextText(time: Time, now: number) {
   }
 }
 
-function Group({
+/** One line of the form: what it is on the left, its control on the right or below. */
+function Line({
   label,
+  hint,
   error,
+  below,
   children,
-  several = false,
 }: {
   label: string;
+  hint?: ReactNode;
   error?: string | undefined;
-  children: ReactNode;
-  several?: boolean;
+  /** What takes the whole width under the line. */
+  below?: ReactNode;
+  children?: ReactNode;
 }) {
-  const id = useId();
   return (
-    <div
-      {...(several && { role: "group", "aria-labelledby": id })}
-      className="flex min-w-0 flex-col gap-1.5"
-    >
-      <span id={id} className="text-small font-medium">
-        {label}
-      </span>
-      {children}
-      {error && (
-        <p role="alert" className="text-small text-error">
-          {error}
-        </p>
-      )}
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-h-8.5 flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+        <span aria-hidden className="flex flex-col">
+          {label}
+          {hint && <span className="text-small text-muted">{hint}</span>}
+        </span>
+        <div className="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1.5">
+          {children}
+        </div>
+      </div>
+      {below}
+      <FieldError error={error} />
     </div>
   );
 }
 
-function Labelled({ label, children }: { label: string; children: ReactNode }) {
+function Part({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <div className="flex flex-col gap-1 text-small text-muted">
-      <span aria-hidden>{label}</span>
+    <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
+      <h3 id={id} className="font-semibold">
+        {title}
+      </h3>
       {children}
-    </div>
+    </section>
   );
 }
 
@@ -131,112 +140,156 @@ function FieldError({ error }: { error?: string | undefined }) {
   ) : null;
 }
 
-const dayNames = {
-  mon: "Mon",
-  tue: "Tue",
-  wed: "Wed",
-  thu: "Thu",
-  fri: "Fri",
-  sat: "Sat",
-  sun: "Sun",
-};
+/** An hour after the last of `times`, or the first full hour none of them has. */
+export function anotherTime(times: readonly string[]) {
+  const [hour = 8, minute = 0] = (times.at(-1) ?? "").split(":").map(Number);
+  const text = (hour: number, minute: number) =>
+    [hour, minute].map((part) => String(part).padStart(2, "0")).join(":");
+  const next = Number.isInteger(hour) && hour < 23 ? text(hour + 1, minute || 0) : undefined;
+  if (next && !times.includes(next)) return next;
+  return Array.from({ length: 24 }, (_, hour) => text(hour, 0)).find((t) => !times.includes(t));
+}
 
-const splitTimes = (text: string) => text.split(",").map((t) => t.trim());
+function Days({ time, set }: { time: Daily; set: (time: Time) => void }) {
+  return (
+    <div role="group" aria-label="Days" className="flex gap-1">
+      {weekdays.map((day) => {
+        const name = dayNames[day];
+        return (
+          <Toggle
+            key={day}
+            aria-label={name}
+            title={name}
+            pressed={time.days.includes(day)}
+            onPressedChange={(pressed) =>
+              set({
+                ...time,
+                days: weekdays.filter((d) => (d === day ? pressed : time.days.includes(d))),
+              })
+            }
+            className="size-7.5 rounded-full bg-control text-small font-medium text-muted transition-colors not-data-pressed:hover:bg-control-hover data-pressed:bg-accent data-pressed:text-accent-fg"
+          >
+            {name[0]}
+          </Toggle>
+        );
+      })}
+    </div>
+  );
+}
+
+function Times({ time, set }: { time: Daily; set: (time: Time) => void }) {
+  const { times } = time;
+  const several = times.length > 1;
+  const more = anotherTime(times);
+  return (
+    <div
+      role="group"
+      aria-label="Times"
+      className="flex flex-wrap items-center justify-end gap-1.5"
+    >
+      {times.map((value, i) => (
+        <span key={i} className="flex items-center">
+          <Input
+            type="time"
+            aria-label={several ? `Time ${i + 1}` : "Time"}
+            className="w-auto! tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
+            value={value}
+            onChange={(e) => {
+              const { value } = e.target;
+              set({ ...time, times: times.map((old, at) => (at === i ? value : old)) });
+            }}
+          />
+          {several && (
+            <IconButton
+              label={`Remove ${value || `time ${i + 1}`}`}
+              icon={<X />}
+              onClick={() => set({ ...time, times: times.filter((_, at) => at !== i) })}
+            />
+          )}
+        </span>
+      ))}
+      {more && times.length < 24 && (
+        <IconButton
+          label="Add a time"
+          icon={<Plus />}
+          onClick={() => set({ ...time, times: [...times, more] })}
+        />
+      )}
+    </div>
+  );
+}
 
 function Timing({ time, set, error }: { time: Time; set: (time: Time) => void; error?: string }) {
-  const [typed, change] = useState(time.kind === "daily" ? time.times.join(", ") : "09:00");
-  const times =
-    time.kind === "daily" && splitTimes(typed).join() !== time.times.join()
-      ? time.times.join(", ")
-      : typed;
+  const [daily, keep] = useState(time.kind === "daily" ? time : undefined);
   const zone = localZone();
   const next = nextText(time, Date.now());
+  const zoneOf = (zone: string) => "Time zone: " + zone.split("/").at(-1)!.replaceAll("_", " ");
   return (
-    <Group label="When" error={error} several>
+    <>
       <SegmentedControl
         aria-label="When it runs"
+        className="self-start"
         options={[
+          { value: "every", label: "Every…" },
+          { value: "daily", label: "On days" },
           { value: "once", label: "Once" },
-          { value: "every", label: "Every" },
-          { value: "daily", label: "Daily" },
         ]}
         value={time.kind}
         onValueChange={(kind) => {
-          change(times);
+          if (time.kind === "daily") keep(time);
           set(
             kind === "once"
               ? { kind, at: Math.ceil(Date.now() / 60000 + 60) * 60000 }
               : kind === "every"
                 ? { kind, minutes: 60 }
-                : { kind, zone, days: [...weekdays], times: splitTimes(times) },
+                : (daily ?? { kind, zone, days: [...weekdays], times: ["09:00"] }),
           );
         }}
       />
       {time.kind === "once" ? (
-        <label className="flex flex-col gap-1 text-small text-muted">
-          Date and time ({zone})
+        <Line label="Date and time" hint={zoneOf(zone)}>
           <Input
             type="datetime-local"
+            aria-label="Date and time"
+            className="w-auto!"
             value={localDate(time.at)}
             onChange={(e) => set({ ...time, at: new Date(e.target.value).getTime() })}
           />
-        </label>
+        </Line>
       ) : time.kind === "every" ? (
-        <label className="flex flex-col gap-1 text-small text-muted">
-          Minutes
+        <Line label="Minutes between two runs">
           <Input
             type="number"
+            aria-label="Minutes"
+            className="w-24!"
             min={15}
             max={10080}
             value={Number.isNaN(time.minutes) ? "" : time.minutes}
             onChange={(e) => set({ ...time, minutes: e.target.valueAsNumber })}
           />
-        </label>
+        </Line>
       ) : (
         <>
-          <label className="flex flex-col gap-1 text-small text-muted">
-            Times (HH:MM, comma separated)
-            <Input
-              value={times}
-              onChange={(e) => {
-                change(e.target.value);
-                set({ ...time, times: splitTimes(e.target.value) });
-              }}
-            />
-          </label>
-          <div className="flex flex-wrap gap-x-3 gap-y-1">
-            {weekdays.map((day) => (
-              <Checkbox
-                key={day}
-                label={dayNames[day]}
-                checked={time.days.includes(day)}
-                onCheckedChange={(checked) =>
-                  set({
-                    ...time,
-                    days: checked ? [...time.days, day] : time.days.filter((d) => d !== day),
-                  })
-                }
-              />
-            ))}
-          </div>
-          <Labelled label="Time zone">
-            <Select
-              aria-label="Time zone"
-              items={[
-                ...new Set([time.zone, zone, "UTC", ...Intl.supportedValuesOf("timeZone")]),
-              ].map((value) => ({ value, label: value }))}
-              value={time.zone}
-              onValueChange={(zone) => set({ ...time, zone })}
-            />
-          </Labelled>
+          <Line label="Days">
+            <Days time={time} set={set} />
+          </Line>
+          <Line label="Time" hint={zoneOf(time.zone)}>
+            <Times time={time} set={set} />
+          </Line>
         </>
       )}
+      <FieldError error={error} />
       {next && <p className="text-small text-muted">{next}</p>}
-    </Group>
+    </>
   );
 }
+
 const scriptRule =
   "Exit 0 runs the automation with the script's output added to the prompt. Exit 1 skips this run. Anything else counts as failed.";
+
+const inLine = "w-auto! max-w-72!";
+/** What stands under More, so that a problem there opens it. */
+const underMore = new Set<Place>(["script"]);
 
 /** What the person did not change shows `original`, also when that is replaced. */
 export function Editor({
@@ -355,11 +408,14 @@ export function Editor({
   const script = own.script ?? original?.check?.script ?? draft?.script ?? "";
   const useScript = own.useScript ?? (!!original?.check || !!draft?.script);
   const text = useScript ? preserve(script, original?.check?.script) : undefined;
+  const [more, showMore] = useState(useScript);
+  const moreId = useId();
   const [hinting, startHint] = useState(false);
   const [problem, report] = useState<Problem>();
   const errorOf = (field: Place) => (problem?.field === field ? problem.message : undefined);
   function fail(field: Place, message: string) {
     report({ field, message });
+    if (underMore.has(field)) showMore(true);
   }
   function submit() {
     let target: Schedule["target"];
@@ -404,146 +460,148 @@ export function Editor({
       ...(text !== undefined && { script: text }),
     };
     const issue = check(value, original, Date.now(), source.schedules?.sample);
-    report(
-      issue && { field: issue.field === "target" ? "agent" : issue.field, message: issue.message },
-    );
-    if (!issue) save(value);
+    report(undefined);
+    if (issue) fail(issue.field === "target" ? "agent" : issue.field, issue.message);
+    else save(value);
   }
   const count = Array.from(prompt).length;
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid gap-x-6 gap-y-4 min-[900px]:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <label className="flex flex-col gap-1.5 text-small font-medium">
-              Name
-              <Input value={name} onChange={(e) => edit({ name: e.target.value })} />
-            </label>
-            <FieldError error={errorOf("name")} />
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-            <label className="flex min-h-0 flex-1 flex-col gap-1.5 text-small font-medium">
-              <span className="flex items-baseline justify-between gap-2">
-                Prompt
-                <span
-                  className={cx(
-                    "font-normal tabular-nums",
-                    count > promptLimit ? "text-error" : "text-muted",
-                  )}
-                >
-                  {count.toLocaleString("en")} / {promptLimit.toLocaleString("en")}
-                </span>
-              </span>
-              <textarea
-                className={cx(fieldLook, "min-h-48 w-full flex-1 resize-y px-3 py-2 font-normal")}
-                rows={12}
-                value={prompt}
-                onChange={(e) => edit({ prompt: e.target.value })}
-              />
-            </label>
-            <FieldError error={errorOf("prompt")} />
-          </div>
-        </div>
-        <div className="flex min-w-0 flex-col gap-4">
-          <Timing time={time} set={(time) => edit({ time })} error={errorOf("when")} />
-          <Group label="Runs as" error={errorOf("runs")}>
-            <SegmentedControl
-              aria-label="Runs as"
-              options={[
-                { value: "new", label: "New session" },
-                { value: "self", label: "Continue a session" },
-              ]}
-              value={kind}
-              onValueChange={(kind) => aim({ kind })}
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1.5">
+        <Input
+          aria-label="Name"
+          placeholder="Name"
+          value={name}
+          onChange={(e) => edit({ name: e.target.value })}
+        />
+        <FieldError error={errorOf("name")} />
+        <textarea
+          aria-label="Prompt"
+          placeholder="What should the agent do?"
+          className={cx(
+            fieldLook,
+            "field-sizing-content max-h-80 min-h-28 w-full resize-y px-3 py-2",
+          )}
+          value={prompt}
+          onChange={(e) => edit({ prompt: e.target.value })}
+        />
+        {count > promptLimit * 0.9 && (
+          <p
+            className={cx(
+              "text-right text-small tabular-nums",
+              count > promptLimit ? "text-error" : "text-muted",
+            )}
+          >
+            {count.toLocaleString("en")} / {promptLimit.toLocaleString("en")}
+          </p>
+        )}
+        <FieldError error={errorOf("prompt")} />
+      </div>
+      <Part title="When">
+        <Timing time={time} set={(time) => edit({ time })} error={errorOf("when")} />
+        <Line label="On">
+          <Switch
+            aria-label="On"
+            checked={enabled}
+            onCheckedChange={(enabled) => edit({ enabled })}
+          />
+        </Line>
+      </Part>
+      <Part title="Where">
+        {kind === "new" && (
+          <Line label="Project" error={errorOf("project")}>
+            <Select
+              aria-label="Project"
+              className={inLine}
+              placeholder="Choose a project"
+              icon={
+                chosenProject && (
+                  <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
+                )
+              }
+              items={projects.map((p) => ({
+                value: p.id,
+                label: p.name,
+                icon: <ProjectIcon project={p.id} name={p.name} />,
+              }))}
+              value={project ?? null}
+              onValueChange={(project) =>
+                aim({ project, worktree: undefined, base: undefined, hint: "" })
+              }
             />
-            {kind === "self" && (
-              <Select
-                aria-label="Session"
-                placeholder="Choose a session"
-                items={sessionItems}
-                value={session ?? null}
-                onValueChange={(session) => aim({ session })}
-              />
-            )}
-            {creator && (
-              <p className="text-small text-muted">
-                The server limits permissions to the lower of the saved cap (
-                {original?.modeCap ? modeName(original.modeCap) : "None"}) and the creator’s current
-                mode ({owner?.mode ? modeName(owner.mode) : "Unknown"}).
-              </p>
-            )}
-          </Group>
-          {kind === "new" && (
-            <>
-              <Group label="Project" error={errorOf("project")}>
+          </Line>
+        )}
+        <Line label="Runs as" error={kind === "new" ? errorOf("runs") : undefined}>
+          <SegmentedControl
+            aria-label="Runs as"
+            options={[
+              { value: "new", label: "New session" },
+              { value: "self", label: "Continue a session" },
+            ]}
+            value={kind}
+            onValueChange={(kind) => aim({ kind })}
+          />
+        </Line>
+        {kind === "self" ? (
+          <Line label="Session" error={errorOf("runs")}>
+            <Select
+              aria-label="Session"
+              className={inLine}
+              placeholder="Choose a session"
+              items={sessionItems}
+              value={session ?? null}
+              onValueChange={(session) => aim({ session })}
+            />
+          </Line>
+        ) : (
+          <>
+            <Line label="Model" error={errorOf("agent")}>
+              <div className="max-w-full min-w-0 rounded-full bg-control [&>button]:ml-0!">
+                <ComposerPicker
+                  list={list}
+                  agent={entry}
+                  models={models.list}
+                  model={model}
+                  level={level}
+                  mode={null}
+                  fast={fast}
+                  arrow
+                  disabled={false}
+                  onPick={(next) =>
+                    aim({
+                      agent: next.agent,
+                      model: next.model,
+                      level: next.level,
+                      fast: next.fast,
+                      mode: next.agent === agent ? mode : undefined,
+                    })
+                  }
+                  retryAgents={reload}
+                  retryModels={models.reload}
+                />
+              </div>
+            </Line>
+            {!creator && (
+              <Line label="Permissions" error={errorOf("mode")}>
                 <Select
-                  aria-label="Project"
-                  placeholder="Choose a project"
-                  icon={
-                    chosenProject && (
-                      <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
-                    )
-                  }
-                  items={projects.map((p) => ({
-                    value: p.id,
-                    label: p.name,
-                    icon: <ProjectIcon project={p.id} name={p.name} />,
-                  }))}
-                  value={project ?? null}
-                  onValueChange={(project) =>
-                    aim({ project, worktree: undefined, base: undefined, hint: "" })
-                  }
+                  aria-label="Permissions"
+                  className={inLine}
+                  value={mode ?? ""}
+                  items={[{ value: "", label: "Default" }, ...modeItems(entry?.modes ?? [])]}
+                  onValueChange={(v) => aim({ mode: isPermissionMode(v) ? v : undefined })}
                 />
-              </Group>
-              <Group label="Agent and model" error={errorOf("agent")}>
-                <div className="min-w-0 rounded-row bg-fill [&>button]:ml-0! [&>button]:w-full">
-                  <ComposerPicker
-                    list={list}
-                    agent={entry}
-                    models={models.list}
-                    model={model}
-                    level={level}
-                    mode={null}
-                    fast={fast}
-                    arrow
-                    disabled={false}
-                    onPick={(next) =>
-                      aim({
-                        agent: next.agent,
-                        model: next.model,
-                        level: next.level,
-                        fast: next.fast,
-                        mode: next.agent === agent ? mode : undefined,
-                      })
-                    }
-                    retryAgents={reload}
-                    retryModels={models.reload}
-                  />
-                </div>
-              </Group>
-              {!creator && (
-                <Group label="Permission mode" error={errorOf("mode")}>
-                  <Select
-                    aria-label="Permission mode"
-                    value={mode ?? ""}
-                    items={[{ value: "", label: "Default" }, ...modeItems(entry?.modes ?? [])]}
-                    onValueChange={(v) => aim({ mode: isPermissionMode(v) ? v : undefined })}
-                  />
-                </Group>
-              )}
-              <div role="group" aria-label="Worktree" className="flex min-w-0 flex-col gap-1.5">
-                <Switch
-                  label="Run in a new worktree"
-                  checked={worktree}
-                  disabled={!bases && !worktree}
-                  onCheckedChange={(worktree) => aim({ worktree })}
-                />
-                {!bases ? (
+              </Line>
+            )}
+            <Line
+              label="Run in a new worktree"
+              error={errorOf("worktree")}
+              below={
+                !bases ? (
                   <BasesStatus failure={failure} reload={retry} />
                 ) : (
                   worktree &&
                   base && (
-                    <>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                       <BasePicker
                         bases={bases}
                         value={base}
@@ -558,65 +616,115 @@ export function Editor({
                         />
                       )}
                       {hint || hinting ? (
-                        <label className="flex flex-col gap-1 text-small text-muted">
-                          Branch hint
-                          <Input
-                            autoFocus={hinting}
-                            value={hint}
-                            onChange={(e) => aim({ hint: e.target.value })}
-                          />
-                        </label>
+                        <Input
+                          aria-label="Branch hint"
+                          placeholder="Branch hint"
+                          autoFocus={hinting}
+                          value={hint}
+                          onChange={(e) => aim({ hint: e.target.value })}
+                        />
                       ) : (
-                        <Button
-                          size="small"
-                          variant="quiet"
-                          className="-ml-3 self-start"
-                          onClick={() => startHint(true)}
-                        >
+                        <Button size="small" variant="quiet" onClick={() => startHint(true)}>
                           Add a branch hint
                         </Button>
                       )}
-                    </>
+                    </div>
                   )
-                )}
-                <FieldError error={errorOf("worktree")} />
-              </div>
-            </>
+                )
+              }
+            >
+              <Switch
+                aria-label="Run in a new worktree"
+                checked={worktree}
+                disabled={!bases && !worktree}
+                onCheckedChange={(worktree) => aim({ worktree })}
+              />
+            </Line>
+          </>
+        )}
+      </Part>
+      <section className="flex min-w-0 flex-col gap-2">
+        <button
+          type="button"
+          aria-expanded={more}
+          aria-controls={moreId}
+          className="flex items-center gap-1.5 self-start font-semibold"
+          onClick={() => showMore(!more)}
+        >
+          More
+          <ChevronRight
+            aria-hidden
+            className={cx("size-4 text-muted transition-transform", more && "rotate-90")}
+            strokeWidth={1.75}
+          />
+        </button>
+        <div
+          id={moreId}
+          hidden={!more}
+          className={more ? "flex min-w-0 flex-col gap-2" : undefined}
+        >
+          {time.kind === "daily" && (
+            <Line label="Time zone">
+              <Select
+                aria-label="Time zone"
+                className={inLine}
+                items={[
+                  ...new Set([
+                    time.zone,
+                    localZone(),
+                    "UTC",
+                    ...Intl.supportedValuesOf("timeZone"),
+                  ]),
+                ].map((value) => ({ value, label: value }))}
+                value={time.zone}
+                onValueChange={(zone) => edit({ time: { ...time, zone } })}
+              />
+            </Line>
           )}
-          <div role="group" aria-label="Check script" className="flex min-w-0 flex-col gap-1.5">
+          <Line
+            label="Run a script first"
+            hint="It decides if there is work"
+            error={errorOf("script")}
+            below={
+              text !== undefined && (
+                <>
+                  <textarea
+                    aria-label="Script"
+                    className={cx(fieldLook, "w-full px-3 py-2 font-code")}
+                    rows={7}
+                    value={script}
+                    onChange={(e) => edit({ script: e.target.value })}
+                  />
+                  <p className="text-small text-muted">{scriptRule}</p>
+                  {hidden(text) && (
+                    <>
+                      <p role="alert">Hidden characters are marked below.</p>
+                      <ScriptText text={text} />
+                    </>
+                  )}
+                  {original?.check?.approved === false && text === original.check.script && (
+                    <p className="text-small text-muted">{oldScriptAdvice}</p>
+                  )}
+                </>
+              )
+            }
+          >
             <Switch
-              label="Run a script first"
+              aria-label="Run a script first"
               checked={useScript}
               onCheckedChange={(useScript) => edit({ useScript })}
             />
-            {text !== undefined && (
-              <>
-                <p className="text-small text-muted">{scriptRule}</p>
-                <textarea
-                  aria-label="Script"
-                  className={cx(fieldLook, "w-full px-3 py-2 font-code")}
-                  rows={7}
-                  value={script}
-                  onChange={(e) => edit({ script: e.target.value })}
-                />
-                {hidden(text) && (
-                  <>
-                    <p role="alert">Hidden characters are marked below.</p>
-                    <ScriptText text={text} />
-                  </>
-                )}
-                {original?.check?.approved === false && text === original.check.script && (
-                  <p className="text-small text-muted">{oldScriptAdvice}</p>
-                )}
-              </>
-            )}
-            <FieldError error={errorOf("script")} />
-          </div>
+          </Line>
+          {creator && (
+            <p className="text-small text-muted">
+              The server limits permissions to the lower of the saved cap (
+              {original?.modeCap ? modeName(original.modeCap) : "None"}) and the creator’s current
+              mode ({owner?.mode ? modeName(owner.mode) : "Unknown"}).
+            </p>
+          )}
         </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        <Switch label="On" checked={enabled} onCheckedChange={(enabled) => edit({ enabled })} />
-        <span className="ml-auto" />
+      </section>
+      <div className="sticky -bottom-3 -mb-3 flex justify-end gap-2 bg-float py-3">
         {cancel && <Button onClick={cancel}>Cancel</Button>}
         <Button
           variant="primary"
