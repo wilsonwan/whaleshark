@@ -452,6 +452,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "hub.admit": noSettings,
     "hub.join": noSettings,
     "hub.remove": noSettings,
+    "hub.reach": noSettings,
     "hub.take": noSettings,
     "hub.follow": noSettings,
     "hub.mcpAdd": noSettings,

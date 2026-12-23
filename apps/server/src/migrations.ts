@@ -895,6 +895,17 @@ export const migrations: readonly Migration[] = [
         CREATE TABLE hub_mcp_own_names (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;`);
     },
   },
+  {
+    number: 45,
+    name: "reach computers through the hub",
+    run(db) {
+      db.exec(`
+        CREATE TABLE hub_reach (
+          only INTEGER PRIMARY KEY CHECK (only = 1),
+          hub TEXT NOT NULL
+        ) STRICT;`);
+    },
+  },
 ];
 
 /**

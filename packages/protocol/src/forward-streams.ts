@@ -1,6 +1,8 @@
 import {
+  computerStreamWindow,
   encodeStreamControl,
   encodeStreamData,
+  isOpen,
   maxStream,
   maxStreamData,
   streamWindow,
@@ -49,7 +51,9 @@ export interface ForwardCarrier {
 
 export type StreamTarget =
   | { type: "open"; session: string; port: number }
-  | { type: "open-phones" };
+  | { type: "open-phones" }
+  | { type: "open-computer"; computer: string }
+  | { type: "open-ssh" };
 
 export interface ForwardHandle {
   result: Promise<StreamResult | "reset">;
@@ -80,6 +84,8 @@ interface Live {
 
 interface Entry {
   id: number;
+  /** Its window is its own, and it takes nothing from what the other streams share. */
+  isWide: boolean;
   abort: AbortController;
   io: Pending | Live;
 }
@@ -94,6 +100,11 @@ export function nextStreamNumber(previous: number): number {
   if (previous >= maxStream) throw new RangeError("Stream numbers exhausted");
   return previous + 1;
 }
+
+const isWide = ({ type }: Pick<StreamOpen, "type">) =>
+  type === "open-computer" || type === "open-ssh";
+
+const windowOf = ({ isWide }: Entry) => (isWide ? computerStreamWindow : streamWindow);
 
 export class ForwardStreams {
   #carrier: ForwardCarrier;
@@ -119,7 +130,7 @@ export class ForwardStreams {
     const result = new Promise<StreamResult | "reset">((done) => {
       resolve = done;
     });
-    this.#add(stream, { state: "pending", endpoint, result: resolve });
+    this.#add(stream, isWide(target), { state: "pending", endpoint, result: resolve });
     this.#control(bytes);
     return {
       result,
@@ -130,8 +141,8 @@ export class ForwardStreams {
     };
   }
 
-  #add(id: number, io: Pending): Entry {
-    const entry = { id, io, abort: new AbortController() };
+  #add(id: number, isWide: boolean, io: Pending): Entry {
+    const entry = { id, isWide, io, abort: new AbortController() };
     this.#entries.set(id, entry);
     return entry;
   }
@@ -143,12 +154,12 @@ export class ForwardStreams {
     if (!entry) {
       if (
         this.#carrier.onOpen &&
-        (type === "open" || type === "open-phones" || type === "invalid_open") &&
+        (isOpen(frame) || type === "invalid_open") &&
         stream > this.#highest
       ) {
         this.#highest = stream;
-        if (type === "invalid_open") this.#send({ type: "result", stream, code: "invalid_params" });
-        else this.#request(frame);
+        if (isOpen(frame)) this.#request(frame);
+        else this.#send({ type: "result", stream, code: "invalid_params" });
       }
       return true;
     }
@@ -169,14 +180,14 @@ export class ForwardStreams {
     } else if (
       type === "data" &&
       io.destination === "open" &&
-      frame.data.length <= this.#available(io, "received")
+      frame.data.length <= this.#available(entry, io, "received")
     ) {
       io.received += frame.data.length;
       if (io.writing) {
         const required = io.waitingBytes + frame.data.length;
         if (!io.waiting || io.waiting.length < required) {
           const buffer = new Uint8Array(
-            Math.min(streamWindow, Math.max(required, io.waitingBytes * 2)),
+            Math.min(windowOf(entry), Math.max(required, io.waitingBytes * 2)),
           );
           if (io.waiting) buffer.set(io.waiting);
           io.waiting = buffer;
@@ -190,7 +201,7 @@ export class ForwardStreams {
 
   #request(open: StreamOpen): void {
     const { stream } = open;
-    const entry = this.#add(stream, { state: "pending" });
+    const entry = this.#add(stream, isWide(open), { state: "pending" });
     const { signal } = entry.abort;
     const refuse = (code: Exclude<StreamResult, "ok">) => {
       if (signal.aborted || entry.io.state !== "pending") return;
@@ -275,14 +286,16 @@ export class ForwardStreams {
     }
   }
 
-  #available(io: Live, direction: "sent" | "received"): number {
-    let left = sharedBytes;
+  #available({ isWide }: Entry, io: Live, direction: "sent" | "received"): number {
     const count = (stream: Live) =>
       direction === "received"
         ? stream.received
         : stream.sent + stream.reading + (stream.ready?.length ?? 0);
+    if (isWide) return computerStreamWindow - count(io);
+    let left = sharedBytes;
     for (const entry of this.#entries.values()) {
-      if (entry.io.state === "live") left -= Math.max(0, count(entry.io) - reservedStreamBytes);
+      if (entry.io.state === "live" && !entry.isWide)
+        left -= Math.max(0, count(entry.io) - reservedStreamBytes);
     }
     const used = count(io);
     return Math.min(streamWindow - used, left + Math.max(0, reservedStreamBytes - used));
@@ -308,7 +321,7 @@ export class ForwardStreams {
       const { io, id } = entry;
       if (io.state !== "live" || io.sentEnd || io.reading) continue;
       if (!io.ready) {
-        const available = this.#available(io, "sent");
+        const available = this.#available(entry, io, "sent");
         const size = Math.min(io.endpoint.readSize, Math.max(reservedStreamBytes, available));
         if (size < 1 || size > maxStreamData || !Number.isInteger(size)) {
           this.#reset(entry);

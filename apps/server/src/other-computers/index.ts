@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import type { Transfers } from "../connection.ts";
 import type { Handlers } from "../methods.ts";
-import { systemSsh, type Ssh } from "../phones/ssh.ts";
+import { systemSsh, type Ssh, type SshServer } from "../phones/ssh.ts";
 import type { SessionClock } from "../timeline.ts";
 import { runsInWsl } from "../wsl.ts";
 import { AccessRequests } from "./access.ts";
@@ -36,6 +36,10 @@ export interface OtherComputersOptions {
 export function otherComputers(options: OtherComputersOptions): {
   handlers: OtherComputersHandlers;
   shownChanged(): void;
+  /** This computer's own SSH server, at the port at which other devices know it. */
+  sshServer(signal: AbortSignal): Promise<SshServer | "blocked" | undefined>;
+  /** Calls the listener when how other devices reach this computer may have changed. */
+  onChanged(listener: () => void): void;
   disconnected(transfers: Transfers): void;
   stop(): void;
 } {
@@ -62,6 +66,8 @@ export function otherComputers(options: OtherComputersOptions): {
     });
   return {
     shownChanged: () => description?.shownChanged(),
+    sshServer: async (signal) => description?.sshServer(signal),
+    onChanged: (listener) => void description?.follow(listener),
     disconnected: (transfers) => access.disconnected(transfers),
     stop() {
       description?.stop();

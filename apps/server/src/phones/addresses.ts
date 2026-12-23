@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { BlockList, isIPv4, isIPv6 } from "node:net";
-import type { NetworkInterfaceInfo } from "node:os";
+import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 
 // Tailscale's own ranges.
 const tailnetRanges = new BlockList();
@@ -75,6 +75,18 @@ export function tailscaleSshKeys(status: string): string[] {
 
 type Interfaces = Record<string, Pick<NetworkInterfaceInfo, "address" | "internal">[] | undefined>;
 
+/** Whether a network interface leads only to containers and virtual machines of this computer. */
+const isOfContainers = (name: string) =>
+  /^(docker|br-|veth|virbr|cni|podman|lxc|lxd|vnet)/.test(name);
+
+/** Differs after the addresses of this computer changed at which others may reach it. */
+export const ownNetwork = (interfaces: Interfaces = networkInterfaces()) =>
+  JSON.stringify(
+    Object.entries(interfaces)
+      .filter(([name]) => !isOfContainers(name))
+      .map(([name, list = []]) => [name, list.map(({ address }) => address)]),
+  );
+
 export function candidates(interfaces: Interfaces, table: string, status: string) {
   const first = defaultRoute(table);
   const local = new Set<string>();
@@ -82,7 +94,7 @@ export function candidates(interfaces: Interfaces, table: string, status: string
   const ipv6: string[] = [];
   const names = Object.keys(interfaces).sort();
   for (const name of first ? [first, ...names.filter((name) => name !== first)] : names) {
-    if (/^(docker|br-|veth|virbr|cni|podman|lxc|lxd|vnet)/.test(name)) continue;
+    if (isOfContainers(name)) continue;
     for (const { address, internal } of interfaces[name] ?? []) {
       if (internal || local.has(address) || address.includes("%")) continue;
       if (isIPv4(address) && privateV4(address)) ipv4.push(address);

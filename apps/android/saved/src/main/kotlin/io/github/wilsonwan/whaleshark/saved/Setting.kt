@@ -268,6 +268,8 @@ object SettingNames {
                 "ask.stopAgent",
                 "ask.closeTerminal",
                 "dictation.sendRecordings",
+                "hub.reach",
+                "hub.reachOut",
             )
 }
 

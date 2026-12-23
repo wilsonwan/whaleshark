@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import type { Server, Socket } from "node:net";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { minSecretLength, type McpServer } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
@@ -9,7 +9,6 @@ import { GivenSecrets } from "../given-secrets.ts";
 import { commandEnvironment, startCommand } from "../mcp/command.ts";
 import type { Resolve } from "../mcp/http.ts";
 import type { McpList } from "../mcp/list.ts";
-import { listen, socketIdentity } from "../socket.ts";
 import type { SessionClock } from "../timeline.ts";
 import { HttpSlots } from "../tools/http-transport.ts";
 import { maxPayload, RelayBudget } from "../tools/relay-buffers.ts";
@@ -18,7 +17,8 @@ import { relayedHttp } from "../tools/relayed-http.ts";
 import { LineReader, maxRequestBytes, readRequest, type McpRequest } from "./mcp-requests.ts";
 import { McpSession, type Outcome } from "./mcp-session.ts";
 import type { McpShares } from "./mcp-shares.ts";
-import { hubSocketName, memberIn } from "./program.ts";
+import { MemberDoor, type Caller } from "./member-door.ts";
+import { hubSocketName } from "./program.ts";
 
 export const maxCalls = 8;
 export const maxSessions = 16;
@@ -28,8 +28,6 @@ export const maxWaitingBytes = 8 * 1024 * 1024;
 export const sessionIdleMs = 30 * 60_000;
 /** How long a computer may leave an answer lying before its connection ends. */
 export const stalledMs = 60_000;
-const greetingMs = 5000;
-const maxGreetingBytes = 64;
 
 export interface CounterOptions {
   dataDir: string;
@@ -57,50 +55,34 @@ const notAvailable = "This MCP server is not available to this computer.";
 
 /** Where the computers that joined ask for the MCP servers of the hub. It is a socket of its own. */
 export class McpCounter {
-  readonly #options: CounterOptions;
-  readonly #path: string;
   readonly #customers = new Map<string, Customer>();
-  /** Connections that did not say yet whose they are. */
-  readonly #nameless = new Set<Socket>();
+  readonly #door: MemberDoor;
   readonly #shared: Shared;
-  #changing: Promise<unknown> = Promise.resolve();
-  #server: Server | undefined;
-  #isOpen = false;
 
   constructor(options: CounterOptions) {
-    this.#options = options;
-    this.#path = join(options.dataDir, hubSocketName);
+    const { dataDir, clock, log, computerOf } = options;
     this.#shared = {
       ...options,
       budget: new RelayBudget(),
       slots: new HttpSlots(),
-      folder: join(options.dataDir, "hub-mcp"),
+      folder: join(dataDir, "hub-mcp"),
       programs: 0,
     };
+    this.#door = new MemberDoor({
+      path: join(dataDir, hubSocketName),
+      clock,
+      log,
+      computerOf,
+      offers: "The MCP servers of the hub",
+      prepare: () => rmSync(this.#shared.folder, { recursive: true, force: true }),
+      accept: (caller) => this.#accept(caller),
+    });
     options.list.follow((credential) => this.changed(credential));
   }
 
   open(isOpen: boolean): Promise<void> {
-    const changed = this.#changing.then(async () => {
-      if (isOpen === (this.#server !== undefined)) return;
-      if (isOpen) {
-        if (socketIdentity(this.#path)) rmSync(this.#path);
-        rmSync(this.#shared.folder, { recursive: true, force: true });
-        this.#server = (await listen(this.#path, (socket) => this.#accept(socket))).server;
-        return;
-      }
-      this.#server?.close();
-      this.#server = undefined;
-    });
-    this.#isOpen = isOpen;
-    if (!isOpen) {
-      for (const socket of this.#nameless) socket.destroy();
-      for (const customer of this.#customers.values()) customer.end();
-    }
-    this.#changing = changed.catch((error: unknown) =>
-      this.#options.log(`The MCP servers of the hub are not offered: ${osReason(error)}`),
-    );
-    return this.#changing as Promise<void>;
+    if (!isOpen) for (const customer of this.#customers.values()) customer.end();
+    return this.#door.open(isOpen);
   }
 
   async stop(): Promise<void> {
@@ -118,40 +100,16 @@ export class McpCounter {
     for (const customer of this.#customers.values()) customer.changed(credential);
   }
 
-  #accept(socket: Socket): void {
-    const { clock, computerOf, log } = this.#options;
-    socket.on("error", () => {});
-    if (!this.#isOpen) return void socket.destroy();
-    this.#nameless.add(socket);
-    const reader = new LineReader(maxGreetingBytes);
-    const late = clock.setTimeout(() => socket.destroy(), greetingMs);
-    socket.once("close", () => {
-      clock.clearTimeout(late);
-      this.#nameless.delete(socket);
+  #accept({ socket, computer, line, rest }: Caller): void {
+    const earlier = this.#customers.get(computer);
+    earlier?.end();
+    const customer = new Customer(socket, computer, line, this.#shared, earlier?.ended);
+    this.#customers.set(computer, customer);
+    this.#shared.log(`The computer ${computer} connected to the MCP servers of the hub`);
+    void customer.ended.then(() => {
+      if (this.#customers.get(computer) === customer) this.#customers.delete(computer);
     });
-    const greet = (chunk: Buffer) => {
-      if (socket.destroyed) return;
-      const end = chunk.indexOf(0x0a);
-      const lines = reader.push(end < 0 ? chunk : chunk.subarray(0, end + 1));
-      if (lines === undefined) return void socket.destroy();
-      if (!lines[0]) return;
-      socket.off("data", greet);
-      clock.clearTimeout(late);
-      const line = memberIn(lines[0].toString("latin1"));
-      const computer = line === undefined ? undefined : computerOf(line);
-      if (line === undefined || computer === undefined) return void socket.destroy();
-      this.#nameless.delete(socket);
-      const earlier = this.#customers.get(computer);
-      earlier?.end();
-      const customer = new Customer(socket, computer, line, this.#shared, earlier?.ended);
-      this.#customers.set(computer, customer);
-      log(`The computer ${computer} connected to the MCP servers of the hub`);
-      void customer.ended.then(() => {
-        if (this.#customers.get(computer) === customer) this.#customers.delete(computer);
-      });
-      customer.receive(chunk.subarray(end + 1));
-    };
-    socket.on("data", greet);
+    customer.receive(rest);
   }
 }
 

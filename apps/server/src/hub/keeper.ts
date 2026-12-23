@@ -143,6 +143,10 @@ export class Keeper {
     return this.#isHub && row && this.#hasLine(line) ? String(row.computer) : undefined;
   }
 
+  isMember(computer: string): boolean {
+    return this.#isHub && this.#lineOf(computer) !== undefined;
+  }
+
   get isHub(): boolean {
     return this.#isHub;
   }

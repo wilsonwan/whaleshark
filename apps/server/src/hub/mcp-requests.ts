@@ -48,6 +48,11 @@ export class LineReader {
     this.#limit = limit;
   }
 
+  /** The bytes of the line that is not complete yet. */
+  get size(): number {
+    return this.#size;
+  }
+
   /** The lines that `chunk` completes and what follows them, or undefined past the limit. */
   push(chunk: Buffer): Buffer[] | undefined {
     const lines: Buffer[] = [];

@@ -159,8 +159,8 @@ test("the two frame limits apply on the kind byte before allocation, even on a s
   expect(() => data(1, 16385)).toThrow();
   expect(nextStreamNumber(4294967294)).toBe(4294967295);
   expect(() => nextStreamNumber(4294967295)).toThrow();
-  for (const bytes of [0, 65537, 1.5]) expect(() => credit(1, bytes)).toThrow();
-  expect(raw(credit(1, 65536))).toMatchObject({ bytes: 65536 });
+  for (const bytes of [0, 262145, 1.5]) expect(() => credit(1, bytes)).toThrow();
+  expect(raw(credit(1, 262144))).toMatchObject({ bytes: 262144 });
 });
 
 test("machine settings accept the boolean alone, reject non-booleans, and read older entities", () => {
@@ -623,4 +623,58 @@ test("a stream for phones needs both sides to know it", () => {
   older.connect(["portForwardStreams"]);
   expect(() => older.client.openPhones(source().endpoint)).toThrow();
   expect(older.written).toEqual([]);
+});
+
+const lampId = "22222222-0000-4000-8000-000000000000";
+
+test("a stream to a computer needs both sides to know it, and names only the computer", () => {
+  const { client, connect, written } = setup();
+  connect(["portForwardStreams", "hub-reach"]);
+  client.openComputer(lampId, source().endpoint);
+  expect(raw(written[0]!)).toEqual({ type: "open-computer", stream: 1, computer: lampId });
+  const older = setup();
+  older.connect(["portForwardStreams"]);
+  expect(() => older.client.openComputer(lampId, source().endpoint)).toThrow();
+  expect(older.written).toEqual([]);
+  for (const more of [{ port: 22 }, { host: "192.0.2.7" }]) {
+    const wide = { type: "open-computer", stream: 1, computer: lampId, ...more };
+    expect(raw(control(wide))).toEqual({ type: "invalid_open", stream: 1 });
+    expect(raw(control({ type: "open-ssh", stream: 1, ...more }))).toEqual({
+      type: "invalid_open",
+      stream: 1,
+    });
+  }
+});
+
+test("a stream to a computer has a window of its own, whatever the others hold", () => {
+  const { client, connect, send, run, written } = setup();
+  connect(["portForwardStreams", "hub-reach"]);
+  const sent = (stream: number) =>
+    written
+      .map(raw)
+      .reduce(
+        (sum, frame) =>
+          frame?.type === "data" && frame.stream === stream ? sum + frame.data.length : sum,
+        0,
+      );
+  for (const id of [1, 2, 3]) {
+    client.openPortForward("s", 1, source().endpoint);
+    send(ok(id));
+  }
+  const io = source();
+  client.openComputer(lampId, io.endpoint);
+  send(ok(4));
+  run();
+  const others = [1, 2, 3].map(sent);
+  expect(sent(4)).toBe(262144);
+  send(credit(4, 262144));
+  run();
+  expect(sent(4)).toBe(524288);
+  expect([1, 2, 3].map(sent)).toEqual(others);
+
+  for (let i = 0; i < 16; i++) send(data(4, 16384));
+  expect(io.destroyed()).toBe(0);
+  expect(io.writes).toHaveLength(1);
+  send(data(4, 1));
+  expect(io.destroyed()).toBe(1);
 });

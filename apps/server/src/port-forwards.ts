@@ -1,17 +1,15 @@
-import { Socket, type LookupFunction, type SocketConstructorOpts } from "node:net";
+import type { LookupFunction } from "node:net";
 import {
   maxForwardStreams,
   phoneSshPort,
   reservedStreamBytes,
-  type ForwardEndpoint,
   type ForwardRequest,
   type StreamOpen,
 } from "@whaleshark/protocol";
+import { connectStream, type ForwardSocketFactory } from "./forward-socket.ts";
 import type { Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 import { MethodError } from "./method-error.ts";
-
-export type ForwardSocketFactory = (options: SocketConstructorOpts) => Socket;
 
 interface Options {
   sessions: Pick<Sessions, "check" | "isArchived">;
@@ -68,9 +66,11 @@ export class PortForwards {
   }
 
   open(open: StreamOpen, request: ForwardRequest): void {
+    if (open.type !== "open" && open.type !== "open-phones")
+      return request.refuse("invalid_params");
     const { session, port } =
       open.type === "open" ? open : { session: undefined, port: phoneSshPort };
-    const { clock, socket: create = (options) => new Socket(options) } = this.#options;
+    const { clock } = this.#options;
     const deadline = clock.now() + connectMs;
     const refusal = this.#refusal(session);
     if (refusal) return request.refuse(refusal);
@@ -83,108 +83,17 @@ export class PortForwards {
     if (request.signal.aborted) return;
     const slot = { session, request };
     this.#slots.add(slot);
-    let read: ((data: Uint8Array | null) => void) | undefined;
-    let socket: Socket;
-    try {
-      socket = create({
-        allowHalfOpen: true,
-        onread: {
-          buffer: new Uint8Array(reservedStreamBytes),
-          callback: (size, buffer) => {
-            const done = read;
-            read = undefined;
-            if (done) done(buffer.subarray(0, size));
-            else request.reset();
-            return false;
-          },
-        },
-      });
-    } catch {
-      this.#slots.delete(slot);
-      return request.refuse("connect_failed");
-    }
-
-    let connected = false;
-    let ended = false;
-    let drain: (() => void) | undefined;
-    const destroy = () => {
-      if (drain) socket.off("drain", drain);
-      read = undefined;
-      socket.destroy();
-    };
-    const endpoint: ForwardEndpoint = {
-      readSize: reservedStreamBytes,
-      read: (_, done) => {
-        if (ended) return done(null);
-        read = done;
-        socket.resume();
-      },
-      write: (bytes, done) => {
-        socket.write(bytes, (error) => {
-          if (request.signal.aborted) return;
-          if (error) request.reset();
-          else if (socket.writableNeedDrain) {
-            drain = () => {
-              drain = undefined;
-              done();
-            };
-            socket.once("drain", drain);
-          } else done();
-        });
-      },
-      end: (done) => {
-        socket.end(done);
-      },
-      destroy,
-    };
-    const failed = () => {
-      if (connected) request.reset();
-      else request.refuse(clock.now() >= deadline ? "timed_out" : "connect_failed");
-    };
-    socket.on("error", failed);
-    socket.once("end", () => {
-      ended = true;
-      const done = read;
-      read = undefined;
-      done?.(null);
-    });
-    socket.once("close", () => {
-      if (!request.signal.aborted && !(ended && socket.writableFinished)) failed();
-      if (request.signal.aborted) this.#slots.delete(slot);
-      else request.signal.addEventListener("abort", () => this.#slots.delete(slot), { once: true });
-    });
-    const remaining = deadline - clock.now();
-    if (remaining <= 0 || request.signal.aborted) {
-      destroy();
-      return request.refuse("timed_out");
-    }
-    const timer = clock.setTimeout(() => request.refuse("timed_out"), remaining);
-    const cancel = () => {
-      clock.clearTimeout(timer);
-      destroy();
-    };
-    request.signal.addEventListener("abort", cancel, { once: true });
-    socket.once("connect", () => {
-      if (request.signal.aborted || !this.#slots.has(slot)) return;
-      socket.pause();
-      const code = this.#refusal(session);
-      if (clock.now() >= deadline) return request.refuse("timed_out");
-      if (code) return request.refuse(code);
-      if (socket.destroyed || request.signal.aborted) return failed();
-      clock.clearTimeout(timer);
-      request.signal.removeEventListener("abort", cancel);
-      connected = true;
-      request.accept(endpoint);
-    });
-    try {
-      if (request.signal.aborted || clock.now() >= deadline) return request.refuse("timed_out");
-      socket.connect(
+    connectStream(request, {
+      target:
         session === undefined
           ? { host: "127.0.0.1", port, family: 4, autoSelectFamily: false }
           : { host: "localhost", port, lookup: loopback, autoSelectFamily: true },
-      );
-    } catch {
-      failed();
-    }
+      clock,
+      deadline,
+      readSize: reservedStreamBytes,
+      socket: this.#options.socket,
+      refusal: () => this.#refusal(session),
+      released: () => this.#slots.delete(slot),
+    });
   }
 }

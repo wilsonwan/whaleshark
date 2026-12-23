@@ -53,6 +53,7 @@ describe("the dictation methods", () => {
         "github-repositories",
         "hub",
         "hub-mcp",
+        "hub-reach",
         "image-read",
         "session-ports",
       ],

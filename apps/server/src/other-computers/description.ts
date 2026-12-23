@@ -1,4 +1,3 @@
-import { networkInterfaces } from "node:os";
 import {
   listedComputerSchema,
   maxComputerAddresses,
@@ -11,10 +10,11 @@ import {
   type ParsedParams,
 } from "@whaleshark/protocol";
 import { osReason } from "../exit.ts";
+import { ownNetwork } from "../phones/addresses.ts";
 import { sameKey, type Reachable } from "../phones/code.ts";
 import { outsideAddress, type ReachedAt } from "../phones/outside.ts";
 import { sshCommand } from "../phones/problems.ts";
-import type { Ssh } from "../phones/ssh.ts";
+import type { Ssh, SshServer } from "../phones/ssh.ts";
 import type { SessionClock } from "../timeline.ts";
 
 const recentMs = 60_000;
@@ -42,14 +42,6 @@ export interface DescriptionOptions {
   /** Differs after the computer's own addresses changed. */
   network?: () => string;
 }
-
-const ownNetwork = () =>
-  JSON.stringify(
-    Object.entries(networkInterfaces()).map(([name, list]) => [
-      name,
-      (list ?? []).map(({ address }) => address),
-    ]),
-  );
 
 /** Finds out how other devices reach this computer, and tells each change of it. */
 export class ComputerDescription {
@@ -103,6 +95,13 @@ export class ComputerDescription {
     this.#followers.clear();
   }
 
+  /** This computer's own SSH server, at the port at which other devices know it. */
+  async sshServer(signal: AbortSignal): Promise<SshServer | "blocked" | undefined> {
+    const door = this.#options.inWindows ? this.#door : undefined;
+    if (door === null) return undefined;
+    return this.#options.ssh.find(door ? phoneSshPort : undefined, signal);
+  }
+
   /** Resolves once no look is under way. */
   async settled(): Promise<void> {
     while (this.#looking) await this.#looking;
@@ -148,7 +147,7 @@ export class ComputerDescription {
     const { ssh, inWindows, outside } = this.#options;
     const door = inWindows ? this.#door : undefined;
     if (door === null) return { closed: "windows" };
-    const server = await ssh.find(door ? phoneSshPort : undefined, signal);
+    const server = await this.sshServer(signal);
     if (server === "blocked") return undefined;
     if (!server) return door ? { closed: "windows" } : inWindows ? undefined : { closed: "no-ssh" };
     const own = await ssh.scan(server, signal);
