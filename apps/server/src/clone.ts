@@ -394,6 +394,10 @@ export class Clones {
     this.#options = options;
   }
 
+  get busy(): boolean {
+    return this.#running.size > 0;
+  }
+
   list(): Clone[] {
     return [...Array.from(this.#running.values(), (job) => job.state).reverse(), ...this.#ended];
   }

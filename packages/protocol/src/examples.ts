@@ -1407,6 +1407,8 @@ const projectsAdd = {
   ],
 };
 
+const serverActivity = { params: [{}], result: [{ busy: false }, { busy: true }] };
+
 const foldersRepositories = {
   params: [{}, { place: "windows" }],
   result: [
@@ -5088,6 +5090,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.add", 220, projectsAdd.params),
     ...requests("projects.create", 248, projectsCreate.params),
     ...requests("folders.repositories", 215, foldersRepositories.params),
+    ...requests("server.activity", 216, serverActivity.params),
     ...requests("projects.clone", 225, projectsClone.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
@@ -5240,6 +5243,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(220, projectsAdd.result),
     ...replies(248, projectsCreate.result),
     ...replies(215, foldersRepositories.result),
+    ...replies(216, serverActivity.result),
     ...replies(225, projectsClone.result),
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
@@ -6231,6 +6235,7 @@ export const methodExamples: Record<
   "projects.add": projectsAdd,
   "projects.create": projectsCreate,
   "folders.repositories": foldersRepositories,
+  "server.activity": serverActivity,
   "projects.clone": projectsClone,
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,

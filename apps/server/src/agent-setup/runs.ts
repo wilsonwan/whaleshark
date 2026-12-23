@@ -432,6 +432,10 @@ export class AgentSetups {
     return checks.get(adapter);
   }
 
+  get busy(): boolean {
+    return this.#active.size > 0;
+  }
+
   list(): Result<"agents.setupRuns"> {
     const active = [...this.#active.values()];
     const waiting = active.filter(({ run }) => run.waiting).map(({ run }) => run);

@@ -14,6 +14,7 @@ export * from "./examples.ts";
 export * from "./favorites.ts";
 export * from "./files.ts";
 export * from "./folders.ts";
+export * from "./server-activity.ts";
 export * from "./forge-files.ts";
 export * from "./forge-sign-in.ts";
 export * from "./forge.ts";

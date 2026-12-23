@@ -72,6 +72,10 @@ export class OAuth {
     attempt.controller.abort(expired ? timeout() : failed());
   }
 
+  get busy(): boolean {
+    return this.#pending.size > 0;
+  }
+
   disconnect(peer: Peer) {
     for (const [id, attempt] of this.#pending) if (attempt.peer === peer) this.#drop(id, attempt);
   }

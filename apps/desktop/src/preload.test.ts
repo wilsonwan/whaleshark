@@ -229,6 +229,7 @@ test("setup keeps the named machine, arguments and a removable progress listener
     "probe",
     "install",
     "update",
+    "follow",
     "rollbackPreview",
     "rollback",
     "enableLinger",

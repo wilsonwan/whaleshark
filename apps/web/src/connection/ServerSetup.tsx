@@ -39,7 +39,7 @@ interface Setup {
   rows: Record<string, Row>;
   run: (
     id: string,
-    step: Progress["step"],
+    step: Progress["step"] | "follow",
     task: () => Promise<SetupReply>,
     automatic?: boolean,
     restored?: Progress,
@@ -48,6 +48,7 @@ interface Setup {
   install: (id: string, replace?: boolean) => void;
   control: (id: string, action: "cancel" | "now" | "cancelInstall") => void;
   dismiss: (id: string) => void;
+  follow: (again?: "again") => void;
 }
 const Context = createContext<Setup>({
   desktop: {},
@@ -57,6 +58,7 @@ const Context = createContext<Setup>({
   install: () => {},
   run: () => {},
   dismiss: () => {},
+  follow: () => {},
 });
 /** Nothing can be asked of this computer's Linux before it is there and ready. */
 export const needsLinux = (state: ServerState) =>
@@ -83,7 +85,10 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       const token = Symbol();
       pending.current.set(id, token);
       patch(id, {
-        progress: restored ?? { machine: id, step },
+        progress: restored ?? {
+          machine: id,
+          ...(step === "follow" ? { step: "probe", automatic: true } : { step }),
+        },
         ...(!automatic && { result: undefined, installFailed: false }),
       });
       void task().then((reply) => {
@@ -121,7 +126,8 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       for (const progress of jobs) {
         const { machine } = progress;
         const step = progress.installing ? "install" : progress.step;
-        run(machine, step, () => setup.resume(machine), false, progress);
+        if (progress.automatic) run(machine, "follow", () => setup.resume(machine), true, progress);
+        else run(machine, step, () => setup.resume(machine), false, progress);
       }
       setReady(true);
     });
@@ -158,6 +164,13 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       if (!result.ok && token && pending.current.get(id) === token) patch(id, { result });
     });
   };
+  const follow = useCallback<Setup["follow"]>(
+    (again) => {
+      const setup = desktop.setup;
+      if (setup) run(localMachine, "follow", () => setup.follow(localMachine, again), !again);
+    },
+    [desktop, run],
+  );
   const states = useRef(new Map<string, string>());
   useLayoutEffect(() => {
     const next = new Map(machines.map((m) => [m.id, route(m)]));
@@ -199,8 +212,9 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
             (rows[id]?.needsProbe || rows[id]?.info?.current === null)))
       )
         run(id, "probe", () => setup.probe(id, "background"), true);
+      else if (key !== before && id === localMachine && state.state === "connected") follow();
     }
-  }, [machines, desktop, rows, run, install, ready]);
+  }, [machines, desktop, rows, run, install, follow, ready]);
   return (
     <Context.Provider
       value={{
@@ -210,6 +224,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
         ready,
         control,
         install,
+        follow,
         dismiss: (id) => patch(id, { result: undefined, installFailed: false }),
       }}
     >
@@ -250,7 +265,7 @@ export function SetupMessage({
   id?: string;
   children?: ReactNode;
 }) {
-  const { dismiss, install } = useContext(Context);
+  const { dismiss, install, follow } = useContext(Context);
   const result = useSetupResult(id);
   const installFailed = useInstallFailed(id);
   const { machines } = useMachines();
@@ -265,7 +280,11 @@ export function SetupMessage({
         {result.message}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        {children}
+        {!result.ok && result.again ? (
+          <Button onClick={() => follow("again")}>Try again</Button>
+        ) : (
+          children
+        )}
         {installFailed && !connected ? (
           <Button variant="primary" onClick={() => install(id)}>
             Try again
@@ -316,7 +335,7 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
               ? `Another Whaleshark server is set up on ${name}. Installing replaces it.`
               : "Not installed"
           : older
-            ? "Older"
+            ? "Update available"
             : info.version && current
               ? upToDate
               : undefined;
@@ -331,12 +350,22 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
   return { action, message, exception };
 }
 
-function WaitingActions({ id, disabled }: { id: string; disabled: boolean }) {
+function WaitingActions({
+  id,
+  disabled,
+  automatic,
+}: {
+  id: string;
+  disabled: boolean;
+  automatic: boolean | undefined;
+}) {
   const { control } = useContext(Context);
   return (
     <>
-      <span role="status">Update waiting for idle</span>
-      <Button onClick={() => control(id, "cancel")}>Cancel</Button>
+      <span role="status">
+        {automatic ? "Updates by itself when nothing is running there" : "Update waiting for idle"}
+      </span>
+      {automatic ? null : <Button onClick={() => control(id, "cancel")}>Cancel</Button>}
       <Button disabled={disabled} onClick={() => control(id, "now")}>
         Update now
       </Button>
@@ -510,7 +539,7 @@ export function ServerSetup({
       {busy && !waiting ? <p role="status">{busy}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {waiting ? (
-          <WaitingActions id={id} disabled={!!hold} />
+          <WaitingActions id={id} disabled={!!hold} automatic={progress.automatic} />
         ) : (
           <>
             {action && !(action === "install" && installFailed) ? (

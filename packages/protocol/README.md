@@ -162,6 +162,7 @@ The server also treats any message of a known type other than `hello` before the
 | `directory.subscribe`     | `cursor`, optional: `epoch` and `seq`.                                                            | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array.                                      |
 | `folders.list`            | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent.                     | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders).                                |
 | `folders.repositories`    | `place`.                                                                                          | `home`, `folders`, `complete` and `windows`. See [Git folders](#git-folders).                                                     |
+| `server.activity`         | None.                                                                                             | `busy`. See [What a restart would interrupt](#what-a-restart-would-interrupt).                                                    |
 | `projects.add`            | `path`: a path.                                                                                   | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                                                  |
 | `projects.create`         | `name` and optional `parent`. See [Making a new folder](#making-a-new-folder).                    | `project`: the new project's `id`, `name` and `path`.                                                                             |
 | `projects.clone`          | `url`, `parent` and `name`. See [Cloning a project](#cloning-a-project).                          | `clone`, the job's UUID.                                                                                                          |
@@ -464,6 +465,10 @@ The server looks in the project's folder first, then in folders with names such 
 - It never enters a hidden folder, a folder of dependencies or build output, or a repository, and follows no link. It leaves out projects and what is in them, linked worktrees, submodules, the server's data folder and the worktree folder.
 - It stops after one second. `complete` is false when it stopped before it had looked everywhere, or left out some that it found.
 - `windows` is true when the server runs in Linux on Windows (WSL), and absent otherwise. Only then may a client also ask with `place: "windows"`. The server then looks in the home folder of each person in `C:\Users`, in the same way and with the same usual names, and also in a OneDrive folder there. It takes up to four seconds, so a client asks for it apart, after it has the first answer.
+
+### What a restart would interrupt
+
+`server.activity` takes `{}` and returns `{ busy }`. `busy` is true while a program runs in front in a terminal, or a job in one, and while an install, a download, a clone, a sign-in, a dictation or a reading aloud is going on. The desktop app asks before it updates the server of its own computer by itself. It does not cover the sessions, which the directory already tells. An older server answers `unknown_method`, and is then not updated by itself.
 
 ### Making a new folder
 

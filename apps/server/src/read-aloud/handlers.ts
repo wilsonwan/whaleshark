@@ -36,7 +36,7 @@ const streamOf = (reading: string) => `readAloud:${reading}`;
 export function createReadAloudHandlers(
   parts: Pick<ServerParts, "dataDir" | "log" | "onStop">,
   options: ReadAloudHandlerOptions = {},
-): ReadAloudHandlers {
+): { readAloud: ReadAloud; handlers: ReadAloudHandlers } {
   const readAloud = new ReadAloud({
     dataDir: parts.dataDir,
     log: parts.log,
@@ -47,7 +47,7 @@ export function createReadAloudHandlers(
     ...(options.clock && { clock: options.clock }),
   });
   parts.onStop(async () => readAloud.close());
-  return {
+  const handlers: ReadAloudHandlers = {
     "readAloud.subscribe": (_params, call) => {
       call.subscribe(
         "readAloud",
@@ -109,4 +109,5 @@ export function createReadAloudHandlers(
       return {};
     },
   };
+  return { readAloud, handlers };
 }

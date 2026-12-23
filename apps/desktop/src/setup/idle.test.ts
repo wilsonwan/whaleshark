@@ -11,7 +11,11 @@ import { sshCarrier } from "../ssh/carrier";
 import { entry, fakeSpawn, temporaryFolder } from "../ssh/test-support";
 import { MachineStore } from "../ssh/store";
 import { MachineRegistry } from "../ssh/machines";
+import { programDir } from "@whaleshark/server-release";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { Setup } from "./actions";
+import { LeftVersion } from "./left-version";
 
 const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 async function fixture() {
@@ -54,6 +58,7 @@ async function fixture() {
     registry,
     commands: new WeakMap(),
     local: { version: "2.0.0", install },
+    left: new LeftVersion(home),
   });
   const socket = () => sockets.at(-1)!;
   const requests = () => socket().requests();
@@ -70,10 +75,10 @@ async function fixture() {
       data: { agent: "fake", project: "p", title: "s", state, created: 1, lastActivity: 1 },
     },
   ];
-  function reply(seq = 1, state = "idle") {
+  function reply(seq = 1, state = "idle", id = requests().at(-1)!.id) {
     socket().send({
       type: "reply",
-      id: requests().at(-1)!.id,
+      id,
       result: { epoch: "e", seq, reset: true, entities: entities(state, seq) },
     });
     return advance();
@@ -772,4 +777,137 @@ test("disconnect dismisses a Windows setup question and ends its process before 
   expect((await again).ok).toBe(true);
   spawned[0]!.child.end(0);
   prompts.close();
+});
+
+function installed(version: string) {
+  const folder = programDir({ home: f.home, env: { HOME: f.home } });
+  mkdirSync(folder, { recursive: true });
+  rmSync(join(folder, "current"), { force: true });
+  symlinkSync(version, join(folder, "current"));
+}
+function answers(activity: () => boolean | undefined) {
+  const answered = new Set<number>();
+  return async (rounds = 6) => {
+    for (let round = 0; round < rounds; round++) {
+      await advance();
+      for (const { id, method } of f.requests()) {
+        if (answered.has(id)) continue;
+        answered.add(id);
+        const busy = activity();
+        if (method === "server.activity")
+          f.socket().send(
+            busy === undefined
+              ? { type: "reply", id, error: { code: "unknown_method", message: "too old" } }
+              : { type: "reply", id, result: { busy } },
+          );
+        else if (method === "directory.subscribe") await f.reply(1, "idle", id);
+      }
+    }
+  };
+}
+const installs = () =>
+  f.install.mockImplementation(async () => {
+    installed("2.0.0");
+    return { ok: true as const, message: "Skipped menu entry" };
+  });
+const follow = (...again: string[]) => f.setup.invoke("follow", "local", ...again);
+
+test("after the app was updated, an idle server on this computer follows at once", async () => {
+  installed("1.0.0");
+  installs();
+  const progress = vi.fn();
+  f.setup.progress = progress;
+  const done = follow();
+  await answers(() => false)();
+  expect(f.install).toHaveBeenCalledOnce();
+  expect(await done).toEqual({ ok: true, report: expect.objectContaining({ current: "2.0.0" }) });
+  expect(progress).toHaveBeenCalledWith(expect.objectContaining({ automatic: true }));
+});
+
+test("it waits for a program in a terminal, and says that it waits", async () => {
+  installed("1.0.0");
+  installs();
+  let busy = true;
+  const answer = answers(() => busy);
+  const done = follow();
+  await answer();
+  expect(f.setup.jobs()).toEqual([
+    { machine: "local", step: "update", waiting: true, automatic: true },
+  ]);
+  await advance(60000);
+  await answer();
+  expect(f.install).not.toHaveBeenCalled();
+  busy = false;
+  await advance(60000);
+  await answer();
+  expect(f.install).toHaveBeenCalledOnce();
+  expect((await done).ok).toBe(true);
+});
+
+test("Update now does not wait for the terminal", async () => {
+  installed("1.0.0");
+  installs();
+  const answer = answers(() => true);
+  const done = follow();
+  await answer();
+  const now = f.update("now");
+  await answer();
+  expect(f.install).toHaveBeenCalledOnce();
+  expect((await now).ok).toBe(true);
+  expect((await done).ok).toBe(true);
+});
+
+test("a failure is told once, and the same version is tried again only by the person", async () => {
+  installed("1.0.0");
+  f.install.mockResolvedValue({ ok: false, message: "No space." } as never);
+  const answer = answers(() => false);
+  const first = follow();
+  await answer();
+  expect(await first).toMatchObject({
+    ok: false,
+    again: true,
+    message: "The server on this computer was not updated to 2.0.0. No space.",
+  });
+  expect(await follow()).toEqual({ ok: true });
+  expect(new LeftVersion(f.home).is("2.0.0")).toBe(true);
+  expect(f.install).toHaveBeenCalledOnce();
+  installs();
+  const again = follow("again");
+  await answer();
+  expect((await again).ok).toBe(true);
+  expect(f.install).toHaveBeenCalledTimes(2);
+});
+
+test("a server that cannot tell what goes on there keeps the button", async () => {
+  installed("1.0.0");
+  const done = follow();
+  await answers(() => undefined)();
+  expect(await done).toMatchObject({ ok: true });
+  expect(f.install).not.toHaveBeenCalled();
+});
+
+test("a server that was not installed by the app stays as it is", async () => {
+  installed("0.9.0");
+  const done = follow();
+  await answers(() => false)();
+  expect(await done).toMatchObject({ ok: true });
+  expect(f.install).not.toHaveBeenCalled();
+});
+
+test.each(["2.0.0", "3.0.0", "1.0.0+mine", "1.0.0-nightly.20261223.1"])(
+  "a server of version %s is not touched",
+  async (version) => {
+    installed(version);
+    f.socket().end();
+    await advance(5000);
+    f.socket().hello(undefined, version);
+    await advance();
+    expect(f.local.state).toMatchObject({ state: "connected", server: { version } });
+    expect(await follow()).toEqual({ ok: true });
+    expect(f.requests()).toEqual([]);
+  },
+);
+
+test("only this computer is followed", async () => {
+  expect((await f.setup.invoke("follow", entry.id)).ok).toBe(false);
 });
