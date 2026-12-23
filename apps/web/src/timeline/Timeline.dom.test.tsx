@@ -27,7 +27,7 @@ import {
 import { mergedSource } from "../sessions/merged-source";
 import { createMockSource, type ItemDraft, olderPageDelay, type Script } from "../sessions/mock";
 import { addedFile } from "../sessions/sample-tools";
-import { getOverlays, resetOverlays } from "../shell/overlays";
+import { resetOverlays } from "../shell/overlays";
 import { createMockTerminalSource } from "../terminals/mock-source";
 import { record } from "../terminals/test-data";
 import {
@@ -1601,13 +1601,13 @@ describe("the timeline in the app", () => {
       );
       const failed = within(region).getByRole("article", { name: "Failed" });
       expect(failed.textContent).toBe("FailedOut of memoryOpen Sample agent in Settings");
-      fireEvent.click(
-        within(failed).getByRole("button", { name: "Open Sample agent in Settings" }),
-      );
-      expect(getOverlays()).toMatchObject({
-        settings: "agents",
-        setting: { name: "agent:sample-ready" },
+      await act(async () => {
+        fireEvent.click(
+          within(failed).getByRole("button", { name: "Open Sample agent in Settings" }),
+        );
       });
+      const settings = within(screen.getByRole("dialog", { name: "Agents" }));
+      expect(settings.getByRole("heading", { name: "Sample agent" })).toBeTruthy();
     });
 
     test("a message has its time, with the date when it is not from today", async () => {
