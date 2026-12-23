@@ -1,3 +1,4 @@
+import { accessNumberExamples } from "./access-examples.ts";
 import type { AgentVariable } from "./agent-variables.ts";
 import type { AgentPreferences } from "./directory.ts";
 import type { MessageType } from "./messages.ts";
@@ -330,7 +331,105 @@ const phoneExamples = {
   },
   "phones.arrived": { params: [{ oneTimeKey: phonePublicKey }], result: [{}] },
   "phones.introduce": { params: [{ name: "Pixel 11" }], result: [{}] },
+  "phones.letIn": {
+    params: [{ key: phonePublicKey, name: "Pixel 11" }],
+    result: [
+      { state: "let-in", id: phoneId },
+      { state: "failed", message: "/home/sam/.ssh/authorized_keys is read-only." },
+    ],
+  },
 };
+const kilnId = "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10";
+const lampId = "8c3d5e7f-1a2b-4c3d-8e9f-a0b1c2d3e4f5";
+const kilnKeys = [{ type: "ssh-ed25519", encoded: phoneHostKey }];
+const computerDescriptions = [
+  {
+    computer: {
+      id: kilnId,
+      name: "Kiln",
+      icon: "tower",
+      user: "sam",
+      addresses: [
+        { address: "192.168.1.20", port: 22 },
+        { address: "fd00::20", port: 22 },
+      ],
+      hostKeys: kilnKeys,
+    },
+  },
+  {
+    computer: {
+      id: lampId,
+      name: "Lamp",
+      user: "sam",
+      addresses: [],
+      hostKeys: [],
+      closed: "No SSH server is running on Lamp. Install and start OpenSSH there.",
+    },
+  },
+  { computer: null },
+];
+const computersExamples = {
+  "computers.subscribe": { params: [{}], result: computerDescriptions },
+  "computers.reached": {
+    params: [{ host: "studio.example", port: 2222, keys: kilnKeys }],
+    result: [{}],
+  },
+  "computers.door": {
+    params: [{ door: { port: 28222, addresses: ["192.168.1.20"] } }, { door: null }],
+    result: [{}],
+  },
+};
+const accessId = "89abcdef0123456789abcdef01234567";
+const { opening: accessOpening, value: accessValue, commitment } = accessNumberExamples[0]!;
+const accessWaiting = [
+  { requests: [] },
+  {
+    requests: [
+      { request: accessId, commitment, computers: [kilnId], expiresInMs: 300000 },
+      {
+        request: phoneId,
+        commitment,
+        computers: [kilnId],
+        expiresInMs: 240000,
+        opened: { value: accessValue, opening: accessOpening },
+      },
+    ],
+  },
+];
+const accessExamples = {
+  "access.ask": {
+    params: [{ commitment, computers: [kilnId] }],
+    result: [{ request: accessId, expiresInMs: 300000 }],
+  },
+  "access.open": {
+    params: [{ request: accessId, value: accessValue, opening: accessOpening }],
+    result: [{}],
+  },
+  "access.cancel": { params: [{ request: accessId }], result: [{}] },
+  "access.subscribe": { params: [{}], result: accessWaiting },
+  "access.offer": { params: [{ request: accessId, value: accessValue }], result: [{}] },
+  "access.answer": {
+    params: [
+      { request: accessId, letIn: true, done: [kilnId], problems: [] },
+      { request: accessId, letIn: false, done: [], problems: [] },
+    ],
+    result: [{}],
+  },
+  "access.agree": {
+    params: [{ commitment, value: accessValue }],
+    result: [{ value: accessValue }],
+  },
+};
+const accessEnds = [
+  {
+    request: accessId,
+    letIn: true,
+    done: [kilnId],
+    problems: [{ id: lampId, reason: "not-connected" }],
+  },
+  { request: accessId, letIn: false, done: [], problems: [] },
+  { request: accessId, done: [], problems: [] },
+];
 const phonePairings = [
   { state: "asked", name: "Pixel 11", number: "042917" },
   { state: "let-in", name: "Pixel 11" },
@@ -5051,6 +5150,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(phoneExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8500 + index * 10, examples.params),
     ),
+    ...Object.entries({ ...computersExamples, ...accessExamples }).flatMap(
+      ([name, examples], index) => requests(name as MethodName, 8700 + index * 10, examples.params),
+    ),
   ],
   reply: [
     ...replies(3400, announce.result),
@@ -5298,6 +5400,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(phoneExamples).flatMap((examples, index) =>
       replies(8500 + index * 10, examples.result),
     ),
+    ...Object.values({ ...computersExamples, ...accessExamples }).flatMap((examples, index) =>
+      replies(8700 + index * 10, examples.result),
+    ),
     refusal(8441, "model_missing", "The voice model is not downloaded."),
     refusal(8442, "limit_reached", "Too many readings are open."),
     refusal(8302, "limit_reached", "There is no room for another favorite model."),
@@ -5313,6 +5418,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...phoneLists.map((data) => ({ type: "event", name: "phones.changed", data })),
     ...phonePairings.map((data) => ({ type: "event", name: "phones.pairing", data })),
     ...phoneAnswers.map((data) => ({ type: "event", name: "phones.answered", data })),
+    ...computerDescriptions.map((data) => ({ type: "event", name: "computers.changed", data })),
+    ...accessWaiting.map((data) => ({ type: "event", name: "access.changed", data })),
+    ...accessEnds.map((data) => ({ type: "event", name: "access.ended", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
@@ -6098,6 +6206,8 @@ export const methodExamples: Record<
   ...savedSettingsExamples,
   ...readAloudExamples,
   ...phoneExamples,
+  ...computersExamples,
+  ...accessExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
     result: [...mcpExamples["mcp.add"].result, registeredServer],
@@ -6241,6 +6351,10 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "savedSettings.changed": [{ settings: savedSettingsKept.slice(0, 1) }],
   "phones.pairing": phonePairings,
   "phones.answered": phoneAnswers,
+  "computers.changed": computerDescriptions,
+  "access.changed": accessWaiting,
+  "access.offered": [{ request: accessId, value: accessValue }],
+  "access.ended": accessEnds,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.revised": dictationRevised,

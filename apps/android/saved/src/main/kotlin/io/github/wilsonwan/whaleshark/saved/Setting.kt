@@ -141,6 +141,7 @@ object SettingNames {
             "notify.automation",
             "notify.asked",
             "notify.badge",
+            "computers.hidden",
             "shown.gettingStarted",
             "shown.notes",
             "gettingStarted.step",

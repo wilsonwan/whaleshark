@@ -97,6 +97,18 @@ describe("checking an entry", () => {
     }
   });
 
+  test("a connection with pinned host keys takes the users that computers name", () => {
+    const hostKeys = [{ type: "ssh-ed25519", encoded: "AAAA" }];
+    const user = "ada@home.example";
+    expect(checkEntry({ ...valid, user, hostKeys, ownKey: true }, [])).toMatchObject({
+      ok: true,
+      entry: { user, hostKeys, ownKey: true },
+    });
+    expect(fails({ ...valid, user: "-a", hostKeys })).toMatchObject({ ok: false, field: "user" });
+    for (const change of [{ hostKeys: [] }, { hostKeys: "none" }, { ownKey: true }])
+      expect(fails({ ...valid, ...change })).toMatchObject({ ok: false });
+  });
+
   test("a port is a whole number from 1 to 65535", () => {
     for (const port of [1, 22, 65535]) expect(checkEntry({ ...valid, port }, []).ok).toBe(true);
     for (const port of [0, -1, 65536, 1.5, "22", NaN, null]) {

@@ -12,7 +12,7 @@ export const maxPairingTextBytes = 997;
 const port = z.int().min(1).max(65535);
 const phoneId = z.string().regex(/^[0-9a-f]{32}$/);
 /** An Ed25519 public key: base64 of its 32 bytes. */
-const publicKey = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/);
+export const phonePublicKeySchema = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/);
 const hostKey = z.object({ type: z.string().max(32), encoded: z.string().max(1368) });
 const pairing = safeCount();
 /** Six digits. Both sides derive it from the one-time key and the phone's key. */
@@ -125,13 +125,27 @@ export const phoneMethods = {
     params: z.object({ id: phoneId }),
     result: z.object({ keyElsewhere: z.boolean() }),
   },
+  /**
+   * Lets a device in by its key, as a phone with a code is. The person answered it on a device that
+   * is connected here. A key that is let in already stays so. `failed` has the reason for the person.
+   */
+  "phones.letIn": {
+    params: z.object({ key: phonePublicKeySchema, name: z.string().max(1024) }),
+    result: z.discriminatedUnion("state", [
+      z.object({ state: z.literal("let-in"), id: phoneId }),
+      z.object({ state: z.literal("failed"), message: boundedText(1000) }),
+    ]),
+  },
   /** Sent by the command that a one-time key runs. `phones.answered` follows. */
   "phones.ask": {
-    params: z.object({ pairing: phoneId, key: publicKey, name: z.string().max(1024) }),
+    params: z.object({ pairing: phoneId, key: phonePublicKeySchema, name: z.string().max(1024) }),
     result: z.object({ state: z.enum(["waiting", "used"]) }),
   },
   /** Sent by a phone that scanned a code and got in with its own key, so nobody need be asked. */
-  "phones.arrived": { params: z.object({ oneTimeKey: publicKey }), result: z.object({}) },
+  "phones.arrived": {
+    params: z.object({ oneTimeKey: phonePublicKeySchema }),
+    result: z.object({}),
+  },
   /** Sent by a phone once it is connected. A phone that has a name keeps it. */
   "phones.introduce": { params: z.object({ name: z.string().max(1024) }), result: z.object({}) },
 };

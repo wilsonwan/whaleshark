@@ -300,6 +300,7 @@ export class LinuxPhones {
 
   async #apply(): Promise<void> {
     if (!this.#wanted()) {
+      if (this.#count === 0) await this.#tellDoor();
       if (this.#count === 0 && !this.#showing && this.#installed()) await this.#remove();
       return;
     }
@@ -307,6 +308,20 @@ export class LinuxPhones {
     if (!this.#wanted() || (!facts && this.#door.state === "open")) return;
     const problem = await this.#openWith(facts);
     this.#show({ problem, renew: facts && isMoved(facts) ? this.#renewal(facts) : undefined });
+    await this.#tellDoor(facts);
+  }
+
+  async #tellDoor(facts?: FirewallFacts): Promise<void> {
+    const { connection } = this.#options;
+    if (!this.#connected() || !connection.openPhones) return;
+    const addresses =
+      facts && this.#door.state === "open"
+        ? this.#addresses().filter((address) => lets(facts, address))
+        : [];
+    const door = addresses.length
+      ? { port: this.#port, addresses: addresses.map(({ address }) => address).slice(0, 8) }
+      : null;
+    await connection.request("computers.door", { door });
   }
 
   async #read(): Promise<FirewallFacts | undefined> {
@@ -534,6 +549,7 @@ export class LinuxPhones {
           "The SSH server in Linux did not answer through this computer. Restart Windows, then try again.",
       };
     this.#seen = JSON.stringify(this.#addresses());
+    await this.#tellDoor(facts);
     const others = facts.others.map((name) => plainText(name)).join(", ");
     return {
       door: {

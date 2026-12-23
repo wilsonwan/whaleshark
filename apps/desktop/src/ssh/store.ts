@@ -14,7 +14,8 @@ import { join } from "node:path";
 import { checkEntry, isServerId, maxEntries, type MachineEntry } from "./entry";
 
 export const storeFileName = "machines.json";
-export const maxStoreBytes = 64 * 1024;
+export const maxStoreBytes = 512 * 1024;
+const maxLetIn = 256;
 export const storeProblemMessage = "The saved connections could not be read.";
 
 export interface StoreData {
@@ -22,6 +23,8 @@ export interface StoreData {
   chosen?: string;
   /** The id the server of this computer told. */
   localServerId?: string;
+  /** The ids of the servers that let the app's own key in. */
+  letIn?: string[];
 }
 
 export interface StoreRead {
@@ -41,6 +44,7 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     machines,
     "chosen-machine": chosen,
     "local-server": localServerId,
+    "let-in": letIn,
   } = value as Record<string, unknown>;
   if (!Array.isArray(machines) || machines.length > maxEntries) return undefined;
   if (chosen !== undefined && typeof chosen !== "string") return undefined;
@@ -61,6 +65,7 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     machines: accepted,
     ...(chosen !== undefined && { chosen }),
     ...(isServerId(localServerId) && { localServerId }),
+    ...(Array.isArray(letIn) && { letIn: letIn.filter(isServerId).slice(-maxLetIn) }),
   };
 }
 
@@ -68,6 +73,7 @@ export function serializeStore(data: StoreData): string {
   const body: Record<string, unknown> = { machines: data.machines };
   if (data.chosen !== undefined) body["chosen-machine"] = data.chosen;
   if (data.localServerId !== undefined) body["local-server"] = data.localServerId;
+  if (data.letIn?.length) body["let-in"] = data.letIn.slice(-maxLetIn);
   return JSON.stringify(body) + "\n";
 }
 

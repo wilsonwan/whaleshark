@@ -1,0 +1,237 @@
+import {
+  accessRandom,
+  computerSettingName,
+  otherComputersFeature,
+  type ListedComputer,
+} from "@whaleshark/protocol";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
+import type { JoinResult } from "../machines";
+import { ownKept, readSavedSetting } from "../saved-settings";
+import { createWorkspace, openSettings, renderApp } from "../test/app";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { connectedState, fakeServer } from "../test/server";
+import { AccessCards } from "./AccessCards";
+import type { AccessCard } from "./answering";
+import { OtherComputersProvider } from "./context";
+import type { OtherComputers } from "./source";
+import { listed } from "./test-links";
+
+const kiln = listed(2, "Kiln");
+const press = listed(3, "Press");
+const closed: ListedComputer = {
+  ...listed(4, "Bench"),
+  addresses: [],
+  hostKeys: [],
+  closed: "Bench has no SSH server running. Install and start OpenSSH there.",
+};
+
+beforeEach(() => localStorage.clear());
+
+const button = (name: string) => screen.getByRole("button", { name });
+
+/** The app with a connection whose server carries requests, and computers on the list. */
+async function openConnections(computers: ListedComputer[], results: JoinResult[] = []) {
+  for (const computer of computers)
+    ownKept.write(computerSettingName(computer.id), computer, { at: 1, count: 0, by: "test" });
+  const machines = fakeMachines([
+    localSummary(connectedState(1, "1.0.0", [otherComputersFeature])),
+    sshSummary(forgeId, "Forge"),
+  ]);
+  const join = vi.fn(
+    async (_: ListedComputer, _way: string): Promise<JoinResult> =>
+      results.shift() ?? { state: "no-access" },
+  );
+  const device = async () => ({ name: "Bellows", key: accessRandom() });
+  const workspace = createWorkspace({
+    server: fakeServer(connectedState(1)).server,
+    machines: { ...machines.part, join, device },
+  });
+  const { user } = renderApp({ workspace, desktop: { machines: machines.part } });
+  await act(async () => openSettings("connections"));
+  await screen.findByRole("region", { name: "Connections" });
+  return { user, machines, join, workspace, local: machines.fake("local") };
+}
+
+const group = () => screen.findByRole("region", { name: "Your other computers" });
+
+test("lists the computers this device does not have, and why one cannot be reached", async () => {
+  await openConnections([kiln, closed]);
+  const rows = within(await group());
+  expect(rows.getAllByRole("group").map((row) => row.getAttribute("aria-label"))).toEqual([
+    "Bench",
+    "Kiln",
+  ]);
+  const bench = within(rows.getByRole("group", { name: "Bench" }));
+  expect(bench.getByText(closed.closed!)).toBeTruthy();
+  expect(bench.queryByRole("button", { name: "Connect" })).toBeNull();
+  expect(rows.getByRole("button", { name: "Connect" })).toBeTruthy();
+  expect(rows.queryByRole("button", { name: "Connect all" })).toBeNull();
+});
+
+test("shows no group when there is nothing to add", async () => {
+  await openConnections([]);
+  expect(screen.queryByRole("region", { name: "Your other computers" })).toBeNull();
+});
+
+test("Hide takes it away here, and Forget everywhere asks first", async () => {
+  const { user } = await openConnections([kiln, press]);
+  await group();
+  await user.click(button("Actions for Kiln"));
+  await user.click(await screen.findByRole("menuitem", { name: "Hide" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Kiln" })).toBeNull());
+  expect(readSavedSetting("computers.hidden")).toEqual([kiln.id]);
+  expect(ownKept.get(computerSettingName(kiln.id))?.value).toEqual(kiln);
+
+  await user.click(button("Actions for Press"));
+  await user.click(await screen.findByRole("menuitem", { name: "Forget everywhere…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Forget Press everywhere?" });
+  expect(dialog.textContent).toContain("takes nobody’s access away");
+  expect(ownKept.get(computerSettingName(press.id))?.value).toEqual(press);
+  await user.click(within(dialog).getByRole("button", { name: "Forget" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Press" })).toBeNull());
+  expect(ownKept.get(computerSettingName(press.id))?.value).toBeNull();
+});
+
+test("Connect with access asks nothing", async () => {
+  const { user, join } = await openConnections([kiln], [{ state: "joined", id: "00000000000a" }]);
+  await user.click(within(await group()).getByRole("button", { name: "Connect" }));
+  await waitFor(() => expect(join).toHaveBeenCalledExactlyOnceWith(kiln, "try"));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
+});
+
+test("without access it says where to go, then shows the number, and ends with the answer", async () => {
+  const { user, local, join } = await openConnections(
+    [kiln],
+    [{ state: "no-access" }, { state: "joined", id: "00000000000a" }],
+  );
+  await user.click(within(await group()).getByRole("button", { name: "Connect" }));
+  const dialog = await screen.findByRole("dialog", { name: "Connect to Kiln" });
+  await within(dialog).findByText("Open Whaleshark on a device that is connected to Kiln.");
+  const request = "a".repeat(32);
+  await waitFor(() =>
+    local.replyTo("access.ask", {
+      outcome: "result",
+      connection: 1,
+      result: { request, expiresInMs: 300_000 },
+    }),
+  );
+  await act(async () =>
+    local.emit({
+      kind: "event",
+      connection: 1,
+      name: "access.offered",
+      data: { request, value: accessRandom() },
+    }),
+  );
+  const number = await within(dialog).findByRole("img", { name: /^Number( \d){6}$/ });
+  expect(number.textContent).toMatch(/^\d{3} \d{3}$/);
+  await act(async () =>
+    local.emit({
+      kind: "event",
+      connection: 1,
+      name: "access.ended",
+      data: { request, letIn: true, done: [kiln.id], problems: [] },
+    }),
+  );
+  await within(dialog).findByText("Kiln is connected.");
+  expect(join).toHaveBeenLastCalledWith(kiln, "let-in");
+  await user.click(within(dialog).getByRole("button", { name: "Done" }));
+  expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull();
+});
+
+test("the password can be used instead, and another host key offers no password", async () => {
+  const { user, join } = await openConnections(
+    [kiln, press],
+    [
+      { state: "no-access" },
+      { state: "joined", id: "00000000000a" },
+      { state: "other-key" },
+      { state: "other-key" },
+    ],
+  );
+  const connect = async (name: string) =>
+    user.click(
+      within(within(await group()).getByRole("group", { name })).getByRole("button", {
+        name: "Connect",
+      }),
+    );
+  await connect("Kiln");
+  await user.click(await screen.findByRole("button", { name: "Use the password instead" }));
+  await waitFor(() => expect(join).toHaveBeenLastCalledWith(kiln, "password"));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
+
+  await connect("Press");
+  const dialog = await screen.findByRole("dialog", { name: "Connect to Press" });
+  await within(dialog).findByText(/Another computer than Press answered/);
+  expect(within(dialog).queryByRole("button", { name: "Use the password instead" })).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(join).toHaveBeenCalledTimes(4));
+});
+
+test("Connect all asks for every one that can be reached", async () => {
+  const { user, local } = await openConnections([kiln, press, closed]);
+  await user.click(within(await group()).getByRole("button", { name: "Connect all" }));
+  await screen.findByText("Open Whaleshark on a device that is connected to Kiln and Press.");
+  await waitFor(() =>
+    expect(
+      local.requests.filter(({ method }) => method === "access.ask").map(({ params }) => params),
+    ).toMatchObject([{ computers: [kiln.id, press.id] }]),
+  );
+});
+
+function showCards(cards: AccessCard[]) {
+  const answer = vi.fn(async () => {});
+  const dismiss = vi.fn();
+  const others = {
+    answering: { cards: () => cards, subscribe: () => () => {}, answer, dismiss },
+  } as unknown as OtherComputers;
+  render(
+    <OtherComputersProvider value={others}>
+      <AccessCards />
+    </OtherComputersProvider>,
+  );
+  return { answer, dismiss };
+}
+
+const card: AccessCard = {
+  id: "c1",
+  name: "Pixel 6",
+  number: "048213",
+  computers: ["Kiln", "Press"],
+  step: "asked",
+  problems: [],
+};
+
+test("a card names the device and the computers, and takes no press in its first second", async () => {
+  vi.useFakeTimers();
+  try {
+    const { answer } = showCards([card]);
+    const shown = within(
+      screen.getByRole("alert", { name: "Pixel 6 wants to use Kiln and Press" }),
+    );
+    expect(shown.getByRole("img", { name: "Number 0 4 8 2 1 3" }).textContent).toBe("048 213");
+    expect(shown.getByText(/everything on Kiln and Press that you can/)).toBeTruthy();
+    const letIn = shown.getByRole<HTMLButtonElement>("button", { name: "Let in" });
+    letIn.click();
+    expect(answer).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    act(() => letIn.click());
+    expect(answer).toHaveBeenCalledExactlyOnceWith("c1", true);
+    act(() => shown.getByRole<HTMLButtonElement>("button", { name: "Don’t let in" }).click());
+    expect(answer).toHaveBeenLastCalledWith("c1", false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a card says what did not work, and closes", async () => {
+  const problems = [{ name: "Press", message: "It already lets in 32 devices." }];
+  const { dismiss } = showCards([{ ...card, step: "failed", problems }]);
+  expect(
+    screen.getByText("Pixel 6 was not let in at Press. It already lets in 32 devices."),
+  ).toBeTruthy();
+  await userEvent.click(button("Close"));
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith("c1");
+});

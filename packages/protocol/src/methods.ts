@@ -8,6 +8,8 @@ import { favoritesMethods } from "./favorites.ts";
 import { readAloudEvents, readAloudMethods } from "./read-aloud.ts";
 import { mcpMethods } from "./mcp.ts";
 import { agentVariableMethods } from "./agent-variables.ts";
+import { accessEvents, accessMethods } from "./access.ts";
+import { computersEvents, computersMethods } from "./computers.ts";
 import { phoneEvents, phoneMethods } from "./phones.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
@@ -237,6 +239,8 @@ export const methods = {
   ...cloneMethods,
   ...projectCreationMethods,
   ...phoneMethods,
+  ...computersMethods,
+  ...accessMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
   "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },
@@ -521,6 +525,8 @@ export const events = {
   ...forgeSignInEvents,
   ...cloneEvents,
   ...phoneEvents,
+  ...computersEvents,
+  ...accessEvents,
   ...savedSettingsEvents,
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },

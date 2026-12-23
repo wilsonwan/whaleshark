@@ -11,7 +11,9 @@ your own computers.
   computers by your app, and go nowhere else. Keys and passwords are not among them.
 - The text of a message you did not send stays on the device you wrote it on.
 - The apps reach another computer only over SSH, which encrypts what they send.
-- The private half of the phone's key stays on the phone.
+- [The list of your computers](your-computers-everywhere.md) goes the same way: names, user names, addresses
+  and public host keys, and no password or private key.
+- The private half of the phone's key stays on the phone. The desktop app's own key stays in its data folder.
 - Whaleshark collects no usage statistics and sends no crash reports.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
   sound goes no further.

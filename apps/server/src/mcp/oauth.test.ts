@@ -121,6 +121,8 @@ beforeEach(async () => {
       },
       onStop: (stop) => stops.push(stop),
       machine: {
+        shown: { name: "studio", icon: undefined },
+        follow: vi.fn(),
         start: vi.fn(),
         setArchivedSessions: vi.fn(),
         setDisplay: vi.fn(),

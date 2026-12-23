@@ -31,7 +31,7 @@ import {
   Tray,
 } from "electron";
 import { mkdir } from "node:fs/promises";
-import { homedir, networkInterfaces } from "node:os";
+import { homedir, hostname, networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Setup } from "./setup/actions";
@@ -64,6 +64,7 @@ import { killRunningSsh } from "./ssh/carrier";
 import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
 import { plainText } from "./ssh/text";
+import { OwnSshFiles } from "./ssh/own-files";
 import { MachineStore } from "./ssh/store";
 import { doorPort } from "./wsl/door";
 import { Firewall } from "./wsl/firewall";
@@ -261,8 +262,10 @@ const install =
   });
 
 const prompts = new AskpassServer();
+const ownSshFiles = new OwnSshFiles(app.getPath("userData"), platform);
 const links = sshLinks({
   platform,
+  files: ownSshFiles,
   prompts,
   app: { name: "whaleshark-desktop", version: app.getVersion() },
   env: process.env,
@@ -282,6 +285,9 @@ const registry = new MachineRegistry({
   describe: links.describe,
   reached: links.reached,
   check: links.check,
+  findWay: links.findWay,
+  files: ownSshFiles,
+  deviceName: () => hostname().split(".", 1)[0]!,
   // Electron has no event for a change of this, and `net` works only once the app is ready.
   online: () => !app.isReady() || net.online,
   network: () => networkOf(networkInterfaces()),

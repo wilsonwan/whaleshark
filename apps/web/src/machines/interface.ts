@@ -1,7 +1,9 @@
 import {
+  accessOpeningSchema,
   isMachineIcon,
   methods as protocol,
   serverIdSchema,
+  type ListedComputer,
   type MachineIcon,
   type Params,
 } from "@whaleshark/protocol";
@@ -36,6 +38,8 @@ export interface MachineSummary {
   port?: number;
   identityFile?: string;
   connectAtStart?: boolean;
+  /** It came from the list of the person's computers, and accepts only the host keys from there. */
+  listed?: true;
 }
 
 export interface MachineEntryInput {
@@ -81,7 +85,25 @@ export interface DesktopMachines {
   /** One step of the check of an SSH connection, run on this computer. Absent from older apps. */
   check?(id: string, step: CheckStep): Promise<StepResult>;
   storeProblem(): Promise<string | null>;
+  /** This app's name and the public key it asks for access with. Absent from older apps. */
+  device?(): Promise<{ name: string; key: string } | undefined>;
+  /** Connects to a computer of the list where this app gets in. Absent from older apps. */
+  join?(listed: ListedComputer, way: JoinWay): Promise<JoinResult>;
 }
+
+/**
+ * `try`: with the keys there are. `let-in`: with the app's own key, which the computer just let in.
+ * `password`: the person signs in by hand.
+ */
+export type JoinWay = "try" | "let-in" | "password";
+
+export type JoinResult =
+  | { state: "joined"; id: string }
+  /** `other-key`: another computer answered at its addresses. */
+  | { state: "no-access" }
+  | { state: "other-key" }
+  | { state: "unreachable"; message?: string }
+  | { state: "failed"; message: string };
 
 export const checkSteps = ["ssh", "address", "port"] as const;
 export type CheckStep = (typeof checkSteps)[number];
@@ -161,6 +183,7 @@ function readSummary(value: unknown): MachineSummary | undefined {
   if (isPort(summary.port)) read.port = summary.port;
   if (isText(summary.identityFile)) read.identityFile = summary.identityFile;
   if (typeof summary.connectAtStart === "boolean") read.connectAtStart = summary.connectAtStart;
+  if (summary.listed === true) read.listed = true;
   return read;
 }
 
@@ -204,6 +227,26 @@ function readStep(value: unknown): StepResult {
   return { outcome: "skipped", detail: unreadableResultText };
 }
 
+function readJoin(value: unknown): JoinResult {
+  const result = record(value);
+  const message = result && isText(result.message) ? cut(result.message) : undefined;
+  switch (result?.state) {
+    case "joined":
+      if (validMachine(result.id)) return { state: "joined", id: result.id };
+      break;
+    case "no-access":
+    case "other-key":
+      return { state: result.state };
+    case "unreachable":
+      return { state: "unreachable", ...(message !== undefined && { message }) };
+    case "failed":
+      if (message !== undefined) return { state: "failed", message };
+  }
+  return { state: "failed", message: unreadableResultText };
+}
+
+const deviceSchema = accessOpeningSchema.pick({ name: true, key: true });
+
 function readView(value: unknown): MachineView {
   const view = record(value);
   if (
@@ -230,8 +273,28 @@ export function readMachines(
     if (typeof method !== "function") return undefined;
     raw[name] = (...args) => (method as (...args: unknown[]) => unknown).apply(source, args);
   }
-  const check = source.check;
+  const { check, device, join } = source;
   return {
+    ...(typeof device === "function" &&
+      typeof join === "function" && {
+        device: async () => {
+          try {
+            const read = await (device as () => unknown).call(source);
+            return deviceSchema.safeParse(read).data;
+          } catch {
+            return undefined;
+          }
+        },
+        join: async (listed: ListedComputer, way: JoinWay) => {
+          try {
+            return readJoin(
+              await (join as (...args: unknown[]) => unknown).call(source, listed, way),
+            );
+          } catch {
+            return readJoin(undefined);
+          }
+        },
+      }),
     ...(typeof check === "function" && {
       check: async (id: string, step: CheckStep) => {
         try {

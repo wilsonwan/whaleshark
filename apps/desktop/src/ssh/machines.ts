@@ -1,4 +1,4 @@
-import type { MachineIcon } from "@whaleshark/protocol";
+import { listedComputerSchema, type ListedComputer, type MachineIcon } from "@whaleshark/protocol";
 import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import { localMachine, localName } from "../server-state";
@@ -8,11 +8,14 @@ import {
   checkEntry,
   endpointOf,
   connectionName,
+  newMachineId,
   sameRoute,
   type EntryField,
   type MachineEntry,
 } from "./entry";
+import { joinedEntry, type FindWay, type Way } from "./join";
 import type { OpenSshGate } from "./openssh";
+import type { OwnSshFiles } from "./own-files";
 import type { Reached } from "./reached";
 import { settleServers } from "./server-ids";
 import { storeProblemMessage, type MachineStore } from "./store";
@@ -36,7 +39,19 @@ export interface MachineSummary {
   port?: number;
   identityFile?: string;
   connectAtStart?: boolean;
+  /** It came from the list of the person's computers, with the host keys to accept. */
+  listed?: true;
 }
+
+export type JoinResult =
+  | { state: "joined"; id: string }
+  | Exclude<Way, { state: "access" | "no-access" }>
+  | { state: "no-access" }
+  | { state: "failed"; message: string };
+
+/** `let-in`: the computer just let the app's own key in. `password`: the person signs in by hand. */
+const joinWays = ["try", "let-in", "password"] as const;
+type JoinWay = (typeof joinWays)[number];
 
 export type MachineResult =
   | { ok: true; id: string }
@@ -62,6 +77,10 @@ export interface Machines {
   /** One step of the check of an SSH connection. The local server has none to check. */
   check(id: unknown, step: unknown): Promise<StepResult>;
   storeProblem(): string | null;
+  /** What this app calls itself and the public key it asks for access with. */
+  device(): { name: string; key: string } | undefined;
+  /** Connects to a computer of the list, when this app gets in there. */
+  join(listed: unknown, way: unknown): Promise<JoinResult>;
 }
 
 export type MachineServers = MachineRegistry["server"];
@@ -79,6 +98,10 @@ export interface RegistryOptions {
   /** Another text whenever the computer joined another network. */
   network?: () => string;
   pollMs?: number;
+  findWay?: FindWay;
+  files?: OwnSshFiles;
+  /** This computer's own name, for when no server here has one. */
+  deviceName?: () => string;
   log?: (line: string) => void;
 }
 
@@ -96,7 +119,7 @@ interface Link {
 /** What the server gave stays through an edit. A name taken from the host follows the host. */
 function identified(input: unknown, saved: MachineEntry | undefined): unknown {
   if (typeof input !== "object" || input === null) return input;
-  const { host } = input as { host?: unknown };
+  const { host, identityFile } = input as { host?: unknown; identityFile?: unknown };
   const fromHost = typeof host === "string" ? connectionName(host) : "";
   const keeps = saved && saved.name !== connectionName(saved.host);
   return {
@@ -104,6 +127,8 @@ function identified(input: unknown, saved: MachineEntry | undefined): unknown {
     name: keeps ? saved.name : fromHost,
     icon: saved?.icon,
     serverId: saved?.serverId,
+    hostKeys: saved?.hostKeys,
+    ownKey: identityFile ? undefined : saved?.ownKey,
   };
 }
 
@@ -122,12 +147,15 @@ export class MachineRegistry {
   #nextRoute = 1;
   #localServerId: string | undefined;
   #copies = new Set<string>();
+  #letIn: string[];
+  #joining = new Map<string, Promise<JoinResult>>();
 
   constructor(options: RegistryOptions) {
     this.#options = options;
     const read = options.store.read();
     this.#problem = read.problem;
     this.#localServerId = read.data.localServerId;
+    this.#letIn = read.data.letIn ?? [];
     if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
     for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
     this.#current = this.#links.get(read.data.chosen ?? "");
@@ -223,7 +251,12 @@ export class MachineRegistry {
 
   #persist(machines: MachineEntry[], chosen: string | undefined): boolean {
     try {
-      this.#options.store.write({ machines, chosen, localServerId: this.#localServerId });
+      this.#options.store.write({
+        machines,
+        chosen,
+        localServerId: this.#localServerId,
+        letIn: this.#letIn,
+      });
       return true;
     } catch {
       this.#options.log?.("The saved connections could not be written");
@@ -319,6 +352,7 @@ export class MachineRegistry {
         if (entry.port !== undefined) summary.port = entry.port;
         if (entry.identityFile !== undefined) summary.identityFile = entry.identityFile;
         summary.connectAtStart = entry.connectAtStart;
+        if (entry.hostKeys) summary.listed = true;
       }
       return summary;
     });
@@ -359,6 +393,68 @@ export class MachineRegistry {
     return { ok: true, id: entry.id };
   }
 
+  device(): { name: string; key: string } | undefined {
+    const { files, deviceName } = this.#options;
+    if (!files) return undefined;
+    const here = this.#links.get(localMachine)?.connection.directory.machineName;
+    try {
+      return { name: here ?? deviceName?.() ?? localName, key: files.publicKey() };
+    } catch {
+      this.#options.log?.("The app's own key could not be read or made");
+      return undefined;
+    }
+  }
+
+  async join(input: unknown, how: unknown): Promise<JoinResult> {
+    const listed = listedComputerSchema.safeParse(input);
+    const way = joinWays.find((one) => one === how);
+    if (!listed.success || !way) return { state: "failed", message: saveFailedMessage };
+    const { id } = listed.data;
+    const running = this.#joining.get(id);
+    if (running) return running;
+    const joining = this.#join(listed.data, way).finally(() => this.#joining.delete(id));
+    this.#joining.set(id, joining);
+    return joining;
+  }
+
+  async #join(listed: ListedComputer, how: JoinWay): Promise<JoinResult> {
+    const there = () =>
+      [...this.#links.values()].find((link) => this.#serverId(link) === listed.id);
+    const before = there();
+    if (before) {
+      this.#activate(before);
+      return { state: "joined", id: before.id };
+    }
+    if (how === "let-in" && !this.#letIn.includes(listed.id)) {
+      this.#letIn = [...this.#letIn, listed.id];
+      this.#persist(this.#entries(), this.#current?.id);
+    }
+    const own = this.#letIn.includes(listed.id);
+    const found = (await this.#options.findWay?.(
+      listed,
+      how === "let-in" ? ["own"] : own ? ["person", "own"] : ["person"],
+    )) ?? { state: "unreachable" as const };
+    if (this.#closed) return { state: "unreachable" };
+    const byHand = found.state === "no-access" && how === "password";
+    if (found.state === "no-access" && !byHand) return { state: "no-access" };
+    if (found.state !== "access" && found.state !== "no-access") return found;
+    const { host, port } = found;
+    const checked = checkEntry(
+      joinedEntry(newMachineId(), listed, { host, port, own: "own" in found && found.own }),
+      this.#entries(),
+      undefined,
+      this.#options.store.platform,
+    );
+    if (!checked.ok) return { state: "failed", message: checked.message };
+    const { entry } = checked;
+    if (!this.#persist([...this.#entries(), entry], this.#current?.id))
+      return { state: "failed", message: saveFailedMessage };
+    const link = this.#addEntry(entry, true);
+    link.connection.start(byHand ? "person" : "background");
+    this.#changed();
+    return { state: "joined", id: entry.id };
+  }
+
   #reroute(link: Link, socket: string): void {
     link.routeNumber = this.#nextRoute++;
     link.route.abort();
@@ -383,6 +479,7 @@ export class MachineRegistry {
     const next = this.#current === link ? undefined : this.#current;
     if (!this.#persist(entries, next?.id)) return { ok: false, message: saveFailedMessage };
     this.#links.delete(link.id);
+    this.#options.files?.forget(link.id);
     link.off();
     this.#select(next);
     link.route.abort();
@@ -585,6 +682,8 @@ export class MachineRegistry {
       reached: (id) => this.reached(id),
       check: (id, step) => this.check(id, step),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
+      device: () => this.device(),
+      join: (listed, way) => this.join(listed, way),
     };
   }
 }

@@ -37,7 +37,9 @@ export class TestPeer {
   };
   readonly changes: PairingChange[] = [];
   readonly answers: string[] = [];
+  readonly events: { name: string; data: unknown }[] = [];
   readonly sendEvent: Call["sendEvent"] = (name, data) => {
+    this.events.push({ name, data });
     if (name === "phones.pairing") this.changes.push((data as { change: PairingChange }).change);
     if (name === "phones.answered") this.answers.push((data as { answer: string }).answer);
     return true;

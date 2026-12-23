@@ -19,8 +19,7 @@ import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
 import { AuthorizedKeys, KeysFileError, type AuthorizedKeysOptions } from "./authorized-keys.ts";
-import { computerName, pairingCode, phoneNumber, sameKey, validKey, validUser } from "./code.ts";
-import type { Reachable } from "./code.ts";
+import { computerName, pairingCode, phoneNumber, validUser } from "./code.ts";
 import { encodedKey, instanceOf, pairLineText, phoneLineText } from "./key-lines.ts";
 import { pairCommand, type PhoneProgram } from "./program.ts";
 import {
@@ -32,7 +31,8 @@ import {
   noSsh,
   type Refusal,
 } from "./problems.ts";
-import { bareHost, systemSsh, type Ssh } from "./ssh.ts";
+import { outsideAddress } from "./outside.ts";
+import { systemSsh, type Ssh } from "./ssh.ts";
 import { endSshSessions } from "./ssh-sessions.ts";
 import { PhoneNotes } from "./store.ts";
 
@@ -301,33 +301,52 @@ export class Phones {
       throw new MethodError(errorCode.requestClosed, "The phone is no longer waiting.");
     if (!letIn) return this.#end(pairing, "refused");
     const { key, name } = pairing.asked;
-    const encoded = encodedKey(key);
-    const id = randomBytes(16).toString("hex");
+    let id: string;
     try {
-      const phones = this.#keys.read().own.filter(({ kind }) => kind === "phone");
-      const before = phones.filter((phone) => phone.key === encoded);
-      if (phones.length - before.length >= maxPhones)
-        throw new KeysFileError(
-          `This computer already lets in ${maxPhones} phones. Remove one first.`,
-        );
-      this.#keys.change({
-        remove: (line) => line.kind === "phone" && line.key === encoded,
-        add: phoneLineText(id, key),
-      });
-      for (const phone of before) this.#notes.delete(phone.id);
+      id = this.#add(key, name, "replace");
     } catch (error) {
       if (!(error instanceof KeysFileError)) throw error;
       this.#answerPhone(pairing, "failed");
       this.#finish(pairing, { state: "failed", message: error.message });
       return;
     }
-    this.#notes.set(id, { name, addedAt: this.#options.clock.now(), lastConnectedAt: null });
-    this.#options.log(`Let a phone in, ${id}`);
     pairing.letIn = { phone: id, name };
     this.#answerPhone(pairing, "let-in");
     this.#tell(pairing, { state: "let-in", name });
     this.#changed();
     this.#wait(pairing, connectWaitMs, () => this.#end(pairing, "closed"));
+  }
+
+  /** Lets a device in that a person answered on another device, which is connected here. */
+  letIn({ key, name }: ParsedParams<"phones.letIn">): Result<"phones.letIn"> {
+    try {
+      const id = this.#add(Buffer.from(key, "base64"), phoneName(name), "keep");
+      this.#changed();
+      return { state: "let-in", id };
+    } catch (error) {
+      if (!(error instanceof KeysFileError)) throw error;
+      return { state: "failed", message: error.message };
+    }
+  }
+
+  #add(key: Buffer, name: string, existing: "keep" | "replace"): string {
+    const encoded = encodedKey(key);
+    const phones = this.#keys.read().own.filter(({ kind }) => kind === "phone");
+    const before = phones.filter((phone) => phone.key === encoded);
+    if (existing === "keep" && before[0]) return before[0].id;
+    if (phones.length - before.length >= maxPhones)
+      throw new KeysFileError(
+        `This computer already lets in ${maxPhones} devices. Remove one first.`,
+      );
+    const id = randomBytes(16).toString("hex");
+    this.#keys.change({
+      remove: (line) => line.kind === "phone" && line.key === encoded,
+      add: phoneLineText(id, key),
+    });
+    for (const phone of before) this.#notes.delete(phone.id);
+    this.#notes.set(id, { name, addedAt: this.#options.clock.now(), lastConnectedAt: null });
+    this.#options.log(`Let a device in, ${id}`);
+    return id;
   }
 
   cancel({ pairing }: ParsedParams<"phones.cancel">, call: Peer): void {
@@ -474,20 +493,4 @@ export function phoneName(text: string): string {
     .replace(/\s+/g, " ")
     .trim();
   return Array.from(line).slice(0, maxPhoneNameLength).join("").trim() || unnamed;
-}
-
-/**
- * The address the app came in by, when it is not one of the computer's own and a host key seen
- * there is one of the computer's.
- */
-function outsideAddress(
-  { host, port, keys }: NonNullable<ParsedParams<"phones.pair">["reached"]>,
-  local: readonly Reachable[],
-  own: Reachable["keys"],
-): Reachable[] {
-  const address = bareHost(host);
-  if (/^(localhost|127\..*|::1)$/i.test(address) || /\.ts\.net\.?$/i.test(address)) return [];
-  if (local.some((item) => item.address === address && item.port === port)) return [];
-  const verified = own.filter((key) => keys.some((seen) => validKey(seen) && sameKey(seen, key)));
-  return verified.length ? [{ address, port, keys: verified, tailnet: false }] : [];
 }

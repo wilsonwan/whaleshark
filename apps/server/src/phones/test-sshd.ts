@@ -1,3 +1,5 @@
+import { accessLifetimeMs } from "@whaleshark/protocol";
+import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -35,12 +37,33 @@ export function loopbackPhones(parts: {
       phoneProgram({ entry: entryPath, node: process.execPath, dataDir, home, env: process.env }),
     ssh: {
       ...systemSsh,
+      find: (port, signal) => systemSsh.find(port ?? sshPortOfTest(), signal),
       reachable: async (port, signal) => {
         const keys = await systemSsh.scan({ host: "127.0.0.1", port }, signal);
         return keys === "missing" ? [] : [{ address: "127.0.0.1", port, keys, tailnet: false }];
       },
     },
   };
+}
+
+/** How long a code or a request for access lives at a server of a test. */
+export const lifetimeVariable = "WHALESHARK_TEST_LIFETIME_MS";
+
+export function clockOfTest(): SessionClock {
+  const lifetime = Number(process.env[lifetimeVariable]);
+  return {
+    ...systemSessionClock,
+    setTimeout: (callback, ms) =>
+      systemSessionClock.setTimeout(callback, lifetime && ms === accessLifetimeMs ? lifetime : ms),
+  };
+}
+
+/** Names the port of a test's SSH server to a server that looks for one by itself. */
+export const sshPortVariable = "WHALESHARK_TEST_SSH_PORT";
+
+function sshPortOfTest(): number | undefined {
+  const port = Number(process.env[sshPortVariable]);
+  return port > 0 ? port : undefined;
 }
 
 const freePort = () =>
@@ -65,12 +88,17 @@ export class TestSshd {
     this.#child = child;
   }
 
-  static async start(root: string, home: string, settings: string[] = []): Promise<TestSshd> {
+  static async start(
+    root: string,
+    home: string,
+    settings: string[] = [],
+    port?: number,
+  ): Promise<TestSshd> {
     const folder = join(root, `sshd-${randomBytes(4).toString("hex")}`);
     mkdirSync(folder);
     const key = join(folder, "host_key");
     execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
-    const port = await freePort();
+    port ??= await freePort();
     const config = join(folder, "sshd_config");
     const write = (more: string[]) =>
       writeFileSync(

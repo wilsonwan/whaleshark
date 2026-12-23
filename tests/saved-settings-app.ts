@@ -3,7 +3,7 @@ import { createKept } from "../apps/web/src/saved-settings/kept";
 import { createSync } from "../apps/web/src/saved-settings/sync";
 import { connectDesktop, fastBackoff, until, type Desktop } from "./desktop-support";
 
-function memoryStorage(): Storage {
+export function memoryStorage(): Storage {
   const values = new Map<string, string>();
   return {
     get length() {

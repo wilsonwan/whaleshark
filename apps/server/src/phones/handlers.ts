@@ -14,6 +14,7 @@ type PhoneHandlers = Pick<
   | "phones.ask"
   | "phones.arrived"
   | "phones.introduce"
+  | "phones.letIn"
 >;
 
 const otherHome =
@@ -56,6 +57,7 @@ export function phoneHandlers(options: PhonesOptions | undefined): {
         phones.arrived(params);
         return {};
       },
+      "phones.letIn": (params) => phones.letIn(params),
       "phones.introduce": (params, call) => {
         phones.introduce(params, call);
         return {};
@@ -79,6 +81,7 @@ const withoutPhones: ReturnType<typeof phoneHandlers> = {
     "phones.remove": refuse,
     "phones.ask": () => ({ state: "used" }),
     "phones.arrived": () => ({}),
+    "phones.letIn": () => ({ state: "failed", message: otherHome }),
     "phones.introduce": () => ({}),
   },
 };

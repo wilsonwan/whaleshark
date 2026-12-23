@@ -1,3 +1,4 @@
+import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import type { Hello } from "./messages.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
@@ -31,6 +32,7 @@ export const supportedFeatures: readonly string[] = [
   forgeToolFeature,
   savedSettingsFeature,
   newFolderFeature,
+  otherComputersFeature,
 ];
 
 /**
@@ -63,7 +65,9 @@ export const androidAppName = "whaleshark-android";
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
  * downloads GitHub's tool where it is missing, and says how far it is. `saved-settings`: it keeps a copy of
  * the settings that follow a person, with the `savedSettings.*` methods. `new-folder`: it makes the
- * folder of a new project with `projects.create`.
+ * folder of a new project with `projects.create`. `other-computers`: it tells how other devices reach
+ * its computer and carries requests for access, with the `computers.*` and `access.*` methods and
+ * `phones.letIn`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -89,6 +93,7 @@ export const serverFeatures: readonly string[] = [
   forgeToolFeature,
   savedSettingsFeature,
   newFolderFeature,
+  otherComputersFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

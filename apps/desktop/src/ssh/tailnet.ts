@@ -60,10 +60,12 @@ export interface HostTarget {
   host: string;
   port?: number;
   user?: string;
+  ownKey?: boolean;
 }
 
 function configArguments(target: HostTarget): string[] {
   return [
+    ...(target.ownKey ? ["-F", "none"] : []),
     "-G",
     ...(target.port === undefined ? [] : ["-p", String(target.port)]),
     ...(target.user === undefined ? [] : ["-l", target.user]),

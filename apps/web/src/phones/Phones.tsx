@@ -1,5 +1,5 @@
 import type { PairedPhone } from "@whaleshark/protocol";
-import { Smartphone } from "lucide-react";
+import { MonitorSmartphone, Smartphone } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection";
 import { localMachine, useBackground, usePhonesDoor } from "../desktop";
@@ -62,7 +62,7 @@ function RemovePhone({
         <p>
           The same key is also on a line that you added to{" "}
           <code className="font-code text-code">~/.ssh/authorized_keys</code> on {name}. Remove that
-          line too, or the phone can still connect.
+          line too, or it can still connect.
         </p>
       </Dialog>
     );
@@ -71,7 +71,7 @@ function RemovePhone({
       open
       title={`Remove ${phone.name}?`}
       onOpenChange={onClose}
-      description={`This takes the phone's key away from ${name} and ends its open connections.`}
+      description={`This takes its key away from ${name} and ends its open connections.`}
       footer={
         <>
           <DialogClose>
@@ -201,11 +201,14 @@ function PhonesOf({
   return (
     <div className="flex flex-col items-start gap-1 px-3.5 empty:hidden">
       {phones.length ? (
-        <ul aria-label={`Phones of ${name}`} className="-mx-2.5 flex w-[calc(100%+20px)] flex-col">
+        <ul
+          aria-label={`Devices that ${name} lets in`}
+          className="-mx-2.5 flex w-[calc(100%+20px)] flex-col"
+        >
           {phones.map((phone) => (
             <li key={phone.id}>
               <Row
-                icon={<Smartphone />}
+                icon={<MonitorSmartphone />}
                 title={phone.name}
                 detail={
                   <span className="whitespace-normal">

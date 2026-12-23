@@ -26,6 +26,7 @@ import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
+import { useYourOtherComputers } from "../other-computers";
 import { Phones } from "../phones";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -252,6 +253,7 @@ export function ConnectionsPage() {
   const store = useMachinesStore();
   const { machines, storeProblem } = useMachines();
   const name = useMachineName();
+  const others = useYourOtherComputers();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   if (status.source === "sample" || store?.sample) {
     return (
@@ -340,6 +342,12 @@ export function ConnectionsPage() {
           />
         ))}
       </SettingsGroup>
+      {others.count ? (
+        <SettingsGroup title="Your other computers" actions={others.connectAll}>
+          {others.rows}
+        </SettingsGroup>
+      ) : null}
+      {others.dialogs}
       <Phones
         computers={rows
           .filter((row) => row.active)

@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { ListedComputer } from "@whaleshark/protocol";
 import { platformFor, type Platform } from "../platform";
 import { FakeSocket } from "../fake-socket";
 import {
@@ -12,7 +13,9 @@ import {
 } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
+import type { FindWay, Way } from "./join";
 import { MachineRegistry } from "./machines";
+import { OwnSshFiles } from "./own-files";
 import { MachineStore, storeFileName } from "./store";
 import { temporaryFolder } from "./test-support";
 
@@ -52,6 +55,8 @@ interface Options {
   entries?: MachineEntry[];
   chosen?: string;
   raw?: string;
+  findWay?: FindWay;
+  files?: OwnSshFiles;
 }
 
 function setup(options: Options = {}) {
@@ -101,6 +106,9 @@ function setup(options: Options = {}) {
     online: () => online,
     network: () => network,
     pollMs: onlinePollMs,
+    ...(options.findWay && { findWay: options.findWay }),
+    ...(options.files && { files: options.files }),
+    deviceName: () => "Bellows",
   });
   const pageStates: ConnectionState[] = [];
   const pageEvents: ServerEvent[] = [];
@@ -1286,5 +1294,99 @@ describe("the id of a server", () => {
     });
     await reply;
     expect(ids(t)).toEqual([server]);
+  });
+});
+
+describe("joining a computer of the list", () => {
+  const kiln: ListedComputer = {
+    id: "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10",
+    name: "Kiln",
+    user: "ada",
+    addresses: [{ address: "192.0.2.7", port: 22 }],
+    hostKeys: [{ type: "ssh-ed25519", encoded: "AAAA" }],
+  };
+  const at = { host: "192.0.2.7", port: 22 };
+
+  function joining(way: Way, entries: MachineEntry[] = []) {
+    const findWay = vi.fn(async () => way);
+    return { findWay, ...setup({ entries, findWay, files: new OwnSshFiles(folder) }) };
+  }
+
+  test("adds the connection where a key gets in, and connects without a question", async () => {
+    const { registry, findWay, store, attempts } = joining({ state: "access", ...at, own: false });
+    const joined = await registry.join(kiln, "try");
+    if (joined.state !== "joined") throw new Error(joined.state);
+    expect(findWay).toHaveBeenCalledExactlyOnceWith(kiln, ["person"]);
+    expect(store.read().data.machines).toMatchObject([
+      {
+        id: joined.id,
+        name: "Kiln",
+        ...at,
+        user: "ada",
+        serverId: kiln.id,
+        hostKeys: kiln.hostKeys,
+      },
+    ]);
+    expect(registry.list().at(-1)).toMatchObject({
+      id: joined.id,
+      listed: true,
+      serverId: kiln.id,
+    });
+    expect(attempts).toEqual(["background"]);
+  });
+
+  test("uses the app's own key only where it was let in, and remembers that", async () => {
+    const { registry, findWay, store } = joining({ state: "access", ...at, own: true });
+    const joined = await registry.join(kiln, "let-in");
+    if (joined.state !== "joined") throw new Error(joined.state);
+    expect(findWay).toHaveBeenLastCalledWith(kiln, ["own"]);
+    expect(store.read().data).toMatchObject({ letIn: [kiln.id], machines: [{ ownKey: true }] });
+    registry.remove(joined.id);
+    await registry.join(kiln, "try");
+    expect(findWay).toHaveBeenLastCalledWith(kiln, ["person", "own"]);
+  });
+
+  test("without access it saves nothing, unless the person signs in by hand", async () => {
+    const { registry, store, attempts } = joining({ state: "no-access", ...at });
+    expect(await registry.join(kiln, "try")).toEqual({ state: "no-access" });
+    expect(store.read().data.machines).toEqual([]);
+    expect(await registry.join(kiln, "password")).toMatchObject({ state: "joined" });
+    expect(store.read().data.machines).toMatchObject([{ hostKeys: kiln.hostKeys }]);
+    expect(attempts).toEqual(["person"]);
+  });
+
+  test.each<Way>([{ state: "other-key" }, { state: "unreachable", message: "No answer." }])(
+    "passes on that it is $state",
+    async (way) => {
+      const { registry, store } = joining(way);
+      for (const how of ["try", "let-in", "password"])
+        expect(await registry.join(kiln, how)).toEqual(way);
+      expect(store.read().data.machines).toEqual([]);
+    },
+  );
+
+  test("a connection the person has to the same computer is used as it is", async () => {
+    const mine = machine(1, { serverId: kiln.id, connectAtStart: false });
+    const { registry, findWay, attempts } = joining({ state: "unreachable" }, [mine]);
+    expect(await registry.join(kiln, "try")).toEqual({ state: "joined", id: mine.id });
+    expect(findWay).not.toHaveBeenCalled();
+    expect(attempts).toHaveLength(1);
+    expect(registry.list()).toHaveLength(2);
+  });
+
+  test("refuses what is not a computer of the list, and tells the name and key of this app", async () => {
+    const { registry, findWay } = joining({ state: "unreachable" });
+    for (const [listed, how] of [
+      [{ ...kiln, user: "-oProxyCommand=x" }, "try"],
+      [{ ...kiln, hostKeys: [{ type: "x", encoded: "a b" }] }, "try"],
+      [kiln, "trust"],
+      [null, "try"],
+    ])
+      expect(await registry.join(listed, how)).toMatchObject({ state: "failed" });
+    expect(findWay).not.toHaveBeenCalled();
+    expect(registry.device()).toEqual({
+      name: "Bellows",
+      key: new OwnSshFiles(folder).publicKey(),
+    });
   });
 });

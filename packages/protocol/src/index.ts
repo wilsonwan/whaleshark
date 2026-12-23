@@ -1,3 +1,5 @@
+export * from "./access.ts";
+export * from "./access-examples.ts";
 export * from "./agents.ts";
 export * from "./agent-variables.ts";
 export * from "./client-methods.ts";
@@ -5,6 +7,7 @@ export * from "./agent-setup.ts";
 export * from "./attachments.ts";
 export * from "./client.ts";
 export * from "./commands.ts";
+export * from "./computers.ts";
 export * from "./dictation.ts";
 export * from "./directory.ts";
 export * from "./examples.ts";
