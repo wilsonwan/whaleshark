@@ -121,7 +121,7 @@ test("says what a phone can do before Windows asks, and then shows a code for th
   await begin();
   expect(dialog().getByText(/start Windows programs. Add only your own phone/)).toBeTruthy();
   expect(dialog().getByText(/only while Whaleshark runs/)).toBeTruthy();
-  expect(dialog().getByText(/Windows asks for permission next/)).toBeTruthy();
+  expect(dialog().getByText(/Windows asks for permission next.*Windows PowerShell/)).toBeTruthy();
   expect(dialog().queryByRole("checkbox")).toBeNull();
   expect(dialog().queryByText(/blocks Whaleshark/)).toBeNull();
   expect(windows.prepare).not.toHaveBeenCalled();

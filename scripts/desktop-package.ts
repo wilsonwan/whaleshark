@@ -106,6 +106,8 @@ export function windowsOptions(version: string, projectDir: string) {
       perMachine: false,
       allowElevation: false,
       packElevateHelper: false,
+      // The include opens the app, and keeps the installer's window until the app has its own.
+      runAfterFinish: false,
       createDesktopShortcut: false,
       createStartMenuShortcut: true,
       shortcutName: desktop.productName,
@@ -169,6 +171,7 @@ export async function buildImage(version: string, list?: string) {
       ...(windows ? [] : ["dist/askpass.cjs"]),
     ])
       cpSync(join(appDir, file), join(projectDir, file));
+    if (windows) cpSync(icon, join(projectDir, "assets/icon.png"));
     cpSync(join(checkoutRoot, "apps/web/dist"), join(projectDir, "web"), { recursive: true });
     await builder.build({
       projectDir,

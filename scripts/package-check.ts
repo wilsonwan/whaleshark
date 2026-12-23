@@ -55,7 +55,7 @@ export function checkArchive(files: string[], windows = false) {
     "/dist",
     "/dist/main.cjs",
     "/dist/preload.cjs",
-    ...(windows ? [] : ["/dist/askpass.cjs"]),
+    ...(windows ? ["/assets", "/assets/icon.png"] : ["/dist/askpass.cjs"]),
     "/web",
     "/web/index.html",
     "/web/assets",

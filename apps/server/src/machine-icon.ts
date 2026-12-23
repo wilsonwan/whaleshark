@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import type { MachineIcon } from "@whaleshark/protocol";
+import { runsInWsl } from "./wsl.ts";
 
 export interface HardwareSources {
   platform: NodeJS.Platform;
@@ -82,7 +83,7 @@ function detectLinux({ read, exists }: HardwareSources): MachineIcon | undefined
     }
   };
   // WSL says it is a container and shows nothing of the computer below it.
-  if (/microsoft/i.test(text("/proc/sys/kernel/osrelease"))) return undefined;
+  if (runsInWsl(text("/proc/sys/kernel/osrelease"))) return undefined;
   if (
     exists("/.dockerenv") ||
     exists("/run/.containerenv") ||

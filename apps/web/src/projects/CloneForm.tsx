@@ -206,8 +206,8 @@ export function CloneForm({
     <div className="flex flex-col gap-3 wrap-anywhere">
       <CloneNotice />
       <p className="text-small text-muted">
-        Git uses the existing access on <PathText text={machine} />, without prompts, hooks or
-        submodules.
+        Git uses the sign-ins that <PathText text={machine} /> already has. It does not ask for a
+        password here.
       </p>
       {(sample || connection.source === "sample") && (
         <p className="text-small text-muted">

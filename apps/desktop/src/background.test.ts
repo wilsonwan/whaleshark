@@ -1,13 +1,15 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import type { NativeImage, Notification } from "electron";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Background, type BackgroundState } from "./background";
 import { platformFor } from "./platform";
 import type { Spawn } from "./ssh/run-limited";
 import { temporaryFolder } from "./ssh/test-support";
-import { askToQuit } from "./tray";
+import { askToQuit, showTray, tellWhere, trayImage } from "./tray";
 
 let folder: string;
 let remove: () => Promise<void>;
@@ -50,12 +52,14 @@ function fixture(started: Partial<{ program: string | undefined }> = { program }
   const hideIcon = vi.fn();
   const showIcon = vi.fn(() => hideIcon);
   const ask = vi.fn(async () => false);
+  const tellWhere = vi.fn();
   const make = () =>
     new Background({
       app,
       folder,
       showIcon,
       askToQuit: ask,
+      tellWhere,
       env: { SystemRoot: "C:\\Windows" },
       platform: platformFor("win32"),
       spawn,
@@ -68,7 +72,7 @@ function fixture(started: Partial<{ program: string | undefined }> = { program }
     window.emit("close", event);
     return event.preventDefault.mock.calls.length === 1;
   };
-  return { world, app, hideIcon, showIcon, ask, make, window, close };
+  return { world, app, hideIcon, showIcon, ask, tellWhere, make, window, close };
 }
 
 test("is off until the person chooses it, and closing the window then quits", async () => {
@@ -102,6 +106,24 @@ test("keeps the app open without its window, and starts it at sign-in, until tur
   expect(close()).toBe(false);
   expect(make().state).toEqual({ on: false });
   expect(await background.set(false)).toEqual({ ok: true });
+});
+
+test("says where the app is the first time that its window closes, and never again", async () => {
+  const { make, window, close, tellWhere } = fixture();
+  const background = make();
+  background.attach(window);
+  await background.set(true);
+  expect(tellWhere).not.toHaveBeenCalled();
+  close();
+  expect(tellWhere).toHaveBeenCalledOnce();
+  close();
+  await background.set(false);
+  await background.set(true);
+  const next = fixture();
+  next.make().attach(next.window);
+  expect(next.close()).toBe(true);
+  expect(tellWhere).toHaveBeenCalledOnce();
+  expect(next.tellWhere).not.toHaveBeenCalled();
 });
 
 test("quits when the app or Windows ends, and from the icon only after a yes", async () => {
@@ -180,4 +202,45 @@ test("Quit says what stops, and nothing stops when the question is closed", asyn
   );
   showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false });
   expect(await askToQuit({ showMessageBox })).toBe(true);
+});
+
+test("the icon next to the clock is the app's own, as large as the screen needs", () => {
+  const drawn = {} as NativeImage;
+  const resize = vi.fn(() => drawn);
+  const createFromPath = vi.fn(() => ({ resize }) as unknown as NativeImage);
+  expect(trayImage({ createFromPath }, "app", 1.5)).toBe(drawn);
+  expect(createFromPath).toHaveBeenCalledExactlyOnceWith(join("app", "assets", "icon.png"));
+  expect(resize).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ width: 24, height: 24 }),
+  );
+
+  const icon = Object.assign(new EventEmitter(), {
+    setToolTip: vi.fn(),
+    setContextMenu: vi.fn(),
+    destroy: vi.fn(),
+  });
+  const Tray = vi.fn(function () {
+    return icon;
+  });
+  const electron = { Tray, Menu: { buildFromTemplate: vi.fn() } };
+  const open = vi.fn();
+  const hide = showTray(electron as unknown as Parameters<typeof showTray>[0], drawn, {
+    open,
+    quit: vi.fn(),
+  });
+  expect(Tray).toHaveBeenCalledExactlyOnceWith(drawn);
+  icon.emit("click");
+  expect(open).toHaveBeenCalledOnce();
+  hide();
+  expect(icon.destroy).toHaveBeenCalledOnce();
+});
+
+test("a click on the word about the icon opens the window", () => {
+  const notice = Object.assign(new EventEmitter(), { show: vi.fn() });
+  const open = vi.fn();
+  tellWhere(() => notice as unknown as Notification, open);
+  expect(notice.show).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
+  notice.emit("click");
+  expect(open).toHaveBeenCalledOnce();
 });

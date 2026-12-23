@@ -2,9 +2,20 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inventoryName } from "../apps/desktop/src/update/inventory.ts";
 
+const lookMs = 250;
+/** Windows checks an unsigned program before its first start, which took up to 30 seconds. */
+const openingMs = 60_000;
+
+// The installer keeps an older menu entry, which an update of the app pointed at a folder that is gone.
 // NSIS shares identical uncompressed File blocks with the ordinary installer.
 // preInit runs before electron-builder's single-installer and multi-user setup.
-const include = `!ifndef BUILD_UNINSTALLER
+const include = `!macro deleteKeptInstaller
+  Delete "$LOCALAPPDATA\\\${APP_INSTALLER_STORE_FILE}"
+  \${GetParent} "$LOCALAPPDATA\\\${APP_INSTALLER_STORE_FILE}" $0
+  RMDir "$0"
+!macroend
+
+!ifndef BUILD_UNINSTALLER
 SetDatablockOptimize on
 !macro preInit
   \${GetParameters} $0
@@ -66,10 +77,44 @@ SetDatablockOptimize on
   manual:
     ClearErrors
 !macroend
+!macro customInstall
+  !insertmacro deleteKeptInstaller
+  \${if} \${FileExists} "$newStartMenuLink"
+    CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "\${APP_DESCRIPTION}"
+    ClearErrors
+    WinShell::SetLnkAUMI "$newStartMenuLink" "\${APP_ID}"
+  \${endIf}
+  \${ifNot} \${Silent}
+    FindWindow $1 "#32770" "" $hwndparent
+    FindWindow $1 "#32770" "" $hwndparent $1
+    GetDlgItem $1 $1 1000
+    SendMessage $1 \${WM_SETTEXT} 0 "STR:Opening Whaleshark..."
+    \${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" ""
+    StrCpy $2 0
+    \${Do}
+      Sleep ${lookMs}
+      IntOp $2 $2 + ${lookMs}
+      StrCpy $3 0
+      FindWindow $1 "Chrome_WidgetWin_1" "Whaleshark"
+      \${If} $1 <> 0
+        System::Call 'user32::IsWindowVisible(p r1)i.r3'
+      \${EndIf}
+      \${If} $3 <> 0
+      \${OrIf} $2 >= ${openingMs}
+        \${Break}
+      \${EndIf}
+    \${Loop}
+    HideWindow
+    \${If} $3 <> 0
+      System::Call 'user32::SetForegroundWindow(p r1)'
+    \${EndIf}
+  \${endIf}
+!macroend
 !else
 !macro customUnInstall
   \${ifNot} \${isUpdated}
     DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "Whaleshark"
+    !insertmacro deleteKeptInstaller
   \${endIf}
 !macroend
 !endif

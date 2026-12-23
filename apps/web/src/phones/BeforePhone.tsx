@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { DesktopPhones, DoorAgreement, DoorNeeds } from "../desktop";
+import { permissionName, type DesktopPhones, type DoorAgreement, type DoorNeeds } from "../desktop";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Dialog } from "../ui/Dialog";
@@ -113,8 +113,8 @@ export function BeforePhone({
       ) : null}
       {permission || letIn ? (
         <p>
-          Windows asks for permission next, so that its firewall lets phones through to Whaleshark.
-          Press Yes there.
+          Windows asks for permission next, so that its firewall lets phones through to Whaleshark.{" "}
+          {permissionName} Press Yes there.
         </p>
       ) : null}
     </Dialog>

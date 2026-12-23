@@ -21,6 +21,11 @@ export interface BackgroundState {
   notAtSignIn?: true;
 }
 
+interface Saved {
+  on: boolean;
+  told: boolean;
+}
+
 export type BackgroundReply = { ok: true } | { ok: false; message: string };
 
 interface CloseEvent {
@@ -46,6 +51,8 @@ export interface BackgroundOptions {
   showIcon: () => () => void;
   /** Whether the person wants to quit, after they read what stops. */
   askToQuit: () => Promise<boolean>;
+  /** Tells where the app is, the first time that it goes on without its window. */
+  tellWhere: () => void;
   env: NodeJS.ProcessEnv;
   platform: Platform;
   spawn: Spawn;
@@ -58,13 +65,16 @@ export class Background {
   #options: BackgroundOptions;
   #quitting = false;
   #asking = false;
+  #told: boolean;
   #hideIcon?: () => void;
   #changed = new Set<(state: BackgroundState) => void>();
   #closed = new Set<() => void>();
 
   constructor(options: BackgroundOptions) {
     this.#options = options;
-    this.state = { on: this.#saved() };
+    const { on, told } = this.#saved();
+    this.state = { on };
+    this.#told = told;
     options.app.on("before-quit", () => {
       this.#quitting = true;
     });
@@ -86,6 +96,7 @@ export class Background {
       if (!this.state.on || this.#quitting) return;
       event.preventDefault();
       window.hide();
+      this.#tellOnce();
       for (const listener of this.#closed) listener();
     });
   }
@@ -105,7 +116,7 @@ export class Background {
       message: "Whaleshark could not save this. Check that the disk is not full, then try again.",
     } as const;
     try {
-      this.#save(on);
+      this.#save({ on, told: this.#told });
     } catch {
       return failed;
     }
@@ -153,21 +164,35 @@ export class Background {
     for (const listener of this.#changed) listener(next);
   }
 
-  #saved(): boolean {
+  #tellOnce(): void {
+    if (this.#told) return;
+    this.#told = true;
+    this.#options.tellWhere();
     try {
-      const { on } = JSON.parse(readFileSync(join(this.#options.folder, fileName), "utf8")) as {
-        on?: unknown;
-      };
-      return on === true;
-    } catch {
-      return false;
+      this.#save({ on: this.state.on, told: true });
+    } catch (error) {
+      this.#options.log(`Could not note that the person was told: ${String(error)}`);
     }
   }
 
-  #save(on: boolean): void {
+  #saved(): Saved {
+    try {
+      const { on, told } = JSON.parse(
+        readFileSync(join(this.#options.folder, fileName), "utf8"),
+      ) as {
+        on?: unknown;
+        told?: unknown;
+      };
+      return { on: on === true, told: told === true };
+    } catch {
+      return { on: false, told: false };
+    }
+  }
+
+  #save(saved: Saved): void {
     const path = join(this.#options.folder, fileName);
     const made = `${path}.${process.pid}`;
-    writeFileSync(made, JSON.stringify({ on }) + "\n");
+    writeFileSync(made, JSON.stringify(saved) + "\n");
     renameSync(made, path);
   }
 

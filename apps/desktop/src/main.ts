@@ -21,6 +21,7 @@ import {
   Notification,
   ipcMain,
   Menu,
+  nativeImage,
   net,
   powerMonitor,
   powerSaveBlocker,
@@ -71,7 +72,7 @@ import { LinuxPhones } from "./wsl/phones";
 import { watchEnd } from "./smoke-end";
 import { noteEnd, notePassed } from "./smoke-timing";
 import { socketCarrier } from "./socket-carrier";
-import { askToQuit, showTray } from "./tray";
+import { askToQuit, showTray, tellWhere, trayImage } from "./tray";
 import {
   installPermissions,
   windowOptions,
@@ -189,6 +190,10 @@ const linuxPhones =
     folder: app.getPath("userData"),
     log,
   });
+const showMainWindow = () => {
+  const window = mainWindow();
+  if (window) showWindow(window);
+};
 const background =
   linux &&
   new Background({
@@ -198,16 +203,10 @@ const background =
     showIcon: () =>
       showTray(
         { Tray, Menu },
-        app.getFileIcon(process.execPath),
-        {
-          open: () => {
-            const window = mainWindow();
-            if (window) showWindow(window);
-          },
-          quit: () => void background?.quit(),
-        },
-        log,
+        trayImage(nativeImage, app.getAppPath(), screen.getPrimaryDisplay().scaleFactor),
+        { open: showMainWindow, quit: () => void background?.quit() },
       ),
+    tellWhere: () => tellWhere((options) => new Notification(options), showMainWindow),
     askToQuit: () => askToQuit(dialog),
     env: process.env,
     platform,

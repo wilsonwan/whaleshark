@@ -146,6 +146,8 @@ test("Windows archive paths, contents and bounded manifest", () => {
     "dist",
     "dist/main.cjs",
     "dist/preload.cjs",
+    "assets",
+    "assets/icon.png",
     "web",
     "web/assets",
     "web/assets/main.js",
@@ -403,6 +405,43 @@ test("staging exits before the pinned installer's process, registration and shor
   );
   expect(hook.slice(hook.indexOf("stage:"), hook.indexOf("manual:"))).not.toMatch(
     /manual|!insertmacro|^\s*(?:Exec|Return|WriteReg|Delete|RMDir|CreateShortcut)/im,
+  );
+});
+
+test("the installer repairs the menu entry, waits for the app's window, and deletes its copy of itself", ({
+  onTestFinished,
+}) => {
+  const { nsis } = windowsOptions("1.0.0", folder(onTestFinished));
+  const builder = createRequire(fromDesktop.resolve("electron-builder"));
+  const template = (name: string) =>
+    readFileSync(builder.resolve("app-builder-lib/templates/nsis/" + name), "utf8");
+  inOrder(
+    template("installSection.nsh"),
+    "!insertmacro installApplicationFiles",
+    'StrCpy $launchLink "$newStartMenuLink"',
+    "!insertmacro customInstall",
+    "!ifdef RUN_AFTER_FINISH",
+  );
+  expect(template("include/installer.nsh")).toContain(
+    '!insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"',
+  );
+  expect(nsis.runAfterFinish).toBe(false);
+  inOrder(
+    readFileSync(nsis.include, "utf8"),
+    "!macro deleteKeptInstaller",
+    'Delete "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"',
+    "!macro customInstall",
+    "!insertmacro deleteKeptInstaller",
+    'CreateShortCut "$newStartMenuLink" "$appExe"',
+    "${ifNot} ${Silent}",
+    "Opening Whaleshark...",
+    "${StdUtils.ExecShellAsUser}",
+    "IsWindowVisible",
+    "HideWindow",
+    "SetForegroundWindow",
+    "${endIf}",
+    "!macro customUnInstall",
+    "!insertmacro deleteKeptInstaller",
   );
 });
 

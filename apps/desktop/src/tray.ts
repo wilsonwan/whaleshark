@@ -1,33 +1,60 @@
-import type { Dialog, Menu, Tray } from "electron";
+import { join } from "node:path";
+import type {
+  Dialog,
+  Menu,
+  NativeImage,
+  Notification,
+  NotificationConstructorOptions,
+  Tray,
+} from "electron";
+
+/** Windows draws icons next to the clock at this size, times the scale of the screen. */
+const iconSize = 16;
+
+/** The app's own icon. Windows gives only a general picture for a program that just started. */
+export function trayImage(
+  images: { createFromPath(path: string): NativeImage },
+  appFolder: string,
+  scale: number,
+): NativeImage {
+  const size = Math.round(iconSize * scale);
+  return images
+    .createFromPath(join(appFolder, "assets", "icon.png"))
+    .resize({ width: size, height: size, quality: "best" });
+}
 
 /** Windows shows an icon next to the clock. It goes when the returned function is called. */
 export function showTray(
   electron: { Tray: typeof Tray; Menu: typeof Menu },
-  icon: Promise<Electron.NativeImage>,
+  icon: NativeImage,
   { open, quit }: { open: () => void; quit: () => void },
-  log: (line: string) => void,
 ): () => void {
-  let gone = false;
-  let tray: Tray | undefined;
-  icon
-    .then((image) => {
-      if (gone) return;
-      tray = new electron.Tray(image);
-      tray.setToolTip("Whaleshark");
-      tray.setContextMenu(
-        electron.Menu.buildFromTemplate([
-          { label: "Open", click: open },
-          { type: "separator" },
-          { label: "Quit", click: quit },
-        ]),
-      );
-      tray.on("click", open);
-    })
-    .catch((error: unknown) => log(`The icon next to the clock is missing: ${String(error)}`));
-  return () => {
-    gone = true;
-    tray?.destroy();
-  };
+  const tray = new electron.Tray(icon);
+  tray.setToolTip("Whaleshark");
+  tray.setContextMenu(
+    electron.Menu.buildFromTemplate([
+      { label: "Open", click: open },
+      { type: "separator" },
+      { label: "Quit", click: quit },
+    ]),
+  );
+  tray.on("click", open);
+  return () => tray.destroy();
+}
+
+let told: Pick<Notification, "on" | "show"> | undefined;
+
+/** Says where the app is, when its window was closed and it goes on. A click opens the window. */
+export function tellWhere(
+  create: (options: NotificationConstructorOptions) => Pick<Notification, "on" | "show">,
+  open: () => void,
+): void {
+  told = create({
+    title: "Whaleshark is still running",
+    body: "Its icon is next to the clock, maybe behind the small arrow. To stop it, right-click the icon and choose Quit.",
+  });
+  told.on("click", open);
+  told.show();
 }
 
 export async function askToQuit(dialog: Pick<Dialog, "showMessageBox">): Promise<boolean> {

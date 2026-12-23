@@ -100,7 +100,8 @@ close the window and still connect, [keep it running](#keep-whaleshark-running).
 
 1. On the computer, open **Settings**, then **Connections**, and press **Add a phone**.
 2. Read what the phone will be able to do, and press **Continue**. Add only your own phone.
-3. Press **Yes** when Windows asks for permission. This lets phones through the firewall of Windows,
+3. Press **Yes** when Windows asks for permission. It names **Windows PowerShell**, a part of Windows
+   that Whaleshark uses for this. This lets phones through the firewall of Windows,
    to Whaleshark only. If Windows has a rule that blocks Whaleshark, the app says before that this
    turns it off.
 4. Wait for the code. The first time, Linux gets an SSH server for phones, which takes a minute or

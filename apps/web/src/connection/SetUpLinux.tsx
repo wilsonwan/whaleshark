@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import type { DesktopLinux, LinuxSetup } from "../desktop";
+import { permissionName, pressYes, type DesktopLinux, type LinuxSetup } from "../desktop";
 import { downloadPercent, formatSize } from "../dictation";
 import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
@@ -14,7 +14,7 @@ function progressText(setup: LinuxSetup): string {
     case "download":
       return `Downloading WSL from Microsoft: ${downloadPercent(setup.received, setup.total)}% of ${formatSize(setup.total)}`;
     case "permission":
-      return "Windows asks for permission. Press Yes there. Turning on WSL then takes a minute or two…";
+      return `${pressYes}. Turning on WSL then takes a minute or two…`;
     case "linux":
       return "Downloading and installing Ubuntu. This can take several minutes…";
     default:
@@ -120,7 +120,7 @@ export function SetUpLinux({
         </p>
         <ul className="list-disc pl-5">
           <li>It downloads about {formatSize(downloads)}.</li>
-          <li>Windows asks for permission to change this computer.</li>
+          <li>Windows asks for permission to change this computer. {permissionName}</li>
           <li>Windows may need a restart. Whaleshark asks you first, and goes on afterwards.</li>
         </ul>
         <p>

@@ -150,7 +150,7 @@ test("replacement retires the old object before the new one shows, even with lat
   const old = show();
   const current = show();
   expect(old.close).toHaveBeenCalledBefore(current.show);
-  old.emit("close");
+  old.emit("close", {});
   old.emit("failed");
   old.emit("click");
   old.emit("show");
@@ -173,7 +173,7 @@ test("the 25th closes the oldest across machines and window teardown retires all
   const last = show("0123456789ab/s/1");
   expect(first.close).toHaveBeenCalledBefore(last.show);
   first.emit("click");
-  rest[0]!.emit("close");
+  rest[0]!.emit("close", {});
   send(channels.close, "local/1");
   window.emit("closed");
   expect(rest[0]!.close).not.toHaveBeenCalled();
@@ -349,7 +349,7 @@ test.each(["close", "failed", "click", "replace", "evict", "teardown"])(
     if (reason === "replace") show();
     else if (reason === "teardown") window.emit("close", { defaultPrevented: false });
     else if (reason === "evict") for (let i = 0; i < 24; i++) show("local/" + i);
-    else delivery.emit(reason);
+    else delivery.emit(reason, {});
     await Promise.resolve();
     expect(finished).toHaveBeenCalledOnce();
   },
@@ -427,4 +427,18 @@ test("tests and sessions share the 24 slots and retire with their page", () => {
   const next = show("test", testAlert);
   webContents.emit("did-navigate");
   expect(next.close).toHaveBeenCalledOnce();
+});
+
+test("Windows still opens the session of a notification that left the screen", () => {
+  const remote = "0123456789ab/session";
+  const { show, webContents } = setup(false);
+  const late = show(remote);
+  late.emit("close", { reason: "timedOut" });
+  late.emit("click");
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, remote);
+  webContents.send.mockClear();
+  const dismissed = show(remote);
+  dismissed.emit("close", { reason: "userCanceled" });
+  dismissed.emit("click");
+  expect(webContents.send).not.toHaveBeenCalled();
 });

@@ -14,7 +14,7 @@ export interface LinuxSystem {
   unopened: boolean;
 }
 
-const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
+export const wslKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
 export const systemId = /^\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}$/;
 /** Programs that make a Linux system for themselves, which they also change and remove. */
 const madeByPrograms = /^(?:docker-desktop|rancher-desktop|podman-)/i;
@@ -77,7 +77,7 @@ export async function readSystems(options: {
   const folder = await mkdtemp(join(tmpdir(), "whaleshark-"));
   try {
     const file = join(folder, "systems.reg");
-    const run = await runLimited(program, ["export", key, file, "/y"], {
+    const run = await runLimited(program, ["export", wslKey, file, "/y"], {
       ...options,
       timeoutMs: exportMs,
       maxBytes: 4096,

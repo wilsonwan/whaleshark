@@ -99,7 +99,8 @@ Windows 11 can have Linux in it. The part that does this is called WSL 2 and com
 Whaleshark sets it up for you:
 
 1. Press **Set up Linux on this computer**, then **Set up Linux**. This downloads about 760 MB.
-2. Press **Yes** when Windows asks for permission.
+2. Press **Yes** when Windows asks for permission. It names **Windows PowerShell**, a part of Windows
+   that Whaleshark uses for this.
 3. If Windows needs a restart, save your work and press **Restart Windows**. Whaleshark opens again
    after you sign in, and goes on by itself. It also goes on if you close it in between.
 
