@@ -175,15 +175,6 @@ export function useSetting<Value>(setting: Setting<Value>, own = false) {
   const lines: string[] = [];
   if (mixed && show)
     lines.push(shown.map((row) => `${row.target.name}: ${show(row.value!)}`).join(" · "));
-  const away = rows.filter((row) => !row.online);
-  if (all && writable.length > 0 && away.length > 0)
-    lines.push(
-      `${listNames(away.map((row) => row.target.name))} ${
-        away.length === 1
-          ? "is not connected, so it keeps its setting."
-          : "are not connected, so they keep their settings."
-      }`,
-    );
   if (all && writable.length > 0 && tooOld.length > 0) {
     const names = listNames(tooOld.map((row) => row.target.name));
     lines.push(

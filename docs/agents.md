@@ -5,7 +5,8 @@ Pi, OpenCode, GitHub Copilot CLI and Grok Build. Each has its own account, price
 
 ## Install and sign in
 
-Open **Settings**, then **Agents**. Each computer has its own list.
+Open **Settings**, then **Agents**. With more than one computer, choose one at the top. Each has its
+own list.
 
 | It says             | What to do                                                         |
 | ------------------- | ------------------------------------------------------------------ |
@@ -28,7 +29,8 @@ Press the name of the agent and model at the message box. You can choose:
   expensive.
 - the **effort**: how long the model thinks before it answers. Not every model has this choice.
 
-Open an agent in **Settings**, then **Agents** to hide models you do not use, or to turn off an agent.
+Open an agent in **Settings**, then **Agents** to hide models you do not use. To turn the agent off,
+or to sign in with another account, press **…** beside its name.
 What a new session starts with is in **Settings**, then **Sessions**, as **Agent and model**.
 
 ## Permission modes

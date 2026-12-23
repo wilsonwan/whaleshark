@@ -36,7 +36,7 @@ import {
   type SettingsPage,
 } from "../shell/overlays";
 import { AgentTools } from "./AgentTools";
-import { AgentsPage } from "../agents/Agents";
+import { AgentsPage, leaveAgent } from "../agents";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
@@ -52,7 +52,7 @@ import { GeneralPage } from "./GeneralPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
 import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
-import { MachineScope } from "./MachineCaption";
+import { LeftOut, MachineScope } from "./MachineCaption";
 import { SessionsPage } from "./SessionsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 
@@ -62,7 +62,8 @@ interface PageEntry {
   title: string;
   /** Whose settings the page holds: every connection's, or those of one at a time. */
   machines?: "all" | "own";
-  render: () => React.ReactNode;
+  /** Receives the connection the person works on. */
+  render: (inUse: string) => React.ReactNode;
 }
 
 interface Category {
@@ -146,8 +147,7 @@ export const settingsCategories: readonly Category[] = [
         id: "agents",
         icon: BotMessageSquare,
         title: "Agents",
-        machines: "all",
-        render: () => <AgentsPage />,
+        render: (inUse) => <AgentsPage inUse={inUse} />,
       },
       {
         id: "sessions",
@@ -194,7 +194,7 @@ const innerPages = [
   },
 ] as const;
 
-export function SettingsWindow() {
+export function SettingsWindow({ inUse }: { inUse: string }) {
   const { settings, setting } = useOverlays();
   const source = useSource();
   const [lastPage, setLastPage] = useState<SettingsPage>(settings ?? "general");
@@ -294,7 +294,8 @@ export function SettingsWindow() {
               {setting?.because ? (
                 <p className="py-1.5 text-small text-muted">{setting.because}</p>
               ) : null}
-              {page.render()}
+              {"machines" in page && page.machines === "all" && <LeftOut />}
+              {page.render(inUse)}
             </div>
           </div>
         </div>
@@ -339,6 +340,7 @@ function SettingsSidebar({
 }) {
   const show = (page: SettingsPage) => {
     showSettingsPage(page);
+    if (page === "agents") leaveAgent();
     onPage();
   };
   const showItem = (item: SettingsItem) => {

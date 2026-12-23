@@ -200,12 +200,7 @@ describe("the agent picker", () => {
     expect(note.textContent).toContain("Sign in to b, then try again.\nMore detail.");
     expect(within(note).getByRole("button", { name: "Try again" })).toBeTruthy();
     await user.click(within(note).getByRole("button", { name: "Open in Settings" }));
-    const row = await screen.findByRole("group", { name: "Agent b" });
-    await waitFor(() =>
-      expect(
-        within(row).getByRole("button", { name: "Agent b settings and models" }).ariaExpanded,
-      ).toBe("true"),
-    );
+    expect(await screen.findByRole("heading", { name: "Agent b" })).toBeTruthy();
   });
 
   test("says it is loading while the list is on its way", async () => {

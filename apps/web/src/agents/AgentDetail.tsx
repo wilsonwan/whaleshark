@@ -65,19 +65,37 @@ function matches(model: Model, query: string) {
   return words.every((word) => text.includes(word));
 }
 
-export function AgentDetail({
+/** " · 3 of 12 models shown", once the agent has listed its models. */
+export function ShownModels({
   agent,
-  preferences,
-  id,
+  counted,
+  after,
 }: {
   agent: Agent;
-  preferences: Preferences;
-  id: string;
+  /** Whether to ask the agent for its models. */
+  counted: boolean;
+  /** What stands between it and the text before it. */
+  after: string;
 }) {
+  const source = useSource();
+  const runs = agent.capabilities.models && canRun(agent);
+  const { list } = useModelList(source, agent.id, runs && counted);
+  const hidden = useSourceState()?.settings?.agentPreferences?.[agent.id]?.hidden;
+  if (!runs || list.status !== "listed" || list.models.length === 0) return null;
+  const total = list.models.length;
+  const shown = list.models.filter((model) => !hidden?.includes(model.id)).length;
+  return `${after}${shown} of ${total} ${total === 1 ? "model" : "models"} shown`;
+}
+
+/** How many providers the models of the agent come from, as far as they are known. */
+export function useProviderCount(agent: Agent) {
+  const { list } = useModelList(useSource(), agent.id, false);
+  if (list.status !== "listed") return 0;
+  return new Set(list.models.flatMap((model) => model.provider ?? [])).size;
+}
+
+export function AgentDetail({ agent, preferences }: { agent: Agent; preferences: Preferences }) {
   const preference = preferences.value?.[agent.id];
-  const settings = useSourceState()?.settings;
-  const isDefault = settings?.newSessionAgent?.agent === agent.id;
-  const off = preference?.off === true;
   const locked = preferences.disabled || preferences.value === undefined;
   const secrets = preferences.targets[0]?.source;
   const source = useSource();
@@ -91,7 +109,7 @@ export function AgentDetail({
     return preferences.write(withPreference(preferences.value, agent.id, edit));
   }
   return (
-    <div id={id} className="flex flex-col gap-4 border-t border-line px-3.5 py-3">
+    <div className="flex flex-col gap-4">
       {preferences.lines.map((line) => (
         <p key={line} className="text-small text-muted">
           {line}
@@ -102,30 +120,13 @@ export function AgentDetail({
           {preferences.failure}
         </p>
       )}
-      <div className="flex flex-col gap-1">
-        <Switch
-          label="Turned on"
-          checked={!off}
-          disabled={locked || (!off && isDefault)}
-          onCheckedChange={(on) =>
-            void change((current) => ({ ...current, off: !on || undefined }))
-          }
-        />
-        <p className="text-small text-muted">
-          {isDefault && !off
-            ? `${agent.name} is the default for new sessions. Choose another default above before turning it off.`
-            : off
-              ? `${agent.name} is left out of the agent pickers and automations on this connection. Its sessions stay readable.`
-              : "When it is off, it is left out of the agent pickers and automations on this connection."}
-        </p>
-      </div>
       {agent.capabilities.models ? (
         <AgentModels agent={agent} preference={preference} locked={locked} change={change} />
       ) : (
         <p className="text-small text-muted">{agent.name} offers no choice of model.</p>
       )}
       <details className="group flex flex-col">
-        <summary className="flex cursor-default items-center gap-1 text-ui font-medium">
+        <summary className="flex cursor-default items-center gap-1 text-ui font-semibold">
           <ChevronRight
             aria-hidden
             className="size-4 text-muted transition-transform group-open:rotate-90"
@@ -327,7 +328,7 @@ function AgentModels({
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <h4 id={headingId} className="text-ui font-medium">
+        <h4 id={headingId} className="text-ui font-semibold">
           Models
         </h4>
         {models.length > 0 && (

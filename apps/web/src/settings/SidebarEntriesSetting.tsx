@@ -42,6 +42,7 @@ export function SidebarEntriesSetting() {
   }, [dragged]);
   return (
     <SettingsRow
+      list
       name="At the top"
       description="Drag to reorder. Switch off what you don’t use."
       control={(id) => (

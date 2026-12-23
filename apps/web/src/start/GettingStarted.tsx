@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { Agents } from "../agents/Agents";
+import { Agents } from "../agents";
 import { ConnectionNotice, LinuxLifetime, useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
 import { GuideLink } from "../help";
