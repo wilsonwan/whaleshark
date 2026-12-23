@@ -4,7 +4,7 @@
 
 Whaleshark uses GitHub's own tool, `gh`, on the computer with the server. Install it from
 [cli.github.com](https://cli.github.com), then open **Forge** and press **Sign in**. You get a
-code, which you enter on GitHub.
+code, which you enter on GitHub. The phone app can do this too.
 
 This also lets Git use your GitHub account on that computer, to clone and push. You can switch that
 off before you get the code.

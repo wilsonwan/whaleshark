@@ -1346,6 +1346,9 @@ internal fun ShellScreen(shell: Shell) {
             if (currentMachine != null && conversation != null && bare())
                 SessionLinks(currentMachine, conversation) { openLink(currentMachine, it) }
             all?.find { it.entry.id == identified }?.let { IdentitySheet(it) { identified = null } }
+            for (machine in all.orEmpty()) key(machine.entry.id) {
+                machine.sessions?.let { GitHubSignInDialog(it.gitHub, machine.name) }
+            }
             PromptDialogs(shell.prompts)
         }
     }

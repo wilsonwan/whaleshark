@@ -78,6 +78,8 @@ let running work finish first.
 - **How much may agents do without asking?** Choose what new sessions on this computer start with.
   **Full access** never asks. For a first try, choose **Ask for everything**. You can change it later
   in **Settings**, then **Sessions**.
+- **Connect GitHub:** press **Sign in**, then **Get a code**. **Copy** the code, press **Open
+  GitHub** and enter it there. Then come back to Whaleshark. Press **Skip** if you do not use GitHub.
 - **Add a project:** choose a folder on the computer.
 - **Allow notifications** tells you when an agent needs you. **Allow background use** makes them
   come on time.

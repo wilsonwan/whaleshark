@@ -186,6 +186,7 @@ class MachineSshTest {
                     "schedule-checks",
                     "automation-notifications",
                     "agent-fields",
+                    "github-sign-in",
                 ),
                 AppInfo("whaleshark-android", AttachFixture.APP_VERSION),
             ),

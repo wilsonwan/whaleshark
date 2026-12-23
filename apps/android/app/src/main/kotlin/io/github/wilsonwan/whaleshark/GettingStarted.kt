@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -38,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight.Companion.Medium
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -49,6 +52,7 @@ import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.ForgeAccount
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -124,6 +128,7 @@ internal enum class StartStep {
     CONNECT,
     AGENTS,
     PERMISSIONS,
+    GITHUB,
     PROJECT,
     NOTIFICATIONS,
 }
@@ -285,6 +290,43 @@ internal fun GettingStarted(
                 val sessions = machine?.sessions
                 if (connection != null && listed != null && sessions != null)
                     PermissionChoice(sessions, listed, scroll)
+            }
+        }
+        StartStep.GITHUB -> {
+            val gitHub = machine?.sessions?.gitHub
+            LaunchedEffect(connection, gitHub) { gitHub?.readAccount() }
+            val reading = gitHub?.account
+            val account = (reading as? SessionResult.Success)?.value
+            val signedIn = account?.state == "signed-in"
+            val signedOut = account?.state == "signed-out"
+            StepPage(
+                step,
+                "Connect GitHub",
+                AnnotatedString(
+                    if (connection == null) "Connect to ${machine?.name} to check GitHub."
+                    else "For pull requests, checks and publishing. You can also do without it."
+                ),
+                {
+                    when {
+                        connection == null ->
+                            MainAction("Open the connection", "start-connection") {
+                                open("connection", shown)
+                            }
+                        reading == null || signedIn ->
+                            MainAction("Continue", "start-next") { go(1) }
+                        signedOut && gitHub.offered ->
+                            MainAction("Sign in", "start-github", onClick = gitHub::open)
+                        else ->
+                            MainAction("Check again", "start-check", onClick = gitHub::readAccount)
+                    }
+                },
+                {
+                    if (connection == null || reading != null && !signedIn)
+                        QuietAction("Skip", "start-skip") { go(1) }
+                },
+            ) {
+                if (connection != null)
+                    GitHubAccount(machine.name.marked(), reading, signedOut && gitHub.offered)
             }
         }
         StartStep.PROJECT ->
@@ -514,6 +556,34 @@ private fun AgentLine(agent: Agent, setUp: () -> Unit) {
         if (agent.state != AgentState.READY && agent.state != AgentState.UNKNOWN)
             Action("Set up", "start-setup-${agent.id}", onClick = setUp)
     }
+}
+
+@Composable
+private fun GitHubAccount(
+    computer: String,
+    reading: SessionResult<ForgeAccount>?,
+    signsIn: Boolean,
+) {
+    val account =
+        when (reading) {
+            null -> return Text("Checking…")
+            is SessionResult.Failure ->
+                return Text(fileLabel(reading.message), inlineContent = marks)
+            is SessionResult.Success -> reading.value
+        }
+    val context = LocalContext.current
+    when (account.state) {
+        "signed-in" -> Text("Signed in as ${account.login.orEmpty().marked()}")
+        "signed-out" -> Text("Not signed in.")
+        else -> Text(fileLabel(account.message.orEmpty()), inlineContent = marks)
+    }
+    if (account.state == "unavailable")
+        Action("Get the GitHub command line tool", "start-gh") {
+            context.openPage("https://cli.github.com")
+        }
+    if (account.state == "signed-in" || signsIn) return
+    Text("Run this in a terminal on $computer:")
+    SelectionContainer { Text("gh auth login", fontFamily = FontFamily.Monospace) }
 }
 
 /** What the agent of new sessions offers, with the mode they start in chosen. */

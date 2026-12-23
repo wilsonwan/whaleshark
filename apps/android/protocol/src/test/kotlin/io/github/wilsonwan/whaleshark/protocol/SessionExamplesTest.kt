@@ -607,6 +607,8 @@ class SessionExamplesTest {
                 "forge.log",
                 "forge.logSearch",
                 "forge.startText",
+                "forge.signIn",
+                "forge.signInStop",
                 "phones.arrived",
                 "phones.introduce",
                 "notifications.subscribe",
@@ -754,6 +756,7 @@ class SessionExamplesTest {
                     }
                     null -> assertEquals(JsonNull, raw["icon"])
                     is SetupRun -> compareFields(raw["run"], result)
+                    is String -> assertEquals(raw.str("run"), result)
                     is Attachment -> compareFields(raw["attachment"], result)
                     is FolderListing -> compareFields(raw, result)
                     is ProjectRemoval -> compareFields(raw, result)
@@ -931,6 +934,7 @@ class SessionExamplesTest {
                 "forge.log",
                 "forge.logSearch",
                 "forge.startText",
+                "forge.signIn",
                 "notifications.subscribe",
                 "agents.list",
                 "agents.setupStart",
@@ -972,6 +976,8 @@ class SessionExamplesTest {
 private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
     val refresh = p["refresh"]?.jsonPrimitive?.boolean
     if (name == "forge.account") return forgeAccount(refresh)
+    if (name == "forge.signIn") return signInToGitHub(p.flag("git"))
+    if (name == "forge.signInStop") return stopGitHubSignIn(p.str("run"))
     val t = p.obj("target")
     val target =
         if ("project" in t) FileTarget.Project(t.str("project"))

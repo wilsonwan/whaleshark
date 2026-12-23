@@ -74,19 +74,25 @@ class ManifestTest {
         assertEquals("activity", component("TapActivity").tagName)
         assertEquals("receiver", component("NoticeDismissed").tagName)
         assertEquals("receiver", component("InstallResult").tagName)
-        val service = component("WatchService")
-        assertEquals("service", service.tagName)
-        assertEquals("specialUse", service.getAttributeNS(ANDROID, "foregroundServiceType"))
-        val property =
-            service.elements().single {
-                it.tagName == "property" &&
-                    it.getAttributeNS(ANDROID, "name") ==
-                        "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-            }
-        assertEquals(
-            "Keeps the SSH connections to the user's own computers open while an agent session runs there, to notify the user when it needs them or finishes.",
-            property.getAttributeNS(ANDROID, "value"),
-        )
+        val purposes =
+            mapOf(
+                "WatchService" to
+                    "Keeps the SSH connections to the user's own computers open while an agent session runs there, to notify the user when it needs them or finishes.",
+                "SignInService" to
+                    "Keeps the SSH connection to the user's own computer open while the user enters a one-time code for it in a browser.",
+            )
+        for ((name, purpose) in purposes) {
+            val service = component(name)
+            assertEquals("service", service.tagName)
+            assertEquals("specialUse", service.getAttributeNS(ANDROID, "foregroundServiceType"))
+            val property =
+                service.elements().single {
+                    it.tagName == "property" &&
+                        it.getAttributeNS(ANDROID, "name") ==
+                            "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                }
+            assertEquals(purpose, property.getAttributeNS(ANDROID, "value"))
+        }
     }
 
     @Test

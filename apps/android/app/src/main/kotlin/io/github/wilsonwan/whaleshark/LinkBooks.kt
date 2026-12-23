@@ -137,6 +137,9 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
 
     fun problem(key: LinkKey) = unreadable[key]
 
+    val signedOut
+        get() = unreadable.values.any { it.code == "forge_signed_out" }
+
     fun busy(key: LinkKey) = key in watching || key in removing
 
     fun pull(repository: ForgeRepository, number: Int) =

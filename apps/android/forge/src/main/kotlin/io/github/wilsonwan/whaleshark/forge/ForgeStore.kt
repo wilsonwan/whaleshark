@@ -928,7 +928,13 @@ class ForgeStore(
                         overflow = false,
                         selection =
                             Selection(redirected = selected.redirected, section = selected.section),
-                        errors = view.errors + (Part.ACCOUNT to Failure(message)),
+                        errors =
+                            view.errors +
+                                (Part.ACCOUNT to
+                                    Failure(
+                                        message,
+                                        "forge_signed_out".takeIf { account.state == "signed-out" },
+                                    )),
                     )
             } else {
                 val changed = login != null && login != next
