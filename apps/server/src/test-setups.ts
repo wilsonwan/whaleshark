@@ -270,6 +270,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     ).handlers,
     "folders.list": noProjects,
     "folders.repositories": noProjects,
+    "server.activity": noProjects,
     "projects.add": noProjects,
     "projects.create": noProjects,
     "projects.clone": noProjects,

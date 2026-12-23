@@ -124,6 +124,10 @@ export class ReadAloud {
     });
   }
 
+  get busy(): boolean {
+    return this.#readings.size > 0 || this.#downloading !== undefined;
+  }
+
   state(): ReadAloudState {
     const { files } = this.#options;
     return {

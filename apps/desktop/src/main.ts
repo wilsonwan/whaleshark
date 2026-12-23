@@ -35,6 +35,7 @@ import { homedir, hostname, networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Setup } from "./setup/actions";
+import { LeftVersion } from "./setup/left-version";
 import { carriedRelease, carriedServer, installer } from "./carried-server";
 import { desktopEntry } from "./desktop-entry";
 import { instanceFor, startInstance } from "./instance";
@@ -315,6 +316,7 @@ const setup = new Setup({
   release,
   linux,
   local: carried && install ? { version: carried.version, install } : undefined,
+  left: new LeftVersion(app.getPath("userData")),
 });
 const helper = platform.sshMultiplexing
   ? join(__dirname, "askpass.cjs")

@@ -13,6 +13,7 @@ import { computersEvents, computersMethods } from "./computers.ts";
 import { phoneEvents, phoneMethods } from "./phones.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
+import { serverActivityMethods } from "./server-activity.ts";
 import { scheduleMethods } from "./schedules.ts";
 import { z } from "zod";
 import {
@@ -239,6 +240,7 @@ export const methods = {
   ...cloneMethods,
   ...projectCreationMethods,
   ...gitFolderMethods,
+  ...serverActivityMethods,
   ...phoneMethods,
   ...computersMethods,
   ...accessMethods,

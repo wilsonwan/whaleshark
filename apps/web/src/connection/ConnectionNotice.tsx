@@ -124,7 +124,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const stateMessage = row?.info && offer(row.info, state, inSentence(machine.name)).message;
   const show = !!(
     (stateMessage && stateMessage !== "Current") ||
-    row?.progress ||
+    (row?.progress && !row.progress.automatic) ||
     row?.result?.message ||
     (row?.info?.current && row.info.system && row.info.system.linger !== "yes")
   );

@@ -41,6 +41,7 @@ import {
   type ReadResult,
   type TerminalSize,
 } from "./host-protocol.ts";
+import { runsProgram } from "./foreground.ts";
 import type { TerminalJobs } from "./jobs.ts";
 import type { HostLaunch } from "./launch.ts";
 import { OutputWaits, type WaitCondition, type WaitOutcome } from "./output-waits.ts";
@@ -165,6 +166,14 @@ export class Terminals {
     return [...this.#entries.values()]
       .filter(({ terminal }) => target === undefined || sameTarget(terminal.target, target))
       .map(({ terminal }) => this.#present(terminal));
+  }
+
+  /** Whether a job runs in a terminal, or a program that a person or an agent started there. */
+  async busy(): Promise<boolean> {
+    await this.settled();
+    const running = this.list().filter(({ state }) => state === "running");
+    if (running.length === 0 || this.#host.kind !== "connected") return false;
+    return running.some(({ job }) => job) || ((await runsProgram(this.#host.pid)) ?? true);
   }
 
   /** Sends every later change to a terminal as an event, until the returned function is called. */

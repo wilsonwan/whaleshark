@@ -143,6 +143,10 @@ export class Dictation {
     });
   }
 
+  get busy(): boolean {
+    return this.#dictating || this.#download !== undefined;
+  }
+
   get cleanUp(): boolean {
     return this.#settings.cleanUp;
   }

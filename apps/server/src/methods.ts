@@ -850,6 +850,10 @@ function serverHandlers(
     { clock: sessionClock, ...options.dictation },
   );
   dictation.useSessions(sessions);
+  const readAloud = createReadAloudHandlers(
+    { ...parts, keys: keys.readAloud },
+    { clock: sessionClock, ...options.readAloud },
+  );
   return {
     ...directoryHandlers(parts.directory),
     ...notifications,
@@ -884,10 +888,18 @@ function serverHandlers(
     "titleApi.setKey": (params) => titleApi.setKey(params),
     "titleApi.removeKey": () => titleApi.removeKey(),
     "titleApi.check": (params) => titleApi.check(params),
-    ...createReadAloudHandlers(
-      { ...parts, keys: keys.readAloud },
-      { clock: sessionClock, ...options.readAloud },
-    ),
+    ...readAloud.handlers,
+    "server.activity": async () => ({
+      busy:
+        [
+          setups,
+          gitHubSignIn,
+          mcp.list.oauth,
+          clones,
+          dictation.dictation,
+          readAloud.readAloud,
+        ].some(({ busy }) => busy) || (await terminals.busy()),
+    }),
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       phones.greeted(peer);

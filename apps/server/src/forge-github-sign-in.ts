@@ -152,6 +152,10 @@ export class GitHubSignIn {
       );
   }
 
+  get busy(): boolean {
+    return this.#active !== undefined;
+  }
+
   stop(id: string, call: Call) {
     const active = this.#active;
     if (active?.id !== id || active.owner?.transfers !== call.transfers)

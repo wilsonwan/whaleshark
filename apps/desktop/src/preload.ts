@@ -199,6 +199,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
         "probe",
         "install",
         "update",
+        "follow",
         "cancelUpdate",
         "cancelInstall",
         "rollbackPreview",

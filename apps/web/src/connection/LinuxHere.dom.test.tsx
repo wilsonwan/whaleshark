@@ -85,6 +85,7 @@ function setup(
     probe: vi.fn(async () => ({ ok: true as const, report: info })),
     install: vi.fn(done),
     update: vi.fn(done),
+    follow: vi.fn(done),
     cancelUpdate: vi.fn(done),
     cancelInstall: vi.fn(done),
     rollbackPreview: vi.fn(done),
