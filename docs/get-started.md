@@ -74,6 +74,10 @@ whether your system shows it.
 
 A project is a folder with your code, on the computer with the server.
 
+- **Make a new folder** is for a project that you start from nothing. Type a name and press **Make
+  folder**. The empty folder goes into the folder `projects` in your home folder, or press
+  **Change…** and choose another place. If the computer has Git, the new folder uses it
+  from the start.
 - **Open a folder** takes a folder that is already there. On Windows, **Choose a Windows folder…** in
   the next window takes one that you see in File Explorer. Agents and Git are much slower there than
   in a folder in Linux, so **Clone by URL** is the better start for a big project.

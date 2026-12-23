@@ -41,6 +41,47 @@ internal class FolderBrowser(private val machine: MachineSessions) {
 
     private var failedAdd by mutableStateOf<FailedAdd?>(null)
 
+    /** Whether the person chose to make a folder, or null until they chose. */
+    private var chosenNew by mutableStateOf<Boolean?>(null)
+    private var codeAtHome by mutableStateOf(false)
+
+    var newName by mutableStateOf(Draft())
+        private set
+
+    var newError by mutableStateOf<String?>(null)
+        private set
+
+    /** Makes a folder rather than choosing one: at first when there is no project to be seen. */
+    fun makesNew(connection: Connected?, directory: DirectorySnapshot) =
+        connection != null &&
+            NEW_FOLDER in connection.features &&
+            (chosenNew ?: (directory.projects().isEmpty() && !codeAtHome))
+
+    fun chooseNew(value: Boolean) {
+        chosenNew = value
+    }
+
+    fun nameFolder(text: String) {
+        newName = newName.edit(text, MAX_RENAME_INPUT)
+        newError = null
+        chosenNew = true
+    }
+
+    val newNameError
+        get() =
+            newName.warning("Names", MAX_RENAME_INPUT)
+                ?: newError
+                ?: if (newName.text.isNotBlank() && folderName(newName.text) == null)
+                    "Choose another name. It cannot contain a slash or start with a dash, and it cannot be very long."
+                else null
+
+    fun refusedNew(name: String, failure: SessionResult.Failure) {
+        newError =
+            if (failure.code == ErrorCodes.ALREADY_EXISTS)
+                "There is already something named ${name.marked()} in $NEW_PROJECTS_FOLDER. Choose another name."
+            else failure.projectMessage()
+    }
+
     val addError
         get() = failedAdd?.message
 
@@ -152,6 +193,8 @@ internal class FolderBrowser(private val machine: MachineSessions) {
                 val row = result.value
                 if (duplicate != null && row.path != duplicate) return
                 listed = row
+                if (row.path == row.home)
+                    codeAtHome = row.entries.any { it.git || it.project != null }
                 parent = row.parent?.takeIf(::validClientPath)
                 home = row.home.takeIf(::validClientPath)
                 if (validClientPath(row.path)) requested = row.path

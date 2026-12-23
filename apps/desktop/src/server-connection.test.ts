@@ -106,6 +106,7 @@ describe("hello and states", () => {
         "github-sign-in",
         "github-tool",
         "saved-settings",
+        "new-folder",
         "clientRequests",
         "browserActions",
         "grown-items",

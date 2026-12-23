@@ -60,6 +60,7 @@ export { useMinuteClock } from "./minute-clock";
 export { openSession } from "./open";
 export {
   appFailures,
+  checkFolderName,
   entryPath,
   expiredAttachmentText,
   failed,

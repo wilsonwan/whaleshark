@@ -89,6 +89,7 @@ describe("client connection", () => {
           "github-sign-in",
           "github-tool",
           "saved-settings",
+          "new-folder",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

@@ -50,6 +50,7 @@ class ProtocolSessionTest {
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",
+                    "new-folder",
                 ),
                 (server.received.first() as Hello).features,
             )

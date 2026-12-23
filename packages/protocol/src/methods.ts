@@ -108,6 +108,7 @@ import {
   projectsRenameResultSchema,
   projectsSetTrustParamsSchema,
   projectsSetTrustResultSchema,
+  projectCreationMethods,
   projectRemovalMethods,
   projectVariableMethods,
 } from "./projects.ts";
@@ -234,6 +235,7 @@ export const methods = {
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
   ...cloneMethods,
+  ...projectCreationMethods,
   ...phoneMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },

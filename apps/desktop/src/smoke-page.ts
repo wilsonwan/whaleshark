@@ -669,6 +669,13 @@ async function checkAddProject(channel: SmokeChannel) {
   addProjectButton(document)!.click();
   await until(() => dialogTitled(document, "Add project") !== null, "the Add project dialog");
   const dialog = dialogTitled(document, "Add project")!;
+  const existing = () =>
+    [...dialog.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+      (tab) => tab.textContent === "Existing folder",
+    );
+  await until(() => existing() !== undefined, "the tab for a folder that is there");
+  existing()!.click();
+  await until(() => fieldLabelled(dialog, "Folder") !== null, "the folder field");
   const field = fieldLabelled(dialog, "Folder");
   if (!field) throw new Error("The Add project dialog has no folder field");
   typeInto(field, folder);

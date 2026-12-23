@@ -313,6 +313,11 @@ export function routed(
         const result = await s.addProject(path);
         return result.ok ? ok(target.translate.project(result.value)) : result;
       }),
+    createProject: (machine, input) =>
+      call(machine, async (s, target) => {
+        const result = await s.createProject(input);
+        return result.ok ? ok(target.translate.project(result.value)) : result;
+      }),
     retryConnection: (machine) => part(machine)?.source.retryConnection(),
     forgeSignIn: (machine) => part(machine)?.source.forgeSignIn() ?? null,
     setupProviders: (machine, params) => call(machine, (s) => s.setupProviders(params)),
@@ -364,6 +369,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     readRecording: (id) => source.readRecording(machine, id),
     listFolder: (params) => source.listFolder(machine, params),
     addProject: (path) => source.addProject(machine, path),
+    createProject: (input) => source.createProject(machine, input),
     updateSettings: (change) => source.updateSettings(machine, change),
     followSharedSettings: (names) => source.followSharedSettings(machine, names),
     titleApiState: () => source.titleApiState(machine),

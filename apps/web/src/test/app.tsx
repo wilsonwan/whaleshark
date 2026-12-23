@@ -23,6 +23,7 @@ import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme";
 
 export { createMockDictationSource, createMockGitSource, createMockSource };
+export { folder, repo, type TreeFolder } from "../sessions/mock";
 export { type MockOptions } from "../sessions/mock";
 export { createWorkspace } from "../machines/workspace";
 export { openSettings } from "../shell/overlays";

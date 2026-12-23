@@ -153,6 +153,8 @@ function refusal<T>(error: FsError, path: string): Outcome<T> {
 export interface MockFolders {
   occupied(path: string): boolean;
   checkout(parent: string, name: string): boolean;
+  /** False when the parent is no folder or the name is taken. */
+  make(parent: string, name: string, made: TreeFolder): boolean;
   list(params: ListFolderParams): Outcome<FolderListing>;
   /**
     Checks a folder before it is added as a project, and returns its real path: it exists, is a
@@ -205,10 +207,13 @@ export function mockFolders(
       return !("error" in lookup(root, path, false));
     },
     checkout(parent, name) {
+      return this.make(parent, name, repo());
+    },
+    make(parent, name, made) {
       const found = lookup(root, parent, true);
       if ("error" in found || found.node.kind !== "folder" || own(found.node.entries, name))
         return false;
-      found.node.entries = { ...found.node.entries, [name]: repo() };
+      found.node.entries = { ...found.node.entries, [name]: made };
       return true;
     },
     list({ path = "~", hidden }) {

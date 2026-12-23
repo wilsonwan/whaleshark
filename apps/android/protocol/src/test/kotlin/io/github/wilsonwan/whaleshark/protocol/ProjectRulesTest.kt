@@ -200,4 +200,22 @@ class ProjectRulesTest {
             assertTrue(server.connection.state.value is ConnectionState.Open)
         }
     }
+
+    @Test
+    fun aFolderNameFollowsTheServersRules() {
+        assertEquals("My app", folderName("  My app\n"))
+        assertEquals("é".repeat(127), folderName("é".repeat(127)))
+        for (bad in
+            listOf(
+                "",
+                " ",
+                ".",
+                "..",
+                "-x",
+                "a/b",
+                "a\u0000b",
+                "é".repeat(128),
+                "\uD800",
+            )) assertNull(bad, folderName(bad))
+    }
 }

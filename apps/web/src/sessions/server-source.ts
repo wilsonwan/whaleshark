@@ -1251,6 +1251,11 @@ export function createServerSource(
         : { ok: false, failure: failureOf(outcome) };
   }
 
+  function addedProject({ project }: Result<"projects.add">): Project {
+    const { id, name, path, trust } = project;
+    return { machine: state.machine ?? "local", id, name, path, trust: trust ?? null };
+  }
+
   const cleanupPlan: SessionSource["cleanupPlan"] = async (signal) => {
     const target = status;
     const epoch = cursor?.epoch;
@@ -1840,11 +1845,9 @@ export function createServerSource(
     addProject: (path) => {
       const invalid = checkPath(path);
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });
-      return call("projects.add", { path }, (result) => {
-        const { id, name, path: real, trust } = result.project;
-        return { machine: state.machine ?? "local", id, name, path: real, trust: trust ?? null };
-      });
+      return call("projects.add", { path }, addedProject);
     },
+    createProject: (input) => call("projects.create", input, addedProject),
     renameProject: (id, name) => {
       const checked = checkName(name);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });

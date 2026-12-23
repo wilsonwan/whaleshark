@@ -30,9 +30,10 @@ import {
   type ParsedParams,
 } from "@whaleshark/protocol";
 import type { AgentProcessRecorder } from "./agent-records.ts";
+import { temporaryName } from "./clone-staging.ts";
 import { readFreeSpace } from "./dictation/downloads.ts";
 import { isSystemError } from "./exit.ts";
-import { cloneExists, type Folders } from "./folders.ts";
+import { folderExists, type Folders } from "./folders.ts";
 import { gitMessage, type RunGit } from "./git-run.ts";
 import { authenticationMessage, withoutRemotes } from "./git-write.ts";
 import { MethodError } from "./method-error.ts";
@@ -70,19 +71,6 @@ function same(stats: BigIntStats, expected: RecordEntry["temporary"]): boolean {
     String(stats.dev) === expected.dev &&
     String(stats.ino) === expected.ino &&
     String(stats.birthtimeNs) === expected.birth
-  );
-}
-
-const temporaryPrefix = ".whaleshark-clone-";
-
-function temporaryName(id: string): string {
-  return temporaryPrefix + id;
-}
-
-function isStagingFolder(name: string) {
-  return (
-    name.startsWith(temporaryPrefix) &&
-    cloneId.safeParse(name.slice(temporaryPrefix.length)).success
   );
 }
 
@@ -240,7 +228,7 @@ async function publish(
       child.once("close", resolve);
     });
     const destination = await lstat(join(descriptor(parent), name), { bigint: true });
-    if (!same(destination, original)) throw cloneExists(name);
+    if (!same(destination, original)) throw folderExists(name);
     if (result !== 0) throw changed();
     return { handle: checkout, original };
   } catch (error) {
@@ -440,13 +428,8 @@ export class Clones {
     const id = randomUUID();
     const { parent, stats } = await folders.checkCloneParent(path, name, temporaryName(id));
     const destination = join(parent, name);
-    if (destination.split("/").some(isStagingFolder))
-      throw new MethodError(
-        errorCode.notAllowed,
-        "Choose a destination outside temporary clone folders.",
-      );
     for (const { state } of this.#running.values()) {
-      if (state.parent === parent && state.name === name) throw cloneExists(name);
+      if (state.parent === parent && state.name === name) throw folderExists(name);
     }
     projects.checkAdd(destination);
     if (this.#running.size >= maxRunningClones)

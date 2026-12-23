@@ -122,8 +122,11 @@ class PlaceSheetTest : ShellFixture() {
         tap("new-place")
         tap("place-worktree")
         compose
-            .onNodeWithText("This project's folder is not in a Git repository.")
+            .onNodeWithText(
+                "This project does not use Git, which a new worktree needs. Sessions work in its folder."
+            )
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
+        tag("place-retry").assertDoesNotExist()
         dismissSheet("Where to work")
         tag("start")
             .assertIsNotEnabled()

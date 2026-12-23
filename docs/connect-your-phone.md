@@ -82,7 +82,8 @@ let running work finish first.
 - **Connect GitHub:** press **Sign in**, then **Get a code**. **Copy** the code, press **Open
   GitHub** and enter it there. Then come back to Whaleshark. If the computer has no
   GitHub tool yet, Whaleshark downloads it there first. Press **Skip** if you do not use GitHub.
-- **Add a project:** choose a folder on the computer.
+- **Add a project:** under **New folder**, type a name to make an empty folder on the computer. Under
+  **Existing folder**, choose one that is already there.
 - **Allow notifications** tells you when an agent needs you. **Allow background use** makes them
   come on time.
 

@@ -15,6 +15,8 @@ import { localMachine } from "../desktop";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { CloneForm } from "./CloneForm";
+import { holdsProjects, useOffersNewFolder } from "./new-folder";
+import { NewFolderForm } from "./NewFolderForm";
 import { Tabs } from "../ui/Tabs";
 import {
   ready,
@@ -34,6 +36,7 @@ import {
   focusAfterClose,
   getOverlays,
   showAddedProject,
+  type AddProjectTab,
   useOverlays,
 } from "../shell/overlays";
 import { Badge } from "../ui/Badge";
@@ -116,14 +119,12 @@ export function AddProjectDialog() {
   return <AddTarget key={addOpening ?? last} open={addOpening !== undefined} />;
 }
 
-type Tab = "existing" | "clone";
-
 function AddTarget({ open }: { open: boolean }) {
   const root = useSource();
   const state = useSourceState();
   const { addMachine, addTab, cloneReview } = useOverlays();
   const [machine, select] = useState(addMachine ?? state?.filter ?? "local");
-  const [tab, setTab] = useState<Tab>(cloneReview ? "clone" : (addTab ?? "existing"));
+  const [tab, setTab] = useState<AddProjectTab | undefined>(cloneReview ? "clone" : addTab);
   const missing = machine !== "local" && !state?.machines.some((m) => m.id === machine);
   if (missing) select("local");
   const source = root.forMachine?.(missing ? "local" : machine) ?? root;
@@ -151,6 +152,8 @@ function AddTarget({ open }: { open: boolean }) {
 
 const noSubscription = () => () => {};
 
+const tabKeys: Record<string, AddProjectTab> = { "1": "existing", "2": "clone", "3": "new" };
+
 export function FolderDialog({
   open,
   onClose,
@@ -158,11 +161,16 @@ export function FolderDialog({
   picker,
   choice,
 }: {
-  choice?: { tab: Tab; setTab: (tab: Tab) => void; select: (machine: string) => void };
+  choice?: {
+    tab: AddProjectTab | undefined;
+    setTab: (tab: AddProjectTab) => void;
+    select: (machine: string) => void;
+  };
   open: boolean;
   onClose: () => void;
   worktree?: boolean;
   picker?: {
+    title: string;
     parent?: string;
     choose: (path?: string) => void;
     focus: RefObject<HTMLButtonElement | null>;
@@ -194,12 +202,20 @@ export function FolderDialog({
   const retry = addProject ? getOverlays().cloneReview : undefined;
   const abandoned = source !== owner.source || target !== owner.target;
   const review = retry?.source === source ? retry.input : undefined;
-  const [ownTab, setOwnTab] = useState<Tab>(review ? "clone" : "existing");
-  const tab = choice?.tab ?? ownTab;
+  const [ownTab, setOwnTab] = useState<AddProjectTab | undefined>(review && "clone");
+  const offersNew = useOffersNewFolder() && addProject;
+  const projects = useSourceState()?.projects.filter(
+    (project) => !source.forMachine || project.machine === source.machineId,
+  );
+  const [codeAtHome, setCodeAtHome] = useState(false);
+  const usual = projects?.length === 0 && !codeAtHome ? "new" : "existing";
+  const wanted = choice?.tab ?? ownTab ?? usual;
+  const tab = wanted === "new" && !offersNew ? "existing" : wanted;
   const setTab = choice?.setTab ?? setOwnTab;
   const [locked, setLocked] = useState(false);
   const [home, setHome] = useState<string | null>(null);
   const url = useRef<HTMLInputElement>(null);
+  const newName = useRef<HTMLInputElement>(null);
   const listId = useId();
   const fieldId = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -232,15 +248,16 @@ export function FolderDialog({
         event.altKey ||
         event.metaKey ||
         event.shiftKey ||
-        (event.key !== "1" && event.key !== "2")
+        !Object.hasOwn(tabKeys, event.key) ||
+        (tabKeys[event.key] === "new" && !offersNew)
       )
         return;
       event.preventDefault();
-      setTab(event.key === "1" ? "existing" : "clone");
+      setTab(tabKeys[event.key]!);
     }
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
-  }, [open, addProject, adding, locked, setTab]);
+  }, [open, addProject, adding, locked, setTab, offersNew]);
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -314,6 +331,7 @@ export function FolderDialog({
     if (untouched) setSelected(null);
     if (outcome.ok) {
       setHome(outcome.value.home);
+      if (outcome.value.path === outcome.value.home) setCodeAtHome(holdsProjects(outcome.value));
       setShown({ location: outcome.value.path, listing: outcome.value, failure: null });
       if (fill && untouched) changeField(outcome.value.path);
       const picked = outcome.value.entries.find((entry) => entry.name === pick && entry.readable);
@@ -487,6 +505,7 @@ export function FolderDialog({
           onChange={(event) => {
             const text = event.currentTarget.value;
             changeField(text);
+            setTab("existing");
             setTyped(typedPlace(text));
           }}
           onKeyDown={(event) => {
@@ -612,16 +631,16 @@ export function FolderDialog({
   );
   return (
     <Dialog
-      title={picker ? "Choose where to clone" : worktree ? "Worktree folder" : "Add project"}
+      title={picker ? picker.title : worktree ? "Worktree folder" : "Add project"}
       size="large"
       open={open}
       onOpenChange={(next) => {
         if (!next && !adding) onClose();
       }}
-      initialFocus={addProject && scoped ? undefined : tab === "clone" ? url : list}
+      initialFocus={{ existing: list, clone: url, new: newName }[tab]}
       finalFocus={picker ? picker.focus : worktree ? undefined : focusAfterClose}
       footer={
-        tab === "clone" ? null : (
+        tab !== "existing" ? null : (
           <>
             <DialogClose>
               <Button disabled={adding}>Cancel</Button>
@@ -658,7 +677,14 @@ export function FolderDialog({
           onValueChange={setTab}
           tabs={[
             { value: "existing", label: "Existing folder", disabled: locked },
-            { value: "clone", label: "Clone by URL", disabled: adding },
+            {
+              value: "clone",
+              label: "Clone by URL",
+              disabled: adding || (locked && tab === "new"),
+            },
+            ...(offersNew
+              ? [{ value: "new" as const, label: "New folder", disabled: adding || locked }]
+              : []),
           ]}
         />
       )}
@@ -677,7 +703,26 @@ export function FolderDialog({
             void browse(undefined);
           }}
           browser={(parent, choose, focus) => (
-            <FolderDialog open picker={{ parent, choose, focus }} onClose={() => choose()} />
+            <FolderDialog
+              open
+              picker={{ title: "Choose where to clone", parent, choose, focus }}
+              onClose={() => choose()}
+            />
+          )}
+        />
+      )}
+      {offersNew && open && (
+        <NewFolderForm
+          active={tab === "new"}
+          field={newName}
+          lock={setLocked}
+          onTyped={() => setTab("new")}
+          browser={(parent, choose, focus) => (
+            <FolderDialog
+              open
+              picker={{ title: "Choose where the folder goes", parent, choose, focus }}
+              onClose={() => choose()}
+            />
           )}
         />
       )}

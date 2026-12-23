@@ -4,6 +4,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -26,8 +27,12 @@ internal fun folderResult(
 }
 
 class ProjectsScreenTest : ShellFixture() {
-    private suspend fun TestScope.openProjects(vararg entities: JsonObject): FakeMachine {
+    private suspend fun TestScope.openProjects(
+        vararg entities: JsonObject,
+        features: List<String> = emptyList(),
+    ): FakeMachine {
         val fake = FakeMachine(backgroundScope, entities.toList())
+        fake.features = features
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -249,6 +254,72 @@ class ProjectsScreenTest : ShellFixture() {
         tap("new-project")
         tag("new-project-added-2").assertExists()
         assertTrue(fake.params("projects.setTrust").isEmpty())
+    }
+
+    @Test
+    fun aNameAloneMakesTheFirstProject() = runTest {
+        val fake = openProjects(features = listOf(NEW_FOLDER))
+        fake.folders[null] = folderResult()
+        tap("add-project")
+        testScheduler.runCurrent()
+        tag("project-new").assertIsSelected()
+        tag("folder").assertDoesNotExist()
+        tag("new-folder-submit").assertIsNotEnabled()
+        for (bad in listOf("a/b", "-x", "..", "é".repeat(128))) {
+            tag("new-folder").performTextReplacement(bad)
+            tag("new-folder-submit").assertIsNotEnabled()
+            compose.onNodeWithText("Choose another name.", substring = true).assertExists()
+        }
+        tag("new-folder").performTextReplacement(" My app ")
+        compose.onNodeWithText("Makes an empty folder: ~/projects/My app").assertExists()
+        fake.failNext("projects.create", "already_exists", "Taken")
+        tap("new-folder-submit")
+        testScheduler.runCurrent()
+        compose
+            .onNodeWithText(
+                "There is already something named My app in ~/projects. Choose another name."
+            )
+            .assertExists()
+        tag("new-folder").performTextReplacement("My game")
+        compose.activityRule.scenario.recreate()
+        awaitTag("new-folder")
+        tag("new-folder").assertTextContains("My game")
+        twice("new-folder-submit")
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf("My app", "My game").map { buildJsonObject { put("name", it) } },
+            fake.params("projects.create"),
+        )
+        tag("project-row-added-1")
+            .assertContentDescriptionEquals("My game, /home/projects/My game, Ask first")
+            .assertIsSelected()
+    }
+
+    @Test
+    fun aRepositoryAtHomeAProjectOrAnOldServerOpensTheFolders() = runTest {
+        val fake = openProjects(features = listOf(NEW_FOLDER))
+        val repository = buildJsonObject {
+            put("name", "code")
+            put("git", true)
+            put("link", false)
+            put("readable", true)
+        }
+        fake.folders[null] = folderResult("/home", null, repository)
+        fake.folders["/home"] = fake.folders[null]!!
+        tap("add-project")
+        testScheduler.runCurrent()
+        tag("project-existing").assertIsSelected()
+        tag("folder-0").assertExists()
+        tap("project-new")
+        tag("new-folder").assertExists()
+        tap("project-existing")
+        tag("folder-0").assertExists()
+        fake.drop()
+        fake.features = emptyList()
+        fake.connect()
+        testScheduler.runCurrent()
+        tag("project-new").assertDoesNotExist()
+        tag("folder-0").assertExists()
     }
 
     @Test
