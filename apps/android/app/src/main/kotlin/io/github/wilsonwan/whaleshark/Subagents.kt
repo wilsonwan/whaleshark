@@ -1,0 +1,243 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.*
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
+import kotlinx.coroutines.launch
+
+internal enum class SubagentState(val words: String) {
+    ASKS("Needs you"),
+    RUNNING("Running"),
+    DONE("Done"),
+    FAILED("Failed"),
+    STOPPED("Stopped"),
+}
+
+internal val ItemContent.Subagent.state
+    get() =
+        when (status) {
+            SubagentStatus.RUNNING -> SubagentState.RUNNING
+            SubagentStatus.DONE -> SubagentState.DONE
+            SubagentStatus.FAILED -> SubagentState.FAILED
+            SubagentStatus.STOPPED -> SubagentState.STOPPED
+        }
+
+internal val EntityData.Session.subagentState
+    get() =
+        when {
+            state == SessionState.NEEDS_YOU -> SubagentState.ASKS
+            state == SessionState.WORKING || hold != null -> SubagentState.RUNNING
+            state == SessionState.ERROR -> SubagentState.FAILED
+            state == SessionState.STOPPED -> SubagentState.STOPPED
+            else -> SubagentState.DONE
+        }
+
+/** The run of a session of its own carries that session's agent where others say what was asked. */
+internal fun ItemContent.Subagent.title(agents: Set<String>): String {
+    val asked = description.oneLine()
+    val own = name?.oneLine().orEmpty()
+    return if (asked.isEmpty() || own.isNotEmpty() && description in agents)
+        own.ifEmpty { "Subagent" }
+    else asked
+}
+
+internal sealed interface Subagent {
+    val key: String
+    val state: SubagentState
+
+    /** One with a session of its own, which holds its steps. */
+    data class Child(val row: SessionRow) : Subagent {
+        override val key
+            get() = row.id
+
+        override val state
+            get() = row.session.subagentState
+    }
+
+    /** One inside its parent, known only by what the parent's conversation tells. */
+    data class Task(val item: TimelineItem, val content: ItemContent.Subagent) : Subagent {
+        override val key
+            get() = item.id
+
+        override val state
+            get() = content.state
+    }
+}
+
+private const val DEEPEST = 8
+
+/** The sessions above [id], the nearest first, or null when they lead back to themselves. */
+private fun parents(id: String, parentOf: (String) -> String?): List<String>? {
+    val above = mutableListOf<String>()
+    var next = parentOf(id)
+    while (next != null) {
+        if (above.size == DEEPEST || next == id || next in above) return null
+        above += next
+        next = parentOf(next)
+    }
+    return above
+}
+
+internal fun DirectorySnapshot.parentOf(id: String) =
+    (session(id)?.data as? EntityData.Session)?.parent
+
+/** Every session that [id] or one of its subagents started, the last active first. */
+internal fun DirectorySnapshot.subagents(id: String): List<SessionRow> =
+    entities.values
+        .filter { entity ->
+            (entity.data as? EntityData.Session)?.parent != null &&
+                parents(entity.id, ::parentOf)?.contains(id) == true
+        }
+        .mapNotNull(::sessionRow)
+        .sortedWith(compareByDescending<SessionRow> { it.session.lastActivity }.thenBy { it.id })
+
+/** Whether the item tells about a run of [child], which then has its own place in the list. */
+internal fun ItemContent.Subagent.tellsOf(child: SessionRow): Boolean {
+    val title = name?.oneLine()?.removeSuffix("…") ?: return false
+    return description == child.session.agent && child.session.title.oneLine().startsWith(title)
+}
+
+/** Those that wait for the person come first, then those that run, then the rest. */
+internal fun subagentList(
+    session: String,
+    children: List<SessionRow>,
+    runs: List<Subagent.Task>,
+): List<Subagent> {
+    val own = children.filter { it.session.parent == session }
+    val tasks =
+        runs.filterNot { run -> own.any(run.content::tellsOf) }.sortedByDescending { it.item.seq }
+    return (children.map { Subagent.Child(it) } + tasks).sortedBy {
+        minOf(it.state, SubagentState.DONE)
+    }
+}
+
+/** What to say about those that go on, or null when none does. */
+internal fun List<Subagent>.goingOn(): String? {
+    val asking = count { it.state == SubagentState.ASKS }
+    val running = count { it.state == SubagentState.RUNNING }
+    return when {
+        asking == 1 -> "1 subagent needs you"
+        asking > 1 -> "$asking subagents need you"
+        else -> runningSubagents(running)
+    }
+}
+
+internal fun runningSubagents(count: Int) =
+    when (count) {
+        0 -> null
+        1 -> "1 subagent running"
+        else -> "$count subagents running"
+    }
+
+/**
+ * Puts a session of a subagent under the listed one it works for. It stays in the list only while
+ * it needs the person itself.
+ */
+internal fun List<HomeRow>.nested(): List<HomeRow> {
+    if (none { it.row.session.parent != null }) return this
+    val byKey = filter { it.row.session.archivedAt == null }.associateBy { it.key }
+    val running = mutableMapOf<String, Int>()
+    val kept = filter { row ->
+        if (row.row.session.parent == null || row.row.session.archivedAt != null) return@filter true
+        fun key(id: String) = "${row.connection}/$id"
+        val listed =
+            parents(row.row.id) { byKey[key(it)]?.row?.session?.parent }
+                .orEmpty()
+                .map(::key)
+                .filter { it in byKey }
+        val state = row.row.session.subagentState
+        if (state == SubagentState.RUNNING)
+            for (parent in listed) running[parent] = (running[parent] ?: 0) + 1
+        listed.isEmpty() || state == SubagentState.ASKS
+    }
+    return kept.map { row ->
+        val count = running[row.key] ?: return@map row
+        row.copy(row = row.row.copy(subagents = count))
+    }
+}
+
+private const val PAGES_PER_LOOK = 5
+
+/**
+ * What the person did with the subagents of one conversation, and the older ones found for them.
+ */
+@Stable
+internal class SubagentBook(private val machine: MachineSessions, val session: String) {
+    private val stops = mutableStateMapOf<String, Unit>()
+    private val problems = mutableStateMapOf<String, String>()
+
+    var older by mutableStateOf<List<TimelineItem>>(emptyList())
+        private set
+
+    var looking by mutableStateOf(false)
+        private set
+
+    var problem by mutableStateOf<String?>(null)
+        private set
+
+    private var next by mutableStateOf<Long?>(null)
+    private var ended by mutableStateOf(false)
+
+    fun stopping(subagent: Subagent) = subagent.key in stops
+
+    fun problem(subagent: Subagent) = problems[subagent.key]
+
+    fun stop(subagent: Subagent) {
+        val key = subagent.key
+        val connection = machine.connection ?: return
+        if (key in stops) return
+        stops[key] = Unit
+        problems -= key
+        machine.scope.launch {
+            try {
+                val result =
+                    machine.actions.write(connection) {
+                        when (subagent) {
+                            is Subagent.Child -> stop(key)
+                            is Subagent.Task -> stopSubagent(session, key)
+                        }
+                    }
+                if (result is SessionResult.Failure) problems[key] = result.message
+            } finally {
+                stops -= key
+            }
+        }
+    }
+
+    fun hasOlder(snapshot: TimelineSnapshot) =
+        if (next == null) snapshot.older && snapshot.items.isNotEmpty() else !ended
+
+    /** Reads back until it finds one more, and stops after [PAGES_PER_LOOK] pages without any. */
+    fun lookBack(connection: Connected, snapshot: TimelineSnapshot) {
+        if (looking) return
+        looking = true
+        problem = null
+        machine.scope.launch {
+            try {
+                var pages = 0
+                var found = false
+                while (!found && !ended && pages++ < PAGES_PER_LOOK) {
+                    val before = next ?: snapshot.items.first().seq
+                    when (val page = machine.actions.timelinePage(connection, session, before)) {
+                        is SessionResult.Failure -> {
+                            problem = page.message
+                            return@launch
+                        }
+                        is SessionResult.Success -> {
+                            val items = page.value.items
+                            val more = items.filter { it.content is ItemContent.Subagent }
+                            older = more + older
+                            found = more.isNotEmpty()
+                            next = items.firstOrNull()?.seq ?: before
+                            ended = !page.value.older || items.isEmpty()
+                        }
+                    }
+                }
+            } finally {
+                looking = false
+            }
+        }
+    }
+}

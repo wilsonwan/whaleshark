@@ -34,6 +34,7 @@ import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.enableMcpServer
+import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
@@ -72,6 +73,7 @@ import io.github.wilsonwan.whaleshark.protocol.setTitleKey
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
+import io.github.wilsonwan.whaleshark.protocol.stopSubagent as subagentStop
 import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
 import io.github.wilsonwan.whaleshark.protocol.titleApiState
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
@@ -186,6 +188,12 @@ class SessionActions(
 
     /** Drops the timelines that were left. */
     suspend fun forgetLeft() = withContext(dispatcher) { timelines.forgetLeft() }
+
+    /** The page of the conversation right before [before], apart from what an open store holds. */
+    suspend fun timelinePage(connection: Connected, session: String, before: Long) =
+        withContext(dispatcher) {
+            client.call(fetchTimeline(session, before), waitForSlotOn = connection)
+        }
 
     suspend fun archived(connection: Connected, before: ArchivePlace?, query: String?) =
         withContext(dispatcher) {
@@ -590,6 +598,9 @@ class SessionActions(
             client.call(unreadMark(session), writeOn = connection)
 
         suspend fun stop(session: String) = client.call(stopSession(session), writeOn = connection)
+
+        suspend fun stopSubagent(session: String, item: String) =
+            client.call(subagentStop(session, item), writeOn = connection)
 
         suspend fun setModel(
             session: String,

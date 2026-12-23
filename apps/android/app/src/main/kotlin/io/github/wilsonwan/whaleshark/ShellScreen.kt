@@ -1318,6 +1318,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                     nextRequest,
                                                                     toggle,
                                                                     all.size > 1,
+                                                                    { openSession(current, it) },
                                                                 ) {
                                                                     over = "files"
                                                                 }
@@ -1350,6 +1351,12 @@ internal fun ShellScreen(shell: Shell) {
                                                                             nextRequest,
                                                                             toggle,
                                                                             all.size > 1,
+                                                                            {
+                                                                                openSession(
+                                                                                    current,
+                                                                                    it,
+                                                                                )
+                                                                            },
                                                                         ) {
                                                                             over = "files"
                                                                         }

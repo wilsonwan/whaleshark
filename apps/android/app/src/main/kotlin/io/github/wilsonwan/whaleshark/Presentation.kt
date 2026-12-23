@@ -119,6 +119,8 @@ internal data class SessionRow(
     val project: String,
     val folder: String? = null,
     val revision: Long = 0,
+    /** How many of its subagents run in sessions of their own. */
+    val subagents: Int = 0,
 ) {
     val title =
         with(session.title) {
@@ -134,20 +136,26 @@ internal data class SessionRow(
     val background = session.hold?.let { "In the background: ${it.reason}" }
 
     /** What goes on in the session, in one sentence, or null when there is nothing to say. */
-    val sentence = session.line?.text?.oneLine() ?: session.sentence()
+    val sentence = session.runningBelow() ?: session.line?.text?.oneLine() ?: session.sentence()
     val mark =
         when {
             session.state == SessionState.NEEDS_YOU -> RowMark.NEEDS_YOU
             session.state == SessionState.WORKING -> RowMark.WORKING
             session.unread -> RowMark.NEW
+            subagents > 0 -> RowMark.WORKING
             else -> RowMark.TIME
         }
+
+    private fun EntityData.Session.runningBelow() =
+        if (state == SessionState.WORKING || state == SessionState.NEEDS_YOU) null
+        else runningSubagents(subagents)
 
     fun agentName(agents: AgentList?) = agents?.name(session.agent) ?: session.agent
 
     fun label(agent: String, watch: String? = session.pullRequest?.watch?.state) =
         "$isolatedTitle, $project, $agent, ${status.words}" +
             (session.line?.let { ", ${revealHidden(it.text).text}" } ?: "") +
+            (session.runningBelow()?.let { ", $it" } ?: "") +
             (linked?.takeUnless { it.issuesOnly || session.links == null }?.let { ", ${it.label}" }
                 ?: "") +
             (session.pullRequest

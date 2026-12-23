@@ -107,6 +107,7 @@ internal fun Conversation(
     visuals: Visuals?,
     machine: MachineSessions,
     showLoading: Boolean,
+    subagents: SubagentLinks,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -336,6 +337,7 @@ internal fun Conversation(
                                 open,
                                 book?.own,
                                 { machine.links.visit(store.session, it) },
+                                subagents,
                                 {
                                     if (mendable != null && mendable.id == row.item.id)
                                         if (mendable.end.untrusted)

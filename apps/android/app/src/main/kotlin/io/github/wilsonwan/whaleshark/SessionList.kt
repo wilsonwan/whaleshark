@@ -77,15 +77,19 @@ private val newest = compareByDescending<HomeRow> { it.row.session.lastActivity 
 private val firstPinnedThenNewest =
     compareByDescending<HomeRow> { it.row.session.pinnedAt ?: Long.MIN_VALUE }.then(newest)
 
-/** In every group pinned sessions come first, then the others by their last activity. */
+/**
+ * In every group pinned sessions come first, then the others by their last activity. A search also
+ * finds the sessions of subagents.
+ */
 internal fun homeList(all: List<HomeRow>, now: Long, search: String = ""): HomeList {
     val words = search.trim()
     val sections =
-        all.filter { words.isEmpty() || it.row.title.contains(words, ignoreCase = true) }
+        (if (words.isEmpty()) all.nested()
+            else all.filter { it.row.title.contains(words, ignoreCase = true) })
             .groupBy { it.row.session.section(now) }
     val (earlier, recent) =
         sections[Section.SESSIONS].orEmpty().sortedWith(firstPinnedThenNewest).partition {
-            it.row.session.earlier(now)
+            it.row.subagents == 0 && it.row.session.earlier(now)
         }
     return HomeList(
         sections[Section.NEEDS_YOU].orEmpty().sortedWith(firstPinnedThenNewest),

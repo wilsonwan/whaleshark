@@ -43,12 +43,14 @@ internal fun ConversationItem(
     open: (String) -> Unit = {},
     own: ForgeRepository? = null,
     openPull: (PullLink) -> Unit = {},
+    subagents: SubagentLinks = SubagentLinks(),
     actions: @Composable () -> Unit = {},
     onParsed: () -> Unit = {},
 ) {
     val item = row.item
     when (row.part) {
         RowPart.STEPS -> return StepsLine(row.steps, row.waiting) { open(row.key) }
+        RowPart.SUBAGENTS -> return SubagentsLine(row.steps, subagents)
         RowPart.CHANGES -> return ChangesLine(row.steps) { open(row.key) }
         RowPart.LINKS -> return LinksCard(row.pulls, own, openPull)
         RowPart.DAY -> {
@@ -64,7 +66,7 @@ internal fun ConversationItem(
             .padding(vertical = if (item.content is ItemContent.Request) 0.dp else 8.dp)
     ) {
         when (val content = item.content) {
-            is ItemContent.User -> UserText(content, item.id)
+            is ItemContent.User -> UserText(content, item.id, subagents.sessionTitle)
             is ItemContent.Page -> VisualItem(content, visuals, keep)
             is ItemContent.Agent -> {
                 val source = checkNotNull(row.markdown)
@@ -99,6 +101,7 @@ internal fun ConversationItem(
             is ItemContent.Request -> RequestRecord(content) { open(row.key) }
             is ItemContent.AgentSwitch -> Mark(LineIcons.refreshCw, content.words())
             is ItemContent.ToolRun,
+            is ItemContent.Subagent,
             is ItemContent.Thinking -> Unit
             ItemContent.Unknown ->
                 Mark(LineIcons.circleAlert, "This item needs a newer version of the app.")
@@ -166,11 +169,25 @@ private val longestMessage = 220.dp
 private const val WIDEST_MESSAGE = 0.86f
 
 @Composable
-internal fun UserText(message: ItemContent.User, id: String? = null) {
-    val author = message.watchAuthor()
+internal fun UserText(
+    message: ItemContent.User,
+    id: String? = null,
+    sessionTitle: (String) -> String? = { null },
+) {
+    val watch = message.watchAuthor()
+    val author =
+        watch
+            ?: message.from?.let {
+                revealHidden("From ${sessionTitle(it) ?: "another session"}").text
+            }
     val text =
-        if (author == null) message.text
-        else remember(message.text) { revealHidden(message.text.forgePlain()).text }
+        remember(message.text, watch == null, author == null) {
+            when {
+                watch != null -> revealHidden(message.text.forgePlain()).text
+                author != null -> revealHidden(message.text).text
+                else -> message.text
+            }
+        }
     val pictures = LocalSessionPictures.current
     val (sent, files) =
         remember(message, pictures, id) {
@@ -179,7 +196,7 @@ internal fun UserText(message: ItemContent.User, id: String? = null) {
             }
         }
     val label =
-        remember(message, files) {
+        remember(message, files, author) {
             buildList {
                     if (text.isNotEmpty()) add(text)
                     files.forEach { add(revealHidden(it.description()).text) }
@@ -203,7 +220,11 @@ internal fun UserText(message: ItemContent.User, id: String? = null) {
             if (author != null)
                 Text(
                     author,
-                    Modifier.testTag("wake-author-${message.automaticId}").clearAndSetSemantics {},
+                    Modifier.testTag(
+                            if (watch != null) "wake-author-${message.automaticId}"
+                            else "message-from"
+                        )
+                        .clearAndSetSemantics {},
                     style = MaterialTheme.typography.labelLarge,
                 )
             if (pictures != null && id != null && sent.isNotEmpty()) {

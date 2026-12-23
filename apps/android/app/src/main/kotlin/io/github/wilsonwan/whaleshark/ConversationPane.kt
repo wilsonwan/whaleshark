@@ -93,6 +93,7 @@ internal fun ConversationPane(
     nextRequest: NextRequest?,
     listToggle: (@Composable () -> Unit)? = null,
     several: Boolean = false,
+    openSession: (String) -> Unit = {},
     files: () -> Unit,
 ) {
     ConversationDetails(
@@ -106,6 +107,7 @@ internal fun ConversationPane(
         nextRequest,
         listToggle,
         several,
+        openSession,
     )
 }
 
@@ -121,6 +123,7 @@ internal fun ConversationDetails(
     nextRequest: NextRequest? = null,
     listToggle: (@Composable () -> Unit)? = null,
     several: Boolean = false,
+    openSession: (String) -> Unit = {},
 ) {
     val holder = rememberSaveableStateHolder()
     val setups = sessions?.setups
@@ -152,6 +155,7 @@ internal fun ConversationDetails(
             nextRequest,
             listToggle,
             several,
+            openSession,
         )
     }
     val visuals = sessions?.visuals?.takeIf { it.store.session == id }
@@ -170,6 +174,7 @@ private fun ConversationBody(
     nextRequest: NextRequest?,
     listToggle: (@Composable () -> Unit)?,
     several: Boolean,
+    openSession: (String) -> Unit,
 ) {
     val row = directory.session(id)?.let(directory::sessionRow)
     var details by rememberSaveable { mutableStateOf(false) }
@@ -199,14 +204,19 @@ private fun ConversationBody(
             connection != null &&
             (request == null ||
                 !request.closed && request.failure == null && request.details(connection) == null)
+    val book = sessions?.let { remember(it, id, epoch) { SubagentBook(it, id) } }
+    val subagents =
+        if (sessions == null || book == null) null
+        else subagentsShown(directory, id, sessions, book, connection, agent?.stopSubagent == true)
+    var subagentsView by remember { mutableStateOf<SubagentsView?>(null) }
     val links = sessions?.links
     val keepsSeveral = links?.supported == true
-    val book =
+    val linkBook =
         if (sessions != null && row?.session?.links != null) rememberLinkBook(sessions, id)
         else null
     val only = row?.linked?.takeIf { it.pulls == 1L && it.issues == 0L }
     fun openLinks() {
-        val single = book?.links?.pulls?.singleOrNull()
+        val single = linkBook?.links?.pulls?.singleOrNull()
         val number = row?.session?.pullRequest?.number
         when {
             links == null -> Unit
@@ -274,6 +284,12 @@ private fun ConversationBody(
                         links.open(id)
                     }
                 )
+            if (subagents != null && subagents.found)
+                add(
+                    MenuEntry("Subagents", LineIcons.bot, tag = "menu-subagents") {
+                        subagentsView = SubagentsView()
+                    }
+                )
             var divided = isNotEmpty()
             if (target != null)
                 for (action in target.row.session.choices(target.section)) {
@@ -335,11 +351,54 @@ private fun ConversationBody(
                 }
             }
         }
+        row?.session
+            ?.parent
+            ?.let { directory.session(it) }
+            ?.let(directory::sessionRow)
+            ?.let { parent ->
+                SlimLine(
+                    revealHidden("Subagent of ${parent.title}").text,
+                    "Open",
+                    "open-parent",
+                    LineIcons.bot,
+                ) {
+                    openSession(parent.id)
+                }
+            }
+        subagents?.list?.goingOn()?.let { words ->
+            SlimLine(words, "Show", "show-subagents", LineIcons.bot) {
+                subagentsView = SubagentsView()
+            }
+        }
+        subagentsView?.let { view ->
+            if (subagents != null)
+                SubagentsSheet(
+                    view,
+                    subagents,
+                    {
+                        subagentsView = null
+                        openSession(it)
+                    },
+                ) {
+                    subagentsView = null
+                }
+        }
         if (target != null && agent != null && controls != null)
             ContextSheet(controls, target.connection, agent, target.row.session)
         if (details && row != null)
             DetailsSheet(row, machine, row.agentName(sessions?.agents)) { details = false }
         if (loading) LoadingConversation(summary.kind)
+        val titles =
+            remember(directory, id) {
+                (directory.subagents(id) +
+                        listOfNotNull(
+                            row?.session
+                                ?.parent
+                                ?.let(directory::session)
+                                ?.let(directory::sessionRow)
+                        ))
+                    .associate { it.id to it.title }
+            }
         ConversationHistory(
             row,
             directory,
@@ -348,9 +407,47 @@ private fun ConversationBody(
             connected,
             sessions,
             showLoading = selected && summary == null,
+            subagents =
+                remember(sessions?.agents?.cached, titles) {
+                    SubagentLinks(
+                        sessions?.agents?.cached.orEmpty().mapTo(HashSet()) { it.id },
+                        titles::get,
+                    ) {
+                        val keys = it.mapTo(HashSet()) { item -> item.id }
+                        subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
+                    }
+                },
         )
     }
 }
+
+@Composable
+private fun subagentsShown(
+    directory: DirectorySnapshot,
+    id: String,
+    sessions: MachineSessions,
+    book: SubagentBook,
+    connection: MachineState.Connected?,
+    stopsTasks: Boolean,
+): SubagentsShown {
+    val store = sessions.timeline.collectAsState().value?.takeIf { it.session == id }
+    val timeline =
+        remember(store) {
+                store?.snapshot?.distinctUntilChanged { old, new ->
+                    old.older == new.older && old.subagents == new.subagents
+                } ?: flowOf(TimelineSnapshot())
+            }
+            .collectAsState(store?.snapshot?.value ?: TimelineSnapshot())
+            .value
+    val children = remember(directory, id) { directory.subagents(id) }
+    val runs = rememberRuns(timeline, book)
+    return remember(children, runs, book, timeline, connection, stopsTasks) {
+        SubagentsShown(children, runs, book, sessions.agents, timeline, connection, stopsTasks)
+    }
+}
+
+private val TimelineSnapshot.subagents
+    get() = items.filter { it.content is ItemContent.Subagent }
 
 /** How many requests of the conversation wait for an answer. */
 @Composable
@@ -439,6 +536,7 @@ private fun ColumnScope.ConversationHistory(
     connected: Boolean,
     sessions: MachineSessions?,
     showLoading: Boolean,
+    subagents: SubagentLinks,
 ) {
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
     Column(Modifier.weight(1f)) {
@@ -472,6 +570,7 @@ private fun ColumnScope.ConversationHistory(
                         sessions.visuals?.takeIf { it.store === store },
                         sessions,
                         showLoading,
+                        subagents,
                     ) {
                         sessions.reopen(store)
                     }

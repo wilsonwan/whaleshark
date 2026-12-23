@@ -221,6 +221,10 @@ class ConversationTest {
                 781 to "Failed\nYou are not signed in to Pi.",
                 782 to "Failed\nCodex cannot run in a project that is not trusted yet.",
                 80 to "You: Continue where you stopped.",
+                81 to "Subagent: Check the build, Running",
+                82 to "Subagent: Check the build",
+                83 to "Subagent: Check the build, Failed",
+                84 to "Subagent: Check the build, Stopped",
                 85 to "Switched from Claude Code to Codex",
                 90 to "Package registry token\nWaiting for you",
                 91 to "Package registry token\nProvided",
@@ -245,8 +249,11 @@ class ConversationTest {
             }
             val question = questions[id]
             val expected =
-                if (question == null) labels[id] ?: "This item needs a newer version of the app."
-                else "The agent asked"
+                when {
+                    (item.content as? ItemContent.User)?.from != null -> "From another session: "
+                    question == null -> labels.getValue(id)
+                    else -> "The agent asked"
+                }
             val node =
                 compose
                     .onNodeWithContentDescription(expected, substring = true)
