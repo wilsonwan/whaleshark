@@ -14,6 +14,7 @@ import {
   uploaded,
 } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
+import { continueIn } from "../conversation";
 import { currentView, getHistory } from "../history/history";
 import { getMemory, newMachine, selectTarget, newSessionKey, remember } from "./memory";
 
@@ -142,6 +143,7 @@ export async function startNewSession(
       else clearNewSessionAttachments();
       remember({ starting: false, draft: "", choice: undefined, prepared: false });
       if (currentView(getHistory()).kind !== "new") return;
+      if (failure === null) continueIn(id);
       openSession(source, session);
       focusComposer(id);
     },

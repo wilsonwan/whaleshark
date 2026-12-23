@@ -1,4 +1,7 @@
 export {
+  beforeSession,
+  continueIn,
+  NewConversationPanel,
   ConversationPanel,
   conversationSession,
   forgetConversation,

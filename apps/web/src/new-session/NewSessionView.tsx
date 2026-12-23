@@ -40,6 +40,12 @@ import {
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
 import { DictationControls, EndButton, sendHints, sendWaits, useBox } from "../composer";
+import {
+  beforeSession,
+  NewConversationPanel,
+  useConversationSession,
+  useStartConversation,
+} from "../conversation";
 import { MessageField } from "../composer/MessageField";
 import { modeName, startingMode } from "../permissions";
 import {
@@ -107,6 +113,8 @@ function useRetryInputs(
     ],
   );
 }
+
+const notReadyText = "The session could not start yet.";
 
 export function NewSessionView() {
   const source = useSource();
@@ -225,25 +233,29 @@ export function NewSessionView() {
   const speaking = dictating || dictation?.kind === "recording";
   const sending = sendsWhenReady(dictation);
   const sendable = message !== "" || usableChips(chips).length > 0;
-  const canStart =
+  const startable =
     live &&
     (!source.forMachine || !offersModels || models.status !== "loading") &&
     tree.ready &&
     !reason &&
-    (sendable || speaking) &&
     project !== null &&
     agent !== null &&
     !starting;
-  const start = (again?: StartRequest) => {
-    if (!canStart || speaking || !sendable || (source.forMachine && !ready(source.getConnection())))
-      return;
+  const canStart = startable && (sendable || speaking);
+  const conversing = useConversationSession() === beforeSession;
+  const startConversation = useStartConversation(beforeSession);
+  const talks =
+    !!startConversation && !!target && startable && !sendable && !speaking && !conversing;
+  const start = async (text: string, again?: StartRequest): Promise<string | null> => {
+    if (!startable || (source.forMachine && !ready(source.getConnection())))
+      return reason ?? notReadyText;
     inputs.update({ failure: null });
     setRetry(null);
     const request = again ?? {
       ...(tree.worktree && { worktree: tree.worktree }),
       project,
       agent,
-      text: message,
+      text,
       ...(usableChips(chips).length && { attachments: readyFiles(chips).map((file) => file.id) }),
       mode,
       model,
@@ -251,9 +263,10 @@ export function NewSessionView() {
       ...(fast && { fast }),
       ...(ultracode && { ultracode }),
     };
-    void startNewSession(source, request).then((outcome) => {
-      if (outcome?.outcome !== "not-started" || tree.connection !== source.getConnection()) return;
-      const { code } = outcome.failure;
+    const outcome = await startNewSession(source, request);
+    if (outcome?.outcome !== "not-started") return outcome ? null : notReadyText;
+    const { code, message } = outcome.failure;
+    if (tree.connection === source.getConnection()) {
       const { worktree } = request;
       if (
         code === "fetch_failed" &&
@@ -269,15 +282,16 @@ export function NewSessionView() {
         });
       } else if (code === "branch_exists" || code === "invalid_branch") field.current?.focus();
       else reload();
-    });
+    }
+    return message;
   };
 
   const [due, setDue] = useState(0);
   const startDue = useRef(() => {});
   useEffect(() => {
     startDue.current = () => {
-      if (canStart) start();
-      else inputs.update({ failure: "The session could not start yet. Press Send again." });
+      if (startable && sendable) void start(message);
+      else inputs.update({ failure: `${notReadyText} Press Send again.` });
     };
   });
   useEffect(() => {
@@ -295,6 +309,14 @@ export function NewSessionView() {
         <h1 className="text-center text-heading">What should your agent do?</h1>
         <div className="flex flex-col">
           {source.forMachine && <DictationBar draft={inputs} bar={dictation} />}
+          {conversing && (
+            <NewConversationPanel
+              agent={agent}
+              project={project}
+              start={(said) => start(said)}
+              onClosed={() => field.current?.focus()}
+            />
+          )}
           {deafChip && (
             <NewDeafNotice
               field={field}
@@ -373,19 +395,27 @@ export function NewSessionView() {
                     project={project}
                     agent={agent}
                     hears={hears}
-                    disabled={!live || starting}
+                    disabled={!live || starting || conversing}
                   />
                 )}
                 <EndButton
-                  action={{
-                    kind: "send",
-                    disabled: !canStart,
-                    ...(!sending && reason && { reason }),
-                    ...(!reason && !sendable && !speaking && { reason: "Write a message" }),
-                    ...(speaking && { hint: sendHints[dictating ? "words" : "recording"] }),
-                    ...(sending && { working: sendWaits[dictating ? "words" : "recording"] }),
-                  }}
-                  onPress={() => {
+                  action={
+                    talks
+                      ? { kind: "voice" }
+                      : {
+                          kind: "send",
+                          disabled: !canStart,
+                          ...(!sending && reason && { reason }),
+                          ...(!reason && !sendable && !speaking && { reason: "Write a message" }),
+                          ...(speaking && { hint: sendHints[dictating ? "words" : "recording"] }),
+                          ...(sending && { working: sendWaits[dictating ? "words" : "recording"] }),
+                        }
+                  }
+                  onPress={(kind) => {
+                    if (kind === "voice") {
+                      if (dictation && !micBusy(dictation)) inputs.update({ dictation: undefined });
+                      return startConversation?.();
+                    }
                     field.current?.focus();
                     send();
                   }}
@@ -396,7 +426,10 @@ export function NewSessionView() {
           <div role="status" className="px-3 pt-2 text-small text-muted empty:hidden">
             {starting ? (creating ? "Creating the worktree…" : "Starting the session") : null}
             {retry && (
-              <Button disabled={!canStart || speaking} onClick={() => start(retry.request)}>
+              <Button
+                disabled={!startable || speaking}
+                onClick={() => void start(message, retry.request)}
+              >
                 Start without fetching
               </Button>
             )}

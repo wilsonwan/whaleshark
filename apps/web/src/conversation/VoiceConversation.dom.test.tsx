@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { createMockDictationSource, sampleDictation } from "../dictation/mock-source";
 import type { Microphone } from "../dictation/microphone";
 import { deviceVoice, createPlayer } from "../read-aloud";
-import { showView } from "../history/history";
+import { currentView, getHistory, showView } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
 import type { MockAgent } from "../sessions/mock-agent";
 import { getOverlays, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
 import { chunks, hush, joined, voice } from "../test/sound";
@@ -259,6 +260,77 @@ test("without a voice, its button leads to the Read aloud settings", async () =>
   const { user } = await setup();
   await user.click(talk());
   expect(getOverlays().settings).toBe("read-aloud");
+});
+
+describe("on the New session page", () => {
+  async function setupNew() {
+    const workspace = createWorkspace({});
+    const { user } = renderApp({ workspace });
+    await machinesConnected(workspace.source, 2);
+    act(() => showView({ kind: "usage" }));
+    const ticks = new Set<() => void>();
+    let chunk: (samples: Int16Array) => void = () => {};
+    const stop = vi.fn(async () => {});
+    const start = vi.fn<Microphone["start"]>(async (_device, emit) => {
+      chunk = emit;
+      return stop;
+    });
+    workspace.tools.get("local")!.dictation = createMockDictationSource({
+      pieces: ["Fix the build"],
+      ticker: (tick) => {
+        ticks.add(tick);
+        return () => ticks.delete(tick);
+      },
+      microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
+    });
+    act(() => showView({ kind: "new" }));
+    const starting = vi.spyOn(workspace.source.forMachine!("local"), "startSession");
+    const say = async () => {
+      await act(async () => {
+        for (const piece of chunks(joined(hush(600), voice(1200), hush(1200)))) chunk(piece);
+      });
+      await act(async () => {
+        for (const run of ticks) run();
+      });
+    };
+    await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    await waitFor(() => expect(phase()).toBe("listening"));
+    return { user, start, stop, starting, say };
+  }
+
+  test("the first thing said starts the session, and the conversation goes on there", async () => {
+    const { start, starting, say } = await setupNew();
+    expect(starting).not.toHaveBeenCalled();
+    await say();
+    await waitFor(() => expect(starting).toHaveBeenCalledOnce());
+    expect(starting.mock.calls[0]![0]).toMatchObject({ text: "Fix the build" });
+    await waitFor(() => expect(currentView(getHistory()).kind).toBe("session"));
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(["working", "speaking", "listening"]).toContain(phase());
+    expect(within(panel()).queryByText(leftNote)).toBeNull();
+  });
+
+  test("a session that does not start is said, and the conversation listens on", async () => {
+    const { starting, say } = await setupNew();
+    starting.mockResolvedValueOnce({
+      outcome: "not-started",
+      failure: { code: "server_error", message: "The agent is not there." },
+    });
+    await say();
+    expect(await within(panel()).findByText("The agent is not there.")).toBeTruthy();
+    expect(phase()).toBe("listening");
+    expect(currentView(getHistory()).kind).toBe("new");
+  });
+
+  test("leaving the page ends it without starting anything", async () => {
+    const { starting, stop } = await setupNew();
+    act(() => showView({ kind: "usage" }));
+    await waitFor(() => expect(stop).toHaveBeenCalled());
+    act(() => showView({ kind: "new" }));
+    expect(await screen.findByRole("button", { name: "Voice conversation" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
+    expect(starting).not.toHaveBeenCalled();
+  });
 });
 
 describe("the ports", () => {

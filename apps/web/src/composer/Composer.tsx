@@ -130,7 +130,7 @@ export function Composer({
   useEscapeToCancel(draft);
   const running = agentRunning(session);
   const conversing = useConversationSession() === id;
-  const startConversation = useStartConversation(session);
+  const startConversation = useStartConversation(id);
   const below = runningBelow(families(useSourceState()?.sessions), id);
   const message = messageText(text);
   const blocked = worktreeBlock(session);
