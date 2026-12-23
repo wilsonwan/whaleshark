@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { currentView, useHistory } from "../history/history";
-import { toggleDrawer, useLayout, type Drawer } from "../layout/layout";
+import { drawers as allDrawers, toggleDrawer, useLayout, type Drawer } from "../layout/layout";
 import { ready } from "./ready";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -22,7 +22,7 @@ import { useHoverCard } from "../ui/hover-card";
 import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
 import { useSessionActions } from "../worktrees/SessionWorktree";
-import { families, runningBelow, treeLines, sessionTitle } from "./subagents";
+import { families, type Families, runningBelow, treeLines, sessionTitle } from "./subagents";
 import { Dialog } from "../ui/Dialog";
 import { ActionNotice } from "./ActionNotice";
 import {
@@ -52,7 +52,7 @@ import { RowMenuItems } from "./RowMenu";
 import { GroupHeading, ProjectGroupHeading } from "./ProjectGroupHeading";
 import { applicable, countSessions, rowsBetween, type SelectionAction } from "./selection";
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
-import { forwarding, levelIndent, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
+import { forwarding, indentOf, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 import { asksFirst } from "../settings/confirmations";
 import { provideOpenSessionActions } from "./open-actions";
 import { useSavedSetting } from "../saved-settings";
@@ -80,7 +80,11 @@ interface RenameState {
 /** A session that needs the user stays in the list of sessions. */
 const listOf = (section: Section | null) => (section === "needs-you" ? "sessions" : section);
 
-const drawerLabels: Record<Drawer, string> = { snoozed: "Snoozed", archived: "Archived" };
+const drawerLabels: Record<Drawer, string> = {
+  earlier: "Earlier",
+  snoozed: "Snoozed",
+  archived: "Archived",
+};
 
 function pointAnchor(x: number, y: number): Anchor {
   return { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) };
@@ -88,7 +92,7 @@ function pointAnchor(x: number, y: number): Anchor {
 
 const foldLook = cx(
   "flex h-(--sidebar-row) w-full items-center gap-2 rounded-(--sidebar-radius) px-(--sidebar-pad) text-small text-muted",
-  "transition-colors select-none hover:bg-hover hover:text-primary",
+  "shrink-0 transition-colors select-none hover:bg-hover hover:text-primary",
 );
 
 function FoldFace({ label, count, open }: { label: string; count: number | null; open: boolean }) {
@@ -130,13 +134,15 @@ function DrawerPart({
         toggleDrawer(drawer);
         if (next) onOpen?.();
       }}
+      className={cx("flex min-h-0 flex-col", !open && "shrink-0")}
     >
       <Collapsible.Trigger className={foldLook}>
         <FoldFace label={label} count={count} open={open} />
       </Collapsible.Trigger>
       <Collapsible.Panel
+        data-drawer-panel
         className={cx(
-          "h-(--collapsible-panel-height) overflow-clip",
+          "h-(--collapsible-panel-height) min-h-0 overflow-x-clip overflow-y-auto overscroll-contain",
           "transition-[height] duration-(--motion-panel) ease-out",
           "data-ending-style:h-0 data-starting-style:h-0",
         )}
@@ -160,6 +166,31 @@ const groupNames = new Map([
 ]);
 
 const noSelection: ReadonlySet<string> = new Set();
+
+/**
+  Which sessions show their subagents: those the person opened, and the open session itself until
+  a session of another family is opened.
+*/
+function useExpanded(tree: Families, openId: string | null) {
+  const [byPerson, setByPerson] = useState<ReadonlySet<string>>(noSelection);
+  const [followed, setFollowed] = useState<{ open: string | null; ids: ReadonlySet<string> }>({
+    open: null,
+    ids: noSelection,
+  });
+  if (openId !== null && openId !== followed.open) {
+    const eldest = (id: string | null) =>
+      id === null ? null : (tree.paths.get(id)?.parents.at(-1)?.id ?? id);
+    const same = eldest(openId) === eldest(followed.open);
+    setFollowed({ open: openId, ids: new Set([...(same ? followed.ids : []), openId]) });
+  }
+  const expanded = useMemo(() => new Set([...byPerson, ...followed.ids]), [byPerson, followed]);
+  const expand = (id: string, open: boolean) => {
+    const without = (ids: ReadonlySet<string>) => new Set([...ids].filter((other) => other !== id));
+    setByPerson((before) => (open ? new Set([...before, id]) : without(before)));
+    if (!open) setFollowed(({ open: of, ids }) => ({ open: of, ids: without(ids) }));
+  };
+  return { expanded, byPerson, expand };
+}
 
 function undoText(action: "archive" | "snooze", count: number, left: number) {
   const what = action === "archive" ? "archived" : "snoozed";
@@ -264,6 +295,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   );
   const tree = families(state?.sessions);
   const sessions = tree.directory;
+  const { expanded, byPerson, expand } = useExpanded(tree, openId);
+  const [grouping] = useSavedSetting("sidebar.grouping");
+  const [sort] = useSavedSetting("sidebar.sort");
+  const [foldAfter] = useSavedSetting("sidebar.foldAfter");
+  const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
   const { only, chosen: showOnly, clear } = useShowOnly();
   const limits = limited(showOnly);
   const arranged = useMemo(() => {
@@ -291,39 +327,31 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       });
     return matching(rows, showOnly, { tree, projects, openId });
   }, [archived, sessions, now, showOnly, tree, projects, openId]);
-  const noneArchived = limits && archived.loaded && !archived.more && !archivedRows.length;
-  const drawers = (["snoozed", "archived"] as const).filter((drawer) =>
-    drawer === "archived"
-      ? !showOnly.waiting &&
-        !noneArchived &&
-        (archivedRows.length > 0 ||
-          (state?.filter !== undefined && archivedCount === null) ||
-          (archivedCount ?? 0) > 0)
-      : arranged.snoozed.length > 0,
-  );
-  const shownDrawer =
-    layout.drawer !== null && drawers.includes(layout.drawer) ? layout.drawer : null;
-  const [expanded, setExpanded] = useState(new Set<string>());
-  const [grouping] = useSavedSetting("sidebar.grouping");
-  const [sort] = useSavedSetting("sidebar.sort");
-  const [foldAfter] = useSavedSetting("sidebar.foldAfter");
-  const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
   const listed = useMemo(() => [...arranged.sessions].sort(sessionOrder(sort)), [arranged, sort]);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  const entries = useMemo(() => {
+  const { lists, earlier } = useMemo(() => {
     const build = (rows: readonly Session[], group: string): ListEntry[] =>
       treeLines(rows, tree, expanded, openId).map((line) => ({ kind: "row", line, group }));
-    return {
-      sessions: arrangeList(treeLines(listed, tree, expanded, openId), tree, {
+    const { entries: main, earlier: quiet } = arrangeList(
+      treeLines(listed, tree, expanded, openId),
+      tree,
+      {
         grouping,
         needsYouFirst,
         foldAfter: foldTime(foldAfter),
         now,
         openId,
         unfolded,
-      }),
-      snoozed: build(arranged.snoozed, "snoozed"),
-      archived: build(archivedRows, "archived"),
+      },
+    );
+    return {
+      lists: {
+        sessions: main,
+        earlier: quiet.rows,
+        snoozed: build(arranged.snoozed, "snoozed"),
+        archived: build(archivedRows, "archived"),
+      },
+      earlier: quiet.count,
     };
   }, [
     listed,
@@ -338,9 +366,23 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     expanded,
     openId,
   ]);
+  const noneArchived = limits && archived.loaded && !archived.more && !archivedRows.length;
+  const has: Record<Drawer, boolean> = {
+    earlier: earlier > 0,
+    snoozed: arranged.snoozed.length > 0,
+    archived:
+      !showOnly.waiting &&
+      !noneArchived &&
+      (archivedRows.length > 0 ||
+        (state?.filter !== undefined && archivedCount === null) ||
+        (archivedCount ?? 0) > 0),
+  };
+  const drawers = allDrawers.filter((drawer) => has[drawer]);
+  const shownDrawer =
+    layout.drawer !== null && drawers.includes(layout.drawer) ? layout.drawer : null;
   const idsOf = (list: readonly ListEntry[]) =>
     list.flatMap((entry) => (entry.kind === "row" && entry.line.row ? [entry.line.row.id] : []));
-  const visible = [...idsOf(entries.sessions), ...(shownDrawer ? idsOf(entries[shownDrawer]) : [])];
+  const visible = [...idsOf(lists.sessions), ...(shownDrawer ? idsOf(lists[shownDrawer]) : [])];
   const references = new Map<string, SessionSource>();
   for (const row of [
     ...arranged.sessions,
@@ -389,6 +431,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       ) ?? null,
     [],
   );
+
+  useLayoutEffect(() => {
+    if (openId) rowElement(openId)?.scrollIntoView?.({ block: "nearest" });
+  }, [openId, rowElement]);
 
   const rowHandlers = useRef<RowHandlers | null>(null);
   const handlers = useMemo(() => forwarding(rowHandlers), []);
@@ -673,12 +719,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           ?.querySelector<HTMLButtonElement>("button[aria-expanded]")
           ?.focus();
       }
-      setExpanded((before) => {
-        const after = new Set(before);
-        if (next) after.add(session.id);
-        else after.delete(session.id);
-        return after;
-      });
+      expand(session.id, next);
     },
     pin: (session) => {
       const { source: owner, id } = actionTarget(session, sectionOf(session, now));
@@ -704,7 +745,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       selectTo(session.id, next);
       rowElement(next)?.focus();
     },
-    selectAll: (list) => setSelection(new Set(idsOf(entries[list]))),
+    selectAll: (list) => setSelection(new Set(idsOf(lists[list]))),
     clearSelection: () => {
       if (!chosen.length) return false;
       clearSelection();
@@ -778,7 +819,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     </li>
   );
   const rows = (list: RowList) =>
-    entries[list].map((entry) => {
+    lists[list].map((entry) => {
       if (entry.kind === "heading") return heading(entry.group);
       if (entry.kind === "fold") return fold(entry);
       const { row: session, label, depth, key, expandable, expanded: open, elsewhere } = entry.line;
@@ -786,7 +827,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         return (
           <li
             key={key}
-            style={{ paddingInlineStart: `calc(var(--sidebar-pad) + ${depth * levelIndent}px)` }}
+            style={{ paddingInlineStart: `calc(var(--sidebar-pad) + ${indentOf(depth)}px)` }}
             className="truncate text-small text-muted"
           >
             <bdi>{label}</bdi>
@@ -806,7 +847,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           label={label}
           depth={depth}
           expandable={expandable}
-          open={open}
+          open={open && (!elsewhere || byPerson.has(session.id))}
           elsewhere={elsewhere}
           running={running.length}
           below={tree.descendants.get(session.id)?.length ?? 0}
@@ -855,6 +896,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     const session = latestCard.current;
     if (cardId && session) lookUp(source.forMachine?.(session.machine) ?? source, session);
   }, [cardId, source, lookUp]);
+  const drawerCounts: Record<Drawer, number | null> = {
+    earlier,
+    snoozed: arranged.snoozed.length,
+    archived: limits ? null : archivedCount,
+  };
   const menuSession = menu ? (sessions.get(menu.id) ?? menu.session) : null;
 
   return (
@@ -869,57 +915,55 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           clear();
         }}
       />
-      <ScrollArea className="min-h-0 flex-1">
-        {/* The scroll content is as wide as its widest child. Containment keeps a long title
-            from widening it, so the title is cut instead. */}
-        <div className="[contain:inline-size]">
-          {limited(only) && !listed.length && (
-            <p className="px-(--sidebar-inset) py-1 ps-[calc(var(--sidebar-inset)+var(--sidebar-pad))] text-small text-muted">
-              No session matches.
-            </p>
-          )}
-          {listed.length > 0 ? (
-            <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-(--sidebar-inset) pb-2">
-              {rows("sessions")}
-            </ul>
-          ) : null}
-          {drawers.length > 0 ? (
-            <div className="flex flex-col gap-0.5 px-(--sidebar-inset) pb-2">
-              {drawers.map((drawer) =>
-                drawer === "archived" ? (
-                  <DrawerPart
-                    key={drawer}
-                    drawer={drawer}
-                    count={limits ? null : archivedCount}
-                    open={shownDrawer === drawer}
-                    onOpen={() => {
-                      if (!archived.loaded) loadArchived();
-                    }}
-                    listRef={archivedList}
-                  >
-                    {rows(drawer)}
-                    {!!archived.incomplete?.length && (
-                      <li className="px-2 text-muted">
-                        Partial results. Incomplete on {archived.incomplete.join(", ")}.
-                      </li>
-                    )}
-                    <ArchivedEnd archived={archived} onRetry={() => source.loadArchived(true)} />
-                  </DrawerPart>
-                ) : (
-                  <DrawerPart
-                    key={drawer}
-                    drawer={drawer}
-                    count={arranged.snoozed.length}
-                    open={shownDrawer === drawer}
-                  >
-                    {rows(drawer)}
-                  </DrawerPart>
-                ),
-              )}
-            </div>
-          ) : null}
-        </div>
-      </ScrollArea>
+      <div className="session-lists flex min-h-0 flex-1 flex-col">
+        <ScrollArea className="min-h-0 flex-1">
+          {/* The scroll content is as wide as its widest child. Containment keeps a long title
+              from widening it, so the title is cut instead. */}
+          <div className="[contain:inline-size]">
+            {limited(only) && !listed.length && (
+              <p className="px-(--sidebar-inset) py-1 ps-[calc(var(--sidebar-inset)+var(--sidebar-pad))] text-small text-muted">
+                No session matches.
+              </p>
+            )}
+            {lists.sessions.length > 0 ? (
+              <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-(--sidebar-inset) pb-2">
+                {rows("sessions")}
+              </ul>
+            ) : null}
+          </div>
+        </ScrollArea>
+        {drawers.length > 0 ? (
+          <div
+            data-drawers
+            className="mx-(--sidebar-inset) flex max-h-[50cqh] shrink-0 flex-col gap-0.5 border-t border-line-strong/50 py-1.5"
+          >
+            {drawers.map((drawer) => (
+              <DrawerPart
+                key={drawer}
+                drawer={drawer}
+                count={drawerCounts[drawer]}
+                open={shownDrawer === drawer}
+                {...(drawer === "archived" && {
+                  onOpen: () => {
+                    if (!archived.loaded) loadArchived();
+                  },
+                  listRef: archivedList,
+                })}
+              >
+                {rows(drawer)}
+                {drawer === "archived" && !!archived.incomplete?.length && (
+                  <li className="px-2 text-muted">
+                    Partial results. Incomplete on {archived.incomplete.join(", ")}.
+                  </li>
+                )}
+                {drawer === "archived" && (
+                  <ArchivedEnd archived={archived} onRetry={() => source.loadArchived(true)} />
+                )}
+              </DrawerPart>
+            ))}
+          </div>
+        ) : null}
+      </div>
       {chosen.length > 0 && (
         <SelectionBar
           count={chosen.length}

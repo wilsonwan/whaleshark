@@ -7,6 +7,7 @@ import type { MockGitSource } from "./mock-source";
 import { sampleGitRepositories } from "./sample-repositories";
 import { openSession, repositoryOf, showGitTab, startGit, startOpen } from "../test/git";
 import { needing, session } from "../test/sessions";
+import { openToolTab } from "../shell/tool-tabs";
 
 afterEach(resetCommitDrafts);
 
@@ -49,12 +50,15 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
   const toolsPane = () => screen.getByRole("button", { name: "Tools pane" });
   await showGitTab();
   expect(screen.getByRole("tab", { name: "Git" }).getAttribute("aria-selected")).toBe("true");
-  expect(screen.getAllByRole("tab")).toHaveLength(6);
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
   expect(text("Open a session to see its Git status")).toBeTruthy();
   expect(git.calls).toEqual([]);
 
   await user.click(toolsPane());
   expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
+  openToolTab("local:s1", "git");
+  openToolTab("local:s2", "git");
+  openToolTab("local:s3", "git");
   await openSession("s1");
   expect(git.calls.map((c) => c.action)).toEqual(["status"]);
   expect(await within(screen.getByRole("main")).findByTitle("alpha")).toBeTruthy();

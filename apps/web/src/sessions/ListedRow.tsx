@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { memo } from "react";
+import type { Drawer } from "../layout/layout";
 import type { SourceMachine } from "./data";
 import { cx } from "../ui/classes";
 import type { Section, Session, SummaryKind } from "./model";
@@ -8,10 +9,14 @@ import type { SelectKey } from "./selection";
 import { SessionActions } from "./SessionActions";
 import { RenamingRow, SessionRow } from "./SessionRow";
 
-export const levelIndent = 14;
-const listInset = 8;
+const firstIndent = 22;
+const levelIndent = 14;
 
-export type RowList = "sessions" | "snoozed" | "archived";
+/** How far a row is set in below the sessions above it, in pixels. */
+export const indentOf = (depth: number) =>
+  depth === 0 ? 0 : firstIndent + (depth - 1) * levelIndent;
+
+export type RowList = "sessions" | Drawer;
 
 export interface RowHandlers {
   focus: (session: Session, element: HTMLElement) => void;
@@ -113,7 +118,7 @@ export const ListedRow = memo(function ListedRow({
   };
   return (
     <li
-      style={{ paddingInlineStart: depth * levelIndent }}
+      style={{ paddingInlineStart: indentOf(depth) }}
       data-session={session.id}
       data-card={session.id}
       className="session-item relative flex min-w-0 items-center"
@@ -121,14 +126,22 @@ export const ListedRow = memo(function ListedRow({
       onFocus={(event) => handlers.focus(session, event.target)}
       onBlur={(event) => handlers.blur(event.target, event.relatedTarget)}
     >
-      {expandable && (
+      {Array.from({ length: depth }, (_, level) => (
+        <span
+          key={level}
+          aria-hidden
+          data-family-line
+          style={{ insetInlineStart: `calc(var(--sidebar-pad) + ${indentOf(level) + 6}px)` }}
+          className="absolute -top-0.5 bottom-0 w-px bg-line-strong/60"
+        />
+      ))}
+      {expandable && !renaming && (
         <button
           type="button"
           aria-label={`${open ? "Hide" : "Show"} subagents of ${label}`}
           aria-expanded={open}
           onClick={() => toggle(!open)}
-          style={{ insetInlineStart: depth * levelIndent - listInset }}
-          className="absolute inset-y-0 z-1 grid w-4.5 place-items-center rounded-row text-muted transition-colors outline-offset-[-2px] hover:bg-hover hover:text-primary"
+          className="after-session-title absolute top-1.75 z-1 grid size-5 place-items-center rounded-mark text-muted transition-colors outline-offset-[-2px] hover:bg-fill-strong hover:text-primary"
         >
           <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
         </button>

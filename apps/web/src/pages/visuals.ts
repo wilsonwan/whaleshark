@@ -94,7 +94,7 @@ export class Visuals {
   readonly machine: string;
   readonly session: string;
   readonly desktop?: DesktopPages;
-  selected: ToolsTab = "git";
+  selected: ToolsTab | null = null;
   full: Full | null = null;
   #visuals = new Map<string, Visual>();
   #beside: Visual[] = [];
@@ -387,7 +387,8 @@ export class Visuals {
   attach(source: SessionSource) {
     this.#attached = true;
     this.#source = source;
-    selectToolsTab(this.selected);
+    if (this.#beside.some((visual) => visual.value === this.selected))
+      selectToolsTab(this.selected!);
     const unselect = subscribeToolsTab(() => {
       this.selected = getToolsTab();
       const visual = this.#beside.find((other) => other.value === this.selected);

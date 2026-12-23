@@ -1,5 +1,5 @@
 import { Tabs as BaseTabs } from "@base-ui/react/tabs";
-import { ChevronsRight } from "lucide-react";
+import { ChevronsRight, X } from "lucide-react";
 import { useState, type HTMLAttributes, type ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 import { IconButton } from "./IconButton";
@@ -14,6 +14,8 @@ export interface TabItem<Value extends string> {
   panel?: ReactNode;
   name?: string;
   after?: ReactNode;
+  /** Gives the tab a button that closes it. */
+  close?: { label: string; onClose: () => void };
   /** Shown on hover. */
   title?: string;
   /** Drag and drop handlers for the tab. */
@@ -84,7 +86,7 @@ export function Tabs<Value extends string>({
             key={tab.value}
             data-tab-slot={fitting.keys[index]}
             className={cx(
-              "flex min-w-0 items-center gap-1",
+              "relative flex min-w-0 items-center gap-1",
               bar && tab.value !== selected && "shrink-0",
             )}
           >
@@ -95,7 +97,8 @@ export function Tabs<Value extends string>({
               value={tab.value}
               disabled={tab.disabled}
               className={cx(
-                "inline-flex max-w-60 min-w-0 items-center gap-1.5 rounded-full px-3",
+                "inline-flex max-w-60 min-w-0 items-center gap-1.5 rounded-full",
+                tab.close ? "ps-3 pe-8" : "px-3",
                 segmented ? "h-7 data-active:bg-control-chosen" : "h-7.5 data-active:bg-chosen",
                 "text-small font-medium whitespace-nowrap text-muted transition-colors select-none",
                 "not-data-disabled:hover:text-primary",
@@ -107,6 +110,14 @@ export function Tabs<Value extends string>({
               {tab.icon}
               <span className="min-w-0 truncate">{tab.label}</span>
             </BaseTabs.Tab>
+            {tab.close && (
+              <IconButton
+                label={tab.close.label}
+                icon={<X />}
+                onClick={tab.close.onClose}
+                className="tab-close absolute end-1.25 [--icon-button-icon:calc(var(--spacing)*3.5)] [--icon-button-size:calc(var(--spacing)*5.5)]"
+              />
+            )}
             {tab.after}
           </span>
         ) : null,
@@ -116,7 +127,7 @@ export function Tabs<Value extends string>({
   );
   return (
     <BaseTabs.Root
-      value={selected}
+      value={selected ?? null}
       onValueChange={(next) => {
         const chosen = tabs.find((tab) => tab.value === next);
         if (chosen) choose(chosen.value);

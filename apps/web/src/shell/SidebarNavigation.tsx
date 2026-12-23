@@ -2,16 +2,32 @@ import { Button } from "@base-ui/react/button";
 import { Anvil, CalendarClock, type LucideIcon } from "lucide-react";
 import { commandById, runCommand } from "../commands/registry";
 import { useReviewCount } from "../forge";
+import { seenView, type View, useHistory } from "../history/history";
+import { cx, openInSidebar } from "../ui/classes";
 import { comingSoon } from "./coming-soon";
 import { useSidebarEntries, type SidebarEntryId } from "./sidebar-entries";
 
 export const sidebarEntryLooks: Record<
   SidebarEntryId,
-  { name: string; icon: LucideIcon; command: string }
+  { name: string; icon: LucideIcon; command: string; shows: (view: View) => boolean }
 > = {
-  forge: { name: "Forge", icon: Anvil, command: "forge.open" },
-  bots: { ...comingSoon.bots, command: "bots.open" },
-  automations: { name: "Automations", icon: CalendarClock, command: "schedules.open" },
+  forge: {
+    name: "Forge",
+    icon: Anvil,
+    command: "forge.open",
+    shows: (view) => view.kind === "forge",
+  },
+  bots: {
+    ...comingSoon.bots,
+    command: "bots.open",
+    shows: (view) => view.kind === "coming-soon" && view.feature === "bots",
+  },
+  automations: {
+    name: "Automations",
+    icon: CalendarClock,
+    command: "schedules.open",
+    shows: (view) => view.kind === "schedules",
+  },
 };
 
 export function SidebarNavigation() {
@@ -32,16 +48,21 @@ function ForgeEntry() {
 }
 
 function Entry({ id, count = 0 }: { id: SidebarEntryId; count?: number }) {
-  const { name, icon: Icon, command } = sidebarEntryLooks[id];
+  const { name, icon: Icon, command, shows } = sidebarEntryLooks[id];
+  const open = shows(seenView(useHistory()));
   const waiting =
     count > 0
       ? `${count} ${count === 1 ? "pull request waits" : "pull requests wait"} for your review`
       : undefined;
   return (
     <Button
+      aria-current={open ? "page" : undefined}
       aria-description={waiting}
       title={waiting}
-      className="flex h-(--sidebar-row) shrink-0 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad) text-small text-muted transition-colors hover:bg-hover hover:text-primary"
+      className={cx(
+        "flex h-(--sidebar-row) shrink-0 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad) text-small transition-colors",
+        open ? openInSidebar + " text-primary" : "text-muted hover:bg-hover hover:text-primary",
+      )}
       onClick={() => runCommand(commandById(command))}
     >
       <Icon aria-hidden className="size-(--sidebar-icon) shrink-0" />

@@ -6,7 +6,8 @@ import { SessionSummary } from "./SessionSummary";
 const cardWidth = 264;
 const cardEdge = 16;
 const cardRoom = cardWidth + 2 * cardEdge;
-const narrowestText = 744;
+/** What the conversation needs for lines of about 60 letters, its own margins included. */
+const narrowestText = 500;
 const widestContent = 1000;
 
 /** Where the card goes on a page of a width in pixels: beside the text, or over the page. */

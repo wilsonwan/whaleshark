@@ -145,14 +145,3 @@ export function useSubagents(session: Session) {
     lookFurther: () => current?.shared.lookFurther(),
   };
 }
-
-export function subagentCounts({
-  children,
-  tasks,
-}: Pick<ReturnType<typeof useSubagents>, "children" | "tasks">) {
-  const needsYou = children.filter((child) => child.state === "needs-you").length;
-  const running =
-    children.filter((child) => activeSubagent(child) && child.state !== "needs-you").length +
-    tasks.filter((item) => item.status === "running").length;
-  return { all: children.length + tasks.length, running, needsYou };
-}

@@ -82,7 +82,7 @@ describe("stored layout", () => {
     setToolsWidth(500, { persist: false });
     setToolsWidth(520, { persist: false });
     expect(getLayout().state.toolsWidth).toBe(520);
-    expect(readSavedSetting("tools.width")).toBe(680);
+    expect(readSavedSetting("tools.width")).toBe(480);
     setToolsWidth(540);
     expect(readSavedSetting("tools.width")).toBe(540);
   });
@@ -114,7 +114,7 @@ describe("stored layout", () => {
     initLayout();
     toggleTools();
     const shown = () => sidebarShown(getLayout().state, getLayout().window);
-    setWindowSize(1000);
+    setWindowSize(1100);
     expect(shown()).toBe(false);
     expect(stored()).toMatchObject({ sidebar: true, tools: true });
     setWindowSize(1440);

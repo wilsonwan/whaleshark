@@ -22,6 +22,7 @@ export function ScrollArea({
   return (
     <BaseScrollArea.Root className={cx("relative min-h-0 min-w-0 overflow-hidden", className)}>
       <BaseScrollArea.Viewport
+        data-viewport
         role={ariaLabel ? "region" : undefined}
         aria-label={ariaLabel}
         className="h-full max-h-[inherit] overscroll-contain rounded-[inherit]"

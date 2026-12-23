@@ -22,12 +22,13 @@ import type { FilesReadResult, FilesSource } from "./source";
 import { workingPath } from "./git-path";
 import { hour, needing, session } from "../test/sessions";
 import type { SampleFolder } from "./mock-source";
+import { showToolsTab } from "../shell";
 import { restoreRealTimers } from "../test/timers";
 
 describe("browsing", () => {
   test("Files requires a session and returns from another tab to the tree", async () => {
     const { files } = setup({ a: { text: "A" } });
-    await shortcut("e");
+    act(() => showToolsTab("files"));
     expect(screen.queryByRole("tree")).toBeNull();
     await showGitTab();
     await click(screen.getByRole("tab", { name: "Files" }));

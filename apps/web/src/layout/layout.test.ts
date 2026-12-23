@@ -25,7 +25,7 @@ describe("layout defaults", () => {
       tools: false,
       bottom: false,
       sidebarWidth: 296,
-      toolsWidth: 680,
+      toolsWidth: 480,
       bottomHeight: 240,
       drawer: null,
     });
@@ -35,7 +35,7 @@ describe("layout defaults", () => {
 describe("pane sizes", () => {
   test("the default sizes fit a large window", () => {
     const sizes = paneSizes(layout({ tools: true, bottom: true }), wide);
-    expect(sizes.toolsWidth).toBe(680);
+    expect(sizes.toolsWidth).toBe(480);
     expect(sizes.bottomHeight).toBe(240);
   });
 
@@ -101,13 +101,14 @@ describe("the sidebar and the tools pane in a narrow window", () => {
   });
 
   test("both show in a window where their default sizes leave the conversation 400px", () => {
-    expect(sidebarShown(both, { width: 296 + 400 + 680, height: 900 })).toBe(true);
-    expect(sidebarShown(both, { width: 296 + 400 + 679, height: 900 })).toBe(false);
+    expect(sidebarShown(both, { width: 296 + 400 + 480, height: 900 })).toBe(true);
+    expect(sidebarShown(both, { width: 296 + 400 + 479, height: 900 })).toBe(false);
   });
 
   test("without the sidebar the tools pane leaves the conversation 560px", () => {
-    expect(paneSizes(both, { width: 1000, height: 720 }).toolsWidth).toBe(440);
-    expect(paneSizes(both, { width: 999, height: 720 }).toolsWidth).toBe(599);
+    const wider = { ...both, toolsWidth: 700 };
+    expect(paneSizes(wider, { width: 1000, height: 720 }).toolsWidth).toBe(440);
+    expect(paneSizes(wider, { width: 999, height: 720 }).toolsWidth).toBe(599);
   });
 });
 
@@ -137,13 +138,14 @@ describe("parsing the stored layout", () => {
   });
 
   test.each([["open"], [true], [42], [["snoozed"]]])(
-    "falls back to both drawers closed for the stored drawer %j",
+    "falls back to every drawer closed for the stored drawer %j",
     (drawer) => {
       expect(parsePanes(JSON.stringify({ drawer })).drawer).toBeNull();
     },
   );
 
-  test("restores either drawer", () => {
+  test("restores each drawer", () => {
+    expect(parsePanes(JSON.stringify({ drawer: "earlier" })).drawer).toBe("earlier");
     expect(parsePanes(JSON.stringify({ drawer: "snoozed" })).drawer).toBe("snoozed");
     expect(parsePanes(JSON.stringify({ drawer: "archived" })).drawer).toBe("archived");
   });

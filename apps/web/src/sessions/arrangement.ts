@@ -76,6 +76,12 @@ export function isQuiet(session: Session, now: number, after: number) {
   );
 }
 
+export interface ArrangedList {
+  entries: ListEntry[];
+  /** The quiet sessions of a list that has no projects or computers to fold them away under. */
+  earlier: { rows: ListEntry[]; count: number };
+}
+
 /**
   The main list from its lines in order: first the families in which a session needs the person,
   the oldest request first, then the rest in their groups, each with its quiet ones folded at the end.
@@ -100,7 +106,7 @@ export function arrangeList(
     openId: string | null;
     unfolded: ReadonlySet<string>;
   },
-): ListEntry[] {
+): ArrangedList {
   const waiting: Family[] = [];
   const groups = new Map<string, { shown: Family[]; quiet: Family[] }>();
   for (const family of familiesOf(lines, tree, now)) {
@@ -120,9 +126,10 @@ export function arrangeList(
     (folds ? group.quiet : group.shown).push(family);
   }
   const entries: ListEntry[] = [];
-  const rows = (group: string, shown: readonly Family[]) => {
+  const earlier: ArrangedList["earlier"] = { rows: [], count: 0 };
+  const rows = (group: string, shown: readonly Family[], to = entries) => {
     for (const family of shown)
-      for (const line of family.lines) entries.push({ kind: "row", line, group });
+      for (const line of family.lines) to.push({ kind: "row", line, group });
   };
   if (waiting.length) {
     entries.push({ kind: "heading", group: needsYouGroup });
@@ -135,11 +142,16 @@ export function arrangeList(
     if (shown.length || group !== recentGroup) entries.push({ kind: "heading", group });
     rows(group, shown);
     if (!quiet.length) continue;
+    if (group === recentGroup) {
+      earlier.count = quiet.length;
+      rows(group, quiet, earlier.rows);
+      continue;
+    }
     const open = unfolded.has(group);
     entries.push({ kind: "fold", group, count: quiet.length, open });
     if (open) rows(group, quiet);
   }
-  return entries;
+  return { entries, earlier };
 }
 
 /** The request a session's running subagents wait with, the oldest first. */

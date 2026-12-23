@@ -1,18 +1,22 @@
+import { Button } from "@base-ui/react/button";
 import { Browser, BrowserLabel } from "../browser/Browser";
 import { ChangesView } from "../changes";
 import { FilesView } from "../files";
-import { Maximize2, Minimize2, Plus, X } from "lucide-react";
+import { Maximize2, Minimize2, Plus } from "lucide-react";
 import { plainText } from "../git/paths";
 import { useVisuals } from "../pages/context";
 import { VisualPanel } from "../pages/VisualPanel";
+import { cx, disabledLook, inlineIcon } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import { GitView } from "../git/GitView";
@@ -25,12 +29,12 @@ import { Tabs, type TabItem } from "../ui/Tabs";
 import { KeyHint } from "../ui/KeyHint";
 import { Menu, MenuItem } from "../ui/Menu";
 import {
-  arrangementFor,
   closeToolTab,
   isToolTab,
   moveToolTab,
   openToolTab,
   tabForKey,
+  toolTabIcons,
   toolTabKeys,
   toolTabLabels,
   toolTabs,
@@ -38,9 +42,7 @@ import {
   type ToolTab,
 } from "./tool-tabs";
 import {
-  getToolsTab,
   getToolsTabShows,
-  selectToolsTab,
   showToolsTab,
   subscribeToolsTab,
   useToolsTab,
@@ -50,8 +52,7 @@ import { setToolsWide, useToolsWide } from "./tools-wide";
 import { goneWorktree, goneWorktreeText, type GoneWorktree } from "../worktrees/gone";
 
 interface ToolsTabEntry {
-  value: ToolsTab;
-  label: string;
+  value: ToolTab;
   panel: (session: Session | null, branch?: string, gone?: GoneWorktree) => ReactNode;
 }
 
@@ -62,7 +63,6 @@ function GoneWorktreeNotice({ state }: { state: GoneWorktree }) {
 const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "git",
-    label: "Git",
     panel: (session, branch, gone) =>
       gone ? (
         <GoneWorktreeNotice state={gone} />
@@ -76,7 +76,6 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   },
   {
     value: "changes",
-    label: "Changes",
     panel: (session, branch, gone) =>
       gone ? (
         <GoneWorktreeNotice state={gone} />
@@ -88,7 +87,6 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   },
   {
     value: "pull-request",
-    label: "Pull request",
     panel: (session, branch, gone) =>
       gone ? (
         <GoneWorktreeNotice state={gone} />
@@ -104,7 +102,6 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   },
   {
     value: "files",
-    label: "Files",
     panel: (session, branch, gone) =>
       gone ? (
         <GoneWorktreeNotice state={gone} />
@@ -116,12 +113,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   },
   {
     value: "browser",
-    label: "Browser",
     panel: (session) => <Browser key={session?.id} session={session} />,
   },
   {
     value: "subagents",
-    label: "Subagents",
     panel: (session) =>
       session ? (
         <SubagentsView key={session.id} session={session} />
@@ -134,36 +129,64 @@ const toolsTabs: readonly ToolsTabEntry[] = [
 const skip = () => () => {};
 const noSnapshot = () => null;
 
-function TabList({ tabs, open }: { tabs: readonly ToolTab[]; open: (tab: ToolTab) => void }) {
+interface OpenableTab {
+  tab: ToolTab;
+  /** Why it cannot be opened now. */
+  unavailable: string | undefined;
+}
+
+interface OpenableTabs {
+  tabs: readonly OpenableTab[];
+  open: (tab: ToolTab) => void;
+}
+
+function openedByKey(event: KeyboardEvent | ReactKeyboardEvent, tabs: readonly OpenableTab[]) {
+  if (event.ctrlKey || event.metaKey || event.altKey) return undefined;
+  const chosen = tabForKey(event.key);
+  return tabs.find(({ tab, unavailable }) => tab === chosen && !unavailable)?.tab;
+}
+
+function TabIcon({ tab }: { tab: ToolTab }) {
+  const Icon = toolTabIcons[tab];
+  return <Icon aria-hidden />;
+}
+
+function TabList({ tabs, open }: OpenableTabs) {
+  const heading = useId();
   return (
     <div
       role="group"
-      aria-label="Open a tab"
-      className="m-auto flex w-56 flex-col gap-1 p-4"
-      onKeyDown={(event) => {
-        const tab = tabForKey(event.key);
-        if (!tab || !tabs.includes(tab) || event.ctrlKey || event.metaKey || event.altKey) return;
-        event.preventDefault();
-        open(tab);
-      }}
+      aria-labelledby={heading}
+      data-tab-list
+      className="m-auto flex w-65 max-w-full flex-col gap-0.5 p-2"
     >
-      <p className="pb-1 text-small text-muted">Open a tab</p>
-      {tabs.map((tab) => (
-        <button
+      <h2 id={heading} className="px-2 pb-2 text-ui font-semibold">
+        Open beside the session
+      </h2>
+      {tabs.map(({ tab, unavailable }) => (
+        <Button
           key={tab}
-          type="button"
+          disabled={!!unavailable}
+          focusableWhenDisabled
+          title={unavailable}
           onClick={() => open(tab)}
-          className="flex h-8 items-center justify-between rounded-row px-2 text-left hover:bg-hover"
+          className={cx(
+            "flex min-h-8.5 items-center gap-2.5 rounded-row px-2 text-left text-ui transition-colors",
+            "[&_svg]:text-muted not-data-disabled:hover:bg-hover",
+            inlineIcon,
+            disabledLook,
+          )}
         >
-          {toolTabLabels[tab]}
+          <TabIcon tab={tab} />
+          <span className="min-w-0 flex-1 truncate">{toolTabLabels[tab]}</span>
           <KeyHint>{toolTabKeys[tab]}</KeyHint>
-        </button>
+        </Button>
       ))}
     </div>
   );
 }
 
-function AddTab({ tabs, open }: { tabs: readonly ToolTab[]; open: (tab: ToolTab) => void }) {
+function AddTab({ tabs, open }: OpenableTabs) {
   const [shown, setShown] = useState(false);
   const letters = useRef({ tabs, open });
   useLayoutEffect(() => {
@@ -172,9 +195,8 @@ function AddTab({ tabs, open }: { tabs: readonly ToolTab[]; open: (tab: ToolTab)
   useEffect(() => {
     if (!shown) return;
     const press = (event: KeyboardEvent) => {
-      const chosen = tabForKey(event.key);
-      if (!chosen || !letters.current.tabs.includes(chosen) || event.ctrlKey || event.metaKey)
-        return;
+      const chosen = openedByKey(event, letters.current.tabs);
+      if (!chosen) return;
       event.preventDefault();
       event.stopPropagation();
       setShown(false);
@@ -195,8 +217,15 @@ function AddTab({ tabs, open }: { tabs: readonly ToolTab[]; open: (tab: ToolTab)
       finalFocus={() => false}
       trigger={<IconButton label="Open a tab" icon={<Plus />} className="shrink-0" />}
     >
-      {tabs.map((tab) => (
-        <MenuItem key={tab} hint={toolTabKeys[tab]} onClick={() => choose(tab)}>
+      {tabs.map(({ tab, unavailable }) => (
+        <MenuItem
+          key={tab}
+          icon={<TabIcon tab={tab} />}
+          hint={toolTabKeys[tab]}
+          disabled={!!unavailable}
+          title={unavailable}
+          onClick={() => choose(tab)}
+        >
           {toolTabLabels[tab]}
         </MenuItem>
       ))}
@@ -239,8 +268,12 @@ export function ToolsPane({
   const noRepository =
     snapshot?.status.kind === "shown" && snapshot.status.status.repository === null;
   const key = session ? `${session.machine}:${session.id}` : "";
-  const { open: openTabs } = useArrangement(key);
-  const closedTabs = toolTabs.filter((entry) => !openTabs.includes(entry));
+  const { open: openTabs, selected: lastSelected } = useArrangement(key);
+  const unavailable = (entry: ToolTab) =>
+    noRepository && (entry === "git" || entry === "pull-request") ? noRepositoryReason : undefined;
+  const closedTabs = toolTabs
+    .filter((entry) => !openTabs.includes(entry))
+    .map((entry) => ({ tab: entry, unavailable: unavailable(entry) }));
   const wide = useToolsWide();
   const dragged = useRef<ToolTab | null>(null);
   const open = session !== null;
@@ -252,24 +285,23 @@ export function ToolsPane({
     if (!open) retireGitStore();
   }, [open]);
   const handledShows = useRef(shows);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (handledShows.current === shows) return;
     handledShows.current = shows;
-    const asked = getToolsTab();
-    if (isToolTab(asked) && !arrangementFor(key).open.includes(asked)) openToolTab(key, asked);
-  }, [shows, key]);
+    if (isToolTab(tab)) openToolTab(key, tab);
+  }, [shows, tab, key]);
   const values: ToolsTab[] = [...openTabs, ...beside.map((visual) => visual.value)];
-  const selected = values.includes(tab) ? tab : values[0];
+  const visual = beside.find((entry) => entry.value === tab);
+  const selected = visual?.value ?? lastSelected ?? values[0];
   const closeTab = (entry: ToolTab) => {
     if (entry === selected) {
       const index = values.indexOf(entry);
       const next = values[index + 1] ?? values[index - 1];
-      if (next) selectToolsTab(next);
+      if (next) showToolsTab(next);
     }
     closeToolTab(key, entry);
   };
   const openTab = (entry: ToolTab) => {
-    openToolTab(key, entry);
     showToolsTab(entry);
     requestAnimationFrame(() =>
       document
@@ -279,12 +311,13 @@ export function ToolsPane({
   };
   const items: TabItem<ToolsTab>[] = openTabs.map((value) => {
     const entry = toolsTabs.find((candidate) => candidate.value === value)!;
-    const disabled = noRepository && (value === "git" || value === "pull-request");
+    const reason = unavailable(value);
     return {
       value,
-      label: value === "browser" ? <BrowserLabel session={session} /> : entry.label,
-      disabled,
-      title: disabled ? noRepositoryReason : undefined,
+      icon: <TabIcon tab={value} />,
+      label: value === "browser" ? <BrowserLabel session={session} /> : toolTabLabels[value],
+      disabled: !!reason,
+      title: reason,
       drag: {
         draggable: true,
         onDragStart: (event) => {
@@ -303,15 +336,7 @@ export function ToolsPane({
           dragged.current = null;
         },
       },
-      after:
-        selected === value ? (
-          <IconButton
-            label={"Close " + toolTabLabels[value]}
-            icon={<X />}
-            className="-ml-1 shrink-0 [--icon-button-size:calc(var(--spacing)*6)]"
-            onClick={() => closeTab(value)}
-          />
-        ) : undefined,
+      close: { label: "Close " + toolTabLabels[value], onClose: () => closeTab(value) },
       panel: shown && selected === value ? entry.panel(session, branch, gone) : null,
     };
   });
@@ -326,13 +351,7 @@ export function ToolsPane({
             Visual: <Revealed text={visual.title} />
           </>
         ),
-        after: (
-          <IconButton
-            label={"Close visual " + title}
-            icon={<X />}
-            onClick={() => visuals.bringBack(visual)}
-          />
-        ),
+        close: { label: "Close visual " + title, onClose: () => visuals.bringBack(visual) },
         panel:
           shown && selected === visual.value ? (
             <VisualPanel key={visual.value} visuals={visuals} visual={visual} />
@@ -352,7 +371,15 @@ export function ToolsPane({
     </>
   );
   return (
-    <div className="@container flex min-h-0 flex-1 flex-col">
+    <div
+      className="@container flex min-h-0 flex-1 flex-col"
+      onKeyDown={(event) => {
+        const chosen = items.length === 0 && openedByKey(event, closedTabs);
+        if (!chosen || event.defaultPrevented) return;
+        event.preventDefault();
+        openTab(chosen);
+      }}
+    >
       <Tabs
         aria-label="Tool tabs"
         tabs={items}
@@ -361,7 +388,7 @@ export function ToolsPane({
         bar={{
           drags: desktop,
           className: barWithTabsOnTheirOwnLineWhenNarrow,
-          beside: <AddTab tabs={closedTabs} open={openTab} />,
+          beside: items.length > 0 && <AddTab tabs={closedTabs} open={openTab} />,
           end: <div className="flex shrink-0 items-center gap-1">{end}</div>,
         }}
         className={[

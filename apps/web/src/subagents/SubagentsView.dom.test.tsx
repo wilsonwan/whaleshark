@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
-import { goBack, showView } from "../history/history";
+import { currentView, getHistory, goBack, showView } from "../history/history";
 import { createMockSource, type ItemDraft } from "../sessions/mock";
 import { renderApp } from "../test/app";
 import { needing, project, session, T0 } from "../test/sessions";
@@ -20,7 +20,15 @@ const run: ItemDraft = {
 };
 const finished: ItemDraft = { ...run, id: "old", name: "Planner", status: "done" };
 
-const summary = /^Subagents\b/;
+const listed = () => {
+  const card = screen.getByRole("complementary", { name: "Session summary" });
+  const heading = within(card).queryByRole("heading", { name: "Subagents" });
+  return heading
+    ? within(heading.parentElement!.parentElement!)
+        .getAllByRole("button")
+        .map((line) => line.getAttribute("aria-label") ?? line.textContent?.trim())
+    : [];
+};
 
 function start() {
   const source = createMockSource({
@@ -48,14 +56,21 @@ test("the session menu offers Continue in and the subagents, running ones first,
   const stopSubagent = vi.spyOn(source, "stopSubagent");
   await act(async () => showView({ kind: "session", id: "c" }));
   await screen.findByRole("region", { name: "Conversation" });
-  expect(screen.queryByRole("button", { name: summary })).toBeNull();
+  expect(listed()).toEqual([]);
 
   await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Continue in…" }));
   const page = await screen.findByRole("region", { name: "Continue in" });
   expect(within(page).getByText("Coming soon")).toBeTruthy();
   act(() => goBack());
   expect(screen.queryByRole("region", { name: "Continue in" })).toBeNull();
-  expect(await screen.findByRole("button", { name: "Subagents 2 running" })).toBeTruthy();
+  await waitFor(() =>
+    expect(listed()).toEqual([
+      "Writer, Working",
+      "Read the change, Running",
+      "Tester, Idle",
+      "1 more",
+    ]),
+  );
 
   await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Show subagents" }));
   expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
@@ -95,7 +110,7 @@ test("the session menu offers Continue in and the subagents, running ones first,
   ).toBeGreaterThan(0);
 });
 
-test("the summary counts the subagents that run or wait, those the conversation has not loaded included", async () => {
+test("the summary names the subagents that wait, run and are done, those the conversation has not loaded included, and opens each", async () => {
   const messages = Array.from({ length: 60 }, (_, index): ItemDraft => ({
     id: `u${index}`,
     kind: "user",
@@ -115,21 +130,27 @@ test("the summary counts the subagents that run or wait, those the conversation 
   });
   const { user } = renderApp({ source });
   await act(async () => showView({ kind: "session", id: "a" }));
-  const line = await screen.findByRole(
-    "button",
-    { name: "Subagents 2 running, 1 needs you" },
-    { timeout: 3000 },
-  );
+  const first = ["Tester, Needs you: Approval", "Writer, Working", "Read the change, Running"];
+  await waitFor(() => expect(listed()).toEqual([...first, "2 more"]), { timeout: 3000 });
   const conversation = screen.getByRole("region", { name: "Conversation" });
   expect(within(conversation).queryByText("Planner")).toBeNull();
 
-  await user.click(line);
+  await user.click(screen.getByRole("button", { name: "2 more" }));
   expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
   const view = await screen.findByRole("region", { name: "Subagents" });
   await within(view).findByText("Planner");
   expect(within(view).getAllByRole("article")).toHaveLength(5);
 
   act(() => source.put({ sessions: [session("b", { parent: "a", title: "Writer" })] }));
-  expect(screen.getByRole("button", { name: "Subagents 1 running, 1 needs you" })).toBe(line);
+  expect(listed().slice(0, 2)).toEqual(["Tester, Needs you: Approval", "Read the change, Running"]);
   expect(within(view).getAllByRole("article")).toHaveLength(5);
+
+  await user.click(screen.getByRole("button", { name: "Read the change, Running" }));
+  expect(
+    within(view)
+      .getByRole("button", { name: /^Reviewer Read the change/ })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Tester, Needs you: Approval" }));
+  expect(currentView(getHistory())).toEqual({ kind: "session", id: "c" });
 });

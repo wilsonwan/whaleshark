@@ -200,6 +200,35 @@
   content-visibility: auto;
   contain-intrinsic-size: auto calc(var(--spacing) * 13.5);
   overflow-clip-margin: 6px;
+  anchor-scope: --session-title;
+}
+
+.session-title {
+  anchor-name: --session-title;
+}
+
+.after-session-title {
+  inset-inline-end: calc(var(--spacing) * 20);
+
+  @supports (anchor-name: --a) {
+    inset-inline: anchor(--session-title end) auto;
+  }
+}
+
+@container (height < 340px) {
+  .session-lists {
+    display: block;
+    overflow: hidden auto;
+  }
+
+  .session-lists > :first-child,
+  .session-lists > :first-child > [data-viewport],
+  .session-lists > [data-drawers],
+  .session-lists [data-drawer-panel] {
+    height: auto;
+    max-height: none;
+    overflow: visible !important;
+  }
 }
 
 .session-card:has(.quick-actions):is(:hover, :has(:focus-visible), [data-actions]) {
@@ -208,6 +237,7 @@
   }
   .row-marks {
     visibility: hidden;
+    min-width: calc(var(--spacing) * 19);
   }
 }
 
@@ -501,6 +531,10 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  [role="tab"]:not(:hover, :focus-visible, [data-active]) + .tab-close:not(:hover, :focus-visible) {
+    opacity: 0;
+  }
+
   [role="tab"]:not(:hover, :focus) + .terminal-close:not(:hover, :focus) {
     opacity: 0;
   }

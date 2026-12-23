@@ -6,11 +6,11 @@ import { directorySummary, machineDescription } from "../connection";
 import { plainText } from "../git/paths";
 import { ProjectIcon } from "../projects";
 import { Badge } from "../ui/Badge";
-import { cx } from "../ui/classes";
+import { cx, openInSidebar } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { SourceMachine } from "./data";
 import { useIssueLink } from "./issue-link";
-import { sentenceOf, stateText, TitleText, type Sentence } from "./look";
+import { Dot, sentenceOf, stateText, TitleText, type Sentence } from "./look";
 import { requestLabels, type Section, type Session, type SummaryKind } from "./model";
 import { useOrigin } from "./Origin";
 import { pullRequestLook, pullRequestMark } from "./pull-request-look";
@@ -45,22 +45,6 @@ export function rowTime(session: Session, section: Section, now: number): string
 
 function waitingText(session: Session, kind: SummaryKind) {
   return `A subagent needs you: ${requestLabels[kind]}. This session: ${stateText(session)}`;
-}
-
-const dots = {
-  asks: "bg-highlight-icon",
-  working: "bg-accent opacity-40 motion-safe:animate-breathe",
-  unread: "bg-accent",
-};
-
-function Dot({ look, title }: { look: keyof typeof dots; title: string }) {
-  return (
-    <span
-      title={title}
-      data-mark={look}
-      className={cx("mx-0.75 size-2 shrink-0 rounded-full", dots[look])}
-    />
-  );
 }
 
 function StateMark({ session, waiting, offline, section, now }: RowLookProps) {
@@ -137,7 +121,7 @@ const rowBase =
   "flex w-full min-w-0 flex-col gap-0.5 rounded-(--sidebar-radius) px-(--sidebar-pad) py-1.75 text-left transition-colors outline-offset-[-2px]";
 function rowLook(current: boolean, selected = false) {
   if (selected) return "bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent-border)]";
-  return current ? "bg-chosen shadow-[0_1px_5px_rgb(0_0_0/0.08)]" : "group-hover/card:bg-hover";
+  return current ? openInSidebar : "group-hover/card:bg-hover";
 }
 
 interface RowLookProps {
@@ -379,14 +363,17 @@ export function SessionRow({
       )}
     >
       <TitleLine {...look}>
-        <span
-          className={cx(
-            "min-w-0 flex-1 truncate text-ui",
-            stands && "font-semibold",
-            session.title ? "text-primary" : "text-muted",
-          )}
-        >
-          <TitleText title={session.title} />
+        <span className="flex min-w-0 flex-1">
+          <span
+            className={cx(
+              "session-title min-w-0 truncate text-ui",
+              subagents && "me-5",
+              stands && "font-semibold",
+              session.title ? "text-primary" : "text-muted",
+            )}
+          >
+            <TitleText title={session.title} />
+          </span>
         </span>
         {subagents?.open && subagents.elsewhere && (
           <span className="text-meta text-muted">In other lists</span>

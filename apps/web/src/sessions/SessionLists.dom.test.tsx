@@ -299,6 +299,45 @@ describe("sidebar", () => {
     expect(screen.queryByRole("button", { name: /^Archived/ })).toBeNull();
   });
 
+  test("Earlier, Snoozed and Archived stand together below the list, and the arrow keys go through both in order", async () => {
+    const { user } = start([
+      session("a", { title: "Fresh" }),
+      session("b", { title: "Quiet", lastActivity: T0 - 3 * day }),
+      session("c", { title: "Asleep", snoozedUntil: T0 + hour }),
+      session("d", { title: "Old", archivedAt: T0 - hour }),
+    ]);
+    const drawers = document.querySelector<HTMLElement>("[data-drawers]")!;
+    expect(
+      within(drawers)
+        .getAllByRole("button")
+        .map((drawer) => drawer.textContent),
+    ).toEqual(["Earlier1", "Snoozed1", "Archived1"]);
+    expect(drawers.contains(list("Sessions"))).toBe(false);
+    await user.click(earlier());
+    expect(titles("Earlier")).toEqual(["Quiet"]);
+    expect(titles("Sessions")).toEqual(["Fresh"]);
+    expect(getLayout().state.drawer).toBe("earlier");
+    act(() => row("Fresh").focus());
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(row("Quiet"));
+  });
+
+  test("the open page is marked like an open session", async () => {
+    const { user } = start([session("a", { title: "Fresh" })]);
+    const marked = () =>
+      within(sidebar())
+        .getAllByRole("button")
+        .filter((entry) => entry.getAttribute("aria-current") === "page")
+        .map((entry) => entry.getAttribute("aria-label") ?? entry.textContent?.replace(/\d+$/, ""));
+    for (const page of ["Forge", "Bots", "Automations", "Usage"]) {
+      await user.click(within(sidebar()).getByRole("button", { name: page }));
+      expect(marked()).toEqual([page]);
+    }
+    await user.click(row("Fresh"));
+    expect(marked()).toHaveLength(1);
+    expect(marked()[0]).toMatch(/^Fresh/);
+  });
+
   test("drawers open and close, one at a time, and are kept in storage", async () => {
     const { user } = start([
       session("a", { title: "Asleep", snoozedUntil: T0 + hour }),

@@ -133,7 +133,7 @@ test("pull requests and issues show their state and open their tab", async () =>
   const link = within(card()!).getByRole("button", { name: "Pull request #7, merged" });
   expect(link.querySelector('[data-icon="merged"]')).toBeTruthy();
   await user.click(link);
-  expect(selectedTool()).toBe("Pull request");
+  expect(selectedTool()).toBe("PRs");
 });
 
 test("the button hides the card for every session, warns while the context is nearly full, and the choice is kept", async () => {
@@ -198,7 +198,7 @@ test("the tightest limit of the agent shows what is left, and opens Usage", asyn
 });
 
 test("in a page with no room the button opens the same over the page, the menu holds the messages, and the card goes beside the text where it fits", async () => {
-  expect([1039, 1040, 1591, 1592].map(placeFor)).toEqual([
+  expect([795, 796, 1591, 1592].map(placeFor)).toEqual([
     "over",
     "beside, text moved",
     "beside, text moved",
