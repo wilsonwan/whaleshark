@@ -11,6 +11,7 @@ import { checkReleaseFolder } from "./release-contents.ts";
 import { limits, signatureName, smallFile, sumsName } from "./release-files.ts";
 import { keyNames } from "./release-key.ts";
 import { releaseKind } from "./release-manifest.ts";
+import { shownFailure } from "./step-failure.ts";
 import { testSignature } from "./test-release-signature.ts";
 
 type Log = (line: string) => void;
@@ -23,12 +24,12 @@ function signStable(folder: string, key: string) {
 
 function signWithThrowawayNightlyKey(folder: string, version: string, key: string, root: string) {
   const path = join(root, "throwaway");
-  const { status } = spawnSync(
+  const result = spawnSync(
     "ssh-keygen",
     ["-q", "-t", "ed25519", "-N", "", "-C", namespaces.nightly, "-f", path],
-    { stdio: "ignore" },
+    { stdio: ["ignore", "ignore", "pipe"] },
   );
-  if (status !== 0) throw new Error("Could not make a throwaway nightly key.");
+  if (result.status !== 0) throw shownFailure("Could not make a throwaway nightly key.", result);
   copyFileSync(path + ".pub", key);
   signNightly(folder, version, readFileSync(path, "utf8"));
 }
