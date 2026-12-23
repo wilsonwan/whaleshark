@@ -76,7 +76,14 @@ export function AllList({
   const search = useRef<HTMLInputElement>(null);
   const valid = filterFor(tab, fields);
   const show = tab === "runs" ? undefined : showOf(fields);
-  const people = usePeople(source, projects, tab, show === "everything", round);
+  const people = usePeople(
+    source,
+    projects,
+    tab,
+    show === "everything" &&
+      (tab === "pullRequests" || Object.values(results).some(({ state }) => state === "read")),
+    round,
+  );
 
   /** With `quiet` the rows stay until they are read again, and a project of several pages keeps its. */
   function load(
@@ -246,7 +253,7 @@ export function AllList({
       (!whole || around.known) &&
       (show !== "everything" || people.known),
   );
-  const chosen = view.item === undefined ? preview : view;
+  const keyOf = (item?: ForgeView) => item?.item && item.project + "/" + item.item;
   const only = seen.size === 1 ? [...seen.values()][0] : undefined;
   useLayoutEffect(() => {
     if (view.all === "default" && !open && settled && only && !failures.length && !accounts.size)
@@ -280,7 +287,8 @@ export function AllList({
       <RowList
         tab={tab}
         count={rows.length}
-        chosen={chosen && chosen.project + "/" + chosen.item}
+        chosen={keyOf(view)}
+        previewed={keyOf(preview)}
         groups={groups}
         moreOpen={
           settled &&

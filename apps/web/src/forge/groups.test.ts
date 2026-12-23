@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { Project } from "../sessions";
-import { groupRows } from "./groups";
+import { endedShown, groupRows, withAround } from "./groups";
 import type { Row, Tab } from "./navigation";
 import type { Show } from "./show";
 
@@ -69,5 +69,33 @@ test("runs that go on come before those that ended", () => {
   expect(groups.map((g) => [g.title, g.items.length])).toEqual([
     ["Running", 2],
     ["Earlier", 1],
+  ]);
+});
+
+test("what is read beside an open list joins it once, and only the last ended ones", () => {
+  const found = (number: number, state: string, updatedAt = number) => ({
+    row: { number, state, title: "t", author: { login: "me" }, updatedAt } as unknown as Row,
+    project,
+    repository: "o/r",
+  });
+  const ended = Array.from({ length: 15 }, (_, i) => found(100 + i, "merged"));
+  const rows = withAround(
+    [found(5, "open"), found(3, "open")],
+    { ...people, asked: [found(5, "open"), found(4, "open")], known: true },
+    { mine: [found(1, "open")], ended: [found(3, "closed"), ...ended], known: true },
+    "updated",
+    { repository: "o/r", row: found(4, "merged", 200).row },
+  );
+  expect(rows.map(({ row }) => row.number)).toEqual([
+    5,
+    3,
+    1,
+    4,
+    ...Array.from({ length: endedShown - 1 }, (_, i) => 114 - i),
+  ]);
+  const groups = groupRows(rows, { ...prs, total: 40, around: { mineTotal: 12, endedTotal: 90 } });
+  expect(groups.map((g) => [g.title, g.count])).toEqual([
+    ["Yours", "12"],
+    ["Merged and closed", "90"],
   ]);
 });

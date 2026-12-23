@@ -13,7 +13,7 @@ import { displayTitle, sinceText, useSourceState, type Project } from "../sessio
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { useHoverCard } from "../ui/hover-card";
-import { moveAmongRows } from "../ui/ListDetail";
+import { moveAmongRows, useListBeside } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
 import { SectionHeading } from "../ui/SectionHeading";
 import type { Grouped } from "./groups";
@@ -178,7 +178,8 @@ export function RowList({
   groups,
   count,
   listRef,
-  chosen,
+  chosen: opened,
+  previewed,
   moreOpen,
   moreEnded,
 }: {
@@ -188,10 +189,14 @@ export function RowList({
   listRef?: Ref<HTMLUListElement>;
   /** The key of the item shown beside the list. */
   chosen?: string;
+  /** The key of the item that stands beside the list without being opened, where there is room. */
+  previewed?: string;
   /** What follows the open items, and what follows those that ended. */
   moreOpen?: ReactNode;
   moreEnded?: ReactNode;
 }) {
+  const beside = useListBeside();
+  const chosen = opened ?? (beside ? previewed : undefined);
   const [used, setUsed] = useState(chosen);
   const [before, setBefore] = useState(chosen);
   if (chosen !== before) {

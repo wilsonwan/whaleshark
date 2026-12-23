@@ -86,7 +86,13 @@ export function List({
     ?.projects.find((p) => p.id === view.project && p.machine === view.machine);
   const show = tab === "runs" ? undefined : showOf(fields);
   const [round, setRound] = useState(firstRound);
-  const people = usePeople(source, project ? [project] : [], tab, show === "everything", round);
+  const people = usePeople(
+    source,
+    project ? [project] : [],
+    tab,
+    show === "everything" && (tab === "pullRequests" || !!page),
+    round,
+  );
   const settled = !!page && page.fields === fields;
   const whole = settled && show === "everything" && !narrowed(valid);
   const around = useAround(
@@ -280,7 +286,8 @@ export function List({
           tab={tab}
           listRef={list}
           count={rows.length}
-          chosen={(shown.item === undefined ? preview : shown)?.item}
+          chosen={shown.item}
+          previewed={preview?.item}
           groups={groups}
           moreOpen={more}
           moreEnded={

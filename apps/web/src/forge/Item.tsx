@@ -21,7 +21,8 @@ import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { useListBeside } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
-import { registerActions, repositoryKey, showListOf } from "./navigation";
+import { reuseAnswersMs } from "./all-reads";
+import { registerActions, repositoryKey, sameItem, showListOf, type ForgeView } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
 import { IconButton } from "../ui/IconButton";
@@ -36,6 +37,23 @@ import { Run } from "./Run";
 import type { Reply } from "./source";
 
 type Detail = ForgeIssue | ForgePullRequest | ForgeRun;
+interface Read {
+  source: Reply<"issue" | "pullRequest" | "run">;
+  row: Detail;
+  repository: string;
+}
+
+let previewed: (Read & { view: ForgeView; at: number }) | undefined;
+
+/** What was read of an item while it stood beside the list, for its page once it is opened. */
+function takePreviewed(view: ForgeView) {
+  const taken = previewed;
+  previewed = undefined;
+  return taken && sameItem(taken.view, view) && Date.now() - taken.at < reuseAnswersMs
+    ? taken
+    : undefined;
+}
+
 export type WatchLinks = Pick<ForgePullRequest, "sessions" | "number" | "state"> &
   Pick<Reply<"pullRequest">, "repository">;
 export function Item({
@@ -53,13 +71,18 @@ export function Item({
   const besideList = useListBeside();
   const { forge, view, redirect, scoped } = access;
   const backShown = !scoped && !besideList;
-  const [detail, setDetail] = useState<{
-    source: Reply<"issue" | "pullRequest" | "run">;
-    row: Detail;
-    revision: number;
-    repository: string;
-    verify: Verify;
-  }>();
+  const [detail, setDetail] = useState<(Read & { revision: number; verify: Verify }) | undefined>(
+    () => {
+      const taken = access.preview || scoped ? undefined : takePreviewed(view);
+      if (!taken) return;
+      const { source, row, repository } = taken;
+      return { source, row, repository, revision: 1, verify: verifyItem(forge, source) };
+    },
+  );
+  const readAt = useRef(0);
+  useEffect(() => {
+    if (access.preview && detail) previewed = { ...detail, view, at: readAt.current };
+  }, [access.preview, detail, view]);
   const expectedRepository = useRef(view.repository);
   const [job, selectJob] = useState(view.job);
   const [mismatch, setMismatch] = useState(false);
@@ -152,6 +175,7 @@ export function Item({
           return;
         }
         expectedRepository.current = repository;
+        readAt.current = Date.now();
         setMismatch(false);
         setDetail({
           source: result,
@@ -185,7 +209,7 @@ export function Item({
   const startable = row && !("jobs" in row);
   const issue = row && "stateReason" in row;
   const loadItem = useEffectEvent(() => {
-    read();
+    if (!detail) read();
   });
   useLayoutEffect(() => {
     loadItem();
