@@ -642,6 +642,14 @@ internal class Shell(
         }
     }
 
+    private suspend fun changeKeys(change: suspend () -> Unit) {
+        try {
+            withContext(Dispatchers.IO) { change() }
+        } catch (_: Exception) {
+            message.value = "Some host keys could not be removed."
+        }
+    }
+
     suspend fun edit(
         old: MachineEntry,
         form: Form?,
@@ -670,16 +678,13 @@ internal class Shell(
                     ?.takeIf { moved }
                     ?.let { remember(seen + (old.id to it.copy(server = null))) }
                 if (next == null) added.remove(old.id)
+                changeKeys {
+                    if (next == null && server != null) known.remember(server, pins(old))
+                }
                 publish(updated)
-                try {
-                    val kept = if (next == null && server != null) pins(old) else emptyMap()
-                    withContext(Dispatchers.IO) {
-                        if (moved) lists.drop(old.id)
-                        if (server != null) known.remember(server, kept)
-                        for (address in forget) known.forget(old.id, address)
-                    }
-                } catch (_: Exception) {
-                    message.value = "Some host keys could not be removed."
+                changeKeys {
+                    if (moved) lists.drop(old.id)
+                    for (address in forget) known.forget(old.id, address)
                 }
                 null
             }
