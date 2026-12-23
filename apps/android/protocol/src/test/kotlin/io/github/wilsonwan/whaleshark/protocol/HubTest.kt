@@ -54,8 +54,8 @@ class HubTest {
     @Test
     fun everyStateIsRead() {
         val read = results("hub.subscribe").map { Hub.subscribe().method.result(it) }
-        assertEquals(listOf(null, KILN, KILN, KILN, KILN), read.map { it.hub })
-        assertEquals("cannot", read[3].link?.message?.split(' ')?.get(2))
+        assertEquals(listOf(null) + List(6) { KILN }, read.map { it.hub })
+        assertEquals("cannot", read[5].link?.message?.split(' ')?.get(2))
         val hub = read.last()
         assertEquals("Lamp", hub.members?.single()?.name)
         assertEquals("Old laptop", hub.removed.single().name)

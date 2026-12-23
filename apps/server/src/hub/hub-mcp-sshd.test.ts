@@ -1,12 +1,12 @@
 import type { ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { httpDocs, serveDocs } from "../mcp/http-docs.ts";
 import { holder, registerPhoneHooks, sshd, withoutSshd } from "../phones/test-phones-sshd.ts";
 import { sshPortVariable } from "../phones/test-sshd.ts";
-import { connect, dataDir, start, stop } from "../test-session-server.ts";
-import type { ProtocolClient } from "../test-support.ts";
+import { connect, dataDir, root, start, stop } from "../test-session-server.ts";
+import { connectProtocolClient, startTestServer, type ProtocolClient } from "../test-support.ts";
 import { hubMcpWord, hubSocketName } from "./program.ts";
 
 const [lampId, deskId, kilnId] = ["1", "2", "3"].map(
@@ -19,13 +19,16 @@ let docs: Awaited<ReturnType<typeof httpDocs>>;
 
 const startHub = () => start("phones", { [sshPortVariable]: String(sshd.port) });
 
-async function chooseItself(app: ProtocolClient): Promise<void> {
+async function serverId(app: ProtocolClient): Promise<string> {
   const { entities } = await app.client.call("directory.subscribe", {});
-  const machine = entities.find(({ kind }) => kind === "machine");
-  if (machine?.kind !== "machine") throw new Error("The directory has no machine");
+  for (const entity of entities) if (entity.kind === "machine") return entity.data.serverId!;
+  throw new Error("The directory has no machine");
+}
+
+async function chooseItself(app: ProtocolClient): Promise<void> {
   const stamp = { at: Date.now(), count: 1, by: "test" };
   await app.client.call("savedSettings.put", {
-    settings: [{ name: "hub.computer", value: machine.data.serverId!, stamp }],
+    settings: [{ name: "hub.computer", value: await serverId(app), stamp }],
   });
 }
 
@@ -159,5 +162,70 @@ describe.skipIf(withoutSshd)("MCP servers of the hub over SSH", { timeout: 90_00
     expect(docs.received).toEqual([]);
     expect(existsSync(join(dataDir, "hub-mcp"))).toBe(false);
     expect(readdirSync(dataDir)).toContain(hubSocketName);
+  });
+
+  test("a session on another computer uses a server of the hub through its own server", async () => {
+    await startHub();
+    const app = await connect();
+    await chooseItself(app);
+    const data = join(root, "other-data");
+    const otherHome = join(root, "other-home");
+    mkdirSync(join(otherHome, "shop"), { recursive: true, mode: 0o700 });
+    const other = startTestServer("sessions", ["run", "--data-dir", data], {
+      env: { HOME: otherHome, WHALESHARK_FAKE_PACED: "0", WHALESHARK_TERMINAL_HOST: "detached" },
+    });
+    await other.waitForLog(/^Listening on /m);
+    const desk = await connectProtocolClient(join(data, "server.sock"));
+    try {
+      const [hub, computer] = [await serverId(app), await serverId(desk)];
+      const stamp = { at: Date.now(), count: 2, by: "test" };
+      await desk.client.call("savedSettings.put", {
+        settings: [{ name: "hub.computer", value: hub, stamp }],
+      });
+      const { key: publicKey } = await desk.client.call("hub.key", { hub });
+      const admitted = await app.client.call("hub.admit", {
+        computer,
+        name: "Desk",
+        key: publicKey,
+      });
+      if (admitted.state !== "admitted") throw new Error(JSON.stringify(admitted));
+      const [type, encoded] = sshd.hostKey.split(" ") as [string, string];
+      const { user, addresses } = admitted;
+      await desk.client.call("hub.join", { hub, user, addresses, hostKeys: [{ type, encoded }] });
+      const server = await addDocs(app, [computer]);
+
+      const path = join(otherHome, "shop");
+      const { project } = await desk.client.call("projects.add", { path });
+      await desk.client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+      const startSession = async () => {
+        const { session } = await desk.client.call("sessions.start", {
+          project: project.id,
+          agent: "fake",
+        });
+        await desk.client.call("sessions.send", { session: session.id, text: "tools-relay" });
+      };
+      await startSession();
+      await expect
+        .poll(() => docs.received.map(({ body }) => body?.method), { timeout: 15_000 })
+        .toContain("tools/list");
+      const { mcpHere } = await desk.client.call("hub.subscribe", {});
+      expect(mcpHere).toMatchObject({
+        state: "open",
+        servers: [{ id: server, name: "tickets", status: "ok" }],
+      });
+      expect(docs.received.every(({ headers }) => headers.authorization === key)).toBe(true);
+      expect(other.stderr() + JSON.stringify([mcpHere, desk.events])).not.toContain(key);
+
+      const asked = docs.received.length;
+      await app.client.call("hub.mcpShare", { server, computers: [] });
+      await expect
+        .poll(async () => (await desk.client.call("hub.subscribe", {})).mcpHere?.servers)
+        .toEqual([]);
+      await startSession();
+      await expect.poll(() => other.stderr()).toMatch(/Started the session[^]*Started the session/);
+      expect(docs.received.slice(asked).filter(({ method }) => method !== "DELETE")).toEqual([]);
+    } finally {
+      desk.close();
+    }
   });
 });

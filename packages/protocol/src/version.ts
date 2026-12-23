@@ -1,7 +1,7 @@
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
-import { hubFeature } from "./hub.ts";
+import { hubFeature, hubMcpFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import type { Hello } from "./messages.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
@@ -78,6 +78,7 @@ export const androidAppName = "whaleshark-android";
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
+ * `hub-mcp`: it runs MCP servers for the others as the hub, and uses the ones of its hub.
  * `image-read`: it gives images of messages, files and changes with `images.read`.
  */
 export const serverFeatures: readonly string[] = [
@@ -108,6 +109,7 @@ export const serverFeatures: readonly string[] = [
   gitFoldersFeature,
   gitHubRepositoriesFeature,
   hubFeature,
+  hubMcpFeature,
   imageReadFeature,
 ];
 

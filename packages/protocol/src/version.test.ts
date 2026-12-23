@@ -97,6 +97,7 @@ describe("compatibility", () => {
       "git-folders",
       "github-repositories",
       "hub",
+      "hub-mcp",
       "image-read",
     ]);
   });

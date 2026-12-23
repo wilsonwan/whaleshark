@@ -72,6 +72,10 @@ export class McpList {
     return server && this.#listed(server);
   }
 
+  names(): string[] {
+    return Array.from(this.#servers.values(), ({ name }) => name);
+  }
+
   transport(id: string) {
     return this.#servers.get(id)?.transport;
   }

@@ -96,6 +96,7 @@ function setup(
     turnEnded?: (session: string) => void;
     signInSeen?: SessionsOptions["signInSeen"];
     onEnvironment?: () => void;
+    prepareTools?: SessionsOptions["prepareTools"];
     variables?: SessionsOptions["variables"];
     attachments?: Partial<AttachmentsOptions>;
   } = {},
@@ -127,6 +128,7 @@ function setup(
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
     ...(options.signInSeen && { signInSeen: options.signInSeen }),
     ...(options.variables ? { variables: options.variables } : {}),
+    ...(options.prepareTools && { prepareTools: options.prepareTools }),
     db,
     directory,
     adapters: [{ ...test.adapter, reopenMode: options.reopenMode }],
@@ -895,6 +897,17 @@ describe("paging", () => {
       (sessions.fetch({ session: id }).items as TimelineItem[]).map((item) => item.seq),
     ).toEqual([1]);
   });
+});
+
+test("a session starts also when its tools could not be prepared", async () => {
+  const { running, opened, logs, state } = setup({
+    capabilities: { relayedServers: true },
+    prepareTools: () => Promise.reject(new Error("spawn EAGAIN")),
+  });
+  const id = await running();
+  expect(opened).toHaveLength(1);
+  expect(state(id)).toBe("working");
+  expect(logs).toContain("Could not prepare the tools of a session: spawn EAGAIN");
 });
 
 test("only the end of a committed turn triggers the pull request refresh", async () => {

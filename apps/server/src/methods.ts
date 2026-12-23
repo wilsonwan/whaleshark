@@ -502,6 +502,7 @@ function serverHandlers(
     turnEnded: (session) => pullRequests.after(session, "turn"),
     signInSeen: (agent, seen) => checks.saw(agent, seen),
     tools: sessionTools,
+    prepareTools: () => hub.prepareMcp(),
     db: parts.db,
     directory: parts.directory,
     adapters: options.adapters,
@@ -844,7 +845,7 @@ function serverHandlers(
   parts.onStop(async () => gitHubSignIn.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
   favorites.load();
-  hub.serveMcp({
+  const hubServers = hub.serveMcp({
     list: mcp.list,
     environment: () => environments.get(),
     processes: parts.processes,
@@ -852,6 +853,7 @@ function serverHandlers(
   });
   sessionTools.relay?.({
     list: mcp.list,
+    hub: hubServers,
     used: (server) => hub.mcpUsed(server),
     folder: (session) => gitTargets.workingFolder({ session }),
     trusted: (project) => projects.get(project)?.trust === "trusted",

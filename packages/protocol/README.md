@@ -1080,6 +1080,17 @@ Both sides send one JSON object on each line. The hub starts with the servers th
 - The hub passes on tools only. It refuses questions from a server, and offers no prompts and no resources.
 - A program runs in an empty folder of its own, with the environment of the account and what its entry says.
 
+#### On a computer that joined
+
+A server announces `hub-mcp` when it can use the servers of its hub, and offer its own as the hub. `mcpHere` in the state of `hub.subscribe` gives what this computer may use, as the hub last said. It is absent on the hub itself and without a hub.
+
+- A session gets each server under its name with `hub-` in front, when it starts. A start waits up to 3 seconds for the hub. Without the hub the session starts without these servers, and has one notice that names them.
+- `taken`: a server of this computer has or had the name, or one that an agent may take for it. The one on the hub is then left out here, because an agent may remember that a person allowed the tools of that name.
+- `hub.mcpLeaveOut` leaves a server out for the computer, a project or an agent. It also ends in sessions that run.
+- `hub.mcpMove` says that a server on the hub takes the place of one of this computer. The computer waits until the one on the hub gives it its tools, and then switches its own off. `moved` keeps both ids until the own one is switched on again, or the one on the hub is gone.
+- `state` is `old` when the hub does not know the word `hub-mcp`, with a sentence about updating. The computer sends `{"do":"end","session":0}` first, because an earlier hub answers only once it has read a line.
+- When another hub is chosen, all of this starts empty.
+
 ### Following
 
 `hub.follow` gives what the hub keeps, in the order of `seq`, and sends each later notice as `hub.notices`. A phone that comes back gives the `epoch` and the last `seq` it has, and gets what is newer. The `epoch` changes when the server starts, and the phone then gets everything that is kept. So a phone tells notices apart by their `id`, which is the same in `notifications.sent` of the computer itself. A `needs-you` notice only says that there is a request. The phone connects to that computer to read and answer it.

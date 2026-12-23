@@ -111,6 +111,15 @@ export class Member {
     this.#cancel();
   }
 
+  /** How this computer reaches the hub with its key in `folder`, once it joined. */
+  get way(): Way | undefined {
+    return this.#isHub ? undefined : this.#way;
+  }
+
+  get folder(): string {
+    return this.#folder;
+  }
+
   get link(): HubLink | undefined {
     if (this.#hub === null || this.#isHub) return undefined;
     const link = { ...(this.#key && { key: this.#key }) };
