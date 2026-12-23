@@ -1,4 +1,4 @@
-import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { settingsEntityId, type Entity } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
@@ -172,7 +172,7 @@ describe("General page", () => {
     expect(titles).toEqual(["Appearance", "Sidebar", "Confirmations"]);
     expect(within(dialog).queryByText(/kept on this machine/)).toBeNull();
     const sidebar = within(dialog).getByRole("region", { name: "Sidebar" });
-    expect(within(sidebar).getByRole("combobox", { name: "Group sessions by" })).toBeTruthy();
+    expect(within(sidebar).queryByRole("combobox")).toBeNull();
     const group = within(dialog).getByRole("region", { name: "Confirmations" });
     expect(
       within(group)

@@ -1,1 +1,7 @@
-export { readSavedSetting, renameComputer, writeSavedSetting } from "./store";
+export {
+  readSavedSetting,
+  renameComputer,
+  resetSavedSettings,
+  useSavedSetting,
+  writeSavedSetting,
+} from "./store";

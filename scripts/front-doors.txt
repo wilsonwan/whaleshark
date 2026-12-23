@@ -588,7 +588,6 @@ machines/context.tsx <- start/GettingStarted.tsx
 machines/context.tsx <- test/connection-notice.tsx
 machines/fields.ts <- desktop/server.ts
 machines/filter.tsx <- palette/CommandPalette.tsx
-machines/filter.tsx <- sessions/SessionLists.tsx
 machines/interface.ts <- connection/ConnectionHelp.tsx
 machines/interface.ts <- connection/ServerSetup.tsx
 machines/interface.ts <- connection/check.test.ts
@@ -823,7 +822,6 @@ saved-settings/store.ts <- help/WhatsNew.dom.test.tsx
 saved-settings/store.ts <- help/notes.ts
 saved-settings/store.ts <- layout/layout.dom.test.ts
 saved-settings/store.ts <- layout/layout.ts
-saved-settings/store.ts <- machines/workspace.dom.test.tsx
 saved-settings/store.ts <- new-session/NewSessionView.tsx
 saved-settings/store.ts <- new-session/WorktreeChoice.tsx
 saved-settings/store.ts <- notifications/Notifications.dom.test.tsx
@@ -837,15 +835,12 @@ saved-settings/store.ts <- read-aloud/ReadAloudButton.tsx
 saved-settings/store.ts <- read-aloud/choice.ts
 saved-settings/store.ts <- schedules/Schedules.dom.test.tsx
 saved-settings/store.ts <- sessions/SessionLists.dom.test.tsx
-saved-settings/store.ts <- sessions/SessionLists.tsx
 saved-settings/store.ts <- sessions/Subagents.dom.test.tsx
 saved-settings/store.ts <- settings/ConversationPage.tsx
 saved-settings/store.ts <- settings/DictationPage.tsx
-saved-settings/store.ts <- settings/GeneralPage.tsx
 saved-settings/store.ts <- settings/MachineWorktrees.tsx
 saved-settings/store.ts <- settings/NotificationsPage.tsx
 saved-settings/store.ts <- settings/ReadAloudPage.tsx
-saved-settings/store.ts <- settings/SettingsWindow.dom.test.tsx
 saved-settings/store.ts <- settings/SidebarEntriesSetting.tsx
 saved-settings/store.ts <- settings/SpeechPlace.tsx
 saved-settings/store.ts <- settings/Voice.dom.test.tsx
@@ -855,7 +850,6 @@ saved-settings/store.ts <- shell/sidebar-entries.dom.test.ts
 saved-settings/store.ts <- shell/sidebar-entries.ts
 saved-settings/store.ts <- start/progress.ts
 saved-settings/store.ts <- terminals/TerminalPane.dom.test.tsx
-saved-settings/store.ts <- test/dom-setup.ts
 saved-settings/store.ts <- theme/appearance.dom.test.ts
 saved-settings/store.ts <- theme/appearance.ts
 saved-settings/store.ts <- theme/scheme.ts

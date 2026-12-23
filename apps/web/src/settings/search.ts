@@ -18,7 +18,6 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Message text", terms: "size" },
   { page: "general", name: "Code font", terms: "monospace" },
   { page: "general", name: "Code size" },
-  { page: "general", name: "Group sessions by", terms: "sidebar" },
   ...Object.values(confirmations).map(({ name }) => ({
     page: "general" as const,
     name,

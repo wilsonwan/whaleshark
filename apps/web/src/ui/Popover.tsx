@@ -1,4 +1,5 @@
 import { Popover as BasePopover } from "@base-ui/react/popover";
+import { cx } from "./classes";
 import type { ReactElement, ReactNode } from "react";
 
 export interface PopoverProps {
@@ -8,6 +9,8 @@ export interface PopoverProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   side?: "top" | "bottom";
+  align?: "start" | "end";
+  size?: "small" | "large";
   children: ReactNode;
 }
 
@@ -17,16 +20,23 @@ export function Popover({
   open,
   onOpenChange,
   side = "top",
+  align = "end",
+  size = "small",
   children,
 }: PopoverProps) {
   return (
     <BasePopover.Root open={open} onOpenChange={onOpenChange}>
       <BasePopover.Trigger render={trigger} />
       <BasePopover.Portal>
-        <BasePopover.Positioner side={side} align="end" sideOffset={6} className="z-50">
+        <BasePopover.Positioner side={side} align={align} sideOffset={6} className="z-50">
           <BasePopover.Popup
             aria-label={label}
-            className="floating-layer flex max-w-72 min-w-56 flex-col gap-2 rounded-card p-3.5 outline-none"
+            className={cx(
+              "floating-layer flex flex-col gap-2 rounded-card p-3.5 outline-none",
+              size === "small"
+                ? "max-w-72 min-w-56"
+                : "max-h-(--available-height) w-88 max-w-(--available-width) overflow-y-auto overscroll-contain",
+            )}
           >
             {children}
           </BasePopover.Popup>

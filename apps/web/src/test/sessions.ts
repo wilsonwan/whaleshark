@@ -1,6 +1,6 @@
 import { vi } from "vite-plus/test";
 import type { Request } from "../requests/model";
-import type { ItemDraft } from "../sessions/mock";
+import { createMockSource, type ItemDraft } from "../sessions/mock";
 import type { Project, RequestKind, Session, SessionState } from "../sessions";
 import { requestOf } from "./requests";
 
@@ -16,6 +16,10 @@ export function useFakeClock(now = T0) {
 
 export function project(id: string, name = id, path = `/code/${id}`): Project {
   return { machine: "local", id, name, path, trust: "ask" };
+}
+
+export function sourceOf(projects: readonly Project[], sessions: readonly Session[]) {
+  return createMockSource({ projects, sessions });
 }
 
 type Fields = Partial<Omit<Session, "state" | "request">>;
@@ -37,6 +41,7 @@ export function session(
     pinnedAt: null,
     snoozedUntil: null,
     archivedAt: null,
+    created: 0,
     lastActivity: Date.now() - minute,
     queue: { count: 0, version: 0 },
     model: null,

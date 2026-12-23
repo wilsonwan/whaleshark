@@ -1368,6 +1368,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           pinnedAt: null,
           snoozedUntil: null,
           archivedAt: null,
+          created: Date.now(),
           lastActivity: Date.now(),
           queue: { count: 0, version: 0 },
           model,

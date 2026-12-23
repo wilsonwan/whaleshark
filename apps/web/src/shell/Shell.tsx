@@ -74,6 +74,8 @@ import { HelpDialogs, HelpMenu } from "../help/HelpMenu";
 import { ComingSoon } from "./ComingSoon";
 import { ResizeHandle } from "./ResizeHandle";
 import { SessionView } from "./SessionView";
+import { useSavedSetting } from "../saved-settings";
+import { SortFilterButton } from "../sidebar-filter";
 import { SidebarNavigation } from "./SidebarNavigation";
 import { ToolsPane } from "./ToolsPane";
 import { toolsPaneFits } from "./tools-tab";
@@ -324,16 +326,19 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       <div className="mx-(--sidebar-inset) mb-1.5 flex shrink-0 items-center gap-1">
         <Button
           aria-label={newSession.title}
+          title={`${newSession.title} (${newSession.shortcut})`}
           onClick={() => runCommand(newSession)}
           className={cx(
-            "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-control px-3",
+            "@container flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-line bg-control px-2.5",
             "text-left text-ui font-medium text-primary transition-colors hover:bg-control-hover",
             "[&_svg]:size-(--sidebar-icon) [&_svg]:shrink-0",
           )}
         >
           <Plus />
           <span className="min-w-0 truncate">{newSession.title}</span>
-          <KeyHint className="ml-auto bg-transparent">{newSession.shortcut}</KeyHint>
+          <KeyHint className="ml-auto bg-transparent px-0 @max-[9.75rem]:hidden">
+            {newSession.shortcut}
+          </KeyHint>
         </Button>
         <IconButton
           label="Add project"
@@ -348,6 +353,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           shortcut={palette.shortcut}
           onClick={() => runCommand(palette)}
         />
+        <SortFilterButton />
       </div>
       <SidebarNavigation />
       <SessionLists fallbackFocus={() => search.current} />
@@ -433,6 +439,9 @@ export function Shell({
   pages?: DesktopPages;
 }) {
   const { state, window } = useLayout();
+  const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
+  const [grouping] = useSavedSetting("sidebar.grouping");
+  const needsYouListed = needsYouFirst || grouping === "state";
   const sizes = paneSizes(state, window);
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
@@ -584,7 +593,7 @@ export function Shell({
               >
                 <div ref={header.setButtons} className="flex items-center gap-1 empty:hidden" />
                 {shown && !client ? <SessionMenu /> : null}
-                {!state.sidebar && (
+                {(!state.sidebar || !needsYouListed) && (
                   <NextRequest
                     compact
                     onEmpty={() =>

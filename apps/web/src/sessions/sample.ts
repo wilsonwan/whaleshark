@@ -411,6 +411,7 @@ function build(
     pinnedAt: draft.pinned === undefined ? null : start - draft.pinned,
     snoozedUntil: draft.snoozed === undefined ? null : start + draft.snoozed,
     archivedAt: draft.archived === undefined ? null : start - draft.archived,
+    created: start - draft.activity - hour,
     lastActivity: start - draft.activity,
     queue: { count: held.length, version: held.length },
     model: figure?.model ?? null,
