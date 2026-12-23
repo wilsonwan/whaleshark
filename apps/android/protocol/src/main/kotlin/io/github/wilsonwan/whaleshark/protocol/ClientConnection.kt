@@ -59,6 +59,8 @@ sealed interface KnownEvent {
 
     data class SetupChanged(val run: SetupRun) : KnownEvent
 
+    data class SetupStepped(val event: SetupStepEvent) : KnownEvent
+
     data class SetupOutput(val output: SetupOutputEvent) : KnownEvent
 
     data class GitHubSignIn(val event: SignInEvent) : KnownEvent
@@ -87,6 +89,7 @@ private val eventReaders: Map<String, (Fields) -> KnownEvent> =
                     KnownEvent.NotificationSent(readSentNotification(data.json))
                 },
             "agents.setupChanged" to { KnownEvent.SetupChanged(readSetupChange(it.json)) },
+            "agents.setupStep" to { KnownEvent.SetupStepped(readSetupStep(it.json)) },
             "agents.setupOutput" to { KnownEvent.SetupOutput(readSetupOutput(it.json)) },
             SIGN_IN_CHANGED to { KnownEvent.GitHubSignIn(readSignInEvent(it.json)) },
             "timeline.changed" to

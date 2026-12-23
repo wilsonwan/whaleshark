@@ -180,6 +180,14 @@ class SessionExamplesTest {
                                 (value is ForgeIssue || value is ForgeDetail) &&
                                     it.name == "startedSessions" ->
                                     fields["startedSessions"] ?: JsonArray(emptyList())
+                                value is SignInOffer && it.name == "apiKeys" ->
+                                    JsonPrimitive("providerMethods" in fields)
+                                value is SignInOffer && it.name == "commonProviders" ->
+                                    fields["commonProviders"] ?: JsonArray(emptyList())
+                                value is SignInOffer && it.name == "steps" ->
+                                    fields["steps"] ?: JsonPrimitive(false)
+                                value is CommonProvider && it.name == "apiKey" ->
+                                    fields["apiKey"] ?: JsonPrimitive(false)
                                 value is AgentModel && it.name == "added" ->
                                     fields["added"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "ultracode" ->

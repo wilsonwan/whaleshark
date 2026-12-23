@@ -32,6 +32,11 @@ export function offers(agent: Agent) {
   };
 }
 
+/** What the agent says of its state, or null where the state and its Sign in button say it all. */
+export function explanation(agent: Agent) {
+  return agent.state === "signed-out" && offers(agent).signIn ? null : agent.message;
+}
+
 export function unattended(agent: Agent) {
   return agent.setup?.install?.unattended === true;
 }

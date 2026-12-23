@@ -228,7 +228,6 @@ class AgentSetupScreenTest : ShellFixture() {
         testScheduler.runCurrent()
         assertNull(shadowOf(app).nextStartedActivity)
         compose.onNodeWithText(link).assertExists()
-        compose.onNodeWithText("30 seconds", substring = true).assertExists()
         tap("setup-link")
         val intent = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
@@ -304,6 +303,167 @@ class AgentSetupScreenTest : ShellFixture() {
         assertEquals(1, fake.params("agents.setupStart").size)
         assertNull(app.getSystemService(ClipboardManager::class.java).primaryClip)
         assertEquals(0, writes)
+    }
+
+    @Test
+    fun aGuidedSignInStartsAtOnceAndClosesWhenTheAgentIsReady() = runTest {
+        val fake = open {
+            agents = setupAgents("signed-out", steps = true)
+            setupStart = setupRun()
+        }
+        val gate = fake.hold("agents.setupStart")
+        tap("setup-signIn-future7")
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("agents.setupStart").size)
+        fake.step(1) { put("code", "ABCD-EFGH") }
+        fake.output("Enter ABCD-EFGH", link = "https://example.test/device")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        tag("setup-code").assertTextEquals("ABCD-EFGH")
+        assertTrue(secure())
+        tag("setup-output").assertDoesNotExist()
+        tag("setup-line").assertDoesNotExist()
+        compose.onNodeWithText("Waiting for you to sign in…").assertExists()
+        tap("setup-copy")
+        assertEquals(
+            "ABCD-EFGH",
+            app.getSystemService(ClipboardManager::class.java)
+                .primaryClip!!
+                .getItemAt(0)
+                .text
+                .toString(),
+        )
+        tap("setup-link")
+        assertEquals("https://example.test/device", shadowOf(app).nextStartedActivity.dataString)
+        fake.step(2) { line("Paste the code", secret = true) }
+        testScheduler.runCurrent()
+        tag("setup-code").assertDoesNotExist()
+        compose.onNodeWithText("Paste the code").assertExists()
+        tag("setup-continue").assertIsNotEnabled()
+        assertTrue(
+            tag("setup-line").fetchSemanticsNode().config.contains(SemanticsProperties.Password)
+        )
+        tag("setup-line").performTextInput("made-up")
+        tap("setup-continue")
+        testScheduler.runCurrent()
+        val sent = fake.params("agents.setupInput").single()
+        assertEquals("made-up", sent.getValue("text").jsonPrimitive.content)
+        assertFalse("raw" in sent)
+        fake.agents = setupAgents("ready", steps = true)
+        fake.setupChange(
+            setupRun(state = "succeeded").changed {
+                put("exitCode", 0)
+                put("check", "ready")
+            }
+        )
+        testScheduler.runCurrent()
+        tag("agent-setup").assertDoesNotExist()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Ready")
+        assertFalse(secure())
+    }
+
+    @Test
+    fun choicesEmptyAnswersAndQuestionsItDoesNotKnow() = runTest {
+        val fake = open {
+            agents = setupAgents("signed-out", steps = true)
+            setupStart = setupRun()
+        }
+        tap("setup-signIn-future7")
+        testScheduler.runCurrent()
+        fun last() = fake.params("agents.setupInput").last() - "run"
+        fake.step(4) {
+            putJsonObject("ask") {
+                put("kind", "choice")
+                put("question", "Select a method")
+                putJsonArray("options") {
+                    add("Account")
+                    add("API key")
+                }
+            }
+        }
+        testScheduler.runCurrent()
+        tag("setup-choice-1").assertTextEquals("API key")
+        tap("setup-choice-1")
+        testScheduler.runCurrent()
+        assertEquals(mapOf("choice" to JsonPrimitive(1), "step" to JsonPrimitive(4)), last())
+        fake.step(5) { line("Domain, or blank", secret = false, optional = true) }
+        testScheduler.runCurrent()
+        tag("setup-choice-1").assertDoesNotExist()
+        tap("setup-continue")
+        testScheduler.runCurrent()
+        assertEquals(mapOf("key" to JsonPrimitive("enter")), last())
+        fake.output("Press the key in the picture")
+        fake.step(6) { putJsonObject("ask") { put("kind", "unknown") } }
+        testScheduler.runCurrent()
+        compose.onNodeWithText("asks for something else", substring = true).assertExists()
+        tap("setup-details")
+        tag("setup-output").assertTextEquals("Press the key in the picture")
+        tap("setup-tab")
+        testScheduler.runCurrent()
+        assertEquals(mapOf("key" to JsonPrimitive("tab")), last())
+        tap("setup-with-enter")
+        tag("setup-input").performTextInput("q")
+        tap("setup-send")
+        testScheduler.runCurrent()
+        assertEquals(mapOf("text" to JsonPrimitive("q"), "raw" to JsonPrimitive(true)), last())
+    }
+
+    @Test
+    fun aGuidedSignInThatFailsSaysWhyAndCancelCloses() = runTest {
+        val fake = open {
+            agents = setupAgents("signed-out", steps = true)
+            setupStart = setupRun()
+        }
+        tap("setup-signIn-future7")
+        testScheduler.runCurrent()
+        fake.step(1) { put("problem", "That code was not accepted.") }
+        fake.setupChange(setupRun(state = "failed"))
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Signing in to Fixture did not work.").assertExists()
+        compose.onNodeWithText("That code was not accepted.").assertExists()
+        fake.setupStart = setupRun(2)
+        tap("setup-again")
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("agents.setupStart").size)
+        tap("setup-stop")
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("agents.setupStop").size)
+        fake.setupChange(setupRun(2, state = "stopped"))
+        testScheduler.runCurrent()
+        tag("agent-setup").assertDoesNotExist()
+        tag("agents").assertExists()
+    }
+
+    @Test
+    fun aProviderIsChosenByAButtonOrByItsName() = runTest {
+        val fake = open {
+            agents = setupAgents("signed-out", provider = true, steps = true)
+            setupStart = setupRun()
+        }
+        fun sent() = fake.params("agents.setupStart").last() - "agent" - "action"
+        suspend fun again(n: Int) {
+            fake.setupStart = setupRun(n + 1)
+            fake.setupChange(setupRun(n, state = "stopped"))
+            testScheduler.runCurrent()
+            tap("setup-signIn-future7")
+        }
+        tap("setup-signIn-future7")
+        assertTrue(fake.params("agents.setupStart").isEmpty())
+        tag("setup-command").assertDoesNotExist()
+        tag("setup-start").assertIsNotEnabled()
+        tap("setup-provider-acme")
+        testScheduler.runCurrent()
+        assertEquals(mapOf("provider" to JsonPrimitive("acme")), sent())
+        again(1)
+        tap("setup-provider-keys")
+        testScheduler.runCurrent()
+        val key = "apiKey" to JsonPrimitive(true)
+        assertEquals(mapOf("provider" to JsonPrimitive("keys"), key), sent())
+        again(2)
+        tag("setup-provider").performTextInput("other")
+        tap("setup-start-key")
+        testScheduler.runCurrent()
+        assertEquals(mapOf("provider" to JsonPrimitive("other"), key), sent())
     }
 
     @Test

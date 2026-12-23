@@ -43,6 +43,37 @@ class AgentSetupTest {
     }
 
     @Test
+    fun theStepsOfASignInAreRead() {
+        val steps = events.objects("agents.setupStep")
+        assertEquals(
+            listOf(
+                SetupStep(0),
+                SetupStep(1, code = "ABCD-1234"),
+                SetupStep(
+                    2,
+                    ask = SetupAsk.Line("Paste the code", secret = true, optional = false),
+                ),
+                SetupStep(
+                    3,
+                    ask = SetupAsk.Choice("Select login method", listOf("Account", "API key")),
+                ),
+                SetupStep(
+                    4,
+                    ask = SetupAsk.Line("Domain, or blank", secret = false, optional = true),
+                ),
+                SetupStep(5, ask = SetupAsk.Unknown),
+                SetupStep(6, problem = "That code was not accepted."),
+            ),
+            steps.map { readSetupStep(it).step },
+        )
+        val choice = steps.single { it["ask"]?.jsonObject?.str("kind") == "choice" }
+        fun asked(ask: JsonObject) = readSetupStep(choice.with("ask", ask))
+        assertEquals(SetupAsk.Unknown, asked(choice.obj("ask").with("kind", "later")).step.ask)
+        bad { asked(choice.obj("ask").with("options", JsonArray(listOf(JsonPrimitive("one"))))) }
+        bad { asked(choice.obj("ask").with("question", "x".repeat(301))) }
+    }
+
+    @Test
     fun boundsAndConsistency() {
         val history = "🐋".repeat(65536)
         val installs = active.with("text", history)

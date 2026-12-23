@@ -49,11 +49,22 @@ private fun SetupLink(
     tag: String,
     current: () -> Boolean = { true },
 ) {
-    val context = LocalContext.current
-    var failed by remember(address) { mutableStateOf(false) }
     Revealed(address)
     Text("Opening hands this address to your browser, which may remember it.")
-    Action(label, tag) {
+    OpenPage(address, label, tag, current = current)
+}
+
+@Composable
+internal fun OpenPage(
+    address: String,
+    label: String,
+    tag: String,
+    look: Look = Look.OUTLINED,
+    current: () -> Boolean,
+) {
+    val context = LocalContext.current
+    var failed by remember(address) { mutableStateOf(false) }
+    Action(label, tag, look = look) {
         if (current() && validSetupAddress(address)) {
             try {
                 context.startActivity(
@@ -125,7 +136,8 @@ internal fun AgentSetupScreen(
                 Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (review?.guided != true)
+                    Text(title, style = MaterialTheme.typography.titleMedium)
                 if (target.interrupted)
                     Text(
                         if (target.action == SIGN_IN)
@@ -139,6 +151,13 @@ internal fun AgentSetupScreen(
                     run != null -> RunDetails(machine, target, run, connection, agent, name)
                     target.starting -> Text("Starting…")
                     target.action == INSTALL -> Unit
+                    review != null &&
+                        review.valid &&
+                        review.guided &&
+                        connection === review.connection -> {
+                        SignInStart(setups, target, review)
+                        return@Column
+                    }
                     review != null && review.valid && connection === review.connection -> {
                         ReviewCommand(setups, target, review, agent, name)
                         return@Column
@@ -146,7 +165,12 @@ internal fun AgentSetupScreen(
                     else -> Text("Setup changed. Review the action again.")
                 }
                 if (!target.starting && run?.running != true)
-                    Action("Done", "setup-done", look = Look.FILLED, onClick = setups::back)
+                    Action(
+                        if (review?.guided == true) "Close" else "Done",
+                        "setup-done",
+                        look = if (review?.guided == true) Look.OUTLINED else Look.FILLED,
+                        onClick = setups::back,
+                    )
             }
         }
     }
@@ -164,7 +188,12 @@ private fun RunDetails(
     val setups = machine.setups
     val owned = setups.owns(run.id)
     val tail = setups.tail(run.id)
+    val guided = target.review?.guided == true
     when {
+        !run.running && guided -> {
+            SignInFailed(target, run, agent)
+            SetupResult(machine, run, connection, guided = true)
+        }
         !run.running -> {
             if (run.action == INSTALL && tail != null) SetupOutput(tail.text)
             SetupResult(machine, run, connection)
@@ -172,15 +201,13 @@ private fun RunDetails(
         connection == null -> Text("Disconnected. Waiting to reconnect.")
         setups.running(run.agent)?.id != run.id -> Text("Checking setup status…")
         !owned && run.action == SIGN_IN -> Text("Signing in on another device.")
+        guided -> SignInSteps(setups, target, run.id, agent)
         else -> {
             Text(run.action.progress)
             if (tail != null) SetupOutput(tail.text)
             if (!owned) return
             if (run.action == SIGN_IN)
                 tail?.link?.let { link ->
-                    Text(
-                        "After 30 seconds out of view, Whaleshark closes the connection to save power unless background work keeps it open. Closing the connection stops sign-in."
-                    )
                     SetupLink(link, "Open the sign-in page", "setup-link") {
                         setups.view === target &&
                             setups.owns(run.id) &&
@@ -199,24 +226,25 @@ private fun RunDetails(
             ) {
                 setups.stop(target, run.id)
             }
-            if (target.confirmStop)
-                AlertDialog(
-                    properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-                    onDismissRequest = { target.confirmStop = false },
-                    title = { Text("Stop signing in?") },
-                    confirmButton = {
-                        Action("Stop", "setup-confirm", look = Look.DANGER) {
-                            setups.stop(target, run.id)
-                        }
-                    },
-                    dismissButton = {
-                        Action("Cancel", "setup-dismiss") {
-                            target.confirmStop = false
-                        }
-                    },
-                )
+            ConfirmStop(setups, target, run.id)
         }
     }
+}
+
+@Composable
+internal fun ConfirmStop(setups: AgentSetups, target: SetupView, id: String) {
+    if (!target.confirmStop) return
+    AlertDialog(
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        onDismissRequest = { target.confirmStop = false },
+        title = { Text("Stop signing in?") },
+        confirmButton = {
+            Action("Stop", "setup-confirm", look = Look.DANGER) { setups.stop(target, id) }
+        },
+        dismissButton = {
+            Action("Cancel", "setup-dismiss") { target.confirmStop = false }
+        },
+    )
 }
 
 @Composable
@@ -265,19 +293,29 @@ private fun ReviewCommand(
     Action("Cancel", "setup-cancel", onClick = setups::back)
 }
 
-private const val INVALID_ENTRY = "Invalid entry. The change was rejected."
+/** Those that a server takes which does not say the steps of a sign-in. */
+private val oldKeys = listOf(SetupKey.UP, SetupKey.DOWN, SetupKey.ENTER)
 
-private fun keeping(valid: (String) -> Boolean, refused: (Boolean) -> Unit) = InputTransformation {
+internal const val INVALID_ENTRY = "Invalid entry. The change was rejected."
+
+internal fun keeping(valid: (String) -> Boolean, refused: (Boolean) -> Unit) = InputTransformation {
     val refuse = length > 0 && !valid(asCharSequence().toString())
     refused(refuse)
     if (refuse) revertAllChanges()
 }
 
 @Composable
-private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent: String) {
+internal fun SetupInput(
+    setups: AgentSetups,
+    target: SetupView,
+    id: String,
+    agent: String,
+    guided: Boolean = false,
+) {
     var input by remember { mutableStateOf(TextFieldState()) }
     var visible by remember { mutableStateOf(false) }
     var refused by remember(input) { mutableStateOf(false) }
+    var enter by remember { mutableStateOf(true) }
     PasswordField(
         input,
         "Type into $agent",
@@ -287,6 +325,8 @@ private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent
         inputTransformation = keeping(::validSetupInput) { refused = it },
     )
     if (refused) Text(INVALID_ENTRY)
+    if (guided)
+        SwitchRow("Press Enter after it", "setup-with-enter", enter, side = 0.dp) { enter = it }
     Action(if (visible) "Hide" else "Show", "setup-show") { visible = !visible }
     Action(
         "Send",
@@ -298,10 +338,10 @@ private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent
         input.clearText()
         input = TextFieldState()
         visible = false
-        setups.send(target, id, line)
+        setups.send(target, id, line, raw = !enter)
     }
-    Row {
-        for (key in listOf(SetupKey.UP, SetupKey.DOWN, SetupKey.ENTER)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (key in if (guided) SetupKey.entries else oldKeys) {
             Action(
                 key.wire.replaceFirstChar { it.uppercase() },
                 "setup-${key.wire}",
@@ -341,7 +381,50 @@ internal fun SetupOutput(text: String) {
 }
 
 @Composable
-private fun SetupResult(machine: MachineSessions, run: SetupRun, connection: Connected?) {
+private fun SetupResult(
+    machine: MachineSessions,
+    run: SetupRun,
+    connection: Connected?,
+    guided: Boolean = false,
+) {
+    if (!guided) SetupOutcome(run)
+    if (connection == null) return
+    when (val result = machine.agents.current(connection)) {
+        is SessionResult.Failure -> {
+            MessageLine(result.message)
+            Action("Try again", "setup-agents-retry") { machine.agents.refresh(connection) }
+        }
+        null -> Text("Refreshing agents…")
+        is SessionResult.Success -> {
+            val agent = machine.agents.agent(connection, run.agent) ?: return
+            if (!guided) {
+                agent.version?.let { Text(it.oneLine()) }
+                agent.message?.let { Text(it.oneLine()) }
+            }
+            if (
+                (guided ||
+                    run.check == AgentState.SIGNED_OUT ||
+                    machine.setups.view?.interrupted == true) &&
+                    agent.offers(SIGN_IN) &&
+                    !machine.setups.unsupported
+            ) {
+                val reason = machine.setups.blocked(agent.id, SIGN_IN)
+                Action(
+                    if (guided) "Try again" else "Sign in",
+                    "setup-again",
+                    enabled = reason == null,
+                    look = Look.FILLED,
+                ) {
+                    machine.setups.review(connection, agent, SIGN_IN)
+                }
+                if (reason != null) Text(reason)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupOutcome(run: SetupRun) {
     val outcome =
         when (run.state) {
             SetupState.SUCCEEDED -> "Command succeeded"
@@ -354,28 +437,4 @@ private fun SetupResult(machine: MachineSessions, run: SetupRun, connection: Con
     run.check?.let { Text("Agent state: ${it.status().words}") }
     if (run.action == SIGN_IN)
         Text("Ready alone does not confirm sign-in to a particular provider.")
-    if (connection == null) return
-    when (val result = machine.agents.current(connection)) {
-        is SessionResult.Failure -> {
-            MessageLine(result.message)
-            Action("Try again", "setup-agents-retry") { machine.agents.refresh(connection) }
-        }
-        null -> Text("Refreshing agents…")
-        is SessionResult.Success -> {
-            val agent = machine.agents.agent(connection, run.agent) ?: return
-            agent.version?.let { Text(it.oneLine()) }
-            agent.message?.let { Text(it.oneLine()) }
-            if (
-                (run.check == AgentState.SIGNED_OUT || machine.setups.view?.interrupted == true) &&
-                    agent.offers(SIGN_IN) &&
-                    !machine.setups.unsupported
-            ) {
-                val reason = machine.setups.blocked(agent.id, SIGN_IN)
-                Action("Sign in", "setup-again", enabled = reason == null, look = Look.FILLED) {
-                    machine.setups.review(connection, agent, SIGN_IN)
-                }
-                if (reason != null) Text(reason)
-            }
-        }
-    }
 }

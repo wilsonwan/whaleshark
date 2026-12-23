@@ -22,6 +22,10 @@ internal val Agent.unattended
 
 internal class SetupReview(val connection: Connected, val agent: Agent, val action: SetupAction) {
     val provider = action == SIGN_IN && agent.setup?.signIn?.provider == true
+    val signIn = agent.setup?.signIn?.takeIf { action == SIGN_IN }
+
+    /** Whether the server says what the sign-in needs next, so that its output can stay closed. */
+    val guided = signIn?.steps == true
     val docs = if (action == INSTALL) agent.setup?.install?.docs else agent.setup?.signIn?.docs
 
     fun command(value: String): String? =
@@ -50,6 +54,8 @@ internal class SetupTail(text: String = "") {
 
     var link by mutableStateOf<String?>(null)
         private set
+
+    var step by mutableStateOf<SetupStep?>(null)
 
     fun append(event: SetupOutputEvent) {
         if (event.replace) {
@@ -87,6 +93,10 @@ internal class SetupView(
     var interrupted by mutableStateOf(false)
     var starting by mutableStateOf(false)
     var confirmStop by mutableStateOf(false)
+    var apiKey by mutableStateOf(false)
+
+    /** What the agent said last when its sign-in failed. */
+    var problem by mutableStateOf<String?>(null)
 }
 
 /** Why the last install of an agent did not work, with the end of what it wrote. */
@@ -122,6 +132,20 @@ internal class AgentSetups(private val machine: MachineSessions) {
 
     var view by mutableStateOf<SetupView?>(null)
         private set
+
+    /** Keeps the connection open while the app is hidden, until what it gives is called. */
+    var keepOpen: () -> (() -> Unit) = { {} }
+    private var release: (() -> Unit)? = null
+
+    private fun hold() {
+        val run = view?.run
+        val needed = run?.action == SIGN_IN && owns(run.id)
+        if (needed && release == null) release = keepOpen()
+        else if (!needed) {
+            release?.invoke()
+            release = null
+        }
+    }
 
     fun open() {
         if (!listening) {
@@ -164,6 +188,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
         early.clear()
         tails.keys.retainAll(listOfNotNull(view?.run?.takeIf { it.action == INSTALL }?.id))
         active.clear()
+        hold()
         if (next == null) return
         collector =
             machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -171,6 +196,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
                     if (machine.connection !== next || connection !== next) return@collect
                     when (event.name) {
                         "agents.setupChanged" -> change(readSetupChange(event.data))
+                        "agents.setupStep" -> step(readSetupStep(event.data))
                         "agents.setupOutput" -> output(readSetupOutput(event.data))
                     }
                 }
@@ -233,6 +259,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
         }
         if (refreshAgents) connection?.let { machine.agents.refresh(it, fresh = true) }
         tails.keys.retainAll(active.keys + listOfNotNull(view?.run?.id))
+        hold()
     }
 
     private fun note(run: SetupRun) {
@@ -283,6 +310,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
             errors.remove(id)
             if (pending != null) pendingEnds[id] = run
             if (run.action == SIGN_IN || pending == null) early.remove(id)
+            view?.takeIf { it.run?.id == id }?.problem = tails[id]?.step?.problem
             if (run.action == SIGN_IN || view?.run?.id != id) {
                 val tail = tails.remove(id)
                 if (
@@ -300,22 +328,46 @@ internal class AgentSetups(private val machine: MachineSessions) {
             ?.let {
                 it.run = run
                 if (!run.running) it.confirmStop = false
+                leaveWhenDone(it)
             }
+        hold()
     }
 
+    private fun leaveWhenDone(target: SetupView) {
+        val run = target.run ?: return
+        if (
+            target.review?.guided == true &&
+                (run.state == SetupState.STOPPED ||
+                    run.state == SetupState.SUCCEEDED && run.check == AgentState.READY)
+        )
+            leave()
+    }
+
+    private fun step(event: SetupStepEvent) = shown(event.run)?.step = event.step
+
     private fun output(event: SetupOutputEvent) {
-        val id = event.run
-        if (id in ended || id in pendingEnds) return
+        val run = active[event.run]
+        if (
+            (run == null || run.action == INSTALL) &&
+                event.run !in ended &&
+                event.run !in pendingEnds
+        )
+            writes++
+        shown(event.run)?.append(event)
+    }
+
+    /** Where what the server says of a run is kept, or null when it is not for this app. */
+    private fun shown(id: String): SetupTail? {
+        if (id in ended || id in pendingEnds) return null
         val run = active[id]
-        if (run == null || run.action == INSTALL) writes++
-        if (run?.action == INSTALL || id in owned && view?.run?.id == id) {
-            tails.getOrPut(id) { SetupTail() }.append(event)
-        } else if (
+        return when {
+            run?.action == INSTALL || id in owned && view?.run?.id == id ->
+                tails.getOrPut(id) { SetupTail() }
             view?.starting == true &&
                 (run == null || run.agent == view?.agent && run.action == view?.action) &&
-                (early.size < Limits.MAX_ACTIVE_SETUPS || id in early)
-        ) {
-            early.getOrPut(id) { SetupTail() }.append(event)
+                (early.size < Limits.MAX_ACTIVE_SETUPS || id in early) ->
+                early.getOrPut(id) { SetupTail() }
+            else -> null
         }
     }
 
@@ -399,7 +451,10 @@ internal class AgentSetups(private val machine: MachineSessions) {
         )
             return
         leave()
-        view = SetupView(agent.id, action, SetupReview(source, agent, action))
+        val review = SetupReview(source, agent, action)
+        val opened = SetupView(agent.id, action, review)
+        view = opened
+        if (review.guided && !review.provider) start(opened, "") { true }
     }
 
     /** On an older server the installer may ask, so there its page opens. */
@@ -449,6 +504,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
         pendingEnds.clear()
         early.clear()
         view = null
+        hold()
     }
 
     fun back() {
@@ -459,7 +515,12 @@ internal class AgentSetups(private val machine: MachineSessions) {
         else leave()
     }
 
-    fun start(target: SetupView, provider: String, unchanged: () -> Boolean) {
+    fun start(
+        target: SetupView,
+        provider: String,
+        apiKey: Boolean = false,
+        unchanged: () -> Boolean,
+    ) {
         val review = target.review ?: return
         val source = review.connection
         fun eligible() =
@@ -472,12 +533,18 @@ internal class AgentSetups(private val machine: MachineSessions) {
                 unchanged()
         if (target.starting || !review.accepts(provider) || !eligible()) return
         target.starting = true
+        target.apiKey = apiKey
         target.error = null
         machine.scope.launch {
             val result =
                 machine.actions.setup(
                     source,
-                    setupStart(target.agent, target.action, provider.takeIf { review.provider }),
+                    setupStart(
+                        target.agent,
+                        target.action,
+                        provider.takeIf { review.provider },
+                        apiKey,
+                    ),
                     ::eligible,
                 )
             if (connection !== source || machine.connection !== source || view !== target)
@@ -497,6 +564,8 @@ internal class AgentSetups(private val machine: MachineSessions) {
                         if (run.running) owned.add(run.id)
                         if (run.action == INSTALL || run.running)
                             early[run.id]?.let { tails[run.id] = it }
+                        hold()
+                        leaveWhenDone(target)
                     }
                 }
                 is Failure -> failed(target, target.run?.id, result)
@@ -508,8 +577,12 @@ internal class AgentSetups(private val machine: MachineSessions) {
         }
     }
 
-    fun send(target: SetupView, id: String, text: String) {
-        if (validSetupInput(text)) write(target, id, setupInput(id, text), sending)
+    fun send(target: SetupView, id: String, text: String, raw: Boolean = false) {
+        if (validSetupInput(text)) write(target, id, setupInput(id, text, raw), sending)
+    }
+
+    fun choose(target: SetupView, id: String, choice: Int, step: Long) {
+        write(target, id, setupInput(id, choice, step), sending)
     }
 
     fun send(target: SetupView, id: String, key: SetupKey) {
@@ -569,6 +642,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
                 if (run != null) {
                     owned.remove(run)
                     if (active[run]?.action == SIGN_IN) tails.remove(run)
+                    hold()
                 }
                 refresh()
             }

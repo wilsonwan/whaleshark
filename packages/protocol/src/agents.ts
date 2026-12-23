@@ -85,6 +85,8 @@ export const agentSetupSchema = z.object({
           z.object({
             id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
             name: boundedText(64),
+            /** Whether it takes an API key and has no account to sign in to. */
+            apiKey: z.literal(true).optional(),
           }),
         )
         .max(16)

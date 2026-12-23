@@ -52,13 +52,8 @@ class AgentsScreenTest : ShellFixture() {
         gate.complete(Unit)
         testScheduler.runCurrent()
         val labels = listOf("Ready", "Not installed", "Needs an update", "Signed out", "Unknown")
-        for ((index, state) in AgentState.entries.withIndex()) {
-            assertEquals(labels[index], state.status().words)
-            assertEquals(
-                if (index == 0) ColorTokens.statusDone else ColorTokens.statusError,
-                state.status().color,
-            )
-        }
+        val colors = listOf(ColorTokens.statusDone) + List(4) { ColorTokens.textMuted }
+        assertEquals(labels.zip(colors, ::Status), AgentState.entries.map { it.status() })
         tag("agent-a0").assertContentDescriptionEquals("a0, Ready")
         tag("agent-a1").assertContentDescriptionEquals("Test name, Not installed, v 1")
         for (index in 2..4) tag("agent-a$index")

@@ -43,9 +43,7 @@ internal fun AgentStatus(agent: Agent, setups: AgentSetups) {
             } else {
                 Text(
                     status.words,
-                    color =
-                        if (agent.state == AgentState.MISSING) muted
-                        else LocalWhalesharkColors.current[status.color],
+                    color = LocalWhalesharkColors.current[status.color],
                 )
                 agent.version?.let { Text(it.oneLine(), color = muted) }
             }
