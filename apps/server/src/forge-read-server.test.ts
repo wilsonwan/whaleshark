@@ -1,4 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test, vi } from "vite-plus/test";
@@ -15,6 +14,7 @@ import {
   search,
   threads,
 } from "./forge-read-test-support.ts";
+import { openDatabase } from "./database.ts";
 import { token } from "./forge-test-support.ts";
 import { input, none, open, prepare, pull as existing, sha } from "./pull-request-test-support.ts";
 import {
@@ -88,7 +88,7 @@ test("a worktree and a project share all seven browser reads and get today's lin
   expect(
     (await client.call("forge.pullRequest", { target, number: 42 })).pullRequest.sessions,
   ).toEqual([]);
-  const db = new DatabaseSync(join(dataDir, "server.db"));
+  const db = openDatabase(join(dataDir, "server.db"));
   try {
     const insert = db.prepare(`INSERT INTO session_pull_requests
       (session_id,forge,host,owner,name,number,url,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
@@ -238,7 +238,7 @@ test("an item lists the sessions started from it, a pull request from this repos
     agent: "fake",
     worktree: { base: { kind: "current" }, hint: "Work" },
   });
-  const db = new DatabaseSync(join(dataDir, "server.db"));
+  const db = openDatabase(join(dataDir, "server.db"));
   try {
     db.prepare("UPDATE worktrees SET branch = 'topic' WHERE session_id = ?").run(session.id);
   } finally {
