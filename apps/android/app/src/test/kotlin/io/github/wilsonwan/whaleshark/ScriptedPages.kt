@@ -13,16 +13,13 @@ import kotlinx.coroutines.Job
 internal class ScriptedPages : PageViews {
     val made = mutableListOf<ScriptedPage>()
 
-    /** Whether the phone's WebView is new enough. */
-    var usable = true
-
     override var needs: String? = null
 
     override suspend fun open(
         origin: PageOrigin,
         stream: suspend () -> PortStream,
         leaving: (url: String) -> Unit,
-    ) = if (usable) ScriptedPage(origin, stream, leaving).also { made += it } else null
+    ) = ScriptedPage(origin, stream, leaving).also { made += it }
 }
 
 internal class ScriptedPage(

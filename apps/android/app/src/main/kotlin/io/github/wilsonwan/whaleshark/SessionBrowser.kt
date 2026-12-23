@@ -152,14 +152,10 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
                 { page = null },
             )
         if (opening !== here) {
-            made?.let(browsers::close)
+            browsers.close(made)
             return
         }
         opening = null
-        if (made == null) {
-            notice = "Update Android System WebView on this phone to see pages."
-            return
-        }
         page = Page(here, made)
         if (wide) made.wide(true)
         made.load(here.url)

@@ -135,8 +135,7 @@ computer.
 
 Only what comes from that one port loads. Fonts and scripts from the internet, other ports, pages with
 https, downloads and choosing a file do not work here. What the page stored on the phone is deleted
-when you close it. The browser needs Android 17. If the phone
-asks for it, update **Android System WebView** in the Play Store.
+when you close it. If the phone asks for it, update **Android System WebView** in the Play Store.
 
 The page comes through the connection that the app already has. **Allow port forwarding** in the
 settings of the computer turns this off.
