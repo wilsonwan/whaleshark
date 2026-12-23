@@ -22,7 +22,7 @@ import {
 } from "./probe";
 import { rollbackResult, type Preview } from "./rollback";
 import { localRollback, runRemote, SetupError, type Step, type Local, type RemoteRun } from "./run";
-import { lingerScript, probeScript, rollbackScript, scripts } from "./scripts";
+import { cannotStart, lingerScript, probeScript, rollbackScript, scripts } from "./scripts";
 
 export type Reply = InstallResult & { report?: Report; preview?: Preview };
 export type Progress = { machine: string; step: Step; waiting?: boolean };
@@ -509,6 +509,7 @@ export class Setup {
           4: "The bundle or program folder is unusable.",
           5: `Cannot replace the service on ${name}.`,
           8: `${name} already runs a newer server.`,
+          [cannotStart]: `The server cannot start on ${name}, so nothing was installed.`,
         };
         throw output.failure(code, reasons[code] ?? "Installation failed.");
       }

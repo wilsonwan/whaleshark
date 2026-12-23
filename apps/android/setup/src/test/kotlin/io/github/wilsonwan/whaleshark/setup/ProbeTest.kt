@@ -11,6 +11,7 @@ libc=glibc 2.28
 systemd=yes
 linger=yes
 fetch=curl
+packages=apt
 tools=sha256sum tar gzip
 free=716800
 current=1.2.3
@@ -59,6 +60,7 @@ class ProbeTest {
                 "tools=tar gzip tar tar",
                 "tools=cat",
                 "fetch=other",
+                "packages=other",
                 "linger=1",
                 "systemd=true",
                 "os=foo\u0000",
@@ -125,7 +127,26 @@ class ProbeTest {
                 )
             assertNull(info.unsupported)
             assertEquals(if (arch == "x86_64") 1 else 160 * 1024 * 1024, info.size)
-            assertEquals("box needs curl or wget, sha256sum, tar, gzip.", info.missing)
+            assertEquals(
+                "box needs curl or wget, sha256sum, tar, gzip. Run this in a terminal on it, " +
+                    "then check again: sudo apt install curl ca-certificates coreutils tar gzip",
+                info.missing,
+            )
+        }
+        for ((manager, advice) in
+            mapOf(
+                "apt" to
+                    "Run this in a terminal on it, then check again: sudo apt install curl ca-certificates",
+                "dnf" to
+                    "Run this in a terminal on it, then check again: sudo dnf install curl ca-certificates",
+                "zypper" to
+                    "Run this in a terminal on it, then check again: sudo zypper install curl ca-certificates",
+                "pacman" to
+                    "Run this in a terminal on it, then check again: sudo pacman -S curl ca-certificates",
+                "none" to "Install that on it, then check again.",
+            )) {
+            val text = FACTS.replace("fetch=curl", "fetch=none").replace("=apt", "=$manager")
+            assertEquals("box needs curl or wget. $advice", parse(text)!!.missing)
         }
         for (lib in listOf("glibc 2.28.3", "glibc 3.0", "glibc 2.29")) assertNull(
             checkNotNull(parse(FACTS.replace("glibc 2.28", lib))).unsupported

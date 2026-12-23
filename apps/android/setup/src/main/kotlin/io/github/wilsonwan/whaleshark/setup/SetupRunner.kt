@@ -107,6 +107,7 @@ internal constructor(
                     4 -> "The bundle or program folder is unusable."
                     5 -> "Cannot replace the service on $name."
                     8 -> "$name already runs a newer server."
+                    CANNOT_START -> "The server cannot start on $name, so nothing was installed."
                     else -> "Installation failed."
                 }
             output.failure(code, reason)

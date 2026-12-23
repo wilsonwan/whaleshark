@@ -80,6 +80,16 @@ export const nodeEntry = (version: string = nodeRuntime.version): Licence => ({
   text: licenceText("node.txt"),
 });
 
+export const libraryEntry = (): Licence => ({
+  name: "libatomic",
+  version: nodeRuntime.library.version,
+  licence: "GPL-3.0-or-later WITH GCC-exception-3.1",
+  places,
+  source: `https://snapshot.debian.org/package/gcc-12/${encodeURIComponent(nodeRuntime.library.version)}/`,
+  note: "Node.js uses this library of GCC. It is the file libatomic.so.1, unchanged from Debian's package libatomic1. Its source code is at the address above.",
+  text: licenceText("libatomic.txt"),
+});
+
 const wordsModule = "/apps/server/src/dictation/common-words.ts";
 const wordsText = `Dictation corrects words with the first 5,000 alphabetic entries of top_english_words_lower_10000.txt, by david47k:
 https://github.com/david47k/top-english-wordlists
@@ -110,6 +120,7 @@ export function serverEntries(
       note: "Built into the Node add-ons of node-pty and onnxruntime-node.",
     },
     nodeEntry(),
+    libraryEntry(),
     {
       name: "Top English word lists",
       licence: "CC-BY-3.0",

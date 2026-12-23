@@ -9,6 +9,7 @@ data class Probe(
     val systemd: Boolean,
     val linger: String,
     val fetch: String,
+    val packages: String,
     val tools: List<String>,
     val free: Long,
     val current: ServerVersion?,
@@ -24,8 +25,50 @@ data class Probe(
 }
 
 private val required =
-    setOf("os", "arch", "libc", "systemd", "linger", "fetch", "tools", "free", "current")
+    setOf(
+        "os",
+        "arch",
+        "libc",
+        "systemd",
+        "linger",
+        "fetch",
+        "packages",
+        "tools",
+        "free",
+        "current",
+    )
 private val tools = listOf("sha256sum", "tar", "gzip")
+private val installCommands =
+    mapOf(
+        "apt" to "sudo apt install",
+        "dnf" to "sudo dnf install",
+        "zypper" to "sudo zypper install",
+        "pacman" to "sudo pacman -S",
+    )
+
+private fun missingTools(
+    name: String,
+    fetch: String,
+    found: List<String>,
+    manager: String,
+): String? {
+    val absent = tools - found.toSet()
+    val needed = buildList {
+        if (fetch == "none") add("curl or wget")
+        addAll(absent)
+    }
+    if (needed.isEmpty()) return null
+    val packages = buildList {
+        if (fetch == "none") addAll(listOf("curl", "ca-certificates"))
+        addAll(absent.map { if (it == "sha256sum") "coreutils" else it })
+    }
+    val command = installCommands[manager]
+    return "$name needs ${needed.joinToString()}. " +
+        if (command == null) "Install that on it, then check again."
+        else
+            "Run this in a terminal on it, then check again: $command ${packages.joinToString(" ")}"
+}
+
 private val glibc = Regex("""glibc ([0-9]+)\.([0-9]+)(?:\.[0-9]+)?""")
 
 private fun supportedLibc(libc: String): Boolean {
@@ -65,6 +108,7 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
     val manager = fields.getValue("systemd")
     val linger = fields.getValue("linger")
     val fetch = fields.getValue("fetch")
+    val packages = fields.getValue("packages")
     val found = fields.getValue("tools").split(" ").filter(String::isNotEmpty)
     val free =
         fields.getValue("free").takeIf { value -> value.all { it in '0'..'9' } }?.toLongOrNull()
@@ -75,6 +119,7 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
         manager !in listOf("yes", "no") ||
             linger !in listOf("yes", "no", "unknown") ||
             fetch !in listOf("curl", "wget", "none") ||
+            (packages != "none" && packages !in installCommands) ||
             found.size > 3 ||
             found.any { it !in tools } ||
             free > MAX_SAFE_INTEGER
@@ -96,10 +141,6 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
                 "$name has no systemd user service manager. The server needs one to keep running."
             else -> null
         }
-    val missing = buildList {
-        if (fetch == "none") add("curl or wget")
-        addAll(tools - found.toSet())
-    }
     return Probe(
         os,
         arch,
@@ -107,6 +148,7 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
         manager == "yes",
         linger,
         fetch,
+        packages,
         found,
         free,
         current,
@@ -114,6 +156,6 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
         cpu,
         cpu?.let { release?.get(it)?.size },
         unsupported?.let(::display),
-        if (missing.isEmpty()) null else display("$name needs ${missing.joinToString()}."),
+        missingTools(name, fetch, found, packages)?.let(::display),
     )
 }

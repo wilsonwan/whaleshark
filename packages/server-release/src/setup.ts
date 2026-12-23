@@ -56,6 +56,11 @@ for f in curl wget; do
   if command -v "$f" >/dev/null; then fetch=$f; break; fi
 done
 echo "fetch=$fetch"
+packages=none
+for f in apt dnf zypper pacman; do
+  if command -v "$f" >/dev/null; then packages=$f; break; fi
+done
+echo "packages=$packages"
 printf 'tools='
 for tool in sha256sum tar gzip; do
   if command -v "$tool" >/dev/null; then printf '%s ' "$tool"; fi
@@ -204,6 +209,9 @@ if [ "$status" != 0 ]; then
     echo "The download failed (wget exit code $status)" >&2
     if [ "$status" = 8 ]; then echo 'The server answered with an error, such as a missing release file' >&2; fi
   fi
+  case "$fetch:$status" in
+    curl:60|curl:77|wget:5) echo 'This computer could not check that the download is genuine. Its clock may be wrong, or its list of trusted certificates is missing: install the package ca-certificates, then try again.' >&2 ;;
+  esac
   exit 1
 fi
 echo 'STEP verify'
@@ -234,12 +242,16 @@ case "$?:$service" in
 esac
 `;
 
+/** The exit code of the install script when Node does not start. The server never exits with it. */
+export const cannotStart = 20;
+
 const install = (checkService: boolean) => `echo 'STEP install'
 safe "$program" && safe "$stage" && [ "$(stat -c %a "$stage")" = 700 ] && ln -sT "$$" "$stage/.active" || {
   echo 'The stage is missing or unsafe. Try again.' >&2; exit 4
 }
 trap cleanup EXIT
 ${checkService ? inactive : ""}safe "$bundle" && [ ! -L "$bundle/node" ] && [ ! -L "$bundle/lib" ] && [ ! -L "$bundle/lib/main.js" ] || exit 4
+(cd "$bundle" && ./node --version >/dev/null) || exit ${cannotStart}
 (cd "$bundle" && ./node lib/main.js install)
 exit $?`;
 

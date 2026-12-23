@@ -2,6 +2,7 @@ import { checkPiExtension } from "./pi-extension-check.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -37,6 +38,7 @@ import {
   writeManifest,
   type BuiltFile,
 } from "./server-bundle.ts";
+import { debPackage } from "./test-deb.ts";
 import type { PackOptions } from "./server-tarball.ts";
 
 let root: string;
@@ -476,10 +478,37 @@ describe("building the whole bundle", () => {
     };
   }
 
-  test("holds exactly Node, the licences, lib with its programs beside each other, the kept packages, package.json and the manifest", async () => {
+  function partsIn(cacheDir: string) {
+    const file = "usr/lib/x86_64-linux-gnu/libatomic.so.1.2.0";
+    const patched = join(root, "patched");
+    put(join(root, "library"), { [file]: "The library" });
+    put(join(root, "patchelf"), {
+      "bin/patchelf": `#!/bin/sh\nprintf '%s\\n' "$1 $2" > '${patched}'\ncat "$3" >> '${patched}'\n`,
+    });
+    chmodSync(join(root, "patchelf/bin/patchelf"), 0o755);
+    mkdirSync(cacheDir, { recursive: true });
+    const data = join(root, "data.tar.xz");
+    execFileSync("tar", ["-cJf", data, "-C", join(root, "library"), "."]);
+    writeFileSync(join(cacheDir, "deb"), debPackage([["data.tar.xz", readFileSync(data)]]));
+    const archive = join(cacheDir, "patchelf.tar.gz");
+    execFileSync("tar", ["-czf", archive, "-C", join(root, "patchelf"), "."]);
+    const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+    return {
+      patched,
+      library: {
+        url: "https://snapshot.debian.org/file/deb",
+        sha256: sha256(join(cacheDir, "deb")),
+        file,
+      },
+      patchelf: { url: "https://github.com/patchelf.tar.gz", sha256: sha256(archive) },
+    };
+  }
+
+  test("holds exactly Node, its library, the licences, lib with its programs beside each other, the kept packages, package.json and the manifest", async () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = runtimeIn(cacheDir);
+    const { patched, library, patchelf } = partsIn(cacheDir);
     const stripped: string[] = [];
     const packed: PackOptions[] = [];
     const packedPath = join(root, "dist", "bundle", "packed.tar.gz");
@@ -489,6 +518,8 @@ describe("building the whole bundle", () => {
       platform: "linux-x64",
       buildId: "abc123",
       node,
+      library,
+      patchelf,
       cacheDir,
       strip: (path) => {
         stripped.push(readFileSync(path, "utf8"));
@@ -506,6 +537,7 @@ describe("building the whole bundle", () => {
       "NOTICES.txt",
       "bundle.json",
       "lib",
+      "libatomic.so.1",
       "node",
       "node_modules",
       "package.json",
@@ -527,6 +559,10 @@ describe("building the whole bundle", () => {
     expect(statSync(join(outDir, "node")).mode & 0o777).toBe(0o755);
     expect(statSync(join(outDir, "NODE-LICENSE")).mode & 0o777).toBe(0o644);
     expect(readFileSync(join(outDir, "NODE-LICENSE"), "utf8")).toBe("The licence");
+    expect(readFileSync(join(outDir, "libatomic.so.1"), "utf8")).toBe("The library");
+    expect(statSync(join(outDir, "libatomic.so.1")).mode & 0o777).toBe(0o644);
+    expect(readFileSync(patched, "utf8")).toBe("--set-rpath $ORIGIN\n#!/bin/sh\necho v1.2.3\n");
+    expect(notices).toContain("GCC RUNTIME LIBRARY EXCEPTION");
     expect(JSON.parse(readFileSync(join(outDir, "package.json"), "utf8"))).toEqual({
       name: "whaleshark-server",
       version: result.version,
@@ -585,12 +621,15 @@ describe("building the whole bundle", () => {
     const outDir = join(root, "dist", "bundle", "linux-x64");
     put(outDir, { "old.txt": "old" });
     const node = runtimeIn(cacheDir);
+    const { library, patchelf } = partsIn(cacheDir);
     await expect(
       buildServerBundle({
         checkout: checkoutRoot,
         outDir,
         platform: "linux-x64",
         node,
+        library,
+        patchelf,
         cacheDir,
         maxBytes: 1000,
         strip: () => Promise.resolve(),
@@ -604,8 +643,17 @@ describe("building the whole bundle", () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = { ...runtimeIn(cacheDir), sha256: "0".repeat(64) };
+    const { library, patchelf } = partsIn(cacheDir);
     await expect(
-      buildServerBundle({ checkout: checkoutRoot, outDir, platform: "linux-x64", node, cacheDir }),
+      buildServerBundle({
+        checkout: checkoutRoot,
+        outDir,
+        platform: "linux-x64",
+        node,
+        library,
+        patchelf,
+        cacheDir,
+      }),
     ).rejects.toThrow("not the pinned");
     expect(readdirSync(join(root, "dist", "bundle"))).toEqual([]);
   }, 60_000);

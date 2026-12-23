@@ -292,6 +292,7 @@ test("build runs lint first, package runs bundle check, and each cache key saves
   );
   const checkPackage = packageSteps.find((step) => step.includes("run: pnpm check:package"));
   const checkBundle = packageSteps.find((step) => step.includes("run: pnpm check:bundle"));
+  const checkBare = packageSteps.find((step) => step.includes("run: pnpm check:bare"));
   const uploadLinux = packageSteps.find((step) => step.includes("name: whaleshark-linux-x64"));
   const uploadServer = packageSteps.find((step) =>
     step.includes("name: whaleshark-server-linux-x64"),
@@ -301,6 +302,7 @@ test("build runs lint first, package runs bundle check, and each cache key saves
   expect(checkPackage).toContain("if: needs.changes.outputs.package == 'true'");
   expect(checkBundle).toContain("if: needs.changes.outputs.bundle == 'true'");
   expect(checkBundle).not.toContain("needs.changes.outputs.package");
+  expect(checkBare).toContain("if: needs.changes.outputs.bundle == 'true'");
   expect(uploadLinux).toContain("if: needs.changes.outputs.package == 'true'");
   expect(uploadServer).toContain("if: needs.changes.outputs.bundle == 'true'");
   expect(uploadServer).not.toContain("needs.changes.outputs.package");

@@ -1,4 +1,5 @@
 export {
+  cannotStart,
   probeScript,
   lingerScript,
   rollbackScript,

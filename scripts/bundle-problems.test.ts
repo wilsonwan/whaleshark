@@ -31,6 +31,7 @@ function elf(options: { bits?: number; data?: number; machine?: number } = {}): 
 const good = {
   node: elf(),
   "NODE-LICENSE": "licence",
+  "libatomic.so.1": elf(),
   "package.json": "{}",
   "bundle.json": "{}",
   "lib/main.js": "export {};",
@@ -150,6 +151,7 @@ test("a bundle of exactly the limit passes", () => {
 const goodArm64 = {
   node: elf({ machine: 0xb7 }),
   "NODE-LICENSE": "licence",
+  "libatomic.so.1": elf({ machine: 0xb7 }),
   "package.json": "{}",
   "bundle.json": "{}",
   "lib/main.js": "export {};",

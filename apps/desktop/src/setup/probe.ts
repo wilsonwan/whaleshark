@@ -24,6 +24,7 @@ export interface Facts extends Versions {
   systemd: boolean;
   linger: "yes" | "no" | "unknown";
   fetch: "curl" | "wget" | "none";
+  packages: PackageManager | "none";
   tools: string[];
   free: number;
 }
@@ -91,9 +92,18 @@ export function parseProbe({ output, code }: Result): Facts {
       continue;
     }
     if (
-      !["os", "arch", "libc", "systemd", "linger", "fetch", "tools", "free", "current"].includes(
-        key,
-      ) ||
+      ![
+        "os",
+        "arch",
+        "libc",
+        "systemd",
+        "linger",
+        "fetch",
+        "packages",
+        "tools",
+        "free",
+        "current",
+      ].includes(key) ||
       fields.has(key) ||
       Buffer.byteLength(value) > 256 ||
       /[\p{Cc}\uFFFD]/u.test(value)
@@ -112,6 +122,7 @@ export function parseProbe({ output, code }: Result): Facts {
     systemd = read("systemd"),
     linger = read("linger"),
     fetch = read("fetch"),
+    packages = read("packages"),
     current = read("current"),
     free = read("free");
   const tools = fields.get("tools")?.split(" ").filter(Boolean);
@@ -120,6 +131,7 @@ export function parseProbe({ output, code }: Result): Facts {
     (systemd !== "yes" && systemd !== "no") ||
     (linger !== "yes" && linger !== "no" && linger !== "unknown") ||
     (fetch !== "curl" && fetch !== "wget" && fetch !== "none") ||
+    (packages !== "none" && !isPackageManager(packages)) ||
     !tools ||
     tools.length > 3 ||
     tools.some((tool) => !["tar", "gzip", "sha256sum"].includes(tool)) ||
@@ -134,6 +146,7 @@ export function parseProbe({ output, code }: Result): Facts {
     systemd: systemd === "yes",
     linger,
     fetch,
+    packages,
     tools,
     current: current === "none" ? null : current,
     versions,
@@ -166,16 +179,44 @@ export function report(local: Versions, carried?: string): Report {
     : undefined;
   return { current, versions, previous, version: carried };
 }
+
+const installCommands = {
+  apt: "sudo apt install",
+  dnf: "sudo dnf install",
+  zypper: "sudo zypper install",
+  pacman: "sudo pacman -S",
+};
+type PackageManager = keyof typeof installCommands;
+const isPackageManager = (name: string): name is PackageManager =>
+  Object.hasOwn(installCommands, name);
+
+function missingTools(name: string, f: Facts): string | undefined {
+  const tools: string[] = [];
+  const packages: string[] = [];
+  if (f.fetch === "none") {
+    tools.push("curl or wget");
+    packages.push("curl", "ca-certificates");
+  }
+  for (const tool of ["sha256sum", "tar", "gzip"]) {
+    if (f.tools.includes(tool)) continue;
+    tools.push(tool);
+    packages.push(tool === "sha256sum" ? "coreutils" : tool);
+  }
+  if (tools.length === 0) return;
+  const needs = `${name} needs ${tools.join(", ")}.`;
+  return f.packages === "none"
+    ? `${needs} Install that on it, then check again.`
+    : `${needs} Run this in a terminal on it, then check again: ${installCommands[f.packages]} ${packages.join(" ")}`;
+}
+
 export function remoteReport(name: string, f: Facts, release?: ServerRelease): Report {
   const arch = cpu(f.arch);
-  const missing = ["sha256sum", "tar", "gzip"].filter((tool) => !f.tools.includes(tool));
-  if (f.fetch === "none") missing.unshift("curl or wget");
   return {
     ...report(f, release?.version),
     size: arch ? release?.files[`linux-${arch}`].size : undefined,
     system: f,
     unsupported: unsupported(name, f),
-    missing: missing.length ? `${name} needs ${missing.join(", ")}.` : undefined,
+    missing: missingTools(name, f),
   };
 }
 

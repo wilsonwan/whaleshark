@@ -11,7 +11,10 @@ if (typeof args === "string") {
 
 const runtime = readNodeRuntime();
 const download = runtime.platforms[args.platform];
-if (!download) throw new Error(`node-runtime.json has no ${args.platform}`);
+const library = runtime.library.platforms[args.platform];
+const patchelf = runtime.patchelf.platforms[args.platform];
+if (!download || !library || !patchelf)
+  throw new Error(`node-runtime.json has no ${args.platform}`);
 try {
   const result = await buildServerBundle({
     checkout: checkoutRoot,
@@ -20,6 +23,8 @@ try {
     buildId: args.buildId,
     env: process.env,
     node: { ...download, version: runtime.version },
+    library,
+    patchelf,
     cacheDir: nodeCacheDir(),
     log: console.log,
   });

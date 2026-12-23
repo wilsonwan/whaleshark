@@ -31,10 +31,23 @@ import { buildIdPattern, parseVersion } from "../apps/server/src/bundle/version.
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
 import { readPrices } from "../apps/server/src/usage/prices.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
-import { bundleProblem, maxBundleBytes, noticesFileName } from "./bundle-problems.ts";
+import {
+  bundleProblem,
+  libraryFileName,
+  maxBundleBytes,
+  noticesFileName,
+} from "./bundle-problems.ts";
 import { findPackage } from "./installed-package.ts";
 import { noticesText, ownLicence, serverEntries } from "./licences/server.ts";
-import { ensureArchive, extractNode, type NodeDownload } from "./node-runtime.ts";
+import {
+  ensureArchive,
+  extractLibrary,
+  extractNode,
+  extractPatchelf,
+  findLibrariesBeside,
+  type LibraryDownload,
+  type NodeDownload,
+} from "./node-runtime.ts";
 import { buildVersion, nightlyVariable } from "./release-version.ts";
 import { commitTime, packRelease } from "./server-tarball.ts";
 
@@ -389,6 +402,8 @@ export interface BuildOptions {
   /** The environment that may name a nightly version. */
   env?: NodeJS.ProcessEnv;
   node: NodeDownload & { version: string };
+  library: LibraryDownload;
+  patchelf: NodeDownload;
   cacheDir: string;
   maxBytes?: number;
   log?: (line: string) => void;
@@ -422,7 +437,10 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
   const partial = mkdtempSync(join(parent, `.${basename(options.outDir)}.partial-`));
   try {
     log(`Pinned Node ${options.node.version}`);
-    const archive = await ensureArchive({ ...options.node, cacheDir: options.cacheDir });
+    const { cacheDir } = options;
+    const archive = await ensureArchive({ ...options.node, cacheDir });
+    const libraryPackage = await ensureArchive({ ...options.library, cacheDir });
+    const patchelfArchive = await ensureArchive({ ...options.patchelf, cacheDir });
     const extracted = mkdtempSync(join(tmpdir(), "wsb-node-"));
     try {
       const files = await extractNode(archive, options.node.version, options.platform, extracted);
@@ -430,6 +448,11 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
       chmodSync(join(partial, "node"), executableMode);
       log("Stripping Node");
       await (options.strip ?? stripProgram)(join(partial, "node"));
+      const library = await extractLibrary(libraryPackage, options.library.file, extracted);
+      copyFileSync(library, join(partial, libraryFileName));
+      chmodSync(join(partial, libraryFileName), fileMode);
+      const patchelf = await extractPatchelf(patchelfArchive, extracted);
+      await findLibrariesBeside(join(partial, "node"), patchelf);
       copyFileSync(files.license, join(partial, "NODE-LICENSE"));
       chmodSync(join(partial, "NODE-LICENSE"), fileMode);
     } finally {

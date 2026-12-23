@@ -9,5 +9,33 @@
       "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-arm64.tar.xz",
       "sha256": "47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420"
     }
+  },
+  "library": {
+    "version": "12.2.0-14+deb12u1",
+    "platforms": {
+      "linux-x64": {
+        "url": "https://snapshot.debian.org/file/51df84ebc749ee14542a77b065bede43edbc3cd0",
+        "sha256": "fbd4e154a6b444229ea002cc209df099209c0adc09102e5fd21239a3d2b55e2d",
+        "file": "usr/lib/x86_64-linux-gnu/libatomic.so.1.2.0"
+      },
+      "linux-arm64": {
+        "url": "https://snapshot.debian.org/file/8305bb913b3f823413cb7b2bb350271a6e994d82",
+        "sha256": "1693aa13ce2b30d061a519fc28b77b9bab8c8e45804ced5969d99821e1bc2159",
+        "file": "usr/lib/aarch64-linux-gnu/libatomic.so.1.2.0"
+      }
+    }
+  },
+  "patchelf": {
+    "version": "0.18.0",
+    "platforms": {
+      "linux-x64": {
+        "url": "https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0-x86_64.tar.gz",
+        "sha256": "ce84f2447fb7a8679e58bc54a20dc2b01b37b5802e12c57eece772a6f14bf3f0"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0-aarch64.tar.gz",
+        "sha256": "ae13e2effe077e829be759182396b931d8f85cfb9cfe9d49385516ea367ef7b2"
+      }
+    }
   }
 }

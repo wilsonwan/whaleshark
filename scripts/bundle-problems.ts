@@ -8,9 +8,13 @@ export const maxBundleBytes = 256 * 1024 * 1024;
 
 export const noticesFileName = "NOTICES.txt";
 
+/** The library beside Node, under the name that Node asks the system for. */
+export const libraryFileName = "libatomic.so.1";
+
 const topLevelFiles: ReadonlySet<string> = new Set([
   "node",
   "NODE-LICENSE",
+  libraryFileName,
   noticesFileName,
   "package.json",
   "bundle.json",
