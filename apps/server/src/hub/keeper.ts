@@ -46,6 +46,8 @@ export interface KeeperOptions {
   /** Why no other computer can join, for a person. */
   closed: string | undefined;
   changed: () => void;
+  /** Hears of a computer that was removed, before anything else happens to it. */
+  removed: (computer: string) => void;
 }
 
 /** The hub: the computers that joined, with a line for each in `authorized_keys`, and their notices. */
@@ -116,7 +118,7 @@ export class Keeper {
   }
 
   follow(after: ParsedParams<"hub.follow">["after"], follower: Follower) {
-    this.#checkHub();
+    this.checkHub();
     this.#followers.add(follower);
     const from = after?.epoch === this.epoch ? after.seq : 0;
     return {
@@ -133,13 +135,22 @@ export class Keeper {
     if (kept.length) for (const follower of this.#followers) follower.notices(kept);
   }
 
-  /** Keeps notices under the computer whose line it is, whatever they say. */
-  takeFrom({ member: line, notices }: ParsedParams<"hub.take">): Result<"hub.take"> {
+  /** The computer whose line this is, while it is one of this hub. */
+  computerOf(line: string): string | undefined {
     const row = this.#options.db
       .prepare("SELECT computer FROM hub_members WHERE line = ?")
       .get(line);
-    if (!this.#isHub || !row || !this.#hasLine(line)) return { state: "gone" };
-    const computer = String(row.computer);
+    return this.#isHub && row && this.#hasLine(line) ? String(row.computer) : undefined;
+  }
+
+  get isHub(): boolean {
+    return this.#isHub;
+  }
+
+  /** Keeps notices under the computer whose line it is, whatever they say. */
+  takeFrom({ member: line, notices }: ParsedParams<"hub.take">): Result<"hub.take"> {
+    const computer = this.computerOf(line);
+    if (computer === undefined) return { state: "gone" };
     this.#options.db
       .prepare("UPDATE hub_members SET last_at = ? WHERE computer = ?")
       .run(this.#options.clock.now(), computer);
@@ -176,6 +187,7 @@ export class Keeper {
   #noteRemoved(computer: string, name: string): void {
     const { db, clock } = this.#options;
     db.prepare("DELETE FROM hub_members WHERE computer = ?").run(computer);
+    this.#options.removed(computer);
     this.#notices.drop(computer);
     db.prepare("INSERT OR REPLACE INTO hub_removed (computer, name, at) VALUES (?, ?, ?)").run(
       computer,
@@ -187,7 +199,7 @@ export class Keeper {
     ).run(maxRemoved);
   }
 
-  #checkHub(): void {
+  checkHub(): void {
     if (!this.#isHub) throw new MethodError(errorCode.notAllowed, "This computer is not the hub.");
   }
 
@@ -229,7 +241,7 @@ export class Keeper {
   }
 
   async #admit(params: ParsedParams<"hub.admit">): Promise<Admitted> {
-    this.#checkHub();
+    this.checkHub();
     const { computer, name, again } = params;
     if (this.#isRemoved(computer)) {
       if (!again) return { state: "removed" };
@@ -326,7 +338,7 @@ export class Keeper {
 
   /** The person can turn the hub off, or remove the computer, while it is being added. */
   #checkStill(computer: string): void {
-    this.#checkHub();
+    this.checkHub();
     if (this.#isRemoved(computer))
       throw new MethodError(errorCode.superseded, "The computer was removed from the hub.");
   }

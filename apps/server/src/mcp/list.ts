@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
+  hubMcpPrefix,
   maxMcpServerBytes,
   maxMcpServers,
   maxMcpSwitches,
@@ -57,7 +58,23 @@ export class McpList {
   #secrets: Secrets;
   #servers = new Map<string, Stored>();
   #switches: McpSwitch[] = [];
-  changed?: (credential?: string) => void;
+  readonly #followers = new Set<(credential?: string) => void>();
+  /** Throws for a name that a server of this id cannot have. */
+  checkRename?: (id: string, name: string) => void;
+
+  /** `follower` hears of every change, with the id of the server whose key or sign-in changed. */
+  follow(follower: (credential?: string) => void) {
+    this.#followers.add(follower);
+  }
+
+  get(id: string): McpServer | undefined {
+    const server = this.#servers.get(id);
+    return server && this.#listed(server);
+  }
+
+  transport(id: string) {
+    return this.#servers.get(id)?.transport;
+  }
 
   enabled(project: string, agent: string) {
     return Array.from(this.#servers.values()).flatMap((server) =>
@@ -156,13 +173,20 @@ export class McpList {
         on: row.switched_on === 1,
       }));
     this.#switches = switches;
-    this.changed?.(credential);
+    for (const follower of this.#followers) follower(credential);
     const data = { servers, switches };
     if (!isDeepStrictEqual(this.#directory.get("mcp", "machine")?.data, data))
       this.#directory.put({ kind: "mcp", id: "machine", data });
   }
 
   #checkName(name: string, id?: string) {
+    const old = id === undefined ? undefined : this.#servers.get(id)?.name;
+    if (name !== old && name.startsWith(hubMcpPrefix))
+      throw new MethodError(
+        errorCode.invalidParams,
+        `Names that begin with ${hubMcpPrefix} are for the servers on the hub. Choose another name.`,
+      );
+    if (id !== undefined && name !== old) this.checkRename?.(id, name);
     for (const server of this.#servers.values()) {
       if (server.id !== id && server.name === name)
         throw new MethodError(errorCode.conflict, "An MCP server already has this name.");

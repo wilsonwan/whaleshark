@@ -162,7 +162,7 @@ export interface ServerParts {
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
   /** Must already be listening. */
-  tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
+  tools: Pick<ToolsEndpoint, "serve" | "containsToken" | "url">;
   /** Not started: the handlers start it before they put anything else in the directory. */
   machine: Pick<
     Machine,
@@ -389,7 +389,7 @@ function serverHandlers(
     automationName: (id) => schedules.name(id),
     account: options.phones,
   });
-  parts.onStop(async () => hub.stop());
+  parts.onStop(() => hub.stop());
   const notifications = notificationHandlers(parts.directory, sessionClock, parts.log, (notice) =>
     hub.made(notice),
   );
@@ -844,8 +844,15 @@ function serverHandlers(
   parts.onStop(async () => gitHubSignIn.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
   favorites.load();
+  hub.serveMcp({
+    list: mcp.list,
+    environment: () => environments.get(),
+    processes: parts.processes,
+    listener: parts.tools.url,
+  });
   sessionTools.relay?.({
     list: mcp.list,
+    used: (server) => hub.mcpUsed(server),
     folder: (session) => gitTargets.workingFolder({ session }),
     trusted: (project) => projects.get(project)?.trust === "trusted",
     notice: (session, text) => sessions.addNotice(session, text),

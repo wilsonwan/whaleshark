@@ -11,15 +11,25 @@ export const maxPending = 64 * 1024 * 1024;
 export const maxMessages = 64;
 
 export class RelayBudget {
+  readonly #limit: number;
+  readonly #whole?: RelayBudget;
   #used = 0;
 
+  /** A part of `whole` counts there too. */
+  constructor(limit = maxPending, whole?: RelayBudget) {
+    this.#limit = limit;
+    this.#whole = whole;
+  }
+
   take(bytes: number) {
-    if (this.#used + bytes > maxPending) return false;
+    if (this.#used + bytes > this.#limit) return false;
+    if (this.#whole && !this.#whole.take(bytes)) return false;
     this.#used += bytes;
     return true;
   }
   release(bytes: number) {
     this.#used -= bytes;
+    this.#whole?.release(bytes);
   }
 }
 

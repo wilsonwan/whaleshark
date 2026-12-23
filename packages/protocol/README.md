@@ -1042,7 +1042,7 @@ When the setting changes, each server cleans up by itself once it hears of it. A
 
 ### Handing over
 
-The line of a computer lets its key run one program, `hub-take`, with the id of that line. It has no shell, forwarding or terminal. The program ignores the command it was asked for, reads one line `{"notices":[…]}` of at most 256 KiB, gives it to the server with `hub.take`, and prints one line: `WHALESHARK-HUB 1` and `taken`, `gone`, `not-running`, `busy` or `invalid`. It is `busy` when four of these programs already run for that line. The hub knows the sender by the id from the line and by nothing in the message.
+The line of a computer lets its key run one program, `hub-take`, with the id of that line. It has no shell, forwarding or terminal. Unless it was asked for [the MCP servers](#mcp-servers-on-the-hub), the program ignores the command, reads one line `{"notices":[…]}` of at most 256 KiB, gives it to the server with `hub.take`, and prints one line: `WHALESHARK-HUB 1` and `taken`, `gone`, `not-running`, `busy` or `invalid`. It is `busy` when four of these programs already run for that line. The hub knows the sender by the id from the line and by nothing in the message.
 
 A notice is a [notification](#session-notifications) with a `title`, a `project` and a `text`, each one line of visible text and each absent when there is none. An ended notice has the `id`, the `session` or `schedule`, and `ended`: that session or automation has nothing left to tell.
 
@@ -1052,13 +1052,41 @@ A notice is a [notification](#session-notifications) with a `title`, a `project`
 - The hub leaves out a notice it cannot read and keeps the others.
 - At most 32 computers join a hub.
 
+### MCP servers on the hub
+
+An MCP server of the hub's own list can also be for the other computers. It stays an ordinary entry of that list, with its key and its sign-in, so a client that knows nothing of this shows it as a server of that computer. That it runs for others is a mark beside it, which `mcp` in the state of `hub.subscribe` gives: `computers` holds the ids of those that may use it, or `null` for every one that joined, and `uses` when each last called a tool.
+
+- `hub.mcpAdd` adds a server and the mark in one step. With `moved` it was on the list of another computer. An address that means that computer itself, such as `localhost`, is then refused, because on the hub it would lead to the hub.
+- `hub.mcpShare` sets the mark, or changes `computers`. A name has at most 28 characters, because agents see it with `hub-` in front. No server of a list gets a new name that begins with `hub-`.
+- `hub.mcpKeep` takes the mark away. The server stays the hub's own.
+- When the computer stops being the hub, all marks end and running calls stop. `mcpBefore` names the servers until a person shares or keeps each of them.
+- A computer that is removed also leaves every list of chosen computers.
+
+A computer asks its key's program for exactly `hub-mcp`. The program prints `WHALESHARK-HUB 1 open`, names its line to the server on the socket `hub.sock` in the data folder, and then passes bytes on. That socket understands only the requests below, never the methods of this protocol. An earlier hub answers `invalid`.
+
+Both sides send one JSON object on each line. The hub starts with the servers this computer may use and sends them again after each change: `{"is":"servers","servers":[{"id","name","status"}]}`.
+
+| The computer sends                                         | The hub answers                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------- |
+| `{"do":"tools","id","session","server"}`                   | `{"is":"tools","id","result":{"tools":[…]}}`                  |
+| `{"do":"call","id","session","server","tool","arguments"}` | `{"is":"result","id","result"}`, as the server gave it        |
+| `{"do":"cancel","id"}`                                     | Nothing, and nothing more for that `id`                       |
+| `{"do":"end","session"}`                                   | Nothing. It ends the sessions at the servers with this number |
+
+- `{"is":"failed","id","message"}` comes in place of an answer. A server that does not exist and one this computer may not use give the same message.
+- Requests with one `session` number share a session at a server. The hub ends one that was not used for 30 minutes.
+- A line that is not one of these requests, has another field, is over 256 KiB or uses the `id` of a call that still runs ends the connection.
+- For each computer the hub keeps one connection, 8 calls at once, 16 sessions, 8 programs and 8 MiB that wait. An answer has at most 4 MiB, a server 30 seconds to start and 5 minutes to answer. 32 programs run for all computers together.
+- The hub passes on tools only. It refuses questions from a server, and offers no prompts and no resources.
+- A program runs in an empty folder of its own, with the environment of the account and what its entry says.
+
 ### Following
 
 `hub.follow` gives what the hub keeps, in the order of `seq`, and sends each later notice as `hub.notices`. A phone that comes back gives the `epoch` and the last `seq` it has, and gets what is newer. The `epoch` changes when the server starts, and the phone then gets everything that is kept. So a phone tells notices apart by their `id`, which is the same in `notifications.sent` of the computer itself. A `needs-you` notice only says that there is a request. The phone connects to that computer to read and answer it.
 
 ### What the hub can do
 
-Someone who controls the hub can read these notices, hold them back and invent some. They can do nothing on the other computers, because the hub has no key to them. A computer that joined can hand over notices as itself, and can read nothing on the hub.
+Someone who controls the hub can read these notices, hold them back and invent some. They can do nothing on the other computers, because the hub has no key to them. They also see what is sent to and returned by the MCP servers that run on it. A computer that joined can hand over notices as itself and use the MCP servers it may use, and can read nothing else on the hub.
 
 ## Favorite models
 

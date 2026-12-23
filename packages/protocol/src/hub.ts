@@ -13,12 +13,18 @@ import {
   maxSessionLineLength,
   serverIdSchema,
 } from "./directory.ts";
+import { maxMcpServers, mcpDefinitionSchema, mcpIdSchema, mcpServerSchema } from "./mcp.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { notificationSchema } from "./notifications.ts";
 import { phonePublicKeySchema } from "./phones.ts";
 
 /** A server that announces it can be the hub or hand its notices to one, with the `hub.*` methods. */
 export const hubFeature = "hub";
+
+/** Agents see a server that runs on the hub under its name with this in front. */
+export const hubMcpPrefix = "hub-";
+/** The most characters in the name of an MCP server on the hub, so that the prefix fits too. */
+export const maxHubMcpName = 28;
 
 /** The most computers that join a hub. */
 export const maxHubMembers = 32;
@@ -100,6 +106,22 @@ export type HubMember = z.output<typeof memberSchema>;
 
 const removedSchema = memberSchema.pick({ computer: true, name: true });
 
+/** The computers that may use a server, or null for every one that joined. */
+const allowedSchema = z
+  .array(serverIdSchema)
+  .max(maxHubMembers)
+  .refine((ids) => new Set(ids).size === ids.length)
+  .nullable();
+
+const sharedMcpSchema = z.object({
+  /** The id of the MCP server in the list of the hub. */
+  server: mcpIdSchema,
+  computers: allowedSchema,
+  /** When each computer last called a tool of it. The hub itself is one of them. */
+  uses: z.array(z.object({ computer: serverIdSchema, at: safeCount() })).max(maxHubMembers + 1),
+});
+export type SharedMcp = z.output<typeof sharedMcpSchema>;
+
 const hubStateSchema = z.object({
   /** The chosen hub as this server knows it, from the setting `hub.computer`. */
   hub: serverIdSchema.nullable(),
@@ -116,6 +138,13 @@ const hubStateSchema = z.object({
   members: z.array(memberSchema).max(maxHubMembers).optional(),
   /** What this computer could not clean up after it stopped being the hub, for a person. */
   problem: problem.message,
+  /** The MCP servers that run on the hub for the other computers, while this one is the hub. */
+  mcp: z.array(sharedMcpSchema).max(maxMcpServers).optional(),
+  /**
+   * MCP servers that ran here for the other computers while this computer was the hub. They are
+   * its own now, until a person puts them on the hub again or dismisses this with `hub.mcpKeep`.
+   */
+  mcpBefore: z.array(mcpIdSchema).max(maxMcpServers).optional(),
   /** Computers a person removed. They join again only when a person adds them. */
   removed: z.array(removedSchema),
 });
@@ -167,6 +196,21 @@ export const hubMethods = {
     params: z.object({ computer: serverIdSchema, name: plainNameSchema(maxMachineNameLength) }),
     result: z.object({}),
   },
+  /**
+   * Adds an MCP server that runs on the hub, for the other computers too. With `moved` it comes
+   * from the list of another computer, and an address that means that computer itself is refused.
+   */
+  "hub.mcpAdd": {
+    params: mcpDefinitionSchema.extend({ computers: allowedSchema, moved: z.boolean().optional() }),
+    result: z.object({ server: mcpServerSchema }),
+  },
+  /** Lets the other computers use a server of the hub's own list, or changes which ones may. */
+  "hub.mcpShare": {
+    params: z.object({ server: mcpIdSchema, computers: allowedSchema }),
+    result: z.object({}),
+  },
+  /** Makes a server the hub's own again. */
+  "hub.mcpKeep": { params: z.object({ server: mcpIdSchema }), result: z.object({}) },
   /**
    * Sent by the program that a computer's key runs on the hub. `member` is from the line of that
    * key. A notice the hub cannot read is left out.

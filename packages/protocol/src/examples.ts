@@ -486,6 +486,11 @@ const hubStates = [
         lastAt: 1765451100000,
       },
     ],
+    mcp: [
+      { server: "d1", computers: null, uses: [{ computer: lampId, at: 1765451100000 }] },
+      { server: "n1", computers: [lampId], uses: [] },
+    ],
+    mcpBefore: ["n2"],
     removed: [{ computer: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", name: "Old laptop" }],
   },
 ];
@@ -553,6 +558,21 @@ const hubExamples = {
     ],
     result: [{ state: "taken" }, { state: "gone" }],
   },
+  "hub.mcpAdd": {
+    params: [
+      { ...docs, computers: null },
+      { ...notes, computers: [lampId], moved: true },
+    ],
+    result: [{ server: savedDocs }],
+  },
+  "hub.mcpShare": {
+    params: [
+      { server: "d1", computers: null },
+      { server: "n1", computers: [lampId] },
+    ],
+    result: [{}],
+  },
+  "hub.mcpKeep": { params: [{ server: "n2" }], result: [{}] },
   "hub.follow": {
     params: [{}, { after: { epoch: hubEpoch, seq: 2 } }],
     result: [

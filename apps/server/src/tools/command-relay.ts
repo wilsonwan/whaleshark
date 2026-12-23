@@ -13,6 +13,7 @@ import type { HttpOptions } from "./http-transport.ts";
 import { RelayBudget, maxMcpSessionsPerToken } from "./relay-buffers.ts";
 import { RelayLink, refuse, startMs } from "./relay-link.ts";
 import type { decodeMessage } from "./relay-message.ts";
+import { relayedHttp } from "./relayed-http.ts";
 
 export interface RelaySession {
   project: string;
@@ -23,6 +24,8 @@ export interface RelaySession {
 
 export interface RelayOptions {
   list: McpList;
+  /** Hears of each call of a tool, with the id of its server. */
+  used?: (server: string) => void;
   resolve?: HttpOptions["resolve"];
   folder: (session: string) => Promise<{ path: string }>;
   trusted: (project: string) => boolean;
@@ -61,7 +64,7 @@ export class CommandRelay {
     this.#options = options;
     this.#slots = options.list.oauth.http.slots;
     options.list.oauth.http.resolve = options.resolve;
-    options.list.changed = (credential) => this.#refresh(credential);
+    options.list.follow((credential) => this.#refresh(credential));
   }
 
   offer(grant: Grant, context: RelaySession, url: string) {
@@ -214,6 +217,8 @@ export class CommandRelay {
       return res.writeHead(406).end();
     const { clock, trusted, log } = this.#options;
     const elapsed = clock.now() - since;
+    if (existing && body?.message.kind === "request" && body.message.method === "tools/call")
+      this.#options.used?.(route.id);
     if (req.headers["mcp-session-id"] !== undefined)
       return existing?.handle(res, method, version, body, elapsed);
     if (!body || body.message.kind !== "request" || body.message.method !== "initialize")
@@ -235,9 +240,9 @@ export class CommandRelay {
         short();
         return refuse(res, id, "The MCP server connection ended.");
       }
-      const oauth = transport.auth === "oauth" ? list.oauth : undefined;
-      const token = oauth?.available(route.id, transport, true);
-      if (oauth && !token) return refuse(res, id, "Sign in to " + name + " in Whaleshark.");
+      const signsIn = transport.auth === "oauth";
+      const token = signsIn ? list.oauth.available(route.id, transport, true) : undefined;
+      if (signsIn && !token) return refuse(res, id, "Sign in to " + name + " in Whaleshark.");
       if (this.#slots.full) return res.writeHead(503).end();
       if (route.links.size >= maxMcpSessionsPerToken) {
         const oldest = [...route.links].find((link) => !link.starting);
@@ -255,30 +260,19 @@ export class CommandRelay {
           route.links.add(link);
         },
         ended: () => route.links.delete(link),
-        http: {
+        http: relayedHttp({
+          list,
+          id: route.id,
           transport,
-          ...(oauth &&
-            token && {
-              oauth: {
-                before: () => oauth.before(route.id, transport),
-                current: () => oauth.current(route.id, transport),
-                response: (generation: string, status: number) =>
-                  oauth.response(route.id, transport, generation, status),
-              },
-            }),
+          credentials,
           listener: route.listener,
           slots: this.#slots,
           resolve,
-          credentials,
           route: route.reading.signal,
-          current: () => {
-            const values = list.values(route.id);
-            if (values && Object.values(values).some(shortCredential)) short();
-            return isDeepStrictEqual(values, credentials);
-          },
+          short,
           status: (code) =>
             log("MCP server " + route.id + " in session " + session + ": HTTP " + code),
-        },
+        }),
       });
       if (token) link.bearer(token.access);
       route.links.add(link);

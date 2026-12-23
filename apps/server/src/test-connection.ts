@@ -63,6 +63,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       onStop: options.onStop ?? (() => {}),
       processes: new MemoryProcesses(),
       tools: {
+        url: "http://127.0.0.1:1/mcp",
         containsToken: () => false,
         serve: (tools) => {
           options.onTools?.(tools);

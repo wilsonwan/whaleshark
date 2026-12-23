@@ -1,12 +1,20 @@
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { ClientConnection } from "@whaleshark/protocol";
 import { z } from "zod";
 import { serverApp } from "../app.ts";
-import { connectSocket, errorLine, phoneIdPattern } from "../attach.ts";
+import { connectSocket, errorLine, phoneIdPattern, relay } from "../attach.ts";
 import { exitCode } from "../exit.ts";
 import { resolveDataDir, socketPathFor } from "../paths.ts";
 import { firstObject } from "../phones/pair-command.ts";
-import { hubTakeLine, maxHubTakeBytes, type HubTakeState } from "./program.ts";
+import {
+  hubMcpWord,
+  hubSocketName,
+  hubTakeLine,
+  maxHubTakeBytes,
+  memberGreeting,
+  type HubTakeState,
+} from "./program.ts";
 
 const inputSchema = z.strictObject({ notices: z.array(z.unknown()) });
 
@@ -52,6 +60,20 @@ async function runTake(member: string, dataDir: string): Promise<void> {
   }
 }
 
+/** Passes bytes between the computer that joined and the server, which tells what they may ask. */
+async function runMcp(member: string, dataDir: string): Promise<void> {
+  process.stdout.on("error", () => process.exit(0));
+  const connection = await connectSocket(join(dirname(socketPathFor(dataDir)), hubSocketName));
+  if (connection.kind !== "ok") {
+    process.stdout.write(hubTakeLine("not-running"), () => process.exit(exitCode.notRunning));
+    return;
+  }
+  process.stdout.write(hubTakeLine("open"));
+  connection.socket.write(memberGreeting(member));
+  await relay(connection.socket, process.stdin, process.stdout);
+  process.exit(0);
+}
+
 export async function runHubTakeCommand(args: readonly string[]): Promise<void> {
   let id: string | undefined;
   let dataDir: string | undefined;
@@ -71,5 +93,6 @@ export async function runHubTakeCommand(args: readonly string[]): Promise<void> 
     process.exitCode = exitCode.usage;
     return;
   }
-  await runTake(id, resolveDataDir(dataDir));
+  const run = process.env.SSH_ORIGINAL_COMMAND === hubMcpWord ? runMcp : runTake;
+  await run(id, resolveDataDir(dataDir));
 }

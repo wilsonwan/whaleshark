@@ -1,4 +1,4 @@
-import { request as http, type IncomingMessage, type ServerResponse } from "node:http";
+import { request as http, type IncomingMessage } from "node:http";
 import { request as https } from "node:https";
 import { errorCode } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
@@ -12,6 +12,7 @@ import {
 } from "../mcp/http.ts";
 import { startMs, replyMs, type LinkBuffers, type Payload } from "./relay-buffers.ts";
 import { readFrames } from "./http-frames.ts";
+import type { RelayAnswer } from "./relay-link.ts";
 import type { Id } from "./relay-message.ts";
 
 export { HttpSlots } from "../mcp/http.ts";
@@ -44,9 +45,9 @@ interface Receiver {
 }
 
 type Exchange =
-  | { method: "GET"; res: ServerResponse; open: () => void; end: () => void }
-  | { method: "DELETE"; res: ServerResponse }
-  | { method: "POST"; payload: Payload; id?: Id; res?: ServerResponse; replyTo?: string };
+  | { method: "GET"; res: RelayAnswer; open: () => void; end: () => void }
+  | { method: "DELETE"; res: RelayAnswer }
+  | { method: "POST"; payload: Payload; id?: Id; res?: RelayAnswer; replyTo?: string };
 
 export class HttpTransport {
   #options: HttpOptions;

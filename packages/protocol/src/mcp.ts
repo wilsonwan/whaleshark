@@ -24,6 +24,7 @@ export const envNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
 const envName = envNameSchema;
 const headerName = z.string().regex(/^[!#$%&'*+.^_`|~A-Za-z0-9-]{1,128}$/);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+export const mcpIdSchema = id;
 const command = text(1024).refine(
   (value) => value.startsWith("/") || (!value.includes("/") && value !== "." && value !== ".."),
 );
@@ -142,6 +143,7 @@ const server = preview.extend({
   updatedAt: safeCount(),
   status: z.enum(["ok", "needs-secret", "needs-sign-in"]),
 });
+export const mcpServerSchema = server;
 export type McpServer = z.output<typeof server>;
 const switchFields = z.object({
   server: id,
