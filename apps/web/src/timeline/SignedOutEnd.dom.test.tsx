@@ -1,8 +1,8 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vite-plus/test";
-import { sampleSetup } from "../agents/mock";
 import { SourceProvider } from "../sessions";
+import { sampleSetup } from "../test/agents";
 import { agent, flush, liveSource, result } from "../test/server";
 import { SendAgainProvider } from "./send-again";
 import { SessionAgentProvider } from "./session-agent";

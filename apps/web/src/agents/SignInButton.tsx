@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
-import { inSentence, useMachineName } from "../machines/name";
-import { useAgentList } from "../new-session/agents";
+import { inSentence, useMachineName } from "../machines";
+import { useAgentList } from "../new-session";
 import { useConnection, useSource, type Agent } from "../sessions";
 import { Button } from "../ui/Button";
 import { SetupDialog, type Selection } from "./SetupDialog";

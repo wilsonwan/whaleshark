@@ -130,7 +130,7 @@ describe("on a fresh Pi server each", () => {
     expect((await list()).models).toEqual(models);
     expect(readdirSync(home)).toEqual(["pi-listings"]);
     const listings = readFileSync(join(home, "pi-listings"), "utf8").trim().split("\n");
-    expect(listings).toHaveLength(1);
+    expect(listings).toHaveLength(2);
     const listing = JSON.parse(listings[0]!) as { folder: string; pid: number };
     expect(listing).toMatchObject({
       mode: 0o700,

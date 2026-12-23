@@ -2,7 +2,6 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { settingsEntityId, type Entity } from "@whaleshark/protocol";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import type { DesktopLinux, LinuxState } from "../desktop";
-import { sampleSetup } from "../agents/mock";
 import { guideLink } from "../help";
 import { currentView, getHistory, showView } from "../history";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
@@ -12,6 +11,7 @@ import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { createMockGitSource, renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { sampleSetup } from "../test/agents";
 import {
   agent,
   connectedState,

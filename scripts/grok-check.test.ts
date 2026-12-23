@@ -65,8 +65,10 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
   if (usage) {
     expect(exit, report).toBe(0);
     expect(commands.filter((command) => command !== "--version")).toEqual([
+      "agent --no-leader stdio",
       "usage --json",
       "whoami --format json",
+      "agent --no-leader stdio",
       "agent --always-approve --no-leader stdio",
     ]);
     expect(report).toContain("pass  Session and model reports");
@@ -87,7 +89,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     expect(report).toContain("pass  starting model and thinking level");
     expect(report).not.toContain("CHECK_MODEL is not applicable");
     expect(commands.filter((c) => c.startsWith("agent "))).toEqual([
-      ...Array<string>(3).fill("agent --no-leader stdio"),
+      ...Array<string>(4).fill("agent --no-leader stdio"),
       "agent --no-leader --model test-model stdio",
       "agent --always-approve --no-leader --model test-model stdio",
       "agent --always-approve --no-leader --model test-model stdio",

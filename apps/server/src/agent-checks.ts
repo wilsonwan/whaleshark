@@ -29,6 +29,8 @@ interface Held {
   forgotten?: boolean;
   result: Promise<AgentCheck>;
   settled: number | undefined;
+  /** Whether the program itself said that someone is signed in. */
+  signedIn?: boolean;
 }
 
 /**
@@ -55,7 +57,7 @@ export class AgentChecks {
   saw(id: string, seen: "signed-in" | "signed-out"): void {
     if (this.#seen.get(id) === seen) return;
     this.#seen.set(id, seen);
-    this.#forgetCheck(id);
+    if (seen === "signed-out" || !this.#held.get(id)?.signedIn) this.#forgetCheck(id);
   }
 
   #forgetCheck(id: string) {
@@ -79,8 +81,9 @@ export class AgentChecks {
         : this.#look(adapter);
     const next: Held = { result, settled: undefined };
     this.#held.set(adapter.id, next);
-    void next.result.then(() => {
+    void next.result.then((check) => {
       next.settled = this.#options.clock.now();
+      next.signedIn = check.state === "ready" && !check.signInUnknown;
     });
     return next.result;
   }

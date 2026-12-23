@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
-import { openAgentSettings } from "../agents/open";
-import { offers } from "../agents/setup";
-import { SignInButton } from "../agents/SignInButton";
-import { listAgents, useAgentList } from "../new-session/agents";
+import { offers, openAgentSettings, SignInButton } from "../agents";
+import { listAgents, useAgentList } from "../new-session";
 import { useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
