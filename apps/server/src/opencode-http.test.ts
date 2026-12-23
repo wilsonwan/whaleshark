@@ -183,7 +183,11 @@ test("ignores foreign, early, malformed and repeated ends and scrubs echoes befo
     },
   });
   const close = vi.fn(async () => feed.close());
-  const session = new OpenCodeSession(open, { http, events: input, process: { close } }, clock);
+  const session = new OpenCodeSession(
+    open,
+    { http, events: input, process: { close, exited: false } },
+    clock,
+  );
   let inbox = "";
   const send = (type: string, data: Record<string, unknown> = {}) =>
     feed.enqueue(
@@ -235,7 +239,7 @@ test("a failed resume keeps the reference and never sends a prompt", async () =>
   const input = new ReadableStream<Uint8Array>();
   const session = new OpenCodeSession(
     { ...open, reference: "ses_known" },
-    { http, events: input, process: { close } },
+    { http, events: input, process: { close, exited: false } },
     clock,
   );
   const fetch = vi.fn(() => Response.json({ message: "Store unavailable" }, { status: 503 }));
@@ -290,6 +294,7 @@ function transport(
     pending?: (path: string) => unknown[];
     page?: (id: string, page: number) => Response | Promise<Response>;
     close?: (session: OpenCodeSession) => void | Promise<void>;
+    exited?: boolean;
   } = {},
 ) {
   const state = setup();
@@ -305,7 +310,7 @@ function transport(
   });
   session = new OpenCodeSession(
     { ...open, reference: options.reference, tools: options.tools },
-    { http, events: active.input, process: { close } },
+    { http, events: active.input, process: { close, exited: options.exited ?? false } },
     clock,
   );
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
@@ -943,29 +948,34 @@ test("an exit during the lost-touch wait is reported without a lost-touch turn e
   await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
 });
 
-test("after the lost-touch wait the server closes and its own exit keeps lost touch", async () => {
-  const f = transport({
-    route: (path) =>
-      path === "/event" ? Promise.reject(new TypeError("fetch failed")) : undefined,
-    close: async (session) => {
-      session.exited({ code: 0, signal: null });
-    },
-  });
-  await f.session.startTurn("test");
-  f.begin();
-  f.disconnect();
-  await waitFor(() => expect(f.clock.pending).toBe(1));
-  f.clock.advance(999);
-  expect(f.close).not.toHaveBeenCalled();
-  f.clock.advance(1);
-  await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
-  await waitFor(() =>
-    expect(f.events.at(-1)).toMatchObject({ type: "exited", code: 0, signal: null }),
-  );
-  expect(f.events.filter((event) => event.type === "turn-ended")).toEqual([
-    { type: "turn-ended", outcome: "failed", error: lostTouch },
-  ]);
-});
+test.each([
+  [false, [{ type: "turn-ended", outcome: "failed", error: lostTouch }]],
+  [true, []],
+])(
+  "after the lost-touch wait the server closes, and its exit keeps lost touch unless it came by itself: %s",
+  async (exited, ends) => {
+    const f = transport({
+      route: (path) =>
+        path === "/event" ? Promise.reject(new TypeError("fetch failed")) : undefined,
+      exited,
+      close: async (session) => {
+        session.exited({ code: 0, signal: null });
+      },
+    });
+    await f.session.startTurn("test");
+    f.begin();
+    f.disconnect();
+    await waitFor(() => expect(f.clock.pending).toBe(1));
+    f.clock.advance(999);
+    expect(f.close).not.toHaveBeenCalled();
+    f.clock.advance(1);
+    await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(f.events.at(-1)).toMatchObject({ type: "exited", code: 0, signal: null }),
+    );
+    expect(f.events.filter((event) => event.type === "turn-ended")).toEqual(ends);
+  },
+);
 
 test("a wrong password closes the server without waiting for an exit", async () => {
   const f = transport({

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -64,10 +65,24 @@ class ReadAloudPageTest : ShellFixture() {
     }
 
     private fun TestScope.awaitReading(ready: () -> Boolean) =
-        compose.waitUntil(10_000) {
-            testScheduler.runCurrent()
-            ready()
+        try {
+            compose.waitUntil(10_000) {
+                testScheduler.runCurrent()
+                ready()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(whatIsGoingOn(), e)
         }
+
+    private fun whatIsGoingOn(): String {
+        val tags =
+            compose
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.TestTag))
+                .fetchSemanticsNodes()
+                .map { it.config[SemanticsProperties.TestTag] }
+        return "The reading of ${player.target} is ${player.phase}, with the failure " +
+            "${player.failure}. Asked: ${fake.calls.map { it.method }}. Shown: $tags"
+    }
 
     private fun TestScope.awaitSound() = awaitReading { app.speakers.played.isNotEmpty() }
 

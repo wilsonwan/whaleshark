@@ -764,3 +764,17 @@ test("only recognised dialogs receive a response and notify remains a notice", (
   ]);
   expect(f.commands).toHaveLength(3);
 });
+
+test("a prompt that finds the input ended is told as untaken", () => {
+  const { pi, input, events, running, settle } = fixture();
+  running();
+  settle();
+  input.end();
+  pi.start("next");
+  expect(events.at(-1)).toEqual({
+    type: "turn-ended",
+    outcome: "failed",
+    error: "Pi stopped answering. Send the message again.",
+    untaken: true,
+  });
+});

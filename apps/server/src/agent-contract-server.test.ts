@@ -1,9 +1,14 @@
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Answer, KnownItem, PermissionMode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { recordFolderName } from "./record/files.ts";
+import { readEvents, readSpans } from "./record/test-reading.ts";
 import {
   addProject,
   agentPids,
   connect,
+  dataDir,
   entityData,
   known,
   start,
@@ -243,6 +248,40 @@ function choose(item: RequestItem, allows: boolean): Answer {
   return { kind: "approval", choice: choice.id };
 }
 
+function expectOneTurnOnANewProcess(session: string, pids: number[]) {
+  const folder = join(dataDir, recordFolderName);
+  const ofSession = <T extends { name: string; attributes: object }>(entries: T[], name: string) =>
+    entries.filter(
+      (entry) =>
+        entry.name.split(" ")[0] === name &&
+        (entry.attributes as Record<string, unknown>)["gen_ai.conversation.id"] === session,
+    );
+  const spans = readSpans(folder);
+  const events = readEvents(folder);
+  expect(ofSession(events, "invoke_agent.started")).toHaveLength(2);
+  const turns = ofSession(spans, "invoke_agent");
+  expect(turns).toHaveLength(2);
+  const answered = turns.at(-1)!;
+  expect(answered.failed).toBe(false);
+  expect(answered.attributes).toMatchObject({
+    "whaleshark.outcome": "done",
+    "whaleshark.turn.new_process": true,
+  });
+  expect(answered.attributes).not.toHaveProperty(["error.type"]);
+  const started = ofSession(events, "agent_process.started");
+  expect(started.map(({ attributes }) => attributes["process.pid"])).toEqual(pids);
+  expect(started[1]!.time).toBeGreaterThanOrEqual(answered.start);
+  expect(started[1]!.time).toBeLessThanOrEqual(answered.end);
+  expect(ofSession(spans, "agent_process")).toEqual([
+    expect.objectContaining({
+      attributes: expect.objectContaining({
+        "process.pid": pids[0],
+        "process.exit.signal": "SIGKILL",
+      }) as unknown,
+    }),
+  ]);
+}
+
 describe("every agent", () => {
   useSessionServers("all");
 
@@ -323,6 +362,33 @@ describe("every agent", () => {
       expect(await turn(client, session, agent.resume.history)).toBe("done");
       expect(lastOf(await items(session), "agent")?.text).toMatch(agent.resume.resumed);
     });
+
+    test.each(["just before the message", "with the message unread"])(
+      "a message is answered by a new agent when the process ended %s",
+      async (when) => {
+        const session = await open();
+        expect(await turn(client, session, agent.reply.send)).toBe("done");
+        const [pid] = agentPids(server as ServerProcess, session) as [number];
+        const unread = when === "with the message unread";
+        process.kill(-pid, unread ? "SIGSTOP" : "SIGKILL");
+        const from = client.events.length;
+        const answered = turn(client, session, agent.resume.history);
+        if (unread) {
+          await waitForState(client, session, "working", from);
+          await sleep(200);
+          process.kill(-pid, "SIGKILL");
+        }
+        const state = await answered;
+        const all = await items(session);
+        expect(all.filter((item) => item.kind === "turn-end")).toEqual([]);
+        expect(state).toBe("done");
+        expect(all.filter((item) => item.kind === "user")).toHaveLength(2);
+        expect(lastOf(all, "agent")?.text).toMatch(agent.resume.resumed);
+        const pids = agentPids(server as ServerProcess, session);
+        expect(pids).toHaveLength(2);
+        await vi.waitFor(() => expectOneTurnOnANewProcess(session, pids), 10_000);
+      },
+    );
 
     test.runIf(agent.approval)(
       "an approval the person allows lets the call run, and one they deny does not",

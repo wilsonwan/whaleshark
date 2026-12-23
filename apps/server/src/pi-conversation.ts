@@ -92,7 +92,9 @@ export class PiConversation {
     this.#output = output;
     this.#usage = new PiUsage(output.reference ? output.usageSoFar : undefined);
     this.#shutdown = shutdown;
-    this.#rpc = new PiRpc(input, clock, () => this.#fail(unanswered));
+    this.#rpc = new PiRpc(input, clock, (inputEnded) =>
+      this.#fail(unanswered, inputEnded || undefined),
+    );
     this.#clock = clock;
     this.#dialogs = new PiDialogs(this.#rpc, clock, output);
     this.#selection = new PiSelection(this.#rpc, output.clean, (error) => this.#fail(error));
@@ -434,7 +436,7 @@ export class PiConversation {
     else this.#commandId = id;
   }
 
-  #end(result: ReportedTurnEnd) {
+  #end(result: ReportedTurnEnd, untaken?: true) {
     if (!this.#active) return;
     const unfinished = result.outcome === "done" ? undefined : this.#active.workModel;
     this.#active.steering.stop();
@@ -452,11 +454,11 @@ export class PiConversation {
       this.#shutdown();
       return;
     }
-    this.#output.report({ type: "turn-ended", ...result });
+    this.#output.report({ type: "turn-ended", ...result, ...(untaken && { untaken }) });
   }
 
-  #fail(error: string) {
-    this.#end({ outcome: "failed", error });
+  #fail(error: string, untaken?: true) {
+    this.#end({ outcome: "failed", error }, untaken);
     this.#shutdown();
   }
 

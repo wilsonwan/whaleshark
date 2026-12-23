@@ -563,6 +563,71 @@ describe("settling", () => {
     expect(opened[1]?.turns).toEqual(["again"]);
   });
 
+  describe("a message sent to an agent whose process has ended", () => {
+    const exited = { type: "exited", code: 1, signal: null } as const;
+
+    async function sentAgain() {
+      const run = setup();
+      const id = await run.running();
+      run.report({ type: "turn-ended", outcome: "done" });
+      run.sessions.send({ session: id, text: "again" });
+      await tick();
+      expect(run.opened).toHaveLength(1);
+      return { ...run, id };
+    }
+
+    test.each<[string, AdapterEvent[]]>([
+      ["the exit alone", [exited]],
+      [
+        "a failure it says the agent did not take, and the exit",
+        [{ type: "turn-ended", outcome: "failed", error: "Lost", untaken: true }, exited],
+      ],
+      ["its context and the exit", [{ type: "context", used: 1, limit: 2 }, exited]],
+    ])("goes to a new agent once, after %s", async (_, events) => {
+      const { id, report, items, state, opened } = await sentAgain();
+      for (const event of events) report(event);
+      await tick();
+      expect(opened).toHaveLength(2);
+      expect(opened[1]?.turns).toEqual(["again"]);
+      expect(state(id)).toBe("working");
+      expect(items(id).map((item) => item.kind)).toEqual(["user", "user"]);
+
+      report(exited);
+      await tick();
+      expect(opened).toHaveLength(2);
+      expect(state(id)).toBe("error");
+      expect(items(id).at(-1)).toMatchObject({ kind: "turn-end", outcome: "failed" });
+    });
+
+    test("is not sent again once the agent reacted to it", async () => {
+      const { id, report, state, opened } = await sentAgain();
+      report({ type: "item-added", key: "m", content: message("Partly") });
+      report(exited);
+      await tick();
+      expect(opened).toHaveLength(1);
+      expect(state(id)).toBe("error");
+    });
+
+    test("is not sent again after a stop", async () => {
+      const { id, report, state, sessions, opened } = await sentAgain();
+      const stopping = sessions.stop({ session: id });
+      report(exited);
+      await stopping;
+      await tick();
+      expect(opened).toHaveLength(1);
+      expect(state(id)).toBe("stopped");
+    });
+
+    test("a steered message goes along to the new agent", async () => {
+      const { id, report, sessions, opened } = await sentAgain();
+      sessions.send({ session: id, text: "and this", delivery: "steer" });
+      report(exited);
+      await tick();
+      expect(opened[1]?.turns).toEqual(["again"]);
+      expect(opened[1]?.steers.map((steer) => steer.text)).toEqual(["and this"]);
+    });
+  });
+
   test("a turn cut by a server stop or crash is recorded as interrupted at the next start", async () => {
     const first = setup();
     const id = await first.running();

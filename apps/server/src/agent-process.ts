@@ -215,6 +215,11 @@ export class AgentProcess {
     });
   }
 
+  /** Whether the process has ended, which `onExit` may tell later: its output is read first. */
+  get exited(): boolean {
+    return this.#child.exitCode !== null || this.#child.signalCode !== null;
+  }
+
   /** The process's input. The caller that writes to it directly also ends it. */
   get stdin(): Writable {
     return this.#child.stdin as Writable;

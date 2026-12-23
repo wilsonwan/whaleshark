@@ -392,7 +392,8 @@ export type AdapterEvent =
     }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }
-  | ({ type: "turn-ended"; usagePending?: true } & ReportedTurnEnd)
+  /** With `untaken`, the agent's process ended before it took the turn, and `exited` follows. */
+  | ({ type: "turn-ended"; usagePending?: true; untaken?: true } & ReportedTurnEnd)
   /**
    * The reference by which the agent can find its conversation again: an opaque string of 1 to
    * 1,024 characters, reported at most once per adapter session, and only once the agent has
