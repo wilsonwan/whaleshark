@@ -331,6 +331,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "worktrees.cleanUp": noSessions,
     "sessions.get": noSessions,
     "timeline.fetch": noSessions,
+    "timeline.edits": noSessions,
     "timeline.subscribe": noSessions,
     "timeline.unsubscribe": noSessions,
     "git.status": noProjects,

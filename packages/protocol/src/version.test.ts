@@ -21,6 +21,7 @@ describe("compatibility", () => {
       "automation-notifications",
       "session-links",
       "phones",
+      "timeline-edits",
     ]);
   });
 
@@ -38,6 +39,7 @@ describe("compatibility", () => {
       "automation-notifications",
       "session-links",
       "phones",
+      "timeline-edits",
     ]);
   });
 
@@ -68,6 +70,7 @@ describe("compatibility", () => {
       "phone-names",
       "visualChecks",
       "grown-items",
+      "timeline-edits",
     ]);
   });
 

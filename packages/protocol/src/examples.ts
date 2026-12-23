@@ -2635,6 +2635,19 @@ const timelineFetch = {
   ],
 };
 
+const editExamples = itemExamples.filter(
+  (item) => (item as { tool?: { kind: string } }).tool?.kind === "edit",
+);
+
+const timelineEdits = {
+  params: [{ session: sessionId }, { session: sessionId, before: 24 }],
+  result: [
+    { items: editExamples, older: false, commandsRan: true },
+    { items: editExamples.slice(0, 1), older: true, commandsRan: false },
+    { items: [], older: false, commandsRan: false },
+  ],
+};
+
 const streamingMessage = (rev: number, text: string, streaming = true) => ({
   ...envelope(50, rev),
   kind: "agent",
@@ -4746,6 +4759,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
+    ...requests("timeline.edits", 8200, timelineEdits.params),
     ...requests("timeline.subscribe", 500, timelineSubscribe.params),
     ...requests("timeline.unsubscribe", 520, timelineUnsubscribe.params),
     ...requests("dictation.subscribe", 610, dictationSubscribe.params),
@@ -4883,6 +4897,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(610, projectsSetTrust.result),
     ...replies(620, settingsUpdate.result),
     ...replies(295, timelineFetch.result),
+    ...replies(8200, timelineEdits.result),
     ...replies(500, timelineSubscribe.result),
     ...replies(520, timelineUnsubscribe.result),
     ...replies(610, dictationSubscribe.result),
@@ -5908,6 +5923,7 @@ export const methodExamples: Record<
   "sessions.archived": sessionsArchived,
   "sessions.get": sessionsGet,
   "timeline.fetch": timelineFetch,
+  "timeline.edits": timelineEdits,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,
   "git.status": gitStatus,

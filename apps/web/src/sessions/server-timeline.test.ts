@@ -708,3 +708,31 @@ test("switching uses the slow timeout and preserves refusals and lost replies wi
   expect(fake.requests.filter((r) => r.method === "sessions.switchAgent")).toHaveLength(0);
   source.close();
 });
+
+test("edits come from a server that gives them alone, and an older one is not asked", async () => {
+  const { fake, source } = await live();
+  expect(await source.fetchEdits("s1", 9)).toBeUndefined();
+  fake.setState(connectedState(1, "0.0.0", ["timeline-edits"]));
+  const edits = source.fetchEdits("s1", 9);
+  expect(fake.requests.at(-1)).toMatchObject({
+    method: "timeline.edits",
+    params: { session: "s1", before: 9 },
+  });
+  const item: ServerItem = {
+    ...userItem(4),
+    kind: "tool",
+    status: "done",
+    tool: { kind: "edit", changes: [] },
+  } as never;
+  fake.replyTo("timeline.edits", {
+    outcome: "result",
+    connection: 1,
+    result: { items: [item], older: true, commandsRan: true },
+  });
+  expect(await edits).toMatchObject({
+    items: [{ id: "i4", kind: "tool" }],
+    hasOlder: true,
+    commandsRan: true,
+  });
+  source.close();
+});

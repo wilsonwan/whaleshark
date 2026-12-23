@@ -85,6 +85,7 @@ describe("client connection", () => {
           "automation-notifications",
           "session-links",
           "phones",
+          "timeline-edits",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

@@ -35,6 +35,7 @@ import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { ScrollRootContext } from "../ui/keep-in-place";
 import { Select } from "../ui/Select";
+import { useEarlierEdits, withEarlier } from "./earlier-edits";
 import { Filling, useDrawn } from "./filling";
 import { changeRanges, rangeLabels, recordedChanges, type ChangeRange } from "./model";
 import { revealed, useReveal, type Reveal } from "./reveal";
@@ -284,26 +285,42 @@ function Recorded({
   arranged: Arranged;
   showUncommitted: () => void;
 }) {
-  const { view, loadOlder, loadAll } = useFeed(session.id);
+  const { view, feed, loadOlder, loadAll } = useFeed(session.id);
   const folder = useSessionFolder(session);
   const { timeline, loadingOlder } = view;
-  const wanted = range === "session" || !timeline.items.some((item) => item.kind === "user");
+  const { edits, retry: retryEdits } = useEarlierEdits(session.id, feed, view, range === "session");
+  const wanted =
+    range === "session"
+      ? edits.kind === "unsupported"
+      : !timeline.items.some((item) => item.kind === "user");
   const load = range === "session" ? loadAll : loadOlder;
   const { failed, retry } = useEarlier(timeline, loadingOlder, wanted, load);
-  if (failed) return <Failure text="Could not read the earlier conversation." retry={retry} />;
-  if (!timeline.loaded || (wanted && timeline.hasOlder)) return <Status>Reading changes…</Status>;
-  const recorded = recordedChanges(timeline.items, range);
+  if (failed || edits.kind === "failed")
+    return (
+      <Failure
+        text="Could not read the earlier conversation."
+        retry={failed ? retry : retryEdits}
+      />
+    );
+  if (!timeline.loaded || edits.kind === "reading" || (wanted && timeline.hasOlder))
+    return <Status>Reading changes…</Status>;
+  const earlier = edits.kind === "read" ? edits : undefined;
+  const recorded = recordedChanges(
+    earlier?.items.length ? withEarlier(earlier.items, timeline.versions) : timeline.items,
+    range,
+  );
   const files = recorded.files.map((file) =>
     shownFromChanges(file.path, file.changes, look, folder),
   );
-  const commands = recorded.commandsRan ? (
-    <p className="px-3 py-1.5 text-small text-muted">
-      Files changed by commands are not listed here.{" "}
-      <button type="button" className="text-accent hover:underline" onClick={showUncommitted}>
-        See Not committed
-      </button>
-    </p>
-  ) : null;
+  const commands =
+    recorded.commandsRan || earlier?.commandsRan ? (
+      <p className="px-3 py-1.5 text-small text-muted">
+        Files changed by commands are not listed here.{" "}
+        <button type="button" className="text-accent hover:underline" onClick={showUncommitted}>
+          See Not committed
+        </button>
+      </p>
+    ) : null;
   const omitted = recorded.omitted ? (
     <p className="px-3 py-1.5 text-small text-muted">
       {count(recorded.omitted)} more {recorded.omitted === 1 ? "change" : "changes"} not shown

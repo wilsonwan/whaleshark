@@ -2008,6 +2008,19 @@ export class Sessions implements ToolSessions {
     };
   }
 
+  /** A page of the edits in a session's timeline, read from the database. */
+  edits(params: ParsedParams<"timeline.edits">): Result<"timeline.edits"> {
+    const live = this.#get(params.session);
+    const page = this.#store.edits(live.record.id, params.before);
+    return {
+      items: page.bodies.map(
+        (body) => JSON.parse(body) as Result<"timeline.edits">["items"][number],
+      ),
+      older: page.older,
+      commandsRan: this.#store.commandsRan(live.record.id, params.before),
+    };
+  }
+
   /** Makes the sessions of a project whose trust changed open their agents again with the new trust. */
   trustChanged(projectId: string): void {
     this.#options.tools?.trustChanged?.(projectId);

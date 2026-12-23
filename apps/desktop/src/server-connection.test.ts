@@ -102,6 +102,7 @@ describe("hello and states", () => {
         "automation-notifications",
         "session-links",
         "phones",
+        "timeline-edits",
         "clientRequests",
         "browserActions",
         "grown-items",

@@ -34,6 +34,7 @@ import {
 import { agentRunning } from "./current";
 import {
   pageSize,
+  type EditsPage,
   type TimelineItem,
   type TimelinePage,
   type ToolCall,
@@ -1770,6 +1771,19 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       const result = page(session, before);
       if (before === undefined) return Promise.resolve(result);
       return new Promise((resolve) => setTimeout(() => resolve(result), olderPageDelay));
+    },
+    fetchEdits(session, before) {
+      const tools = (timelines.get(session)?.items ?? []).filter(
+        (item) => item.kind === "tool" && item.seq < before,
+      ) as ToolCall[];
+      const page: EditsPage = {
+        items: tools.filter((item) => item.tool.kind === "edit"),
+        hasOlder: false,
+        commandsRan: tools.some(
+          (item) => item.tool.kind === "command" && item.status !== "declined",
+        ),
+      };
+      return new Promise((resolve) => setTimeout(() => resolve(page), olderPageDelay));
     },
     subscribeTimeline(session, listener) {
       const stored = timeline(session);

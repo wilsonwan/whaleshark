@@ -21,6 +21,7 @@ export const supportedFeatures: readonly string[] = [
   "automation-notifications",
   "session-links",
   "phones",
+  "timeline-edits",
 ];
 
 /**
@@ -38,6 +39,7 @@ export const supportedFeatures: readonly string[] = [
  * `visualChecks`: it may ask the client to draw a visual out of sight,
  * with the client method `visual.check`. `grown-items`: to a client that also announces it, a
  * `timeline.changed` event sends only the text added to an item, in `grown`.
+ * `timeline-edits`: it answers `timeline.edits`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -56,6 +58,7 @@ export const serverFeatures: readonly string[] = [
   "phone-names",
   "visualChecks",
   "grown-items",
+  "timeline-edits",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

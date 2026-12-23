@@ -132,6 +132,61 @@ function expectFollowOn(result: TimelineSubscribeResult, events: readonly Timeli
   return held;
 }
 
+describe("the edits of a timeline", () => {
+  const tool = (key: string, content: object, status = "done") => ({
+    type: "item-added" as const,
+    key,
+    content: { kind: "tool", status, duration: 1, tool: content } as never,
+  });
+  const edit = (key: string) =>
+    tool(key, {
+      kind: "edit",
+      changes: [{ change: "modified", path: `${key}.ts`, binary: true, linesOmitted: 0 }],
+      changesOmitted: 0,
+    });
+
+  test("come without the rest of the conversation, a page of 200 at a time", async () => {
+    const { start, send, sessions, clock, fetchAll } = setup();
+    const session = start();
+    const report = await send(session);
+    for (let index = 0; index < 230; index++) {
+      addMessages(report, 2, index * 2);
+      report(edit(`edit${index}`));
+    }
+    clock.advance(batchMs);
+    const newest = sessions.edits({ session });
+    expect(newest).toMatchObject({ older: true, commandsRan: false });
+    expect(newest.items).toHaveLength(200);
+    const earlier = sessions.edits({ session, before: newest.items[0]!.seq });
+    expect(earlier).toMatchObject({ older: false, commandsRan: false });
+    expect([...earlier.items, ...newest.items]).toEqual(
+      fetchAll(session).filter((item) => item.kind === "tool"),
+    );
+  });
+
+  test("say whether a command ran before them, unless it was declined", async () => {
+    const { start, send, sessions, clock, fetchAll } = setup();
+    const session = start();
+    const report = await send(session);
+    const command = {
+      kind: "command",
+      command: "touch x",
+      exitCode: 0,
+      output: "",
+      outputTruncated: false,
+    };
+    report(tool("declined", command, "declined"));
+    report(edit("first"));
+    clock.advance(batchMs);
+    expect(sessions.edits({ session }).commandsRan).toBe(false);
+    report(tool("ran", command));
+    clock.advance(batchMs);
+    expect(sessions.edits({ session }).commandsRan).toBe(true);
+    const before = fetchAll(session).at(-1)!.seq;
+    expect(sessions.edits({ session, before }).commandsRan).toBe(false);
+  });
+});
+
 describe("the cursor rules", () => {
   test("no cursor on a session with no items: a reset with no items and nothing older", () => {
     const { start, subscribe, directory } = setup();

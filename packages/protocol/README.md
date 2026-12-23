@@ -152,7 +152,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). A client that announces `grown-items` takes [grown items](#grown-items).
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline.
 
 ## Methods and events
 
@@ -197,6 +197,7 @@ The server also treats any message of a known type other than `hello` before the
 | `sessions.archived`     | `before`, optional: `at` and `id`. `query`, optional: 1 to 200 characters.                        | `epoch`, `sessions` and `next`. See [Listing archived sessions](#listing-archived-sessions).                                      |
 | `sessions.get`          | `sessions`: 1 to 100 session ids, each at most once.                                              | `epoch`, `sessions` and `missing`. See [Reading sessions by id](#reading-sessions-by-id).                                         |
 | `timeline.fetch`        | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more.                  | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                                                             |
+| `timeline.edits`        | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more.                  | `items`, `older` and `commandsRan`. See [Fetching only the edits](#fetching-only-the-edits).                                      |
 | `timeline.subscribe`    | `session`: a session's id. `cursor`, optional: `epoch` and `seq`. `whole`, optional: a boolean.   | `epoch` and `seq`: the session's current cursor. `reset`, `items` and `older`. See [Following a timeline](#following-a-timeline). |
 | `timeline.unsubscribe`  | `session`: a session's id.                                                                        | An empty object.                                                                                                                  |
 | `phones.subscribe`      | None.                                                                                             | `phones`, the phones let in. See [Phones](#phones).                                                                               |
@@ -1116,6 +1117,14 @@ To a person, a page is a visual. A client that shows it live puts a base style b
 - `older` is `true` when items before the first one exist. A client reads further back by passing the first item's `seq` as the next `before`.
 - A session with no items, or `before` set to 1, gives an empty list and `older` `false`.
 - Every version is committed before any client can read it, so a fetch is the truth about a timeline.
+
+### Fetching only the edits
+
+A server that announces the feature `timeline-edits` answers `timeline.edits`: the tool items of the kind `edit` in a session's timeline, newest first, a page at a time. A client that shows the changes of a whole session reads them without the rest of the conversation. Against any other server, it reads the timeline with `timeline.fetch`.
+
+- `items`, `before` and `older` are as in `timeline.fetch`, counting only edits. Edits of every status are given.
+- A page holds at most 200 items and at most 8 MiB of encoded items, and always at least one item when there are any.
+- `commandsRan` is `true` when a command that was not declined is anywhere below `before`, on every page. Such a command may have changed files that no edit names.
 
 ## Following a timeline
 
