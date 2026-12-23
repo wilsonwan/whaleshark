@@ -340,7 +340,7 @@ function QuestionAsk({
     deliverOnceWritten();
   };
   return parts(
-    <div className="flex min-w-0 flex-col gap-5 [--control:light-dark(var(--bg-sheet),var(--bg-fill-strong))]">
+    <div className="flex min-w-0 flex-col gap-5 [--border-strong:var(--text-muted)] [--control:light-dark(var(--bg-sheet),var(--bg-fill-strong))]">
       {questions.map((question, index) => (
         <QuestionView
           key={index}
