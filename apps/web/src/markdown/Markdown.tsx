@@ -1,5 +1,5 @@
 import { Square, SquareCheck } from "lucide-react";
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { type ComponentType, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Revealed } from "../ui/Revealed";
 import { cx } from "../ui/classes";
 import { ArrivingContext, ArrivingText } from "./ArrivingText";
@@ -26,7 +26,16 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
+/** A picture file that the text names. Its children are the words that stand for it. */
+export interface PictureProps {
+  address: string;
+  name: string;
+  label: string;
+  children: ReactNode;
+}
+
 interface Options {
+  Picture: ComponentType<PictureProps> | undefined;
   breaks: boolean;
   reveal: boolean;
   streaming: boolean;
@@ -77,6 +86,16 @@ function inlines(nodes: readonly Inline[], options: Options): ReactNode[] {
         ) : (
           text(node.text, index)
         );
+      case "picture": {
+        const { Picture } = options;
+        return Picture ? (
+          <Picture key={index} address={node.address} name={node.name} label={node.text}>
+            {text(node.text)}
+          </Picture>
+        ) : (
+          text(node.text, index)
+        );
+      }
     }
   });
 }
@@ -86,7 +105,7 @@ function plain(nodes: readonly Inline[]): string {
     .map((node) =>
       node.type === "text" || node.type === "code"
         ? node.value
-        : node.type === "image"
+        : node.type === "image" || node.type === "picture"
           ? node.text
           : node.type === "break" || node.type === "softbreak"
             ? " "
@@ -239,6 +258,7 @@ export const Markdown = memo(function Markdown({
   streaming = false,
   breaks = false,
   reveal = false,
+  Picture,
 }: {
   text: string;
   /** Whether a line ending inside a paragraph breaks the line, as people expect when they type. */
@@ -246,6 +266,8 @@ export const Markdown = memo(function Markdown({
   reveal?: boolean;
   /** While true, a fenced block whose closing fence has not arrived stays without colours. */
   streaming?: boolean;
+  /** Draws the picture files that the text names. Without it, their words stand there. */
+  Picture?: ComponentType<PictureProps>;
 }) {
   const tree = useMemo(() => parseMarkdown(text), [text]);
   const [arriving, setArriving] = useState(text.length <= firstWords);
@@ -253,7 +275,7 @@ export const Markdown = memo(function Markdown({
   return (
     <ArrivingContext.Provider value={arriving}>
       <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
-        {blocks(tree, { breaks, reveal, streaming: streaming && !reveal })}
+        {blocks(tree, { breaks, reveal, streaming: streaming && !reveal, Picture })}
       </div>
     </ArrivingContext.Provider>
   );

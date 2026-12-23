@@ -1633,8 +1633,11 @@ export function createServerSource(
       call("attachments.read", { id }, ({ data }) =>
         Uint8Array.from(atob(data), (char) => char.charCodeAt(0)),
       ),
-    readPicture: async (session, item, attachment) => {
-      const source = { kind: "sent", session, item, attachment } as const;
+    readPicture: async (session, { kind, item, id }) => {
+      const source: Params<"images.read">["source"] =
+        kind === "sent"
+          ? { kind, session, item, attachment: id }
+          : { kind, session, item, address: id };
       let bytes = "";
       let after: Params<"images.read">["after"];
       for (;;) {

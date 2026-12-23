@@ -1,5 +1,4 @@
 import { Dialog } from "@base-ui/react/dialog";
-import type { Attachment } from "@whaleshark/protocol";
 import {
   ChevronLeft,
   ChevronRight,
@@ -16,7 +15,12 @@ import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { plainText } from "../git";
 import { savePicture } from "./save";
+import type { PictureRef } from "./store";
 import { usePicture } from "./use-picture";
+
+export interface NamedPicture extends PictureRef {
+  name: string;
+}
 
 interface Zoom {
   /** The width the picture is drawn at. */
@@ -84,26 +88,22 @@ function Stage({
 
 /** The pictures of one message, one at a time over the whole window. */
 export function PictureViewer({
-  session,
-  item,
-  files,
+  pictures,
   start,
   close,
 }: {
-  session: string;
-  item: string;
-  files: readonly Attachment[];
+  pictures: readonly NamedPicture[];
   start: number;
   close: () => void;
 }) {
   const [index, setIndex] = useState(start);
   const [zoom, setZoom] = useState<Zoom | null>(null);
   const area = useRef<HTMLDivElement>(null);
-  const file = files[index]!;
-  const picture = usePicture({ session, item, attachment: file.id });
-  const several = files.length > 1;
+  const named = pictures[index]!;
+  const picture = usePicture(named);
+  const several = pictures.length > 1;
   function go(step: number) {
-    if (!files[index + step]) return;
+    if (!pictures[index + step]) return;
     setIndex(index + step);
     setZoom(null);
   }
@@ -128,11 +128,11 @@ export function PictureViewer({
           <div className="flex items-center gap-1 px-3 py-2">
             <div className="flex min-w-0 flex-1 items-baseline gap-2 pl-1">
               <Dialog.Title className="min-w-0 truncate text-ui font-medium">
-                <Revealed text={file.name} />
+                <Revealed text={named.name} />
               </Dialog.Title>
               {several && (
                 <span aria-live="polite" className="shrink-0 text-small text-muted tabular-nums">
-                  {index + 1} of {files.length}
+                  {index + 1} of {pictures.length}
                 </span>
               )}
             </div>
@@ -149,7 +149,7 @@ export function PictureViewer({
                   label="Next picture"
                   icon={<ChevronRight />}
                   focusableWhenDisabled
-                  disabled={index === files.length - 1}
+                  disabled={index === pictures.length - 1}
                   onClick={() => go(1)}
                 />
               </>
@@ -166,16 +166,16 @@ export function PictureViewer({
               icon={<Download />}
               focusableWhenDisabled
               disabled={picture.state !== "shown"}
-              onClick={() => picture.state === "shown" && savePicture(file.name, picture.url)}
+              onClick={() => picture.state === "shown" && savePicture(named.name, picture.url)}
             />
             <Dialog.Close render={<IconButton label="Close" icon={<X />} />} />
           </div>
           <div ref={area} className="relative min-h-0 flex-1">
             {picture.state === "shown" ? (
               <Stage
-                key={file.id}
+                key={named.id}
                 url={picture.url}
-                name={`Picture, ${plainText(file.name)}`}
+                name={`Picture, ${plainText(named.name)}`}
                 zoom={zoom}
                 setZoom={setZoom}
               />

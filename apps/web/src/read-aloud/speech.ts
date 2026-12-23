@@ -30,6 +30,8 @@ function inlineText(nodes: readonly Inline[]): string {
         }
         case "image":
           return node.text === node.href ? "" : node.text;
+        case "picture":
+          return node.text;
         default:
           return inlineText(node.children);
       }

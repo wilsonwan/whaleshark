@@ -1,10 +1,7 @@
-import type { Outcome, SessionSource } from "../sessions";
+import type { MessagePicture, Outcome, SessionSource } from "../sessions";
 
-/** Names a picture that the person sent with the message `item`. */
-export interface PictureRef {
+export interface PictureRef extends MessagePicture {
   session: string;
-  item: string;
-  attachment: string;
 }
 
 const readsAtOnce = 3;
@@ -12,8 +9,8 @@ const readsAtOnce = 3;
 /** How much of the pictures shown last is kept, in characters of their addresses. */
 export const maxKeptLength = 64 * 1024 * 1024;
 
-const keyOf = ({ session, item, attachment }: PictureRef) =>
-  JSON.stringify([session, item, attachment]);
+const keyOf = ({ session, kind, item, id }: PictureRef) =>
+  JSON.stringify([session, kind, item, id]);
 
 export class Pictures {
   readonly #source: Pick<SessionSource, "readPicture">;
@@ -53,11 +50,8 @@ export class Pictures {
       await new Promise<void>((resolve) => this.#waiting.push(resolve));
     else this.#running++;
     try {
-      const outcome = await this.#source.readPicture(
-        picture.session,
-        picture.item,
-        picture.attachment,
-      );
+      const { session, ...named } = picture;
+      const outcome = await this.#source.readPicture(session, named);
       if (outcome.ok) this.#keep(key, outcome.value);
       return outcome;
     } finally {

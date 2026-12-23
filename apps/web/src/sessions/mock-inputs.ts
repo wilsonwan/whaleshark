@@ -138,7 +138,7 @@ export function mockUploads(limit: number) {
   };
 
   const pictures = new Map<string, string>();
-  const readPicture: SessionSource["readPicture"] = async (_session, _item, id) => {
+  const readPicture: SessionSource["readPicture"] = async (_session, { id }) => {
     const url = pictures.get(id);
     return url ? ok(url) : failed("This session has no such picture.", errorCode.notFound);
   };

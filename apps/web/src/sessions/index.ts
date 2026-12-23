@@ -21,6 +21,7 @@ export {
   projectName,
   type QueueEntry,
   type SessionSource,
+  type MessagePicture,
   type SettingsChange,
   type SetupEvent,
   type SetupSnapshot,

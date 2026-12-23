@@ -409,6 +409,14 @@ export type LinkMethod =
   | "links.add"
   | "links.remove";
 
+/** A picture the person sent, or one that a reply or notice names, in the message `item`. */
+export interface MessagePicture {
+  kind: "sent" | "reply";
+  item: string;
+  /** The id of the attachment sent, or the address as the Markdown of the reply gives it. */
+  id: string;
+}
+
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").RoutedForge;
   /** Null while the server cannot sign in to GitHub, as when it is older or not connected. */
@@ -525,8 +533,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Attachment>>;
   /** The bytes of a stored recording. */
   readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
-  /** A picture that the person sent with the message `item`, as a `data:` URL. */
-  readPicture: (session: string, item: string, attachment: string) => Promise<Outcome<string>>;
+  /** A picture of a message, as a `data:` URL. */
+  readPicture: (session: string, picture: MessagePicture) => Promise<Outcome<string>>;
   send: (
     session: string,
     text: string,

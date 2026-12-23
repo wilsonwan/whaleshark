@@ -99,16 +99,16 @@ agent** puts a request into the message box.
 
 ## Look at pictures
 
-On the desktop, press a picture you sent to see it over the whole window. There you can zoom, go to the
-next one of the same message with the arrow keys, and save it.
+A session shows the pictures you sent and the pictures of your project that the agent puts in an
+answer. PNG, JPEG, GIF and WebP pictures of up to 10 MB are shown. A picture from the web stays a
+link, because loading it would tell the website that you read the message.
 
-The phone shows the pictures you sent, the pictures of your project that the agent puts in an answer,
-and picture files in **Files** and in the changes. PNG, JPEG, GIF and WebP pictures of up to 10 MB
-are shown. A GIF does not move.
+On the desktop, press a picture to see it over the whole window. There you can zoom, go to the next
+one of the same message with the arrow keys, and save it.
 
-Press a picture to open it. Pinch or press twice to zoom, and swipe for the next one of the same
-message. You can share it or save it to the phone. A picture from the web stays a link, because
-loading it would tell the website that you read the message.
+The phone also shows picture files in **Files** and in the changes. A GIF does not move there. Press a
+picture to open it. Pinch or press twice to zoom, and swipe for the next one of the same message. You
+can share it or save it to the phone.
 
 ## Worktrees
 

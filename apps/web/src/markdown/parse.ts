@@ -1,5 +1,6 @@
 import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
+import { picturePath } from "./picture-path";
 
 /*
   It follows CommonMark with the GitHub extensions for tables, strikethrough, task lists and
@@ -15,7 +16,9 @@ export type Inline =
   | { type: "code"; value: string }
   | { type: "link"; href: string; children: Inline[] }
   /** An image, which is never loaded. Its text is the alt text, or else its address. */
-  | { type: "image"; href: string | null; text: string };
+  | { type: "image"; href: string | null; text: string }
+  /** A picture file by itself in a paragraph. Its `address` is as the source gives it. */
+  | { type: "picture"; address: string; name: string; text: string };
 
 export type Align = "left" | "center" | "right" | null;
 
@@ -40,6 +43,9 @@ const parser = new MarkdownIt("default", { html: false, linkify: true, typograph
 // GitHub links bare `www.` addresses.
 parser.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
 parser.validateLink = () => true;
+const normalizeLink = parser.normalizeLink.bind(parser);
+// `images.read` takes the address of a picture as the source gives it.
+parser.normalizeLink = (address) => address;
 
 const allowedProtocols = new Set(["http:", "https:", "mailto:"]);
 
@@ -62,7 +68,7 @@ function attr(token: Token, name: string): string {
   return String(token.attrGet(name) ?? "");
 }
 
-function inlines(tokens: readonly Token[]): Inline[] {
+function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
   const root: Inline[] = [];
   const stack: Array<{ children: Inline[]; done: (children: Inline[]) => void }> = [];
   const push = (node: Inline) => {
@@ -103,7 +109,7 @@ function inlines(tokens: readonly Token[]): Inline[] {
         open((children) => push({ type: "delete", children }));
         break;
       case "link_open": {
-        const href = attr(token, "href");
+        const href = normalizeLink(attr(token, "href"));
         // GitHub links only `www.` and addresses.
         const text = tokens[index + 1]?.content ?? "";
         const bare =
@@ -117,8 +123,15 @@ function inlines(tokens: readonly Token[]): Inline[] {
         break;
       }
       case "image": {
-        const href = attr(token, "src");
+        const address = attr(token, "src");
+        const href = normalizeLink(address);
         const alt = plainText(token.children);
+        const path = paragraph && stack.length === 0 ? picturePath(address) : null;
+        if (path !== null) {
+          const name = path.slice(path.lastIndexOf("/") + 1);
+          push({ type: "picture", address, name, text: alt || href });
+          break;
+        }
         const target = linkTarget(href);
         push(
           target
@@ -171,7 +184,7 @@ function blocks(cursor: Cursor, close: string | null): Block[] {
         out.push({
           type: "paragraph",
           tight: token.hidden,
-          children: inlines(inline.children ?? []),
+          children: inlines(inline.children ?? [], true),
         });
         break;
       }

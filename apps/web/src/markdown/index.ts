@@ -1,3 +1,3 @@
-export { Markdown } from "./Markdown";
+export { Markdown, type PictureProps } from "./Markdown";
 export { type CodeToken, highlight, type HighlightedCode, highlightedNow } from "./highlight";
 export { type Block, type Inline, parseMarkdown } from "./parse";
