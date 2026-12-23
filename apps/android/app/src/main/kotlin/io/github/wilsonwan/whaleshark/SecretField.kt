@@ -30,7 +30,7 @@ private class Mask(private val source: CharSequence) : CharSequence {
 
     override fun get(index: Int) = '•'
 
-    override fun subSequence(startIndex: Int, endIndex: Int) = "•".repeat(endIndex - startIndex)
+    override fun subSequence(startIndex: Int, endIndex: Int) = passwordDots(endIndex - startIndex)
 
     override fun toString() = subSequence(0, length)
 }
@@ -188,7 +188,7 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
         super.onInitializeAccessibilityNodeInfo(info)
         info.isPassword = true
         info.contentDescription = contentDescription
-        info.text = null
+        info.text = passwordDots(length())
         info.error = feedback
         info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_COPY)
         info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CUT)
@@ -207,6 +207,7 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
     private fun redact(event: AccessibilityEvent) {
         event.isPassword = true
         event.text.clear()
-        event.beforeText = null
+        if (length() > 0) event.text.add(passwordDots(length()))
+        event.beforeText = event.beforeText?.let { passwordDots(it.length) }
     }
 }

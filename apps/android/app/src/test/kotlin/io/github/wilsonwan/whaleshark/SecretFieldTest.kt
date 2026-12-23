@@ -131,6 +131,7 @@ class SecretFieldTest {
     fun neitherVisibilityOffersCopyCutShareOrUndo() {
         val field = SecretField(context)
         val marker = "test-only-content"
+        val dots = passwordDots(marker.length)
         field.contentDescription = "Registry token"
         clipboard.setPrimaryClip(ClipData.newPlainText("test", "unchanged"))
         field.text.append(marker)
@@ -145,13 +146,14 @@ class SecretFieldTest {
             val node = field.createAccessibilityNodeInfo()
             assertTrue(node.isPassword)
             assertEquals("Registry token", node.contentDescription.toString())
+            assertEquals(dots, node.text.toString())
             assertFalse(marker in node.toString())
             val event = AccessibilityEvent(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
             event.beforeText = marker
             field.onPopulateAccessibilityEvent(event)
             assertTrue(event.isPassword)
-            assertNull(event.beforeText)
-            assertTrue(event.text.isEmpty())
+            assertEquals(dots, event.beforeText)
+            assertEquals(listOf<CharSequence>(dots), event.text)
             assertFalse(field.onDragEvent(Shadow.newInstanceOf(DragEvent::class.java)))
             assertEquals(android.view.View.AUTOFILL_TYPE_NONE, field.autofillType)
             for (action in
