@@ -34,6 +34,7 @@ internal fun FolderScreen(
             ways.indexOf(way),
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             fit = true,
+            stacks = true,
         ) {
             if (!projects.adding) view.choose(ways[it])
         }

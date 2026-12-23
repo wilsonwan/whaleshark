@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 private const val CLONE = "0b2c4f1e-6d3a-4c58-9e7f-1a2b3c4d5e6f"
 private const val SECOND = "1b2c4f1e-6d3a-4c58-9e7f-1a2b3c4d5e6f"
@@ -62,6 +63,13 @@ class RepositoryScreenTest : ShellFixture() {
     private val tides = repository("tide-tables", description = "Tide tables for small harbours")
     private val notes = repository("harbour-notes", private = true)
 
+    /** What a page asks once it shows is answered only after the page was drawn. */
+    private fun TestScope.settle() =
+        repeat(3) {
+            testScheduler.runCurrent()
+            compose.waitForIdle()
+        }
+
     private suspend fun TestScope.connected(
         vararg entities: JsonObject,
         features: List<String> = this@RepositoryScreenTest.features,
@@ -69,17 +77,17 @@ class RepositoryScreenTest : ShellFixture() {
         val fake = FakeMachine(backgroundScope, entities.toList())
         fake.features = features
         fake.folders[null] = folderResult()
-        fake.more["forge.repositories"] = { page(tides, notes) }
-        fake.more["projects.repositories"] = {
+        fake.answers("forge.repositories") { page(tides, notes) }
+        fake.answers("projects.repositories") {
             buildJsonObject { putJsonArray("projects") {} }
         }
-        fake.more["clones.subscribe"] = { clones() }
-        fake.more["projects.clone"] = { buildJsonObject { put("clone", CLONE) } }
-        fake.more["clones.cancel"] = { buildJsonObject {} }
+        fake.answers("clones.subscribe") { clones() }
+        fake.answers("projects.clone") { buildJsonObject { put("clone", CLONE) } }
+        fake.answers("clones.cancel") { buildJsonObject {} }
         fake.connect()
         supply(fake)
         openSavedMachine()
-        testScheduler.runCurrent()
+        settle()
         return fake
     }
 
@@ -91,9 +99,9 @@ class RepositoryScreenTest : ShellFixture() {
         openSettings("projects")
         awaitTag("projects")
         tap("add-project")
-        testScheduler.runCurrent()
+        settle()
         tap("project-github")
-        testScheduler.runCurrent()
+        settle()
         return fake
     }
 
@@ -107,33 +115,33 @@ class RepositoryScreenTest : ShellFixture() {
         row("harbour-notes").assertExists()
         compose.onNodeWithContentDescription("Private").assertExists()
         row("tide-tables").performClick()
-        testScheduler.runCurrent()
+        settle()
         assertEquals(
             buildJsonObject { put("url", "https://github.com/sample/tide-tables.git") },
             fake.params("projects.clone").single(),
         )
         fake.tell(clone("running", percent = 42))
-        testScheduler.runCurrent()
+        settle()
         compose.onNodeWithText("Downloading").assertExists()
         compose.onNodeWithText("42%").assertExists()
         fake.tell(clone("done", project = "tides"))
-        testScheduler.runCurrent()
+        settle()
         tag("following-clone").assertExists()
         fake.change(FakeMachine.project("tides", "tide-tables", "/home/projects/tide-tables"))
-        testScheduler.runCurrent()
+        settle()
         tag("following-clone").assertDoesNotExist()
         tag("project-row-tides").assertIsSelected()
         tap("back")
         tap("place-SESSIONS")
         tap("new-session")
-        testScheduler.runCurrent()
+        settle()
         tag("new-project").assertContentDescriptionEquals("Project: tide-tables")
     }
 
     @Test
     fun theSearchFindsWhatIsNotLoadedAndMoreCanBeRead() = runTest {
         val fake = connected()
-        fake.more["forge.repositories"] = { params ->
+        fake.answers("forge.repositories") { params ->
             when {
                 "query" in params -> page(repository("tide-clock"))
                 "cursor" in params -> page(tides, repository("old-charts"))
@@ -143,20 +151,19 @@ class RepositoryScreenTest : ShellFixture() {
         openSettings("projects")
         tap("add-project")
         tap("project-github")
-        testScheduler.runCurrent()
+        settle()
         type("tide")
-        testScheduler.runCurrent()
+        settle()
         row("tide-tables").assertExists()
         row("harbour-notes").assertDoesNotExist()
-        testScheduler.advanceTimeBy(1000)
-        compose.waitUntil { fake.params("forge.repositories").any { "query" in it } }
-        testScheduler.runCurrent()
+        compose.mainClock.advanceTimeBy(1000)
+        settle()
         row("tide-clock").assertExists()
         type("")
-        testScheduler.runCurrent()
+        settle()
         tag("repositories").performScrollToNode(hasTestTag("more-repositories"))
         tap("more-repositories")
-        testScheduler.runCurrent()
+        settle()
         tag("repositories").performScrollToNode(hasTestTag("repository-sample/old-charts"))
         tag("more-repositories").assertDoesNotExist()
     }
@@ -164,7 +171,7 @@ class RepositoryScreenTest : ShellFixture() {
     @Test
     fun aRepositoryThatIsAProjectOpensIt() = runTest {
         val fake = connected(FakeMachine.project("tides", "tide-tables", "/tides"))
-        fake.more["projects.repositories"] = {
+        fake.answers("projects.repositories") {
             buildJsonObject {
                 putJsonArray("projects") {
                     addJsonObject {
@@ -178,12 +185,22 @@ class RepositoryScreenTest : ShellFixture() {
         openSettings("projects")
         tap("add-project")
         tap("project-github")
-        testScheduler.runCurrent()
+        settle()
         compose.onNodeWithText("Already a project", useUnmergedTree = true).assertExists()
         row("tide-tables").performClick()
-        testScheduler.runCurrent()
+        settle()
         tag("project-row-tides").assertIsSelected()
         assertTrue(fake.params("projects.clone").isEmpty())
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun withLargeTextTheWaysAreUnderEachOther() = runTest {
+        openGitHub()
+        val ways = listOf("project-new", "project-github", "project-existing")
+        val places = ways.map { tag(it).fetchSemanticsNode().boundsInRoot }
+        assertEquals(1, places.map { it.width }.distinct().size)
+        assertTrue(places.zipWithNext().all { (upper, lower) -> upper.bottom <= lower.top })
     }
 
     @Test
@@ -202,11 +219,11 @@ class RepositoryScreenTest : ShellFixture() {
         compose.onNodeWithText("Choose another name for the folder.").assertExists()
         tag("repository-folder").performTextReplacement("mine")
         tap("repository-place")
-        testScheduler.runCurrent()
+        settle()
         tap("place-use")
         fake.failNext("projects.clone", "already_exists", "There is already a folder named mine.")
         tap("repository-offered")
-        testScheduler.runCurrent()
+        settle()
         assertEquals(
             buildJsonObject {
                 put("url", "https://github.com/other/app.git")
@@ -225,23 +242,23 @@ class RepositoryScreenTest : ShellFixture() {
         openSettings("projects")
         tap("add-project")
         tap("project-github")
-        testScheduler.runCurrent()
+        settle()
         tag("no-repositories").assertExists()
         type("other/public")
         tag("repository-offered").assertExists()
         type("")
         tap("repositories-sign-in")
         tap("github-start")
-        testScheduler.runCurrent()
+        settle()
         fake.signInChange(
             fake.forge.example("signIn").getValue("run"),
             "state" to "signed-in",
             "login" to "octocat",
             "git" to "set-up",
         )
-        testScheduler.runCurrent()
+        settle()
         tap("github-done")
-        testScheduler.runCurrent()
+        settle()
         row("tide-tables").assertExists()
         assertEquals(JsonPrimitive(true), fake.params("forge.repositories").last()["refresh"])
     }
@@ -249,11 +266,11 @@ class RepositoryScreenTest : ShellFixture() {
     @Test
     fun anAccountWithoutRepositoriesSaysSo() = runTest {
         val fake = connected()
-        fake.more["forge.repositories"] = { page() }
+        fake.answers("forge.repositories") { page() }
         openSettings("projects")
         tap("add-project")
         tap("project-github")
-        testScheduler.runCurrent()
+        settle()
         compose
             .onNodeWithText("This GitHub account has no repositories yet.", substring = true)
             .assertExists()
@@ -263,16 +280,16 @@ class RepositoryScreenTest : ShellFixture() {
     fun aCloneStaysVisibleElsewhereWithCancelAndTryAgain() = runTest {
         val fake = openGitHub(FakeMachine.project())
         row("tide-tables").performClick()
-        testScheduler.runCurrent()
+        settle()
         fake.tell(clone("running"))
-        testScheduler.runCurrent()
+        settle()
         tap("back")
         tag("clone-$CLONE").assertExists()
         tap("back")
         tap("place-SESSIONS")
         tag("clone-$CLONE").assertExists()
         tap("cancel-clone")
-        testScheduler.runCurrent()
+        settle()
         assertEquals(
             CLONE,
             fake.params("clones.cancel").single().getValue("clone").jsonPrimitive.content,
@@ -285,18 +302,18 @@ class RepositoryScreenTest : ShellFixture() {
                 message = "GitHub could not be reached.",
             )
         )
-        testScheduler.runCurrent()
+        settle()
         compose.onNodeWithText("GitHub could not be reached.").assertExists()
-        fake.more["projects.clone"] = { buildJsonObject { put("clone", SECOND) } }
+        fake.answers("projects.clone") { buildJsonObject { put("clone", SECOND) } }
         tap("clone-again")
-        testScheduler.runCurrent()
+        settle()
         assertNull(fake.params("projects.clone").last()["name"])
         tag("clone-$CLONE").assertDoesNotExist()
         fake.tell(clone("running", id = SECOND))
-        testScheduler.runCurrent()
+        settle()
         tag("clone-$SECOND").assertExists()
         fake.tell(clone("cancelled", id = SECOND))
-        testScheduler.runCurrent()
+        settle()
         tag("clone-$SECOND").assertDoesNotExist()
     }
 
@@ -304,15 +321,15 @@ class RepositoryScreenTest : ShellFixture() {
     fun newSessionLeadsThereAndGoesOnWithTheProject() = runTest {
         val fake = connected(FakeMachine.project())
         tap("new-session")
-        testScheduler.runCurrent()
+        settle()
         tap("new-project")
         tap("new-project-github")
-        testScheduler.runCurrent()
+        settle()
         row("tide-tables").performClick()
-        testScheduler.runCurrent()
+        settle()
         fake.change(FakeMachine.project("tides", "tide-tables", "/home/projects/tide-tables"))
         fake.tell(clone("done", project = "tides"))
-        testScheduler.runCurrent()
+        settle()
         tag("projects").assertDoesNotExist()
         tag("new-project").assertContentDescriptionEquals("Project: tide-tables")
     }
@@ -324,7 +341,7 @@ class RepositoryScreenTest : ShellFixture() {
         assertTrue(fake.params("projects.repositories").isEmpty())
         type("sample/tide-tables")
         tap("repository-offered")
-        testScheduler.runCurrent()
+        settle()
         assertEquals(
             buildJsonObject {
                 put("url", "https://github.com/sample/tide-tables.git")

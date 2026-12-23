@@ -264,17 +264,23 @@ private fun Where(
             name.isEmpty() -> place
             else -> entryPath(place, name)
         }
-    NavRow(
+    SheetRow(
         "Where",
         "repository-where",
-        value = goes.marked(),
+        opens { form.showsWhere = !form.showsWhere },
+        plain = true,
+        aside = {
+            Text(
+                goes.marked(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
         trailing = {
             if (form.showsWhere) RowEnd(LineIcons.chevronDown, "Expanded")
             else RowEnd(description = "Collapsed")
         },
-    ) {
-        form.showsWhere = !form.showsWhere
-    }
+    )
     if (!form.showsWhere) return
     Column(margin.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
         Text("In the folder", style = MaterialTheme.typography.labelLarge)
@@ -380,6 +386,14 @@ private fun PlaceChoice(
             view.error?.let { FailureLine(it.marked(), "place-retry", view::retry) }
         }
         LazyColumn(Modifier.weight(1f).testTag("place-folders")) {
+            if (listing?.entries?.isEmpty() == true)
+                item {
+                    Text(
+                        "No folders here. Hidden folders are not shown.",
+                        Modifier.rowRoom().padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             itemsIndexed(listing?.entries.orEmpty()) { index, entry ->
                 val path = entryPath(listing?.path.orEmpty(), entry.name)
                 SheetRow(
