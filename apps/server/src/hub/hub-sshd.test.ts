@@ -193,18 +193,19 @@ describe.skipIf(withoutSshd)("the hub over a real SSH server", { timeout: 90_000
     const port = String(sshd.port);
     const remote = `${userInfo().username}@127.0.0.1`;
 
-    const answers = await Promise.all([
-      lamp.run(`touch ${made}; echo ran`),
-      lamp.run("sh -s", { input: `touch ${made}; echo ran\n` }),
-      lamp.run(undefined, { input: `touch ${made}\necho ran\n` }),
-      lamp.run("attach", { input: '{"type":"hello"}\n' }),
-      lamp.run(`cat ${join(home, ".ssh/authorized_keys")}`),
-      lamp.run("x", { input: `{${"x".repeat(maxHubTakeBytes + 10)}\n` }),
-      lamp.run("x", { input: `${JSON.stringify({ notices: [], member: "f".repeat(32) })}\n` }),
-      lamp.run("x", { input: input(...Array.from({ length: 51 }, (_, at) => notice(`n${at}`))) }),
-      lamp.run("env", { args: ["-A", "-X"] }),
-    ]);
-    for (const { stdout } of answers) expect(stdout).toBe(invalid);
+    const tries: [string | undefined, Parameters<typeof lamp.run>[1]?][] = [
+      [`touch ${made}; echo ran`],
+      ["sh -s", { input: `touch ${made}; echo ran\n` }],
+      [undefined, { input: `touch ${made}\necho ran\n` }],
+      ["attach", { input: '{"type":"hello"}\n' }],
+      [`cat ${join(home, ".ssh/authorized_keys")}`],
+      ["x", { input: `{${"x".repeat(maxHubTakeBytes + 10)}\n` }],
+      ["x", { input: `${JSON.stringify({ notices: [], member: "f".repeat(32) })}\n` }],
+      ["x", { input: input(...Array.from({ length: 51 }, (_, at) => notice(`n${at}`))) }],
+      ["env", { args: ["-A", "-X"] }],
+    ];
+    for (const [command, options] of tries)
+      expect((await lamp.run(command, options)).stdout).toBe(invalid);
     const terminal = await lamp.run(undefined, { args: ["-tt"], input: `touch ${made}\n` });
     expect(terminal.stderr).toMatch(/PTY allocation request failed/);
     const files = await lamp.run(undefined, {
