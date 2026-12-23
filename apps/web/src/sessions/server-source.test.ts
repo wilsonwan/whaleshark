@@ -1649,6 +1649,21 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(await read.result).toEqual({ ok: true, value: Uint8Array.of(1, 2, 3) });
   });
 
+  test("a picture is read page by page, each after the one before", async () => {
+    const { fake, result } = await call((source) => source.readPicture("s1", "i1", "p1"));
+    const source = { kind: "sent", session: "s1", item: "i1", attachment: "p1" };
+    expect(fake.requests[0]).toMatchObject({ method: "images.read", params: { source } });
+    const page = { mediaType: "image/png", version: "v", size: 4 };
+    reply(fake, { ...page, data: btoa("ab"), next: 2 });
+    await flush();
+    expect(fake.requests.at(-1)!.params).toEqual({ source, after: { version: "v", offset: 2 } });
+    reply(fake, { ...page, data: btoa("cd"), next: null });
+    expect(await result).toEqual({ ok: true, value: `data:image/png;base64,${btoa("abcd")}` });
+    const cut = await call((source) => source.readPicture("s1", "i1", "p1"));
+    refuse(cut.fake, "changed", "The picture changed while it was read.");
+    expect(await cut.result).toMatchObject({ ok: false, failure: { code: "changed" } });
+  });
+
   test("set model sends both values, null for a default, with the slow-call timeout", async () => {
     const chosen = await call((source) => source.setModel("s1", "fake-large", "high"));
     expect(chosen.fake.requests[0]).toMatchObject({

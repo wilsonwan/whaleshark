@@ -58,7 +58,6 @@ commands/shortcuts.ts <- browser/Pane.tsx
 commands/shortcuts.ts <- dictation/shortcut.ts
 commands/shortcuts.ts <- pages/desktop.ts
 commands/shortcuts.ts <- terminals/Screen.tsx
-composer/AttachmentChips.tsx <- timeline/Items.tsx
 composer/Composer.tsx <- new-session/NewSessionView.tsx
 composer/DeafNotice.tsx <- new-session/NewSessionView.tsx
 composer/DictationBar.tsx <- new-session/NewSessionView.tsx
@@ -91,7 +90,6 @@ composer/drafts.ts <- start/GettingStarted.tsx
 composer/drafts.ts <- terminals/TerminalPane.tsx
 composer/drafts.ts <- terminals/context.tsx
 composer/drafts.ts <- test/dom-setup.ts
-composer/drafts.ts <- timeline/Items.tsx
 composer/drafts.ts <- timeline/Jobs.tsx
 composer/drafts.ts <- timeline/Timeline.tsx
 composer/drafts.ts <- update/Updates.dom.test.tsx

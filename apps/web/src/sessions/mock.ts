@@ -1759,6 +1759,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     upload: uploads.upload,
     uploadRecording: uploads.uploadRecording,
     readRecording: uploads.readRecording,
+    readPicture: uploads.readPicture,
     send,
     queue: readQueue,
     unqueue,

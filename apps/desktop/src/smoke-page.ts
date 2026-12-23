@@ -932,7 +932,7 @@ function sentAttachments(root: ParentNode, hashes: readonly string[]) {
   );
   return (
     !!message &&
-    !!message.querySelector('[role="group"][aria-label^="dot.png, "]') &&
+    !!message.querySelector('button[aria-label="Open picture, dot.png"] img') &&
     !!message.querySelector('[role="group"][aria-label^="hello.txt, "]') &&
     conversationParts(root, 'article[aria-label="Fake agent"] [data-body]').some(
       (body) => follows(body, message) && hashes.every((hash) => body.textContent?.includes(hash)),
@@ -985,7 +985,7 @@ async function checkComposerInputs() {
   await ready;
   const received = seenOnAnyChange(
     () => sentAttachments(document, hashes) && smokeSessionState(document) === "Done",
-    "both attachment chips and their hashes in the reply",
+    "the sent picture, the chip of the other file and both hashes in the reply",
     turnTimeoutMs,
   );
   pressEnter(field, false);
