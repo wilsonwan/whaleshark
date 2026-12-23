@@ -214,4 +214,51 @@ class AgentSheetTest : ConversationFixture() {
             ItemContent.AgentSwitch(SwitchedAgent("a", "Same"), SwitchedAgent("b", "Same"), 0)
         assertEquals("Switched from Same (a) to Same (b)", same.words())
     }
+
+    @Test
+    fun anOpenPickerShowsTheNewModelsAndKeepsItsSearchWhenASignInEnds() = runTest {
+        val fake =
+            open(0) {
+                twoAgents()
+                change(conversation())
+                drop()
+                connect()
+            }
+        settle()
+        tap("message")
+        tap("model")
+        settle()
+        assertEquals(
+            "recent",
+            fake.params("agents.models").last()["refresh"]?.jsonPrimitive?.content,
+        )
+        tap("all-models")
+        settle()
+        tag("model-id-a").assertIsSelected()
+        for (setupsFollow in listOf(false, true)) {
+            if (setupsFollow) compose.runOnIdle { sessions.setups.open() }
+            settle()
+            val id = "new$setupsFollow"
+            val agents = fake.hold("agents.list")
+            val models = fake.hold("agents.models")
+            fake.models["fake"] = listing(model("a", default = true), model(id))
+            fake.setupChange(
+                setupRun(if (setupsFollow) 2 else 1, state = "succeeded", agent = "fake")
+            )
+            settle()
+            tag("model-id-a").assertIsSelected()
+            tag("model-id-$id").assertDoesNotExist()
+            models.complete(Unit)
+            agents.complete(Unit)
+            settle()
+            tag("model-id-a").assertIsSelected()
+            tag("model-id-$id").assertExists()
+        }
+        tag("model-search").performTextInput("late")
+        fake.models["fake"] = listing(model("a", default = true), model("late"))
+        fake.setupChange(setupRun(3, state = "succeeded", agent = "fake"))
+        settle()
+        tag("model-search").assertTextContains("late")
+        text("Name late").assertExists()
+    }
 }

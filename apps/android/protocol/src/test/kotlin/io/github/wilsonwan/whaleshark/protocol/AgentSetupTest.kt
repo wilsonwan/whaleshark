@@ -39,6 +39,14 @@ class AgentSetupTest {
             assertEquals(event["link"]?.jsonPrimitive?.content, value.link)
             assertEquals("replace" in event, value.replace)
         }
+        for (event in events.objects("agents.modelsChanged")) {
+            server.receive(encodeMessage(Event("agents.modelsChanged", event.with("future", "ok"))))
+            assertEquals(KnownEvent.ModelsChanged(event.str("agent")), seen.removeFirst())
+        }
+        assertEventLeftOut(
+            "agents.modelsChanged",
+            buildJsonObject { put("agent", "Not an id") },
+        )
         assertEventLeftOut("agents.setupOutput", output.with("replace", JsonPrimitive(false)))
     }
 

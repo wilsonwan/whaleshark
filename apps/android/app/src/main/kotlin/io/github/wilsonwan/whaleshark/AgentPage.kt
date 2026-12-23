@@ -58,7 +58,19 @@ internal fun AgentPage(
         (listed ?: lastRead.models.takeIf { read == null })?.let {
             withAdded(it, preference.takeIf { kept })
         }
-    Page(agent.displayName.marked(), back, Modifier.testTag("agent-page")) {
+    val offersCheck = read is SessionResult.Failure || sessions.setups.offersCheck(agent)
+    Page(
+        agent.displayName.marked(),
+        back,
+        Modifier.testTag("agent-page"),
+        actions =
+            listOfNotNull(
+                HeaderAction(LineIcons.refreshCw, "Check again", "agent-page-check") {
+                        checkAgain(sessions, agent, connection)
+                    }
+                    .takeUnless { offersCheck }
+            ),
+    ) {
         LazyColumn(Modifier.weight(1f).testTag("agent-page-list")) {
             item {
                 Column(
@@ -122,8 +134,17 @@ internal fun AgentPage(
                             }
                         }
                     }
-                models != null ->
+                models != null -> {
+                    if (lists.outdated(connection, agent.id))
+                        item {
+                            Caption(
+                                "The models could not be read again, so newer ones may be missing.",
+                                Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                                    .testTag("agent-models-outdated"),
+                            )
+                        }
                     modelItems(agent, models, preference, kept, stars, store) { sheet = it }
+                }
             }
         }
     }

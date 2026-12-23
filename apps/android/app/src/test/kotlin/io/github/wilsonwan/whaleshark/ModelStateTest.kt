@@ -667,6 +667,8 @@ class ModelStateTest {
         assertEquals("high", choices.choice.level)
         form.close()
         form.edit("")
+        owner.selected.value = null
+        testScheduler.runCurrent()
         val held = fake.hold("agents.models")
         openForm()
         form.edit("first")
@@ -681,5 +683,133 @@ class ModelStateTest {
             fake.params("sessions.start").single(),
         )
         held.complete(Unit)
+    }
+
+    private fun ids() = owner.models.offered(connection, "fake")?.map { it.id }
+
+    private fun refreshes() =
+        fake.params("agents.models").map { it["refresh"]?.jsonPrimitive?.content }
+
+    private fun endedRun(state: String = "succeeded", action: SetupAction = SetupAction.SIGN_IN) =
+        setupRun(action = action, state = state, agent = "fake")
+
+    @Test
+    fun aComposerReadsTheModelsAgainWhenARunOnAnyDeviceEndsOrASettingChanges() = runTest {
+        open()
+        val ends =
+            listOf<suspend () -> Unit>(
+                { fake.setupChange(endedRun()) },
+                { fake.setupChange(endedRun("failed")) },
+                { fake.setupChange(endedRun(action = SetupAction.INSTALL)) },
+                { fake.modelsChange("fake") },
+            )
+        for ((index, end) in ends.withIndex()) {
+            val before = ids()
+            fake.models["fake"] = listing(model("a", default = true), model("new$index"))
+            val held = fake.hold("agents.models")
+            end()
+            testScheduler.runCurrent()
+            assertEquals(index + 2, fake.params("agents.models").size)
+            assertEquals(before, ids())
+            held.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(listOf("a", "new$index"), ids())
+        }
+        controls.changeModel(connection, session, ModelChoice("new3"))
+        testScheduler.runCurrent()
+        assertEquals(setModel("s", "new3", null).params, fake.params("sessions.setModel").single())
+        assertTrue(refreshes().all { it == null })
+    }
+
+    @Test
+    fun theNewSessionReadsTheModelsAgainToo() = runTest {
+        open()
+        owner.selected.value = null
+        testScheduler.runCurrent()
+        openForm()
+        fake.models["fake"] = listing(model("a", default = true), model("new"))
+        fake.setupChange(endedRun())
+        testScheduler.runCurrent()
+        assertEquals(listOf("a", "new"), ids())
+    }
+
+    @Test
+    fun aRunThatStartsAndOneOfAnAgentThatNobodyShowsReadNoModels() = runTest {
+        open()
+        fake.setupChange(setupRun(agent = "fake"))
+        fake.setupChange(setupRun(2, state = "succeeded", agent = "next"))
+        fake.modelsChange("next")
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("agents.models").size)
+    }
+
+    @Test
+    fun aRunThatEndsDuringAReadLeadsToOneMore() = runTest {
+        lateinit var held: CompletableDeferred<Unit>
+        open { held = hold("agents.models") }
+        val second = fake.hold("agents.models")
+        repeat(2) { fake.modelsChange("fake") }
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("agents.models").size)
+        fake.models["fake"] = listing(model("new"))
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        second.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(listOf("new"), ids())
+        assertEquals(2, fake.params("agents.models").size)
+    }
+
+    @Test
+    fun aListThatCannotBeReadAgainStaysAndIsCalledOutdated() = runTest {
+        open()
+        fake.failNext("agents.models", "timed_out", "no")
+        fake.modelsChange("fake")
+        testScheduler.runCurrent()
+        assertEquals(listOf("a", "b", "c"), ids())
+        assertTrue(owner.models.outdated(connection, "fake"))
+        owner.models.checkAgain(connection, "fake")
+        testScheduler.runCurrent()
+        assertFalse(owner.models.outdated(connection, "fake"))
+        assertEquals(listOf(null, null, "now"), refreshes())
+    }
+
+    @Test
+    fun openingAPickerOrAPageAsksForARecentListAndKeepsTheOneShown() = runTest {
+        open()
+        for (opened in
+            listOf<() -> Unit>(
+                { owner.models.readAlso(setOf("fake")) },
+                { owner.models.hold("fake") },
+            )) {
+            val held = fake.hold("agents.models")
+            opened()
+            testScheduler.runCurrent()
+            assertEquals("recent", refreshes().last())
+            assertEquals(listOf("a", "b", "c"), ids())
+            held.complete(Unit)
+            testScheduler.runCurrent()
+        }
+        assertEquals(3, refreshes().size)
+    }
+
+    @Test
+    fun anAgentThatCanRunNowIsKnownWithoutLosingTheListMeanwhile() = runTest {
+        open {
+            agents = catalogue(capable("fake", "models"), agentEntry("next", state = "signed-out"))
+        }
+        val held = fake.hold("agents.list")
+        fake.agents = catalogue(capable("fake", "models"), capable("next", "models"))
+        fake.setupChange(setupRun(state = "succeeded", agent = "next"))
+        testScheduler.runCurrent()
+        assertEquals(listOf("a", "b", "c"), ids())
+        assertEquals(AgentState.SIGNED_OUT, owner.agents.agent(connection, "next")?.state)
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(AgentState.READY, owner.agents.agent(connection, "next")?.state)
+        fake.failNext("agents.list", "internal", "no")
+        fake.modelsChange("next")
+        testScheduler.runCurrent()
+        assertEquals(AgentState.READY, owner.agents.agent(connection, "next")?.state)
     }
 }

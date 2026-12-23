@@ -294,4 +294,38 @@ class AgentPageTest : ShellFixture() {
         tag("agent-model-c").performScrollTo().assertExists()
         assertTrue(fake.params("settings.update").isEmpty())
     }
+
+    private fun FakeMachine.refreshes() =
+        params("agents.models").map { it["refresh"]?.jsonPrimitive?.content }
+
+    @Test
+    fun checkAgainReadsTheModelsNowAndKeepsTheOnesShown() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        assertEquals("recent", fake.refreshes().last())
+        fake.models["fake"] = listing(model("a", default = true), model("new"))
+        val held = fake.hold("agents.models")
+        tag("agent-page-check").performClick()
+        settle()
+        assertEquals("now", fake.refreshes().last())
+        tag("agent-models-loading").assertDoesNotExist()
+        compose.onNodeWithText("3 models, 3 shown, 0 favourites").assertExists()
+        held.complete(Unit)
+        settle()
+        compose.onNodeWithText("2 models, 2 shown, 0 favourites").assertExists()
+        fake.failNext("agents.models", "timed_out", "no")
+        tag("agent-page-check").performClick()
+        settle()
+        tag("agent-models-outdated").assertExists()
+        compose.onNodeWithText("2 models, 2 shown, 0 favourites").assertExists()
+    }
+
+    @Test
+    fun onlyOneCheckAgainShows() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        fake.agents = catalogue(agentEntry("fake", state = "unknown"))
+        tag("agent-page-check").performClick()
+        settle()
+        tag("agent-check-fake").assertExists()
+        tag("agent-page-check").assertDoesNotExist()
+    }
 }

@@ -64,7 +64,7 @@ The list follows what you do in Whaleshark: after you sign in to an agent, insta
 change a key, the new models show on all your devices. After you signed in elsewhere, such as in the
 agent's own program, open the list again. New models show within about a minute. To look at once,
 open the agent in **Settings**, then **Agents**, press **…** beside its name and then **Check
-again**.
+again**. On the phone, press the round arrow at the top of the agent's page.
 
 To turn the agent off, or to sign in with another account, press **…** beside its name. On the
 phone, press the name.

@@ -178,7 +178,7 @@ internal fun rememberAutomationTarget(
         agent,
         AgentChoices(
             sessions.models,
-            connection.takeIf { read is SessionResult.Success },
+            connection.takeIf { sessions.agents.listed(it) != null },
             agent,
             agentId,
             choice,

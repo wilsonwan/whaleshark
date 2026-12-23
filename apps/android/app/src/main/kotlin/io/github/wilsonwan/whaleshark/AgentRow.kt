@@ -61,6 +61,21 @@ private val Agent.nextAction
             AgentState.UNKNOWN -> null
         }?.takeIf(::offers)
 
+/** Whether the next thing to do with [agent] is to check it again. */
+internal fun AgentSetups.offersCheck(agent: Agent) =
+    !unsupported &&
+        agent.state == AgentState.UNKNOWN &&
+        running(agent.id) == null &&
+        installWords(agent) == null &&
+        installFailure(agent) == null &&
+        agent.nextAction == null
+
+/** Looks at [agent] and its models anew, while what is known of them stays shown. */
+internal fun checkAgain(sessions: MachineSessions, agent: Agent, connection: Connected) {
+    sessions.agents.refresh(connection, fresh = true)
+    if (agent.models) sessions.models.checkAgain(connection, agent.id)
+}
+
 /** The one thing to do next with [agent], if there is one. */
 @Composable
 internal fun AgentAction(sessions: MachineSessions, agent: Agent, connection: Connected) {
@@ -90,14 +105,14 @@ internal fun AgentAction(sessions: MachineSessions, agent: Agent, connection: Co
                 }
         setups.installWords(agent) != null -> Unit
         next != null -> SetupButton(setups, agent, connection, next)
-        agent.state == AgentState.UNKNOWN ->
+        setups.offersCheck(agent) ->
             Action(
                 "Check again",
                 "agent-check-${agent.id}",
                 Modifier.semantics { contentDescription = "Check $name again" },
                 enabled = sessions.agents.current(connection) != null,
             ) {
-                sessions.agents.refresh(connection, fresh = true)
+                checkAgain(sessions, agent, connection)
             }
     }
 }

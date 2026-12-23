@@ -178,7 +178,7 @@ internal fun StartComposer(
     val agentChoices =
         AgentChoices(
             sessions.models,
-            connection.takeIf { read is SessionResult.Success },
+            connection.takeIf { agents.listed(it) != null },
             agent,
             agent?.id,
             choices.choice,

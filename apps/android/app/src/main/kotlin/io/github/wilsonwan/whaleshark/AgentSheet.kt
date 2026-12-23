@@ -64,9 +64,12 @@ internal fun AgentSheet(
     val read =
         if (state.browsed) choices.offered.map { it.id }
         else (basis.starred + basis.recent).map { it.agent }
-    val wanted = read.filter(choices::usable).toSet()
+    val wanted = (read + listOfNotNull(choices.agentId)).filter(choices::usable).toSet()
     LaunchedEffect(lists, wanted) { lists.readAlso(wanted) }
     DisposableEffect(lists) { onDispose { lists.readAlso(emptySet()) } }
+    val looked = if (page == SheetPage.ALL) state.listed ?: choices.agentId else choices.agentId
+    val stuck = choices.offered.any { it.id == looked && it.state != AgentState.READY }
+    LaunchedEffect(lists, looked) { if (stuck) lists.checkAgents() }
 
     fun startWith(ref: ModelRef, before: ModelRef?) {
         val next = choices.shortListBasis(ref, lists.recent)
