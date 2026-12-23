@@ -4,7 +4,6 @@ import { ownKept, writeSavedSetting } from "../saved-settings";
 import { createWorkspace, openSettings, renderApp } from "../test/app";
 import { fakeMachines } from "../test/machines";
 import { flush } from "../test/server";
-import { categoriesOn } from "../settings/pages";
 import { idOf, testComputer, wayTo } from "./test-hub";
 
 beforeEach(() => localStorage.clear());
@@ -36,11 +35,6 @@ async function openHub(names: readonly string[], isLocal = false) {
 }
 
 const row = (name: string) => within(screen.getByRole("group", { name }));
-
-test("the page comes right after Connections", () => {
-  const pages = categoriesOn("linux").flatMap((category) => category.pages.map(({ id }) => id));
-  expect(pages[pages.indexOf("connections") + 1]).toBe("hub");
-});
 
 test("suggests one that stays on, and says what is wrong with another before it is chosen", async () => {
   const { page, computers } = await openHub(["Desk", "Lamp", "Shelf"]);

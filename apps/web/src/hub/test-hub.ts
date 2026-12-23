@@ -7,9 +7,9 @@ import {
   type MethodName,
   type Params,
 } from "@whaleshark/protocol";
-import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
+import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop";
 import type { MachineSummary, TrustedWay } from "../machines";
-import { createKept, type Kept } from "../saved-settings/kept";
+import { createKept, type Kept } from "../saved-settings";
 import { localSummary, sshSummary } from "../test/machines";
 import { connectedState } from "../test/server";
 import { createHubChoice } from "./choice";
