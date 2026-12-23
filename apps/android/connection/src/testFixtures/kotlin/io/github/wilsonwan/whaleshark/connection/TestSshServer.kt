@@ -12,6 +12,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import org.apache.sshd.common.AttributeRepository
 import org.apache.sshd.common.SshConstants
 import org.apache.sshd.common.channel.RequestHandler
 import org.apache.sshd.common.config.keys.KeyUtils
@@ -59,6 +60,7 @@ fun hostKeyOf(pair: KeyPair) = HostKey(KeyUtils.getKeyType(pair.public), sshBlob
 data class ServerAuth(
     val none: Boolean = false,
     val publicKeys: List<ByteArray> = emptyList(),
+    val takesKey: ((ByteArray) -> Boolean)? = null,
     val keyboard: Keyboard? = null,
     val password: String? = null,
     val banners: List<String> = emptyList(),
@@ -80,6 +82,9 @@ class RemoteCommand(
     private val channel: ChannelSession,
 ) {
     private val exit = LinkedBlockingQueue<Int>()
+
+    val signedInWithKey
+        get() = channel.session.getAttribute(BY_KEY) == true
 
     fun disconnect() {
         channel.session.close(true)
@@ -126,6 +131,8 @@ class RemoteCommand(
 
     fun awaitExit(): Int = exit.take()
 }
+
+private val BY_KEY = AttributeRepository.AttributeKey<Boolean>()
 
 typealias CommandBehaviour = (RemoteCommand) -> Int
 
@@ -204,10 +211,15 @@ class TestSshServer(
         }
         if (rekeyBytes != null) CoreModuleProperties.REKEY_BYTES_LIMIT.set(server, rekeyBytes)
         server.userAuthFactories = authFactories()
-        server.publickeyAuthenticator = PublickeyAuthenticator { user, key, _ ->
+        server.publickeyAuthenticator = PublickeyAuthenticator { user, key, session ->
             users.add(user)
             authCalls.incrementAndGet()
-            auth.publicKeys.any { it.contentEquals(sshBlob(key)) }
+            val blob = sshBlob(key)
+            val taken =
+                auth.publicKeys.any { it.contentEquals(blob) } ||
+                    auth.takesKey?.invoke(blob) == true
+            session.setAttribute(BY_KEY, taken)
+            taken
         }
         server.passwordAuthenticator = PasswordAuthenticator { user, password, _ ->
             users.add(user)
@@ -263,7 +275,8 @@ class TestSshServer(
 
     private fun authFactories(): List<UserAuthFactory> {
         val factories = mutableListOf<UserAuthFactory>(NoneFactory())
-        if (auth.publicKeys.isNotEmpty() || (auth.keyboard == null && auth.password == null)) {
+        val takesKeys = auth.publicKeys.isNotEmpty() || auth.takesKey != null
+        if (takesKeys || (auth.keyboard == null && auth.password == null)) {
             factories.add(UserAuthPublicKeyFactory.INSTANCE)
         }
         if (auth.keyboard != null) factories.add(UserAuthKeyboardInteractiveFactory.INSTANCE)

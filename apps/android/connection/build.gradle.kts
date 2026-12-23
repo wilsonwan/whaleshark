@@ -38,7 +38,14 @@ dependencies {
     testFixturesRuntimeOnly(libs.bouncycastle)
 }
 
+val phoneLineCases =
+    tasks.register<Sync>("phoneLineCases") {
+        from(rootDir.resolve("../server/src/phones/authorized-keys-cases.json"))
+        into(layout.buildDirectory.dir("phone-line-cases"))
+    }
+
 sourceSets {
+    named("test") { resources.srcDir(phoneLineCases) }
     named("testFixtures") {
         resources.srcDir(project(":protocol").tasks.named("exportProtocolExamples"))
     }

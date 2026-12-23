@@ -80,12 +80,14 @@ sealed interface PairingResult {
 
 /** Asks a computer to let this phone in, with the one-time key of a code. */
 class PhonePairing(
-    private val client: SshClient,
+    client: SshClient,
     private val keys: PhoneKeys,
     private val deviceName: String,
-    private val limits: AttachLimits = AttachLimits(),
+    limits: AttachLimits = AttachLimits(),
     private val answer: Duration = 6.minutes,
 ) {
+    private val signIn = KeySignIn(client, limits)
+
     /**
      * Uses the first address of [pins] that answers with its host key, and calls [waiting] with the
      * number once the computer asks its person. Cancelling takes the request back. [once] is
@@ -102,7 +104,7 @@ class PhonePairing(
             val unreachable = mutableListOf<AttachResult.Unreachable>()
             var other: Address? = null
             for ((address, pin) in pins) {
-                when (val own = signIn(address, pin, user, PhoneKeyHandler(phone))) {
+                when (val own = signIn.with(address, pin, user, PhoneKeyHandler(keys, phone))) {
                     is Signed.In -> {
                         withContext(NonCancellable) { own.connection.close() }
                         return PairingResult.AlreadyIn(address)
@@ -131,7 +133,7 @@ class PhonePairing(
         phone: PhoneKey,
         waiting: (String) -> Unit,
     ): PairingResult =
-        when (val signed = signIn(address, pin, user, OneTimeHandler(once))) {
+        when (val signed = signIn.with(address, pin, user, OneTimeHandler(once))) {
             is Signed.In ->
                 try {
                     signed.connection.abortOnCancellation {
@@ -206,96 +208,9 @@ class PhonePairing(
         return "$request\n".toByteArray()
     }
 
-    private suspend fun signIn(
-        address: Address,
-        pin: HostKey,
-        user: String,
-        handler: SignInHandler,
-    ): Signed {
-        var connected: SshConnectResult? = null
-        var signedIn = false
-        try {
-            val result =
-                withTimeoutOrNull(limits.connect) {
-                    client.connect(address, pin.type) { it == pin }.also { connected = it }
-                } ?: return Signed.Unreachable(UnreachableKind.TimeOut)
-            return when (result) {
-                is SshConnectResult.Connected -> {
-                    val answer =
-                        result.connection.abortOnCancellation {
-                            withTimeoutOrNull(limits.backgroundSignIn) {
-                                result.connection.signIn(user, handler)
-                            }
-                        }
-                    when (answer) {
-                        SignInResult.Success -> {
-                            signedIn = true
-                            Signed.In(result.connection)
-                        }
-                        SignInResult.Rejected -> Signed.Rejected
-                        is SignInResult.Failed ->
-                            throw answer.cause as? KeyUnreadableException ?: return Signed.Failed
-                        null -> Signed.Failed
-                    }
-                }
-                SshConnectResult.HostKeyRefused,
-                SshConnectResult.NoHostKeyOfType -> Signed.OtherKey
-                is SshConnectResult.Unreachable -> Signed.Unreachable(result.kind)
-                SshConnectResult.NoCommonAlgorithm,
-                SshConnectResult.Failed -> Signed.Failed
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: KeyUnreadableException) {
-            throw e
-        } catch (_: Exception) {
-            return Signed.Failed
-        } finally {
-            val open = connected
-            if (!signedIn && open is SshConnectResult.Connected)
-                withContext(NonCancellable) { open.connection.close() }
-        }
-    }
-
-    private sealed interface Signed {
-        class In(val connection: SshConnection) : Signed
-
-        data object Rejected : Signed
-
-        data object OtherKey : Signed
-
-        class Unreachable(val kind: UnreachableKind) : Signed
-
-        data object Failed : Signed
-    }
-
-    private inner class PhoneKeyHandler(private val phone: PhoneKey) : KeyOnlyHandler() {
-        override suspend fun publicKey() = phone.blob
-
-        override suspend fun rawSignature(data: ByteArray) =
-            withContext(Dispatchers.IO) { keys.sign(data) }
-    }
-
     private class OneTimeHandler(private val once: OneTimeKey) : KeyOnlyHandler() {
         override suspend fun publicKey() = sshString(SSH_KEY_TYPE) + sshString(once.publicKey)
 
         override suspend fun rawSignature(data: ByteArray) = once.sign(data)
     }
-}
-
-private abstract class KeyOnlyHandler : SignInHandler {
-    abstract suspend fun rawSignature(data: ByteArray): ByteArray
-
-    override suspend fun sign(data: ByteArray) =
-        sshString(SSH_KEY_TYPE) + sshString(rawSignature(data))
-
-    override suspend fun answer(
-        name: String,
-        instruction: String,
-        prompts: List<SignInPrompt>,
-    ): List<String>? = null
-
-    override suspend fun password(): String? = null
-
-    override suspend fun banner(text: String) = Unit
 }

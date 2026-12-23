@@ -27,6 +27,7 @@ class Attacher(
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
     private val oneAtATime = Mutex()
+    private val lettingIn = LettingPhoneIn(client, keys, limits)
 
     /** Calls [PersonPrompts] only with [person]. Cancelling closes what it opened. */
     suspend fun attachTo(entry: MachineEntry, address: Address, person: Boolean): AttachResult =
@@ -105,20 +106,49 @@ class Attacher(
         }
 
         private suspend fun authenticate(opened: Opened.Connected): Login {
-            var signedIn = false
+            var withKey: SshConnection? = null
+            var kept: SshConnection? = null
             try {
-                val failure =
-                    SignIn(entry, address, person, keys, prompts, limits).run(opened.connection)
+                val signIn = SignIn(entry, address, person, keys, prompts, limits)
+                val failure = signIn.run(opened.connection)
                 if (failure != null) return Login.Refused(failure)
                 note("signed in")
-                signedIn = true
-                return Login.Ready(opened.connection, opened.key)
+                if (signIn.tookSecret)
+                    opened.connection.abortOnCancellation { withKey = offerToLetIn(opened) }
+                val ready = withKey ?: opened.connection
+                kept = ready
+                return Login.Ready(ready, opened.key)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 return Login.Refused(failure("Signing in to ${entry.name} failed."))
             } finally {
-                if (!signedIn) withContext(NonCancellable) { opened.connection.close() }
+                for (connection in listOfNotNull(opened.connection, withKey)) if (
+                    connection !== kept
+                )
+                    withContext(NonCancellable) { connection.close() }
+            }
+        }
+
+        /** A connection that the phone's key opened, when the person let the phone in. */
+        private suspend fun offerToLetIn(opened: Opened.Connected): SshConnection? {
+            val question = LetInQuestion(entry.name, entry.user)
+            val wanted = withTimeoutOrNull(limits.signInAnswer) { prompts.letIn(question) }
+            if (wanted != true) return null
+            return when (
+                val outcome = lettingIn.over(opened.connection, entry, address, opened.key)
+            ) {
+                is LetInOutcome.In -> {
+                    note("let this phone in")
+                    outcome.connection
+                }
+                is LetInOutcome.Not -> {
+                    note("could not let this phone in")
+                    prompts.notice(
+                        SignInNotice(entry.name, serverText(outcome.message), link = null)
+                    )
+                    null
+                }
             }
         }
 

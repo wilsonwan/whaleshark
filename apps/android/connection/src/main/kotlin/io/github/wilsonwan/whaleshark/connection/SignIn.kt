@@ -20,6 +20,10 @@ internal class SignIn(
     private val prompts: PersonPrompts,
     private val limits: AttachLimits,
 ) : SignInHandler {
+    /** True once the person typed something that is not shown, such as a password. */
+    var tookSecret = false
+        private set
+
     private var questions = 0
     private var notices = 0
     private var restartLimit: () -> Unit = {}
@@ -113,8 +117,11 @@ internal class SignIn(
         val question = SignInQuestion(entry.name, serverText(text), echo, findTailscaleLink(text))
         stopLimit()
         try {
-            return withTimeoutOrNull(limits.signInAnswer) { prompts.answer(question) }
-                ?: signInNeeded()
+            val answer =
+                withTimeoutOrNull(limits.signInAnswer) { prompts.answer(question) }
+                    ?: signInNeeded()
+            if (!echo) tookSecret = true
+            return answer
         } finally {
             restartLimit()
         }

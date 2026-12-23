@@ -107,6 +107,7 @@ const androidInputs = new Set([
   "apps/desktop/nightly-key.pub",
   "apps/desktop/src/update/signature.ts",
   "apps/desktop/src/update/signed-list.ts",
+  "apps/server/src/phones/authorized-keys-cases.json",
 ]);
 
 function affectsAndroid(path: string) {

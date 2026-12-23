@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.connection.AttachLimits
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.HostKeyQuestion
 import io.github.wilsonwan.whaleshark.connection.KeySealer
+import io.github.wilsonwan.whaleshark.connection.LetInQuestion
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.PersonPrompts
@@ -184,6 +185,8 @@ private object NoPerson : PersonPrompts {
     override suspend fun trustHostKey(question: HostKeyQuestion) = throw AssertionError("asked")
 
     override suspend fun answer(question: SignInQuestion) = throw AssertionError("asked")
+
+    override suspend fun letIn(question: LetInQuestion) = throw AssertionError("asked")
 
     override fun notice(notice: SignInNotice) = throw AssertionError("asked")
 }
