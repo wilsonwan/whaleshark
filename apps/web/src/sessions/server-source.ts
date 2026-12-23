@@ -169,6 +169,7 @@ function sessionOf(
     pinnedAt: data.pinnedAt ?? null,
     snoozedUntil: data.snoozedUntil ?? null,
     archivedAt: data.archivedAt ?? null,
+    created: data.created,
     lastActivity: data.lastActivity,
     queue: data.queue ?? { count: 0, version: 0 },
     model: data.model ?? null,

@@ -11,6 +11,7 @@ test.each(names)("%s allows its default, and its name can be part of a key", (na
 
 describe("a value that is not allowed", () => {
   test.each<[SavedSettingName, unknown[]]>([
+    ["sidebar.foldAfter", [2, "1", null]],
     ["theme", ["sepia", null, 1]],
     ["ask.archive", ["on", 0]],
     ["tools.width", [319, 500.5, Number.NaN, "500"]],

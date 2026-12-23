@@ -1,12 +1,12 @@
 import { orders, sectionOf, type Session } from "./model";
 import type { Families, TreeLine } from "./subagents";
 
-export type Grouping = "none" | "project" | "machine";
+export type Grouping = "none" | "state" | "project" | "machine";
 
 const day = 24 * 3_600_000;
 
-/** How long a session is quiet before it folds away, in milliseconds. */
-export const foldAfter = day;
+/** In milliseconds. */
+export const foldTime = (days: number | "never") => (days === "never" ? Infinity : days * day);
 
 export type ListEntry =
   | { kind: "row"; line: TreeLine; group: string }
@@ -16,6 +16,10 @@ export type ListEntry =
 /** The group of sessions that wait for the person, and the only one without a grouping. */
 export const needsYouGroup = "needs-you";
 export const recentGroup = "recent";
+export const workingGroup = "working";
+export const newGroup = "new";
+
+const stateGroups = [workingGroup, newGroup, recentGroup];
 
 interface Family {
   lines: TreeLine[];
@@ -44,6 +48,11 @@ function familiesOf(lines: readonly TreeLine[], tree: Families, now: number): Fa
   }));
 }
 
+function stateGroup({ members }: Family) {
+  if (members.some((row) => row.state === "working" || row.hold)) return workingGroup;
+  return members.some((row) => row.unread) ? newGroup : recentGroup;
+}
+
 const asks = (session: Session) => session.state === "needs-you";
 
 function oldestRequest({ members }: Family) {
@@ -56,7 +65,7 @@ function requestOrder(a: Family, b: Family) {
 }
 
 /** Whether a session may fold away: nothing in it is new, runs, or was chosen to stay in view. */
-export function isQuiet(session: Session, now: number, after = foldAfter) {
+export function isQuiet(session: Session, now: number, after: number) {
   return (
     session.state !== "working" &&
     !asks(session) &&
@@ -70,17 +79,23 @@ export function isQuiet(session: Session, now: number, after = foldAfter) {
 /**
   The main list from its lines in order: first the families in which a session needs the person,
   the oldest request first, then the rest in their groups, each with its quiet ones folded at the end.
+  Without `needsYouFirst` those families stay in their groups, except when it groups by state.
+  `foldAfter` is in milliseconds.
 */
 export function arrangeList(
   lines: readonly TreeLine[],
   tree: Families,
   {
     grouping,
+    needsYouFirst,
+    foldAfter,
     now,
     openId,
     unfolded,
   }: {
     grouping: Grouping;
+    needsYouFirst: boolean;
+    foldAfter: number;
     now: number;
     openId: string | null;
     unfolded: ReadonlySet<string>;
@@ -89,17 +104,19 @@ export function arrangeList(
   const waiting: Family[] = [];
   const groups = new Map<string, { shown: Family[]; quiet: Family[] }>();
   for (const family of familiesOf(lines, tree, now)) {
-    if (family.members.some(asks)) {
+    if ((needsYouFirst || grouping === "state") && family.members.some(asks)) {
       waiting.push(family);
       continue;
     }
     const of = family.root ?? family.members[0];
-    const key = grouping === "none" || !of ? recentGroup : of[grouping];
+    let key = recentGroup;
+    if (grouping === "state") key = stateGroup(family);
+    else if (grouping !== "none" && of) key = of[grouping];
     let group = groups.get(key);
     if (!group) groups.set(key, (group = { shown: [], quiet: [] }));
     const folds =
       family.members.length > 0 &&
-      family.members.every((row) => row.id !== openId && isQuiet(row, now));
+      family.members.every((row) => row.id !== openId && isQuiet(row, now, foldAfter));
     (folds ? group.quiet : group.shown).push(family);
   }
   const entries: ListEntry[] = [];
@@ -111,7 +128,10 @@ export function arrangeList(
     entries.push({ kind: "heading", group: needsYouGroup });
     rows(needsYouGroup, waiting.sort(requestOrder));
   }
-  for (const [group, { shown, quiet }] of groups) {
+  const inOrder = [...groups];
+  if (grouping === "state")
+    inOrder.sort(([a], [b]) => stateGroups.indexOf(a) - stateGroups.indexOf(b));
+  for (const [group, { shown, quiet }] of inOrder) {
     if (shown.length || group !== recentGroup) entries.push({ kind: "heading", group });
     rows(group, shown);
     if (!quiet.length) continue;
