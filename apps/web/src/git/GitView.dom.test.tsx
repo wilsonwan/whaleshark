@@ -34,6 +34,11 @@ async function showRepository(app: App, change: MockRepositoryInit) {
 }
 
 test("the Git tab asks for a session; hidden, it reads only the composer's branch; shown, it follows the open session", async () => {
+  const tabs = ["git"];
+  localStorage.setItem(
+    "whaleshark.toolTabs",
+    JSON.stringify({ "local:s1": { tabs }, "local:s2": { tabs }, "local:s3": { tabs } }),
+  );
   const { git, user } = startGit({
     repositories: {
       s1: repositoryOf({ branch: "alpha" }),
@@ -49,7 +54,7 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
   const toolsPane = () => screen.getByRole("button", { name: "Tools pane" });
   await showGitTab();
   expect(screen.getByRole("tab", { name: "Git" }).getAttribute("aria-selected")).toBe("true");
-  expect(screen.getAllByRole("tab")).toHaveLength(6);
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
   expect(text("Open a session to see its Git status")).toBeTruthy();
   expect(git.calls).toEqual([]);
 

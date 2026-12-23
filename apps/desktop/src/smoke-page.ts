@@ -1566,20 +1566,24 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
       "the fake parent’s start message",
       turnTimeoutMs,
     );
-    const disclosure = () =>
-      document.querySelector<HTMLButtonElement>('aside button[aria-label^="Show subagents of "]');
-    await until(
-      () => !!disclosure(),
-      () =>
-        `the fake parent disclosure (rows ${sessionRowCount(document)}, request ${requestTitle(document) ?? "none"}, state ${document.querySelector('aside button[data-row-id][aria-current="page"]')?.getAttribute("aria-label")?.slice(0, 160)})`,
-      turnTimeoutMs,
-    );
-    disclosure()!.click();
+    const familyArrow = (label: "Show" | "Hide") =>
+      document.querySelector<HTMLButtonElement>(
+        `aside button[aria-label^="${label} subagents of "]`,
+      );
     const child = () =>
       document.querySelector<HTMLButtonElement>(
         'aside button[data-row-id][aria-label^="Check the folder,"]',
       );
-    await until(() => !!child(), "the nested fake child", turnTimeoutMs);
+    await until(
+      () => !!familyArrow("Hide") && !!child(),
+      () =>
+        `the fake parent to unfold by itself (rows ${sessionRowCount(document)}, request ${requestTitle(document) ?? "none"}, state ${document.querySelector('aside button[data-row-id][aria-current="page"]')?.getAttribute("aria-label")?.slice(0, 160)})`,
+      turnTimeoutMs,
+    );
+    familyArrow("Hide")!.click();
+    await until(() => !!familyArrow("Show") && !child(), "the fake parent to fold");
+    familyArrow("Show")!.click();
+    await until(() => !!familyArrow("Hide") && !!child(), "the fake parent to unfold again");
     child()!.click();
     await until(
       () => !!child()?.hasAttribute("aria-current"),

@@ -1,4 +1,5 @@
 import { Check, Circle, CircleAlert, CirclePlay, Square } from "lucide-react";
+import { cx } from "../ui/classes";
 import { requestLabels, type Session, type SummaryKind } from "./model";
 import { displayTitle } from "./title";
 
@@ -46,6 +47,22 @@ export const states = {
   idle: [Circle, "Idle", "text-muted"],
   error: [CircleAlert, "Error", "text-error"],
 } as const;
+
+const dots = {
+  asks: "bg-highlight-icon",
+  working: "bg-accent opacity-40 motion-safe:animate-breathe",
+  unread: "bg-accent",
+};
+
+export function Dot({ look, title }: { look: keyof typeof dots; title: string }) {
+  return (
+    <span
+      title={title}
+      data-mark={look}
+      className={cx("mx-0.75 size-2 shrink-0 rounded-full", dots[look])}
+    />
+  );
+}
 
 export interface Sentence {
   text: string;

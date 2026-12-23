@@ -14,9 +14,9 @@ import {
   arrangementFor,
   closeToolTab,
   moveToolTab,
+  openToolTab,
   resetToolTabs,
   setToolsWidthFor,
-  toolTabs,
 } from "./tool-tabs";
 import { showToolsTab } from "./tools-tab";
 
@@ -166,7 +166,7 @@ describe("panes", () => {
     expect(button("Bottom pane", main)).toBeTruthy();
     await user.click(toggle);
     const tools = region("Tools")!;
-    expect(within(tools).getByText("Open a session to see its Git status")).toBeTruthy();
+    expect(within(tools).getByText("Open beside the session")).toBeTruthy();
     expect(button("Tools pane", tools).getAttribute("aria-pressed")).toBe("true");
     expect(button("Bottom pane", tools)).toBeTruthy();
     expect(within(main).queryByRole("button", { name: "Bottom pane" })).toBeNull();
@@ -186,7 +186,7 @@ describe("panes", () => {
     const page = "Forge";
     const { user } = renderApp();
     await user.click(button("Tools pane", region("Main")!));
-    await user.click(screen.getByRole("tab", { name: "Files" }));
+    await user.click(screen.getByRole("button", { name: /^Files/ }));
     await user.click(button(page, region("Sidebar")!));
     expect(region("Tools")).toBeNull();
     const toggle = button("Tools pane", region("Main")!);
@@ -244,23 +244,23 @@ describe("panes", () => {
     await user.click(button("Tools pane"));
     const handle = screen.getByRole("separator", { name: "Resize tools pane" });
     expect(handle.getAttribute("aria-orientation")).toBe("vertical");
-    expect(handle.getAttribute("aria-valuenow")).toBe("680");
+    expect(handle.getAttribute("aria-valuenow")).toBe("480");
     expect(handle.getAttribute("aria-valuemin")).toBe("320");
     expect(handle.getAttribute("aria-valuemax")).toBe(String(1440 - 296 - 400));
     const press = (key: string, times = 1) => {
       for (let pressed = 0; pressed < times; pressed++) fireEvent.keyDown(handle, { key });
     };
     press("ArrowLeft");
-    expect(handle.getAttribute("aria-valuenow")).toBe("696");
+    expect(handle.getAttribute("aria-valuenow")).toBe("496");
     press("ArrowRight", 2);
-    expect(handle.getAttribute("aria-valuenow")).toBe("664");
-    press("ArrowLeft", 6);
+    expect(handle.getAttribute("aria-valuenow")).toBe("464");
+    press("ArrowLeft", 20);
     expect(handle.getAttribute("aria-valuenow")).toBe("744");
-    press("ArrowRight", 28);
+    press("ArrowRight", 30);
     expect(handle.getAttribute("aria-valuenow")).toBe("320");
     expect(getLayout().state.toolsWidth).toBe(320);
     await user.dblClick(handle);
-    expect(handle.getAttribute("aria-valuenow")).toBe("680");
+    expect(handle.getAttribute("aria-valuenow")).toBe("480");
   });
 
   test("in a narrow window the tools pane takes the place of the sidebar until it closes", async () => {
@@ -324,7 +324,7 @@ describe("dragging a resize handle", () => {
     await user.click(button("Tools pane"));
     const handle = screen.getByRole("separator", { name: "Resize tools pane" });
     const setItem = vi.spyOn(Storage.prototype, "setItem");
-    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 760 });
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 960 });
     expect(document.documentElement.dataset.resizing).toBe("vertical");
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 700 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 660 });
@@ -540,8 +540,8 @@ describe("tool tabs", () => {
 
   async function start() {
     const app = startGit();
-    await showGitTab();
     await openSession("s1");
+    await showGitTab();
     return app;
   }
 
@@ -559,26 +559,28 @@ describe("tool tabs", () => {
       fireEvent.keyDown(screen.getByRole("separator", { name: "Resize tools pane" }), { key });
     resize("ArrowLeft");
     const widened = tools().style.width;
-    expect(widened).not.toBe("680px");
-    await user.click(screen.getByRole("tab", { name: "Changes" }));
-    await user.click(screen.getByRole("button", { name: "Close Changes" }));
-    expect(tabs()).not.toContain("Changes");
-    await openSession("s2");
-    expect(tabs()).toContain("Changes");
-    resize("ArrowRight");
-    await openSession("s1");
-    expect(tabs()).not.toContain("Changes");
-    expect(tools().style.width).toBe(widened);
+    expect(widened).not.toBe("480px");
+    expect(tabs()).toEqual(["Git"]);
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     await screen.findByRole("menuitem", { name: /Changes/ });
     await user.keyboard("c");
-    expect(tabs().at(-1)).toBe("Changes");
+    expect(tabs()).toEqual(["Git", "Changes"]);
     expect(selected()).toBe("Changes");
-    await user.click(screen.getByRole("tab", { name: "Files" }));
-    await user.click(screen.getByRole("button", { name: "Close Files" }));
+    await openSession("s2");
+    expect(screen.queryByRole("tab")).toBeNull();
+    resize("ArrowRight");
+    await openSession("s1");
+    expect(tabs()).toEqual(["Git", "Changes"]);
+    expect(selected()).toBe("Changes");
+    expect(tools().style.width).toBe(widened);
     await act(async () => showToolsTab("files"));
-    expect(tabs()).toContain("Files");
     expect(selected()).toBe("Files");
+    await user.click(screen.getByRole("button", { name: "Close Files" }));
+    expect(tabs()).toEqual(["Git", "Changes"]);
+    expect(selected()).toBe("Changes");
+    await user.click(screen.getByRole("button", { name: "Close Git" }));
+    expect(tabs()).toEqual(["Changes"]);
+    expect(selected()).toBe("Changes");
     const main = () => screen.getByRole("main", { hidden: true });
     await user.click(screen.getByRole("button", { name: "Make wide" }));
     expect(main().hasAttribute("inert")).toBe(true);
@@ -589,19 +591,44 @@ describe("tool tabs", () => {
     expect(main().hasAttribute("inert")).toBe(false);
   });
 
-  test("Git and Pull request are greyed out with the reason where there is no repository", async () => {
-    startGit({
+  test("the panel of a session starts with a list, where a letter opens a tab, and comes back when the last tab closes", async () => {
+    const { user } = startGit();
+    await openSession("s1");
+    await user.click(screen.getByRole("button", { name: "Tools pane" }));
+    const list = () => screen.queryByRole("group", { name: "Open beside the session" });
+    expect(
+      within(list()!)
+        .getAllByRole("button")
+        .map((entry) => entry.textContent),
+    ).toEqual(["ChangesC", "GitG", "PRsP", "FilesF", "BrowserB", "SubagentsS"]);
+    expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
+    await user.keyboard("f");
+    expect(tabs()).toEqual(["Files"]);
+    expect(list()).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close Files" }));
+    expect(list()).toBeTruthy();
+    await act(async () => showToolsTab("changes"));
+    expect(tabs()).toEqual(["Changes"]);
+  });
+
+  test("Git and PRs are greyed out with the reason where there is no repository", async () => {
+    const { user } = startGit({
       repositories: { s1: null as never, s2: null as never },
       sessions: [session("s1"), session("s2")],
     });
-    await showGitTab();
     await openSession("s1");
-    const git = await screen.findByRole("tab", { name: "Git" });
+    await user.click(screen.getByRole("button", { name: "Tools pane" }));
+    const git = await screen.findByRole("button", { name: /^Git/ });
     await act(async () => {});
     expect(git.getAttribute("title")).toBe("No Git repository in this project");
-    expect(screen.getByRole("tab", { name: "Pull request" }).hasAttribute("data-disabled")).toBe(
-      true,
-    );
+    expect(git.getAttribute("aria-disabled")).toBe("true");
+    git.focus();
+    await user.keyboard("p");
+    expect(screen.queryByRole("tab")).toBeNull();
+    await showGitTab();
+    const tab = screen.getByRole("tab", { name: "Git" });
+    expect(tab.hasAttribute("data-disabled")).toBe(true);
+    expect(tab.getAttribute("title")).toBe("No Git repository in this project");
   });
 
   test("in a narrow window the pane lies over the conversation: Escape closes a menu first, then the pane, and focus returns to its button", async () => {
@@ -612,8 +639,6 @@ describe("tool tabs", () => {
     expect(
       pane()!.parentElement!.contains(screen.getByRole("separator", { name: "Resize tools pane" })),
     ).toBe(true);
-    await user.click(screen.getByRole("tab", { name: "Changes" }));
-    await user.click(screen.getByRole("button", { name: "Close Changes" }));
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     await screen.findByRole("menu");
     await user.keyboard("{Escape}");
@@ -638,28 +663,35 @@ describe("tool tabs", () => {
   });
 
   test("a tab moves to the place of another, either way", () => {
+    for (const tab of ["git", "changes", "files"] as const) openToolTab("a", tab);
     moveToolTab("a", "files", "changes");
-    expect(arrangementFor("a").open.slice(0, 3)).toEqual(["git", "files", "changes"]);
+    expect(arrangementFor("a").open).toEqual(["git", "files", "changes"]);
     moveToolTab("a", "git", "changes");
-    expect(arrangementFor("a").open.slice(0, 3)).toEqual(["files", "changes", "git"]);
+    expect(arrangementFor("a").open).toEqual(["files", "changes", "git"]);
   });
 
-  test("the arrangement and width survive a restart, and bad storage reads as the default", () => {
-    closeToolTab("a", "browser");
+  test("what is open and the width survive a restart, and bad storage and that of an earlier version read as nothing open", () => {
+    openToolTab("a", "git");
+    openToolTab("a", "files");
+    closeToolTab("a", "files");
     setToolsWidthFor("a", 512.4);
     resetToolTabs();
-    expect(arrangementFor("a")).toEqual({
-      open: toolTabs.filter((tab) => tab !== "browser"),
-      width: 512,
-    });
+    expect(arrangementFor("a")).toEqual({ open: ["git"], width: 512 });
+    openToolTab("a", "browser");
+    resetToolTabs();
+    expect(arrangementFor("a").selected).toBe("browser");
     localStorage.setItem("whaleshark.toolTabs", "{not json");
     resetToolTabs();
-    expect(arrangementFor("a").open).toEqual(toolTabs);
+    expect(arrangementFor("a").open).toEqual([]);
     localStorage.setItem(
       "whaleshark.toolTabs",
-      JSON.stringify({ a: { open: ["git", "nope", "git"] } }),
+      JSON.stringify({
+        a: { tabs: ["git", "nope", "git"], selected: "files" },
+        b: { open: ["git", "files"], width: 400 },
+      }),
     );
     resetToolTabs();
-    expect(arrangementFor("a").open).toEqual(["git"]);
+    expect(arrangementFor("a")).toEqual({ open: ["git"] });
+    expect(arrangementFor("b")).toEqual({ open: [], width: 400 });
   });
 });

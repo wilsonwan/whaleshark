@@ -2,46 +2,71 @@ import { Button } from "@base-ui/react/button";
 import { Anvil, CalendarClock, type LucideIcon } from "lucide-react";
 import { commandById, runCommand } from "../commands/registry";
 import { useReviewCount } from "../forge";
+import type { View } from "../history";
+import { cx, openInSidebar } from "../ui/classes";
 import { comingSoon } from "./coming-soon";
 import { useSidebarEntries, type SidebarEntryId } from "./sidebar-entries";
 
 export const sidebarEntryLooks: Record<
   SidebarEntryId,
-  { name: string; icon: LucideIcon; command: string }
+  { name: string; icon: LucideIcon; command: string; shows: (view: View) => boolean }
 > = {
-  forge: { name: "Forge", icon: Anvil, command: "forge.open" },
-  bots: { ...comingSoon.bots, command: "bots.open" },
-  automations: { name: "Automations", icon: CalendarClock, command: "schedules.open" },
+  forge: {
+    name: "Forge",
+    icon: Anvil,
+    command: "forge.open",
+    shows: (view) => view.kind === "forge",
+  },
+  bots: {
+    ...comingSoon.bots,
+    command: "bots.open",
+    shows: (view) => view.kind === "coming-soon" && view.feature === "bots",
+  },
+  automations: {
+    name: "Automations",
+    icon: CalendarClock,
+    command: "schedules.open",
+    shows: (view) => view.kind === "schedules",
+  },
 };
 
-export function SidebarNavigation() {
+export function SidebarNavigation({ view }: { view: View }) {
   const entries = useSidebarEntries().filter((entry) => entry.shown);
   if (!entries.length) return null;
   return (
     <nav aria-label="Pages" className="mx-(--sidebar-inset) mb-2 flex shrink-0 flex-col gap-0.5">
       {entries.map(({ id }) =>
-        id === "forge" ? <ForgeEntry key={id} /> : <Entry key={id} id={id} />,
+        id === "forge" ? (
+          <ForgeEntry key={id} view={view} />
+        ) : (
+          <Entry key={id} id={id} view={view} />
+        ),
       )}
     </nav>
   );
 }
 
-function ForgeEntry() {
+function ForgeEntry({ view }: { view: View }) {
   const count = useReviewCount();
-  return <Entry id="forge" count={count ?? 0} />;
+  return <Entry id="forge" view={view} count={count ?? 0} />;
 }
 
-function Entry({ id, count = 0 }: { id: SidebarEntryId; count?: number }) {
-  const { name, icon: Icon, command } = sidebarEntryLooks[id];
+function Entry({ id, view, count = 0 }: { id: SidebarEntryId; view: View; count?: number }) {
+  const { name, icon: Icon, command, shows } = sidebarEntryLooks[id];
+  const open = shows(view);
   const waiting =
     count > 0
       ? `${count} ${count === 1 ? "pull request waits" : "pull requests wait"} for your review`
       : undefined;
   return (
     <Button
+      aria-current={open ? "page" : undefined}
       aria-description={waiting}
       title={waiting}
-      className="flex h-(--sidebar-row) shrink-0 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad) text-small text-muted transition-colors hover:bg-hover hover:text-primary"
+      className={cx(
+        "flex h-(--sidebar-row) shrink-0 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad) text-small transition-colors",
+        open ? openInSidebar + " text-primary" : "text-muted hover:bg-hover hover:text-primary",
+      )}
       onClick={() => runCommand(commandById(command))}
     >
       <Icon aria-hidden className="size-(--sidebar-icon) shrink-0" />

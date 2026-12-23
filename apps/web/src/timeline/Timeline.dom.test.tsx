@@ -1134,7 +1134,7 @@ describe("a subagent line", () => {
   }
 
   const stopButton = () => screen.getByRole("button", { name: "Stop Reviewer" });
-  const disclosure = () => screen.getByRole("button", { name: /Reviewer .*running/ });
+  const disclosure = () => screen.getByRole("button", { name: /Reviewer .*Running/ });
 
   test("the collapsed line reveals the supplied fields and opens a bounded report with safe links", async () => {
     const user = userEvent.setup();
@@ -1164,8 +1164,8 @@ describe("a subagent line", () => {
       fill(1000),
       fill(200),
       fill(400),
-      "failed",
-      "Depth 16",
+      "Failed",
+      "150119987579m 00s",
       "9,007,199,254,740,991 tools · 9,007,199,254,740,991 tokens",
     ])
       expect(line.textContent).toContain(text);
@@ -1175,7 +1175,7 @@ describe("a subagent line", () => {
     const details = document.getElementById(line.getAttribute("aria-controls")!)!;
     expect(details.textContent).toContain(fill(16000 - report.length));
     expect(details.textContent).toContain("**" + fill(996) + "**");
-    expect(details.textContent).toContain("Duration 150119987579m 00s");
+    expect(details.textContent).toContain("Depth 16");
     expect(details.querySelectorAll("strong")).toHaveLength(1);
     expect(details.querySelector("strong")?.textContent).toBe("Check");
     expect(details.querySelectorAll('[data-hidden-character="U+202E"]')).toHaveLength(2);
@@ -1192,11 +1192,11 @@ describe("a subagent line", () => {
   test("zero, empty and absent fields survive expansion and a late result without adding a message", async () => {
     const initial = { ...run, name: null, description: "" };
     const { user, source, stop } = await show(sourceFor([initial]));
-    const line = screen.getByRole("button", { name: "Subagent running" });
+    const line = screen.getByRole("button", { name: /^Subagent Running/ });
     expect(screen.getByRole("button", { name: "Stop Subagent" })).toBeTruthy();
     await user.click(line);
     const article = screen.getByRole("article");
-    expect(article.textContent?.replaceAll(" ", "")).toBe("SubagentrunningStop");
+    expect(article.textContent?.replaceAll(" ", "")).toMatch(/^SubagentRunning[\d.]+sStop$/);
     source.write("s", {
       ...initial,
       status: "done",
@@ -1205,8 +1205,9 @@ describe("a subagent line", () => {
       progress: { tokens: 0, toolUses: 0, lastTool: null, summary: null },
     });
     await frame();
-    expect(screen.getByText("Duration 0.0s")).toBeTruthy();
-    expect(line.textContent).toContain("Depth 1 done 0 tools · 0 tokens");
+    expect(line.textContent).toContain("Done0.0s 0 tools · 0 tokens");
+    expect(line.querySelector('[data-status="done"]')).toBeTruthy();
+    expect(screen.getByText("Depth 1")).toBeTruthy();
     expect(article.querySelector("a")).toBeNull();
     source.write("s", {
       ...initial,
@@ -1259,7 +1260,7 @@ describe("a subagent line", () => {
     source.write("s", { ...run, status: "stopped" });
     await frame();
     expect(document.activeElement).toBe(line);
-    expect(screen.getByText("stopped")).toBeTruthy();
+    expect(screen.getByText("Stopped")).toBeTruthy();
     expect(screen.queryByText("Stopping…")).toBeNull();
   });
 
@@ -1279,7 +1280,7 @@ describe("a subagent line", () => {
     expect(stop).toHaveBeenCalledOnce();
     await user.click(within(two!).getByRole("button", { name: "Stop Reviewer" }));
     await frame();
-    expect(within(two!).getByText("stopped")).toBeTruthy();
+    expect(within(two!).getByText("Stopped")).toBeTruthy();
     await user.click(button);
     expect(screen.queryByRole("alert")).toBeNull();
     await frame();
@@ -1288,7 +1289,7 @@ describe("a subagent line", () => {
       ["s", "second"],
       ["s", run.id],
     ]);
-    expect(screen.getAllByText("stopped")).toHaveLength(2);
+    expect(screen.getAllByText("Stopped")).toHaveLength(2);
   });
 
   test("runs remain readable without an agent or Stop capability", async () => {

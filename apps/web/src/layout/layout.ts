@@ -17,7 +17,8 @@ export const toolsWidths = limitsOf(savedSettings["tools.width"]);
 export const bottomHeights = limitsOf(savedSettings["bottom.height"]);
 export const aboveBottomMinHeight = 200;
 
-export const drawers = ["snoozed", "archived"] as const;
+/** The folded lists at the end of the sidebar, in their order. */
+export const drawers = ["earlier", "snoozed", "archived"] as const;
 export type Drawer = (typeof drawers)[number];
 
 /** The panes a window shows. The next window starts with those of the last change. */

@@ -1,13 +1,14 @@
-import { createContext, useContext, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import { Markdown } from "../markdown";
 import type { Outcome } from "../sessions";
-import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
+import { Elapsed } from "./Jobs";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { Revealed } from "../ui/Revealed";
 import type { SubagentItem } from "./model";
 import { StopSubagent } from "./StopSubagent";
+import { StatusIcon } from "./ToolLine";
 import { formatDuration } from "./tools";
 
 interface StopTarget {
@@ -20,11 +21,45 @@ interface StopTarget {
 
 export const SubagentStopContext = createContext<StopTarget | null>(null);
 
-export function SubagentLine({ item }: { item: SubagentItem }) {
+const statusLooks = {
+  running: { icon: "running", words: "Running" },
+  done: { icon: "done", words: "Done" },
+  failed: { icon: "failed", words: "Failed" },
+  stopped: { icon: "cancelled", words: "Stopped" },
+} as const;
+
+function LineEnd({ item: { status, duration, time } }: { item: SubagentItem }) {
+  const { icon, words } = statusLooks[status];
+  return (
+    <span className="flex shrink-0 items-center gap-2 text-small text-muted" title={words}>
+      <span className={status === "failed" || status === "stopped" ? undefined : "sr-only"}>
+        {words}
+      </span>
+      {status === "running" ? (
+        <Elapsed start={time} />
+      ) : (
+        duration !== null && <span>{formatDuration(duration)}</span>
+      )}
+      <StatusIcon status={icon} />
+    </span>
+  );
+}
+
+export function SubagentLine({
+  item,
+  shown,
+}: {
+  item: SubagentItem;
+  /** Opens the line and brings it into view. Another object does so again. */
+  shown?: object;
+}) {
   const target = useContext(SubagentStopContext);
-  const { open, trigger, panel } = useDisclosure();
+  const { open, trigger, panel } = useDisclosure(shown !== undefined);
   const disclosure = useRef<HTMLButtonElement>(null);
   const { progress } = item;
+  useEffect(() => {
+    if (shown) disclosure.current?.scrollIntoView?.({ block: "nearest" });
+  }, [shown]);
   const text = open ? "whitespace-pre-wrap wrap-anywhere" : "truncate";
 
   return (
@@ -32,22 +67,17 @@ export function SubagentLine({ item }: { item: SubagentItem }) {
       <DisclosureButton
         ref={disclosure}
         {...trigger}
-        className="flex min-w-0 items-start gap-2 rounded-row px-1.5 py-1 text-ui [&>svg]:mt-0.5"
+        className="flex min-w-0 items-start gap-2 rounded-row px-1.5 py-1 text-ui [&>svg]:mt-1"
       >
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span className={cx("max-w-[45%] font-medium", text)}>
+            <span className={cx("max-w-[45%] text-small font-medium", text)}>
               <Revealed text={item.name ?? "Subagent"} controls />
             </span>{" "}
             <span className={cx("min-w-0 flex-1 text-muted", text)}>
               <Revealed text={item.description} controls />
             </span>{" "}
-            {item.depth !== null ? (
-              <span className="shrink-0 text-meta text-muted">Depth {item.depth}</span>
-            ) : null}{" "}
-            <Badge className="shrink-0" variant="neutral">
-              {item.status}
-            </Badge>
+            <LineEnd item={item} />
           </span>{" "}
           {progress ? (
             <span className={cx("block text-small text-muted", text)}>
@@ -88,8 +118,8 @@ export function SubagentLine({ item }: { item: SubagentItem }) {
                 <Revealed text={item.error} controls />
               </p>
             ) : null}
-            {item.duration !== null ? (
-              <p className="text-small text-muted">Duration {formatDuration(item.duration)}</p>
+            {item.depth !== null ? (
+              <p className="text-small text-muted">Depth {item.depth}</p>
             ) : null}
           </div>
         ) : null}

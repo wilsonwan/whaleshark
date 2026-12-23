@@ -7,7 +7,7 @@ import { getToolsTab } from "../shell/tools-tab";
 import { getCommitDraft, resetCommitDrafts } from "./drafts";
 import { createRepository, type MockRepositoryInit } from "./mock-repository";
 import type { MockGitOptions, MockGitSource } from "./mock-source";
-import { openSession, repositoryOf, startGit, startOpen } from "../test/git";
+import { openSession, repositoryOf, startGit, showGitTab, startOpen } from "../test/git";
 
 afterEach(resetCommitDrafts);
 
@@ -121,6 +121,7 @@ test("the commit box keeps a draft per session, keeps the message on a failure, 
   expect(field().value).toBe("Subject\nBody");
   expect(disabled("Commit")).toBe(false);
   await openSession("s2");
+  await showGitTab();
   await within(tools()).findByText("beta");
   expect(field().value).toBe("");
   await user.type(field(), "B");

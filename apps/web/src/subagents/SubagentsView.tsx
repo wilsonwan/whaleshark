@@ -4,11 +4,11 @@ import { stateText } from "../sessions";
 import { StopSubagent } from "../timeline/StopSubagent";
 import { SubagentLine, SubagentStopContext } from "../timeline/SubagentLine";
 import { useFeed, useSubagentStop } from "../timeline/use-feed";
-import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { activity } from "./activity";
 import { activeSubagent, useSubagents } from "./list";
+import { useShownTask } from "./shown-task";
 
 /** Each one shown follows a timeline, and a connection follows a limited number of them. */
 const followedSessions = 12;
@@ -41,7 +41,7 @@ function SessionSubagent({ session, follow }: { session: Session; follow: boolea
           <span className="min-w-0 flex-1 truncate font-medium">
             <bdi>{title}</bdi>
           </span>
-          <Badge className="shrink-0">{stateText(session)}</Badge>
+          <span className="shrink-0 text-small text-muted">{stateText(session)}</span>
         </span>
         <span className="w-full truncate text-small text-muted">
           <Revealed text={session.agentName} />
@@ -76,6 +76,7 @@ export function SubagentsView({ session }: { session: Session }) {
   const { children, tasks, feed, reloads, hasOlder, failed, searching, retry, lookFurther } =
     useSubagents(session);
   const target = useSubagentStop(session, feed, reloads);
+  const asked = useShownTask();
   const stop = useMemo(() => target && { ...target, confirm: true }, [target]);
   return (
     <section
@@ -88,7 +89,11 @@ export function SubagentsView({ session }: { session: Session }) {
       <SubagentStopContext.Provider value={stop}>
         <div className="flex flex-col gap-1 px-1.5">
           {tasks.map((item) => (
-            <SubagentLine key={item.id} item={item} />
+            <SubagentLine
+              key={item.id}
+              item={item}
+              shown={asked?.id === item.id ? asked : undefined}
+            />
           ))}
         </div>
       </SubagentStopContext.Provider>

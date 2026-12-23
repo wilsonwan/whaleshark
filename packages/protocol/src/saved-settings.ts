@@ -156,7 +156,7 @@ export const savedSettings = {
   "sidebar.foldAfter": everywhere(oneOf([1, 3, 7, "never"], 1)),
   "sidebar.needsYouFirst": everywhere(yesNo(true)),
   "sidebar.width": onDevice(pixels(220, 296)),
-  "tools.width": onDevice(pixels(320, 680)),
+  "tools.width": onDevice(pixels(320, 480)),
   "bottom.height": onDevice(pixels(120, 240)),
   "forge.width": onDevice(pixels(280, 400)),
   "automations.width": onDevice(pixels(280, 400)),

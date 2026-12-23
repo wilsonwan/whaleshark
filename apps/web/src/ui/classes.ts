@@ -19,3 +19,6 @@ export const controlLabel =
   "inline-flex min-w-0 items-center gap-2 text-ui select-none has-data-disabled:cursor-default has-data-disabled:opacity-45";
 
 export const inlineIcon = "[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]";
+
+/** Marks what the sidebar has open: a session or a page. */
+export const openInSidebar = "bg-chosen shadow-[0_1px_5px_rgb(0_0_0/0.08)]";

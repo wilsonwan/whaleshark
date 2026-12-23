@@ -1,1 +1,9 @@
-export { closeStart, currentView, getHistory, seenView, showView, useHistory } from "./history";
+export {
+  closeStart,
+  currentView,
+  getHistory,
+  seenView,
+  showView,
+  useHistory,
+  type View,
+} from "./history";

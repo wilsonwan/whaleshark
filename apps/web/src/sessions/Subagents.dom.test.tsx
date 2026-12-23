@@ -59,6 +59,27 @@ test("collapsed rows count descendants across sections and expose only the reque
   expect(screen.queryByText("Started by")).toBeNull();
 });
 
+test("the open session unfolds its subagents until another family opens, unless the person did, and stays folded once they fold it", async () => {
+  startApp({
+    sessions: [session("a"), child, session("x"), session("y", { parent: "x" })],
+  });
+  const shown = () =>
+    ["b", "y"].filter((id) => document.querySelector(`button[data-row-id="${id}"]`));
+  expect(shown()).toEqual([]);
+  await openSession("a");
+  expect(shown()).toEqual(["b"]);
+  expect(document.querySelectorAll("[data-family-line]")).toHaveLength(1);
+  await openSession("b");
+  expect(shown()).toEqual(["b"]);
+  await openSession("x");
+  expect(shown()).toEqual(["y"]);
+  fireEvent.click(button("Hide subagents of Session x"));
+  expect(shown()).toEqual([]);
+  fireEvent.click(button("Show subagents of Session x"));
+  await openSession("a");
+  expect(shown()).toEqual(["b", "y"]);
+});
+
 test("a done parent shows one state while a subagent needs the person, and stays folded", async () => {
   const state = "done";
   const text = "Done";
@@ -240,8 +261,7 @@ test("reports, held follow-ups and recovery notices are displayed without answer
     expect(screen.getByRole("list", { name: "Queued messages" }).textContent).toContain(queued),
   );
   expect(screen.queryByRole("region", { name: /^Give .* a secret\?$/ })).toBeNull();
-  await user.click(button("Show subagents of Session a"));
-  await user.click(row("b"));
+  await user.click(screen.getByRole("button", { name: /^Session b, p1,/ }));
   expect(await screen.findByRole("region", { name: /^Give .* a secret\?$/ })).toBeTruthy();
   expect(answer).not.toHaveBeenCalled();
   expect(source.send).not.toHaveBeenCalled();

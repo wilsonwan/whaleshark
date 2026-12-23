@@ -1,8 +1,17 @@
+import {
+  Bot,
+  FileDiff,
+  Folder,
+  GitBranch,
+  GitPullRequest,
+  Globe,
+  type LucideIcon,
+} from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 export const toolTabs = [
-  "git",
   "changes",
+  "git",
   "pull-request",
   "files",
   "browser",
@@ -11,17 +20,26 @@ export const toolTabs = [
 export type ToolTab = (typeof toolTabs)[number];
 
 export const toolTabLabels: Record<ToolTab, string> = {
-  git: "Git",
   changes: "Changes",
-  "pull-request": "Pull request",
+  git: "Git",
+  "pull-request": "PRs",
   files: "Files",
   browser: "Browser",
   subagents: "Subagents",
 };
 
+export const toolTabIcons: Record<ToolTab, LucideIcon> = {
+  changes: FileDiff,
+  git: GitBranch,
+  "pull-request": GitPullRequest,
+  files: Folder,
+  browser: Globe,
+  subagents: Bot,
+};
+
 export const toolTabKeys: Record<ToolTab, string> = {
-  git: "G",
   changes: "C",
+  git: "G",
   "pull-request": "P",
   files: "F",
   browser: "B",
@@ -36,6 +54,8 @@ export function tabForKey(key: string): ToolTab | undefined {
 export interface TabArrangement {
   /** The open tabs, in the order shown. */
   open: readonly ToolTab[];
+  /** The one of them that was shown last. */
+  selected?: ToolTab;
   /** The pane's width for this session, in pixels, once it was resized while the session was shown. */
   width?: number;
 }
@@ -43,7 +63,7 @@ export interface TabArrangement {
 const storageKey = "whaleshark.toolTabs";
 /** The most sessions whose arrangement is kept; the least recently changed go first. */
 export const keptArrangements = 200;
-const defaultArrangement: TabArrangement = Object.freeze({ open: toolTabs });
+const defaultArrangement: TabArrangement = Object.freeze({ open: [] });
 const listeners = new Set<() => void>();
 let memory: Record<string, TabArrangement> | null = null;
 
@@ -63,11 +83,11 @@ function parse(text: string | null): Record<string, TabArrangement> {
   const result: Record<string, TabArrangement> = {};
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value !== "object" || value === null) continue;
-    const { open, width } = value as { open?: unknown; width?: unknown };
-    if (!Array.isArray(open)) continue;
-    const tabs = [...new Set(open.filter(isToolTab))];
+    const { tabs, selected, width } = value as Record<string, unknown>;
+    const open = Array.isArray(tabs) ? [...new Set(tabs.filter(isToolTab))] : [];
     result[key] = {
-      open: tabs,
+      open,
+      ...(isToolTab(selected) && open.includes(selected) && { selected }),
       ...(typeof width === "number" && Number.isFinite(width) && width > 0 && { width }),
     };
   }
@@ -86,6 +106,17 @@ function all(): Record<string, TabArrangement> {
   return memory;
 }
 
+function stored(arrangements: Record<string, TabArrangement>) {
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(arrangements).map(([key, { open, ...rest }]) => [
+        key,
+        { tabs: open, ...rest },
+      ]),
+    ),
+  );
+}
+
 function save(next: Record<string, TabArrangement>) {
   const keys = Object.keys(next);
   const kept =
@@ -94,7 +125,7 @@ function save(next: Record<string, TabArrangement>) {
       : next;
   memory = kept;
   try {
-    localStorage.setItem(storageKey, JSON.stringify(kept));
+    localStorage.setItem(storageKey, stored(kept));
   } catch {
     memory = kept;
   }
@@ -111,13 +142,22 @@ function change(session: string, update: (current: TabArrangement) => TabArrange
 }
 
 export function closeToolTab(session: string, tab: ToolTab) {
-  change(session, (current) => ({ ...current, open: current.open.filter((t) => t !== tab) }));
+  change(session, ({ selected, ...current }) => ({
+    ...current,
+    open: current.open.filter((t) => t !== tab),
+    ...(selected !== undefined && selected !== tab && { selected }),
+  }));
 }
 
+/** Opens a tab, unless it is open, and makes it the selected one. */
 export function openToolTab(session: string, tab: ToolTab) {
-  change(session, (current) =>
-    current.open.includes(tab) ? current : { ...current, open: [...current.open, tab] },
-  );
+  const { open, selected } = arrangementFor(session);
+  if (selected === tab && open.includes(tab)) return;
+  change(session, (current) => ({
+    ...current,
+    open: open.includes(tab) ? open : [...open, tab],
+    selected: tab,
+  }));
 }
 
 /** Moves a tab to the place of another, shifting the tabs between them. */

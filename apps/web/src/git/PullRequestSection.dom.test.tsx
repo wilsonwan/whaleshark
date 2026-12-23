@@ -58,7 +58,7 @@ test("the pull request has a tab of its own, and Publish from the command palett
   await showGitTab();
   await waitFor(() => expect(create().available()).toBe(true));
   await act(async () => create().run());
-  expect(selected()).toBe("Pull request");
+  expect(selected()).toBe("PRs");
   expect(await screen.findByRole("form", { name: "Publish pull request" })).toBeTruthy();
 });
 

@@ -1,4 +1,13 @@
-import { Bot, CalendarClock, FileDiff, ListTree, MessageSquare } from "lucide-react";
+import {
+  CalendarClock,
+  Check,
+  CircleAlert,
+  Ellipsis,
+  FileDiff,
+  ListTree,
+  MessageSquare,
+  Square,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { contextLevel, contextPercent, ContextMeter } from "../agent-line";
 import { useEditTotals } from "../changes";
@@ -6,6 +15,7 @@ import { ConnectionIcon, useMachineName } from "../machines";
 import { useCapabilities } from "../new-session";
 import { useScheduleLabel } from "../schedules";
 import {
+  Dot,
   type LinkedItem,
   linkedItemIcons,
   projectName,
@@ -16,7 +26,12 @@ import {
   useSourceState,
 } from "../sessions";
 import { PageHeader, showToolsTab } from "../shell";
-import { subagentCounts, useSubagents } from "../subagents";
+import {
+  subagentEntries,
+  type SubagentEntry,
+  type SubagentState,
+  useSubagents,
+} from "../subagents";
 import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { Popover } from "../ui/Popover";
@@ -29,7 +44,8 @@ import { latestPlan, type Plan } from "./plan";
 import { openSteps, ToDo } from "./ToDo";
 
 const name = "Session summary";
-const linksShown = 5;
+/** How many rows a list on the card shows before it says how many more there are. */
+const rowsShown = 3;
 
 function Where({ session }: { session: Session }) {
   const machine = useMachineName(session.machine);
@@ -99,30 +115,52 @@ function Changes({ totals }: { totals: { added: number; removed: number } | null
   );
 }
 
-function Subagents({ running, needsYou }: { running: number; needsYou: number }) {
-  const states = [
-    running > 0 && `${count(running)} running`,
-    needsYou > 0 && `${count(needsYou)} ${needsYou === 1 ? "needs" : "need"} you`,
-  ];
+function More({ all, onClick }: { all: number; onClick: () => void }) {
+  if (all <= rowsShown) return null;
   return (
-    <LineButton
-      icon={<Bot />}
-      end={states.filter(Boolean).join(", ")}
-      onClick={() => showToolsTab("subagents")}
-    >
-      Subagents
+    <LineButton icon={<Ellipsis />} onClick={onClick}>
+      <span className="text-muted">{count(all - rowsShown)} more</span>
     </LineButton>
   );
 }
 
+const subagentIcons: Record<SubagentState, (says: string) => ReactNode> = {
+  asks: (says) => <Dot look="asks" title={says} />,
+  running: (says) => <Dot look="working" title={says} />,
+  done: () => <Check aria-hidden data-state="done" />,
+  failed: () => <CircleAlert aria-hidden data-state="failed" className="text-error" />,
+  stopped: () => <Square aria-hidden data-state="stopped" className="size-3!" />,
+};
+
+function Subagents({ entries }: { entries: readonly SubagentEntry[] }) {
+  return (
+    <>
+      <SectionHeading level={3} className="px-2">
+        Subagents
+      </SectionHeading>
+      {entries.slice(0, rowsShown).map(({ key, name, state, says, open }) => (
+        <LineButton
+          key={key}
+          icon={subagentIcons[state](says)}
+          title={`${name}: ${says}`}
+          aria-label={`${name}, ${says}`}
+          onClick={open}
+        >
+          <bdi>{name}</bdi>
+        </LineButton>
+      ))}
+      <More all={entries.length} onClick={() => showToolsTab("subagents")} />
+    </>
+  );
+}
+
 function Links({ items }: { items: readonly LinkedItem[] }) {
-  const more = items.length - linksShown;
   return (
     <>
       <SectionHeading level={3} className="px-2">
         PRs and issues
       </SectionHeading>
-      {items.slice(0, linksShown).map((item) => {
+      {items.slice(0, rowsShown).map((item) => {
         const Icon = linkedItemIcons[item.kind];
         const kind = item.kind === "issue" ? "Issue" : "Pull request";
         return (
@@ -138,11 +176,7 @@ function Links({ items }: { items: readonly LinkedItem[] }) {
           </LineButton>
         );
       })}
-      {more > 0 && (
-        <LineButton icon={null} onClick={() => showToolsTab("pull-request")}>
-          <span className="text-muted">and {count(more)} more</span>
-        </LineButton>
-      )}
+      <More all={items.length} onClick={() => showToolsTab("pull-request")} />
     </>
   );
 }
@@ -154,8 +188,9 @@ function Group({ children }: { children: ReactNode }) {
 }
 
 function useFacts(session: Session) {
+  const source = useSource();
   const subagents = useSubagents(session);
-  const capabilities = useCapabilities(useSource(), session.agent);
+  const capabilities = useCapabilities(source, session.agent);
   const plan: Plan | null = session.plan
     ? { kind: "steps", steps: session.plan }
     : latestPlan(subagents.items);
@@ -163,7 +198,7 @@ function useFacts(session: Session) {
     plan: plan?.kind === "steps" && plan.steps.length === 0 ? null : plan,
     totals: useEditTotals(subagents.items),
     whole: !subagents.hasOlder,
-    subagents: subagentCounts(subagents),
+    subagents: subagentEntries(subagents, source),
     links: useLinkedItems(session),
     limit: useTightestLimit(session),
     contextLow:
@@ -190,12 +225,16 @@ function Content({ session, facts }: { session: Session; facts: ReturnType<typeo
         {totals && <Changes totals={whole ? totals : null} />}
         {session.schedule && <StartedByAutomation id={session.schedule} />}
         <StartedBySession session={session} />
-        {subagents.running + subagents.needsYou > 0 && <Subagents {...subagents} />}
         {plan && !working && <ToDo plan={plan} />}
       </Group>
       {links.length > 0 && (
         <Group>
           <Links items={links} />
+        </Group>
+      )}
+      {subagents.length > 0 && (
+        <Group>
+          <Subagents entries={subagents} />
         </Group>
       )}
       <Group>

@@ -66,7 +66,7 @@ import {
 import { TitleText } from "../sessions";
 import { SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";
-import { cx } from "../ui/classes";
+import { cx, openInSidebar } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { KeyHint } from "../ui/KeyHint";
@@ -306,6 +306,8 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const settings = commandById("settings.open");
   const addProject = commandById("project.add");
   const newSession = commandById("session.new");
+  const view = seenView(useHistory());
+  const usage = view.kind === "usage";
   const search = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -354,7 +356,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         />
         <SortFilterButton />
       </div>
-      <SidebarNavigation />
+      <SidebarNavigation view={view} />
       <SessionLists fallbackFocus={() => search.current} />
       <NewerServerNotice />
       <UpdateNotice />
@@ -371,7 +373,8 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <IconButton
           label="Usage"
           icon={<ChartColumn />}
-          className="mr-auto"
+          aria-current={usage ? "page" : undefined}
+          className={cx("mr-auto", usage && openInSidebar + " text-primary!")}
           onClick={() => showView({ kind: "usage" })}
         />
         <HelpMenu />
@@ -421,7 +424,15 @@ function useFocusRescue(
     const toggle = [
       ...root.current.querySelectorAll<HTMLElement>(`[data-toggle="${region}"]`),
     ].find((element) => !element.closest("[inert]"));
-    if (toggle && toggle !== active) toggle.focus();
+    if (!toggle || toggle === active) return;
+    toggle.focus();
+    const pane = toggle.closest("[data-region]");
+    if (!pane || document.activeElement === toggle) return;
+    const focusOnceSeen = () => {
+      if (document.activeElement === document.body) toggle.focus();
+    };
+    pane.addEventListener("transitionend", focusOnceSeen, { once: true });
+    return () => pane.removeEventListener("transitionend", focusOnceSeen);
   }, [root, sidebar, tools, bottom]);
 }
 
@@ -478,7 +489,9 @@ export function Shell({
     const pane = root.current?.querySelector<HTMLElement>('aside[data-region="tools"]');
     if (!pane) return;
     const focusTab = () =>
-      pane.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+      pane
+        .querySelector<HTMLElement>('[role="tab"][aria-selected="true"], [data-tab-list] button')
+        ?.focus();
     focusTab();
     if (pane.contains(document.activeElement)) return;
     pane.addEventListener("transitionend", focusTab, { once: true });
