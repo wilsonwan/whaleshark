@@ -272,7 +272,7 @@ export function Item({
   );
   return (
     <div
-      className="@container mx-auto flex w-full max-w-280 grow flex-col gap-3"
+      className="@container mx-auto flex w-full max-w-245 grow flex-col gap-3"
       onPointerDownCapture={use}
       onKeyDownCapture={use}
     >

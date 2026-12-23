@@ -21,7 +21,7 @@ function everyText(minutes: number) {
 
 type Day = (typeof weekdays)[number];
 
-const dayNames: Record<Day, string> = {
+export const dayNames: Record<Day, string> = {
   mon: "Monday",
   tue: "Tuesday",
   wed: "Wednesday",

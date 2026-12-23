@@ -97,7 +97,7 @@ export function Actions({
     <Dialog
       open
       title={titles[kind]}
-      size={kind === "delete" ? "large" : "wide"}
+      size="large"
       finalFocus={focus}
       onOpenChange={(open) => {
         if (!open) close();

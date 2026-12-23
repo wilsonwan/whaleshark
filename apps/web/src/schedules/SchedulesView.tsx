@@ -1,10 +1,11 @@
 import { ChevronDown, Plus, Sparkles } from "lucide-react";
 import { savedSettings, type ScheduleRun } from "@whaleshark/protocol";
-import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { getHistory, goBack, replaceView, showView, type View } from "../history/history";
 import { MachineRecovery, PageMachine } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
 import { useListAgentsWhenShown } from "../new-session/agents";
+import { askForAutomation } from "../new-session";
 import { useSavedSetting } from "../saved-settings";
 import { useConnection, useSource } from "../sessions";
 import { asksFirst } from "../settings/confirmations";
@@ -14,7 +15,6 @@ import { columnFocus, ListDetail } from "../ui/ListDetail";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { Actions, type Action } from "./Actions";
-import { CreateWithAgent } from "./CreateWithAgent";
 import type { Draft } from "./Editor";
 import { Automation } from "./Item";
 import { AutomationList } from "./List";
@@ -29,6 +29,9 @@ import {
 import { TemplateGrid, TemplateItems } from "./Templates";
 
 type AutomationsView = Extract<View, { kind: "schedules" }>;
+
+/** The automation opened last on each computer. */
+const lastOpened = new Map<string, string>();
 
 const { initial, min } = savedSettings["automations.width"];
 const widths = { default: initial, min };
@@ -83,11 +86,10 @@ function Creators({
   start,
 }: {
   disabled: boolean;
-  ask: (trigger: HTMLElement | null) => void;
+  ask: () => void;
   start: (draft: Draft | undefined, trigger: HTMLElement | null) => void;
 }) {
   const creator = useRef<HTMLButtonElement>(null);
-  const agent = useRef<HTMLButtonElement>(null);
   return (
     <>
       <Menu
@@ -115,13 +117,7 @@ function Creators({
         <MenuSeparator />
         <TemplateItems choose={(draft) => start(draft, creator.current)} />
       </Menu>
-      <Button
-        ref={agent}
-        variant="primary"
-        icon={<Sparkles />}
-        disabled={disabled}
-        onClick={() => ask(agent.current)}
-      >
+      <Button variant="primary" icon={<Sparkles />} disabled={disabled} onClick={ask}>
         Create with agent
       </Button>
     </>
@@ -176,19 +172,32 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
   const [width, setWidth] = useSavedSetting("automations.width");
   const [dragged, setDragged] = useState<number>();
   const [manual, show] = useState<{ run: ScheduleRun; generation: number }>();
-  const [action, change] = useState<Action | { kind: "agent" }>();
+  const [action, change] = useState<Action>();
   const [error, report] = useState("");
   const [created, setCreated] = useState<string>();
   const opener = useRef<HTMLElement | null>(null);
   const page = useRef<HTMLDivElement>(null);
   const shownId = useRef(id);
   shownId.current = id;
-  function open(value: Action | { kind: "agent" }, trigger?: HTMLElement | null) {
+  function open(value: Action, trigger?: HTMLElement | null) {
     opener.current =
       trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     change(value);
   }
+  const askAgent = () => askForAutomation(machine);
   const nameOf = (row: Row) => store.known(row.id)?.name ?? "this automation";
+  const [listed, setListed] = useState<readonly string[]>([]);
+  const [beside, setBeside] = useState<string>();
+  useLayoutEffect(() => {
+    if (id !== undefined) lastOpened.set(machine, id);
+    setBeside(id);
+  }, [machine, id]);
+  const lastId = lastOpened.get(machine);
+  const previewed =
+    id === undefined
+      ? ([beside, lastId].find((each) => each !== undefined && listed.includes(each)) ?? listed[0])
+      : undefined;
+  const preview = previewed === undefined ? undefined : rows.get(previewed);
   const list: AutomationsView = { kind: "schedules", machine };
   const choose = (next: string) => {
     if (next !== shownId.current) showView({ ...list, id: next });
@@ -244,15 +253,33 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
     open(draft ? { kind: "new", draft } : { kind: "new" }, trigger);
   const outdated = old || (offline && status.tooOld);
   const failed = offline && status.syncFailed;
+  const itemOf = (row: Row) => (
+    <Automation
+      key={row.id}
+      store={store}
+      row={row}
+      machine={machine}
+      offline={unavailable}
+      busy={busy(row.id)}
+      starting={starting.has(row.id)}
+      manual={
+        manual?.generation === generation && manual.run.schedule === row.id ? manual.run : undefined
+      }
+      actions={{
+        back: () => showList(view),
+        toggle: (row, enabled) => void perform(row, enabled),
+        run: (row) => void perform(row),
+        edit: (row) => open({ kind: "edit", row, name: nameOf(row) }),
+        duplicate,
+        remove: (row, trigger) => void remove(row, trigger),
+      }}
+    />
+  );
   return (
     <>
       <Header>
         {!unavailable && rows.size > 0 && (
-          <Creators
-            disabled={creating}
-            ask={(trigger) => open({ kind: "agent" }, trigger)}
-            start={start}
-          />
+          <Creators disabled={creating} ask={askAgent} start={start} />
         )}
       </Header>
       {outdated ? (
@@ -291,11 +318,14 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
             }}
             onClose={() => showList(view)}
             empty="Choose an automation to see it here"
+            preview={() => preview && itemOf(preview)}
             list={
               <AutomationList
                 store={store}
                 rows={[...rows.values()]}
                 chosen={id}
+                previewed={previewed}
+                onListed={setListed}
                 offline={unavailable}
                 busy={busy}
                 starting={starting}
@@ -309,28 +339,7 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
             }
             detail={
               id === undefined ? undefined : current ? (
-                <Automation
-                  key={id}
-                  store={store}
-                  row={current}
-                  machine={machine}
-                  offline={unavailable}
-                  busy={busy(id)}
-                  starting={starting.has(id)}
-                  manual={
-                    manual?.generation === generation && manual.run.schedule === id
-                      ? manual.run
-                      : undefined
-                  }
-                  actions={{
-                    back: () => showList(view),
-                    toggle: (row, enabled) => void perform(row, enabled),
-                    run: (row) => void perform(row),
-                    edit: (row) => open({ kind: "edit", row, name: nameOf(row) }),
-                    duplicate,
-                    remove: (row, trigger) => void remove(row, trigger),
-                  }}
-                />
+                itemOf(current)
               ) : (
                 <div className="flex flex-col items-start gap-3 p-4">
                   <h2 data-focus="" tabIndex={-1} className="text-title font-semibold">
@@ -343,34 +352,22 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
           />
         </div>
       ) : (
-        !unavailable && (
-          <Empty
-            machine={name}
-            disabled={creating}
-            start={start}
-            ask={() => open({ kind: "agent" })}
-          />
-        )
+        !unavailable && <Empty machine={name} disabled={creating} start={start} ask={askAgent} />
       )}
-      {action?.kind === "agent" && (
-        <CreateWithAgent unavailable={unavailable} close={() => change(undefined)} focus={focus} />
+      {action && (!unavailable || action.kind === "edit" || action.kind === "new") && (
+        <Actions
+          unavailable={unavailable}
+          store={store}
+          action={action}
+          close={() => change((now) => (now === action ? undefined : now))}
+          created={(next) => {
+            setCreated(next);
+            choose(next);
+          }}
+          deleted={removed}
+          focus={focus}
+        />
       )}
-      {action &&
-        action.kind !== "agent" &&
-        (!unavailable || action.kind === "edit" || action.kind === "new") && (
-          <Actions
-            unavailable={unavailable}
-            store={store}
-            action={action}
-            close={() => change((now) => (now === action ? undefined : now))}
-            created={(next) => {
-              setCreated(next);
-              choose(next);
-            }}
-            deleted={removed}
-            focus={focus}
-          />
-        )}
     </>
   );
 }

@@ -15,7 +15,7 @@ import {
 } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { continueIn } from "../conversation";
-import { currentView, getHistory } from "../history/history";
+import { currentView, getHistory, showView } from "../history/history";
 import { getMemory, newMachine, selectTarget, newSessionKey, remember } from "./memory";
 
 export const goneText = "The new session is no longer on the server";
@@ -29,6 +29,17 @@ export function chooseTarget(machine: string, project?: string) {
   }
   selectTarget(machine, project);
 }
+
+/** Opens the page that asks an agent on `machine` for an automation. A message begun stays in the box. */
+export function askForAutomation(machine: string) {
+  selectTarget(machine);
+  showView({ kind: "new", automation: true });
+  focusComposer(newSessionKey, "end");
+}
+
+/** What the agent is sent for what the person wants to run automatically. */
+export const automationRequest = (text: string) =>
+  text ? "Make an automation: " + text : "Make an automation.";
 
 let attempt = 0;
 let stopWaiting = () => {};

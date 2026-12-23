@@ -403,6 +403,7 @@ function viewTitle(view: View) {
     case "coming-soon":
       return comingSoon[view.feature].name;
     case "new":
+      return view.automation ? "New automation" : "New session";
     case "start":
     case "session":
       return "New session";
@@ -636,7 +637,10 @@ export function Shell({
               ) : shown ? (
                 <SessionView session={shown.session} />
               ) : (
-                <NewSessionView key={scope.routeKey} />
+                <NewSessionView
+                  key={scope.routeKey}
+                  automation={view.kind === "new" && view.automation}
+                />
               )}
             </header.Provider>
           </main>

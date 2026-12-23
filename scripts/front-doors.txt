@@ -89,7 +89,6 @@ composer/drafts.ts <- new-session/start.ts
 composer/drafts.ts <- permissions/ModePicker.tsx
 composer/drafts.ts <- projects/CloneForm.tsx
 composer/drafts.ts <- projects/Clones.dom.test.tsx
-composer/drafts.ts <- schedules/CreateWithAgent.tsx
 composer/drafts.ts <- start/GettingStarted.tsx
 composer/drafts.ts <- terminals/TerminalPane.tsx
 composer/drafts.ts <- terminals/context.tsx
@@ -104,7 +103,6 @@ composer/focus.ts <- new-session/start.ts
 composer/focus.ts <- palette/CommandPalette.tsx
 composer/focus.ts <- palette/steps.tsx
 composer/focus.ts <- projects/CloneForm.tsx
-composer/focus.ts <- schedules/CreateWithAgent.tsx
 composer/focus.ts <- terminals/context.tsx
 composer/focus.ts <- test/dom-setup.ts
 composer/focus.ts <- worktrees/Move.tsx
@@ -627,7 +625,6 @@ new-session/agents.ts <- composer/Composer.tsx
 new-session/agents.ts <- help/facts.tsx
 new-session/agents.ts <- mcp/McpPage.tsx
 new-session/agents.ts <- permissions/ModePicker.tsx
-new-session/agents.ts <- schedules/CreateWithAgent.tsx
 new-session/agents.ts <- schedules/Editor.tsx
 new-session/agents.ts <- schedules/SchedulesView.tsx
 new-session/agents.ts <- settings/NewSessionAgent.tsx
@@ -639,7 +636,6 @@ new-session/agents.ts <- usage/PriceOverrides.tsx
 new-session/agents.ts <- usage/UsageWorkspace.dom.test.tsx
 new-session/choose.ts <- agent-line/AgentPicker.tsx
 new-session/choose.ts <- agents/AgentDetail.tsx
-new-session/choose.ts <- schedules/CreateWithAgent.tsx
 new-session/choose.ts <- schedules/Editor.tsx
 new-session/choose.ts <- sessions/mock.ts
 new-session/choose.ts <- settings/TitleWriter.tsx
@@ -654,7 +650,6 @@ new-session/memory.ts <- machines/workspace.dom.test.tsx
 new-session/memory.ts <- palette/steps.tsx
 new-session/memory.ts <- projects/CloneForm.tsx
 new-session/memory.ts <- projects/Clones.dom.test.tsx
-new-session/memory.ts <- schedules/CreateWithAgent.tsx
 new-session/memory.ts <- schedules/Editor.tsx
 new-session/memory.ts <- schedules/Schedules.dom.test.tsx
 new-session/memory.ts <- settings/NewSessionAgent.tsx
@@ -672,7 +667,6 @@ new-session/models.ts <- settings/TitleWriter.tsx
 new-session/models.ts <- timeline/Timeline.tsx
 new-session/models.ts <- timeline/reader.ts
 new-session/propose.ts <- forge/Start.tsx
-new-session/propose.ts <- schedules/CreateWithAgent.tsx
 new-session/start.ts <- App.tsx
 new-session/start.ts <- machines/memory.ts
 new-session/start.ts <- machines/workspace.dom.test.tsx
