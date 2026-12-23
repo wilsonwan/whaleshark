@@ -16,7 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -342,12 +342,11 @@ private fun Ask.short(): Pair<String, String> =
 private val Response.given
     get() = selected.isNotEmpty() || written.text.isNotBlank()
 
-private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawWithContent {
-    drawContent()
+private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawBehind {
     val range = scroll.maxValue
     val inset = 12.dp.toPx()
     val track = size.height - 2 * inset
-    if (range <= 0 || range == Int.MAX_VALUE || track <= 0) return@drawWithContent
+    if (range <= 0 || range == Int.MAX_VALUE || track <= 0) return@drawBehind
 
     val edge = 7.dp.toPx()
     val x = if (layoutDirection == LayoutDirection.Ltr) size.width - edge else edge
@@ -373,18 +372,17 @@ private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawW
     )
 }
 
-/** What an approval is about, in full, in a box that scrolls by itself. */
+/** What an approval is about, in full. Edits, which can be long, scroll in a box of their own. */
 @Composable
 private fun Subject(subject: ApprovalSubject) {
-    val scroll = rememberScrollState()
-    val color = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
+    val box =
+        if (subject is Tool.Edit)
+            Modifier.clip(MaterialTheme.shapes.medium)
+                .heightIn(max = tallestSubject)
+                .verticalScroll(rememberScrollState())
+        else Modifier
     Column(
-        Modifier.fillMaxWidth()
-            .testTag("request-subject")
-            .clip(MaterialTheme.shapes.medium)
-            .heightIn(max = tallestSubject)
-            .requestScrollBar(scroll, color)
-            .verticalScroll(scroll),
+        Modifier.fillMaxWidth().testTag("request-subject").then(box),
         Arrangement.spacedBy(6.dp),
     ) {
         RequestSubject(subject)
