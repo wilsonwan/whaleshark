@@ -181,6 +181,7 @@ class MachineSshTest {
                     "grown-items",
                     "phones",
                     "phone-names",
+                    "other-computers",
                     "project-icons",
                     "session-links",
                     "schedule-checks",

@@ -244,6 +244,7 @@ dependencies {
     implementation(project(":dictation"))
     implementation(project(":watch"))
     implementation(project(":saved"))
+    implementation(project(":computers"))
     implementation(project(":setup"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)

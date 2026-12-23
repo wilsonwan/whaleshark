@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
+import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
@@ -81,6 +82,7 @@ internal class ProtocolSession(
                 GROWN_ITEMS,
                 Phones.FEATURE,
                 Phones.NAMES,
+                Computers.FEATURE,
                 "project-icons",
                 SESSION_LINKS,
                 SCHEDULES,

@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
+import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.KeptSetting
 import io.github.wilsonwan.whaleshark.protocol.NewestSetting
@@ -222,7 +223,8 @@ internal class Link(
             if (!isForEveryDevice(name, value) || !isNewer(setting)) continue
             val ofServer = ServerSettingName.of(name) != null
             val taken = KeptSetting(value, if (ofServer && stamp.lowest) kept.firstMet() else stamp)
-            if (joining && !ofServer) exchange.joined.takes(name, taken, stamp)
+            val choice = !ofServer && Computers.ofSetting(name) == null
+            if (joining && choice) exchange.joined.takes(name, taken, stamp)
             kept.write(name, taken)
         }
         if (joining) exchange.joined.finish()

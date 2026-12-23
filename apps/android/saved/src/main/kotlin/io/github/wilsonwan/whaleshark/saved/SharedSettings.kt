@@ -69,6 +69,8 @@ class SharedSettings(
     /** The computers to say of that their own settings differed. */
     val met: StateFlow<List<Met>> = meetings.met
 
+    val computers = ComputerList(kept) { switch.value }
+
     private val exchange =
         object : Exchange {
             override val kept = this@SharedSettings.kept
@@ -117,6 +119,7 @@ class SharedSettings(
     suspend fun load() {
         kept.load()
         switch.value = kept.note(SWITCH) != OFF
+        computers.look()
         joined.loaded()
         meetings.loaded()
     }
@@ -168,6 +171,7 @@ class SharedSettings(
         if (switch.value == share) return
         switch.value = share
         kept.note(SWITCH, if (share) null else OFF)
+        computers.look()
         for (link in links.values) link.start()
         exchange.publish()
     }

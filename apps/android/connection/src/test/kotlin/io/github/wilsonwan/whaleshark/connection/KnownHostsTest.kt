@@ -46,6 +46,33 @@ class KnownHostsTest {
     }
 
     @Test
+    fun theKeysOfAComputerOutliveItsConnection() {
+        hosts().trust("c", address, key)
+        hosts().remember("kiln", mapOf(address to key, Address("kiln.example", 22) to other))
+        hosts().forget("c", address)
+        assertEquals(setOf(key, other), hosts().remembered("kiln"))
+        assertEquals(emptySet<HostKey>(), hosts().remembered("lamp"))
+        assertNull(hosts().find("kiln", address))
+        hosts().remember("kiln", mapOf(address to other))
+        assertEquals(setOf(other), hosts().remembered("kiln"))
+        hosts().remember("kiln", emptyMap())
+        assertEquals(setOf(other), hosts().remembered("kiln"))
+    }
+
+    @Test
+    fun theComputersRememberedLongestAgoGoFirst() {
+        val hosts = hosts()
+        hosts.trust("c", address, key)
+        for (number in 1..64) hosts.remember("$number", mapOf(address to key))
+        hosts.remember("1", mapOf(address to other))
+        hosts.remember("65", mapOf(address to key))
+        assertEquals(emptySet<HostKey>(), hosts.remembered("2"))
+        assertEquals(setOf(other), hosts.remembered("1"))
+        assertEquals(setOf(key), hosts.remembered("3"))
+        assertEquals(key, hosts.find("c", address))
+    }
+
+    @Test
     fun anUnknownAddressHasNoKey() {
         assertNull(hosts().find("c", address))
         assertFalse(file.exists())

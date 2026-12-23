@@ -32,3 +32,5 @@ include(":watch")
 include(":forge")
 
 include(":saved")
+
+include(":computers")
