@@ -37,7 +37,8 @@ const pages: Record<string, string> = {
 };
 
 /** Drives the app's own page code with real views: moves, sizes, colours, keys and failures. */
-export async function livePageSmoke() {
+export async function livePageSmoke(step: (name: string) => void) {
+  step("Live pages");
   const win = new BrowserWindow({
     show: false,
     width: 900,
@@ -217,8 +218,10 @@ export async function livePageSmoke() {
   await report(hanging.load, "unresponsive");
   assert.equal(await run("1 + 1"), 2);
 
-  await drawingSmoke(draw, () =>
-    send("style", style("dark", "#102030"), style("light", "#f0e0d0")),
+  await drawingSmoke(
+    draw,
+    () => send("style", style("dark", "#102030"), style("light", "#f0e0d0")),
+    step,
   );
 
   clear();
