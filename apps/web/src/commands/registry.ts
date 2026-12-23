@@ -61,6 +61,7 @@ import {
   toggleTerminals,
   terminalFocus,
 } from "../terminals";
+import { showsDark, systemDark } from "../theme";
 import { toggleSidebar, toggleTools } from "../layout/layout";
 import { agentRunning, cleanupTarget, openedSession } from "../sessions/current";
 import {
@@ -223,24 +224,24 @@ export const commands: readonly Command[] = [
   },
   {
     id: "layout.sidebar",
-    title: "Toggle sidebar",
-    words: ["show", "hide", "left"],
+    title: "Hide or show the sidebar",
+    words: ["toggle", "left"],
     shortcut: "Ctrl+B",
     available: always,
     run: () => toggleSidebar(toolsPaneFits(currentView(getHistory()))),
   },
   {
     id: "layout.tools",
-    title: "Toggle tools pane",
-    words: ["show", "hide", "panel", "right"],
+    title: "Side panel",
+    words: ["toggle", "show", "hide", "tools", "pane", "right"],
     shortcut: "Ctrl+Alt+B",
     available: () => toolsPaneFits(currentView(getHistory())),
     run: toggleTools,
   },
   {
     id: "layout.bottom",
-    title: "Toggle bottom pane",
-    words: ["show", "hide", "panel", "terminal"],
+    title: "Terminal",
+    words: ["toggle", "show", "hide", "bottom", "pane", "panel"],
     shortcut: "Ctrl+`",
     available: always,
     run: toggleTerminals,
@@ -286,6 +287,17 @@ export const commands: readonly Command[] = [
     shortcut: "Alt+Right",
     available: canGoForward,
     run: goForward,
+  },
+  {
+    id: "appearance.switch",
+    title: "Switch between light and dark",
+    words: ["theme", "mode", "colour", "color", "appearance", "toggle"],
+    available: always,
+    run: () =>
+      writeSavedSetting(
+        "theme",
+        showsDark(readSavedSetting("theme"), systemDark()) ? "light" : "dark",
+      ),
   },
   {
     id: "appearance.light",
@@ -539,7 +551,8 @@ export const commands: readonly Command[] = [
   },
   {
     id: "forge.open",
-    title: "Forge: Open",
+    title: "Forge",
+    words: ["open", "github"],
     available: always,
     run: () => openForge(),
     focusAfter: forgeFocus,

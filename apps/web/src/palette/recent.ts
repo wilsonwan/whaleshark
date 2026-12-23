@@ -69,21 +69,16 @@ export function byUse<T extends { id: string }>(commands: readonly T[], uses = c
 }
 
 /**
-  The sessions most recently opened on this computer that the state still holds, leaving out
-  `current`, newest first.
+  The sessions to go back to, at most `limit` and without `current`: first those opened on this
+  computer, newest first, then the others in the order given.
 */
 export function recentSessions<T extends { id: string }>(
   sessions: readonly T[],
   opened: readonly Opened[],
   current: string | undefined,
-  limit = 8,
-): { session: T; at: number }[] {
+  limit = 5,
+): T[] {
   const byId = new Map(sessions.map((session) => [session.id, session]));
-  return opened
-    .filter((entry) => entry.id !== current)
-    .flatMap((entry) => {
-      const session = byId.get(entry.id);
-      return session ? [{ session, at: entry.at }] : [];
-    })
-    .slice(0, limit);
+  const first = opened.flatMap(({ id }) => byId.get(id) ?? []);
+  return [...new Set([...first, ...sessions])].filter(({ id }) => id !== current).slice(0, limit);
 }

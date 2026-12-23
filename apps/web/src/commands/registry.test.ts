@@ -20,15 +20,16 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["New session", "Ctrl+N"],
   ["Next request", undefined],
   ["Open connections", "Ctrl+Shift+M"],
-  ["Toggle sidebar", "Ctrl+B"],
-  ["Toggle tools pane", "Ctrl+Alt+B"],
-  ["Toggle bottom pane", "Ctrl+`"],
+  ["Hide or show the sidebar", "Ctrl+B"],
+  ["Side panel", "Ctrl+Alt+B"],
+  ["Terminal", "Ctrl+`"],
   ["New terminal", "Ctrl+Shift+`"],
   ["Close terminal", undefined],
   ["Next terminal", "Ctrl+PageDown"],
   ["Previous terminal", "Ctrl+PageUp"],
   ["Go back", "Alt+Left"],
   ["Go forward", "Alt+Right"],
+  ["Switch between light and dark", undefined],
   ["Use light mode", undefined],
   ["Use dark mode", undefined],
   ["Use the system colour scheme", undefined],
@@ -60,7 +61,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Git: Refresh pull request", undefined],
   ["Git: Open pull request on GitHub", undefined],
   ["Clean up worktrees…", undefined],
-  ["Forge: Open", undefined],
+  ["Forge", undefined],
   ["Forge: PRs", undefined],
   ["Forge: Issues", undefined],
   ["Forge: Runs", undefined],
@@ -150,7 +151,7 @@ describe("shortcuts", () => {
 });
 
 describe("matching in the palette", () => {
-  const sidebar = commands.find((command) => command.title === "Toggle sidebar")!;
+  const sidebar = commands.find((command) => command.title === "Hide or show the sidebar")!;
 
   test("every word typed must appear, in any order, ignoring case", () => {
     expect(commandMatches(sidebar, "")).toBe(true);
