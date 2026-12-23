@@ -133,18 +133,21 @@ export const setupProviderConfig = z
   .refine(({ id, models }) =>
     models.every((model) => modelIdSchema.safeParse(id + "/" + model).success),
   );
+export const maxSetupProviders = 512;
+export const maxSetupProviderName = 64;
 export const setupProviderList = z
   .array(
     z.object({
       id: setupProviderId,
       /** Its name for people. Absent from older servers, and where only the id is known. */
-      name: boundedText(64).optional(),
+      name: boundedText(maxSetupProviderName).optional(),
       account: z.boolean(),
       apiKey: z.boolean(),
       removable: z.boolean(),
     }),
   )
-  .max(512);
+  .max(maxSetupProviders);
+export type SetupProviderList = z.output<typeof setupProviderList>;
 export const setupMethods = {
   "agents.setupProviders": {
     params: z.discriminatedUnion("action", [

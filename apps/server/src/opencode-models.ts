@@ -7,9 +7,13 @@ import {
   maxModels,
   maxThinkingLevelNameLength,
   maxThinkingLevels,
+  maxSetupProviderName,
+  maxSetupProviders,
   modelIdSchema,
+  setupProviderId,
   thinkingLevelIdSchema,
   type AgentModel,
+  type SetupProviderList,
 } from "@whaleshark/protocol";
 import type { CheckOptions } from "./adapter.ts";
 import { killProcessGroup } from "./agent-process.ts";
@@ -328,10 +332,12 @@ export async function readOpenCodeModels(
   return models.list(() => !ended);
 }
 
-export async function listOpenCodeModels(
+/** Runs a private server that serves no session and no MCP server, only for what `read` asks. */
+async function withListingServer<T>(
   program: OpenCodeProgram,
   { env, signal, clean }: CheckOptions,
   clock: SessionClock,
+  read: (server: PrivateServer) => Promise<T>,
 ) {
   signal.throwIfAborted();
   const folder = mkdtempSync(join(tmpdir(), "whaleshark-opencode-"));
@@ -350,7 +356,7 @@ export async function listOpenCodeModels(
       {
         folder,
         clean,
-        sessionId: "the OpenCode model listing",
+        sessionId: "the OpenCode listing",
         env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [], policies }) },
         processes: {
           add: (value) => {
@@ -371,9 +377,7 @@ export async function listOpenCodeModels(
     );
     signal.addEventListener("abort", abort, { once: true });
     signal.throwIfAborted();
-    const { http, events } = server;
-    const listed = (await readOpenCodeModels(http, events, clock, clean)).map((row) => row.model);
-    return nameProviders(listed, await http.get("/provider").catch(() => undefined), clean);
+    return await read(server);
   } finally {
     signal.removeEventListener("abort", abort);
     abort();
@@ -381,4 +385,46 @@ export async function listOpenCodeModels(
     process.off("exit", cleanup);
     cleanup();
   }
+}
+
+export function listOpenCodeModels(
+  program: OpenCodeProgram,
+  options: CheckOptions,
+  clock: SessionClock,
+) {
+  const { clean } = options;
+  return withListingServer(program, options, clock, async ({ http, events }) => {
+    const listed = (await readOpenCodeModels(http, events, clock, clean)).map((row) => row.model);
+    return nameProviders(listed, await http.get("/provider").catch(() => undefined), clean);
+  });
+}
+
+/** The providers a person can sign in to. One that only reads a variable has nothing to enter. */
+function openCodeProviders(reply: unknown, clean: TextCleaner): SetupProviderList {
+  if (!fields(reply) || !Array.isArray(reply.data))
+    throw new OpenCodeError("OpenCode could not list its providers.");
+  const providers = new Map<string, SetupProviderList[number]>();
+  for (const row of reply.data as unknown[]) {
+    if (!fields(row) || !Array.isArray(row.methods)) continue;
+    const id = setupProviderId.safeParse(row.id).data;
+    const types = (row.methods as unknown[]).map((method) => fields(method) && method.type);
+    const account = types.includes("oauth") || types.includes("external");
+    const apiKey = types.includes("key");
+    if (!id || providers.has(id) || !(account || apiKey)) continue;
+    const name =
+      typeof row.name === "string" ? clean.line(row.name, maxSetupProviderName).trim() : "";
+    providers.set(id, { id, ...(name && { name }), account, apiKey, removable: false });
+  }
+  return [...providers.values()].slice(0, maxSetupProviders);
+}
+
+export function listOpenCodeProviders(
+  program: OpenCodeProgram,
+  options: CheckOptions,
+  clock: SessionClock,
+) {
+  return withListingServer(program, options, clock, async ({ http, events }) => {
+    await readOpenCodeModels(http, events, clock, options.clean);
+    return openCodeProviders(await http.get("/integration"), options.clean);
+  });
 }

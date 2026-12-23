@@ -812,6 +812,36 @@ describe("a sign-in whose steps the server says", () => {
       apiKey: true,
     });
   });
+
+  test("the common providers can be used when the list of all of them fails", async () => {
+    const commonProviders = [
+      { id: "acme", name: "Acme" },
+      { id: "keyed", name: "Keyed", apiKey: true as const },
+    ];
+    const { user, fake } = await pageWith({
+      ...futurePi,
+      setup: {
+        install: null,
+        signIn: { ...futurePi.setup.signIn, steps: true, commonProviders },
+      },
+    });
+    await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+    await user.click(button(/^Sign in /));
+    expect(screen.getByRole("combobox", { name: "Provider" }).textContent).toContain(
+      "Loading providers…",
+    );
+    expect(button("Acme").matches(":disabled")).toBe(true);
+    const failure = { outcome: "error", code: "internal", message: "No list" } as const;
+    await act(async () => fake.replyTo("agents.setupProviders", failure));
+    expect(screen.getByRole("alert").textContent).toBe("No list");
+    await user.click(button("Keyed"));
+    expect(requests(fake)).toEqual([
+      { agent: "future", action: "signIn", provider: "keyed", apiKey: true },
+    ]);
+    await act(async () => fake.replyTo("agents.setupStart", failure));
+    await user.click(button("Acme"));
+    expect(requests(fake)).toEqual([{ agent: "future", action: "signIn", provider: "acme" }]);
+  });
 });
 
 test("Pi defaults to account login when available, and adding a provider starts key login immediately", async () => {

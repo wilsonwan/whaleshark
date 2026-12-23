@@ -6,6 +6,7 @@ import { checkPaste } from "./RunInput";
 export interface CommonProvider {
   id: string;
   name: string;
+  apiKey?: true;
 }
 
 export function CommonProviders({

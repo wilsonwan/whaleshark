@@ -88,6 +88,14 @@ async function call(peer: Peer, method: string, params: Record<string, unknown> 
   return reply;
 }
 
+/**
+ * Types as soon as the server takes it. A program can answer an input before the terminal reports
+ * that input as written, and until then the server refuses the next one without writing it.
+ */
+async function type(peer: Peer, input: Record<string, unknown>) {
+  await waitFor(async () => expect((await call(peer, "Input", input)).error).toBeUndefined());
+}
+
 async function runs(peer: Peer) {
   return (await call(peer, "Runs")).result?.runs as (SetupRun & { text?: string })[];
 }
@@ -495,6 +503,7 @@ test("provider setup follows the declaration and excludes mutations on list-only
   const listed = [
     { id: "mistral", ...method },
     { id: "studio", ...method },
+    { id: "google", name: "Google Gemini", ...method },
   ];
   const manage = vi.fn(async () => ({ providers: listed }));
   const adapter = adapters[0]!;
@@ -520,6 +529,7 @@ test("provider setup follows the declaration and excludes mutations on list-only
     providers: [
       { id: "mistral", name: "Mistral", ...method },
       { id: "studio", ...method },
+      { id: "google", name: "Google Gemini", ...method },
     ],
   });
   expect((await providers("a", "remove")).error?.code).toBe("unsupported");
@@ -552,7 +562,7 @@ process.stdin.on("data", chunk => process.stdout.write(chunk.toString("hex")));`
     ["tab", "\t"],
     ["escape", "\x1b"],
   ] as const) {
-    await call(peer, "Input", { run, key });
+    await type(peer, { run, key });
     expected += Buffer.from(sequence).toString("hex");
     await waitFor(() => expect(output(peer)).toBe(expected));
   }
@@ -607,7 +617,7 @@ process.stdin.on("data", (chunk) => {
   await call(peer, "Input", { run, step: 1, choice: 1 });
   expect(await next(3)).toEqual({ run, step: 3, code: "ABCD-1234" });
   expect(output(peer)).toContain("Picked API key");
-  await call(peer, "Input", { run, text: "q", raw: true });
+  await type(peer, { run, text: "q", raw: true });
   expect(await done(peer, run)).toMatchObject({ state: "failed" });
   expect(steps(peer).at(-1)).toEqual({ run, step: 4, problem: "Couldn't sign in: stopped by q." });
   expect(steps(other)).toEqual([]);

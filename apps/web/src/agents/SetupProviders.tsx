@@ -90,17 +90,18 @@ export function SetupProviders({
     api,
     models: models.split(",").map((value) => value.trim()),
   });
-  const offered = (common ?? []).filter(({ id }) => rows.some((row) => row.id === id));
+  const unknown = !rows.length && (busy || !!error);
+  const offered = (common ?? []).filter(({ id }) => unknown || rows.some((row) => row.id === id));
+  function start(id: string) {
+    const row = rows.find((row) => row.id === id);
+    begin?.(id, row ? !row.account : !!common?.find((provider) => provider.id === id)?.apiKey);
+  }
   return (
     <fieldset disabled={disabled || busy} className="flex flex-col gap-2">
       {begin && !adding && offered.length > 0 && (
         <>
           <p>Which provider do you use?</p>
-          <CommonProviders
-            providers={offered}
-            disabled={disabled || busy}
-            choose={(id) => begin(id, !rows.find((row) => row.id === id)?.account)}
-          />
+          <CommonProviders providers={offered} disabled={disabled || busy} choose={start} />
           <p className="pt-2">Another provider, or an API key</p>
         </>
       )}
@@ -147,7 +148,7 @@ export function SetupProviders({
         <>
           <Select
             aria-label="Provider"
-            placeholder="Choose a provider"
+            placeholder={busy ? "Loading providers…" : "Choose a provider"}
             aria-busy={busy}
             items={rows.map((row) => ({ value: row.id, label: row.name ?? row.id }))}
             value={selected?.id ?? null}
