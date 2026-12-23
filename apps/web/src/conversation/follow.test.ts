@@ -13,8 +13,6 @@ test("a turn that starts while the last one's answer is still being fetched is t
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    subscribeConnection: () => () => {},
-    getConnection: () => ({ source: "mock" }),
     fetchTimeline: () =>
       new Promise((resolve) => {
         fetched = () => resolve({ items: [] });
@@ -33,7 +31,7 @@ test("a turn that starts while the last one's answer is still being fetched is t
     state = next;
     for (const listener of listeners) listener();
   };
-  const stop = follow(conversation, source, "a", undefined);
+  const stop = follow(conversation, source, "a");
   set(session("a", { state: "done" }));
   set(session("a", { state: "working" }));
   fetched!();
@@ -41,4 +39,26 @@ test("a turn that starts while the last one's answer is still being fetched is t
   await Promise.resolve();
   expect(calls).toEqual(["started", "ended", "started"]);
   stop();
+});
+
+test("a turn that was over before the conversation came to the session it started is told", async () => {
+  const done = session("a", { state: "done" });
+  const calls: string[] = [];
+  const conversation = {
+    end: () => calls.push("end"),
+    turnStarted: () => calls.push("started"),
+    turnEnded: () => calls.push("ended"),
+    requestOpened: () => calls.push("opened"),
+    requestClosed: () => calls.push("closed"),
+  };
+  const source = {
+    getState: () => ({ sessions: [done] }),
+    subscribe: () => () => {},
+    fetchTimeline: async () => ({ items: [] }),
+  } as unknown as SessionSource;
+  follow(conversation, source, "a", true)();
+  follow(conversation, source, "a", true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(calls).toEqual(["ended"]);
 });

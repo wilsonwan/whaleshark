@@ -7,6 +7,7 @@ import { finishOngoing, useUnheard } from "../dictation";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictation, useDictationSource, type DictationSource } from "../dictation/source";
 import { useReadAloud, useVoice, type VoiceRequest } from "../read-aloud";
+import { currentView, getHistory } from "../history";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
   useSource,
@@ -24,6 +25,7 @@ import { begin as beginActivity } from "../update/current";
 import {
   createConversation,
   type Conversation,
+  type ConversationSession,
   type ConversationState,
   type Phase,
 } from "./conversation";
@@ -37,15 +39,29 @@ let endedNote: string | null = null;
 export const leftNote = "The conversation ended when the session was left.";
 export const changedNote = "The conversation ended because the connection changed.";
 
+/** What a conversation on the New session page goes by, until what is said first starts a session. */
+export const beforeSession = "";
+
+/** The session that a conversation started, until it goes on there. */
+let startedIn: string | null = null;
+
 function setActive(session: string | null) {
   active = session;
   endedNote = null;
+  startedIn = null;
   for (const listener of listeners) listener();
 }
 
 function keepEnded(note: string) {
   endedNote = note;
   for (const listener of listeners) listener();
+}
+
+/** Goes on with the conversation of the New session page, if one is on, in the session it started. */
+export function continueIn(session: string) {
+  if (active !== beforeSession || endedNote !== null) return;
+  setActive(session);
+  startedIn = session;
 }
 
 const readEndedNote = () => endedNote;
@@ -125,11 +141,16 @@ const voiceNeedsModel = (message: string) =>
     ? "A voice conversation needs a dictation model on this connection."
     : message;
 
+const inView = (session: string) =>
+  session === beforeSession
+    ? currentView(getHistory()).kind === "new"
+    : openedSession()?.session.id === session;
+
 /**
-  Starts a voice conversation in the session, or leads to what is missing. Null when this app has no
+  Starts a voice conversation in the session, or on the New session page for `beforeSession`, or leads to what is missing. Null when this app has no
   voice, or the server is too old for it.
 */
-export function useStartConversation(session: Session): (() => void) | null {
+export function useStartConversation(session: string): (() => void) | null {
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const tools = useReadAloud();
@@ -143,9 +164,9 @@ export function useStartConversation(session: Session): (() => void) | null {
       return openSettings("dictation", getModelSetting, voiceNeedsModel(dictation.message));
     if (!voice.ready) return openSettings("read-aloud");
     const dictated = finishOngoing();
-    if (!dictated) return setActive(session.id);
+    if (!dictated) return setActive(session);
     void dictated.then(() => {
-      if (openedSession()?.session.id === session.id) setActive(session.id);
+      if (inView(session)) setActive(session);
     });
   };
 }
@@ -174,10 +195,11 @@ export function follow(
   >,
   source: SessionSource,
   id: string,
-  onScreenLock: ((listener: () => void) => () => void) | undefined,
+  /** Whether it started the session, so that a turn that is over already is told too. */
+  startedHere = false,
 ) {
   const find = () => source.getState()?.sessions.find((item) => item.id === id);
-  let running = !!find() && agentRunning(find()!);
+  let running = startedHere || (!!find() && agentRunning(find()!));
   let request: string | null = null;
   let closed = false;
   let turns = 0;
@@ -207,20 +229,40 @@ export function follow(
         if (!closed && request === open && outcome.ok) conversation.requestOpened(outcome.value);
       });
   };
-  const connection = () => {
-    const status = source.getConnection();
-    if (status.source === "server" && !status.live) conversation.end("Lost the connection.");
-  };
-  const stops = [
-    source.subscribe(check),
-    source.subscribeConnection(connection),
-    onScreenLock?.(() => conversation.end("The screen locked or the computer went to sleep.")),
-  ];
+  const stop = source.subscribe(check);
   check();
   return () => {
     closed = true;
+    stop();
+  };
+}
+
+/** Ends the conversation when the connection goes or the screen locks. Returns a stop. */
+function guard(
+  conversation: Conversation,
+  source: SessionSource,
+  onScreenLock: ((listener: () => void) => () => void) | undefined,
+) {
+  const stops = [
+    source.subscribeConnection(() => {
+      const status = source.getConnection();
+      if (status.source === "server" && !status.live) conversation.end("Lost the connection.");
+    }),
+    onScreenLock?.(() => conversation.end("The screen locked or the computer went to sleep.")),
+  ];
+  return () => {
     for (const stop of stops) stop?.();
   };
+}
+
+/** What a conversation needs to know of the place it is in. */
+interface Setting {
+  running: boolean;
+  agent: string | null | undefined;
+  project: string | null | undefined;
+  session: ConversationSession;
+  /** Tells the conversation what happens there. Returns a stop. */
+  follow?: (conversation: Conversation) => () => void;
 }
 
 /**
@@ -228,8 +270,8 @@ export function follow(
   runs as each spoken message goes out, as it does for a typed one.
 */
 export function ConversationPanel({
-  session,
-  capabilities,
+  session: { id },
+  capabilities: { steer },
   onSent,
   onClosed,
 }: {
@@ -237,6 +279,82 @@ export function ConversationPanel({
   capabilities: AgentCapabilities;
   onSent: () => void;
   /** Runs when the panel goes away while nothing else holds the focus. */
+  onClosed: () => void;
+}) {
+  const source = useSource();
+  const latest = useRef({ steer, onSent });
+  latest.current = { steer, onSent };
+  const read = (): Setting => {
+    const find = () => source.getState()?.sessions.find((item) => item.id === id);
+    const current = find();
+    const startedHere = startedIn === id;
+    startedIn = null;
+    return {
+      running: startedHere || (!!current && agentRunning(current)),
+      agent: current?.agent,
+      project: current?.project,
+      session: {
+        async send(text) {
+          const now = find();
+          if (!now) return "The session is gone.";
+          const blocked = worktreeBlock(now);
+          if (blocked) return blocked;
+          if (now.worktree && now.worktree.state !== "ready")
+            return "The worktree is not ready yet.";
+          const { steer, onSent } = latest.current;
+          onSent();
+          const outcome = await source.send(
+            id,
+            text,
+            agentRunning(now) ? (steer ? "steer" : "queue") : "start",
+          );
+          return outcome.ok ? null : outcome.failure.message;
+        },
+        async answer(request, answer) {
+          const outcome = await source.answer(id, request, answer);
+          return outcome.ok ? null : outcome.failure.message;
+        },
+      },
+      follow: (conversation) => follow(conversation, source, id, startedHere),
+    };
+  };
+  return <RunningConversation key={id} id={id} read={read} onClosed={onClosed} />;
+}
+
+/**
+  The panel on the New session page. `start` starts a session with what was said, and resolves to
+  null or to why it did not start.
+*/
+export function NewConversationPanel({
+  agent,
+  project,
+  start,
+  onClosed,
+}: {
+  agent: string | null;
+  project: string | null;
+  start: (text: string) => Promise<string | null>;
+  onClosed: () => void;
+}) {
+  const latest = useRef(start);
+  latest.current = start;
+  const read = (): Setting => ({
+    running: false,
+    agent,
+    project,
+    session: { send: (text) => latest.current(text), answer: async () => null },
+  });
+  return <RunningConversation id={beforeSession} read={read} onClosed={onClosed} />;
+}
+
+function RunningConversation({
+  id,
+  read,
+  onClosed,
+}: {
+  id: string;
+  /** Read once, when the conversation begins. */
+  read: () => Setting;
   onClosed: () => void;
 }) {
   const panel = useRef<HTMLElement>(null);
@@ -258,12 +376,9 @@ export function ConversationPanel({
   const voice = useRef<() => VoiceRequest | null>(() => null);
   voice.current = useVoice(source.machineId ?? localMachine).read;
   const desktop = useDesktop();
-  const steer = useRef(capabilities.steer);
-  steer.current = capabilities.steer;
-  const sent = useRef(onSent);
-  sent.current = onSent;
+  const setting = useRef(read);
+  setting.current = read;
   const [conversation, setConversation] = useState<Conversation | null>(null);
-  const id = session.id;
 
   useEffect(() => {
     if (readEndedNote() !== null) return;
@@ -274,15 +389,14 @@ export function ConversationPanel({
       return;
     }
     const finished = beginActivity("dictation");
-    const current = source.getState()?.sessions.find((item) => item.id === id);
-    const project =
-      current?.project && (source.forMachine ? splitId(current.project)!.id : current.project);
+    const { running, agent, project: at, session, follow } = setting.current();
+    const project = at && (source.forMachine ? splitId(at)!.id : at);
     const conversation = createConversation({
-      running: !!current && agentRunning(current),
+      running,
       settings: readConversationSettings,
       ears: microphoneEars(ready.source.microphone, ready.source),
       transcriber: dictationTranscriber(ready.source, ready.machine, () => ({
-        ...(current?.agent && { agent: current.agent }),
+        ...(agent && { agent }),
         ...(project && ready.source === own && { project }),
         ...(ready.engine && { engine: ready.engine }),
       })),
@@ -293,38 +407,25 @@ export function ConversationPanel({
           return () => clearTimeout(timer);
         },
       },
-      session: {
-        async send(text) {
-          const now = source.getState()?.sessions.find((item) => item.id === id);
-          if (!now) return "The session is gone.";
-          const blocked = worktreeBlock(now);
-          if (blocked) return blocked;
-          if (now.worktree && now.worktree.state !== "ready")
-            return "The worktree is not ready yet.";
-          const delivery = now && agentRunning(now) ? (steer.current ? "steer" : "queue") : "start";
-          sent.current();
-          const outcome = await source.send(id, text, delivery);
-          return outcome.ok ? null : outcome.failure.message;
-        },
-        async answer(request, answer) {
-          const outcome = await source.answer(id, request, answer);
-          return outcome.ok ? null : outcome.failure.message;
-        },
-      },
+      session,
     });
     setConversation(conversation);
-    const unfollow = follow(conversation, source, id, desktop.window?.onScreenLock);
+    const unguard = guard(conversation, source, desktop.window?.onScreenLock);
+    const unfollow = follow?.(conversation);
     const ended = conversation.subscribe(() => {
       if (conversation.state().ended && !conversation.state().note) setActive(null);
     });
     return () => {
       ended();
-      unfollow();
+      unguard();
+      unfollow?.();
       const note = conversation.state().ended
         ? conversation.state().note
-        : unmounting.current
-          ? leftNote
-          : changedNote;
+        : !unmounting.current
+          ? changedNote
+          : id === beforeSession
+            ? null
+            : leftNote;
       conversation.end();
       finished?.();
       setConversation(null);
@@ -370,7 +471,9 @@ function Hearing({ feed, noted }: { feed: SoundFeed; noted: boolean }) {
   const unheard = useUnheard(feed, true);
   return (
     <>
-      <SoundBars feed={feed} />
+      <span className="flex min-w-0 shrink-999 items-center overflow-hidden">
+        <SoundBars feed={feed} />
+      </span>
       {unheard && !noted && <span className="min-w-0 truncate text-muted">{unheard}</span>}
     </>
   );
