@@ -19,6 +19,7 @@ An **app** is where you talk to them: the desktop app, the phone app, or both.
 - [Working in a session](working-in-a-session.md): ask, answer, steer, and see changes.
 - [The same settings everywhere](same-settings-everywhere.md): what your devices share, and how to stop it.
 - [Pull requests and automations](pull-requests-and-automations.md): GitHub, and work on a schedule.
+- [Remove Whaleshark from Windows](remove-from-windows.md): what stays, and how to delete that too.
 - [When something does not work](when-something-does-not-work.md): messages and what to do.
 - [What stays private](what-stays-private.md): what leaves your computer.
 

@@ -60,6 +60,7 @@ export const settingsItems: readonly SettingsItem[] = [
     name: "Keep running in the background",
     terms: "tray close window sign in startup autostart phone",
   },
+  { page: "connections", name: "Removing Whaleshark", terms: "uninstall delete windows linux" },
   { page: "sessions", name: "Agent and model", terms: "default new sessions thinking level" },
   { page: "sessions", name: "Permissions", terms: "default permission mode" },
   {

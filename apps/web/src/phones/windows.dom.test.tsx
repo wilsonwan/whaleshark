@@ -246,6 +246,14 @@ test("the app goes on in the background only when the person turns that on", asy
   expect(screen.getByText("The disk is full.")).toBeTruthy();
 });
 
+test("says what stays when Whaleshark is removed, and where to read more", async () => {
+  await connections();
+  expect(screen.getByText("Removing Whaleshark")).toBeTruthy();
+  expect(screen.getByText(/Linux stays, with your projects/)).toBeTruthy();
+  const guide = screen.getByRole("link", { name: "How to delete that too" });
+  expect(guide.getAttribute("href")).toMatch(/docs\/remove-from-windows\.md$/);
+});
+
 test("a second phone is let in without the offer", async () => {
   const { fake, list, begin, change, user } = await connections();
   await list(samplePhones());
