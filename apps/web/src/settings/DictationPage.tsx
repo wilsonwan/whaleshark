@@ -1,15 +1,10 @@
-import { Radio } from "@base-ui/react/radio";
-import { RadioGroup } from "@base-ui/react/radio-group";
-import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import { dictationDevices, type DictationDevice, type DictationModel } from "@whaleshark/protocol";
-import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   deviceLine,
   dictationMessage,
   dictationShortcut,
   downloadNews,
-  downloadPercent,
-  formatSize,
   shortcutModeLabels,
   shortcutModeLines,
   shortcutModes,
@@ -25,22 +20,19 @@ import {
 } from "../dictation/source";
 import { inSentence } from "../machines/name";
 import type { Outcome } from "../sessions";
-import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { cx, radioDotLook, radioLook } from "../ui/classes";
+import { cx } from "../ui/classes";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { Revealed } from "../ui/Revealed";
-import { Tooltip } from "../ui/Tooltip";
-import { providerLabel, Transcription } from "./Transcription";
-import { SpeechMachineGroup, useSpeechPlace } from "./SpeechPlace";
-import { chooseSpeechUse, shownProvider, speechEngine, useSpeechUse } from "../dictation/place";
+import { ModelList } from "./ModelList";
+import { Transcription } from "./Transcription";
+import { SpeechRows, useSpeechPlaces, type SpeechPlaces } from "./SpeechPlace";
 import { localMachine } from "../desktop/server";
 import { openSettings } from "../shell/overlays";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
-import { getModelSetting, settingNameMark } from "./reveal";
 import { computerOf } from "../machines";
 import { useSavedSetting } from "../saved-settings/store";
 
@@ -53,23 +45,30 @@ const modeOptions = shortcutModes.map((mode) => ({ value: mode, label: shortcutM
 
 export function DictationPage() {
   const own = useDictationSource();
-  const { machines, statuses, runsOn, shown } = useSpeechPlace();
+  const places = useSpeechPlaces();
+  const { machine } = places.choice.cloud ? places.cloud : places.model;
   return (
     <SettingsPageBody>
-      {machines.length > 1 && (
-        <SpeechMachineGroup machines={machines} statuses={statuses} runsOn={runsOn} />
-      )}
-      <DictationProvider source={shown?.source ?? own}>
+      <DictationProvider source={machine?.source ?? own}>
         <ConnectionDictation
-          machineId={shown ? computerOf(shown) : localMachine}
-          name={shown?.name}
+          machineId={machine ? computerOf(machine) : localMachine}
+          name={machine?.name}
+          places={places}
         />
       </DictationProvider>
     </SettingsPageBody>
   );
 }
 
-function ConnectionDictation({ machineId, name }: { machineId: string; name?: string }) {
+function ConnectionDictation({
+  machineId,
+  name,
+  places,
+}: {
+  machineId: string;
+  name: string | undefined;
+  places: SpeechPlaces;
+}) {
   const dictation = useDictation();
   const source = useDictationSource();
   const machine = inSentence(name ?? "this connection");
@@ -81,9 +80,6 @@ function ConnectionDictation({ machineId, name }: { machineId: string; name?: st
             This page shows sample data. It is not connected to a server.
           </p>
         ) : null}
-        <p role="status" className="text-muted empty:hidden">
-          {dictation.status === "unavailable" ? unavailableLines[dictation.reason] : null}
-        </p>
       </div>
       {dictation.status === "available" ? (
         <DictationControls
@@ -91,10 +87,20 @@ function ConnectionDictation({ machineId, name }: { machineId: string; name?: st
           state={dictation.state}
           source={source}
           machine={machine}
-          machineId={machineId}
+          places={places}
         />
       ) : (
-        <OptionsGroup />
+        <>
+          {places.machines.length > 1 && (
+            <SettingsGroup label="Dictate with">
+              <SpeechRows places={places} />
+            </SettingsGroup>
+          )}
+          <p role="status" className="text-muted">
+            {unavailableLines[dictation.reason]}
+          </p>
+          <OptionsGroup />
+        </>
       )}
     </>
   );
@@ -120,17 +126,12 @@ function SendRecordingsRow() {
   const [on, setOn] = useSavedSetting("dictation.sendRecordings");
   return (
     <SettingsRow
-      name="Send recordings as they are"
+      name="Send the recording as raw audio"
       description="For models that can hear. Others still get text."
       control={(id) => <Switch aria-labelledby={id} checked={on} onCheckedChange={setOn} />}
     />
   );
 }
-
-const useOptions = [
-  { value: "local", label: "Local model" },
-  { value: "cloud", label: "Cloud" },
-] as const;
 
 type ActionPlace = "device" | "cleanUp" | { model: string };
 
@@ -145,11 +146,11 @@ function DictationControls({
   state,
   source,
   machine,
-  machineId,
+  places,
 }: {
   /** The connection's name, as used in a sentence. */
   machine: string;
-  machineId: string;
+  places: SpeechPlaces;
   state: MachineDictation;
   source: DictationSource;
 }) {
@@ -183,42 +184,24 @@ function DictationControls({
     if (!outcome.ok) setFailure({ place, message: dictationMessage(outcome.failure.message) });
   }
 
-  const downloading = state.models.find((model) => model.download.state === "downloading");
-  const use = useSpeechUse(machineId);
   const { cloud } = state;
-  const onCloud = !!cloud && use.cloud;
-  const provider = cloud && providerLabel(shownProvider(use, cloud));
-  const reach =
-    !cloud || !onCloud
-      ? `Sound goes to ${machine} and no further.`
-      : speechEngine(use, cloud) === "local"
-        ? `Until ${provider} has a key and is allowed, the local model on ${machine} is used.`
-        : `Sound goes to ${machine}, and from there to ${provider}.`;
+  const { choice, change, machines } = places;
+  const onCloud = !!cloud && choice.cloud;
 
   return (
     <>
       <div aria-live="polite" className="sr-only">
         <p key={news.count}>{news.text}</p>
       </div>
-      <SettingsGroup title={`On ${machine}, use`}>
-        {cloud && (
-          <SettingsRow
-            name="Engine"
-            control={(id) => (
-              <SegmentedControl
-                aria-labelledby={id}
-                options={useOptions}
-                value={onCloud ? "cloud" : "local"}
-                onValueChange={(next) =>
-                  chooseSpeechUse(machineId, { ...use, cloud: next === "cloud" })
-                }
-              />
-            )}
-          />
-        )}
-        <p className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">{reach}</p>
+      <SettingsGroup label="Dictate with">
+        {(cloud || machines.length > 1) && <SpeechRows places={places} />}
         {onCloud ? (
-          <Transcription cloud={cloud} machine={machine} machineId={machineId} />
+          <Transcription
+            cloud={cloud}
+            machine={machine}
+            choice={choice}
+            onChoose={(provider) => change({ provider })}
+          />
         ) : (
           <>
             <SettingsRow
@@ -241,68 +224,31 @@ function DictationControls({
         )}
       </SettingsGroup>
       {!onCloud && (
-        <SettingsGroup title="Models">
-          <RadioGroup
-            aria-label="Model"
-            value={state.model}
-            onValueChange={(model) => {
-              if (typeof model === "string") void run({ model }, () => source.configure({ model }));
-            }}
-            className="overflow-x-auto"
-          >
-            <table className="w-full border-collapse text-left text-small">
-              <thead className="text-muted">
-                <tr className="">
-                  <Heading>Model</Heading>
-                  <Heading>Size</Heading>
-                  <Heading>Languages</Heading>
-                  <Heading tip="Whether the model can be given a list of terms to spell right.">
-                    Word list
-                  </Heading>
-                  <Heading tip="Live text shows words as you speak. Other models show text at each pause.">
-                    Live text
-                  </Heading>
-                  <Heading>Licence</Heading>
-                  <Heading>Download</Heading>
-                </tr>
-              </thead>
-              <tbody className="">
-                {state.models.map((model, index) => (
-                  <ModelRow
-                    key={model.id}
-                    model={model}
-                    isDefault={index === 0}
-                    chosen={model.id === state.model}
-                    otherDownload={
-                      downloading && downloading.id !== model.id ? downloading : undefined
-                    }
-                    dictating={state.dictating}
-                    pending={pending.some((entry) => isModel(entry.place, model.id))}
-                    failure={failure && isModel(failure.place, model.id) ? failure.message : null}
-                    buttonRef={(button) => {
-                      if (button) actionButtons.current.set(model.id, button);
-                      else actionButtons.current.delete(model.id);
-                    }}
-                    onAction={() => {
-                      const { id } = model;
-                      switch (model.download.state) {
-                        case "absent":
-                        case "failed":
-                          return void run({ model: id }, () => source.download(id));
-                        case "downloading":
-                          return void run({ model: id }, () => source.cancelDownload(id));
-                        case "ready":
-                          setFailure(null);
-                          setDeleting(model);
-                          return setConfirming(true);
-                      }
-                    }}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </RadioGroup>
-        </SettingsGroup>
+        <ModelList
+          title={machines.length > 1 ? `Models on ${machine}` : "Models"}
+          state={state}
+          isPending={(id) => pending.some((entry) => isModel(entry.place, id))}
+          failureOf={(id) => (failure && isModel(failure.place, id) ? failure.message : null)}
+          onChoose={(model) => void run({ model }, () => source.configure({ model }))}
+          buttonRef={(id, button) => {
+            if (button) actionButtons.current.set(id, button);
+            else actionButtons.current.delete(id);
+          }}
+          onAction={(model) => {
+            const { id } = model;
+            switch (model.download.state) {
+              case "absent":
+              case "failed":
+                return void run({ model: id }, () => source.download(id));
+              case "downloading":
+                return void run({ model: id }, () => source.cancelDownload(id));
+              case "ready":
+                setFailure(null);
+                setDeleting(model);
+                return setConfirming(true);
+            }
+          }}
+        />
       )}
       <OptionsGroup>
         <SettingsRow
@@ -449,148 +395,5 @@ function ShortcutRow() {
         </div>
       )}
     />
-  );
-}
-
-function Heading({ tip, children }: { tip?: string; children: string }) {
-  return (
-    <th scope="col" className="px-3.5 py-2 font-medium whitespace-nowrap">
-      {tip ? (
-        <Tooltip content={tip}>
-          <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
-            {children}
-          </span>
-        </Tooltip>
-      ) : (
-        children
-      )}
-    </th>
-  );
-}
-
-function DownloadState({ model }: { model: DictationModel }) {
-  const { download, name } = model;
-  switch (download.state) {
-    case "absent":
-      return <span className="text-muted">Not downloaded</span>;
-    case "ready":
-      return <span className="text-muted">Downloaded</span>;
-    case "failed":
-      return <span className="text-error [overflow-wrap:anywhere]">{download.message}</span>;
-    case "downloading": {
-      const percent = downloadPercent(download.received, download.total);
-      const of = formatSize(download.total > 0 ? download.total : model.bytes);
-      return (
-        <span className="flex flex-col gap-1">
-          <span className="text-muted">{`Downloading ${percent}% of ${of}`}</span>
-          <progress
-            aria-label={`Download of ${name}`}
-            max={100}
-            value={percent}
-            className="h-1.5 w-full accent-accent"
-          />
-        </span>
-      );
-    }
-  }
-}
-
-const actionText = {
-  absent: (name: string) => ({ text: "Download", label: `Download ${name}` }),
-  downloading: (name: string) => ({ text: "Cancel", label: `Cancel download of ${name}` }),
-  ready: (name: string) => ({ text: "Delete", label: `Delete ${name}` }),
-  failed: (name: string) => ({ text: "Try again", label: `Try again to download ${name}` }),
-} as const;
-
-function ModelRow({
-  model,
-  isDefault,
-  chosen,
-  otherDownload,
-  dictating,
-  pending,
-  failure,
-  buttonRef,
-  onAction,
-}: {
-  model: DictationModel;
-  isDefault: boolean;
-  chosen: boolean;
-  otherDownload: DictationModel | undefined;
-  dictating: boolean;
-  pending: boolean;
-  failure: string | null;
-  buttonRef: (button: HTMLButtonElement | null) => void;
-  onAction: () => void;
-}) {
-  const nameId = useId();
-  const { state } = model.download;
-  const { text, label } = actionText[state](model.name);
-  const startsDownload = state === "absent" || state === "failed";
-  const blockedBy =
-    startsDownload && otherDownload
-      ? `Wait for ${otherDownload.name} to finish downloading`
-      : state === "ready" && dictating
-        ? "Wait for the dictation to end"
-        : null;
-  return (
-    <tr className="align-top">
-      <td className="px-3.5 py-2">
-        <span className="flex items-center gap-2">
-          <Radio.Root value={model.id} aria-labelledby={nameId} className={radioLook}>
-            <Radio.Indicator className={radioDotLook} />
-          </Radio.Root>
-          <span className="flex min-w-0 flex-col items-start gap-1">
-            <span id={nameId} className="font-medium">
-              {model.name}
-            </span>
-            {isDefault ? <Badge>Default</Badge> : null}
-          </span>
-        </span>
-      </td>
-      <td className="px-3.5 py-2 whitespace-nowrap">{formatSize(model.bytes)}</td>
-      <td className="px-3.5 py-2">{model.languages}</td>
-      <td className="px-3.5 py-2">{model.wordList ? "Yes" : "No"}</td>
-      <td className="px-3.5 py-2">{model.liveText ? "Yes" : "At each pause"}</td>
-      <td className="px-3.5 py-2">{model.licence}</td>
-      <td
-        className="w-48 px-3.5 py-2"
-        {...(chosen && startsDownload && { [settingNameMark]: getModelSetting })}
-      >
-        <span className="flex flex-col items-start gap-1.5">
-          <DownloadState model={model} />
-          <WhyDisabled reason={blockedBy}>
-            <Button
-              size="small"
-              ref={buttonRef}
-              aria-label={label}
-              disabled={blockedBy !== null || pending}
-              focusableWhenDisabled
-              onClick={onAction}
-            >
-              {text}
-            </Button>
-          </WhyDisabled>
-          <span role="alert" className="text-error [overflow-wrap:anywhere] empty:hidden">
-            {failure}
-          </span>
-        </span>
-      </td>
-    </tr>
-  );
-}
-
-function WhyDisabled({ reason, children }: { reason: string | null; children: ReactElement }) {
-  return (
-    <BaseTooltip.Root disabled={reason === null}>
-      <BaseTooltip.Trigger render={children} />
-      <BaseTooltip.Portal>
-        <BaseTooltip.Positioner side="bottom" sideOffset={6} className="z-50">
-          <BaseTooltip.Popup className="floating-layer max-w-80 rounded-card px-2 py-1 text-small">
-            {reason}
-          </BaseTooltip.Popup>
-        </BaseTooltip.Positioner>
-      </BaseTooltip.Portal>
-    </BaseTooltip.Root>
   );
 }

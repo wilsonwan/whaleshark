@@ -69,6 +69,17 @@ export const modelDownloadSchema = z.discriminatedUnion("state", [
 
 export type ModelDownload = z.output<typeof modelDownloadSchema>;
 
+/** What the publisher of a model's file measured, on a computer of its own. */
+export const modelMeasuresSchema = z.object({
+  /** Wrong words in a hundred, on English speech. */
+  wordErrors: z.number().min(0).max(100),
+  /** Seconds of speech turned into text in one second, on the CPU and on the GPU. */
+  cpuSpeed: z.number().positive(),
+  gpuSpeed: z.number().positive(),
+});
+
+export type ModelMeasures = z.output<typeof modelMeasuresSchema>;
+
 export const dictationModelSchema = z.object({
   id: dictationModelIdSchema,
   name: modelText,
@@ -80,6 +91,8 @@ export const dictationModelSchema = z.object({
   wordList: z.boolean(),
   /** Whether it gives live text. The loaded library's answer replaces the list's claim. */
   liveText: z.boolean(),
+  /** Missing from an older server, and for a model nobody measured. */
+  measured: modelMeasuresSchema.optional(),
   download: modelDownloadSchema,
 });
 

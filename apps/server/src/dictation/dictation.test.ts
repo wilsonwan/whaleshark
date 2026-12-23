@@ -590,6 +590,7 @@ describe("the state", () => {
         languages: model.languages,
         wordList: model.wordList,
         liveText: model.liveText,
+        measured: model.measured,
         download: failure,
       })),
       model: "parakeet-unified-en",
@@ -599,7 +600,7 @@ describe("the state", () => {
       gpu: { state: "failed", message: longest(maxEngineMessageLength) },
       dictating: false,
     };
-    expect(Buffer.byteLength(JSON.stringify(local))).toBeLessThan(8 * 1024);
+    expect(Buffer.byteLength(JSON.stringify(local))).toBeLessThan(9 * 1024);
     const prefix = "https://a/";
     const state = {
       ...local,
@@ -620,8 +621,8 @@ describe("the state", () => {
     expect(dictationStateSchema.parse(state)).toEqual(state);
     const reply = encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result: state });
     const event = encodeMessage({ type: "event", name: "dictation.changed", data: state });
-    expect(reply.byteLength).toBe(22_330);
-    expect(event.byteLength).toBe(22_333);
+    expect(reply.byteLength).toBe(22_779);
+    expect(event.byteLength).toBe(22_782);
     const escaped = (length: number) => "\u0001".repeat(length);
     const download = {
       state: "failed",

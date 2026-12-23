@@ -11,8 +11,8 @@ your own computers.
 - The apps reach another computer only over SSH, which encrypts what they send.
 - The private half of the phone's key stays on the phone.
 - Whaleshark collects no usage statistics and sends no crash reports.
-- Dictation with a **Local model** turns speech into text on the computer you choose. The sound goes
-  no further.
+- Dictation with **A model on a computer** turns speech into text on the computer you choose. The
+  sound goes no further.
 
 ## What goes to others
 
@@ -21,7 +21,8 @@ your own computers.
 - **Short texts**, such as the title of a session, are written by a model as well. The text goes to
   the company of the session's agent, or to the one you choose in **Settings**, then **Sessions**, as
   **Written by**.
-- **Dictation**, if you choose **Cloud**, sends your recordings to the company you choose.
+- **Dictation**, if you choose **A cloud service**, sends your recordings to the company you choose.
+  The computer you choose holds the key and sends them.
 - **GitHub** gets what you publish, and is asked about the pull requests of your projects, if you are
   signed in there.
 - **Git** can contact the place your project comes from, for example before it makes a worktree.

@@ -453,12 +453,7 @@ function dictationModels(root: ParentNode): string[] {
 
 function engineShown(root: ParentNode): boolean {
   const page = dialogTitled(root, "Dictation");
-  return (
-    !!page &&
-    [...page.querySelectorAll("section h3")].some((heading) =>
-      /^On .+, use$/.test(heading.textContent ?? ""),
-    )
-  );
+  return !!page?.querySelector('[data-setting-name="Compute device"]');
 }
 
 async function checkDictation() {

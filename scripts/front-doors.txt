@@ -237,15 +237,12 @@ dictation/pcm.ts <- conversation/conversation.ts
 dictation/pcm.ts <- conversation/voice-activity.ts
 dictation/pcm.ts <- test/sound.ts
 dictation/place.ts <- App.tsx
-dictation/place.ts <- composer/Dictation.dom.test.tsx
 dictation/place.ts <- composer/dictate.ts
 dictation/place.ts <- composer/recording.ts
 dictation/place.ts <- conversation/VoiceConversation.tsx
 dictation/place.ts <- new-session/NewSessionView.tsx
-dictation/place.ts <- settings/DictationPage.tsx
 dictation/place.ts <- settings/SpeechPlace.tsx
 dictation/place.ts <- settings/Transcription.tsx
-dictation/place.ts <- settings/Voice.dom.test.tsx
 dictation/record.ts <- composer/dictate.ts
 dictation/record.ts <- composer/recording.ts
 dictation/record.ts <- conversation/ports.ts
@@ -778,7 +775,6 @@ saved-settings/store.ts <- settings/MachineWorktrees.tsx
 saved-settings/store.ts <- settings/NotificationsPage.tsx
 saved-settings/store.ts <- settings/ReadAloudPage.tsx
 saved-settings/store.ts <- settings/SidebarEntriesSetting.tsx
-saved-settings/store.ts <- settings/SpeechPlace.tsx
 saved-settings/store.ts <- settings/Voice.dom.test.tsx
 saved-settings/store.ts <- settings/confirmations.ts
 saved-settings/store.ts <- shell/Shell.dom.test.tsx

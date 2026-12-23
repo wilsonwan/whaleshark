@@ -1,10 +1,16 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
 import io.github.wilsonwan.whaleshark.protocol.DictationState
+import io.github.wilsonwan.whaleshark.protocol.cloudProviders
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,20 +43,45 @@ class DictationEngineTest {
 @Config(application = ScriptedApp::class)
 class VoiceSettingsTest {
     @Test
-    fun eachConnectionKeepsItsOwnChoice() = runTest {
+    fun oneChoiceHoldsForEveryComputerAndTheServiceIsKept() {
         val app = RuntimeEnvironment.getApplication()
-        val voice = VoiceSettings(backgroundScope, app)
-        voice.choose("m1", "groq")
-        voice.choose("m2", LOCAL_ENGINE)
+        val storage = StandardTestDispatcher()
+        val voice = VoiceSettings(CoroutineScope(storage), app, storage)
+        voice.chooseCloud("groq")
         assertEquals("groq", voice.engine("m1"))
-        assertEquals(LOCAL_ENGINE, voice.engine("m3"))
-        val stored = app.getSharedPreferences("voice", 0)
-        val deadline = System.currentTimeMillis() + 5000
-        while (stored.all.size < 2 && System.currentTimeMillis() < deadline) Thread.sleep(10)
-        stored.edit().putString("engine.m4", "elsewhere").commit()
+        assertEquals("groq", voice.engine("m2"))
+        voice.chooseModel()
+        assertEquals(LOCAL_ENGINE, voice.engine("m1"))
+        storage.scheduler.advanceUntilIdle()
         val again = VoiceSettings(null, app)
         runBlocking { again.load() }
-        assertEquals(mapOf("m1" to "groq", "m2" to LOCAL_ENGINE), again.engines)
+        assertEquals(DictateWith.MODEL, again.kind)
+        assertEquals("groq", again.service)
+    }
+
+    @Test
+    fun whatAnEarlierVersionKeptForEachComputerHoldsUntilAChoiceAndStaysStored() {
+        val app = RuntimeEnvironment.getApplication()
+        val stored = app.getSharedPreferences("voice", 0)
+        stored
+            .edit()
+            .putString("engine.m1", "groq")
+            .putString("engine.m2", LOCAL_ENGINE)
+            .putString("engine.m4", "elsewhere")
+            .commit()
+        val storage = StandardTestDispatcher()
+        val voice = VoiceSettings(CoroutineScope(storage), app, storage)
+        val loading = CoroutineScope(storage).launch { voice.load() }
+        storage.scheduler.advanceUntilIdle()
+        assertTrue(loading.isCompleted)
+        assertEquals("groq", voice.engine("m1"))
+        assertEquals(LOCAL_ENGINE, voice.engine("m2"))
+        assertEquals(LOCAL_ENGINE, voice.engine("m3"))
+        voice.chooseModel()
+        storage.scheduler.advanceUntilIdle()
+        assertEquals(LOCAL_ENGINE, voice.engine("m1"))
+        assertEquals("groq", stored.getString("engine.m1", null))
+        assertEquals("elsewhere", stored.getString("engine.m4", null))
     }
 
     @Test
@@ -72,6 +103,50 @@ class VoiceSettingsTest {
 }
 
 class DictationPageTest : ShellFixture() {
+    private fun cloud(vararg ready: String) = buildJsonObject {
+        put("provider", "local")
+        put("cloudFallback", false)
+        put("customAddress", JsonNull)
+        putJsonObject("voiceDetection") { put("state", "ready") }
+        putJsonArray("providers") {
+            for (id in cloudProviders) addJsonObject {
+                put("id", id)
+                put("model", JsonNull)
+                put("keySet", id in ready)
+                put("consented", id in ready)
+            }
+        }
+    }
+
+    @Test
+    fun oneChoiceIsMadeForEveryComputerAndEachSaysWhatItUses() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.features = listOf("dictation", "dictation-engines")
+        fake.dictation.state = JsonObject(fake.dictation.state + ("cloud" to cloud("groq")))
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        openSettings("dictation")
+        flush()
+        tag("dictate-with-model").assertIsSelected()
+        tag("dictates-m").assertTextEquals("Uses Nano.")
+        tag("dictate-with-cloud").performScrollTo().performClick()
+        flush()
+        tag("service-openai").assertIsSelected()
+        tag("dictates-m").assertTextEquals("OpenAI needs a key here. Until then the model is used.")
+        tag("cloud-key").assertExists()
+        tag("service-groq").performScrollTo().performClick()
+        flush()
+        tag("dictates-m").assertTextEquals("Uses the standard model of Groq.")
+        tag("cloud-key").assertDoesNotExist()
+        assertEquals("groq", app.voice.engine("any"))
+        tag("dictate-with-model").performScrollTo().performClick()
+        flush()
+        tag("service-groq").assertDoesNotExist()
+        assertEquals(LOCAL_ENGINE, app.voice.engine("any"))
+        assertEquals("groq", app.voice.service)
+    }
+
     @Test
     fun withoutAServerThatDictatesThePageSaysWhatToDo() {
         openSettings("dictation")

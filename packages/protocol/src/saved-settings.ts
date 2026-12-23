@@ -173,10 +173,22 @@ export const savedSettings = {
 
   "newSession.fetchFirst": everywhere(yesNo(true)),
 
-  /** The computer dictation runs on, or null until one is chosen. */
+  /**
+   * Whether a model on a computer or a cloud service turns speech into text, or null until one is
+   * chosen: `dictation.computer`, `dictation.cloud` and `dictation.provider` then say it, as an
+   * earlier version kept it.
+   */
+  "dictation.with": everywhere(oneOf(["model", "cloud", null], null)),
+  /** The cloud service, or null for the first one with a key. */
+  "dictation.service": everywhere(oneOf([...cloudProviders, null], null)),
+  /**
+   * The computer whose model is used and the one that talks to the cloud service. `session` is the
+   * computer of each session, and null is the one the app runs on, or else the session's.
+   */
+  "dictation.modelComputer": everywhere(computer(null)),
+  "dictation.cloudComputer": everywhere(computer(null)),
   "dictation.computer": everywhere(computer(null)),
   "dictation.cloud": everywherePerComputer(yesNo(false)),
-  /** The cloud provider last chosen there, kept while the local model is in use, or null. */
   "dictation.provider": everywherePerComputer(oneOf([...cloudProviders, null], null)),
   "dictation.sendRecordings": everywhere(yesNo(false)),
   "dictation.shortcut": onDevice(oneOf(["auto", "toggle", "hold"], "auto")),

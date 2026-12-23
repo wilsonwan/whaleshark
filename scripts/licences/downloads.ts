@@ -66,6 +66,7 @@ function conversion(
     terms?: string;
     repository: string;
     format: string;
+    measured?: unknown;
   },
 ): Licence {
   const { name, author, original, licence, repository, format } = model;
@@ -80,6 +81,9 @@ function conversion(
     text: [
       `${name} is by ${author}:\n${original}`,
       `The server downloads a copy that ${repository.split("/")[0]} converted to ${format}:\n${hub}${repository}`,
+      ...(model.measured
+        ? ["The accuracy and the speed that the app shows for it are the ones published there."]
+        : []),
       `The licence is ${licence}:\n${terms}`,
     ].join("\n\n"),
   };

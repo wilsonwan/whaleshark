@@ -1,3 +1,5 @@
+import type { ModelMeasures } from "@whaleshark/protocol";
+
 /** A file of a model folder, by its name there. */
 export interface StoredFile {
   file: string;
@@ -30,6 +32,7 @@ export interface ModelEntry extends HubFile {
   wordList: boolean;
   /** What the list claims. The loaded library's answer replaces it. */
   liveText: boolean;
+  measured?: ModelMeasures;
 }
 
 export interface ModelList {
@@ -40,7 +43,9 @@ export interface ModelList {
 
 /**
  * The models, in order. Each revision is the newest commit of its repository on 2026-12-11, and
- * each size and SHA-256 is the one that commit's file listing gives.
+ * each size and SHA-256 is the one that commit's file listing gives. What is measured is what the
+ * publisher's model card gives for the Q8_0 file: `wer_fleurs_en` and `rtf_ryzen_4750u`, read on
+ * 2026-12-23.
  */
 export const modelList: ModelList = {
   models: [
@@ -53,9 +58,10 @@ export const modelList: ModelList = {
       bytes: 527797280,
       sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
       licence: "Apache-2.0",
-      languages: "Multilingual",
+      languages: "14 languages",
       wordList: false,
       liveText: false,
+      measured: { wordErrors: 4.05, cpuSpeed: 18.93, gpuSpeed: 31.34 },
     },
     {
       id: "cohere-2",
@@ -66,9 +72,10 @@ export const modelList: ModelList = {
       bytes: 2352361856,
       sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
       licence: "Apache-2.0",
-      languages: "Multilingual",
+      languages: "14 languages",
       wordList: false,
       liveText: false,
+      measured: { wordErrors: 3.27, cpuSpeed: 5.08, gpuSpeed: 9.41 },
     },
     {
       id: "parakeet-unified-en",
@@ -82,6 +89,7 @@ export const modelList: ModelList = {
       languages: "English",
       wordList: true,
       liveText: true,
+      measured: { wordErrors: 3.99, cpuSpeed: 13.96, gpuSpeed: 25.28 },
     },
     {
       id: "parakeet-tdt-v2",
@@ -95,6 +103,7 @@ export const modelList: ModelList = {
       languages: "English",
       wordList: true,
       liveText: false,
+      measured: { wordErrors: 4.11, cpuSpeed: 14.27, gpuSpeed: 27.44 },
     },
     {
       id: "parakeet-tdt-v3",
@@ -108,6 +117,7 @@ export const modelList: ModelList = {
       languages: "25 languages",
       wordList: true,
       liveText: false,
+      measured: { wordErrors: 4.83, cpuSpeed: 13.66, gpuSpeed: 25.06 },
     },
     {
       id: "qwen3-asr-0.6b",
@@ -118,9 +128,10 @@ export const modelList: ModelList = {
       bytes: 850423456,
       sha256: "f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8",
       licence: "Apache-2.0",
-      languages: "Multilingual",
+      languages: "30 languages",
       wordList: true,
       liveText: false,
+      measured: { wordErrors: 4.23, cpuSpeed: 5.29, gpuSpeed: 9.71 },
     },
     {
       id: "qwen3-asr-1.7b",
@@ -131,9 +142,10 @@ export const modelList: ModelList = {
       bytes: 2185030624,
       sha256: "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7",
       licence: "Apache-2.0",
-      languages: "Multilingual",
+      languages: "30 languages",
       wordList: true,
       liveText: false,
+      measured: { wordErrors: 3.23, cpuSpeed: 2.47, gpuSpeed: 4.08 },
     },
   ],
   voiceDetection: {
