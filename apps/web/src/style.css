@@ -322,6 +322,18 @@
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .arriving-text {
+    animation: arrive 200ms ease-out;
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0.2;
+  }
+}
+
 .work-step {
   position: relative;
   padding-inline-start: calc(var(--spacing) * 4);

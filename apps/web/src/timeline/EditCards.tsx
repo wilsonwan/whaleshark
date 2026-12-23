@@ -185,7 +185,7 @@ function FileRow({ changes }: { changes: FileChange[] }) {
     </>
   );
   return (
-    <div className="border-line not-first:border-t">
+    <div data-moves="" className="border-line not-first:border-t">
       <div className="flex items-center pr-2">
         {expandable ? (
           <DisclosureButton className={row} {...trigger} title={changeSubject(first)}>

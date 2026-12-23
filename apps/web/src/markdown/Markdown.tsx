@@ -1,7 +1,8 @@
 import { Square, SquareCheck } from "lucide-react";
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Revealed } from "../ui/Revealed";
 import { cx } from "../ui/classes";
+import { ArrivingContext, ArrivingText } from "./ArrivingText";
 import { CodeBlock } from "./CodeBlock";
 import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
 
@@ -28,6 +29,7 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
 interface Options {
   breaks: boolean;
   reveal: boolean;
+  streaming: boolean;
 }
 
 function inlines(nodes: readonly Inline[], options: Options): ReactNode[] {
@@ -36,7 +38,11 @@ function inlines(nodes: readonly Inline[], options: Options): ReactNode[] {
   return nodes.map((node, index) => {
     switch (node.type) {
       case "text":
-        return text(node.value, index);
+        return options.streaming ? (
+          <ArrivingText key={index} text={node.value} />
+        ) : (
+          text(node.value, index)
+        );
       case "break":
         return <br key={index} />;
       case "softbreak":
@@ -103,7 +109,7 @@ const alignClass: Record<Exclude<Align, null>, string> = {
 const headingClass = (level: number) =>
   level <= 2 ? "text-title font-semibold" : "text-prose font-semibold";
 
-function blocks(nodes: readonly Block[], streaming: boolean, options: Options): ReactNode[] {
+function blocks(nodes: readonly Block[], options: Options): ReactNode[] {
   return nodes.map((node, index) => {
     switch (node.type) {
       case "paragraph":
@@ -144,9 +150,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
                 {item.checked ? <SquareCheck /> : <Square />}
               </span>
             ) : null}
-            <div className="flex min-w-0 flex-col gap-1.5">
-              {blocks(item.children, streaming, options)}
-            </div>
+            <div className="flex min-w-0 flex-col gap-1.5">{blocks(item.children, options)}</div>
           </li>
         ));
         return node.ordered ? (
@@ -165,7 +169,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
             key={index}
             className="flex flex-col gap-2.5 border-l-2 border-line-strong pl-3 text-muted"
           >
-            {blocks(node.children, streaming, options)}
+            {blocks(node.children, options)}
           </blockquote>
         );
       case "table":
@@ -220,12 +224,15 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
             reveal={options.reveal}
             lang={node.lang}
             text={node.text}
-            highlightable={node.closed || !streaming}
+            highlightable={node.closed || !options.streaming}
           />
         );
     }
   });
 }
+
+/** A text no longer than this, in characters, has only just begun when it is first drawn. */
+const firstWords = 80;
 
 export const Markdown = memo(function Markdown({
   text,
@@ -241,9 +248,13 @@ export const Markdown = memo(function Markdown({
   streaming?: boolean;
 }) {
   const tree = useMemo(() => parseMarkdown(text), [text]);
+  const [arriving, setArriving] = useState(text.length <= firstWords);
+  useEffect(() => setArriving(true), []);
   return (
-    <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
-      {blocks(tree, streaming, { breaks, reveal })}
-    </div>
+    <ArrivingContext.Provider value={arriving}>
+      <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
+        {blocks(tree, { breaks, reveal, streaming: streaming && !reveal })}
+      </div>
+    </ArrivingContext.Provider>
   );
 });
