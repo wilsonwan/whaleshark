@@ -84,6 +84,7 @@ describe("command palette", () => {
       "What's new",
       "Report a problem",
       "Add project",
+      "Add project from GitHub",
       "Open automations",
       "Open bots",
       "New session",

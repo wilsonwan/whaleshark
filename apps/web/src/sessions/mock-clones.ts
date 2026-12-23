@@ -121,7 +121,8 @@ export function mockClones(folders: CloneFolders, directoryFull: () => boolean) 
           state: "failed",
           endedAt: Date.now(),
           code: "authentication_failed",
-          message: "Git could not authenticate. Check access on this connection.",
+          message:
+            "There is no such public repository on GitHub. If it is private, sign in to GitHub first.",
         });
         return;
       }

@@ -181,6 +181,7 @@ function RepositoryRow({
   return (
     <li>
       <Row
+        className="group"
         disabled={disabled || cloning}
         onClick={onPress}
         title={
@@ -195,13 +196,21 @@ function RepositoryRow({
         detail={repository.description ? <Revealed text={repository.description} /> : undefined}
         end={
           <>
-            {repository.private && <Lock aria-hidden className="size-3.5" strokeWidth={1.75} />}
             {project !== undefined && (
               <span aria-hidden>
                 <Badge variant="accent">Already a project</Badge>
               </span>
             )}
             {cloning && <span aria-hidden>Cloning…</span>}
+            {project === undefined && !cloning && (
+              <span
+                aria-hidden
+                className="font-medium text-primary opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+              >
+                Clone
+              </span>
+            )}
+            {repository.private && <Lock aria-hidden className="size-3.5" strokeWidth={1.75} />}
           </>
         }
       />
