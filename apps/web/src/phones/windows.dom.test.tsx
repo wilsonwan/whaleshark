@@ -1,7 +1,14 @@
 import { act, screen, within } from "@testing-library/react";
 import type { PairedPhone, PairingChange } from "@whaleshark/protocol";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { readDesktop, type DesktopLinux, type DesktopPhones, type PhonesDoor } from "../desktop";
+import {
+  readDesktop,
+  type BackgroundState,
+  type DesktopBackground,
+  type DesktopLinux,
+  type DesktopPhones,
+  type PhonesDoor,
+} from "../desktop";
 import { openSettings } from "../shell";
 import { renderApp } from "../test/app";
 import { connectedState, fakeServer, result, sourceOf } from "../test/server";
@@ -13,7 +20,30 @@ afterEach(() => restoreRealTimers());
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 const door = { port: 28222, addresses: [{ address: "192.168.1.20", tailnet: false }] };
 
+/** The app stays open in the background, as the desktop app says. */
+function keepRunning() {
+  const told = new Set<(state: BackgroundState) => void>();
+  const tell = (state: BackgroundState) =>
+    act(() => {
+      for (const listener of told) listener(state);
+    });
+  const part = {
+    state: async () => ({ on: false }),
+    onChange: (listener: (state: BackgroundState) => void) => {
+      told.add(listener);
+      return () => told.delete(listener);
+    },
+    set: vi.fn<DesktopBackground["set"]>(async (on) => {
+      tell({ on });
+      return { ok: true };
+    }),
+    onClosed: () => () => {},
+  } satisfies DesktopBackground;
+  return { part, tell };
+}
+
 async function connections(first: PhonesDoor = { open: false }) {
+  const background = keepRunning();
   const told = new Set<(state: PhonesDoor) => void>();
   const windows = {
     state: vi.fn(async () => first),
@@ -26,6 +56,7 @@ async function connections(first: PhonesDoor = { open: false }) {
     done: vi.fn(),
     renew: vi.fn<DesktopPhones["renew"]>(async () => ({ ok: true })),
     later: vi.fn(),
+    stopAllowing: vi.fn<DesktopPhones["stopAllowing"]>(async () => ({ ok: true })),
   } satisfies DesktopPhones;
   const linux: DesktopLinux = {
     state: async () => ({ systems: [{ id: "{1}", name: "Ubuntu" }], chosen: "{1}" }),
@@ -36,6 +67,7 @@ async function connections(first: PhonesDoor = { open: false }) {
     setUp: () => {},
     restartWindows: async () => false,
     phones: windows,
+    background: background.part,
   };
   const state = connectedState(1, "0.7.0", ["phones", "phoneDoor"]);
   const fake = fakeServer(state);
@@ -56,6 +88,7 @@ async function connections(first: PhonesDoor = { open: false }) {
     user,
     fake,
     windows,
+    background,
     asked,
     tell: (next: PhonesDoor) =>
       act(() => {
@@ -83,11 +116,11 @@ const dialog = () => within(screen.getByRole("dialog", { name: "Add a phone" }))
 const press = (name: string) => dialog().getByRole("button", { name });
 
 test("says what a phone can do before Windows asks, and then shows a code for this computer", async () => {
-  const { user, fake, windows, asked, tell, list, begin, change } = await connections();
+  const { user, fake, windows, asked, tell, list, begin, change, background } = await connections();
   await list([]);
   await begin();
   expect(dialog().getByText(/start Windows programs. Add only your own phone/)).toBeTruthy();
-  expect(dialog().getByText(/only while Whaleshark is open/)).toBeTruthy();
+  expect(dialog().getByText(/only while Whaleshark runs/)).toBeTruthy();
   expect(dialog().getByText(/Windows asks for permission next/)).toBeTruthy();
   expect(dialog().queryByRole("checkbox")).toBeNull();
   expect(dialog().queryByText(/blocks Whaleshark/)).toBeNull();
@@ -117,6 +150,11 @@ test("says what a phone can do before Windows asks, and then shows a code for th
   expect(screen.getByText("042 917")).toBeTruthy();
   await change({ state: "connected", name: "Pixel 11" });
   expect(windows.done).not.toHaveBeenCalled();
+  const offer = dialog().getByRole("checkbox", { name: /Keep running in the background/ });
+  expect(offer.getAttribute("aria-checked")).toBe("false");
+  await user.click(offer);
+  expect(background.part.set).toHaveBeenCalledExactlyOnceWith(true);
+  expect(offer.getAttribute("aria-checked")).toBe("true");
   await user.click(press("Done"));
   expect(windows.done).toHaveBeenCalledTimes(1);
 });
@@ -191,6 +229,48 @@ test("the list says when its phones can connect, and why they cannot", async () 
   expect(screen.queryByText(/They can connect only/)).toBeNull();
 });
 
+test("the app goes on in the background only when the person turns that on", async () => {
+  const { user, background, list } = await connections();
+  await list(samplePhones());
+  const setting = screen.getByRole("switch", { name: "Keep running in the background" });
+  expect(setting.getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByText(/When you close Whaleshark, agents/)).toBeTruthy();
+  await user.click(setting);
+  expect(background.part.set).toHaveBeenCalledExactlyOnceWith(true);
+  expect(screen.getByText(/also when its window is closed. When you quit/)).toBeTruthy();
+  expect(screen.getByText(/They can connect while Whaleshark runs/)).toBeTruthy();
+  background.tell({ on: true, notAtSignIn: true });
+  expect(screen.getByText(/does not start Whaleshark when you sign in/)).toBeTruthy();
+  background.part.set.mockResolvedValueOnce({ ok: false, message: "The disk is full." });
+  await user.click(setting);
+  expect(screen.getByText("The disk is full.")).toBeTruthy();
+});
+
+test("a second phone is let in without the offer", async () => {
+  const { fake, list, begin, change, user } = await connections();
+  await list(samplePhones());
+  await begin();
+  await user.click(press("Continue"));
+  await act(async () => fake.replyTo("phones.pair", result(sampleCode())));
+  await change({ state: "connected", name: "Pixel 11" });
+  expect(dialog().getByText("Pixel 11 is connected.")).toBeTruthy();
+  expect(dialog().queryByRole("checkbox")).toBeNull();
+});
+
+test("an agreement for a kind of network can be taken back while it holds", async () => {
+  const { user, windows, tell } = await connections();
+  const line = "Phones may connect on public networks";
+  expect(screen.queryByText(line)).toBeNull();
+  tell({ open: true, agreed: ["public"] });
+  expect(screen.getByText(line)).toBeTruthy();
+  windows.stopAllowing.mockResolvedValueOnce({ ok: false, message: "Press Yes." });
+  await user.click(screen.getByRole("button", { name: "Stop allowing" }));
+  expect(windows.stopAllowing).toHaveBeenCalledExactlyOnceWith("public");
+  expect(screen.getByText("Press Yes.")).toBeTruthy();
+  tell({ open: true });
+  expect(screen.queryByText(line)).toBeNull();
+});
+
 const updated = "Phones cannot connect until Windows allows the new version of Whaleshark.";
 const notice = () => screen.queryByRole("dialog", { name: "Allow the new version" });
 
@@ -233,6 +313,7 @@ test("the reader takes only well formed answers", async () => {
     done: () => {},
     renew: vi.fn(async (): Promise<unknown> => ({ ok: "yes" })),
     later: () => {},
+    stopAllowing: async () => undefined,
   };
   const rest = Object.fromEntries(
     ["state", "onChange", "choose", "folder", "enableSystemd", "setUp", "restartWindows"].map(

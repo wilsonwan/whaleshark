@@ -92,7 +92,8 @@ person's own computer.
 You need no terminal, and nothing from step 1 to 3 above. The phone must be on the same network as
 the computer, or both must use [Tailscale](https://tailscale.com/download).
 
-**The phone can connect only while Whaleshark is open on the computer**, and the computer is awake.
+**The phone can connect only while Whaleshark runs on the computer**, and the computer is awake. To
+close the window and still connect, [keep it running](#keep-whaleshark-running).
 
 1. On the computer, open **Settings**, then **Connections**, and press **Add a phone**.
 2. Read what the phone will be able to do, and press **Continue**. Add only your own phone.
@@ -107,6 +108,17 @@ the computer, or both must use [Tailscale](https://tailscale.com/download).
 
 Then go on with [step 4](#4-agents-permissions-a-project-and-notifications).
 
+### Keep Whaleshark running
+
+After the first phone is let in, the app offers **Keep running in the background**. You can also turn
+it on later in **Settings**, then **Connections**.
+
+Whaleshark then stays next to the clock of Windows when you close its window, and starts when you
+sign in. Phones can connect, and automations run. Click its icon to open the window. Windows can hide
+the icon behind the small arrow there.
+
+To stop it, right-click the icon and choose **Quit**. Agents that are working finish first.
+
 ### When Windows counts your network as public
 
 Windows calls each network private or public, and keeps other devices out on a public one. Many home
@@ -118,7 +130,8 @@ these:
   counts for this network only.
 - **Choose "Phones on this network may connect too"** in **Add a phone**. This then holds for every
   public network that the computer joins, also the one in a café. Others there can reach the door for
-  phones, but only a phone that you let in gets through it.
+  phones, but only a phone that you let in gets through it. To take this back, open **Settings**, then
+  **Connections**, press **Stop allowing**, and press **Yes** when Windows asks.
 
 ### After an update of Whaleshark
 
@@ -138,3 +151,5 @@ If you pressed **Later**, the same button is in **Settings**, then **Connections
   To delete them, press Start and open **Windows Defender Firewall with Advanced Security**, choose
   **Inbound Rules**, and delete those that start with **Whaleshark phones**. If phones are still let
   in, they cannot connect until you press **Add a phone** again.
+- When you turn **Keep running in the background** off, or remove Whaleshark, it no longer starts when
+  you sign in.

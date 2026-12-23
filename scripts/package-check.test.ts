@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { testSignature } from "./test-release-signature.ts";
 import { writeServerRelease } from "./server-release.ts";
 import { existsSync, readFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -26,6 +27,11 @@ import {
   refusedSandbox,
 } from "./package-check.ts";
 import { sandboxMessage } from "../apps/desktop/src/instance.ts";
+
+test("Node loads the package check without a bundler", () => {
+  const module = JSON.stringify(new URL("./package-check.ts", import.meta.url).href);
+  execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${module})`]);
+});
 
 test("the desktop version follows the server version", () => {
   const version = (path: string) => (fromDesktop(path) as { version: string }).version;

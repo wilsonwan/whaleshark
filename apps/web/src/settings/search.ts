@@ -50,6 +50,11 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "worktrees", name: "Propose worktrees not used for", terms: "idle days" },
   { page: "worktrees", name: "Remove merged worktrees automatically" },
   { page: "connections", name: "Allow port forwarding from Windows" },
+  {
+    page: "connections",
+    name: "Keep running in the background",
+    terms: "tray close window sign in startup autostart phone",
+  },
   { page: "sessions", name: "Agent and model", terms: "default new sessions thinking level" },
   { page: "sessions", name: "Permissions", terms: "default permission mode" },
   {

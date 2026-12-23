@@ -34,7 +34,7 @@ export interface Renewal {
   later: boolean;
 }
 
-export type RenewReply = { ok: true } | { ok: false; message: string };
+export type RuleReply = { ok: true } | { ok: false; message: string };
 
 export interface PhonesState {
   open: boolean;
@@ -44,6 +44,8 @@ export interface PhonesState {
   problem?: string;
   /** All that is wrong is that Windows lets in the app as it was before an update. */
   renew?: Renewal;
+  /** The kinds of network that Windows lets phones in from because the person agreed. */
+  agreed?: readonly OpenNetwork[];
 }
 
 /** What Windows needs from the person before phones can connect. */
@@ -219,12 +221,13 @@ export class LinuxPhones {
   }
 
   #show(change: Partial<PhonesState>): void {
-    const { step, problem, renew } = { ...this.state, ...change };
+    const { step, problem, renew, agreed } = { ...this.state, ...change };
     const next = {
       open: this.#door.state === "open",
       ...(step && { step }),
       ...(problem !== undefined && { problem }),
       ...(renew && { renew }),
+      ...(agreed?.length && { agreed }),
     };
     if (this.#closed || JSON.stringify(next) === JSON.stringify(this.state)) return;
     this.state = next;
@@ -300,10 +303,21 @@ export class LinuxPhones {
       if (this.#count === 0 && !this.#showing && this.#installed()) await this.#remove();
       return;
     }
-    const facts = await this.#options.firewall.read();
+    const facts = await this.#read();
     if (!this.#wanted() || (!facts && this.#door.state === "open")) return;
     const problem = await this.#openWith(facts);
     this.#show({ problem, renew: facts && isMoved(facts) ? this.#renewal(facts) : undefined });
+  }
+
+  async #read(): Promise<FirewallFacts | undefined> {
+    const facts = await this.#options.firewall.read();
+    if (facts) this.#show({ agreed: openNetworks.filter((kind) => facts.rules[kind]) });
+    return facts;
+  }
+
+  /** Reads again what Windows lets in, for `state.agreed`. */
+  look(): void {
+    void this.#queue(() => this.#read());
   }
 
   #renewal({ earlier }: FirewallFacts): Renewal {
@@ -383,7 +397,7 @@ export class LinuxPhones {
   async needs(): Promise<DoorNeeds> {
     const notReady = this.#notReady();
     if (notReady) return { message: notReady };
-    const facts = await this.#options.firewall.read();
+    const facts = await this.#read();
     if (!facts) return { message: unread };
     const message = unheeded(facts);
     if (message) return { message };
@@ -410,7 +424,7 @@ export class LinuxPhones {
   }
 
   /** Lets this version in as the version before it was, for the networks that `state.renew` names. */
-  renew(): Promise<RenewReply> {
+  renew(): Promise<RuleReply> {
     return this.#queue(async () => {
       const { firewall, log } = this.#options;
       const { renew } = this.state;
@@ -428,6 +442,29 @@ export class LinuxPhones {
     });
   }
 
+  /** Keeps the networks of this kind out again. The other rules stay. */
+  stopAllowing(network: OpenNetwork): Promise<RuleReply> {
+    return this.#queue(async () => {
+      const { firewall, log } = this.#options;
+      const facts = await this.#read();
+      if (!facts) return { ok: false, message: unread };
+      if (!facts.rules[network]) return { ok: true };
+      const networks = openNetworks.filter((kind) => kind !== network && facts.rules[kind]);
+      const allowed = await firewall.allow({ networks, unblock: false });
+      log(`The rule of the firewall for ${network} networks, taken back: ${allowed}`);
+      if (allowed === "refused")
+        return {
+          ok: false,
+          message:
+            "Windows did not get permission, so nothing was changed. Try again and press Yes when Windows asks.",
+        };
+      await (this.#wanted() ? this.#apply() : this.#read());
+      return this.state.agreed?.includes(network)
+        ? { ok: false, message: "Windows did not remove the rule. Try again." }
+        : { ok: true };
+    });
+  }
+
   /** The person does not want to be asked again for this version. */
   later(): void {
     const { renew } = this.state;
@@ -441,7 +478,7 @@ export class LinuxPhones {
     unblock = false,
   }: DoorAgreement): Promise<FirewallFacts | { message: string }> {
     const { firewall, log } = this.#options;
-    const facts = await firewall.read();
+    const facts = await this.#read();
     if (!facts) return { message: unread };
     const message = unheeded(facts);
     if (message) return { message };
@@ -462,7 +499,7 @@ export class LinuxPhones {
         message:
           "Windows did not get permission, so nothing was changed and phones cannot connect. Try again and press Yes when Windows asks. On a computer from work, ask the people who manage it.",
       };
-    const after = allowed === "done" ? await firewall.read() : undefined;
+    const after = allowed === "done" ? await this.#read() : undefined;
     if (!after || !hasRules(after))
       return {
         message: notAdded,

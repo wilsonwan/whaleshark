@@ -19,7 +19,7 @@ not need a screen.
 it, called WSL 2, and the app can set that Linux up for you. This is new: it works on a test computer
 with Windows Server. It has not been tried on a person's own computer yet, and neither has the restart
 that Windows can need during the setup. A [phone can connect to it](docs/connect-your-phone.md#a-windows-computer)
-while the app is open. That has not been tried with a real phone yet.
+while the app runs, also with its window closed. That has not been tried with a real phone yet.
 
 macOS and iOS are not supported. **If you only have a Mac, you cannot run the server yet.** You need
 a Linux or Windows computer.

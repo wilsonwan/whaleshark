@@ -20,12 +20,14 @@ import {
   dialog,
   Notification,
   ipcMain,
+  Menu,
   net,
   powerMonitor,
   powerSaveBlocker,
   screen,
   shell,
   systemPreferences,
+  Tray,
 } from "electron";
 import { mkdir } from "node:fs/promises";
 import { homedir, networkInterfaces } from "node:os";
@@ -38,6 +40,7 @@ import { instanceFor, startInstance } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
+  installBackgroundBridge,
   installBrowserBridge,
   installLinuxBridge,
   installLogsBridge,
@@ -50,6 +53,7 @@ import {
   installLinuxPhonesBridge,
   installServerBridge,
 } from "./server-bridge";
+import { Background, backgroundSwitch } from "./background";
 import { checkWhenBack, networkOf } from "./back";
 import { ServerConnection, connectionNumbers } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
@@ -67,7 +71,14 @@ import { LinuxPhones } from "./wsl/phones";
 import { watchEnd } from "./smoke-end";
 import { noteEnd, notePassed } from "./smoke-timing";
 import { socketCarrier } from "./socket-carrier";
-import { installPermissions, windowOptions, guardNavigation } from "./window";
+import { askToQuit, showTray } from "./tray";
+import {
+  installPermissions,
+  windowOptions,
+  guardNavigation,
+  showWindow,
+  startedAgain,
+} from "./window";
 import { restartDevExitCode } from "./window-channels";
 import { installWindowControls, reportScreenLock } from "./window-controls";
 
@@ -135,10 +146,11 @@ const windows =
         },
       )
     : undefined;
+const mainWindow = () => BrowserWindow.getAllWindows()[0];
 const sandboxOff = startInstance(
   app,
   instance,
-  () => BrowserWindow.getAllWindows()[0],
+  (args) => startedAgain(mainWindow(), args),
   (code) => process.exit(code),
   platform,
   app.isPackaged,
@@ -177,6 +189,32 @@ const linuxPhones =
     folder: app.getPath("userData"),
     log,
   });
+const background =
+  linux &&
+  new Background({
+    app,
+    folder: app.getPath("userData"),
+    program: app.isPackaged && instance.kind === "default" ? process.execPath : undefined,
+    showIcon: () =>
+      showTray(
+        { Tray, Menu },
+        app.getFileIcon(process.execPath),
+        {
+          open: () => {
+            const window = mainWindow();
+            if (window) showWindow(window);
+          },
+          quit: () => void background?.quit(),
+        },
+        log,
+      ),
+    askToQuit: () => askToQuit(dialog),
+    env: process.env,
+    platform,
+    spawn,
+    log,
+  });
+const startsHidden = !!background?.state.on && app.commandLine.hasSwitch(backgroundSwitch);
 const localServer = platform.localServer || !!linux;
 const store = new UpdateStore(app.getPath("userData"));
 const updater =
@@ -327,8 +365,10 @@ async function openWindow() {
         sshMultiplexing: platform.sshMultiplexing,
       },
       linuxIcon,
+      startsHidden,
     ),
   );
+  background?.attach(window);
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
   window.once("closed", reportScreenLock(window, powerMonitor));
@@ -339,7 +379,8 @@ async function openWindow() {
       app.exit(restartDevExitCode);
       return;
     }
-    app.relaunch(copy?.image ? { execPath: copy.image.path } : {});
+    const args = process.argv.slice(1).filter((arg) => arg !== `--${backgroundSwitch}`);
+    app.relaunch({ args, ...(copy?.image && { execPath: copy.image.path }) });
     app.quit();
   });
   installNotifications(ipcMain, window, {
@@ -389,6 +430,10 @@ async function openWindow() {
       },
     );
     if (linuxPhones) installLinuxPhonesBridge(ipcMain, window, linuxPhones);
+    if (background) {
+      installBackgroundBridge(ipcMain, window, background);
+      void background.start();
+    }
   }
   app.on(
     "before-quit",

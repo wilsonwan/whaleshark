@@ -405,3 +405,22 @@ test("staging exits before the pinned installer's process, registration and shor
     /manual|!insertmacro|^\s*(?:Exec|Return|WriteReg|Delete|RMDir|CreateShortcut)/im,
   );
 });
+
+test("uninstalling ends the start at sign-in, and an update keeps it", ({ onTestFinished }) => {
+  const { nsis } = windowsOptions("1.0.0", folder(onTestFinished));
+  const builder = createRequire(fromDesktop.resolve("electron-builder"));
+  const uninstaller = readFileSync(
+    builder.resolve("app-builder-lib/templates/nsis/uninstaller.nsh"),
+    "utf8",
+  );
+  expect(uninstaller).toContain("!insertmacro customUnInstall");
+  inOrder(
+    readFileSync(nsis.include, "utf8"),
+    "!else",
+    "!macro customUnInstall",
+    "${ifNot} ${isUpdated}",
+    'DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "Whaleshark"',
+    "${endIf}",
+    "!macroend",
+  );
+});

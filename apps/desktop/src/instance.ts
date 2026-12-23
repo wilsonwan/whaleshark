@@ -1,5 +1,5 @@
 import type { Platform } from "./platform";
-import type { App, BrowserWindow } from "electron";
+import type { App } from "electron";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -34,14 +34,17 @@ type InstanceApp = Pick<
   App,
   "setPath" | "getPath" | "setDesktopName" | "setAppUserModelId" | "requestSingleInstanceLock"
 > & {
-  on(event: "second-instance", listener: () => void): unknown;
+  on(
+    event: "second-instance",
+    listener: (event: unknown, args: readonly string[]) => void,
+  ): unknown;
   commandLine: Pick<App["commandLine"], "appendSwitch" | "hasSwitch" | "getSwitchValue">;
 };
 
 export function startInstance(
   app: InstanceApp,
   instance: Instance,
-  getWindow: () => Pick<BrowserWindow, "restore" | "focus" | "isMinimized"> | undefined,
+  startedAgain: (args: readonly string[]) => void,
   exit: (code: number) => never,
   platform: Platform,
   packaged = false,
@@ -72,10 +75,6 @@ export function startInstance(
     command.appendSwitch("class", name);
   }
   if (!app.requestSingleInstanceLock()) exit(0);
-  app.on("second-instance", () => {
-    const window = getWindow();
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
-  });
+  app.on("second-instance", (_event, args) => startedAgain(args));
   return sandboxOff;
 }

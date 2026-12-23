@@ -10,3 +10,9 @@ export {
 } from "./linux-phones";
 export { localMachine, type NotInstalledReason, type ServerState } from "./server";
 export type { DesktopZoom } from "./zoom";
+export {
+  type BackgroundState,
+  type DesktopBackground,
+  useBackground,
+  useSetBackground,
+} from "./linux-background";

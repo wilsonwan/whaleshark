@@ -190,6 +190,8 @@ export function installNotifications(
   window.webContents.on("did-navigate", retirePage);
   window.webContents.on("render-process-gone", retirePage);
   window.webContents.on("destroyed", retirePage);
-  window.on("close", shutdown);
+  window.on("close", (event) => {
+    if (!event.defaultPrevented) shutdown();
+  });
   window.on("closed", shutdown);
 }

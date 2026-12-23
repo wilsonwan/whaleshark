@@ -1,4 +1,5 @@
-import type { BrowserWindowConstructorOptions, WebContents } from "electron";
+import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from "electron";
+import { backgroundSwitch } from "./background";
 import { startupSwitch, type Startup } from "./server-channels";
 
 export const defaultSize = { width: 1920, height: 1080 } as const;
@@ -13,6 +14,7 @@ export function windowOptions(
   workArea: { width: number; height: number },
   startup?: Startup,
   icon?: string,
+  hidden = false,
 ): BrowserWindowConstructorOptions {
   return {
     width: Math.min(defaultSize.width, workArea.width),
@@ -22,7 +24,7 @@ export function windowOptions(
     title:
       startup?.instance.kind === "other" ? `Whaleshark (${startup.instance.label})` : "Whaleshark",
     frame: false,
-    show: !smoke,
+    show: !smoke && !hidden,
     ...(icon && { icon }),
     webPreferences: {
       preload,
@@ -37,6 +39,23 @@ export function windowOptions(
       webviewTag: true,
     },
   };
+}
+
+/** Brings the window back when it is closed to the background or minimised. */
+export function showWindow(
+  window: Pick<BrowserWindow, "restore" | "focus" | "isMinimized" | "isVisible" | "show">,
+): void {
+  if (window.isMinimized()) window.restore();
+  if (!window.isVisible()) window.show();
+  window.focus();
+}
+
+/** The app was started while it runs. Windows does that at sign-in, which shows nothing. */
+export function startedAgain(
+  window: Parameters<typeof showWindow>[0] | undefined,
+  args: readonly string[],
+): void {
+  if (window && !args.includes(`--${backgroundSwitch}`)) showWindow(window);
 }
 
 export function allowPermission(

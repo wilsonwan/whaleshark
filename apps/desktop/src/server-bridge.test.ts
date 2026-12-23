@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { AskpassServer } from "./ssh/askpass-server";
 import { entry, helper, temporaryFolder } from "./ssh/test-support";
 import {
+  installBackgroundBridge,
   installLinuxPhonesBridge,
   installLogsBridge,
   installReleaseNotesBridge,
@@ -14,6 +15,7 @@ import {
   type ServerIpc,
 } from "./server-bridge";
 import {
+  backgroundChannels,
   linuxPhonesChannels,
   microphoneDeniedChannel,
   openLogsChannel,
@@ -25,6 +27,7 @@ import {
 } from "./server-channels";
 import type { PageSink } from "./server-connection";
 import type { Machines } from "./ssh/machines";
+import type { BackgroundState } from "./background";
 import type { PhonesState } from "./wsl/phones";
 
 type Listener = (event: unknown, ...args: unknown[]) => unknown;
@@ -456,6 +459,8 @@ test("only the main frame can open the way for phones, and it closes when the pa
     done: vi.fn(),
     renew: vi.fn(async () => ({ ok: true as const })),
     later: vi.fn(),
+    look: vi.fn(),
+    stopAllowing: vi.fn(async () => ({ ok: true as const })),
   };
   installLinuxPhonesBridge(ipc, window, phones);
   const { state, changed, needs, prepare, done, renew, later } = linuxPhonesChannels;
@@ -473,6 +478,12 @@ test("only the main frame can open the way for phones, and it closes when the pa
   expect(await send(needs, own)).toEqual({ permission: true });
   expect(await send(prepare, own, "public", false)).toEqual({ message: "No" });
   expect(phones.prepare).toHaveBeenCalledExactlyOnceWith({ network: "public", unblock: false });
+  expect(phones.look).toHaveBeenCalledOnce();
+  const { stopAllowing } = linuxPhonesChannels;
+  expect(send(stopAllowing, other, "public")).toBeUndefined();
+  expect(send(stopAllowing, own, "private")).toBeUndefined();
+  expect(await send(stopAllowing, own, "public")).toEqual({ ok: true });
+  expect(phones.stopAllowing).toHaveBeenCalledExactlyOnceWith("public");
   expect(await send(renew, own)).toEqual({ ok: true });
   send(later, own);
   expect(phones.later).toHaveBeenCalledOnce();
@@ -485,6 +496,34 @@ test("only the main frame can open the way for phones, and it closes when the pa
   window.isDestroyed = () => true;
   tell({ open: false });
   expect(webContents.send).toHaveBeenCalledExactlyOnceWith(changed, { open: true });
+});
+
+test("only the main frame can keep the app running, and it hears when its window is closed", async () => {
+  const { ipc, window, send, own, webContents } = setup();
+  let tell!: (state: BackgroundState) => void;
+  let closed!: () => void;
+  const background = {
+    state: { on: false },
+    onChange: (listener: typeof tell) => (tell = listener),
+    onClosed: (listener: typeof closed) => (closed = listener),
+    set: vi.fn(async () => ({ ok: true as const })),
+    look: vi.fn(async () => {}),
+  };
+  installBackgroundBridge(ipc, window, background);
+  const other = { ...own, senderFrame: {} };
+  expect(send(backgroundChannels.state, other)).toBeUndefined();
+  expect(send(backgroundChannels.set, other, true)).toBeUndefined();
+  expect(send(backgroundChannels.set, own, 1)).toBeUndefined();
+  expect(background.set).not.toHaveBeenCalled();
+  expect(background.look).not.toHaveBeenCalled();
+  expect(send(backgroundChannels.state, own)).toEqual({ on: false });
+  expect(await send(backgroundChannels.set, own, true)).toEqual({ ok: true });
+  tell({ on: true });
+  closed();
+  expect(webContents.send.mock.calls).toEqual([
+    [backgroundChannels.changed, { on: true }],
+    [backgroundChannels.closed],
+  ]);
 });
 
 test("only the main frame can open the logs folder, without arguments", async () => {

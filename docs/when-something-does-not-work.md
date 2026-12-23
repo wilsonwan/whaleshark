@@ -35,7 +35,7 @@ On Windows, the server runs in Linux on the same computer:
 | **virtualisation is turned off**            | Turn it on in the settings that the computer shows before Windows starts                                        |
 
 When a phone cannot connect to [a Windows computer](connect-your-phone.md#a-windows-computer), first
-see that Whaleshark is open there and that the computer is awake. Then open **Settings**, then
+see that Whaleshark runs there and that the computer is awake. Then open **Settings**, then
 **Connections** on the computer:
 
 | You see                                             | What to do                                                                                                                              |
