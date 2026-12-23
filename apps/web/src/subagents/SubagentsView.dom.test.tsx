@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
-import { currentView, getHistory, goBack, showView } from "../history/history";
+import { currentView, getHistory, showView } from "../history/history";
 import { createMockSource, type ItemDraft } from "../sessions/mock";
 import { renderApp } from "../test/app";
 import { needing, project, session, T0 } from "../test/sessions";
@@ -50,7 +50,7 @@ async function openMenu(user: ReturnType<typeof renderApp>["user"]) {
   return screen.findByRole("menu");
 }
 
-test("the session menu offers Continue in and the subagents, running ones first, each stopped after a question and opened from the list", async () => {
+test("the session menu offers the subagents, running ones first, each stopped after a question and opened from the list", async () => {
   const { user, source } = start();
   const stop = vi.spyOn(source, "stop");
   const stopSubagent = vi.spyOn(source, "stopSubagent");
@@ -58,11 +58,7 @@ test("the session menu offers Continue in and the subagents, running ones first,
   await screen.findByRole("region", { name: "Conversation" });
   expect(listed()).toEqual([]);
 
-  await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Continue in…" }));
-  const page = await screen.findByRole("region", { name: "Continue in" });
-  expect(within(page).getByText("Coming soon")).toBeTruthy();
-  act(() => goBack());
-  expect(screen.queryByRole("region", { name: "Continue in" })).toBeNull();
+  await act(async () => showView({ kind: "session", id: "a" }));
   await waitFor(() =>
     expect(listed()).toEqual([
       "Writer, Working",

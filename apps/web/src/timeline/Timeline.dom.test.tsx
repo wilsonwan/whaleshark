@@ -70,6 +70,11 @@ function draw(item: TimelineItem) {
 
 const article = () => screen.getByRole("article");
 
+async function openMessages(user: ReturnType<typeof renderApp>["user"]) {
+  await user.click(await screen.findByRole("button", { name: "Session menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Your messages" }));
+}
+
 describe("tool lines", () => {
   const esc = "\u001b";
   const tools: Record<Exclude<Tool["kind"], "edit">, Tool> = {
@@ -712,7 +717,7 @@ describe("the reader", () => {
     }
     const choice = async () => {
       fireEvent.click(screen.getByRole("button", { name: "Menu" }));
-      fireEvent.click(await screen.findByRole("menuitem", { name: "Conversation display" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "What to show" }));
       return screen.findByRole("menuitemradio", { name: "Full" });
     };
     const view = render(<Controls />);
@@ -2519,13 +2524,13 @@ describe("the timeline in the app", () => {
         });
         const { user } = renderApp({ source });
         await act(async () => showView({ kind: "session", id: "b" }));
-        await user.click(await screen.findByRole("button", { name: "Your messages" }));
+        await openMessages(user);
         expect(await screen.findByText("You have not sent a message yet")).toBeTruthy();
         await user.keyboard("{Escape}");
         await act(async () => showView({ kind: "session", id: "a" }));
         const conversation = await screen.findByRole("region", { name: "Conversation" });
         await within(conversation).findByText("The answer");
-        await user.click(screen.getByRole("button", { name: "Your messages" }));
+        await openMessages(user);
         const popup = await screen.findByRole("dialog", { name: "Your messages" });
         const listed = () =>
           within(popup)

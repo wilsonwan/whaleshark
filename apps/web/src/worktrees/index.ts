@@ -1,1 +1,1 @@
-export { WorktreeItems } from "./SessionWorktree";
+export { useSessionActions, WorktreeItems } from "./SessionWorktree";

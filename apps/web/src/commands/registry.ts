@@ -316,13 +316,6 @@ export const commands: readonly Command[] = [
     focusAfter: () => null,
   },
   {
-    id: "session.continueIn",
-    title: "Continue in…",
-    words: ["session", "connection", "computer", "move"],
-    available: () => openedSession() !== null,
-    run: () => showView({ kind: "coming-soon", feature: "continue-in" }),
-  },
-  {
     id: "session.changes",
     title: "Show changes",
     words: ["session", "diff", "edits", "files"],

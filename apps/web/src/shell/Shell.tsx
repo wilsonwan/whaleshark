@@ -63,7 +63,7 @@ import {
   type SessionSource,
   useSourceState,
 } from "../sessions";
-import { TitleText } from "../sessions";
+import { HeaderTitle } from "../sessions";
 import { SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";
 import { cx, openInSidebar } from "../ui/classes";
@@ -580,7 +580,7 @@ export function Shell({
                 {client ? null : shown ? (
                   <>
                     <PageTitle
-                      title={<TitleText title={shown.session.title} />}
+                      title={<HeaderTitle session={shown.session} />}
                       belongsTo={shown.project}
                     />
                   </>

@@ -33,7 +33,6 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Use dark mode", undefined],
   ["Use the system colour scheme", undefined],
   ["Move to worktree…", undefined],
-  ["Continue in…", undefined],
   ["Show changes", undefined],
   ["Show subagents", undefined],
   ["Archive this session", undefined],
