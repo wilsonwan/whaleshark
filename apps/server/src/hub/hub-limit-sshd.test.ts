@@ -51,11 +51,17 @@ describe.skipIf(withoutSshd)("the programs of a computer on the hub", { timeout:
     const { app } = await startHub();
     await chooseItself(app);
     const [lamp, desk] = [await join(app, lampId), await join(app, deskId)];
-    const held = Array.from({ length: maxHubPrograms }, () => lamp.spawn([], "hub-take"));
+    const hold = () => lamp.spawn([], "hub-take");
+    let held = Array.from({ length: maxHubPrograms }, hold);
+    const holdAll = () => (held = held.map((one) => (one.exitCode === null ? one : hold())));
     await expect
-      .poll(async () => (await lamp.run("hub-take", { input: nothing })).stdout, {
-        timeout: 15_000,
-      })
+      .poll(
+        async () => {
+          holdAll();
+          return (await lamp.run("hub-take", { input: nothing })).stdout;
+        },
+        { timeout: 15_000 },
+      )
       .toBe(line("busy"));
     expect((await desk.run("hub-take", { input: nothing })).stdout).toBe(line("taken"));
 
