@@ -254,7 +254,9 @@ export function SettingsWindow() {
       {pageShown && (
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="relative flex h-14 shrink-0 items-center px-5.5">
-            <div className={cx(pageColumn, "flex items-center gap-1.5 pr-8")}>
+            <div
+              className={cx(pageColumn, "flex items-center gap-1.5 pr-[clamp(0px,492px-50%,32px)]")}
+            >
               {inner ? (
                 <IconButton
                   autoFocus
