@@ -20,6 +20,7 @@ import { placeView } from "../view-placement";
 import { observeDnsQuery, checkDnsLog } from "./smoke-dns";
 import { destination } from "./address";
 import { pin, requests, sink, guard, keepDocument } from "./network";
+import type { SmokeSteps } from "../smoke-timing";
 
 async function listen(server: Server) {
   server.listen(0, "127.0.0.1");
@@ -111,12 +112,9 @@ async function dnsControl(
   }
 }
 
-export async function browserSmoke(
-  win: BrowserWindow,
-  resolver: number,
-  step: (name: string) => void,
-) {
+export async function browserSmoke(win: BrowserWindow, resolver: number, step: SmokeSteps) {
   step("Browser hints");
+  step.waitFor("the listeners");
   const proxy = await sink();
   const tls = fixture();
   const fingerprint = new X509Certificate(tls.cert).fingerprint256;
@@ -190,6 +188,9 @@ export async function browserSmoke(
           const name = randomBytes(8).toString("hex") + (dns ? ".test" : ".listener.test");
           const host = named ? other.replace("127.0.0.1", name) : other;
           const url = secure + "/" + source + "/" + rel + "/" + host;
+          step.waitFor(
+            `the ${rel} hint of ${source} to ${named ? "a name" : "an address"}, ${guarded ? "guarded" : "unguarded"}`,
+          );
           if (guarded) names.push(name);
           else if (dns && named && source !== "early") {
             await dnsControl(source, name, log, resolver, tls, () => wc.loadURL(url));
@@ -218,6 +219,7 @@ export async function browserSmoke(
         }
     win.contentView.removeChildView(view);
     wc.close({ waitForBeforeUnload: false });
+    step.waitFor("the connections to close");
     await p.closeAllConnections();
     if (!guarded) {
       assert(hits);
@@ -240,6 +242,7 @@ export async function browserSmoke(
     res.setHeader("Content-Type", "text/html");
     res.end("<!doctype html><body>Fixture");
   });
+  step.waitFor("the site and its proxy");
   const origin = "http://" + (await listen(source));
   source.on("upgrade", (req, socket) => {
     const accept = createHash("sha1")
@@ -277,6 +280,7 @@ export async function browserSmoke(
     () => [{ key: "k", ctrl: true, alt: false, shift: false }],
     () => keys++,
   );
+  step.waitFor("the page to load");
   await wc.loadURL(origin + "/?private#fragment");
   await wc.executeJavaScript(`
     document.title = '🦈'.repeat(121)
@@ -286,6 +290,7 @@ export async function browserSmoke(
     Text.prototype.substringData = () => 'private'
     true
   `);
+  step.waitFor("the visible text");
   const first = await readPage(wc, 0);
   assert.equal(first.text, "visible");
   assert.equal(first.url, origin + "/");
@@ -296,8 +301,10 @@ export async function browserSmoke(
     document.body.innerHTML = '<p>shown</p><div style="clip-path:inset(100%)"><span>path</span></div><div style="overflow:hidden;height:0"><span>clipped</span></div><div style="color:transparent">transparent</div><div style="position:fixed;left:-10000px">outside</div><div style="position:absolute;clip:rect(0,0,0,0)">legacy</div><div style="opacity:0"><span>faded</span></div>'
     true
   `);
+  step.waitFor("the painted text");
   const painted = await readPage(wc, 0);
   await wc.executeJavaScript(`document.body.textContent = ' '.repeat(5000) + 'later'; true`);
+  step.waitFor("the text after spaces");
   const spaced = await readPage(wc, 0);
   await wc.executeJavaScript(`
     document.body.innerHTML = '<div id="host"><span slot="last">last</span><span>middle</span><span slot="unused">unused</span></div>'
@@ -305,6 +312,7 @@ export async function browserSmoke(
       '<p>first</p><slot>fallback</slot><p>then</p><slot name="last"></slot><p><slot name="empty">end</slot></p>'
     true
   `);
+  step.waitFor("the composed text");
   const composed = await readPage(wc, 0);
   assert.deepEqual(
     [painted.text, spaced.text, composed.text],
@@ -312,6 +320,7 @@ export async function browserSmoke(
   );
   assert(!spaced.truncated && !composed.truncated);
   await wc.executeJavaScript(`document.body.textContent = '🦈"'.repeat(6000); true`);
+  step.waitFor("the escaped text");
   const escaped = await readPage(wc, 0);
   assert(Buffer.byteLength(JSON.stringify(escaped)) <= 8192);
   assert(escaped.truncated && escaped.next && escaped.next === Array.from(escaped.text).length);
@@ -321,6 +330,7 @@ export async function browserSmoke(
     '🦈"'.repeat(6000).slice(0, escaped.text.length + second.text.length),
   );
   await wc.executeJavaScript(`document.body.textContent = 'a'.repeat(1048577); true`);
+  step.waitFor("the huge text");
   const huge = await readPage(wc, 0);
   assert.equal(huge.text.length, 6000);
   assert.equal(huge.next, 6000);
@@ -333,20 +343,25 @@ export async function browserSmoke(
     branch.textContent = "private"
     true
   `);
+  step.waitFor("the deep text");
   const deep = await readPage(wc, 0);
   assert(deep.truncated && deep.next === null && !deep.text);
   const consent = new AbortController();
   const reading = readPage(wc, 0, consent.signal);
   consent.abort();
+  step.waitFor("a cancelled reading to end");
   await assert.rejects(reading, { name: "AbortError" });
+  step.waitFor("a reading to notice that the page changed");
   const navigating = wc.executeJavaScript("history.pushState({}, '', '/next')");
   await Promise.all([navigating, assert.rejects(readPage(wc, 0), /Document changed/)]);
   await wc.loadURL(origin + "/");
   placed.place({ x: 0, y: 0, width: 100, height: 100 });
   step("Browser actions");
+  step.waitFor("the actions on the page");
   await drive(wc);
   step("Browser limits");
   await wc.loadURL(origin + "/");
+  step.waitFor("the page's WebSocket");
   placed.focus();
   assert.equal(
     await wc.executeJavaScript(`new Promise(resolve=>{
@@ -364,8 +379,10 @@ export async function browserSmoke(
   })`;
   const serviceWorker = `navigator.serviceWorker.register('/worker').then(async registration=>{await registration.unregister();return true},()=>false)`;
   const plain = isolatedView(session.fromPartition(randomBytes(16).toString("hex")));
+  step.waitFor("an unguarded page to load");
   await plain.webContents.loadURL(origin + "/");
   for (const check of [worker, serviceWorker]) {
+    step.waitFor("a worker in both pages");
     assert.equal(await plain.webContents.executeJavaScript(check), true);
     assert.equal(await wc.executeJavaScript(check), false);
   }
@@ -374,6 +391,7 @@ export async function browserSmoke(
     blocks++;
     return true;
   });
+  step.waitFor("the page's attempts to leave and its download");
   const download = once(p, "will-download");
   assert(
     await wc.executeJavaScript(
@@ -403,6 +421,7 @@ export async function browserSmoke(
   );
   assert(await wc.executeJavaScript("fetch('/test').then(r=>r.ok,()=>false)"));
   blocks = 0;
+  step.waitFor("the page's change of address");
   await wc.loadURL(origin + "/#hash");
   await wc.executeJavaScript(`location.href="http://${other}/";true`);
   await wc.executeJavaScript("fetch('/done').then(r=>r.ok)");
@@ -426,6 +445,7 @@ export async function browserSmoke(
  await pc.setLocalDescription(await pc.createOffer())
  return end
  })()`;
+  step.waitFor("an unguarded page's peer connection");
   const control = isolatedView(session.fromPartition(randomBytes(16).toString("hex")));
   control.webContents.setWebRTCIPHandlingPolicy("default");
   await control.webContents.loadURL(origin + "/");
@@ -447,17 +467,23 @@ export async function browserSmoke(
   );
   const header = isolatedView(headerPartition);
   header.webContents.setWebRTCIPHandlingPolicy("default");
+  step.waitFor("the page with a header to load");
   await header.webContents.loadURL(origin + "/");
   for (const page of [header.webContents, wc]) {
+    step.waitFor(
+      `the peer connection of the ${page === wc ? "guarded page" : "page with a header"}`,
+    );
     await Promise.race([page.executeJavaScript(rtc), once(page, "render-process-gone")]);
     assert.equal(hits, 0);
   }
   header.webContents.close({ waitForBeforeUnload: false });
   assert.equal(hits, 0);
   step("End of the browser");
+  step.waitFor("the page to be destroyed");
   const destroyed = once(wc, "destroyed");
   placed.end();
   await destroyed;
+  step.waitFor("the page's data to be removed");
   await clean(p);
   assert.equal((await p.cookies.get({})).length, 0);
   await pin(p, origin, proxy.port);
@@ -468,6 +494,7 @@ export async function browserSmoke(
     () => {},
   );
   const next = isolatedView(p);
+  step.waitFor("the next page to load");
   await next.webContents.loadURL(origin + "/");
   assert(
     await next.webContents.executeJavaScript(
@@ -478,6 +505,7 @@ export async function browserSmoke(
   assert.equal(hits, 0);
 
   await netLog.stopLogging();
+  step.waitFor("the pages that fail to load");
   await quietFailures(win, p, origin);
   const lookups = namesInLog(log);
   for (const name of names) checkDnsLog(lookups, name, false);

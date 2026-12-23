@@ -15,7 +15,8 @@ import { join } from "node:path";
 import { logLimit, namesInLog } from "./page-log";
 import { Visits } from "./page-visits";
 import { waitForEmptyDownloads } from "./smoke-page";
-import { smokeSteps } from "./smoke-timing";
+import { watchEnd } from "./smoke-end";
+import { noteEnd, notePassed, smokeSteps } from "./smoke-timing";
 import {
   pageResponse,
   pageScheme,
@@ -206,10 +207,7 @@ async function run() {
   assert.equal(app.getPath("userData"), join(home, "profile"));
   app.setPath("downloads", join(home, "downloads"));
   app.setAppLogsPath(join(home, "logs"));
-  const step = smokeSteps(app.getPath("userData"), (reason) => {
-    console.error(reason);
-    app.exit(1);
-  });
+  const step = smokeSteps(app.getPath("userData"), (reason) => failed(new Error(reason)));
   step("Page limits");
   const dns = await listen();
   dns.visits.expect("the resolver", undefined);
@@ -220,6 +218,7 @@ async function run() {
     header: await controlSession("header"),
     control: await controlSession("control"),
   };
+  step.waitFor("the resolver to be asked");
   await dns.received;
   const attempts = [];
   for (const mode of ["off", "header", "all", "control"] as const) {
@@ -279,12 +278,15 @@ async function run() {
   const file = join(home, "data", "test.txt");
   await writeFile(file, "test");
   for (const mode of ["off", "all", "csp", "handlers"] as const) {
-    for (const allowPopups of [false, true])
+    for (const allowPopups of [false, true]) {
+      step.waitFor(`the limits of a page, ${mode}, popups ${allowPopups ? "allowed" : "refused"}`);
       await capabilities(show, guards[mode], mode, pathToFileURL(file).href, allowPopups);
+    }
   }
   await waitForEmptyDownloads(() => readdirSync(join(home, "downloads")));
   step("Page requests");
-  for (const { mode, probe, ports, host, mark } of checks) {
+  for (const { mode, probe, ports, host, mark, label } of checks) {
+    step.waitFor(`${label}: the page to load`);
     const target = "http://" + host + ":" + ports.tcp + "/" + mark;
     ports.visits.shownAt = Date.now();
     const { wc, url, loaded, close } = await testPage(
@@ -295,15 +297,18 @@ async function run() {
     );
     await loaded;
     if (mode === "all") await suppressLinks(wc);
+    step.waitFor(`${label}: the page's request`);
     const preconnect =
       probe === "preconnect" && mode === "off" ? once(wc.session, "preconnect") : null;
     await exercise(wc, probe, mode, url);
     if (preconnect) assert.equal((await preconnect)[1], new URL("/", target).href);
+    step.waitFor(`${label}: the connection`);
     if (mode === "off" && probe !== "preconnect") await ports.received;
     await close();
   }
   step("Page names");
-  for (const { mode, probe, child, name, ports } of attempts) {
+  for (const { mode, probe, child, name, ports, label } of attempts) {
+    step.waitFor(`${label}: the page to open`);
     ports.visits.shownAt = Date.now();
     let attempted = false;
     let settle!: (result: string | Error) => void;
@@ -329,6 +334,7 @@ async function run() {
         );
       },
     );
+    step.waitFor(`${label}: the page's attempt`);
     const result = await started;
     if (result instanceof Error) throw result;
     assert(
@@ -343,13 +349,16 @@ async function run() {
       !probe.includes("hint") &&
       !probe.endsWith("name")
     ) {
+      step.waitFor(`${label}: the connection`);
       await ports.received;
+      step.waitFor(`${label}: the page to close`);
       await close();
     }
   }
   assert.equal(win.webContents.getURL(), "about:blank");
   assert.equal(BrowserWindow.getAllWindows().length, 1);
   assert(netLog.currentlyLogging, "Network capture stopped early");
+  step.waitFor("the network log to end");
   await netLog.stopLogging();
   const log = namesInLog(path);
   for (const { mode, name, ports, label } of attempts) {
@@ -378,17 +387,21 @@ async function run() {
   console.log("Agent page checks passed");
 }
 
+function failed(error: unknown) {
+  console.error("Agent page checks failed", error);
+  noteEnd(app.getPath("userData"), `The check failed: ${String(error)}`);
+  for (const visits of watched) console.error(visits.report());
+  app.exit(1);
+}
+
+watchEnd(app, process, app.getPath("userData"));
 app
   .whenReady()
   .then(run)
-  .then(
-    () => app.exit(0),
-    (error: unknown) => {
-      console.error("Agent page checks failed", error);
-      for (const visits of watched) console.error(visits.report());
-      app.exit(1);
-    },
-  );
+  .then(() => {
+    notePassed(app.getPath("userData"));
+    app.exit(0);
+  }, failed);
 
 const navigation = new Set(["link", "form", "location", "meta"]);
 const requests: Record<string, string> = {

@@ -122,7 +122,10 @@ export async function runSmoke(
     report(`${reason}\nThe server's log:\n${log}`);
     return 1;
   };
-  const interruptedCode = () => 128 + (interrupted ? constants.signals[interrupted] : 0);
+  const interruptedCode = () => {
+    report(`The check was stopped by ${interrupted}\n`);
+    return 128 + (interrupted ? constants.signals[interrupted] : 0);
+  };
   try {
     const dataDir = await mkdtemp(join(root, "ws-smoke-"));
     folders.push(dataDir);

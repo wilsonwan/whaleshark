@@ -8,6 +8,7 @@ import {
   type VisualCheckResult,
 } from "@whaleshark/protocol";
 import type { DrawVisual } from "./page-drawing";
+import type { SmokeSteps } from "./smoke-timing";
 
 const wide = `<style>.box { width: 500px; height: 100px; background: #00ff00 }</style>
 <div class="box"></div><div class="box" style="background:#00ff0080"></div><div style="height:500px"></div>
@@ -37,19 +38,17 @@ const reach = `<body><script>
 </script>`;
 
 /** Draws pages out of sight with a real renderer: what is seen of them, and what they can reach. */
-export async function drawingSmoke(
-  draw: DrawVisual,
-  restyle: () => void,
-  step: (name: string) => void,
-) {
+export async function drawingSmoke(draw: DrawVisual, restyle: () => void, step: SmokeSteps) {
   step("Drawn pages");
   const { signal } = new AbortController();
   const drawings: WebContents[] = [];
   const created = (_event: unknown, contents: WebContents) => drawings.push(contents);
   app.on("web-contents-created", created);
   const windows = BaseWindow.getAllWindows().length;
-  const check = (html: string, wanted: Partial<VisualCheckParams> = {}) =>
-    draw(html, { width: 360, pictureHeight: 0, ...wanted }, signal);
+  const check = (html: string, wanted: Partial<VisualCheckParams> = {}) => {
+    step.waitFor(`a drawing of ${html.trim().split("\n", 1)[0]!.slice(0, 80)}`);
+    return draw(html, { width: 360, pictureHeight: 0, ...wanted }, signal);
+  };
   function drawn(result: VisualCheckResult) {
     assert(result.state === "drawn", "The page was not drawn: " + result.state);
     return result;
@@ -100,6 +99,7 @@ export async function drawingSmoke(
   step("End of drawn pages");
   app.off("web-contents-created", created);
   const running = drawings.filter((contents) => !contents.isDestroyed());
+  step.waitFor("the drawn pages to be destroyed");
   await Promise.all(running.map((contents) => once(contents, "destroyed")));
   assert.equal(BaseWindow.getAllWindows().length, windows, "A drawn page left its window");
 }

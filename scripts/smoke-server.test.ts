@@ -145,7 +145,7 @@ describe.concurrent("a smoke run", () => {
   }, 30_000);
 
   test("a stop signal before the server starts removes the folders, and runs no check", async (context) => {
-    const { root, signals, options } = smokeRun(context);
+    const { root, signals, reports, options } = smokeRun(context);
     let checked = false;
     const run = runSmoke(async () => {
       checked = true;
@@ -153,6 +153,7 @@ describe.concurrent("a smoke run", () => {
     }, options);
     signals.emit("SIGINT", "SIGINT");
     expect(await run).toBe(130);
+    expect(reports).toEqual(["The check was stopped by SIGINT\n"]);
     expect(checked).toBe(false);
     expect(readdirSync(root)).toEqual([]);
   }, 30_000);

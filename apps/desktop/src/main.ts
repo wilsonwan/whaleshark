@@ -58,6 +58,8 @@ import { MachineRegistry } from "./ssh/machines";
 import { plainText } from "./ssh/text";
 import { MachineStore } from "./ssh/store";
 import { LinuxHere } from "./wsl/local";
+import { watchEnd } from "./smoke-end";
+import { noteEnd, notePassed } from "./smoke-timing";
 import { socketCarrier } from "./socket-carrier";
 import { installPermissions, windowOptions, guardNavigation } from "./window";
 import { restartDevExitCode } from "./window-channels";
@@ -135,6 +137,7 @@ const sandboxOff = startInstance(
   platform,
   app.isPackaged,
 );
+if (smoke) watchEnd(app, process, app.getPath("userData"));
 if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
 const connection = platform.localServer ? localConnection() : undefined;
 const linux =
@@ -276,6 +279,7 @@ function dataDirOrQuit(): string {
 
 function fail(reason: unknown) {
   console.error(reason);
+  if (smoke) noteEnd(app.getPath("userData"), `The check failed: ${String(reason)}`);
   app.exit(1);
 }
 async function openWindow() {
@@ -399,7 +403,10 @@ async function openWindow() {
       clientVersion: platform.localServer ? undefined : app.getVersion(),
       label: basename(dataDir),
       fail,
-      pass: () => app.exit(0),
+      pass: () => {
+        notePassed(app.getPath("userData"));
+        app.exit(0);
+      },
     });
   }
   const port = app.commandLine.getSwitchValue("web-dev-port");

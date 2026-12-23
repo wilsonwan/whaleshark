@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { smokeReport } from "./smoke-timing";
+import { notePassed, smokeResult } from "./smoke-timing";
 
 const getPath = vi.fn<() => string>();
 const ipc = new EventEmitter();
@@ -66,6 +66,7 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   expect(sender.focus).toHaveBeenCalledOnce();
   const send = (event: unknown) => {
     ipc.emit("smoke-step", event, "Add project");
+    ipc.emit("smoke-wait", event, "the folder");
     ipc.emit("csp-violation", event, "script-src", "file");
     ipc.emit("smoke-failed", event, "error");
     ipc.emit("smoke-passed", event, "test");
@@ -82,11 +83,14 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   expect(pass).not.toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
   expect(nativeTheme.themeSource).toBe("system");
-  expect(smokeReport(profile, started, false)).toBe("Launch 0 ms\nFailed during Shell 0 ms\n");
+  expect(smokeResult(profile, started, { code: 1 }).report).toBe(
+    "Launch 0 ms\nFailed during Shell 0 ms\nEnded with exit code 1\nThe app wrote down no reason\n",
+  );
   destroyed = false;
   expect(send(own)).toBe("project");
   expect(nativeTheme.themeSource).toBe("dark");
-  expect(smokeReport(profile, started, true)).toBe(
+  notePassed(profile);
+  expect(smokeResult(profile, started, { code: 0 }).report).toBe(
     "Launch 0 ms\nShell 0 ms\nAdd project 0 ms\nDesktop bridge 0 ms\n",
   );
   expect(executeJavaScript).toHaveBeenCalledExactlyOnceWith(
