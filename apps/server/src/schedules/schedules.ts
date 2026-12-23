@@ -37,6 +37,7 @@ import {
   scheduleDelivery,
   type Scheduled,
 } from "./delivery.ts";
+import type { ScopeStarter } from "./scope.ts";
 import { newId, ScheduleStore, scriptCheck, type HeldReport } from "./store.ts";
 import { runPlaces, ScheduleLimitError, onceRange } from "./limits.ts";
 import { checkTime, nextTime } from "./time.ts";
@@ -45,6 +46,8 @@ interface Options {
   shell: () => string;
   environment: EnvironmentReader;
   folder: GitTargets["workingFolder"];
+  /** What gives a check script a scope of its own. Without it the script runs as a plain child. */
+  scope?: () => ScopeStarter | undefined;
   db: DatabaseSync;
   directory: Directory;
   sessions: Sessions;
@@ -465,6 +468,8 @@ export class Schedules {
         script,
         clock: this.#clock,
         signal: this.#stop.signal,
+        scope: this.#options.scope?.(),
+        log: (line) => log(`Schedule ${schedule.id}: ${line}`),
         prepare: async () => {
           const env = await environment();
           const cwd = await this.#folder(schedule, true);

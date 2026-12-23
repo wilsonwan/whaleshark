@@ -88,7 +88,7 @@ import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
-import { hostLaunch } from "./terminals/launch.ts";
+import { hostLaunch, unitStarter } from "./terminals/launch.ts";
 import { archivedSessionCount } from "./session-store.ts";
 import { Awake } from "./awake/awake.ts";
 import type { SleepBlock } from "./awake/sleep-block.ts";
@@ -191,8 +191,8 @@ export interface HandlerOptions {
   dictation: DictationHandlerOptions;
   readAloud?: ReadAloudHandlerOptions;
   /**
-   * Whether the server may start its terminal host as a user unit when it runs under the service
-   * manager.
+   * Whether the server may start its terminal host and the scripts of automations as user units
+   * when it runs under the service manager.
    */
   serviceManager?: boolean;
   /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
@@ -765,6 +765,13 @@ function serverHandlers(
     shell,
     environment: () => environments.get(),
     folder: (target) => gitTargets.workingFolder(target),
+    scope: () => {
+      const systemdRun = unitStarter({
+        serviceManager: options.serviceManager ?? false,
+        env: process.env,
+      });
+      return systemdRun === undefined ? undefined : { systemdRun, env: process.env };
+    },
     start,
     send,
   });

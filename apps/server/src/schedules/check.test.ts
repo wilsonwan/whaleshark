@@ -29,6 +29,7 @@ function setup(script: string) {
     script: readFileSync(file, "utf8"),
     prepare: async () => ({ cwd, shell, env: { HOME: cwd, NODE: process.execPath } }),
     scrub: clean,
+    log: () => {},
   };
   onTestFinished(() => {
     stop.abort();

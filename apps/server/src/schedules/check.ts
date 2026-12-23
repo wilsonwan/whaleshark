@@ -1,9 +1,12 @@
 import { spawn } from "node:child_process";
+import type { Readable } from "node:stream";
 import { errorCode } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { describeExit, killProcessGroup, type ProcessExit } from "../agent-process.ts";
+import { osReason } from "../exit.ts";
 import type { SessionClock } from "../timeline.ts";
+import { ScriptScope, type ScopeStarter } from "./scope.ts";
 
 export const stdoutLimit = 16 * 1024;
 const stderrLimit = 4 * 1024;
@@ -84,6 +87,9 @@ interface Options {
   signal: AbortSignal;
   prepare: () => Promise<Launch>;
   scrub: (text: string, cut?: boolean) => string;
+  /** Without it, or when it cannot start the scope, the script runs as a plain child. */
+  scope?: ScopeStarter;
+  log: (line: string) => void;
 }
 
 type Result =
@@ -91,11 +97,18 @@ type Result =
   | { kind: "no-work" }
   | { kind: "failed"; reason: string };
 
-export function runCheck({ script, clock, signal, prepare, scrub }: Options) {
+export const memoryReason = "The script used more than half of this computer's memory.";
+
+function oneLine(text: string) {
+  return text.replace(/\p{Cc}/gu, " ").trim();
+}
+
+export function runCheck({ script, clock, signal, prepare, scrub, scope, log }: Options) {
   const started = clock.now();
   return new Promise<Result & { checkMs: number; checkExit?: string | number }>(
     (resolve, reject) => {
-      const output = new CheckOutput();
+      let output = new CheckOutput();
+      let scriptScope: ScriptScope | undefined;
       let exit: ProcessExit = { code: null, signal: null };
       let stop: (() => void) | undefined;
       let done = false;
@@ -117,14 +130,23 @@ export function runCheck({ script, clock, signal, prepare, scrub }: Options) {
           checkMs: Math.max(0, clock.now() - started),
           checkExit: exit.code ?? exit.signal ?? undefined,
         };
+        if (failure || !scriptScope) return conclude(meta, failure);
+        void scriptScope
+          .endedForMemory(signal)
+          .then((forMemory) =>
+            forMemory && exit.code !== 0
+              ? resolve({ ...meta, kind: "failed", reason: memoryReason })
+              : conclude(meta),
+          )
+          .catch(reject);
+      }
+
+      function conclude(meta: { checkMs: number; checkExit?: string | number }, failure?: string) {
         if (!failure && exit.code === 0) resolve({ ...meta, kind: "work", ...output.work(scrub) });
         else if (!failure && exit.code === 1) resolve({ ...meta, kind: "no-work" });
         else {
           const cause = failure ?? describeExit(exit);
-          const line = output
-            .diagnostic(scrub)
-            .replace(/\p{Cc}/gu, " ")
-            .trim();
+          const line = oneLine(output.diagnostic(scrub));
           const tail = Array.from(scrub(line))
             .slice(-(500 - cause.length - 2))
             .join("");
@@ -133,34 +155,80 @@ export function runCheck({ script, clock, signal, prepare, scrub }: Options) {
         }
       }
 
-      function launch({ shell, cwd, env }: Launch) {
+      async function launch({ shell, cwd, env }: Launch) {
         if (done) return;
-        const child = spawn(shell, ["-c", script], {
+        const plain = () => start(shell, ["-c", script], { cwd, env });
+        if (!scope) return plain();
+        const own = await ScriptScope.prepare(scope, { shell, script, env }, log);
+        if (done) return;
+        let left = false;
+        const leave = (problem: string) => {
+          if (done || left) return;
+          if (own.started !== false) return finish("could not read whether the script started");
+          left = true;
+          log(`the script runs without a scope of its own, which could not start: ${problem}`);
+          scriptScope = undefined;
+          output = new CheckOutput();
+          exit = { code: null, signal: null };
+          try {
+            plain();
+          } catch {
+            finish("the check shell could not start");
+          }
+        };
+        try {
+          start(own.command, own.args, { cwd, env: own.env }, { own, leave });
+        } catch (error) {
+          leave(osReason(error));
+        }
+      }
+
+      function start(
+        command: string,
+        args: string[],
+        { cwd, env }: { cwd: string; env: AgentEnvironment },
+        scoped?: { own: ScriptScope; leave: (problem: string) => void },
+      ) {
+        const child = spawn(command, args, {
           cwd,
           env,
           detached: true,
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: ["ignore", "pipe", "pipe", ...(scoped ? ["pipe" as const] : [])],
         });
+        const stdout = child.stdout as Readable;
+        const stderr = child.stderr as Readable;
         let group = child.pid;
         function kill() {
           if (group !== undefined) killProcessGroup(group);
           group = undefined;
+          scoped?.own.kill();
         }
         stop = () => {
           kill();
-          child.stdout.destroy();
-          child.stderr.destroy();
+          stdout.destroy();
+          stderr.destroy();
         };
-        child.once("error", () => finish("the check shell could not start"));
+        scriptScope = scoped?.own;
+        scoped?.own.listen(child.stdio[3] as Readable);
+        child.once("error", (error) => {
+          if (scoped) scoped.leave(osReason(error));
+          else finish("the check shell could not start");
+        });
         child.once("exit", (code, signal) => {
           exit = { code, signal };
           kill();
         });
-        child.once("close", () => finish());
-        for (const stream of ["stdout", "stderr"] as const) {
-          child[stream].on("error", () => finish("could not read " + stream));
-          child[stream].on("data", (chunk: Buffer) => {
-            if (!done && !output.append(stream, chunk)) finish(stream + " exceeded 64 KiB");
+        child.once("close", () => {
+          if (!scoped || scoped.own.started === true) finish();
+          else scoped.leave(oneLine(output.diagnostic(scrub)) || describeExit(exit));
+        });
+        for (const [name, stream] of [
+          ["stdout", stdout],
+          ["stderr", stderr],
+        ] as const) {
+          stream.on("error", () => finish("could not read " + name));
+          stream.on("data", (chunk: Buffer) => {
+            if (!done && !output.append(name, chunk)) finish(name + " exceeded 64 KiB");
           });
         }
       }

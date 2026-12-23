@@ -41,6 +41,10 @@ refuses to run when the service is already installed, and is not part of `pnpm c
 `node scripts/check-memory-kill.ts` checks that the service stays up when the kernel kills one of
 its processes for memory. It uses units of its own with a small limit, next to an installed service.
 
+`node scripts/check-script-scope.ts` checks, against the real user manager, that the script of an
+automation runs in a scope of its own, that nothing it started is left, and that a script over a
+small memory limit is stopped with that reason. It is not part of `pnpm check` or CI either.
+
 ## Commands
 
 | Command                 | Purpose                                                                                                                                                                                                            |
