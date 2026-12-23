@@ -20,6 +20,7 @@ export function testLinks() {
   let old = false;
   const links: Links = {
     follow: () => () => {},
+    close: () => {},
     all: () => [...open],
     get: (machine) => open.find((link) => link.machine === machine),
     hasOld: () => old,

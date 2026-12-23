@@ -8,13 +8,17 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop";
+import type { MachineSummary } from "../machines";
 
 /** A connection to a computer whose server knows of other computers. */
 export interface Link {
   /** The app's own id of the connection. */
   machine: string;
-  /** What the server says about its computer. Undefined until it told it. */
-  computer: ListedComputer | null | undefined;
+  /**
+   * What the server says about its computer. Undefined until it told that, and while the app does not
+   * hold this connection under the id that the server gives.
+   */
+  readonly computer: ListedComputer | undefined;
   /** What other devices ask for there. */
   requests: readonly AccessRequest[];
   /** The result, or undefined when the server refused or the connection ended. */
@@ -23,8 +27,13 @@ export interface Link {
 
 export type AskedEvent = Extract<KnownEvent, { name: "access.offered" | "access.ended" }>;
 
+export interface LinksOptions {
+  machines: () => readonly MachineSummary[];
+  onMachines: (listener: () => void) => () => void;
+}
+
 /** The open connections that this app can use to ask and to answer. */
-export function createLinks() {
+export function createLinks({ machines, onMachines }: LinksOptions) {
   const links = new Map<string, Link>();
   const known = new Map<string, "connected" | "old">();
   const listeners = new Set<() => void>();
@@ -32,23 +41,34 @@ export function createLinks() {
   const changed = () => {
     for (const listener of listeners) listener();
   };
+  const idOf = (machine: string) => machines().find(({ id }) => id === machine)?.serverId;
+  const heldIds = () => JSON.stringify([...links.keys()].map((machine) => idOf(machine) ?? null));
+  let held = heldIds();
+  const stop = onMachines(() => {
+    const next = heldIds();
+    if (next === held) return;
+    held = next;
+    changed();
+  });
 
   function follow(machine: string, server: DesktopServer): () => void {
     let connection: number | undefined;
     let link: Link | undefined;
+    let said: ListedComputer | null | undefined;
     const told = { computer: 0, requests: 0 };
 
     function leave() {
       if (link && links.get(machine) === link) links.delete(machine);
       known.delete(machine);
       link = undefined;
+      said = undefined;
     }
 
     function subscribe(to: Link) {
       const before = { ...told };
       void to.request("computers.subscribe", {}).then((result) => {
         if (!result || link !== to || told.computer !== before.computer) return;
-        to.computer = result.computer;
+        said = result.computer;
         changed();
       });
       void to.request("access.subscribe", {}).then((result) => {
@@ -69,7 +89,11 @@ export function createLinks() {
         if (isNew) {
           link = {
             machine,
-            computer: undefined,
+            get computer() {
+              return links.get(machine) === this && said?.id === idOf(machine)
+                ? (said ?? undefined)
+                : undefined;
+            },
             requests: [],
             async request(method, params) {
               const outcome = await server.request(method, params);
@@ -97,7 +121,7 @@ export function createLinks() {
         if (event.connection !== connection) return;
         if (event.name === "computers.changed") {
           told.computer++;
-          link.computer = event.data.computer;
+          said = event.data.computer;
           changed();
         } else if (event.name === "access.changed") {
           told.requests++;
@@ -119,6 +143,7 @@ export function createLinks() {
 
   return {
     follow,
+    close: stop,
     all: (): Link[] => [...links.values()],
     get: (machine: string) => links.get(machine),
     /** Whether a computer is connected whose server is too old to carry a request. */

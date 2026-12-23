@@ -21,7 +21,7 @@ export function createOtherComputers({
   onMachines,
   ...options
 }: OtherComputersOptions) {
-  const links = createLinks();
+  const links = createLinks({ machines, onMachines });
   const answering = createAnswering({ links, ...options });
   const listeners = new Set<() => void>();
   const anew = new Set<string>();
@@ -32,7 +32,7 @@ export function createOtherComputers({
     const rows = machines();
     for (const { machine, computer } of links.all()) {
       const row = rows.find(({ id }) => id === machine);
-      if (!row || !computer || row.serverId !== computer.id) continue;
+      if (!row || !computer) continue;
       list.saw(computer, anew.delete(machine));
       if (row.kind === "ssh") list.show(computer.id);
       if (row.kind === "ssh" && !row.listed) tellWayIn(row);
@@ -78,6 +78,7 @@ export function createOtherComputers({
       }),
     close() {
       answering.close();
+      links.close();
       for (const stop of stops) stop();
     },
   };
