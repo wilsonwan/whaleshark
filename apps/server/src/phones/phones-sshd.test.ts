@@ -1,10 +1,11 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { PhoneByHand } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { entryPath } from "../paths.ts";
 import { connect, dataDir, home, root, start, stop } from "../test-session-server.ts";
 import { withTimeout } from "../test-support.ts";
-import { phoneLineText } from "./key-lines.ts";
+import { encodedKey, phoneLineText } from "./key-lines.ts";
 import { installProgram } from "./test-sshd.ts";
 import {
   change,
@@ -133,6 +134,32 @@ describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 
     expect(rest).toEqual([]);
     expect(entry).toMatchObject({ id, name: "Pixel 11", connected: true });
     expect(entry!.addedAt).toBeGreaterThan(0);
+  });
+
+  test("a phone whose key was copied by hand shows while it is connected, and its line stays", async () => {
+    await start("phones");
+    installProgram(home, entryPath, dataDir);
+    const app = await connect();
+    const phone = holder();
+    const key = Buffer.from(phone.publicKey).toString("base64");
+    const lines = `${mine}\nssh-ed25519 ${encodedKey(phone.publicKey)} whaleshark-Pixel-11\n`;
+    writeFileSync(keysPath, lines);
+    expect(await list(app)).toEqual([]);
+    const byHand = (check: (phones: PhoneByHand[]) => boolean) =>
+      app.waitForChange(() => {
+        const event = app.events.findLast(({ name }) => name === "phones.changed");
+        if (event?.name !== "phones.changed" || !check(event.data.byHand ?? [])) return undefined;
+        return event.data;
+      }, 15_000);
+    const attached = await phone.attach();
+    await attached.client.call("phones.introduce", { name: "Pixel 11", key });
+    expect(await byHand((phones) => phones[0]?.name === "Pixel 11")).toEqual({
+      phones: [],
+      byHand: [{ id: expect.any(Number), name: "Pixel 11", key }],
+    });
+    phone.close();
+    await byHand((phones) => phones.length === 0);
+    expect(keys()).toBe(lines);
   });
 
   test("a refused phone is told, and its key does not work", async () => {

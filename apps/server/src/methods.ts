@@ -121,8 +121,7 @@ export interface Call {
 
 export type Handlers = {
   connected?: (
-    peer: Pick<Call, "transfers" | "sendEvent" | "requester"> & {
-      app?: string;
+    peer: Pick<Call, "transfers" | "sendEvent" | "requester" | "app" | "phone"> & {
       forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
     },
   ) => () => void;
@@ -880,6 +879,7 @@ function serverHandlers(
     ...createReadAloudHandlers(parts, { clock: sessionClock, ...options.readAloud }),
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
+      phones.greeted(peer);
       const disconnect = setups.connect(peer);
       const leaveSignIn = gitHubSignIn.connect(peer.transfers);
       if (peer.requester) visuals.connect(peer.requester, peer.app ?? "");

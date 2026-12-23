@@ -11,7 +11,7 @@ import {
   type Summary,
 } from "../connection";
 import { protocolMajor, type ListedComputer } from "@whaleshark/protocol";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, Smartphone } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
@@ -27,7 +27,7 @@ import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
 import { useYourOtherComputers } from "../other-computers";
-import { Phones } from "../phones";
+import { Phones, PhonesProvider, useConnectedPhones } from "../phones";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Detail, FoldButton } from "../ui/FoldedRow";
@@ -119,6 +119,7 @@ function MachineRow({
   const { app, carriedServer, linux } = useDesktop();
   const { entry, state, summary } = row;
   const way = wayTo(row);
+  const phones = useConnectedPhones(row.id);
   const notListed = state.state === "needs-person" && state.reason === "not-listed";
   const goingOn = !!useLinux(row.local ? linux : undefined).setup;
   const server = serverOf(state);
@@ -145,6 +146,16 @@ function MachineRow({
         >
           <span className="text-ui">{row.name}</span>
           {way ? <span className="text-small text-muted">{way}</span> : null}
+          {phones.length ? (
+            <span className="flex items-start gap-1.5 text-small text-muted">
+              <Smartphone
+                role="img"
+                aria-label="Phones connected now"
+                className="mt-0.5 size-3.5 shrink-0 stroke-[1.75]"
+              />
+              <span className="min-w-0">{phones.join(", ")}</span>
+            </span>
+          ) : null}
         </FoldButton>
         <span className="flex items-center gap-2 text-small text-muted">
           <StateDot tone={summary.tone} />
@@ -257,7 +268,9 @@ export function ConnectionsPage() {
         <p className="text-muted">
           This window shows sample data. It is not connected to a server.
         </p>
-        <Phones computers={[{ id: localMachine, name: "studio", connected: true }]} sample />
+        <PhonesProvider computers={[{ id: localMachine, name: "studio", connected: true }]} sample>
+          <Phones />
+        </PhonesProvider>
       </SettingsPageBody>
     );
   }
@@ -306,88 +319,85 @@ export function ConnectionsPage() {
     dialog?.kind === "identity" ? rows.find((row) => row.id === dialog.id) : undefined;
   const edited =
     dialog && dialog.kind !== "add" ? entries.find((m) => m.id === dialog.id) : undefined;
+  const computers = rows
+    .filter((row) => row.active)
+    .map((row) => ({ id: row.id, name: row.name, connected: row.state.state === "connected" }));
   return (
-    <SettingsPageBody>
-      {store && storeProblem ? (
-        <p role="status" className="text-small text-error">
-          {storeProblem}
-        </p>
-      ) : null}
-      <SettingsGroup
-        title="Computers"
-        actions={
-          store ? (
-            <Button variant="primary" onClick={() => setDialog({ kind: "add" })}>
-              Add a connection…
-            </Button>
-          ) : null
-        }
-      >
-        {rows.map((row) => (
-          <MachineRow
-            key={row.id}
-            row={row}
-            onConnect={() => store?.desktop.connect(row.id)}
-            onDisconnect={() => store?.desktop.disconnect(row.id)}
-            onTryAgain={() => (store ? store.desktop.retry(row.id) : source.retryConnection())}
-            onIdentity={() => setDialog({ kind: "identity", id: row.id })}
-            {...(store &&
-              !store.sample && { onCheck: () => setDialog({ kind: "check", id: row.id }) })}
-            onEdit={() => setDialog({ kind: "edit", id: row.id })}
-            onRemove={() => setDialog({ kind: "remove", id: row.id })}
-          />
-        ))}
-      </SettingsGroup>
-      {others.count ? (
-        <SettingsGroup title="Your other computers" actions={others.connectAll}>
-          {others.rows}
-        </SettingsGroup>
-      ) : null}
-      {others.dialogs}
-      <Phones
-        computers={rows
-          .filter((row) => row.active)
-          .map((row) => ({
-            id: row.id,
-            name: row.name,
-            connected: row.state.state === "connected",
-          }))}
-      />
-      {dialog?.kind === "check" ? (
-        <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
-      ) : null}
-      {dialog?.kind === "add" ? (
-        <ConnectionDialog
-          listed={dialog.listed}
-          others={entries.length}
-          onClose={() => setDialog(null)}
-        />
-      ) : null}
-      {dialog?.kind === "edit" && edited ? (
-        <ConnectionDialog
-          key={edited.id}
-          machine={edited}
-          others={entries.length - 1}
-          onClose={() => setDialog(null)}
-        />
-      ) : null}
-      {identified ? (
-        <SourceProvider
-          source={
-            validMachine(identified.id) ? (source.forMachine?.(identified.id) ?? source) : source
+    <PhonesProvider computers={computers}>
+      <SettingsPageBody>
+        {store && storeProblem ? (
+          <p role="status" className="text-small text-error">
+            {storeProblem}
+          </p>
+        ) : null}
+        <SettingsGroup
+          title="Computers"
+          actions={
+            store ? (
+              <Button variant="primary" onClick={() => setDialog({ kind: "add" })}>
+                Add a connection…
+              </Button>
+            ) : null
           }
         >
-          <IdentityDialog
-            key={identified.id}
-            machine={identified.id}
-            name={identified.name}
+          {rows.map((row) => (
+            <MachineRow
+              key={row.id}
+              row={row}
+              onConnect={() => store?.desktop.connect(row.id)}
+              onDisconnect={() => store?.desktop.disconnect(row.id)}
+              onTryAgain={() => (store ? store.desktop.retry(row.id) : source.retryConnection())}
+              onIdentity={() => setDialog({ kind: "identity", id: row.id })}
+              {...(store &&
+                !store.sample && { onCheck: () => setDialog({ kind: "check", id: row.id }) })}
+              onEdit={() => setDialog({ kind: "edit", id: row.id })}
+              onRemove={() => setDialog({ kind: "remove", id: row.id })}
+            />
+          ))}
+        </SettingsGroup>
+        {others.count ? (
+          <SettingsGroup title="Your other computers" actions={others.connectAll}>
+            {others.rows}
+          </SettingsGroup>
+        ) : null}
+        {others.dialogs}
+        <Phones />
+        {dialog?.kind === "check" ? (
+          <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
+        ) : null}
+        {dialog?.kind === "add" ? (
+          <ConnectionDialog
+            listed={dialog.listed}
+            others={entries.length}
             onClose={() => setDialog(null)}
           />
-        </SourceProvider>
-      ) : null}
-      {dialog?.kind === "remove" && edited ? (
-        <RemoveDialog machine={edited} onClose={() => setDialog(null)} />
-      ) : null}
-    </SettingsPageBody>
+        ) : null}
+        {dialog?.kind === "edit" && edited ? (
+          <ConnectionDialog
+            key={edited.id}
+            machine={edited}
+            others={entries.length - 1}
+            onClose={() => setDialog(null)}
+          />
+        ) : null}
+        {identified ? (
+          <SourceProvider
+            source={
+              validMachine(identified.id) ? (source.forMachine?.(identified.id) ?? source) : source
+            }
+          >
+            <IdentityDialog
+              key={identified.id}
+              machine={identified.id}
+              name={identified.name}
+              onClose={() => setDialog(null)}
+            />
+          </SourceProvider>
+        ) : null}
+        {dialog?.kind === "remove" && edited ? (
+          <RemoveDialog machine={edited} onClose={() => setDialog(null)} />
+        ) : null}
+      </SettingsPageBody>
+    </PhonesProvider>
   );
 }

@@ -143,8 +143,8 @@ internal class ProtocolSession(
     }
 
     /** A server that does not take the name is no reason to end the connection. */
-    suspend fun introduce(phone: String) {
-        val call = Phones.introduce(phone)
+    suspend fun introduce(phone: String, publicKey: ByteArray?) {
+        val call = Phones.introduce(phone, publicKey)
         try {
             client.call(call.method.name, call.params)
         } catch (_: CallException) {}

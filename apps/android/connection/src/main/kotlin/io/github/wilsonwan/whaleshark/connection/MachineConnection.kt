@@ -79,7 +79,7 @@ internal constructor(
     val entry: MachineEntry,
     private val parts: ConnectionParts,
     private val scope: CoroutineScope,
-    private val uploadDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val fileDispatcher: CoroutineDispatcher = Dispatchers.IO,
     attach: (suspend (address: Address, person: Boolean) -> Attachment)?,
 ) {
     constructor(
@@ -363,7 +363,7 @@ internal constructor(
         uploads.run(expected) {
             if (session?.isOpen != true) throw NotConnectedException()
             upload.progress(0)
-            withContext(uploadDispatcher) {
+            withContext(fileDispatcher) {
                 val current = session ?: throw NotConnectedException()
                 if (state.value !== expected) throw NotConnectedException()
                 current.upload(upload)
@@ -582,6 +582,9 @@ internal constructor(
         return Outcome.Refused(checkNotNull(last))
     }
 
+    private suspend fun publicKey(): ByteArray? =
+        withContext(fileDispatcher) { parts.keys.read() as? PhoneKeyState.Present }?.key?.publicKey
+
     private suspend fun converse(
         attached: AttachResult.Attached,
         address: Address,
@@ -613,7 +616,7 @@ internal constructor(
                         launch { session.answerChecks() }
                         launch { session.answerVisualChecks() }
                         if (parts.phoneName != null && Phones.NAMES in open.features)
-                            launch { session.introduce(parts.phoneName) }
+                            launch { session.introduce(parts.phoneName, publicKey()) }
                         note(address, "connected")
                         connected.complete(
                             Connected(

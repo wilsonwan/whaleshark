@@ -69,6 +69,7 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
     var running = 0
         private set
 
+    val keys = fixture.keys
     private val parts =
         ConnectionParts(
             client = { _, _, _ -> error("The test attaches") },

@@ -1,11 +1,11 @@
 import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { maxPhones, pairingLifetimeMs, phoneSshPort } from "@whaleshark/protocol";
+import { androidAppName, maxPhones, pairingLifetimeMs, phoneSshPort } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../test-support.ts";
 import { encodedKey, phoneLineText } from "./key-lines.ts";
 import { phoneNumber } from "./code.ts";
-import { phoneName } from "./phones.ts";
+import { phoneName } from "./phone-name.ts";
 import { fakeSsh, hostKey, phoneKey, PhonesWorld, TestPeer } from "./test-phones.ts";
 
 let root: string;
@@ -323,6 +323,18 @@ test("a name does not replace the one a person let in, or come from what is no p
   world.phones.introduce({ name: "Other" }, {});
   world.phones.introduce({ name: "Other" }, { phone: "cd".repeat(16) });
   expect(world.phones.list().phones).toMatchObject([{ name: "Pixel" }]);
+});
+
+test("the list has the key of each line, and the kind of app that connected with it", async () => {
+  const { id, key, device } = await world.letIn(2, "Pixel");
+  expect(key).toBe(phoneKey(2));
+  expect(device).toBeUndefined();
+  world.phones.connected(id, () => {});
+  world.phones.greeted(id, androidAppName);
+  world.restart();
+  expect(world.phones.list().phones).toMatchObject([{ device: "phone" }]);
+  world.phones.greeted(id, "whaleshark-desktop");
+  expect(world.phones.list().phones).toMatchObject([{ device: "computer" }]);
 });
 
 test("there is a limit to the phones a computer lets in", async () => {

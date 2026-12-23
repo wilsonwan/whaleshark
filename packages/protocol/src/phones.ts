@@ -27,10 +27,28 @@ const phoneSchema = z.object({
   addedAt: safeCount().nullable(),
   lastConnectedAt: safeCount().nullable(),
   connected: z.boolean(),
+  /** The key on its line. The same phone has the same key on every computer. */
+  key: phonePublicKeySchema.optional(),
+  /** Which app last connected with the key. Missing until the server has seen one. */
+  device: z.enum(["phone", "computer"]).optional(),
 });
 export type PairedPhone = z.output<typeof phoneSchema>;
 
-const phonesSchema = z.object({ phones: z.array(phoneSchema) });
+const phoneByHandSchema = z.object({
+  /** Names the phone in this server's lists for as long as it stays connected. */
+  id: safeCount(),
+  name: oneLine(maxPhoneNameLength),
+  /** What the phone says its key is. It tells phones apart and decides nothing about access. */
+  key: phonePublicKeySchema.optional(),
+});
+export type PhoneByHand = z.output<typeof phoneByHandSchema>;
+
+const phonesSchema = z.object({
+  phones: z.array(phoneSchema),
+  /** Phones connected now without a line that Whaleshark wrote. An earlier server leaves it out. */
+  byHand: z.array(phoneByHandSchema).optional(),
+});
+export type PhoneList = z.output<typeof phonesSchema>;
 
 const pairingAddressSchema = z.object({
   address: z.string().max(255),
@@ -146,8 +164,11 @@ export const phoneMethods = {
     params: z.object({ oneTimeKey: phonePublicKeySchema }),
     result: z.object({}),
   },
-  /** Sent by a phone once it is connected. A phone that has a name keeps it. */
-  "phones.introduce": { params: z.object({ name: z.string().max(1024) }), result: z.object({}) },
+  /** Sent by a phone once it is connected. A phone that has a name on its line keeps it. */
+  "phones.introduce": {
+    params: z.object({ name: z.string().max(1024), key: phonePublicKeySchema.optional() }),
+    result: z.object({}),
+  },
 };
 
 export const phoneEvents = {

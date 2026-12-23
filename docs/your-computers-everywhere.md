@@ -30,7 +30,7 @@ can do everything on that computer that you can.
 
 If the numbers differ, or the other device shows none, press **No, stop**. Nothing connects. If you
 pressed **Let in** already, open **Connections** in a desktop app that is connected to that computer,
-find the device under **Phones** and press **Remove**.
+open the row of the device under **Phones** and press **Remove**.
 
 A request ends after five minutes. Then press **Ask again**.
 
@@ -51,7 +51,7 @@ On the phone, press the three dots next to the computer.
 - When you remove a connection, the computer goes back to **Your other computers**.
 
 None of these takes away access. To do that, open **Connections** in a desktop app that is connected to
-the computer, find the device under **Phones**, and press **Remove**.
+the computer, open the row of the device under **Phones**, and press **Remove** next to the computer.
 
 ## When there is no Connect
 
