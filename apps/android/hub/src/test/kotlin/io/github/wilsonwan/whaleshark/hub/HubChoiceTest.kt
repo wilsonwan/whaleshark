@@ -1,0 +1,62 @@
+package io.github.wilsonwan.whaleshark.hub
+
+import io.github.wilsonwan.whaleshark.protocol.HubCursor
+import io.github.wilsonwan.whaleshark.protocol.NamedComputer
+import io.github.wilsonwan.whaleshark.saved.Settings
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HubChoiceTest {
+    @Test
+    fun aHubThatAnotherDeviceChoseIsOnlyAQuestion() = runTest {
+        val storage = MemoryStorage()
+        val (choice, shared) = choice(storage)
+        assertEquals(ChosenHub(), choice.state.value)
+        shared[Settings.hub] = KILN
+        assertEquals(KILN, choice.state.value.computer)
+        assertNull(choice.state.value.used)
+        choice.setAside()
+        assertTrue(choice.state.value.setAside)
+        choice.confirm()
+        assertEquals(KILN, choice.state.value.used)
+        shared[Settings.hub] = LAMP
+        assertEquals(ChosenHub(LAMP), choice.state.value)
+        shared[Settings.hub] = KILN
+        assertNull("an earlier answer does not come back", choice.state.value.used)
+    }
+
+    @Test
+    fun theAnswerAndThePlaceInTheNoticesOutliveTheApp() = runTest {
+        val storage = MemoryStorage()
+        val kept = MemoryStorage()
+        val (choice) = choice(storage, kept)
+        choice.choose(KILN)
+        choice.stay(false)
+        choice.cursor = HubCursor("an epoch", 12)
+        choice.leave(listOf(NamedComputer(LAMP, "Lamp")))
+        choice.removed = listOf(NamedComputer(DESK, "Desk"))
+        val later = choice(storage, kept).first
+        assertEquals(KILN, later.state.value.used)
+        assertFalse(later.state.value.stay)
+        assertEquals(HubCursor("an epoch", 12), later.cursor)
+        assertEquals(listOf(NamedComputer(LAMP, "Lamp")), later.left.value)
+        assertEquals(listOf(NamedComputer(DESK, "Desk")), later.removed)
+        later.choose(LAMP)
+        assertNull("another hub counts from the start", later.cursor)
+        later.forgetLeft()
+        assertEquals(emptyList<NamedComputer>(), choice(storage, kept).first.left.value)
+    }
+
+    @Test
+    fun aDamagedListIsEmpty() = runTest {
+        val storage = MemoryStorage(mutableMapOf("left" to "{", "removed" to "[]", "cursor" to "x"))
+        val (choice) = choice(storage)
+        assertEquals(emptyList<NamedComputer>(), choice.left.value)
+        assertEquals(emptyList<NamedComputer>(), choice.removed)
+        assertNull(choice.cursor)
+    }
+}

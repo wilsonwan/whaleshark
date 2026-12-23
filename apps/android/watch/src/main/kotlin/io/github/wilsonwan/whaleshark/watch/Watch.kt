@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.*
 private const val AUTOMATION_FAILED = "automation-failed"
 
 const val HOUR = 3_600_000L
+private const val REACH = 120_000L
 
 fun DirectorySnapshot.sessionData(id: String) = session(id)?.data as? EntityData.Session
 
@@ -35,8 +36,14 @@ class Watch {
 
     private val settling = mutableSetOf<String>()
     private var until: Long? = null
+    private var reachUntil: Long? = null
+
+    /** Whether the connection is only tried for a notice that came another way. */
+    val reaching
+        get() = reachUntil != null
+
     val deadline
-        get() = until ?: outage?.plus(HOUR)
+        get() = until ?: reachUntil ?: outage?.plus(HOUR)
 
     val active
         get() = pending || sessions.isNotEmpty()
@@ -49,8 +56,16 @@ class Watch {
         outage = since
     }
 
+    /** Waits a short while for a connection, unless it is waited for already. */
+    fun reach(now: Long) {
+        if (active) return
+        pending = true
+        reachUntil = now + REACH
+    }
+
     fun clear() {
         pending = false
+        reachUntil = null
         sessions = emptySet()
         outage = null
         finish()
@@ -64,6 +79,10 @@ class Watch {
     fun disconnected(now: Long): Boolean {
         finish()
         if (!active) return false
+        reachUntil?.let {
+            if (now >= it) clear()
+            return false
+        }
         val start = outage ?: now
         outage = start
         if (now - start < HOUR) return false
@@ -73,12 +92,14 @@ class Watch {
 
     fun connected(now: Long) {
         if (now >= (until ?: Long.MAX_VALUE)) finish()
+        if (now >= (reachUntil ?: Long.MAX_VALUE)) clear()
         outage = null
     }
 
     fun update(snapshot: DirectorySnapshot, wall: Long, now: Long, drain: Boolean) {
         connected(now)
         pending = false
+        reachUntil = null
         val next = watched(snapshot, wall)
         if (next.isNotEmpty() || !drain || now >= (until ?: Long.MAX_VALUE)) finish()
         else {

@@ -79,6 +79,7 @@ export const lucideIcons = {
   plug: "plug",
   plus: "plus",
   refreshCw: "refresh-cw",
+  router: "router",
   scanLine: "scan-line",
   settings: "settings",
   share2: "share-2",

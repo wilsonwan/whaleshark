@@ -369,7 +369,7 @@ class NoticesTest {
     private fun finished(asks: Boolean, name: String?, hidden: Boolean = false): Notification {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val line = SessionLine(SessionLineKind.ANSWER, "private answer.")
-        Notices(app, { asks }, { hidden })
+        Notices(app, { asks }) { hidden }
             .show(
                 "m",
                 name,
@@ -391,5 +391,112 @@ class NoticesTest {
         assertEquals("Finished", off.text(Notification.EXTRA_TEXT))
         assertEquals("machine · private project", off.text(Notification.EXTRA_SUB_TEXT))
         assertEquals("Finished", finished(true, null, true).text(Notification.EXTRA_TEXT))
+    }
+
+    private fun fromHub(
+        id: String,
+        session: String = "s",
+        machine: String = "computer",
+        cause: String = "needs-you",
+        to: Notices = notices,
+        directory: Cursor? = null,
+    ) {
+        val request = NoticeRequest("r", "approval").takeIf { cause == "needs-you" }
+        to.showFromHub(
+            NoticeDestination(machine, session),
+            "computer",
+            "kiln",
+            HubNotice.Standing(
+                SessionNotice(id, session, cause, request, 1),
+                "private title",
+                "private project",
+                "private text",
+            ),
+            directory,
+            silent = false,
+        )
+    }
+
+    private fun shown() = active.single { it.id == 1 }.notification
+
+    private fun text(name: String = Notification.EXTRA_TEXT) =
+        shown().extras.getCharSequence(name)?.toString()
+
+    @Test
+    fun aNoticeFromTheHubLooksLikeAnyOtherAndHasNoButtons() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        fromHub("1")
+        redacted(shown())
+        assertEquals("needs-you", shown().channelId)
+        assertEquals("private title", title(shown()))
+        assertEquals("private text", text())
+        assertEquals("kiln · private project", text(Notification.EXTRA_SUB_TEXT))
+        assertTrue(shown().actions.isNullOrEmpty())
+        assertEquals(
+            NoticeDestination("computer", "s"),
+            shadowOf(shown().contentIntent).savedIntent.opening()?.target,
+        )
+        notices.retain(setOf("m"))
+        assertEquals("a computer without a connection keeps its notices", 2, active.size)
+        notices.hideTexts()
+        assertEquals("Needs you: Approval", text())
+        Notices(app).ended("computer", "computer", NoticeSubject("s"))
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun appLockAndTheSwitchHoldForTheHubToo() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        fromHub("1", to = Notices(app) { true })
+        assertEquals("Session in private project", title(shown()))
+        assertEquals("Needs you: Approval", text())
+        fromHub("2", to = Notices(app, { false }))
+        assertEquals("private title", title(shown()))
+        assertEquals("Needs you: Approval", text())
+    }
+
+    @Test
+    fun theSameNoticeFromTheComputerItselfTakesTheHubsPlaceInSilence() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        fromHub("needs-you-s")
+        assertNotEquals(Notification.GROUP_ALERT_SUMMARY, shown().groupAlertBehavior)
+        notices.belong("computer", "m")
+        assertEquals(NoticeDestination("m", "s").tag, active.single { it.id == 1 }.tag)
+        val token = shown().extras.getString("token")
+        post("s", "needs-you")
+        assertEquals(token, shown().extras.getString("token"))
+        assertEquals("epoch", shown().extras.getString("epoch"))
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, shown().groupAlertBehavior)
+        notices.reconcile("m", snapshot("s", row.copy(unread = false)))
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun aListThatIsBehindDoesNotTakeAwayWhatTheHubBrought() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        var now = 0L
+        val timed = Notices(app, elapsed = { now })
+        val read = snapshot("s", row.copy(unread = false))
+        val later = read.copy(cursor = Cursor("epoch", 2))
+        fromHub("1", machine = "m", to = timed, directory = read.cursor)
+        now = 60_000
+        timed.reconcile("m", read)
+        assertEquals("nothing came over that connection since", 2, active.size)
+        fromHub("2", machine = "m", to = timed, directory = read.cursor)
+        timed.reconcile("m", later)
+        assertEquals("what comes may still be older", 2, active.size)
+        now += 10_001
+        timed.reconcile("m", later)
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun aComputerThatSendsMuchPushesOutOnlyItsOwn() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        post("mine")
+        repeat(40) { fromHub("$it", "s$it", cause = "finished") }
+        assertEquals(24, active.count { it.id == 1 })
+        assertTrue(active.any { it.tag == NoticeDestination("m", "mine").tag })
+        assertTrue(active.any { it.tag == NoticeDestination("computer", "s39").tag })
     }
 }

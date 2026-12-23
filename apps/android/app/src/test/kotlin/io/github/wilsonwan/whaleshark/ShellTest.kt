@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.hub.HubWay
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SessionState
@@ -49,6 +50,30 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+
+internal class ScriptedHubPhone : HubPhone {
+    override var exempt = false
+    var starts = 0
+    var alarms = 0
+    var awake = 0
+
+    override fun start() {
+        starts++
+    }
+
+    override fun wakeLater() {
+        alarms++
+    }
+
+    override fun wakeNoMore() {
+        alarms = 0
+    }
+
+    override fun stayAwake(): () -> Unit {
+        awake++
+        return { awake-- }
+    }
+}
 
 open class ScriptedApp : EndingApp() {
     override fun onCreate() {
@@ -96,6 +121,19 @@ open class ScriptedApp : EndingApp() {
             watchStarts++
             if (refuse) throw android.app.ForegroundServiceStartNotAllowedException("test")
         }
+
+    internal val hubPhone = ScriptedHubPhone()
+    internal var hubWay: HubWay = { awaitCancellation() }
+
+    override fun createHub(scope: kotlinx.coroutines.CoroutineScope) =
+        HubOwner(
+            this,
+            scope,
+            PreferencesStorage(OrderedPreferences("hub", scope, this)),
+            hubPhone,
+            { { work -> hubWay(work) } },
+            { elapsed },
+        )
 
     internal val panels = mutableMapOf<String, ServerPanel>()
 

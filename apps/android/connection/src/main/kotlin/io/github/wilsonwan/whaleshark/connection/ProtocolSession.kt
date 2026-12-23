@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
@@ -72,33 +73,31 @@ internal class ProtocolSession(
     appVersion: String,
     lastTransfer: Long = 0,
     visuals: VisualDrawing? = null,
+    features: List<String> =
+        listOfNotNull(
+            "dictation",
+            "dictation-engines",
+            "favorites",
+            GROWN_ITEMS,
+            Phones.FEATURE,
+            Phones.NAMES,
+            Computers.FEATURE,
+            "project-icons",
+            SESSION_LINKS,
+            IMAGE_READ,
+            SCHEDULES,
+            AUTOMATION_NOTICES,
+            AGENT_FIELDS,
+            GITHUB_SIGN_IN,
+            GITHUB_TOOL,
+            NEW_FOLDER,
+            GITHUB_REPOSITORIES,
+            SavedSettings.FEATURE,
+            Hub.FEATURE,
+            visuals?.let { VisualChecks.FEATURE },
+        ),
 ) {
-    private val client =
-        ClientConnection(
-            carrier::write,
-            appVersion,
-            listOfNotNull(
-                "dictation",
-                "dictation-engines",
-                "favorites",
-                GROWN_ITEMS,
-                Phones.FEATURE,
-                Phones.NAMES,
-                Computers.FEATURE,
-                "project-icons",
-                SESSION_LINKS,
-                IMAGE_READ,
-                SCHEDULES,
-                AUTOMATION_NOTICES,
-                AGENT_FIELDS,
-                GITHUB_SIGN_IN,
-                GITHUB_TOOL,
-                NEW_FOLDER,
-                GITHUB_REPOSITORIES,
-                SavedSettings.FEATURE,
-                visuals?.let { VisualChecks.FEATURE },
-            ),
-        )
+    private val client = ClientConnection(carrier::write, appVersion, features)
     private val checking = visuals?.let { VisualChecking(client, it, ::readPage) }
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)
@@ -114,13 +113,14 @@ internal class ProtocolSession(
     val isOpen: Boolean
         get() = client.state.value is ConnectionState.Open && !carrier.hasEnded
 
-    suspend fun start(directory: DirectoryStore): ConnectionState.Open? {
-        directory.follow(client)
+    /** Without a [directory] the server sends nothing that was not asked for. */
+    suspend fun start(directory: DirectoryStore?): ConnectionState.Open? {
+        directory?.follow(client)
         client.open()
         val open =
             client.state.first { it != ConnectionState.AwaitingHello } as? ConnectionState.Open
                 ?: return null
-        subscribe(directory)
+        if (directory != null) subscribe(directory)
         return open.takeIf { client.state.value is ConnectionState.Open }
     }
 
@@ -160,8 +160,8 @@ internal class ProtocolSession(
 
     suspend fun answerChecks() {
         for (check in checks) {
-            withTimeoutOrNull(PING_LIMIT) { ping() }
-                ?: end(
+            if (!answers())
+                end(
                     SessionEnd.PingUnanswered(
                         cutMessage(
                             "${name()} did not answer within ${PING_LIMIT.inWholeSeconds} seconds."
@@ -170,6 +170,9 @@ internal class ProtocolSession(
                 )
         }
     }
+
+    /** False when a `ping` got no reply in time. A connection that ended counts as answered. */
+    suspend fun answers() = withTimeoutOrNull(PING_LIMIT) { ping() } != null
 
     suspend fun answerVisualChecks() {
         checking?.answer()

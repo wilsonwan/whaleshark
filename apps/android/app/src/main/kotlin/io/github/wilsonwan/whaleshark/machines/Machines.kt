@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.connection.PairingResult
 import io.github.wilsonwan.whaleshark.connection.PersonPrompts
 import io.github.wilsonwan.whaleshark.connection.PhoneKeys
 import io.github.wilsonwan.whaleshark.connection.PhonePairing
+import io.github.wilsonwan.whaleshark.connection.QuietLine
 import io.github.wilsonwan.whaleshark.connection.SocketProbe
 import io.github.wilsonwan.whaleshark.connection.SshClient
 import io.github.wilsonwan.whaleshark.connection.SshlibClient
@@ -59,29 +60,33 @@ class Machines(
     val knownHosts by lazy { KnownHosts(folder) }
     private var visible = false
     internal var onVisibility: (Boolean) -> Unit = {}
+
+    /** Runs on a system thread. */
+    @Volatile internal var onNetworkChange: () -> Unit = {}
+    private val parts by lazy {
+        ConnectionParts(
+            client = client,
+            keys = phoneKeys,
+            knownHosts = knownHosts,
+            prompts = prompts,
+            vpn = vpn,
+            log = androidLog,
+            appVersion = BuildConfig.VERSION_NAME,
+            visuals = visuals,
+            phoneName = Build.MODEL,
+        )
+    }
     private val engine = lazy {
-        MachineConnections(
-                scope,
-                ConnectionParts(
-                    client = client,
-                    keys = phoneKeys,
-                    knownHosts = knownHosts,
-                    prompts = prompts,
-                    vpn = vpn,
-                    log = androidLog,
-                    appVersion = BuildConfig.VERSION_NAME,
-                    visuals = visuals,
-                    phoneName = Build.MODEL,
-                ),
-                android.os.SystemClock::elapsedRealtime,
-            )
-            .also { if (visible) it.appVisible() }
+        MachineConnections(scope, parts, android.os.SystemClock::elapsedRealtime).also {
+            if (visible) it.appVisible()
+        }
     }
     val connections by engine
 
     private val network =
         DefaultNetworkWatcher(connectivity) {
             if (engine.isInitialized()) connections.networkChanged()
+            onNetworkChange()
         }
     private val visibility =
         VisibilityWatcher(application, { setVisible(true) }, { setVisible(false) })
@@ -93,6 +98,9 @@ class Machines(
         }
         onVisibility(value)
     }
+
+    /** A connection that costs nothing while it is quiet, with only [features]. */
+    fun quietLine(features: List<String>) = QuietLine(parts, features)
 
     /** Checks each step to [address] as the person asked for it, telling [log] what it does. */
     suspend fun check(entry: MachineEntry, address: Address, log: ConnectionLog): AddressCheck =

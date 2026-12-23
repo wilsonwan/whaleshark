@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.saved
 
+import io.github.wilsonwan.whaleshark.protocol.Hub
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -93,6 +94,21 @@ object Settings {
             ::JsonPrimitive,
         )
     val conversationRead = word("conversation.read", "full", "full", "first")
+
+    /** The server that collects the notices of the others, or null for none. */
+    val hub =
+        Setting<String?>(
+            "hub.computer",
+            null,
+            { json ->
+                if (json is JsonNull) Known(null)
+                else
+                    (json as? JsonPrimitive)
+                        ?.takeIf { it.isString && Hub.isComputer(it.content) }
+                        ?.let { Known(it.content) }
+            },
+            { it?.let(::JsonPrimitive) ?: JsonNull },
+        )
 
     /** As an earlier version of the desktop app kept them, each for one computer. */
     val dictationCloud = yesNo("dictation.cloud", false)

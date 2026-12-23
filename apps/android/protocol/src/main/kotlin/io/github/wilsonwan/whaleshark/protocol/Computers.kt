@@ -30,7 +30,21 @@ data class ListedKey(val type: String, val encoded: String) {
     }
 }
 
-data class ListedAddress(val address: String, val port: Int)
+data class ListedAddress(val address: String, val port: Int) {
+    companion object {
+        fun isHost(text: String) = hosts.matches(text)
+    }
+}
+
+private val users = Regex("[A-Za-z0-9_][A-Za-z0-9_.@+-]{0,63}")
+private val hosts = Regex("[A-Za-z0-9._:][A-Za-z0-9._:-]{0,252}")
+
+internal fun Fields.user(key: String) = matching(key, users)
+
+internal fun Fields.addresses(key: String) =
+    list(key, max = MAX_LISTED_ADDRESSES) {
+        ListedAddress(it.matching("address", hosts), it.port("port"))
+    }
 
 /**
  * What a computer says about itself, so that a device that never saw it can connect to it. It holds
@@ -68,9 +82,6 @@ data class ListedComputer(
     }
 
     companion object {
-        private val users = Regex("[A-Za-z0-9_][A-Za-z0-9_.@+-]{0,63}")
-        private val hosts = Regex("[A-Za-z0-9._:][A-Za-z0-9._:-]{0,252}")
-
         fun isUser(text: String) = users.matches(text)
 
         internal fun read(data: Fields) =
@@ -80,10 +91,8 @@ data class ListedComputer(
                 data.optional("icon", ::readString)?.also {
                     if (it.length > MAX_ICON_LENGTH) invalid(data.at("icon"), "too long")
                 },
-                data.matching("user", users),
-                data.list("addresses", max = MAX_LISTED_ADDRESSES) {
-                    ListedAddress(it.matching("address", hosts), it.port("port"))
-                },
+                data.user("user"),
+                data.addresses("addresses"),
                 data.list("hostKeys", max = MAX_LISTED_KEYS, read = ListedKey::read),
                 if ("closed" in data.json) data.plainName("closed", MAX_CLOSED_LENGTH) else null,
             )

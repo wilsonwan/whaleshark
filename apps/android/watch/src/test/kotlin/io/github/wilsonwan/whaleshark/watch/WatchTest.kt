@@ -41,6 +41,29 @@ class WatchTest {
     }
 
     @Test
+    fun reachingAComputerForANoticeEndsSoonAndWithoutAWord() {
+        val watch = Watch()
+        watch.reach(1000)
+        assertTrue(watch.held && watch.reaching)
+        assertEquals(121_000L, watch.deadline)
+        assertFalse(watch.disconnected(120_999))
+        assertTrue(watch.held)
+        assertFalse(watch.disconnected(121_000))
+        assertFalse(watch.held)
+        watch.reach(200_000)
+        watch.connected(320_000)
+        assertFalse(watch.held)
+        watch.reach(400_000)
+        watch.update(directory(asking), 0, 401_000, true)
+        assertFalse(watch.reaching)
+        assertEquals(setOf("s"), watch.sessions)
+        watch.reach(402_000)
+        assertFalse(watch.reaching)
+        assertFalse(watch.disconnected(402_000))
+        assertTrue(watch.disconnected(402_000 + HOUR))
+    }
+
+    @Test
     fun deadlineUsesElapsedEvenWithNoWallTimeChange() {
         val watch = Watch()
         fun update(row: EntityData.Session, now: Long) = watch.update(directory(row), 0, now, true)

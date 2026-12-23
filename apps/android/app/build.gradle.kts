@@ -245,6 +245,7 @@ dependencies {
     implementation(project(":watch"))
     implementation(project(":saved"))
     implementation(project(":computers"))
+    implementation(project(":hub"))
     implementation(project(":setup"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)

@@ -37,7 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
-private class PreferencesStorage(private val file: OrderedPreferences) : SettingsStorage {
+internal class PreferencesStorage(private val file: OrderedPreferences) : SettingsStorage {
     override suspend fun load() =
         file
             .read { stored ->
