@@ -516,8 +516,11 @@ export class OpenCodeSession {
     if (this.closed || this.#turn?.stopping) return;
     await this.#mcp.check(this.#server.http);
     if (this.closed || this.#turn?.stopping) return;
+    if (this.#id) {
+      await this.#replace(this.#mode);
+      return this.#mcp.notify();
+    }
     this.#mcp.notify();
-    if (this.#id) return this.#replace(this.#mode);
     const { http } = this.#server;
     const { reference, folder } = this.#open;
     const response =
@@ -1183,7 +1186,7 @@ export class OpenCodeSession {
     this.#models.updated();
     this.#closed = true;
     this.#server.http.close();
-    this.#processClosing = true;
+    this.#processClosing = !this.#server.process.exited;
     await this.#server.process.close();
     this.#finishFailure();
   }
@@ -1212,6 +1215,10 @@ class OpenCodeAdapterSession implements AdapterSession {
     this.#open = open;
     this.#connect = connect;
     this.#mode = open.mode;
+  }
+
+  get closing(): boolean {
+    return this.#closing !== undefined || this.#connection?.closed === true;
   }
 
   startTurn(text: string, attachments: readonly AdapterAttachment[]) {

@@ -392,6 +392,8 @@ interface Turn {
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
   startedIn?: AdapterSession;
+  /** What an agent of an earlier turn was given and has not reacted to yet. */
+  untaken?: TurnInput;
   suggestion?: string;
   step: StepText;
   record: TurnRecord;
@@ -496,6 +498,21 @@ const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
   "item-changed",
   "text-appended",
 ]);
+
+/** What an agent may still report about itself or an earlier turn after it was given a new one. */
+function besideTheTurn(event: AdapterEvent): boolean {
+  switch (event.type) {
+    case "commands":
+    case "context":
+    case "limits":
+    case "prompt-suggestion":
+      return true;
+    case "usage":
+      return event.late === true;
+    default:
+      return false;
+  }
+}
 
 /**
  * Every change to a session is one transaction, and the directory changes after it committed.
@@ -3011,8 +3028,9 @@ export class Sessions implements ToolSessions {
     }
     if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
     let outcome: TurnOutcome | undefined;
+    let opened = live.adapter;
+    turn.untaken = opened && input;
     try {
-      let opened = live.adapter;
       if (opened === undefined) {
         const generation = ++live.generation;
         live.referenceReported = false;
@@ -3144,10 +3162,11 @@ export class Sessions implements ToolSessions {
           prompt = handover + "\n\n" + prompt;
           turn.handover = pendingHandover;
         }
+        const taker = opened;
         await turn.record.step("send_message", async () =>
-          opened.startTurn(prompt, this.#handed(input.attachments)),
+          taker.startTurn(prompt, this.#handed(input.attachments)),
         );
-        if (live.turn !== turn) return;
+        if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
         for (const entry of live.queue) {
           if (entry.kind === "steer")
@@ -3161,7 +3180,7 @@ export class Sessions implements ToolSessions {
         }
       }
     } catch (error) {
-      if (this.#closed || live.turn !== turn) return;
+      if (this.#closed || live.turn !== turn || live.adapter !== opened) return;
       outcome = turn.stop
         ? { kind: "stopped" }
         : {
@@ -3179,6 +3198,15 @@ export class Sessions implements ToolSessions {
     this.#guard(() => this.#settle(live, settled));
   }
 
+  #restart(live: Live, turn: Turn, input: TurnInput): void {
+    this.#options.log(
+      `The agent of session ${live.record.id} ended before it took its turn, so a new agent gets it`,
+    );
+    turn.startedIn = undefined;
+    turn.told.clear();
+    this.#begin(live, turn, this.adapter(live.record.agent), input).catch(this.#escalate);
+  }
+
   #report(live: Live, generation: number, event: AdapterEvent): void {
     if (generation !== live.generation) return;
     if (live.takesOnlyItems ? !itemEvents.has(event.type) : this.#closed) return;
@@ -3188,11 +3216,14 @@ export class Sessions implements ToolSessions {
   #apply(live: Live, event: AdapterEvent): void {
     const now = this.#clock.now();
     const turn = live.turn;
+    const untaken = turn?.untaken;
+    if (turn && !besideTheTurn(event)) turn.untaken = undefined;
     switch (event.type) {
       case "exited": {
         if (event.notice) this.#notice(live, live.secrets.scrub(event.notice));
         this.#cancelIdle(live);
         this.#forgetAdapter(live);
+        if (turn && untaken && !turn.stop) return this.#restart(live, turn, untaken);
         if (turn) {
           this.#settle(
             live,
@@ -3205,6 +3236,10 @@ export class Sessions implements ToolSessions {
       }
       case "turn-ended": {
         if (!turn) return this.#drop(live, "a turn end while no turn runs");
+        if (event.untaken && untaken && !turn.stop) {
+          turn.untaken = untaken;
+          return;
+        }
         if (event.usagePending) live.pendingResult = live.usageTurn;
         if (turn.stop) return this.#settle(live, { kind: "stopped" });
         if (event.outcome === "failed") {

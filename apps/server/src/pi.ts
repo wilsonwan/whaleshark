@@ -204,6 +204,9 @@ async function startPi(
   }
 
   return {
+    get closing() {
+      return closing !== undefined;
+    },
     startTurn: (text, attachments) => conversation.start(text, attachments),
     interrupt: () => conversation.interrupt(),
     steer: (key, text, attachments) => conversation.steer(key, text, attachments),

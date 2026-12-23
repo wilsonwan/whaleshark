@@ -136,7 +136,7 @@ type Write = { line: string } & (
 export class PiRpc {
   #input: Writable;
   #clock: SessionClock;
-  #failed: () => void;
+  #failed: (inputEnded: boolean) => void;
   #pending = new Map<string, Pending>();
   #next = 0;
   #queue: Write[] = [];
@@ -144,7 +144,7 @@ export class PiRpc {
   #drainTimer?: unknown;
   #state: "open" | "ending" | "closed" = "open";
 
-  constructor(input: Writable, clock: SessionClock, failed: () => void) {
+  constructor(input: Writable, clock: SessionClock, failed: (inputEnded: boolean) => void) {
     this.#input = input;
     this.#clock = clock;
     this.#failed = failed;
@@ -220,7 +220,7 @@ export class PiRpc {
     while (!this.#blocked && this.#queue.length) {
       const { line, expires } = this.#queue.shift()!;
       if (expires !== undefined && this.#clock.now() >= expires) continue;
-      if (!this.#input.writable) return this.#fail();
+      if (!this.#input.writable) return this.#fail(true);
       if (!this.#input.write(line)) {
         this.#blocked = true;
         this.#input.once("drain", () => {
@@ -266,9 +266,9 @@ export class PiRpc {
     if (pending?.timer !== undefined) this.#clock.clearTimeout(pending.timer);
   }
 
-  #fail() {
+  #fail(inputEnded = false) {
     this.close();
-    this.#failed();
+    this.#failed(inputEnded);
   }
 
   close(mode: "drain" | "discard" = "discard") {

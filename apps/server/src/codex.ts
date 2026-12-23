@@ -50,7 +50,14 @@ import { codexWriter } from "./codex-title.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import { CodexSuggestions } from "./codex-suggestions.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
-import { CodexAnswerError, CodexRpc, countCodexDrop, isFields, type Fields } from "./codex-rpc.ts";
+import {
+  CodexAnswerError,
+  CodexEndedError,
+  CodexRpc,
+  countCodexDrop,
+  isFields,
+  type Fields,
+} from "./codex-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import { UntrustedError } from "./untrusted.ts";
 
@@ -234,6 +241,7 @@ interface Turn {
   compact?: { timer?: unknown; candidate?: string };
   id: string | undefined;
   interrupt: "none" | "asked" | "sent";
+  untaken?: true;
 }
 
 class CodexSession implements AdapterSession {
@@ -424,7 +432,10 @@ class CodexSession implements AdapterSession {
     this.#turn = turn;
     for (const text of this.#notices.splice(0)) this.#notice(text);
     turn.starting = this.#run(turn, text, attachments).catch((error: unknown) => {
-      if (this.#turn === turn) this.#giveUp(this.#failureOf(error));
+      if (this.#turn !== turn) return;
+      if (!this.#failure && turn.id === undefined && error instanceof CodexEndedError)
+        turn.untaken = true;
+      this.#giveUp(this.#failureOf(error));
     });
   }
 
@@ -974,7 +985,13 @@ class CodexSession implements AdapterSession {
       this.#mapping.turnRefused(this.#turn?.interrupt === "none" ? "Compaction failed" : undefined);
     const failure = this.#failure ?? (this.#initialized ? undefined : notStartedText);
     if (this.#turn !== undefined && failure !== undefined) {
-      this.#report({ type: "turn-ended", outcome: "failed", error: failure });
+      const { untaken } = this.#turn;
+      this.#report({
+        type: "turn-ended",
+        outcome: "failed",
+        error: failure,
+        ...(untaken && { untaken }),
+      });
     }
     this.#report({ type: "exited", ...exit });
     this.#tools?.end();
