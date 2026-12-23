@@ -108,6 +108,7 @@ const defaultSettings = {
   onlyHere: [],
   promptSuggestions: true,
   keepAwake: true,
+  keepRecord: true,
 };
 
 const sessionCount = async (client: ProtocolClient) =>

@@ -6,6 +6,8 @@ import { plainText } from "./clean-text.ts";
 import type { EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { agentEnvironment, type AgentVariablesReader } from "./variables.ts";
+import { genAi } from "./record/genai.ts";
+import { errorType, known, record, type Span } from "./record/index.ts";
 import { agentTitle, prefix, sharesScripts } from "./session-title.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -52,6 +54,7 @@ interface TitleJob {
   write: NonNullable<AgentAdapter["title"]>;
   agent: string | undefined;
   deadline: number;
+  queued: number;
   controller: AbortController;
 }
 
@@ -145,7 +148,15 @@ export class TitleQueue {
       "complete" in result
         ? cleanUpDeadline(startedAt, result.finishDeadline)
         : startedAt + timeoutMs;
-    const job: TitleJob = { result, text, write, agent, deadline, controller };
+    const job: TitleJob = {
+      result,
+      text,
+      write,
+      agent,
+      deadline,
+      queued: this.#options.clock.now(),
+      controller,
+    };
     if ("complete" in result) {
       const cancel = () => {
         this.#waiting.delete(job);
@@ -247,7 +258,28 @@ export class TitleQueue {
     this.#scheduleCheck();
   }
 
-  async #run(job: TitleJob): Promise<void> {
+  #run(job: TitleJob): Promise<void> {
+    const { result } = job;
+    return record.time(
+      "short_text",
+      {
+        "whaleshark.short_text":
+          "session" in result
+            ? "title"
+            : "complete" in result
+              ? "clean_up"
+              : urgent(job)
+                ? "branch_name"
+                : "pull_request",
+        [genAi.agent]: known(genAi.agent, job.agent),
+        [genAi.conversation]: "session" in result ? result.session : undefined,
+        "whaleshark.queued": Math.max(0, this.#options.clock.now() - job.queued) / 1000,
+      },
+      (span) => this.#write(job, span),
+    );
+  }
+
+  async #write(job: TitleJob, span: Span): Promise<void> {
     const { log, environment, variables, dataDir, processes } = this.#options;
     const { signal } = job.controller;
     const { result } = job;
@@ -285,8 +317,9 @@ export class TitleQueue {
       } finally {
         await rm(folder, { recursive: true, force: true });
       }
-    } catch {
+    } catch (error) {
       if (this.#current(job)) {
+        span.set({ "whaleshark.outcome": "failed", "error.type": errorType(error) });
         if ("complete" in result) result.complete("failed");
         else if ("resolve" in result) result.resolve(undefined);
         else log(`The agent could not write the title of session ${result.session}`);
@@ -294,6 +327,7 @@ export class TitleQueue {
       return;
     }
     if (!this.#current(job)) return;
+    span.set({ "whaleshark.outcome": "done" });
     if ("complete" in result) return result.complete({ answer });
     if ("resolve" in result) return result.resolve(answer);
     this.applyGenerated(result.session, job.text, answer);

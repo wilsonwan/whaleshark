@@ -11,6 +11,7 @@ import {
   type Version,
 } from "./agent-versions.ts";
 import { MethodError } from "./method-error.ts";
+import { known, record, type Span } from "./record/index.ts";
 import type { SessionClock } from "./timeline.ts";
 
 /** Git's version in Ubuntu 22.04. */
@@ -200,14 +201,25 @@ class GitRunner {
     this.#options = options;
   }
 
-  async run(command: GitCommand): Promise<GitOutput> {
+  run(command: GitCommand): Promise<GitOutput> {
+    return record.time(
+      "git",
+      { "whaleshark.git.command": known("whaleshark.git.command", gitCommandOf(command.args)) },
+      (span) => this.#run(command, span),
+    );
+  }
+
+  async #run(command: GitCommand, span: Span): Promise<GitOutput> {
     const { clock } = this.#options;
     const timedOut = () =>
       new MethodError(
         errorCode.timedOut,
         `Git did not answer within ${command.timeLimitMs / 1000} seconds.`,
       );
-    if (command.signal?.aborted) throw command.signal.reason;
+    if (command.signal?.aborted) {
+      span.end({ "whaleshark.outcome": "cancelled" });
+      throw command.signal.reason;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     let outside: { reason: unknown } | undefined;
@@ -215,6 +227,7 @@ class GitRunner {
     const endFromOutside = () => {
       if (signal.aborted) return;
       outside = { reason: command.signal?.reason };
+      span.end({ "whaleshark.outcome": "cancelled" });
       controller.abort();
     };
     command.signal?.addEventListener("abort", endFromOutside, { once: true });
@@ -223,7 +236,9 @@ class GitRunner {
     const timer = remaining > 0 ? clock.setTimeout(() => controller.abort(), remaining) : undefined;
     try {
       if (signal.aborted) throw ended();
+      const asked = clock.now();
       await this.#acquire(signal, ended);
+      span.set({ "whaleshark.queued": (clock.now() - asked) / 1000 });
       try {
         const environment = await untilAborted(this.#options.environment(), signal, ended);
         const env = gitEnvironment(environment);
@@ -234,12 +249,14 @@ class GitRunner {
         }
         if (clock.now() >= command.startedAt + command.timeLimitMs) throw timedOut();
         command.check?.();
-        return await runGit(
+        const output = await runGit(
           command,
           command.indexFile ? { ...env, GIT_INDEX_FILE: command.indexFile } : env,
           signal,
           ended,
         );
+        span.set({ "process.exit.code": output.code ?? undefined });
+        return output;
       } finally {
         this.#release();
       }
@@ -317,6 +334,11 @@ class GitRunner {
       this.#reading = undefined;
     }
   }
+}
+
+/** Git's own command: the first argument that is no option and no value of `-c`. */
+function gitCommandOf(args: readonly string[]): string | undefined {
+  return args.find((arg, index) => !arg.startsWith("-") && args[index - 1] !== "-c");
 }
 
 function unavailable(message: string): MethodError {

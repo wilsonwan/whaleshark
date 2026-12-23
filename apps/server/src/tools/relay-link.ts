@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
 import { HttpTransport, type HttpOptions } from "./http-transport.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
+import { genAi } from "../record/genai.ts";
+import { known, record, type Attributes, type Span } from "../record/index.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   LinkBuffers,
@@ -35,6 +37,7 @@ export function refuse(res: RelayAnswer, id: Id, message: string) {
 }
 
 interface Request {
+  span?: Span;
   method: string;
   progress?: string;
   timer: unknown;
@@ -52,6 +55,8 @@ interface Options {
   established?: () => void;
   ended: () => void;
   refused: (limit: string) => void;
+  /** What the record says of each request. */
+  about?: Attributes;
 }
 
 function key(id: Id) {
@@ -260,6 +265,11 @@ export class RelayLink {
       if (!releaseId) return refuse(res, id, badLink);
       const stream = this.#stream(res);
       const request: Request = {
+        span: record.start(
+          "mcp",
+          { ...this.#options.about, [genAi.mcpMethod]: known(genAi.mcpMethod, method) },
+          { root: true },
+        ),
         method: method === "initialize" || method === "tools/list" ? method : "other",
         progress: message.progress === undefined ? undefined : key(message.progress),
         stream,
@@ -348,6 +358,7 @@ export class RelayLink {
   #finish(map: Map<Id, Request>, id: Id) {
     const request = map.get(id);
     if (!request) return;
+    request.span?.end({ "whaleshark.outcome": "cancelled" });
     request.releaseId?.();
     this.#options.clock.clearTimeout(request.timer);
     map.delete(id);
@@ -399,6 +410,10 @@ export class RelayLink {
         return;
       }
       if (!validResult(target.method, result)) return this.close();
+      target.span?.end({
+        "whaleshark.outcome": result ? "done" : "failed",
+        "error.type": result ? (result.isError === true ? "tool_failed" : undefined) : "mcp_error",
+      });
       const stream = target.stream;
       if (!stream) {
         this.#finish(this.#client, id);
@@ -497,6 +512,7 @@ export class RelayLink {
     this.#seenClient.clear();
     this.#seenServer.clear();
     for (const [id, request] of this.#client) {
+      request.span?.end({ "whaleshark.outcome": "failed", "error.type": "mcp_link_ended" });
       this.#finish(this.#client, id);
       if (!request.stream) continue;
       const res = request.stream.stream as RelayAnswer;

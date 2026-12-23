@@ -30,6 +30,7 @@ import { ExitError, exitCode, osReason } from "./exit.ts";
 import { log } from "./log.ts";
 import { runMigrations } from "./migrate.ts";
 import { latestVersion, type Migration } from "./migrations.ts";
+import { MeasuredDatabase } from "./record/statements.ts";
 
 export interface StorageOptions {
   /** The data folder, by its real path. The caller holds its lock. */
@@ -69,7 +70,7 @@ export async function openStorage(options: StorageOptions): Promise<Storage> {
 
   let db: DatabaseSync;
   try {
-    db = openDatabase(path);
+    db = openDatabase(path, MeasuredDatabase);
   } catch (error) {
     throw openFailure(error, path, `open the database ${path}`, backupNote);
   }

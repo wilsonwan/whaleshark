@@ -67,6 +67,8 @@ import { ProjectIcons } from "./project-icons.ts";
 import { clientProject, Projects } from "./projects.ts";
 import { ProjectRemovals } from "./project-removal.ts";
 import { RawLog } from "./raw-log.ts";
+import { genAi } from "./record/genai.ts";
+import { known, record } from "./record/index.ts";
 import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
@@ -322,6 +324,7 @@ function serverHandlers(
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
       if (params.keepAwake !== undefined) awake?.update();
+      if (params.keepRecord !== undefined) record.keep(params.keepRecord);
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
       if (params.agentPreferences !== undefined) {
         variables.prune();
@@ -724,13 +727,30 @@ function serverHandlers(
       activeSender(params);
     }
   }
-  async function start(params: ParsedParams<"sessions.start">) {
-    await checkStart(params);
+  const start = (params: ParsedParams<"sessions.start">) =>
+    record.time(
+      "start_session",
+      {
+        [genAi.agent]: known(genAi.agent, params.agent),
+        [genAi.model]: params.model,
+        "whaleshark.project.id": params.project,
+      },
+      async (span) => {
+        const started = await startSession(params);
+        span.set({ [genAi.conversation]: started.session.id });
+        return started;
+      },
+    );
+  async function startSession(params: ParsedParams<"sessions.start">) {
+    await record.time("step", { "whaleshark.step": "check_agent" }, () => checkStart(params));
     const delivery = scheduled(params);
     if (delivery?.validateFolder) await delivery.validateFolder();
     activeSender(params);
     const { worktree } = params;
-    if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
+    if (worktree !== undefined)
+      return record.time("step", { "whaleshark.step": "worktree" }, () =>
+        sessionWorktrees.start({ ...params, worktree }),
+      );
     return sessions.start(params);
   }
   function send(params: ParsedParams<"sessions.send">) {
@@ -781,6 +801,8 @@ function serverHandlers(
     send,
   });
   settings.load();
+  record.describe({ "whaleshark.server.id": readServerId(parts.db) });
+  record.keep(settings.values.keepRecord ?? true);
   variables.changed();
   parts.machine.setDisplay({
     name: settings.values.displayName,

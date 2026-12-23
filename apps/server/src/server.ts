@@ -18,6 +18,9 @@ import { Machine, type HostNameSetup } from "./machine.ts";
 import type { Handlers, ServerParts } from "./methods.ts";
 import type { Migration } from "./migrations.ts";
 import { socketFileName } from "./paths.ts";
+import { known, record, type Attributes } from "./record/index.ts";
+import { startPulse } from "./record/pulse.ts";
+import type { StepName } from "./record/attributes.ts";
 import {
   checkSocketPathLength,
   clearStaleSocket,
@@ -68,11 +71,31 @@ export async function runServer(dataDir: string, setup: ServerSetup): Promise<ne
   // keeps the signal harmless even if that flag were left out.
   process.on("SIGUSR1", () => {});
 
+  record.gather(aboutThisServer());
+  const run = record.start("server_run", { "process.pid": process.pid });
   log(`Starting the server, pid ${process.pid}, data folder ${dataDir}`);
-  const started = await start(dataDir, setup, () => pendingSignal).catch(fail);
+  const started = await record
+    .run(run, () =>
+      record.time("server_start", {}, () => start(dataDir, setup, () => pendingSignal)),
+    )
+    .catch(fail);
   running = started;
   if (pendingSignal) started.stop(pendingSignal);
   return new Promise<never>(() => {});
+}
+
+const step = <T>(name: StepName, work: () => T) =>
+  record.time("step", { "whaleshark.step": name }, work);
+
+function aboutThisServer(): Attributes {
+  return {
+    "service.name": "whaleshark-server",
+    "service.version": serverApp.version,
+    "os.type": known("os.type", process.platform),
+    "host.arch": known("host.arch", process.arch === "x64" ? "amd64" : process.arch),
+    "process.runtime.name": "nodejs",
+    "process.runtime.version": process.versions.node,
+  };
 }
 
 /**
@@ -97,6 +120,11 @@ export function fail(error: unknown): never {
 
 function exitWith(code: number): never {
   log(`Exiting with code ${code}`);
+  record.closeNow({
+    "whaleshark.outcome": "failed",
+    "error.type": "server_exited",
+    "process.exit.code": code,
+  });
   process.exit(code);
 }
 
@@ -109,14 +137,17 @@ async function start(
   { migrations, handlers, hostName, clock = systemSessionClock, outputLimits }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
 ): Promise<Running> {
-  const realDataDir = prepareDataDir(dataDir);
+  const realDataDir = step("data_folder", () => prepareDataDir(dataDir));
   const socketPath = join(realDataDir, socketFileName);
   checkSocketPathLength(socketPath);
   const uid = process.getuid?.();
   if (uid === undefined) throw new Error("The server runs only on Linux");
-  const lock = await acquireLock(uid, realDataDir);
+  const lock = await step("lock", () => acquireLock(uid, realDataDir));
+  record.useFolder({ dataDir: realDataDir, uid, log });
   const stopRequested = () => pendingSignal() !== undefined;
-  const storage = await openStorage({ dataDir: realDataDir, uid, migrations, stopRequested });
+  const storage = await step("database", () =>
+    openStorage({ dataDir: realDataDir, uid, migrations, stopRequested }),
+  );
   const { db } = storage;
   if (storage.stopped || (await stopSeen(stopRequested))) {
     log(`Stopping after ${pendingSignal() ?? "a signal"}, before listening`);
@@ -126,13 +157,17 @@ async function start(
     process.exit(exitCode.stopped);
   }
   const recordsFolder = prepareRecordsFolder(realDataDir);
-  await endLeftoverAgents({ folder: recordsFolder, log, clock });
-  await recoverClones(realDataDir);
-  await removeEmptyTitleFolders(realDataDir).catch(() =>
-    log("Could not check for empty session title folders"),
+  await step("leftover_agents", () => endLeftoverAgents({ folder: recordsFolder, log, clock }));
+  await step("clones", () => recoverClones(realDataDir));
+  await step("title_folders", () =>
+    removeEmptyTitleFolders(realDataDir).catch(() =>
+      log("Could not check for empty session title folders"),
+    ),
   );
   const processes = new AgentRecords({ folder: recordsFolder, log });
-  const tools = await ToolsEndpoint.open({ log, version: serverApp.version });
+  const tools = await step("tools_endpoint", () =>
+    ToolsEndpoint.open({ log, version: serverApp.version }),
+  );
   await clearStaleSocket(socketPath, realDataDir);
   const directory = new Directory();
   log(`Started the directory, epoch ${directory.epoch}`);
@@ -147,25 +182,28 @@ async function start(
     ...outputLimits,
     app: serverApp,
     log,
-    handlers: handlers({
-      directory,
-      db,
-      dataDir: realDataDir,
-      home: homedir(),
-      uid,
-      log,
-      onStop: (close) => stopWork.push(close),
-      fail,
-      processes,
-      tools,
-      machine,
-    }),
+    handlers: step("sessions", () =>
+      handlers({
+        directory,
+        db,
+        dataDir: realDataDir,
+        home: homedir(),
+        uid,
+        log,
+        onStop: (close) => stopWork.push(close),
+        fail,
+        processes,
+        tools,
+        machine,
+      }),
+    ),
     escalate: (error) => {
       if (isDamageError(error) || isStorageError(error)) fail(error);
     },
   });
   const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
-  const listener = await listen(socketPath, (socket) => pool.accept(socket));
+  const listener = await step("socket", () => listen(socketPath, (socket) => pool.accept(socket)));
+  const stopPulse = startPulse();
   log(`Listening on ${socketPath}`);
 
   const isOurs = () => sameFile(socketIdentity(socketPath), listener.identity);
@@ -191,10 +229,15 @@ async function start(
       log(`Stopping after ${signal}`);
       clearInterval(watch);
       stopWatchingMachine();
+      stopPulse();
       const toolsStopped = tools.stop();
       stopListener(listener, pool, socketPath, isOurs);
-      void finishWork([...stopWork, () => toolsStopped], clock).then(() => {
+      void finishWork([...stopWork, () => toolsStopped], clock).then(async () => {
         closeDatabase(db, storage.path);
+        await record.close({
+          "whaleshark.outcome": "stopped",
+          "process.exit.signal": signal,
+        });
         lock.close();
         log("Stopped");
         process.exit(exitCode.stopped);

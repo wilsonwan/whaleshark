@@ -137,6 +137,7 @@ describe("on the real server", () => {
           onlyHere: [],
           promptSuggestions: true,
           keepAwake: true,
+          keepRecord: true,
         },
       },
       {

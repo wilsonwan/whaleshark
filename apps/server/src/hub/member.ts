@@ -14,6 +14,7 @@ import type { Directory } from "../directory.ts";
 import { isSystemError, osReason } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
 import { publicKeyOf } from "../phones/key-lines.ts";
+import { hubChanged } from "../record/hub.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   deliver as deliverOverSsh,
@@ -247,7 +248,10 @@ export class Member {
     }
     if (running.signal.aborted) return;
     this.#running = undefined;
-    if (this.#last?.delivery !== delivery) log(`Handing notices to the hub: ${delivery}`);
+    if (this.#last?.delivery !== delivery) {
+      log(`Handing notices to the hub: ${delivery}`);
+      hubChanged("notices", delivery);
+    }
     this.#last = { delivery, at: clock.now() };
     if (way.addresses[0] !== before) this.#save();
     if (delivery === "taken") {

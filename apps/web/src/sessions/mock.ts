@@ -302,6 +302,7 @@ export const sampleSettings: MachineSettings = {
   onlyModels: {},
   promptSuggestions: true,
   keepAwake: true,
+  keepRecord: true,
   onlyHere: [],
 };
 

@@ -90,9 +90,11 @@ const toolAgent = z.strictObject({
   thinkingLevel: thinkingLevelIdSchema.meta({ maxLength: maxThinkingLevelIdLength }).nullable(),
 });
 
+const { keepRecord: _, ...settingsForAgents } = settingsUpdateParamsSchema.shape;
+
 const values = z
   .strictObject({
-    ...settingsUpdateParamsSchema.shape,
+    ...settingsForAgents,
     defaultPermissionMode: permissionModeSchema.meta({ maxLength: maxModeIdLength }).optional(),
     defaultProjectTrust: projectTrustSchema.meta({ maxLength: 9 }).optional(),
     branchPrefix: branchPrefixSchema.meta({ maxLength: maxBranchPrefixBytes }).optional(),

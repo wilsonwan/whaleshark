@@ -81,6 +81,7 @@ describe("the defaults", () => {
       onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
+      keepRecord: true,
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual({
@@ -131,6 +132,7 @@ describe("an update", () => {
       onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
+      keepRecord: true,
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -166,6 +168,7 @@ describe("an update", () => {
           onlyHere: [],
           promptSuggestions: true,
           keepAwake: true,
+          keepRecord: true,
         },
       },
     ]);
@@ -202,6 +205,7 @@ describe("an update", () => {
       onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
+      keepRecord: true,
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update("person", { defaultProjectTrust: "ask" });
@@ -257,6 +261,7 @@ describe("an update", () => {
       onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
+      keepRecord: true,
     });
     expect(next.logs).toEqual([]);
   });

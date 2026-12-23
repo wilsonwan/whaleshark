@@ -19,12 +19,30 @@ your own computers.
   your computers, it sees which device reaches which computer, when and how much, and never what.
 - The private half of the phone's key stays on the phone. The desktop app's own key stays in its data folder.
 - Whaleshark collects no usage statistics and sends no crash reports.
+- Each computer keeps [a record of what happened](#the-record-of-what-happened) for itself.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
   sound goes no further.
 - **Read aloud** with **A model on a computer** sends the text to the computer you choose and no
   further.
 - **Read aloud** with the phone's own voice stays on the phone, unless you choose a voice marked
   **Online**.
+
+## The record of what happened
+
+The server keeps a record of what it did and how long that took, so that you can find out why
+something was slow or failed. It is on by default because it never leaves the computer.
+
+- **Where:** in the folder `~/.whaleshark/record` on the computer with the server. Only your user can
+  read it.
+- **What is in it:** times, sizes, counts, outcomes and error codes, the agent, the model, the kind of
+  tool, such as "ran a command that tests", the version of Whaleshark and of the system, and ids that
+  Whaleshark made.
+- **What is not in it:** messages, answers, titles, commands, output, code, names of files, projects,
+  computers or people, addresses, texts of errors, and keys. A model or tool that is not publicly known
+  is written as "other".
+- **How long:** it takes at most 32 MB. The oldest part goes when it is full, which takes days or weeks.
+- **How to switch it off:** open **Settings**, then **Sessions**, and turn off **Keep a record of what
+  happened**. That also deletes it. Each computer has its own switch.
 
 ## What goes to others
 
