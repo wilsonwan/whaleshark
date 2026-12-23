@@ -127,10 +127,10 @@ class UpdatesTest {
     fun itChecksAtMostOnceADayByItself() = runTest {
         var now = 1_000_000_000L
         var asked = 0
-        val updates = Updates(app, backgroundScope, "1.0.0", { "1.1.0".also { asked++ } }) { now }
+        val updates = Updates(app, backgroundScope, "1.0.0", { "1.0.0".also { asked++ } }) { now }
         updates.start()
         assertEquals(1, asked)
-        assertEquals("1.1.0", updates.offer)
+        assertNull(updates.offer)
         now += UPDATE_EVERY - 1
         updates.start()
         assertEquals(1, asked)
@@ -139,6 +139,20 @@ class UpdatesTest {
         assertEquals(2, asked)
         updates.check()
         assertEquals(3, asked)
+    }
+
+    @Test
+    fun aVersionItOffersIsLookedUpAgainSooner() = runTest {
+        var now = 1_000_000_000L
+        val released = ArrayDeque(listOf("1.1.0", "1.2.0"))
+        val updates = Updates(app, backgroundScope, "1.0.0", { released.removeFirst() }) { now }
+        updates.start()
+        now += UPDATE_AGAIN - 1
+        updates.start()
+        assertEquals("1.1.0", updates.offer)
+        now += 1
+        updates.start()
+        assertEquals("1.2.0", updates.offer)
     }
 
     @Test

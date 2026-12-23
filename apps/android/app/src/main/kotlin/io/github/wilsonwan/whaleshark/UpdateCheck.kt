@@ -23,6 +23,7 @@ import java.net.URL
 import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -154,6 +155,9 @@ internal data class UpdateState(
 /** How often the app looks for a newer version by itself, as the desktop app does. */
 internal const val UPDATE_EVERY = 86_400_000L
 
+/** How often it looks again while it offers a version, which may be old by then. */
+internal const val UPDATE_AGAIN = 600_000L
+
 internal class Updates(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -163,6 +167,10 @@ internal class Updates(
     private val wall: () -> Long = System::currentTimeMillis,
 ) {
     var state by mutableStateOf(UpdateState())
+        private set
+
+    /** Whether it looks for the newest version before it downloads one. */
+    var looking by mutableStateOf(false)
         private set
 
     val channel = ReleaseChannel.of(running)
@@ -207,7 +215,8 @@ internal class Updates(
 
     /**
      * Comes each time the app is opened. Reads what was stored, goes on with an update that waited
-     * for Android's settings, and looks for a newer version if a day has passed.
+     * for Android's settings, and looks for a newer version if a day has passed, or sooner while it
+     * offers one.
      */
     suspend fun start() {
         load()
@@ -216,7 +225,8 @@ internal class Updates(
         if (!state.automatic) return
         val now = wall()
         val started = withContext(io) { store().getLong(STARTED, 0) }
-        if (started in (now - UPDATE_EVERY + 1)..now) return
+        val every = if (offer == null) UPDATE_EVERY else UPDATE_AGAIN
+        if (started in (now - every + 1)..now) return
         withContext(io) { store().edit { putLong(STARTED, now) } }
         check()
     }
@@ -255,9 +265,18 @@ internal class Updates(
         if (found.isSuccess) save { putString(VERSION, state.version) }
     }
 
+    /** Installs the newest version there is now, or the known one when it cannot be looked up. */
     fun download() {
-        val version = state.version?.takeIf { channel.newer(it, running) } ?: return
-        install?.start(version)
+        if (looking || install?.active == true || state.version == null) return
+        looking = true
+        scope.launch {
+            try {
+                if (state.checking) snapshotFlow { state.checking }.first { !it } else check()
+                state.version?.takeIf { channel.newer(it, running) }?.let { install?.start(it) }
+            } finally {
+                looking = false
+            }
+        }
     }
 
     fun later() {

@@ -96,6 +96,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         private set
 
     var lastProject: String? = null
+    private var nextProject: String? = null
     var pending by mutableStateOf<StartChoices?>(null)
         private set
 
@@ -200,6 +201,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 }
         }
         resume()
+        takeNextProject()
         noteOrigin()
         machine.connection?.let(agents::refresh)
         observePlaces(fresh = true)
@@ -310,6 +312,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (visit != 0 && EntityKey("project", projectId.orEmpty()) !in snapshot.entities)
             updateProjects(snapshot.projectList(null).projects)
         resume()
+        takeNextProject()
         noteOrigin()
         observePlaces()
     }
@@ -332,7 +335,21 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         input.validate()
     }
 
+    /** Lets the form be in a project that was just made, which the directory may not list yet. */
+    fun startIn(project: String) {
+        nextProject = project
+        takeNextProject()
+    }
+
+    private fun takeNextProject() {
+        val project = nextProject ?: return
+        if (visit == 0 || pending != null || proposal != null || !project(project)) return
+        nextProject = null
+        projectId = project
+    }
+
     fun chooseProject(id: String) {
+        nextProject = null
         if (pending == null && EntityKey("project", id) in directory.entities) {
             machine.drafts.settle(key)
             proposal = null

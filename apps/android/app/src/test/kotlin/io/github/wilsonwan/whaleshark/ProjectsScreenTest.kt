@@ -296,6 +296,23 @@ class ProjectsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun theNextSessionOpensInTheNewFolder() = runTest {
+        val fake = openProjects(FakeMachine.project(), features = listOf(NEW_FOLDER))
+        fake.folders[null] = folderResult()
+        tap("add-project")
+        testScheduler.runCurrent()
+        tap("project-new")
+        tag("new-folder").performTextReplacement("My game")
+        tap("new-folder-submit")
+        testScheduler.runCurrent()
+        tap("back")
+        tap("place-SESSIONS")
+        tap("new-session")
+        testScheduler.runCurrent()
+        tag("new-project").assertContentDescriptionEquals("Project: My game")
+    }
+
+    @Test
     fun aRepositoryAtHomeAProjectOrAnOldServerOpensTheFolders() = runTest {
         val fake = openProjects(features = listOf(NEW_FOLDER))
         val repository = buildJsonObject {
