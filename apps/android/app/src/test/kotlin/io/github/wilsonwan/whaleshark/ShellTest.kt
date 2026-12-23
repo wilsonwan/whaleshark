@@ -288,6 +288,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
     }
 
     internal val drawings = ScriptedDrawings()
+    internal val pages = ScriptedPages()
 
     @Before
     fun loaded() {
@@ -442,6 +443,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
                 .also {
                     it.fetchFirst = { phone.fetchBeforeWorktree }
                     it.terminalDrawings = drawings
+                    it.browsers = Browsers(pages, backgroundScope)
                 }
         }
     }

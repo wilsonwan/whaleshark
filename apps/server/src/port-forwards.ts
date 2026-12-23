@@ -1,4 +1,4 @@
-import { Socket, type SocketConstructorOpts } from "node:net";
+import { Socket, type LookupFunction, type SocketConstructorOpts } from "node:net";
 import {
   maxForwardStreams,
   phoneSshPort,
@@ -30,6 +30,13 @@ interface Reservation {
 const connectMs = 10000;
 const perSession = 16;
 const perPhones = 32;
+
+/** A program that listens on `localhost` may have only one of the two, and not always the first. */
+export const loopback: LookupFunction = (_host, _options, found) =>
+  found(null, [
+    { address: "127.0.0.1", family: 4 },
+    { address: "::1", family: 6 },
+  ]);
 
 export class PortForwards {
   #options: Options;
@@ -171,7 +178,11 @@ export class PortForwards {
     });
     try {
       if (request.signal.aborted || clock.now() >= deadline) return request.refuse("timed_out");
-      socket.connect({ host: "127.0.0.1", port, family: 4, autoSelectFamily: false });
+      socket.connect(
+        session === undefined
+          ? { host: "127.0.0.1", port, family: 4, autoSelectFamily: false }
+          : { host: "localhost", port, lookup: loopback, autoSelectFamily: true },
+      );
     } catch {
       failed();
     }

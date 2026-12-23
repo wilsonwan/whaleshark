@@ -3,6 +3,7 @@ import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { forgeSignInEvents, forgeSignInMethods } from "./forge-sign-in.ts";
 import { gitHubRepositoryMethods } from "./github-repositories.ts";
 import { imageMethods } from "./images.ts";
+import { portMethods } from "./ports.ts";
 import { linkMethods } from "./links.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
@@ -367,6 +368,7 @@ export const methods = {
   ...pullRequestMethods,
   ...linkMethods,
   ...imageMethods,
+  ...portMethods,
   ...forgeMethods,
   ...forgeSignInMethods,
   ...gitHubRepositoryMethods,

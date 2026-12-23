@@ -65,6 +65,7 @@ private const val NO_WAY_THERE =
 /** The pages over a conversation that belong to it. */
 internal const val FILES = "files"
 internal const val TERMINAL = "terminal"
+internal const val BROWSER = "browser"
 
 internal fun replacementSession(
     route: String,
@@ -1370,6 +1371,17 @@ internal fun ShellScreen(shell: Shell) {
                                                                         if (opened != null)
                                                                             TerminalRoute(
                                                                                 current,
+                                                                                current.sessions,
+                                                                                opened,
+                                                                                over == route &&
+                                                                                    place ==
+                                                                                        Place
+                                                                                            .SESSIONS,
+                                                                                back,
+                                                                            )
+                                                                    route == BROWSER ->
+                                                                        if (opened != null)
+                                                                            BrowserRoute(
                                                                                 current.sessions,
                                                                                 opened,
                                                                                 over == route &&

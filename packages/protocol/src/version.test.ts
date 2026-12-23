@@ -98,6 +98,7 @@ describe("compatibility", () => {
       "github-repositories",
       "hub",
       "image-read",
+      "session-ports",
     ]);
   });
 

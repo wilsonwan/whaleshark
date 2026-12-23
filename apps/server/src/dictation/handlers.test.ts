@@ -53,6 +53,7 @@ describe("the dictation methods", () => {
         "github-repositories",
         "hub",
         "image-read",
+        "session-ports",
       ],
     });
   });

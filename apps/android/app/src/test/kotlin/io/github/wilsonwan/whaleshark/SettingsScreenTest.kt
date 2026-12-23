@@ -243,6 +243,19 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun portForwardingIsAServerSwitch() = runTest {
+        val fake = connected(FakeMachine.settings("allowPortForwardStreams" to JsonPrimitive(true)))
+        openSettings("new-sessions")
+        settle()
+        tag("port-forwarding").performScrollTo().assertIsOn().performClick()
+        settle()
+        assertEquals(
+            JsonObject(mapOf("allowPortForwardStreams" to JsonPrimitive(false))),
+            fake.lastChange(),
+        )
+    }
+
+    @Test
     fun keepingAwakeIsAServerSwitch() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("new-sessions")

@@ -152,4 +152,13 @@ object ProtocolLimits {
     /** With the newest. */
     const val MAX_PAGE_VERSIONS = 10
     const val MAX_PAGES_PER_SESSION = 50
+    const val MAX_FORWARD_STREAMS = 64
+    /** What each stream may have on its way, whatever the others do. */
+    const val RESERVED_STREAM_BYTES = 2048
+    /** What one stream may have on its way each way. */
+    const val STREAM_WINDOW = 64 * 1024
+    /** What all streams of a connection may have on their way each way. */
+    const val MAX_STREAM_OUTPUT = 256 * 1024
+    const val MAX_SESSION_PORTS = 50
+    const val MAX_PORT_PROGRAM_LENGTH = 64
 }

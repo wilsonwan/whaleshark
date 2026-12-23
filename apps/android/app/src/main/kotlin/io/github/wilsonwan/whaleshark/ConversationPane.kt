@@ -280,6 +280,11 @@ private fun ConversationBody(
                         openPage(TERMINAL)
                     }
                 )
+                add(
+                    MenuEntry("Browser", LineIcons.globe, tag = "session-browser") {
+                        openPage(BROWSER)
+                    }
+                )
             }
             if (target != null && agent != null && controls != null)
                 contextEntry(controls, agent, target.row.session, false)?.let(::add)

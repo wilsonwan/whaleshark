@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.PortStream
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
@@ -478,6 +479,26 @@ class FakeMachine(
             upload.withSource { source -> upload.stream(source, number) { _, _ -> } }
             callOn(connection, request.method.name, request.params)
         }
+
+    /** The sessions and ports that a page connected to. */
+    val openedPorts = mutableListOf<Pair<String, Int>>()
+
+    override suspend fun openPort(
+        connection: MachineState.Connected,
+        session: String,
+        port: Int,
+    ): PortStream {
+        openedPorts += session to port
+        return object : PortStream {
+            override suspend fun read(): ByteArray? = null
+
+            override suspend fun write(bytes: ByteArray) = Unit
+
+            override suspend fun end() = Unit
+
+            override fun close() = Unit
+        }
+    }
 
     override suspend fun call(method: String, params: JsonObject) =
         try {

@@ -268,6 +268,7 @@ dependencies {
         exclude("com.google.android.material")
     }
     implementation(libs.tink)
+    implementation(libs.webkit)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(testFixtures(project(":sessions")))

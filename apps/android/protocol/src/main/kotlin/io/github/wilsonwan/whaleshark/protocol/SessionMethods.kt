@@ -208,6 +208,7 @@ object SessionMethods {
             )
         }
     val readImage = SessionMethod("images.read", ::readImagePage)
+    val listPorts = SessionMethod("ports.list", ::readPorts)
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
     val addFavorite = SessionMethod("favorites.add") { Unit }
@@ -404,6 +405,7 @@ object SessionMethods {
                 GitWrites.pull,
                 GitWrites.push,
                 readImage,
+                listPorts,
                 usageReport,
                 usageLimits,
                 addFavorite,

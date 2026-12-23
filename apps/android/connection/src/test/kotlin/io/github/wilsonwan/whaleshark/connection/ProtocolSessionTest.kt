@@ -48,6 +48,8 @@ class ProtocolSessionTest {
                     "project-icons",
                     "session-links",
                     "image-read",
+                    "session-ports",
+                    "portForwardStreams",
                     "schedule-checks",
                     "automation-notifications",
                     "agent-fields",
