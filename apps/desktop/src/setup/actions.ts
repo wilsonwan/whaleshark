@@ -54,6 +54,8 @@ interface Job {
   report?: Report;
 }
 
+const stopped: ReadonlySet<string> = new Set(["not-running", "not-installed"]);
+
 class IdleChanged extends SetupError {}
 
 function fail(message: string): Reply {
@@ -310,7 +312,8 @@ export class Setup {
       }
       const guard = await this.#idle(target);
       try {
-        return { ok: true, ...(await this.#rollback(job, "rollback", guard)) };
+        const result = await this.#starting(target, () => this.#rollback(job, "rollback", guard));
+        return { ok: true, ...result };
       } finally {
         await this.#refresh(job, true);
       }
@@ -340,10 +343,26 @@ export class Setup {
     return rollbackResult(result, preview);
   }
 
+  /** Runs a change that ends with the start of the server there. */
+  async #starting<T>({ connection }: Target, change: () => Promise<T>): Promise<T> {
+    if (!stopped.has(connection.state.state)) connection.expectStart();
+    try {
+      const result = await change();
+      connection.expectStart();
+      return result;
+    } catch (error) {
+      connection.forgetStart();
+      throw error;
+    }
+  }
+
   async #local(job: Job) {
     job.wake = undefined;
     this.#progress(job, "install");
+    const { connection } = job.target;
+    if (!stopped.has(connection.state.state)) connection.expectStart();
     const result = await this.#options.local!.install();
+    if (!result.ok) connection.forgetStart();
     await this.#refresh(job, false);
     return result;
   }
@@ -495,14 +514,15 @@ export class Setup {
     const waitForIdle = request.when === "idle";
     let success = false;
     try {
-      const { code, output } = await this.#remote(job, {
-        action: "install",
-        kind: waitForIdle ? "background" : "person",
-        script: install!,
-        guard,
-        liveOnly: waitForIdle || (!request.confirmed && request.action === "update"),
-      });
-      if (code) {
+      await this.#starting(job.target, async () => {
+        const { code, output } = await this.#remote(job, {
+          action: "install",
+          kind: waitForIdle ? "background" : "person",
+          script: install!,
+          guard,
+          liveOnly: waitForIdle || (!request.confirmed && request.action === "update"),
+        });
+        if (!code) return;
         const reasons: Record<number, string> = {
           1: "Check the service and executable.",
           2: "The installer rejected the command.",
@@ -512,7 +532,7 @@ export class Setup {
           [cannotStart]: `The server cannot start on ${name}, so nothing was installed.`,
         };
         throw output.failure(code, reasons[code] ?? "Installation failed.");
-      }
+      });
       success = true;
     } finally {
       if (!job.wake && !job.cancelled) await this.#refresh(job, success);

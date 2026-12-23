@@ -37,7 +37,7 @@ internal fun MachineState?.brief(): String =
     when (this) {
         null -> "Needs access to your local network"
         MachineState.Idle -> "Not connected"
-        is MachineState.Connecting -> "Connecting…"
+        is MachineState.Connecting -> if (starting) "The server is starting…" else "Connecting…"
         is MachineState.Connected ->
             if (warnings().isEmpty()) CONNECTED else "Connected, but a host key changed"
         is MachineState.Reconnecting,

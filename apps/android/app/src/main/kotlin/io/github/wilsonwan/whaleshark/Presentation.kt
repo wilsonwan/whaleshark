@@ -25,7 +25,11 @@ internal fun MachineState.status(now: Long): Status =
     with(ColorTokens) {
         when (val state = this@status) {
             MachineState.Idle -> Status("Not connected", textMuted)
-            is MachineState.Connecting -> Status("Connecting…", statusWorking)
+            is MachineState.Connecting ->
+                Status(
+                    if (state.starting) "The server is starting…" else "Connecting…",
+                    statusWorking,
+                )
             is MachineState.Connected ->
                 Status("Connected · ${state.app.version.oneLine()}", statusDone)
             is MachineState.Reconnecting -> {
