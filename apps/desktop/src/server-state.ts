@@ -50,6 +50,8 @@ export type ConnectionState = StateBody & {
 };
 
 export const localMachine = "local";
+/** Until its server gives a name. */
+export const localName = "This computer";
 
 export type FailureOutcome =
   | Extract<StateBody, { state: "needs-person" | "not-installed" }>

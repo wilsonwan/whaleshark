@@ -20,6 +20,8 @@ export interface LimitedRunOptions {
   /** Ignore stderr. On overflow, require the whole output or keep only complete lines. */
   stdout?: "complete" | "lines";
   requireCompleteOutput?: boolean;
+  /** Written to standard input, which then ends. */
+  input?: string;
 }
 
 export function runLimited(
@@ -33,7 +35,11 @@ export function runLimited(
     try {
       child = (options.spawn ?? nodeSpawn)(command, [...args], {
         ...(options.platform?.child ?? linuxChild),
-        stdio: ["ignore", "pipe", options.stdout ? "ignore" : "pipe"],
+        stdio: [
+          options.input === undefined ? "ignore" : "pipe",
+          "pipe",
+          options.stdout ? "ignore" : "pipe",
+        ],
         env: options.env,
       });
     } catch {
@@ -79,6 +85,10 @@ export function runLimited(
       stop();
     }, options.timeoutMs);
     options.signal?.addEventListener("abort", abort);
+    if (options.input !== undefined) {
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(options.input);
+    }
     child.stdout?.on("data", take);
     if (!options.stdout) child.stderr?.on("data", take);
     child.once("error", (error: NodeJS.ErrnoException) => {

@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import type { AttemptKind } from "../server-connection";
 import type { FailureOutcome } from "../server-state";
 import type { Askpass } from "./command";
 import type { SignIn } from "./askpass-server";
@@ -28,17 +29,23 @@ export interface TransportFailure {
   outcome: FailureOutcome;
 }
 
+export interface OpenOptions {
+  kind: AttemptKind;
+  /** The person is there to answer a question while the command starts. */
+  person: boolean;
+  /** Runs a setup script beside the link that is up, where the program can do that. */
+  shared: boolean;
+  /** Runs the command as the administrator there, where the program can do that unasked. */
+  root?: boolean;
+}
+
 /** How a command is run on a computer. Everything after that is the same for each. */
 export interface Transport {
   /** Names the way in the log. */
   label: string;
-  /** `shared` runs a setup script beside the link that is up, where the program can do that. */
-  open(purpose: Purpose, options: { person: boolean; shared: boolean }): Promise<Opened>;
+  open(purpose: Purpose, options: OpenOptions): Promise<Opened>;
   /** Asks the person to sign in while a command starts. Absent where nobody signs in. */
-  signIn?(
-    paused: (paused: boolean) => void,
-    failed: (message: string) => void,
-  ): SignIn | undefined;
+  signIn?(paused: (paused: boolean) => void, failed: (message: string) => void): SignIn | undefined;
   startProblem(code: string | undefined): string;
   /** Why the server did not answer. */
   explain(printed: Printed, code: number | null): Promise<TransportFailure>;

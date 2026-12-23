@@ -1,0 +1,183 @@
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { platformFor } from "../platform";
+import { killRunningSsh } from "../ssh/carrier";
+import { MachineRegistry } from "../ssh/machines";
+import { MachineStore } from "../ssh/store";
+import { fastBackoff, temporaryFolder } from "../ssh/test-support";
+import { Setup } from "../setup/actions";
+import { attachScript } from "./scripts";
+import { LinuxHere } from "./local";
+import { ids, registry as systems, standInWindows } from "./test-support";
+
+let root: string;
+let remove: () => Promise<void>;
+let closing: (() => void)[] = [];
+beforeEach(async () => {
+  ({ path: root, remove } = await temporaryFolder());
+});
+afterEach(async () => {
+  for (const close of closing) close();
+  closing = [];
+  killRunningSsh();
+  await remove();
+});
+
+const both = systems(ids.ubuntu, [
+  { id: ids.ubuntu, name: "Ubuntu" },
+  { id: ids.debian, name: "Debian & more" },
+]);
+
+function fixture() {
+  const windows = standInWindows(root);
+  const linux = new LinuxHere({
+    platform: platformFor("win32"),
+    env: { SystemRoot: "C:\\Windows" },
+    folder: root,
+    app: { name: "test", version: "1.0.0" },
+    log: () => {},
+    spawn: windows.spawn,
+    backoff: fastBackoff,
+  });
+  const machines = new MachineRegistry({
+    local: linux.connection,
+    store: new MachineStore(root),
+    gate: { refresh: async () => ({ ok: true }) },
+    connect: () => {
+      throw new Error("unexpected connection");
+    },
+    describe: async () => ({ error: "unused" }),
+  });
+  const setup = new Setup({
+    home: root,
+    env: {},
+    registry: machines,
+    commands: { get: () => linux.commands },
+    linux,
+  });
+  closing.push(
+    () => machines.close(),
+    () => linux.close(),
+  );
+  const state = (expected: object) =>
+    vi.waitFor(() => expect(linux.connection.state).toMatchObject(expected), 5_000);
+  const started = (script: string) =>
+    windows.calls.filter((call) => call.at(-1) === script).map((call) => call[2]);
+  return { ...windows, windows, linux, machines, setup, state, started };
+}
+
+/** A program that answers `attach` as a server would, up to its status line. */
+function installServer() {
+  const folder = join(root, ".local/share/whaleshark/server/current");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, "node"),
+    `#!/bin/sh\ncase "$2" in attach) echo "WHALESHARK-ATTACH 1 not-running" ;; esac\n`,
+  );
+  chmodSync(join(folder, "node"), 0o755);
+}
+
+test("says when Windows has no Linux system", async () => {
+  const { machines, state, linux } = fixture();
+  machines.start();
+  await state({ state: "not-installed", reason: "no-linux" });
+  expect(linux.state).toEqual({ systems: [], chosen: null });
+});
+
+test("suggests the system Windows starts, and does not start Linux again unasked", async () => {
+  const { windows, machines, state, linux, started } = fixture();
+  windows.state.registry = both;
+  machines.start();
+  await state({ state: "not-installed", reason: "missing" });
+  expect(linux.state).toEqual({
+    systems: [
+      { id: ids.ubuntu, name: "Ubuntu" },
+      { id: ids.debian, name: "Debian & more" },
+    ],
+    chosen: ids.ubuntu,
+  });
+  expect(started(attachScript)).toEqual(["Ubuntu"]);
+  await machines.retry("local", "background");
+  await vi.waitFor(() => expect(linux.connection.attempting).toBe(false));
+  await state({ state: "not-installed", reason: "missing" });
+  expect(started(attachScript)).toEqual(["Ubuntu"]);
+  installServer();
+  await machines.retry("local");
+  await state({ state: "not-running" });
+});
+
+test("keeps the choice of another system, also after it is renamed", async () => {
+  const { windows, machines, state, linux, started } = fixture();
+  windows.state.registry = both;
+  machines.start();
+  await state({ state: "not-installed" });
+  expect(linux.choose("{no}")).toBe(false);
+  expect(linux.choose(ids.debian)).toBe(true);
+  const route = machines.target("local")!.route;
+  machines.changeLocal();
+  expect(machines.target("local")!.route).toBeGreaterThan(route);
+  await state({ state: "not-installed" });
+  expect(started(attachScript).at(-1)).toBe("Debian & more");
+  linux.close();
+  rmSync(join(root, "bin"), { recursive: true });
+  rmSync(join(root, "systemd"), { recursive: true });
+  const again = fixture();
+  again.windows.state.registry = both.replace("Debian & more", "New name");
+  again.machines.start();
+  await again.state({ state: "not-installed" });
+  expect(again.started(attachScript)).toEqual(["New name"]);
+});
+
+test("asks to turn on systemd, then restarts only the chosen system", async () => {
+  const { windows, machines, state, setup, calls } = fixture();
+  windows.state.registry = both;
+  rmSync(windows.systemd, { recursive: true });
+  machines.start();
+  await state({ state: "not-installed", reason: "no-systemd" });
+  const terminated = () => calls.filter((call) => call.includes("--terminate"));
+  expect(terminated()).toEqual([]);
+  // The stand-in's administrator is this test's own user, who cannot write `/etc`.
+  const spawn = windows.command;
+  spawn("mktemp", "exit 1");
+  expect(await setup.invoke("enableSystemd", "local")).toMatchObject({ ok: false });
+  expect(terminated()).toEqual([]);
+  expect(calls.some((call) => call.includes("root"))).toBe(true);
+});
+
+test("finds a Windows folder in Linux", async () => {
+  const { windows, linux } = fixture();
+  windows.state.registry = both;
+  mkdirSync(join(root, "a b"));
+  windows.command("wslpath", `[ "$2" = 'C:\\a b' ] && echo '${root}/a b'`);
+  expect(await linux.folder("C:\\a b")).toEqual({ path: join(root, "a b") });
+  expect(await linux.folder("C:\\other")).toHaveProperty("message");
+  expect(await linux.folder("\\\\server\\share")).toHaveProperty("message");
+  expect(await linux.folder("\\\\wsl.localhost\\Ubuntu\\home")).toEqual({ path: "/home" });
+});
+
+test("the holder is one program for each system, and hears that the app is done", async () => {
+  const { Holder } = await import("./holder");
+  const { spawn, spawned, calls } = fixture();
+  const folder = join(root, ".local/share/whaleshark/server/current");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "node"), "#!/bin/sh\ncat > /dev/null\n");
+  chmodSync(join(folder, "node"), 0o755);
+  const holder = new Holder({ SystemRoot: "C:\\Windows" }, spawn);
+  holder.hold("Ubuntu");
+  holder.hold("Ubuntu");
+  expect(calls).toEqual([
+    [
+      "cmd.exe",
+      "/d",
+      "/s",
+      "/c",
+      '""C:\\Windows\\System32\\wsl.exe" --distribution Ubuntu --cd ~ --exec /bin/sh -s hold"',
+    ],
+  ]);
+  const ended = new Promise((resolve) => spawned[0]!.once("exit", resolve));
+  holder.release();
+  expect(await ended).toBe(0);
+  holder.hold("a & calc");
+  expect(calls).toHaveLength(1);
+});

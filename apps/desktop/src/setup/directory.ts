@@ -17,6 +17,7 @@ interface View {
   modes: Map<string, string | undefined>;
   agents: Map<string, string>;
   allowed?: boolean;
+  keepAwake?: boolean;
 }
 
 /** What a server calls its machine when it cannot read a name. */
@@ -56,6 +57,8 @@ function apply(view: View, entities: Entity[]) {
     if (entity.kind === "settings" && entity.id === settingsEntityId) {
       changed ||= view.allowed !== entity.data.allowPortForwardStreams;
       view.allowed = entity.data.allowPortForwardStreams;
+      changed ||= view.keepAwake !== entity.data.keepAwake;
+      view.keepAwake = entity.data.keepAwake;
     }
     if (entity.kind !== "session") continue;
     const archived = entity.data.archivedAt != null;
@@ -118,6 +121,10 @@ export class Directory {
   }
   get allowPortForwardStreams() {
     return this.#activity === "unknown" ? undefined : this.#view?.allowed;
+  }
+  /** False once the person lets the computer sleep while an agent works. */
+  get keepAwake() {
+    return this.#view?.keepAwake;
   }
   /** The last name the server gave its machine, kept while it is not connected. */
   get machineName() {

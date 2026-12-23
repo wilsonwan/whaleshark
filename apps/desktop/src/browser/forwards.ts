@@ -63,7 +63,7 @@ function valid(input: unknown): input is Action {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const data = input as Record<string, unknown>;
   const { action, connection, remote, id, generation } = data;
-  if (!targetValid(input) || input.machine === "local") return false;
+  if (!targetValid(input)) return false;
   const count = Object.keys(data).length;
   switch (action) {
     case "list":
@@ -157,6 +157,11 @@ export class Forwards {
     );
   }
 
+  /** The ports of a server on this computer need no forwarding, but Linux in Windows has its own. */
+  #direct({ machine }: Target) {
+    return machine === "local" && this.#options.platform.localServer;
+  }
+
   watch(scope: Target) {
     const directory = this.#target(scope)?.connection.directory;
     if (directory && !directory.watching) directory.watch();
@@ -165,8 +170,7 @@ export class Forwards {
   select(scope: Target, connection: number, text: string) {
     const target = this.#target(scope);
     if (!target) return;
-    const local = scope.machine === "local";
-    if (local && !this.#options.platform.localServer) return;
+    const local = this.#direct(scope);
     const client = target.connection;
     if (!client.directory.watching) client.directory.watch();
     const bare = /^[0-9]{1,5}$/.test(text);
@@ -214,7 +218,7 @@ export class Forwards {
   }
 
   async request(input: unknown) {
-    if (this.#closed || !valid(input)) return;
+    if (this.#closed || !valid(input) || this.#direct(input)) return;
     const target = this.#target(input);
     if (!target) return;
     const { connection, signal, name } = target;

@@ -46,6 +46,8 @@ export interface Startup {
   carriedServer?: { version: string };
   packaged: boolean;
   sshMultiplexing?: boolean;
+  /** The server of this computer runs in a Linux system of Windows. */
+  linux?: boolean;
 }
 
 export const startupSwitch = "--whaleshark-startup=";
@@ -61,6 +63,14 @@ export const setupChannels = {
   jobs: "setup:jobs",
   action: "setup:action",
   progress: "setup:progress",
+} as const;
+
+export const linuxChannels = {
+  state: "linux:state",
+  changed: "linux:changed",
+  choose: "linux:choose",
+  /** Invoke: the person picks a Windows folder, and the page gets the path Linux has for it. */
+  folder: "linux:folder",
 } as const;
 
 export const mcpSignInChannels = {

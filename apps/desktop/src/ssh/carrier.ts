@@ -320,12 +320,13 @@ class Run implements Carrier {
         (message) => this.#needsPerson(message),
       );
     }
-    void this.#start(previous, kind === "person" && !!transport.signIn);
+    void this.#start(previous, kind);
   }
 
-  async #start(previous: Promise<void>, person: boolean): Promise<void> {
+  async #start(previous: Promise<void>, kind: AttemptKind): Promise<void> {
     const { transport } = this.#deps;
-    const opened = await transport.open("attach", { person, shared: false });
+    const person = kind === "person" && !!transport.signIn;
+    const opened = await transport.open("attach", { kind, person, shared: false });
     if (this.#closed) return this.#resolveExited();
     this.#entry = this.#deps.entry();
     if (!opened.ok) return this.#fail(opened.classification, opened.outcome);

@@ -23,6 +23,8 @@ export const deadlines = {
   rollbackPreview: 30000,
   rollback: 120000,
   enableLinger: 20000,
+  enableSystemd: 60000,
+  tools: 600000,
 };
 export type Step =
   | Exclude<keyof typeof deadlines, "stage">
@@ -41,6 +43,7 @@ export interface Run {
 export type RemoteRun = Run & {
   script: string;
   kind: AttemptKind;
+  root?: boolean;
   signInSignal?: AbortSignal;
   liveOnly?: boolean;
 };
@@ -305,7 +308,12 @@ export async function runRemote(deps: CarrierDeps, live: boolean, run: RemoteRun
   const { transport } = deps;
   const client = live && deps.platform?.sshMultiplexing !== false;
   const person = !client && run.kind === "person" && !!transport.signIn;
-  const opened = await transport.open("setup", { person, shared: client });
+  const opened = await transport.open("setup", {
+    kind: run.kind,
+    person,
+    shared: client,
+    root: run.root,
+  });
   if (!opened.ok)
     throw new SetupError("message" in opened.outcome ? opened.outcome.message : unavailable);
   if (run.liveOnly && !live) throw new SetupError("The link is no longer connected.");
