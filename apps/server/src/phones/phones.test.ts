@@ -1,6 +1,6 @@
 import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { maxPhones, pairingLifetimeMs } from "@whaleshark/protocol";
+import { maxPhones, pairingLifetimeMs, phoneSshPort } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../test-support.ts";
 import { encodedKey, phoneLineText } from "./key-lines.ts";
@@ -443,4 +443,43 @@ test("a user name that a code cannot hold gets an explanation", async () => {
     reason: "user",
     message: expect.stringMatching(/Sam Smith/),
   });
+});
+
+const door = {
+  port: 28222,
+  addresses: [
+    { address: "100.101.102.103", tailnet: true },
+    { address: "192.168.1.30", tailnet: false },
+  ],
+};
+
+test("a code for the door of a client holds its addresses with the keys of our own SSH server", async () => {
+  const asked: (number | undefined)[] = [];
+  world.restart({
+    ssh: fakeSsh({
+      find: async (port) => {
+        asked.push(port);
+        return { host: "127.0.0.1", port: port!, software: "OpenSSH_10.0" };
+      },
+    }),
+  });
+  const reached = { host: "studio.example", port: 22, keys: [hostKey] };
+  const made = await world.phones.pair({ door, port: 22, reached }, app);
+  expect(asked).toEqual([phoneSshPort]);
+  expect(made).toMatchObject({
+    state: "code",
+    addresses: [
+      { address: "100.101.102.103", port: 28222 },
+      { address: "192.168.1.30", port: 28222 },
+    ],
+    omitted: [],
+  });
+});
+
+test("a door without our own SSH server behind it gives no code", async () => {
+  world.restart({ ssh: fakeSsh({ find: async () => undefined }) });
+  expect(await world.phones.pair({ door }, app)).toMatchObject({ reason: "no-door" });
+  world.restart({ ssh: fakeSsh({ accepts: async () => "refused" }) });
+  expect(await world.phones.pair({ door }, app)).toMatchObject({ reason: "key-refused" });
+  expect(world.keys()).toBe(mine);
 });

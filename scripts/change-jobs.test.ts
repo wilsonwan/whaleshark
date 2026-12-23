@@ -187,6 +187,10 @@ test.each([
   "apps/server/src/hold.ts",
   "packages/server-release/src/setup.ts",
   "scripts/wsl-system.ts",
+  "scripts/wsl-phones.test.ts",
+  "apps/desktop/src/browser/streams.ts",
+  "apps/server/src/phones/ssh.ts",
+  "apps/server/src/port-forwards.ts",
   "scripts/server-bundle.ts",
 ])("%s sets up a server in WSL", (path) => expect(jobsForPaths([path]).wsl).toBe(true));
 

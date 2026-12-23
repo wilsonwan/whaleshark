@@ -90,3 +90,13 @@ export const blockedNow = (name: string): Refusal => ({
   reason: "blocked",
   message: `The SSH server on ${name} takes no new connections from this computer for a moment. Wait a minute, then try again.`,
 });
+
+export const noDoor = (name: string): Refusal => ({
+  reason: "no-door",
+  message: `The SSH server that Whaleshark set up for phones in the Linux of ${name} does not answer. Close this and try again, so that Whaleshark sets it up anew.`,
+});
+
+export const doorRefused = (name: string): Refusal => ({
+  reason: "key-refused",
+  message: `The SSH server that Whaleshark set up for phones in the Linux of ${name} did not take the key that Whaleshark added. Other users may be able to write to your home folder there, or the server runs as another user.`,
+});

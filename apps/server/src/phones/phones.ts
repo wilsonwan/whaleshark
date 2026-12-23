@@ -5,6 +5,7 @@ import {
   maxPhoneNameLength,
   maxPhones,
   pairingLifetimeMs,
+  phoneSshPort,
   type PairedPhone,
   type PairingChange,
   type ParsedParams,
@@ -22,7 +23,15 @@ import { computerName, pairingCode, phoneNumber, sameKey, validKey, validUser } 
 import type { Reachable } from "./code.ts";
 import { encodedKey, instanceOf, pairLineText, phoneLineText } from "./key-lines.ts";
 import { pairCommand, type PhoneProgram } from "./program.ts";
-import { blockedNow, keyRefused, keysOff, noSsh, type Refusal } from "./problems.ts";
+import {
+  blockedNow,
+  doorRefused,
+  keyRefused,
+  keysOff,
+  noDoor,
+  noSsh,
+  type Refusal,
+} from "./problems.ts";
 import { bareHost, systemSsh, type Ssh } from "./ssh.ts";
 import { endSshSessions } from "./ssh-sessions.ts";
 import { PhoneNotes } from "./store.ts";
@@ -179,15 +188,16 @@ export class Phones {
 
   async #make(
     pairing: Pairing,
-    { port, reached }: ParsedParams<"phones.pair">,
+    { port: asked, reached, door }: ParsedParams<"phones.pair">,
   ): Promise<Refusal | Extract<Result<"phones.pair">, { state: "code" }>> {
     const { signal } = pairing.stop;
     const name = computerName(hostname(), this.#options.displayName());
     const user = this.#user;
     if (!validUser(user))
       return { reason: "user", message: `A code cannot hold the user name ${user}.` };
+    const port = door ? phoneSshPort : asked;
     const server = await this.#ssh.find(port, signal);
-    if (!server) return noSsh(name, port);
+    if (!server) return door ? noDoor(name) : noSsh(name, port);
     if (server === "blocked") return blockedNow(name);
     if (!server.software.startsWith("OpenSSH_"))
       return {
@@ -201,8 +211,10 @@ export class Phones {
         message: `The ssh-keyscan program is missing on ${name}. Install the OpenSSH client there.`,
       };
     if (!own.length) return blockedNow(name);
-    const local = await this.#ssh.reachable(server.port, signal);
-    const outside = reached ? outsideAddress(reached, local, own) : [];
+    const local = door
+      ? door.addresses.map((address) => ({ ...address, port: door.port, keys: own }))
+      : await this.#ssh.reachable(server.port, signal);
+    const outside = reached && !door ? outsideAddress(reached, local, own) : [];
     const [tailnet, rest] = [
       local.filter(({ tailnet: is }) => is),
       local.filter(({ tailnet: is }) => !is),
@@ -241,7 +253,8 @@ export class Phones {
     pairing.once = { id, publicKey, ends };
     const taken = await this.#ssh.accepts(server, own, user, line, signal);
     if (taken === "no-keys") return keysOff(name);
-    if (taken === "refused") return keyRefused(name, user, this.#options.home);
+    if (taken === "refused")
+      return door ? doorRefused(name) : keyRefused(name, user, this.#options.home);
     signal.throwIfAborted();
     const expiresInMs = Math.max(0, ends - this.#options.clock.now());
     this.#wait(pairing, expiresInMs, () => this.#expire(pairing));

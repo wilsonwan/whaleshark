@@ -4,6 +4,7 @@ import {
   prepareWslSystem,
   removeWsl,
   removeWslSystem,
+  wslPhonesTest,
   wslSetupTest,
   wslSystem,
   wslTest,
@@ -25,7 +26,8 @@ removeWsl();
 test(wslSetupTest, { WHALESHARK_WSL_SETUP: "1" });
 prepareWslSystem();
 try {
-  test(wslTest, { WHALESHARK_WSL_SYSTEM: wslSystem, WHALESHARK_WSL_SERVERS: wslServers });
+  for (const file of [wslTest, wslPhonesTest])
+    test(file, { WHALESHARK_WSL_SYSTEM: wslSystem, WHALESHARK_WSL_SERVERS: wslServers });
 } finally {
   removeWslSystem();
 }

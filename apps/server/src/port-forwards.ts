@@ -1,6 +1,7 @@
 import { Socket, type SocketConstructorOpts } from "node:net";
 import {
   maxForwardStreams,
+  phoneSshPort,
   reservedStreamBytes,
   type ForwardEndpoint,
   type ForwardRequest,
@@ -21,12 +22,14 @@ interface Options {
 }
 
 interface Reservation {
-  session: string;
+  /** Undefined for a phone. */
+  session?: string;
   request: ForwardRequest;
 }
 
 const connectMs = 10000;
 const perSession = 16;
+const perPhones = 32;
 
 export class PortForwards {
   #options: Options;
@@ -36,13 +39,16 @@ export class PortForwards {
     this.#options = options;
   }
 
+  /** Of one session, or of all sessions. The streams of phones stay. */
   cancel(session?: string): void {
     for (const slot of this.#slots) {
-      if (session === undefined || session === slot.session) slot.request.reset();
+      if (slot.session !== undefined && (session ?? slot.session) === slot.session)
+        slot.request.reset();
     }
   }
 
-  #refusal(session: string) {
+  #refusal(session: string | undefined) {
+    if (session === undefined) return;
     const { sessions } = this.#options;
     if (!this.#options.allowed()) return "forwarding_disabled";
     try {
@@ -54,14 +60,17 @@ export class PortForwards {
     }
   }
 
-  open({ session, port }: StreamOpen, request: ForwardRequest): void {
+  open(open: StreamOpen, request: ForwardRequest): void {
+    const { session, port } =
+      open.type === "open" ? open : { session: undefined, port: phoneSshPort };
     const { clock, socket: create = (options) => new Socket(options) } = this.#options;
     const deadline = clock.now() + connectMs;
     const refusal = this.#refusal(session);
     if (refusal) return request.refuse(refusal);
     if (
       this.#slots.size >= maxForwardStreams ||
-      [...this.#slots].filter((slot) => slot.session === session).length >= perSession
+      [...this.#slots].filter((slot) => slot.session === session).length >=
+        (session === undefined ? perPhones : perSession)
     )
       return request.refuse("limit_reached");
     if (request.signal.aborted) return;

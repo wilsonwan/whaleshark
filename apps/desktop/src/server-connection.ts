@@ -11,6 +11,7 @@ import {
   describeIssue,
   isMethodName,
   methods,
+  phoneDoorFeature,
   type ConnectionEnd,
   type Hello,
   type KnownEvent,
@@ -236,6 +237,7 @@ export class ServerConnection {
   #backoff: Backoff;
   #state: ConnectionState;
   #listeners = new Set<(state: ConnectionState) => void>();
+  #phoneListeners = new Set<(count: number) => void>();
   #page: PageSink | undefined;
   #pageGeneration = 0;
   #attempt: Attempt | undefined;
@@ -305,6 +307,14 @@ export class ServerConnection {
     if (this.liveConnection === undefined) return;
     const client = this.#attempt?.client;
     return client?.features.includes("portForwardStreams") ? client : undefined;
+  }
+
+  /** Leads to the SSH server for phones on the server's computer. */
+  get openPhones(): ClientConnection["openPhones"] | undefined {
+    const client = this.forwardClient;
+    return client?.features.includes(phoneDoorFeature)
+      ? (endpoint) => client.openPhones(endpoint)
+      : undefined;
   }
 
   get attempting(): boolean {
@@ -391,6 +401,14 @@ export class ServerConnection {
     this.#listeners.add(listener);
     return () => {
       this.#listeners.delete(listener);
+    };
+  }
+
+  /** Calls the listener with how many phones are let in, once this side subscribed to them. */
+  onPhones(listener: (count: number) => void): () => void {
+    this.#phoneListeners.add(listener);
+    return () => {
+      this.#phoneListeners.delete(listener);
     };
   }
 
@@ -928,6 +946,8 @@ export class ServerConnection {
     const page = this.#page;
     if (this.#attempt !== attempt || connection === undefined) return;
     if (event.name === "directory.changed") this.directory.change(event.data);
+    if (event.name === "phones.changed")
+      for (const listener of this.#phoneListeners) listener(event.data.phones.length);
     if (!page) return;
     if (event.name === "terminals.resync" && attempt.transfers.get(event.data.transfer)?.detaching)
       return;

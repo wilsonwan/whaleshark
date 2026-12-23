@@ -136,6 +136,8 @@ function affectsWsl(path: string) {
     /^apps\/server\/(node-runtime\.json|package\.json|src\/bundle\/|src\/(attach|cli|hold|main|service)\.ts$)/.test(
       path,
     ) ||
+    /^apps\/desktop\/src\/browser\/(endpoint|streams)\.ts$/.test(path) ||
+    /^apps\/server\/src\/(phones\/|port-forwards\.ts$)/.test(path) ||
     path.startsWith("packages/server-release/src/") ||
     /^scripts\/(build-wsl|test-wsl|wsl-|server-bundle|node-runtime)/.test(path) ||
     path === ".github/workflows/check.yml" ||

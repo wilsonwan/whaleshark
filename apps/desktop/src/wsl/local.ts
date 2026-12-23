@@ -235,6 +235,16 @@ export class LinuxHere {
     });
   }
 
+  /** Runs a script in the chosen system. Undefined when there is none to run it in. */
+  async run(
+    script: string,
+    { root, input, timeoutMs }: { root?: boolean; input?: string; timeoutMs: number },
+  ) {
+    const chosen = await this.#system();
+    if (!chosen.ok) return;
+    return this.#wsl(wslArguments(chosen.system.name, script, root), timeoutMs, input);
+  }
+
   /** Stops the chosen system and nothing else. Windows starts it again for the next command. */
   async restart(): Promise<boolean> {
     const chosen = await this.#system();

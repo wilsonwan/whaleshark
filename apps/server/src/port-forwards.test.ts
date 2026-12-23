@@ -10,6 +10,7 @@ import {
   encodeFrame,
   encodeStreamControl,
   encodeStreamData,
+  phoneSshPort,
   type ForwardEndpoint,
   type KnownEvent,
 } from "@whaleshark/protocol";
@@ -586,7 +587,7 @@ test("reset releases ready and coalesced buffers while a destination callback is
   input.io.write = (_, done) => {
     finish = done;
   };
-  const handle = streams.open("s", 1, input.io);
+  const handle = streams.open({ type: "open", session: "s", port: 1 }, input.io);
   streams.receive({ type: "result", stream: 1, code: "ok" });
   turns.shift()!();
   streams.receive({ type: "data", stream: 1, data: Uint8Array.of(1) });
@@ -631,4 +632,42 @@ test("a closed loopback socket holds its stream slot until the last credit arriv
   server.receive(encodeStreamControl({ type: "credit", stream: 1, bytes: 1 }));
   dial(18);
   expect(sockets).toHaveLength(17);
+});
+
+test("a stream for a phone dials one port, needs no session, and outlives the switch for forwarding", async () => {
+  const { client, server, sockets, sent, open, start } = setup();
+  const phone = () => {
+    const source = endpoint();
+    return { ...source, ...client.openPhones(source.io) };
+  };
+  const first = phone();
+  expect(sockets[0].target).toEqual({
+    host: "127.0.0.1",
+    family: 4,
+    autoSelectFamily: false,
+    port: phoneSshPort,
+  });
+  sockets[0].emit("connect");
+  expect(await first.result).toBe("ok");
+  const forward = open(await start());
+  await client.call("settings.update", { allowPortForwardStreams: false });
+  expect(await forward.result).toBe("reset");
+  expect(first.destroyed()).toBe(0);
+  const second = phone();
+  sockets[2].emit("error", new Error("nothing there"));
+  expect(await second.result).toBe("connect_failed");
+  server.receive(
+    encodeFrame(3, Buffer.from(JSON.stringify({ type: "open-phones", stream: 9, port: 22 }))),
+  );
+  expect(sent.at(-1)).toEqual(
+    encodeStreamControl({ type: "result", stream: 9, code: "invalid_params" }),
+  );
+  expect(sockets).toHaveLength(3);
+});
+
+test("phones take no more than their share of the streams", async () => {
+  const { client, sockets } = setup();
+  const phones = Array.from({ length: 33 }, () => client.openPhones(endpoint().io));
+  expect(await phones[32]!.result).toBe("limit_reached");
+  expect(sockets).toHaveLength(32);
 });

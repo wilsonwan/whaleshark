@@ -219,6 +219,15 @@ const phoneExamples = {
           keys: [{ type: "ssh-ed25519", encoded: phoneHostKey }],
         },
       },
+      {
+        door: {
+          port: 28222,
+          addresses: [
+            { address: "100.101.102.103", tailnet: true },
+            { address: "192.168.1.20", tailnet: false },
+          ],
+        },
+      },
     ],
     result: [
       {

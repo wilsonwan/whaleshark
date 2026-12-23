@@ -1,54 +1,23 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { ServerRelease } from "@whaleshark/server-release";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
-import { platformFor } from "../platform";
 import { killRunningSsh } from "../ssh/carrier";
-import { MachineRegistry } from "../ssh/machines";
-import { MachineStore } from "../ssh/store";
 import { temporaryFolder } from "../ssh/test-support";
-import { Setup } from "../setup/actions";
-import { ChoiceStore } from "./choice";
-import { LinuxHere } from "./local";
-import { linuxUser } from "./setup";
-import { readSystems } from "./systems";
-import { wslArguments } from "./transport";
+import {
+  chooseSystem,
+  home,
+  inLinux,
+  minute,
+  name,
+  releases,
+  run,
+  running,
+  startApp,
+  user,
+} from "./real-support";
 
-const { WHALESHARK_WSL_SYSTEM: name = "", WHALESHARK_WSL_SERVERS: servers = "" } = process.env;
-const minute = 60_000;
-const user = linuxUser(userInfo().username);
-const home = `/home/${user}`;
-
-function releases(): ServerRelease[] {
-  return readdirSync(servers)
-    .toSorted()
-    .map((file) => {
-      const bytes = readFileSync(join(servers, file));
-      const version = /^whaleshark-server-(.+)-linux-x64\.tar\.gz$/.exec(file)![1]!;
-      const record = {
-        name: file,
-        size: bytes.length,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-      };
-      return {
-        version,
-        files: {
-          "linux-x64": record,
-          "linux-arm64": { ...record, name: file.replace("x64", "arm64") },
-        },
-      };
-    });
-}
-
-const run = async (args: string[]) =>
-  (
-    await promisify(execFile)("wsl.exe", args, { env: { ...process.env, WSL_UTF8: "1" } })
-  ).stdout.replaceAll("\0", "");
-const running = async () => (await run(["--list", "--running", "--quiet"])).includes(name);
 /**
  * Asked of Windows, because a command in Linux would itself keep Linux running. The `wsl.exe` of
  * Windows starts a second one with the same words, which is not another holder.
@@ -63,70 +32,19 @@ const holders = async () => {
   ]);
   return Number(stdout);
 };
-const inLinux = (script: string) => run(wslArguments(name, script));
 
 describe.skipIf(!name)(
   "the server in a real Linux system of Windows",
   { timeout: 5 * minute },
   () => {
-    const platform = platformFor("win32");
-    let app: Awaited<ReturnType<typeof start>>;
+    let app: Awaited<ReturnType<typeof startApp>>;
     let folder: string;
     let remove: () => Promise<void>;
 
-    async function start(release: ServerRelease) {
-      const linux = new LinuxHere({
-        platform,
-        env: process.env,
-        folder,
-        app: { name: "whaleshark-desktop", version: release.version },
-        log: console.log,
-      });
-      const machines = new MachineRegistry({
-        local: linux.connection,
-        store: new MachineStore(folder, Date.now, platform),
-        gate: { refresh: async () => ({ ok: true }) },
-        connect: () => linux.connection,
-        describe: async () => ({ error: "unused" }),
-      });
-      const setup = new Setup({
-        home: homedir(),
-        env: process.env,
-        registry: machines,
-        commands: { get: () => linux.commands },
-        release,
-        linux,
-      });
-      const seen = new Set<string>();
-      linux.connection.onStateChange((state) => {
-        const { state: name, starting } = state as { state: string; starting?: boolean };
-        seen.add(starting ? "starting" : name);
-      });
-      machines.start();
-      const until = (expected: object) =>
-        vi.waitFor(() => expect(linux.connection.state).toMatchObject(expected), {
-          timeout: minute,
-          interval: 100,
-        });
-      return {
-        linux,
-        setup,
-        until,
-        seen,
-        close: () => {
-          machines.close();
-          linux.close();
-        },
-      };
-    }
-
     beforeAll(async () => {
       ({ path: folder, remove } = await temporaryFolder());
-      const systems = await readSystems({ env: process.env, platform });
-      const system = systems?.find((item) => item.name === name);
-      expect(system).toMatchObject({ unopened: false });
-      new ChoiceStore(folder).write({ system: system!.id, served: false });
-      app = await start(releases()[0]!);
+      await chooseSystem(folder);
+      app = await startApp(folder, releases()[0]!);
     });
     afterAll(async () => {
       app?.close();
@@ -176,7 +94,7 @@ describe.skipIf(!name)(
     test("updates to the server of a newer app, and goes back", async () => {
       const [first, second] = releases();
       app.close();
-      app = await start(second!);
+      app = await startApp(folder, second!);
       await app.until({ state: "connected", server: { version: first!.version } });
       await vi.waitFor(() => expect(app.linux.connection.directory.activity).toBe("idle"), minute);
       expect(await app.setup.invoke("update", "local", "now")).toMatchObject({ ok: true });
@@ -210,7 +128,7 @@ describe.skipIf(!name)(
     });
 
     test("starts Linux and the server when the app opens, and uninstalls", async () => {
-      app = await start(releases()[0]!);
+      app = await startApp(folder, releases()[0]!);
       await app.until({ state: "connected" });
       expect([...app.seen]).toEqual(["starting", "connected"]);
       await inLinux(
