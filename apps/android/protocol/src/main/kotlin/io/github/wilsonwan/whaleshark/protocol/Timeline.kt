@@ -358,6 +358,7 @@ data class TimelineChange(
     val previous: Long,
     val seq: Long,
     val items: List<TimelineItem>,
+    val grown: List<GrownItem> = emptyList(),
 )
 
 fun readTimelineChange(data: JsonObject): TimelineChange {
@@ -371,6 +372,7 @@ fun readTimelineChange(data: JsonObject): TimelineChange {
         previous,
         seq,
         f.list("items", read = ::readItem),
+        if ("grown" in f.json) f.list("grown", read = ::readGrownItem) else emptyList(),
     )
 }
 

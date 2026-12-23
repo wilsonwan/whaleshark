@@ -106,6 +106,7 @@ class SessionActions(
     scope: CoroutineScope,
     worker: CoroutineDispatcher = Dispatchers.Default,
     random: () -> Double = Math::random,
+    log: (String) -> Unit = {},
 ) {
     suspend fun pullRequest(connection: Connected, id: String, eligible: () -> Boolean) =
         withContext(dispatcher) {
@@ -152,7 +153,7 @@ class SessionActions(
     private val dispatcher = worker.limitedParallelism(1)
     private val owner = scope + dispatcher
     val dictation = DictationCalls(client, dispatcher)
-    private val timelines = Timelines(client, owner, dispatcher, random)
+    private val timelines = Timelines(client, owner, dispatcher, random, log)
     private val requests = RequestDetailsStore(client, owner, timelines)
     private val starting = AtomicBoolean()
     private val invalidText = Failure("Enter a message of 1 to 100,000 characters.")

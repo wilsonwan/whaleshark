@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Cursor
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.GrowingItems
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
@@ -37,6 +38,7 @@ private const val MAX_OPEN = 4
 private const val MAX_ITEMS = 1000
 private const val MAX_EVENTS = 1000
 private const val MAX_BYTES = 16 * 1024 * 1024
+private const val MAX_MISFITS = 2
 
 enum class TimelineRetry {
     PAGE,
@@ -68,6 +70,7 @@ internal class Timelines(
     val scope: CoroutineScope,
     val dispatcher: CoroutineDispatcher,
     private val random: () -> Double,
+    private val log: (String) -> Unit,
 ) {
     private val stores = linkedMapOf<String, TimelineStore>()
 
@@ -96,6 +99,25 @@ internal class Timelines(
                 stores.values.toList().forEach { it.dispose() }
             }
         }
+    }
+
+    private var misfits = 0
+    private var misfitsOn: MachineState.Connected? = null
+
+    /** Whether added text did not fit twice in a row on [connection]. */
+    fun readsWhole(connection: MachineState.Connected?) =
+        misfitsOn === connection && misfits >= MAX_MISFITS
+
+    fun misfit(connection: MachineState.Connected?) {
+        if (misfitsOn !== connection) misfits = 0
+        misfitsOn = connection
+        misfits++
+        if (misfits == MAX_MISFITS)
+            log("Added text did not fit twice. Reading whole items instead.")
+    }
+
+    fun fit() {
+        if (misfits < MAX_MISFITS) misfits = 0
     }
 
     fun open(session: String): TimelineStore {
@@ -162,6 +184,7 @@ internal constructor(
     private val held = mutableListOf<TimelineChange>()
     private var heldBytes = 0
     private var overflow = false
+    private var growing = GrowingItems()
 
     internal fun currentSnapshot() =
         snapshot.value.takeIf {
@@ -244,7 +267,14 @@ internal constructor(
                 while (isActive && connection === client.online && connection != null) {
                     clearEvents()
                     awaitingReply = true
-                    val reply = client.call(subscribeTimeline(session, mutable.value.cursor))
+                    val reply =
+                        client.call(
+                            subscribeTimeline(
+                                session,
+                                mutable.value.cursor,
+                                owner.readsWhole(connection),
+                            )
+                        )
                     if (!isActive || connection !== client.online) return@launch
                     awaitingReply = false
                     when (reply) {
@@ -301,6 +331,7 @@ internal constructor(
             page = null
             pageBoundary = reply.items.firstOrNull()?.seq
         }
+        growing = GrowingItems(reply.items)
         val base = if (resetHistory) TimelineSnapshot(older = reply.older) else mutable.value
         merge(reply.items, Cursor(reply.epoch, reply.seq), base)
     }
@@ -324,7 +355,14 @@ internal constructor(
         if (change.epoch != cursor.epoch) return false
         if (change.seq <= cursor.seq) return true
         if (change.previous != cursor.seq) return false
-        merge(change.items, Cursor(change.epoch, change.seq))
+        val items =
+            growing.receive(change)
+                ?: run {
+                    owner.misfit(connection)
+                    return false
+                }
+        if (change.grown.isNotEmpty()) owner.fit()
+        merge(items, Cursor(change.epoch, change.seq))
         return true
     }
 

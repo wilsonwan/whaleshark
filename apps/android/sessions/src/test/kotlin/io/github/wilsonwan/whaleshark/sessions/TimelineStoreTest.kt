@@ -4,6 +4,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.Cursor
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -59,6 +61,79 @@ class TimelineStoreTest {
         machine.emit(change(63, 64))
         settle()
         assertEquals(1L, store.view.appended)
+    }
+
+    private fun writing(rev: Int, text: String) =
+        JsonObject(
+            row(1, rev, text) +
+                mapOf(
+                    "kind" to JsonPrimitive("thinking"),
+                    "streaming" to JsonPrimitive(true),
+                )
+        )
+
+    private fun grew(previous: Int, seq: Int, added: String, after: Int, length: Int): Event {
+        val whole = change(previous, seq)
+        val grown =
+            JsonObject(
+                mapOf(
+                    "item" to writing(seq, added),
+                    "after" to JsonPrimitive(after),
+                    "dropped" to JsonPrimitive(0),
+                    "length" to JsonPrimitive(length),
+                )
+            )
+        return Event(whole.name, whole.data.with("grown", JsonArray(listOf(grown))))
+    }
+
+    private val TimelineStore.text
+        get() = (view.items.single().content as ItemContent.Thinking).text
+
+    @Test
+    fun addedTextGrowsTheItemWithoutReadingItAgain() = runTest {
+        val machine = fake(rows = listOf(writing(1, "One")))
+        val store = testActions(machine).open("s")
+        settle()
+        machine.emit(grew(1, 2, " two", after = 1, length = 7))
+        machine.emit(grew(2, 3, " three", after = 2, length = 13))
+        settle()
+        assertEquals("One two three", store.text)
+        assertEquals(1, machine.subscribes.size)
+    }
+
+    @Test
+    fun textThatDoesNotFitIsReadAgainAndTheSecondTimeWholeUntilTheNextConnection() = runTest {
+        val machine = fake(rows = listOf(writing(1, "One")))
+        val lines = mutableListOf<String>()
+        val store = testActions(machine, log = lines::add).open("s")
+        settle()
+        machine.emit(grew(1, 2, "?", after = 9, length = 4))
+        settle()
+        assertEquals("One", store.text)
+        assertEquals(Cursor(machine.epoch, 1), store.view.cursor)
+        assertEquals(2, machine.subscribes.size)
+        assertTrue(machine.subscribes.none { "whole" in it })
+        machine.publish("s", writing(2, "One two"))
+        settle()
+        machine.emit(grew(2, 3, "!", after = 2, length = 8))
+        settle()
+        assertEquals("One two!", store.text)
+        machine.publish("s", writing(3, "One two!"))
+        settle()
+        for (misfit in 1..2) {
+            assertTrue(lines.isEmpty())
+            assertTrue(machine.subscribes.none { "whole" in it })
+            machine.emit(grew(3, 4, "?", after = 9, length = 9))
+            settle()
+        }
+        assertEquals(1, lines.size)
+        assertFalse("One" in lines.single())
+        assertEquals(JsonPrimitive(true), machine.subscribes.last()["whole"])
+        machine.drop()
+        settle()
+        machine.connect()
+        settle()
+        assertFalse("whole" in machine.subscribes.last())
     }
 
     @Test
