@@ -1,0 +1,309 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.setup.ServerUpdate
+import io.github.wilsonwan.whaleshark.setup.UpdateStage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+private const val MOST_NAMES = 3
+
+/** The update of the server of one computer, the same wherever the app shows it. */
+internal interface ServerUpdates {
+    val stage: StateFlow<UpdateStage>
+
+    /** The one press. With [now] it does not wait until nothing runs there. */
+    fun update(now: Boolean = false)
+
+    fun updateNow()
+
+    fun cancel()
+
+    /** Whether something runs there that an update stops, or null when nobody can tell. */
+    suspend fun busy(): Boolean?
+}
+
+internal object NoServerUpdates : ServerUpdates {
+    override val stage = MutableStateFlow(UpdateStage.None)
+
+    override fun update(now: Boolean) = Unit
+
+    override fun updateNow() = Unit
+
+    override fun cancel() = Unit
+
+    override suspend fun busy(): Boolean? = null
+}
+
+internal class MachineServerUpdates(
+    private val update: ServerUpdate,
+    private val scope: CoroutineScope,
+) : ServerUpdates {
+    override val stage = update.stage
+
+    override fun update(now: Boolean) {
+        scope.launch { update.update(now) }
+    }
+
+    override fun updateNow() {
+        scope.launch { update.updateNow() }
+    }
+
+    override fun cancel() {
+        scope.launch { update.cancel() }
+    }
+
+    override suspend fun busy() = update.busy()
+}
+
+internal val LocalServers = compositionLocalOf<List<Machine>> { emptyList() }
+
+private val Machine.updates
+    get() = server?.updates ?: NoServerUpdates
+
+@Composable internal fun Machine.updateStage() = key(this) { updates.stage.collectAsState().value }
+
+@Composable
+internal fun Machine.updateWords() =
+    when (updateStage()) {
+        UpdateStage.None -> null
+        is UpdateStage.Older -> "The server is older"
+        is UpdateStage.Waiting -> waitingWords(directory().runs(SessionState.NEEDS_YOU))
+        is UpdateStage.Updating -> "Updating the server…"
+        is UpdateStage.Failed -> "The update did not work"
+    }
+
+internal fun waitingWords(needYou: List<String>) =
+    when (needYou.size) {
+        0 -> "Updates when its work is done"
+        1 -> "Updates when its work is done. “${needYou.single()}” needs you"
+        else -> "Updates when its work is done. ${needYou.size} sessions need you"
+    }
+
+private fun DirectorySnapshot.runs(vararg states: SessionState) =
+    entities.values
+        .mapNotNull { it.data as? EntityData.Session }
+        .filter { it.archivedAt == null && it.state in states }
+        .map { it.title.oneLine() }
+
+private fun UpdateStage.keepsAppOpen() =
+    this is UpdateStage.Waiting && keepOpen || this is UpdateStage.Updating && keepOpen
+
+@Composable
+internal fun UpdateButton(machine: Machine, look: Look = Look.TONAL) {
+    val stage = machine.updateStage()
+    val asks =
+        when (stage) {
+            is UpdateStage.Older -> stage.asks
+            is UpdateStage.Failed -> stage.asks
+            else -> return
+        }
+    val text = if (stage is UpdateStage.Failed) "Try again" else "Update"
+    var asking by remember(machine.updates) { mutableStateOf(false) }
+    Action(
+        text,
+        "server-update-${machine.entry.id}",
+        Modifier.semantics { contentDescription = machine.name },
+        look = look,
+    ) {
+        if (asks) asking = true else machine.updates.update()
+    }
+    if (asking)
+        AskToStop(
+            "The app cannot tell whether something runs on ${machine.name}. " +
+                "Updating stops what runs there.",
+            { asking = false },
+        ) {
+            machine.updates.update(now = true)
+        }
+}
+
+@Composable
+internal fun UpdateDetails(machine: Machine) {
+    val stage = machine.updateStage()
+    if (stage.keepsAppOpen()) {
+        KeepAwake()
+        Text("Keep the app open.", style = MaterialTheme.typography.bodyMedium)
+    }
+    if (stage is UpdateStage.Waiting) WaitingUpdate(machine)
+}
+
+@Composable
+private fun WaitingUpdate(machine: Machine) {
+    val updates = machine.updates
+    val scope = rememberCoroutineScope()
+    var asking by remember(updates) { mutableStateOf<String?>(null) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Action("Update now", "server-now-${machine.entry.id}") {
+            scope.launch {
+                if (updates.busy() == false) updates.updateNow()
+                else asking = whatStops(machine.name, machine.working())
+            }
+        }
+        Action("Cancel", "server-cancel-${machine.entry.id}") { updates.cancel() }
+    }
+    asking?.let { AskToStop(it, { asking = null }, updates::updateNow) }
+}
+
+private fun Machine.working() =
+    sessions
+        ?.link
+        ?.directory
+        ?.snapshot
+        ?.value
+        ?.runs(SessionState.WORKING, SessionState.NEEDS_YOU)
+        .orEmpty()
+
+internal fun whatStops(computer: String, sessions: List<String>): String {
+    if (sessions.isEmpty())
+        return "This stops what runs on $computer now, such as a command in a terminal."
+    val named = sessions.take(MOST_NAMES).map { "“$it”" }
+    val more = (sessions.size - named.size).takeIf { it > 0 }?.let { "$it more" }
+    val all = named + listOfNotNull(more)
+    val list =
+        if (all.size == 1) all.single()
+        else all.dropLast(1).joinToString(", ") + " and " + all.last()
+    return "This stops the work in $list on $computer."
+}
+
+@Composable
+private fun AskToStop(text: String, close: () -> Unit, update: () -> Unit) =
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Update now?") },
+        text = { Text(text, Modifier.testTag("server-update-question")) },
+        confirmButton = {
+            Action("Update now", "server-update-anyway", look = Look.FILLED) {
+                close()
+                update()
+            }
+        },
+        dismissButton = { Action("Cancel", "server-update-keep", onClick = close) },
+    )
+
+@Composable
+internal fun UpdateSection(
+    machine: Machine,
+    modifier: Modifier = Modifier,
+    align: Alignment.Horizontal = Alignment.Start,
+    look: Look = Look.TONAL,
+    words: String? = machine.updateWords(),
+) {
+    val stage = machine.updateStage()
+    if (stage == UpdateStage.None) return
+    Column(
+        modifier.testTag("server-update-section"),
+        Arrangement.spacedBy(4.dp),
+        align,
+    ) {
+        if (words != null)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (stage is UpdateStage.Updating)
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(
+                    words,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    textAlign =
+                        if (align == Alignment.CenterHorizontally) TextAlign.Center else null,
+                )
+            }
+        UpdateDetails(machine)
+        if (stage is UpdateStage.Failed)
+            Text(stage.problem, color = MaterialTheme.colorScheme.error)
+        UpdateButton(machine, look)
+    }
+}
+
+/**
+ * Stands where a page can only say that the server is too old for it: the update itself, or nothing
+ * while this app has no newer server. [updated] is called once the new server answers.
+ */
+@Composable
+internal fun UpdateHere(
+    find: (Machine) -> Boolean,
+    modifier: Modifier = Modifier,
+    align: Alignment.Horizontal = Alignment.Start,
+    updated: () -> Unit = {},
+) {
+    val machine = LocalServers.current.find(find) ?: return
+    val stage = machine.updateStage()
+    var older by remember(machine.updates) { mutableStateOf(false) }
+    LaunchedEffect(stage == UpdateStage.None) {
+        if (stage != UpdateStage.None) older = true else if (older) updated()
+    }
+    UpdateSection(
+        machine,
+        modifier,
+        align,
+        words = machine.updateWords().takeUnless { stage is UpdateStage.Older },
+    )
+}
+
+@Composable
+internal fun UpdateHere(
+    sessions: MachineSessions,
+    modifier: Modifier = Modifier,
+    align: Alignment.Horizontal = Alignment.Start,
+    updated: () -> Unit = {},
+) = UpdateHere({ it.sessions === sessions }, modifier, align, updated)
+
+@Composable
+internal fun NeedsNewerServer(
+    icon: ImageVector,
+    text: String,
+    modifier: Modifier = Modifier,
+    find: (Machine) -> Boolean,
+) =
+    Column(
+        modifier.fillMaxWidth(),
+        Arrangement.Center,
+        Alignment.CenterHorizontally,
+    ) {
+        Quiet(icon, text)
+        UpdateHere(find, Modifier.padding(horizontal = 32.dp), Alignment.CenterHorizontally)
+    }
+
+@Composable
+internal fun UpdateAll(machines: List<Machine>) {
+    val older = machines.filter { machine ->
+        key(machine.entry.id) { machine.updateStage() }
+            .let {
+                it is UpdateStage.Older && !it.asks || it is UpdateStage.Failed && !it.asks
+            }
+    }
+    if (older.size < 2) return
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Text(
+            "${older.size} older servers",
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Action("Update all", "server-update-all", look = Look.FILLED) {
+            older.forEach { it.updates.update() }
+        }
+    }
+}

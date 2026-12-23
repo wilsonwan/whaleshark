@@ -140,6 +140,8 @@ internal fun CreateWithAgent(
                                 ?.let(::cannotMake)
                     if (note != null)
                         Caption(note, Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+                    if (sessions.automations.old)
+                        UpdateHere(sessions, Modifier.padding(horizontal = 20.dp))
                     for (project in names) {
                         val id = project.id ?: continue
                         projects++

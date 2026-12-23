@@ -16,6 +16,8 @@ enum class Step(val label: String) {
     PREVIEW("rollbackPreview"),
     ROLLBACK("rollback"),
     LINGER("enableLinger"),
+    HAND_OVER("handOver"),
+    UPDATE("update"),
 }
 
 internal enum class Operation(val first: Step, val limit: Duration, val capacity: Int) {
@@ -25,6 +27,9 @@ internal enum class Operation(val first: Step, val limit: Duration, val capacity
     PREVIEW(Step.PREVIEW, 30.seconds, 4096),
     ROLLBACK(Step.ROLLBACK, 2.minutes, 4096),
     LINGER(Step.LINGER, 20.seconds, 4096),
+    HAND_OVER(Step.HAND_OVER, 60.seconds, 4096),
+    CANCEL_UPDATE(Step.UPDATE, 30.seconds, 4096),
+    HURRY_UPDATE(Step.UPDATE, 20.seconds, 4096),
 }
 
 private val marker = "WHALESHARK-SETUP".encodeToByteArray()

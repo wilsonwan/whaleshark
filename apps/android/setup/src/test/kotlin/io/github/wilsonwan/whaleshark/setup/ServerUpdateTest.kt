@@ -1,0 +1,293 @@
+package io.github.wilsonwan.whaleshark.setup
+
+import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.protocol.Reply
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+
+private const val OTHER = "abcdefabcdef"
+
+class ServerUpdateTest : SetupFixture() {
+    private val scripts = Scripts()
+    private lateinit var connections: MachineConnections
+    private lateinit var setup: MachineSetup
+    private lateinit var update: ServerUpdate
+
+    @Before
+    fun prepare() {
+        server.setup = scripts::respond
+        connections = MachineConnections(phone.scope, phone.parts())
+        val entry = phone.entry(server.address)
+        connections.update(listOf(entry))
+        machine = checkNotNull(connections.get(entry.id))
+        setup = MachineSetup(machine, phone.scope, fixtureRelease)
+        update = ServerUpdate(machine, setup, phone.scope)
+    }
+
+    @After fun end() = update.close()
+
+    private fun computer(
+        version: String = "1.0.0",
+        state: String = "idle",
+        allowed: Boolean? = null,
+        major: Long = 1,
+    ) {
+        val setting = allowed?.let { ""","updateByItself":$it""" }.orEmpty()
+        val entities =
+            """{"epoch":"e","seq":1,"reset":true,"entities":[
+            {"kind":"session","id":"s","seq":1,"data":{"project":"p","agent":"a",
+            "title":"s","state":"$state","created":1,"lastActivity":1}},
+            {"kind":"settings","id":"settings","seq":1,"data":{"defaultPermissionMode":"auto",
+            "defaultProjectTrust":"trusted"$setting}}]}"""
+        val peer = protocol(version, major)
+        peer.answer = {
+            Reply.Success(
+                it.id,
+                Json.parseToJsonElement(entities).jsonObject,
+            )
+        }
+        scripts.probe = scripts.probe.replace(Regex("current=.*"), "current=$version")
+        server.behaviour = peer.behind()
+    }
+
+    private suspend fun open() {
+        connections.appVisible()
+        machine.state.first {
+            it is MachineState.Connected || it is MachineState.Incompatible
+        }
+    }
+
+    private suspend fun looked() {
+        machine.directory.snapshot.first { it.cursor?.seq == 1L }
+        setup.setupState.first { it is SetupState.Ready }
+        update.stage.first { it != UpdateStage.None }
+    }
+
+    private suspend inline fun <reified T : UpdateStage> stage(
+        crossinline fits: (T) -> Boolean = { true }
+    ) = update.stage.first { it is T && fits(it) } as T
+
+    private fun handed() = scripts.calls.filter { it.startsWith("handOver") }
+
+    @Test
+    fun onePressIsEnoughAndTheNewServerEndsIt() = loopback {
+        computer()
+        open()
+        looked()
+        assertEquals(UpdateStage.Older(asks = false), update.stage.value)
+        scripts.taken = "install"
+        update.update()
+        assertEquals(listOf("handOver person no none"), handed())
+        assertEquals(UpdateStage.Updating(keepOpen = false), stage<UpdateStage.Updating>())
+        computer("1.2.3")
+        scripts.told(result = "done 1.2.3 ")
+        machine.retryAfterChange(machine.currentAttach)
+        update.stage.first { it == UpdateStage.None }
+        assertFalse("stage" in scripts.calls)
+    }
+
+    @Test
+    fun aBusyComputerWaitsUntilUpdateNow() = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        update.update()
+        assertEquals(UpdateStage.Waiting(true, keepOpen = false), stage<UpdateStage.Waiting>())
+        update.updateNow()
+        assertEquals("hurry", scripts.calls.last { it != "probe" })
+        stage<UpdateStage.Updating>()
+    }
+
+    @Test
+    fun cancelLeavesTheServerAsItWas() = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        update.update()
+        stage<UpdateStage.Waiting>()
+        update.cancel()
+        assertEquals("cancel", scripts.calls.last { it != "probe" })
+        assertEquals(UpdateStage.Older(asks = false), stage<UpdateStage.Older>())
+    }
+
+    @Test
+    fun aCancelThatComesTooLateShowsTheUpdateThatGoesOn() = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        update.update()
+        stage<UpdateStage.Waiting>()
+        scripts.failure = "cancel" to UPDATE_TOO_LATE
+        scripts.before = { command, _ -> if (command == "cancel") scripts.state("install") }
+        update.cancel()
+        stage<UpdateStage.Updating>()
+    }
+
+    @Test
+    fun anUpdateThatAnotherAppBeganCanBeCancelledHere() = loopback {
+        computer(state = "working")
+        scripts.told(update = "$OTHER person wait 1.2.3")
+        open()
+        stage<UpdateStage.Waiting>()
+        update.cancel()
+        assertEquals("cancel", scripts.calls.last { it != "probe" })
+        assertTrue(handed().isEmpty())
+    }
+
+    @Test
+    fun updatesByItselfWhereTheServerSaysSo() = loopback {
+        computer(allowed = true)
+        open()
+        stage<UpdateStage.Waiting>()
+        assertEquals(listOf("handOver itself no none"), handed())
+        assertNull(setup.progress.value.result as? Outcome.Failure)
+    }
+
+    private fun neverByItself(
+        version: String = "1.0.0",
+        allowed: Boolean? = true,
+        result: String? = null,
+    ) = loopback {
+        computer(version, allowed = allowed)
+        scripts.told(result = result ?: "none")
+        open()
+        looked()
+        while ("probe" !in scripts.calls) delay(10)
+        setup.setupState.first { it is SetupState.Ready }
+        delay(300)
+        assertTrue(handed().isEmpty())
+        update.update()
+        assertEquals(listOf("handOver person no none"), handed())
+    }
+
+    @Test fun aServerThatDoesNotTellTheSettingWaitsForAPress() = neverByItself(allowed = null)
+
+    @Test fun aServerWithTheSettingOffWaitsForAPress() = neverByItself(allowed = false)
+
+    @Test fun anotherChannelWaitsForAPress() = neverByItself(version = "1.0.0-nightly.20260101.1")
+
+    @Test fun aVersionThatFailedWaitsForAPress() = neverByItself(result = "failed 1.2.3 It broke.")
+
+    @Test fun aVersionAPersonLeftWaitsForAPress() = neverByItself(result = "undone 1.2.3 ")
+
+    @Test fun aCancelledVersionWaitsForAPress() = neverByItself(result = "cancelled 1.2.3 ")
+
+    @Test
+    fun anOlderFailureDoesNotHoldBackALaterVersion() = loopback {
+        computer(allowed = true)
+        scripts.told(result = "failed 1.1.0 It broke.")
+        open()
+        stage<UpdateStage.Waiting>()
+        assertEquals(listOf("handOver itself no none"), handed())
+    }
+
+    @Test
+    fun anOlderAppLeavesANewerServerAlone() = loopback {
+        computer("1.3.0", allowed = true)
+        open()
+        machine.directory.snapshot.first { it.cursor?.seq == 1L }
+        update.update()
+        assertTrue(handed().isEmpty())
+        assertEquals(UpdateStage.None, update.stage.value)
+    }
+
+    @Test
+    fun twoAppsShareOneUpdateAndTheNewerVersionWins() = loopback {
+        computer()
+        scripts.told(update = "$OTHER person wait 1.2.3")
+        open()
+        stage<UpdateStage.Waiting>()
+        update.update()
+        assertTrue(handed().isEmpty())
+        scripts.told(update = "$OTHER itself wait 1.1.0")
+        update.update()
+        assertEquals(listOf("handOver person no $OTHER"), handed())
+    }
+
+    @Test
+    fun aNewerAppTakesTheNextStepAtOnceWhereNobodyPressed() = loopback {
+        computer(allowed = true)
+        scripts.told(update = "$OTHER itself wait 1.1.0")
+        open()
+        while (handed().isEmpty()) delay(10)
+        assertEquals(listOf("handOver itself no $OTHER"), handed())
+    }
+
+    @Test
+    fun anUpdateThatAPersonPressedIsNotReplacedByItself() = loopback {
+        computer(allowed = true)
+        scripts.told(update = "$OTHER person wait 1.1.0")
+        open()
+        stage<UpdateStage.Waiting>()
+        delay(300)
+        assertTrue(handed().isEmpty())
+    }
+
+    @Test
+    fun aFailureWhileTheAppWasClosedIsShownWithItsReason() = loopback {
+        computer(allowed = true)
+        scripts.told(result = "failed 1.2.3 The new server did not start.")
+        open()
+        assertEquals(
+            UpdateStage.Failed("The new server did not start.", asks = false),
+            stage<UpdateStage.Failed>(),
+        )
+        assertTrue(handed().isEmpty())
+        update.update()
+        stage<UpdateStage.Waiting>()
+    }
+
+    @Test
+    fun aComputerThatCannotDoItAloneIsUpdatedFromHere() = loopback {
+        computer()
+        open()
+        looked()
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        val during = async { stage<UpdateStage.Updating> { it.keepOpen } }
+        update.update()
+        during.await()
+        assertEquals(
+            listOf("stage", "install"),
+            scripts.calls.filter { it in listOf("stage", "install") },
+        )
+    }
+
+    @Test
+    fun aComputerThatCannotDoItAloneWaitsWithTheAppOpen() = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        update.update()
+        assertEquals(UpdateStage.Waiting(true, keepOpen = true), stage<UpdateStage.Waiting>())
+        update.cancel()
+        stage<UpdateStage.Older>()
+        assertFalse("cancel" in scripts.calls)
+    }
+
+    @Test
+    fun aRefusedHandOverSaysWhy() = loopback {
+        computer()
+        open()
+        looked()
+        scripts.failure = "handOver" to 1
+        update.update()
+        assertTrue(stage<UpdateStage.Failed>().problem.isNotEmpty())
+    }
+
+    @Test
+    fun aServerThatCannotTellWhetherItWorksAsks() = loopback {
+        computer(major = 0)
+        open()
+        assertEquals(UpdateStage.Older(asks = true), stage<UpdateStage.Older>())
+        update.update(now = true)
+        assertEquals(listOf("handOver person yes none"), handed())
+    }
+}

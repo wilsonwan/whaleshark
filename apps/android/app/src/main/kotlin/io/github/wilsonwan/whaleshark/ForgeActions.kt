@@ -125,6 +125,8 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             Box(Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState())) {
                 Announcement(it.shortenPulls())
             }
+            if (view.tooOld && place != null)
+                UpdateHere({ machine -> machine.sessions?.link === place.machine })
         }
         if (
             failure != null ||

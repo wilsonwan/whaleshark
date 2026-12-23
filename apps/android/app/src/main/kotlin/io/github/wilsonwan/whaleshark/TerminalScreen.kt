@@ -283,9 +283,13 @@ private fun Notes(terminals: SessionTerminals, awayFrom: String?) {
     terminals.notice?.let { Note(it.marked(), problem = true) }
     if (shown != null)
         terminals.failure?.let {
-            SlimLine(it.marked(), "Try again", "terminal-start-again", announced = true) {
-                if (terminals.listed) terminals.start() else terminals.list()
-            }
+            if (terminals.tooOld) {
+                Note(it)
+                UpdateHere(terminals.machine, Modifier.padding(horizontal = 16.dp))
+            } else
+                SlimLine(it.marked(), "Try again", "terminal-start-again", announced = true) {
+                    if (terminals.listed) terminals.start() else terminals.list()
+                }
         }
     shown?.failure?.let {
         SlimLine(
@@ -332,7 +336,13 @@ private fun ColumnScope.NoTerminal(terminals: SessionTerminals, online: Boolean)
             Action("Try again", "terminal-start-again") {
                 if (terminals.listed) terminals.start() else terminals.list()
             }
-        else if (failure == null && terminals.listed && !terminals.starting)
+        else if (failure != null)
+            UpdateHere(
+                terminals.machine,
+                Modifier.padding(horizontal = 32.dp),
+                Alignment.CenterHorizontally,
+            )
+        else if (terminals.listed && !terminals.starting)
             Action("New terminal", "terminal-first", onClick = terminals::start)
     }
 }

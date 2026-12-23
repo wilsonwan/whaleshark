@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-internal const val AUTOMATIONS_UPDATE = "Update the server on this connection to use automations."
+internal const val AUTOMATIONS_UPDATE = "The server on this connection is too old for automations."
 internal const val AUTOMATION_REMOVED = "This automation was removed."
 
 private const val READS_AT_ONCE = 4

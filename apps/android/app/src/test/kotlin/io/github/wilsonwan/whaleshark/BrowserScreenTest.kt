@@ -257,7 +257,7 @@ class BrowserScreenTest : ShellFixture() {
     @Test
     fun aServerWithoutStreamsSaysWhatToDo() = runTest {
         enter(features = emptyList())
-        compose.onNodeWithText("Update the server.", substring = true).assertExists()
+        compose.onNodeWithText("The server is too old to show pages on the phone.").assertExists()
     }
 
     @Test

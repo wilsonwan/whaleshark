@@ -406,7 +406,7 @@ class McpHubPagesTest : ShellFixture() {
         shelf.fake.features = listOf(Hub.FEATURE)
         shelf.state = JsonObject(shelf.state - "mcp")
         open()
-        text("Update the server on Shelf to run MCP servers on the hub.").assertExists()
+        text("The server on Shelf is too old to run MCP servers on the hub.").assertExists()
     }
 
     @Test

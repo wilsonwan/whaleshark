@@ -106,8 +106,7 @@ private fun InStep.words(now: Long): String =
         InStep.Same -> "Settings are the same here and there"
         InStep.Exchanging -> "Settings are being compared…"
         InStep.Off -> "Settings are not shared, as chosen in Connections"
-        InStep.OldServer ->
-            "Settings are not shared, because the server there is too old. Update it."
+        InStep.OldServer -> "Settings are not shared, because the server there is too old."
         InStep.Clock ->
             "Settings are not all shared, because the clocks here and there are more than a day apart. Set the right time on both, then connect again."
         is InStep.Refused -> "The server there has no room for $settings of your settings"

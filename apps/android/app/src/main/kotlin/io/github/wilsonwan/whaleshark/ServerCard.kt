@@ -14,7 +14,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.setup.*
 import io.github.wilsonwan.whaleshark.setup.Action as Operation
 import io.github.wilsonwan.whaleshark.setup.Status as ServerStatus
@@ -42,13 +41,11 @@ internal fun ServerRow(
 ) {
     val view = panel.view()
     val name = machine.name
-    if (!view.installing && (view.offer != null || view.checking))
+    if (state.needsServerCard() && !view.installing && machine.updateStage() == UpdateStage.None)
         ServerFacts(name, state, view, compact = true)
     ServerReport(name, view, compact = true)
     if (view.installing)
         CancelInstall(panel, view, "Cancel the install on $name", "-${machine.entry.id}")
-    else if (view.updateWaits || view.signIn)
-        WaitingActions(machine, panel, view, dialogs, row = true)
     else if (state.needsServerCard()) OfferButton(machine, panel, view, dialogs, row = true)
 }
 
@@ -68,15 +65,9 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
         }
         ServerFacts(name, machine.state(), view, compact = false)
         ServerReport(name, view)
-        if (view.updateWaits || view.signIn) WaitingActions(machine, panel, view, dialogs)
-        else {
-            OfferButton(machine, panel, view, dialogs)
-            if (offer?.install == true && !view.busy) InstallDetails(view)
-        }
-        if (view.progress.action == Operation.UPDATE && !view.progress.waiting)
-            Action(if (view.running) "Show progress" else "Show result", "server-progress") {
-                dialogs.progress(panel)
-            }
+        UpdateSection(machine, look = Look.FILLED)
+        OfferButton(machine, panel, view, dialogs)
+        if (offer?.install == true && !view.busy) InstallDetails(view)
         Action(
             if (view.asksSignIn) "Sign in" else "Check again",
             "server-check",
@@ -118,7 +109,7 @@ private fun ServerFacts(name: String, state: MachineState?, view: ServerView, co
         ServerStatus.NOT_INSTALLED ->
             if (state !is MachineState.Connected) Text("Whaleshark is not installed on $name.")
         ServerStatus.OLDER ->
-            Text(view.release?.let { "Older · This app carries server $it." } ?: "Older")
+            view.release?.let { Text("This app carries server $it.") } ?: Text("Older")
         ServerStatus.CURRENT,
         null -> Unit
         else -> offer.message?.let { Text(it) }
@@ -137,24 +128,16 @@ private fun OfferButton(
     row: Boolean = false,
 ) {
     if (view.busy) return
-    val version = view.release ?: return
+    if (view.release == null) return
     val offer = view.offer ?: return
+    if (machine.updateStage() != UpdateStage.None) return
     val missing = !row && offer.status == ServerStatus.MISSING_TOOLS
     val state = machine.state()
     val text =
         when {
-            offer.update -> "Update the server to $version"
             offer.install && view.installFailed -> "Try again"
             offer.install -> "Install the server"
-            missing ->
-                if (
-                    offer.facts.current != null ||
-                        state is MachineState.Incompatible ||
-                        (state is MachineState.NotInstalled &&
-                            state.reason == NotInstalledReason.Old)
-                )
-                    "Update the server to $version"
-                else "Install the server"
+            missing && offer.facts.current == null -> "Install the server"
             else -> return
         }
     val label = if (row) "$text on ${machine.name}" else text
@@ -233,44 +216,13 @@ internal fun IdleHold(name: String, idle: Idle?) {
     }
 }
 
-@Composable
-internal fun WaitingActions(
-    machine: Machine,
-    panel: ServerPanel,
-    view: ServerView,
-    dialogs: ServerDialogs,
-    row: Boolean = false,
-) {
-    val name = machine.name
-    val suffix = if (row) "-${machine.entry.id}" else ""
-    val offer = view.offer
-    if (view.updateWaits) {
-        Action(if (row) "Cancel update on $name" else "Cancel", "server-cancel$suffix") {
-            panel.sendIfCurrent(ServerCommand.CANCEL, view)
-        }
-    }
-    if ((view.progress.waiting || view.signIn) && view.release != null) {
-        var sent by remember(panel, view) { mutableStateOf(false) }
-        IdleHold(name, offer?.idle)
-        Action(
-            if (row) "Update now on $name" else "Update now",
-            "server-now$suffix",
-            enabled = offer?.idle == Idle.IDLE && offer.canWait && !view.checking && !sent,
-        ) {
-            if (!sent && panel.sendIfCurrent(ServerCommand.NOW, view)) {
-                sent = true
-                if (view.signIn) dialogs.progress(panel)
-            }
-        }
-    }
-    if (view.updateWaits) {
-        Text("The update waits while Whaleshark is open and connected to $name.")
-        if (!row)
-            Text(
-                "Hiding the app or losing the connection resets the full minute. The wait is lost if the app process ends."
-            )
-    }
-}
+private val updateOperations =
+    setOf(
+        Operation.UPDATE,
+        Operation.HAND_OVER,
+        Operation.CANCEL_HANDED,
+        Operation.HURRY_HANDED,
+    )
 
 private const val LINGER_COMMAND = "sudo loginctl enable-linger <user>"
 
@@ -290,7 +242,7 @@ internal fun ServerReport(
     showingStep: Boolean = false,
 ) {
     val progress = view.progress
-    if (view.updateWaits) Text("Update waiting for idle")
+    if (progress.action in updateOperations) return
     if (!showingStep && view.running && !progress.waiting && progress.action != Operation.PROBE)
         Text(
             progress.step?.title

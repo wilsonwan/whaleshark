@@ -23,6 +23,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** A page of Settings, or a place in the side sheet that only search shows here. */
@@ -334,7 +335,7 @@ internal fun ConnectionPage(
                         look = if (offersServer) Look.OUTLINED else Look.FILLED,
                         onClick = connect,
                     )
-                if (offersServer) ServerCard(machine, panel, dialogs)
+                if (offersServer) ServerCard(machine, panel, dialogs) else UpdateSection(machine)
                 val start = LocalStart.current
                 if (connected && start.finished == false)
                     Action(
@@ -343,6 +344,15 @@ internal fun ConnectionPage(
                         look = Look.FILLED,
                         onClick = start::goOn,
                     )
+            }
+            machine.settingsTarget()?.let { target ->
+                target.settings.updateByItself?.let { on ->
+                    val here = SettingsTargets(listOf(target), all = false, several = true)
+                    for (failure in here.failures) MessageLine(failure)
+                    UpdateByItself(on, here.enabled) {
+                        here.save(SettingsChange(updateByItself = it))
+                    }
+                }
             }
             NavRow("Name and icon", "identify", LineIcons.pencil, onClick = identify)
             NavRow("Connection settings", "configure", LineIcons.settings) { open("edit") }

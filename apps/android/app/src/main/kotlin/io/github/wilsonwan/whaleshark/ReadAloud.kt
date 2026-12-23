@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 
 internal const val NOT_HERE =
     "The computer you chose is not connected here. Connect it, or choose another."
-internal const val CANNOT_READ = "This server cannot read aloud. Update it to use its voice."
+internal const val CANNOT_READ = "The server is too old to read aloud with its voice."
 private const val NOTHING_TO_READ = "There is nothing to read."
 private const val DICTATING = "Finish dictating first."
 internal const val SAMPLE =

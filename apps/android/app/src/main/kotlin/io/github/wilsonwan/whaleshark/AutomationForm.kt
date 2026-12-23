@@ -88,12 +88,15 @@ internal fun AutomationForm(
     if (book.old || gone || key.id != null && original?.known != true) {
         Page(title, actions.back) {
             when {
-                book.old || gone ->
-                    Quiet(
+                gone -> Quiet(LineIcons.calendarClock, AUTOMATION_REMOVED, Modifier.weight(1f))
+                book.old ->
+                    NeedsNewerServer(
                         LineIcons.calendarClock,
-                        if (gone) AUTOMATION_REMOVED else AUTOMATIONS_UPDATE,
+                        AUTOMATIONS_UPDATE,
                         Modifier.weight(1f),
-                    )
+                    ) {
+                        it.entry.id == source.id
+                    }
                 original != null -> Text(AUTOMATION_UNKNOWN, side.padding(vertical = 16.dp))
                 else ->
                     Column(side.padding(vertical = 16.dp), Arrangement.spacedBy(8.dp)) {

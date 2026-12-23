@@ -110,7 +110,7 @@ internal class FullVisual(val visual: Visual) {
 
 /** The visuals of one conversation: which of them run, and which one is full screen. */
 @Stable
-internal class Visuals(private val machine: MachineSessions, val store: TimelineStore) {
+internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
     val epoch = machine.link.directory.cursor?.epoch
     private val all = mutableMapOf<String, Visual>()
     private val context = MutableContextWrapper(null)

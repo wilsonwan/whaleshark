@@ -368,7 +368,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
     val name = (provider?.id ?: chosen).let { providerNames[it] ?: it }
     Caption(
         when {
-            !engines -> "Update the server on ${machine.name} to choose here how it dictates."
+            !engines -> "The server on ${machine.name} is too old to choose here how it dictates."
             chosen == LOCAL_ENGINE -> model?.let { "Uses ${it.name}." } ?: "Has no model."
             provider == null && chosen == FIRST_PROVIDER ->
                 "This server has no key for a service. Its model is used."
@@ -379,6 +379,11 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
         Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             .testTag("dictates-${machine.entry.id}"),
     )
+    if (!engines)
+        UpdateHere(
+            { it.entry.id == machine.entry.id },
+            Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
     if (engines && provider != null && provider.keyBorrowed)
         key(provider.id) {
             BorrowedKey(name) { key ->

@@ -321,7 +321,7 @@ class VisualsTest : ConversationFixture() {
         fake.failNext("pages.read", "unknown_method", "old")
         await(hasTestTag("visual-chart"))
         rest()
-        text("Update the server to show visuals.").assertIsDisplayed()
+        text("The server is too old to show visuals here.").assertIsDisplayed()
         tag("visual-again").assertDoesNotExist()
         for (code in listOf("internal", "other")) {
             if (code == "other") {

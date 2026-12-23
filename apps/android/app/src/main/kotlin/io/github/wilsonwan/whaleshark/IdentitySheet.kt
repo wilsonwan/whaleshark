@@ -58,7 +58,7 @@ private fun blocked(name: String, state: MachineState?, machine: EntityData.Mach
             state is MachineState.NotInstalled && state.reason != NotInstalledReason.Missing ||
             state is Connected && machine != null && machine.hostName == null
     return when {
-        outdated -> "Update the server on $name to change its name and icon."
+        outdated -> "The server on $name is too old to change its name and icon."
         state !is Connected || machine == null -> "Connect to change its name and icon."
         else -> null
     }
@@ -102,8 +102,10 @@ internal fun IdentitySheet(machine: Machine, dismiss: () -> Unit) {
                 "Shown on every device that connects to it. The host name does not change.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (blocked != null) MessageLine(blocked)
-            else {
+            if (blocked != null) {
+                MessageLine(blocked)
+                UpdateHere({ it.entry.id == machine.entry.id })
+            } else {
                 val message = problem ?: change?.failure
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(

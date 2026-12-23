@@ -43,6 +43,7 @@ internal class McpHub(
     val members: List<NamedComputer>,
     /** Why the servers of the hub cannot be changed here, in a sentence. */
     val problem: String?,
+    val old: String?,
     val here: HubMcpHere?,
     val nameOf: (String) -> String,
 ) {
@@ -104,11 +105,12 @@ internal fun mcpHub(
             state == null ->
                 "This phone is not connected to ${hub.name}, which is the hub. Connect to it to change the MCP servers there."
             used !in picture.withMcp ->
-                "Update the server on ${hub.name} to run MCP servers on the hub."
+                "The server on ${hub.name} is too old to run MCP servers on the hub."
             computer.computer !in picture.withMcp ->
-                "Update the server on ${computer.name} to use the MCP servers of the hub."
+                "The server on ${computer.name} is too old to use the MCP servers of the hub."
             else -> null
         }
+    val old = listOf(used, computer.computer).firstOrNull { it !in picture.withMcp }
     return McpHub(
         computer,
         hub,
@@ -117,6 +119,7 @@ internal fun mcpHub(
         state?.mcp.takeIf { problem == null },
         members.map { NamedComputer(it.computer, nameOf(it.computer)) },
         problem,
+        old.takeIf { state != null },
         own.mcpHere,
         nameOf,
     )

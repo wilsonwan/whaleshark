@@ -348,7 +348,7 @@ class ForgeScreenTest : ShellFixture() {
         fake.failNext("forge.issues", "unknown_method", "Not available")
         op("forge-refresh")
         flush()
-        compose.onNodeWithText("Not available Update the server.").assertExists()
+        compose.onNodeWithText("Not available").assertExists()
         tag("forge-row-41").assertExists()
         tap("retry-a/b")
         flush()

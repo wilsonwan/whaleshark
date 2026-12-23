@@ -395,6 +395,7 @@ internal fun ShellScreen(shell: Shell) {
         LocalSharers provides
             (app?.let { Sharers(it.shared, machines.orEmpty().size > 1) } ?: LocalSharers.current),
         LocalHub provides app?.hub,
+        LocalServers provides machines.orEmpty(),
         LocalOpenSettings provides { show(it) },
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
     ) {

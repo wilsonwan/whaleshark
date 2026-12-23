@@ -230,7 +230,7 @@ class ReadAloudPageTest : ShellFixture() {
         connected(able = false)
         openPage()
         tag("voice-unavailable")
-            .assertTextEquals("This server cannot read aloud. Update it to use its voice.")
+            .assertTextEquals("The server is too old to read aloud with its voice.")
         tag("read-sample").reach().assertIsNotEnabled()
         press("read-with-device")
         tag("where-text-goes").assertTextEquals("Text goes to the voice you choose on this device.")

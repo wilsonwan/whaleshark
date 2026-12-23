@@ -335,7 +335,11 @@ private fun BoxScope.Cut(visual: Visual, open: () -> Unit) {
 }
 
 /** Why a page is not there, and whether trying again may help. */
-internal class VisualNoticeWords(val text: String, val again: Boolean = false)
+internal class VisualNoticeWords(
+    val text: String,
+    val again: Boolean = false,
+    val old: MachineSessions? = null,
+)
 
 internal fun Visuals.notice(visual: Visual) =
     when (visual.state) {
@@ -344,7 +348,8 @@ internal fun Visuals.notice(visual: Visual) =
         VisualState.SHOWN -> null
         VisualState.OFFLINE -> VisualNoticeWords("Not connected to $machineName.")
         VisualState.REMOVED -> VisualNoticeWords(VISUAL_REMOVED)
-        VisualState.OLD_SERVER -> VisualNoticeWords("Update the server to show visuals.")
+        VisualState.OLD_SERVER ->
+            VisualNoticeWords("The server is too old to show visuals here.", old = machine)
         VisualState.OLD_WEBVIEW ->
             VisualNoticeWords("Update Android System WebView to see this visual.")
         VisualState.FAILED -> VisualNoticeWords("This visual did not load.", again = true)
@@ -377,6 +382,7 @@ internal fun VisualNotice(
                 Text(notice.text, style = quietText)
             }
             if (notice.again) Action("Try again", "visual-again", onClick = again)
+            notice.old?.let { UpdateHere(it) }
         }
     }
 }

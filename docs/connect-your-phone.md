@@ -82,8 +82,21 @@ If agents have to go on working after you log out of the computer, open **Settin
 If you see **This build of the app carries no server release**,
 [install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout).
 
-For an update, open **Settings**, then **Connections**, then the computer, then **Server**, and press **Update the server**. Choose **Update when idle** to
-let running work finish first.
+### Updates of the server
+
+When the phone app is newer than the server on a computer, it updates the server by itself once nothing
+has run there for a minute. If that did not work, the computer's row says so, and **Try again** starts
+it once more. Press the computer to see why. To decide yourself, open **Settings**, then
+**Connections**, then the computer, and switch off **Update by itself**.
+
+You can also press **Update** next to the computer, or on a page that needs a newer server.
+**Update all** does every computer at once.
+
+- If something runs there, the update waits until that is done. **Update now** does not wait, and says
+  first what it would stop. **Cancel** drops it.
+- You can close the app. The computer finishes the update alone. Only where the app says **Keep the app
+  open** does it need the phone.
+- If the new server does not start, the computer goes back to the one it had.
 
 ## 4. Agents, permissions, a project and notifications
 

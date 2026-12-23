@@ -141,13 +141,18 @@ internal fun ReadAloudPage(machines: List<Machine>, back: (() -> Unit)?) {
             Group("Voice")
             when {
                 choice.with == ReadWith.DEVICE -> PhoneVoiceRow(settings)
-                state == null -> Notice(served?.problem ?: "Not connected", "voice-unavailable")
+                state == null -> {
+                    Notice(served?.problem ?: "Not connected", "voice-unavailable")
+                    if (served?.old == true) NewerServer(source)
+                }
                 choice.with == ReadWith.MODEL -> ModelRows(served, state, settings)
-                service == null ->
+                service == null -> {
                     Notice(
-                        "This server cannot use a cloud service. Update it to read with one.",
+                        "The server is too old to read with a cloud service.",
                         "voice-unavailable",
                     )
+                    NewerServer(source)
+                }
                 else -> CloudRows(served, cloud, service, settings, source.name)
             }
             Group("Reading")
@@ -235,6 +240,13 @@ private fun Notice(text: String, tag: String) =
     )
 
 @Composable
+private fun NewerServer(machine: Machine) =
+    UpdateHere(
+        { it.entry.id == machine.entry.id },
+        Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+    )
+
+@Composable
 private fun Failure(text: String?, tag: String) {
     if (text != null)
         Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).testTag(tag)) {
@@ -249,12 +261,13 @@ private class Served(
     val on: MachineState.Connected?,
     private val scope: CoroutineScope,
 ) {
+    val old = on != null && READ_ALOUD !in on.features
     var state by mutableStateOf<ReadAloudState?>(null)
     var problem by
         mutableStateOf(
             when {
                 on == null -> "Not connected"
-                READ_ALOUD !in on.features -> CANNOT_READ
+                old -> CANNOT_READ
                 else -> "Reading the voice's state…"
             }
         )

@@ -481,7 +481,7 @@ class McpPagesTest : ShellFixture() {
     @Test
     fun aServerThatIsTooOldSaysSo() = runTest {
         open(servers = null)
-        text("is too old for this page").assertExists()
+        text("is too old to give its agents extra tools").assertExists()
         tag("mcp-first").assertDoesNotExist()
         tag("mcp-add").assertDoesNotExist()
     }

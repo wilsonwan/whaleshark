@@ -10,7 +10,7 @@ class OutputTest {
     fun markerAndTailBoundariesAreIndependent() {
         for (operation in Operation.entries) {
             val output = Output(operation) {}
-            val short = operation in listOf(Operation.PREVIEW, Operation.ROLLBACK, Operation.LINGER)
+            val short = operation !in listOf(Operation.PROBE, Operation.STAGE, Operation.INSTALL)
             for ((stream, limit) in
                 listOf(
                     output.stdout to if (short) 4096 else 65536,

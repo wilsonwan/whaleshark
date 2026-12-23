@@ -153,8 +153,7 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
             }
         HelpStep.INSTALL ->
             if ((failure as? AttachResult.NotInstalled)?.reason == NotInstalledReason.Old)
-                "The Whaleshark server on the computer is too old. Update it from the " +
-                    "connection page."
+                "The Whaleshark server on the computer is too old."
             else
                 "Whaleshark is not installed for ${entry.user} on the computer. Set it up from " +
                     "the connection page."
@@ -293,6 +292,14 @@ private fun ConnectionHelpContent(
                         Modifier.padding(start = 60.dp, end = 20.dp, bottom = 12.dp)
                             .testTag("help-advice"),
                         style = MaterialTheme.typography.bodyMedium,
+                    )
+                if (
+                    mark == StepMark.FAILED &&
+                        (step == HelpStep.INSTALL || step == HelpStep.VERSION)
+                )
+                    UpdateHere(
+                        { it.entry.id == entry.id },
+                        Modifier.padding(start = 60.dp, end = 20.dp, bottom = 12.dp),
                     )
             }
             if (help.running)

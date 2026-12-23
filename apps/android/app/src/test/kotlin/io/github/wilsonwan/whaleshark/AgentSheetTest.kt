@@ -138,7 +138,7 @@ class AgentSheetTest : ConversationFixture() {
         tap("switch-agent")
         settle()
         compose
-            .onAllNodesWithText("The server on test cannot switch agents. Update the server.")
+            .onAllNodesWithText("The server on test is too old to switch agents.")
             .onFirst()
             .assertExists()
         tap("switch-agent")

@@ -45,7 +45,11 @@ internal enum class GitStep(val label: String, val doing: String) {
 }
 
 /** Why a step was not done, and whether a sign-in to GitHub can mend it. */
-internal data class GitProblem(val message: String, val signIn: Boolean = false)
+internal data class GitProblem(
+    val message: String,
+    val signIn: Boolean = false,
+    val oldServer: Boolean = false,
+)
 
 /** The words of a pull request that is not open yet. */
 @Stable
@@ -73,7 +77,7 @@ internal class PullDraft(base: String, message: String) {
 
 private const val NOT_CONNECTED = "Not connected"
 private const val OLD_SERVER =
-    "Update the server on this connection to commit, push and open pull requests from here."
+    "The server is too old to commit, push and open pull requests from here."
 private const val NO_WRITER = "This agent cannot suggest pull request text."
 private const val PLAIN_WORDS = "The agent did not write this suggestion."
 
@@ -337,6 +341,7 @@ internal class GitWork(private val machine: MachineSessions, private val changes
             if (code == ErrorCodes.UNKNOWN_METHOD) OLD_SERVER else displayMessage(),
             code == "forge_signed_out" ||
                 code == ErrorCodes.AUTHENTICATION_FAILED && reading?.repository != null,
+            oldServer = code == ErrorCodes.UNKNOWN_METHOD,
         )
 
     /** Stages the chosen files and nothing else. */

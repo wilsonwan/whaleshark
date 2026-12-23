@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.jsonPrimitive
 
 private val usualSize = TerminalSize(80, 24)
-private const val TOO_OLD = "This server cannot run terminals yet. Update the server."
+private const val TOO_OLD = "The server is too old for terminals."
 
 internal val TerminalRecord.end: String?
     get() =
@@ -34,7 +34,7 @@ internal val TerminalRecord.end: String?
 
 /** The terminals of a session, the oldest first, and the one that its page shows. */
 internal class SessionTerminals(
-    private val machine: MachineSessions,
+    val machine: MachineSessions,
     private val session: String,
 ) {
     var records by mutableStateOf(emptyList<TerminalRecord>())

@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
+import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -125,6 +126,7 @@ internal fun ConnectionRows(
     dialogs: ServerDialogs,
     actions: ConnectionActions,
 ) {
+    UpdateAll(machines)
     for (source in sources) ConnectionRow(
         source,
         machines.find { it.entry.id == source.id },
@@ -144,7 +146,10 @@ private fun ConnectionRow(
     val colors = MaterialTheme.colorScheme
     val tokens = LocalWhalesharkColors.current
     val trouble = source.trouble
-    val words = if (machine?.installs() == true) "Installing Whaleshark" else source.state.brief()
+    val update = machine?.updateStage() ?: UpdateStage.None
+    val words =
+        if (machine?.installs() == true) "Installing Whaleshark"
+        else machine?.updateWords() ?: source.state.brief()
     val quiet = words == CONNECTED
     Row(
         Modifier.fillMaxWidth()
@@ -176,16 +181,19 @@ private fun ConnectionRow(
                 Text(
                     words,
                     color =
-                        if (trouble != null || source.connected != null)
+                        if (update != UpdateStage.None) colors.onSurfaceVariant
+                        else if (trouble != null || source.connected != null)
                             tokens[ColorTokens.statusApprBadgeFg]
                         else colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             InStepProblem(source.id)
             if (machine?.server != null) ServerRow(machine, source.state, machine.server, dialogs)
+            if (machine != null) UpdateDetails(machine)
         }
+        if (machine != null) UpdateButton(machine)
         if (quiet) Box(Modifier.size(8.dp).background(tokens[ColorTokens.statusDone], CircleShape))
-        if (trouble != null && !source.state.needsServerCard())
+        if (trouble != null && update == UpdateStage.None && !source.state.needsServerCard())
             Action(
                 trouble.action,
                 "fix-${source.id}",

@@ -391,7 +391,13 @@ private fun ColumnScope.Start(
     when {
         connection == null -> Stopped("Not connected to $name.")
         browser.tooOld(connection) ->
-            Stopped("This server cannot show pages on the phone yet. Update the server.")
+            NeedsNewerServer(
+                LineIcons.globe,
+                "The server is too old to show pages on the phone.",
+                Modifier.weight(1f).testTag("browser-problem"),
+            ) {
+                it.sessions === sessions
+            }
         !browser.allowed -> ForwardingOff(browser, sessions, connection)
         !browser.listsPorts(connection) ->
             Stopped("Type the port that a program on $name listens on.")

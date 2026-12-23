@@ -67,7 +67,14 @@ internal fun AutomationPage(
     val automation = book.find(source.directory, id)
     if (automation == null) {
         Page(null, back) {
-            if (book.old) Quiet(LineIcons.calendarClock, AUTOMATIONS_UPDATE, Modifier.weight(1f))
+            if (book.old)
+                NeedsNewerServer(
+                    LineIcons.calendarClock,
+                    AUTOMATIONS_UPDATE,
+                    Modifier.weight(1f),
+                ) {
+                    it.entry.id == source.id
+                }
             else if (source.directory.cursor == null)
                 Column(Modifier.padding(horizontal = 20.dp)) { ConnectionStatus(source.state) }
             else Quiet(LineIcons.calendarClock, AUTOMATION_REMOVED, Modifier.weight(1f))

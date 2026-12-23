@@ -179,12 +179,17 @@ internal fun ServerPage(
                         ),
                         content,
                     )
+                target == null && machine.state() is MachineState.Connected ->
+                    NeedsNewerServer(
+                        LineIcons.server,
+                        "The server on ${machine.name} is too old to change these settings here.",
+                    ) {
+                        it.entry.id == machine.entry.id
+                    }
                 target == null ->
                     Quiet(
                         LineIcons.server,
-                        if (machine.state() is MachineState.Connected)
-                            "Update the server on ${machine.name} to change these settings."
-                        else "Connect to ${machine.name} to change these settings.",
+                        "Connect to ${machine.name} to change these settings.",
                     )
                 else -> {
                     if (!target.connected)
@@ -242,6 +247,17 @@ private fun OfEachComputer(settings: String) =
     Caption(
         "$settings. Choose a computer above to see its own.",
         Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp).testTag("of-each-computer"),
+    )
+
+@Composable
+internal fun UpdateByItself(on: Boolean, enabled: Boolean, change: (Boolean) -> Unit) =
+    SwitchRow(
+        "Update by itself",
+        "update-by-itself",
+        on,
+        "When this app has a newer server and nothing runs on the computer",
+        enabled = enabled,
+        change = change,
     )
 
 private fun onOff(on: Boolean?) = if (on == true) "On" else "Off"
@@ -396,6 +412,15 @@ internal fun NewSessionsPage(
                     targets.save(SettingsChange(keepRecord = on))
                 }
             }
+        settings.updateByItself?.let {
+            Group("Updates")
+            UpdateByItself(it, targets.enabled(FollowedSetting.UPDATE_BY_ITSELF)) { on ->
+                targets.save(SettingsChange(updateByItself = on))
+            }
+            targets.Apart(FollowedSetting.UPDATE_BY_ITSELF) { target ->
+                onOff(target.settings.updateByItself)
+            }
+        }
         if (all)
             OfEachComputer(
                 "Every computer has its own writer of titles, permissions, project trust, port forwarding, power setting and record of what happened"

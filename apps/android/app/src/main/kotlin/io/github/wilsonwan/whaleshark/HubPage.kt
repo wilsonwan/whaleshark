@@ -38,6 +38,7 @@ internal class HubCandidate(
     val name: String,
     val state: HubState?,
     val detail: String,
+    val old: Boolean = false,
 ) {
     val canBe
         get() = computer != null && state != null
@@ -59,11 +60,18 @@ internal fun hubCandidates(
             val detail =
                 when {
                     state != null -> state.asHub()
-                    machine.serverId in picture.old -> "Update its server first"
+                    machine.serverId in picture.old -> "Its server is too old"
                     states[machine.entry.id] is MachineState.Connected -> "Looking…"
                     else -> "Not connected"
                 }
-            HubCandidate(machine.entry.id, machine.serverId, machine.name, state, detail)
+            HubCandidate(
+                machine.entry.id,
+                machine.serverId,
+                machine.name,
+                state,
+                detail,
+                old = state == null && machine.serverId in picture.old,
+            )
         }
         .sortedByDescending { it.good }
 
@@ -83,6 +91,7 @@ internal class HubPlace(
     val problem: JoinProblem? = null,
     val retry: Boolean = false,
     val member: Boolean = false,
+    val old: Boolean = false,
 )
 
 /** Every computer of the person that is not the [hub] itself and was not removed from it. */
@@ -122,7 +131,8 @@ private fun place(
         id in picture.joining -> HubPlace(computer, "Joining…", member = isMember)
         problem != null ->
             HubPlace(computer, "Could not join", problem, retry = true, member = isMember)
-        id in picture.old -> HubPlace(computer, "Update its server to join", member = isMember)
+        id in picture.old ->
+            HubPlace(computer, "Its server is too old to join", member = isMember, old = true)
         link != null && link.state != HubLink.NEW && link.state != HubLink.REACHED ->
             HubPlace(
                 computer,
@@ -410,6 +420,11 @@ private fun Candidates(
             ) {
                 one.computer?.let(choose)
             }
+            if (one.old)
+                UpdateHere(
+                    { it.entry.id == one.connection },
+                    Modifier.padding(horizontal = 16.dp),
+                )
         }
     }
 }
@@ -512,6 +527,7 @@ private fun PlaceRow(place: HubPlace, retry: () -> Unit, remove: (() -> Unit)?) 
                     onClick = remove,
                 )
         }
+        if (place.old) UpdateHere({ it.serverId == id }, Modifier.padding(horizontal = 20.dp))
         place.problem?.let { problem ->
             Problem(problem.message, "hub-problem-$id")
             problem.command?.let { Command(it, "hub-command-$id") }

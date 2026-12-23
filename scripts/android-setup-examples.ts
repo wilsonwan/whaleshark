@@ -11,7 +11,12 @@ import {
   type BundleArch,
   type ServerRelease,
 } from "../packages/server-release/src/release.ts";
-import { scripts } from "../packages/server-release/src/setup.ts";
+import {
+  cancelUpdateScript,
+  handOverScript,
+  hurryUpdateScript,
+  scripts,
+} from "../packages/server-release/src/setup.ts";
 import { fixed, input, packageLine, readRelease, releaseSource } from "./android-setup-export.ts";
 
 const standIn = `#!/bin/sh
@@ -98,6 +103,8 @@ export function exportExamples(output: string, list?: string) {
   for (const [key, script] of Object.entries(fixed))
     writeFileSync(join(resources, key), input(script));
   writeFileSync(join(resources, "versions.txt"), versions());
+  writeFileSync(join(resources, "cancelUpdate"), input(cancelUpdateScript("0123456789ab")));
+  writeFileSync(join(resources, "hurryUpdate"), input(hurryUpdateScript("0123456789ab")));
 
   const version = "1.2.3+fixture";
   const x64 = archive(resources, "x64", serverReleaseFileName(version, "x64"));
@@ -137,6 +144,16 @@ export function exportExamples(output: string, list?: string) {
         for (const [name, script] of Object.entries(scripts(release, arch, run))) {
           writeFileSync(join(resources, `${key}-${arch}-${name}-${run}`), input(script));
         }
+        writeFileSync(
+          join(resources, `${key}-${arch}-handOver-${run}`),
+          input(
+            handOverScript(release, arch, run, {
+              by: "itself",
+              now: true,
+              replaces: "0123456789ab",
+            }),
+          ),
+        );
       }
     }
   }

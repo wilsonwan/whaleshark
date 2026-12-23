@@ -111,7 +111,9 @@ internal fun McpImportPage(
                 search.project = it == 1
             }
             if (!connected) Box(side) { MessageLine("Not connected to ${sessions.name}.") }
-            book.problem(McpBook.IMPORT)?.let { Box(side) { MessageLine(it) } }
+            book.problem(McpBook.IMPORT)?.let {
+                Column(side) { McpProblem(it, book.machine) }
+            }
             if (search.project)
                 FromProject(sessions, search, connected && !busy) {
                     book.copied = it

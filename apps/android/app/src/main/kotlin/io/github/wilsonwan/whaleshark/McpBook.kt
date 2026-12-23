@@ -21,7 +21,7 @@ import kotlin.time.TimeSource
 /** The key that is asked for now, of the server with the id [server]. */
 internal data class McpEntry(val server: String, val key: McpKey)
 
-internal class McpBook(private val machine: MachineSessions, clock: TimeSource) {
+internal class McpBook(val machine: MachineSessions, clock: TimeSource) {
     private val servers = McpServers(machine.link, machine.actions)
     val signIn = McpSignIn(machine.link, machine.actions, machine.scope, clock)
 

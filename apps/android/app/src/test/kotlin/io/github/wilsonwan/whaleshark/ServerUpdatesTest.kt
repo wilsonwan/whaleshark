@@ -1,0 +1,237 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.setup.UpdateStage
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+private val older = UpdateStage.Older(asks = false)
+
+class ServerUpdatesTest : ShellFixture() {
+    private fun text(value: String) = compose.onNodeWithText(value)
+
+    private fun session(id: String, title: String, state: String) =
+        FakeMachine.session(id).let { session ->
+            val data = session.getValue("data").jsonObject
+            val changed =
+                mapOf("title" to title, "state" to state).mapValues {
+                    JsonPrimitive(it.value)
+                }
+            JsonObject(session + ("data" to JsonObject(data + changed)))
+        }
+
+    private suspend fun TestScope.office(vararg entities: JsonObject): ScriptedUpdates {
+        val panel = ScriptedPanel()
+        app.panels["m"] = panel
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()) + entities)
+        machine = fake
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        flush()
+        return panel.updates
+    }
+
+    private lateinit var machine: FakeMachine
+
+    private fun computers(vararg names: String): List<ScriptedUpdates> {
+        val panels = names.map { name -> ScriptedPanel().also { app.panels[name] = it } }
+        val entries = names.map {
+            MachineEntry(it, it, "sam", listOf(Address("$it.example", 22)))
+        }
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(entries)
+        val current = shell
+        runBlocking { current.load() }
+        awaitTag("search")
+        return panels.map { it.updates }
+    }
+
+    @Test
+    fun theRowTellsEachStateAndOnePressStartsIt() = runTest {
+        val updates = office()
+        tap("side-sheet-open")
+        tag("server-update-m").assertDoesNotExist()
+        updates.stage.value = older
+        text("The server is older").assertExists()
+        tag("server-update-m")
+            .assertTextEquals("Update")
+            .assertContentDescriptionEquals("office")
+            .performClick()
+        tag("server-update-question").assertDoesNotExist()
+        assertEquals(listOf("update"), updates.calls)
+        updates.stage.value = UpdateStage.Waiting(busy = true, keepOpen = false)
+        text("Updates when its work is done").assertExists()
+        text("Keep the app open.").assertDoesNotExist()
+        tag("server-update-m").assertDoesNotExist()
+        tap("server-cancel-m")
+        assertEquals("cancel", updates.calls.last())
+        updates.stage.value = UpdateStage.Updating(keepOpen = false)
+        text("Updating the server…").assertExists()
+        tag("server-now-m").assertDoesNotExist()
+        tag("server-cancel-m").assertDoesNotExist()
+        updates.stage.value = UpdateStage.Updating(keepOpen = true)
+        text("Keep the app open.").assertExists()
+        updates.stage.value = UpdateStage.Failed("There was no room.", asks = false)
+        text("The update did not work").assertExists()
+        text("There was no room.").assertDoesNotExist()
+        tag("server-update-m").assertTextEquals("Try again").performClick()
+        assertEquals("update", updates.calls.last())
+        updates.stage.value = UpdateStage.None
+        text("The update did not work").assertDoesNotExist()
+        tag("server-update-m").assertDoesNotExist()
+    }
+
+    @Test
+    fun updateNowAsksOnlyWhileSomethingRunsAndNamesIt() = runTest {
+        val updates =
+            office(
+                session("a", "Paint the shed", "working"),
+                session("b", "Sort the seeds", "idle"),
+            )
+        updates.stage.value = UpdateStage.Waiting(busy = true, keepOpen = false)
+        tap("side-sheet-open")
+        tap("server-now-m")
+        tag("server-update-question")
+            .assertTextEquals("This stops the work in “Paint the shed” on office.")
+        tap("server-update-keep")
+        assertTrue(updates.calls.isEmpty())
+        tap("server-now-m")
+        tap("server-update-anyway")
+        assertEquals(listOf("now"), updates.calls)
+        updates.busy = false
+        tap("server-now-m")
+        tag("server-update-question").assertDoesNotExist()
+        assertEquals(listOf("now", "now"), updates.calls)
+    }
+
+    @Test
+    fun aWaitingUpdateSaysWhichSessionNeedsThePerson() = runTest {
+        val updates = office(session("a", "Paint the shed", "needs-you"))
+        updates.stage.value = UpdateStage.Waiting(busy = true, keepOpen = false)
+        tap("side-sheet-open")
+        text("Updates when its work is done. “Paint the shed” needs you").assertExists()
+        assertEquals(
+            "Updates when its work is done. 2 sessions need you",
+            waitingWords(listOf("one", "two")),
+        )
+    }
+
+    @Test
+    fun whatAnUpdateStopsIsNamedUpToThree() {
+        assertEquals(
+            "This stops what runs on office now, such as a command in a terminal.",
+            whatStops("office", emptyList()),
+        )
+        assertEquals(
+            "This stops the work in “a” and “b” on office.",
+            whatStops("office", listOf("a", "b")),
+        )
+        assertEquals(
+            "This stops the work in “a”, “b”, “c” and 2 more on office.",
+            whatStops("office", listOf("a", "b", "c", "d", "e")),
+        )
+    }
+
+    @Test
+    fun updateAllStartsEveryOlderServerAndOneFailureStopsNoOther() {
+        val (forge, kiln, lamp, shelf) = computers("forge", "kiln", "lamp", "shelf")
+        openSettings("connections")
+        forge.stage.value = older
+        tag("server-update-all").assertDoesNotExist()
+        kiln.stage.value = older
+        lamp.stage.value = UpdateStage.Older(asks = true)
+        text("2 older servers").assertExists()
+        tap("server-update-all")
+        assertEquals(listOf("update"), forge.calls)
+        assertEquals(listOf("update"), kiln.calls)
+        assertTrue(lamp.calls.isEmpty())
+        assertTrue(shelf.calls.isEmpty())
+        forge.stage.value = UpdateStage.Failed("There was no room.", asks = false)
+        kiln.stage.value = UpdateStage.Updating(keepOpen = false)
+        tag("server-update-all").assertDoesNotExist()
+        text("The update did not work").assertExists()
+        text("Updating the server…").assertExists()
+    }
+
+    @Test
+    fun thePageOfAComputerHasTheUpdateAndTheSwitchForThatComputer() = runTest {
+        val updates =
+            office(
+                FakeMachine.settings(
+                    "updateByItself" to JsonPrimitive(true),
+                    "onlyHere" to JsonArray(emptyList()),
+                )
+            )
+        updates.stage.value = older
+        openConnection()
+        flush()
+        tag("server-update-section").assertExists()
+        tap("server-update-m")
+        assertEquals(listOf("update"), updates.calls)
+        updates.stage.value = UpdateStage.Failed("There was no room.", asks = false)
+        text("There was no room.").assertExists()
+        tag("update-by-itself").performScrollTo().assertIsOn().performClick()
+        flush()
+        assertEquals(
+            buildJsonObject {
+                put("updateByItself", false)
+                put("scope", "here")
+            },
+            machine.params("settings.update").single(),
+        )
+        tag("update-by-itself").assertIsOff()
+    }
+
+    @Test
+    fun aServerWithoutTheSettingHasNoSwitch() = runTest {
+        office(FakeMachine.settings())
+        openConnection()
+        flush()
+        tag("update-by-itself").assertDoesNotExist()
+        tag("identify").assertExists()
+    }
+
+    @Test
+    fun theSettingIsAmongThoseThatAreTheSameEverywhere() = runTest {
+        office(
+            FakeMachine.settings(
+                "updateByItself" to JsonPrimitive(true),
+                "onlyHere" to JsonArray(emptyList()),
+            )
+        )
+        openSettings("new-sessions")
+        flush()
+        tag("update-by-itself").performScrollTo().assertIsOn().performClick()
+        flush()
+        assertEquals(
+            JsonPrimitive(false),
+            machine.params("settings.update").single()["updateByItself"],
+        )
+    }
+
+    @Test
+    fun aPageThatNeedsANewerServerUpdatesItAndGoesOnByItself() = runTest {
+        val updates = office()
+        updates.stage.value = older
+        openSettings("worktrees")
+        flush()
+        text("The server on office is too old to change these settings here.").assertExists()
+        text("The server is older").assertDoesNotExist()
+        tap("server-update-m")
+        assertEquals(listOf("update"), updates.calls)
+        updates.stage.value = UpdateStage.Updating(keepOpen = false)
+        text("Updating the server…").assertExists()
+        updates.stage.value = UpdateStage.None
+        machine.change(FakeMachine.settings())
+        flush()
+        tag("server-update-section").assertDoesNotExist()
+        tag("worktree-sweep").assertExists()
+    }
+}

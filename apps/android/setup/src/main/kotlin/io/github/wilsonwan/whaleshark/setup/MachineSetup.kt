@@ -23,6 +23,8 @@ private const val CHANGED = "The installed server changed. Check again."
 private const val LOST = "The computer changed. Check again."
 private const val REVIEW = "Check the rollback plan again."
 
+private val handedActions = setOf(Action.HAND_OVER, Action.CANCEL_HANDED, Action.HURRY_HANDED)
+
 private class Stop(val failure: Outcome.Failure, val restart: Boolean = false) : Exception()
 
 private fun refuse(message: String): Nothing = throw Stop(Outcome.Failure(message))
@@ -192,13 +194,40 @@ internal constructor(
 
     suspend fun enableLinger(): Outcome = submit(Action.LINGER)
 
+    /**
+     * Leaves the update to the computer, or joins the one that is there. With [now] it does not
+     * wait until nothing runs. One that no [person] asked for prompts for nothing, reports nothing,
+     * and ends as [Outcome.Cancelled] where an update must not begin by itself.
+     */
+    internal suspend fun handOver(person: Boolean, now: Boolean): Outcome =
+        submit(Action.HAND_OVER, now = now, quiet = !person)
+
+    internal suspend fun cancelHanded(): Outcome = submit(Action.CANCEL_HANDED)
+
+    internal suspend fun hurryHanded(): Outcome = submit(Action.HURRY_HANDED)
+
+    internal suspend fun look(): Outcome = submit(Action.LOOK, quiet = true)
+
+    internal val carriedVersion
+        get() = carried
+
     private suspend fun submit(
         action: Action,
         person: Boolean = true,
         now: Boolean = true,
         confirmed: Boolean = false,
         shown: SetupState.Ready? = null,
+        quiet: Boolean = false,
     ): Outcome {
+        while (!quiet) {
+            val before =
+                synchronized(lock) {
+                    active?.takeIf {
+                        it.quiet || action in handedActions && it.action == Action.PROBE
+                    }
+                } ?: break
+            before.job.join()
+        }
         val result =
             synchronized(lock) {
                 if (!scope.isActive) return Outcome.Cancelled
@@ -228,7 +257,7 @@ internal constructor(
                             shown.attempt !== offer.attempt)
                 )
                     return Outcome.Failure(CHANGED)
-                start(action, true, now, confirmed, offer)
+                start(action, !quiet, now, confirmed, offer, quiet = quiet)
             }
         return result.await()
     }
@@ -241,15 +270,17 @@ internal constructor(
         offer: SetupState.Ready? = null,
         answer: CompletableDeferred<Outcome> = CompletableDeferred(),
         refreshing: Boolean = false,
+        quiet: Boolean = false,
     ): CompletableDeferred<Outcome> {
-        val run = Run(action, person, now, confirmed, offer, refreshing)
+        val run = Run(action, person, now, confirmed, offer, refreshing || quiet, quiet)
         active = run
         if (confirmed) reading = reading?.let { Reading(it.target, it.facts) }
-        if (action != Action.PROBE && action != Action.LINGER) {
+        if (action != Action.PROBE && action != Action.LINGER && !quiet) {
             plan = null
             publish()
         }
-        if (!refreshing) running.value = Progress(action, canCancel = action == Action.INSTALL)
+        if (!refreshing && !quiet)
+            running.value = Progress(action, canCancel = action == Action.INSTALL)
         run.job =
             scope.launch(start = CoroutineStart.LAZY) {
                 var result: Outcome = Outcome.Cancelled
@@ -282,6 +313,8 @@ internal constructor(
         val confirmed: Boolean,
         val offer: SetupState.Ready?,
         val refreshing: Boolean,
+        /** True when nothing of it is shown but what it finds. */
+        val quiet: Boolean,
     ) {
         lateinit var job: Job
         var wait: Wait? = null
@@ -331,10 +364,11 @@ internal constructor(
                 }
             }
             publish()
-            running.update {
-                if (refreshing) it.copy(refreshFailure = result as? Outcome.Failure)
-                else it.copy(waiting = false, canCancel = false, result = result)
-            }
+            if (!quiet)
+                running.update {
+                    if (refreshing) it.copy(refreshFailure = result as? Outcome.Failure)
+                    else it.copy(waiting = false, canCancel = false, result = result)
+                }
             pending?.let {
                 pending = null
                 start(
@@ -453,6 +487,11 @@ internal constructor(
 
         suspend fun execute(answer: CompletableDeferred<Outcome>): Outcome {
             if (action == Action.PROBE) return probeOnly(person, machine.currentAttach?.target)
+            if (action == Action.LOOK)
+                return open(false, machine.currentAttach?.target) { Outcome.Checked(inspect()) }
+            if (action == Action.HAND_OVER) return handOver()
+            if (action == Action.CANCEL_HANDED || action == Action.HURRY_HANDED)
+                return changeHanded()
             if (action == Action.LINGER) {
                 val target =
                     open(true, offer?.target ?: machine.currentAttach?.target) {
@@ -495,6 +534,46 @@ internal constructor(
                         ?.text
                 )
             else result
+        }
+
+        private suspend fun handOver(): Outcome {
+            val carried = carried ?: refuse(NO_RELEASE)
+            val asked = machine.currentAttach?.target ?: reading?.target
+            return open(person, asked) {
+                val check = guard { checkTarget(target) }
+                var facts = inspect()
+                repeat(2) {
+                    val there = facts.update
+                    if (there != null && there.version >= carried) {
+                        if (now && person) hurryUpdate(there.id, check).value()
+                        return@open Outcome.HandedOver
+                    }
+                    val status = facts.status(machine.currentAttach?.state, carried)
+                    if (status == Status.CURRENT) return@open Outcome.HandedOver
+                    if (status != Status.OLDER) refuse(facts.message(status, name) ?: CHANGED)
+                    if (!person && !facts.mayUpdateByItself(carried)) return@open Outcome.Cancelled
+                    val cpu = facts.cpu ?: refuse(CHANGED)
+                    val answer = handOver(cpu, person, now, there?.id, check).value()
+                    if (answer == UpdateAnswer.NOT_TAKEN) return@open Outcome.NotTaken
+                    facts = inspect()
+                    if (answer == UpdateAnswer.DONE) return@open Outcome.HandedOver
+                }
+                refuse(CHANGED)
+            }
+        }
+
+        private suspend fun changeHanded(): Outcome {
+            val seen = reading ?: refuse(CHANGED)
+            val id = seen.facts.update?.id ?: refuse(CHANGED)
+            return open(true, seen.target) {
+                val check = guard { checkTarget(target) }
+                val answer =
+                    if (action == Action.HURRY_HANDED) hurryUpdate(id, check).value()
+                    else cancelUpdate(id, check).value()
+                inspect()
+                if (action == Action.CANCEL_HANDED && answer == UpdateAnswer.DONE) Outcome.Cancelled
+                else Outcome.HandedOver
+            }
         }
 
         private fun validate(shown: SetupState.Ready, facts: Probe, waking: Boolean = false) {

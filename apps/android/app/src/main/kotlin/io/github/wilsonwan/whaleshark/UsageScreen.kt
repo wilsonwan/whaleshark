@@ -244,6 +244,7 @@ private fun LazyListScope.status(
 ) {
     for (one in shown) {
         one.trouble(state.now())?.let { note { MessageLine(it) } }
+        if (one.old) note { UpdateHere(one.source.sessions) }
         if ((one.answer as? UsageAnswer.Report)?.cut == true)
             note { MessageLine("${one.source.name} · Breakdown truncated") }
         if (!empty && one.connection == null && one.answer == null)

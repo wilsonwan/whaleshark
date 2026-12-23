@@ -13,6 +13,12 @@ enum class Action {
     PREVIEW,
     ROLLBACK,
     LINGER,
+    /** Leaves an update to the computer. */
+    HAND_OVER,
+    CANCEL_HANDED,
+    HURRY_HANDED,
+    /** Looks again without a prompt, a report or hiding what is known. */
+    LOOK,
 }
 
 enum class Idle {
@@ -95,6 +101,12 @@ sealed interface Outcome {
     data object Enabled : Outcome
 
     data object Waiting : Outcome
+
+    /** The computer does the update from here on, or has one that is as new. */
+    data object HandedOver : Outcome
+
+    /** The computer cannot do the update by itself, so the app has to stay open for it. */
+    data object NotTaken : Outcome
 
     data object Cancelled : Outcome
 

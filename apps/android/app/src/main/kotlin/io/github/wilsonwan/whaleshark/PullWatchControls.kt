@@ -135,6 +135,7 @@ internal fun WatchFailure(actions: PullWatchActions) {
             }
             IconAction(LineIcons.x, "Dismiss", "dismiss-watch", onClick = actions::dismiss)
         }
+        if (actions.old) UpdateHere(actions.machine)
     }
 }
 
@@ -175,8 +176,10 @@ internal fun MenuWatch(row: SessionRow, name: String, target: RowTarget?, enable
     if (value?.supportsWatch == false) return
     val matches = value != null && link?.matches(value) == true
     if (repository != null) Revealed("${repository.owner}/${repository.name}".forgePlain())
-    if (result is SessionResult.Failure) Announcement(result.watchMessage().shortenPulls())
-    else if (value != null && !matches) Text("The linked PR changed.")
+    if (result is SessionResult.Failure) {
+        Announcement(result.watchMessage().shortenPulls())
+        if (result.code == "unknown_method" && machine != null) UpdateHere(machine)
+    } else if (value != null && !matches) Text("The linked PR changed.")
     val watch = if (actions != null) actions.position(row, repository) else pull.watch
     val check = foreground
     WatchControl(

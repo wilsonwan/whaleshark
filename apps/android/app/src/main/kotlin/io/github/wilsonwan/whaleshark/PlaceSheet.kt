@@ -90,7 +90,7 @@ private fun PlaceSheet(choice: PlaceChoice, close: () -> Unit) {
         when {
             !choice.worktree -> FolderNote(bases)
             bases != null -> Branches(choice, bases, close)
-            failure != null -> PlaceFailure(failure, choice::retry)
+            failure != null -> PlaceFailure(choice.machine, failure, choice::retry)
             else ->
                 LinearProgressIndicator(
                     Modifier.fillMaxWidth().padding(16.dp).testTag("loading-bases")
@@ -100,10 +100,15 @@ private fun PlaceSheet(choice: PlaceChoice, close: () -> Unit) {
 }
 
 @Composable
-private fun PlaceFailure(failure: SessionResult.Failure, retry: () -> Unit) {
+private fun PlaceFailure(
+    machine: MachineSessions,
+    failure: SessionResult.Failure,
+    retry: () -> Unit,
+) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
         MessageLine(failure.worktreeProblem())
-        if (failure.code != ErrorCodes.NOT_A_REPOSITORY)
+        if (failure.code == ErrorCodes.UNKNOWN_METHOD) UpdateHere(machine, updated = retry)
+        else if (failure.code != ErrorCodes.NOT_A_REPOSITORY)
             Chip("Try again", "place-retry", onClick = retry)
     }
 }

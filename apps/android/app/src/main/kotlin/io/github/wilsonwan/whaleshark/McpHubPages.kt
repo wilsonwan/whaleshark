@@ -120,6 +120,9 @@ internal fun OnTheHub(
     val rows = place.rows(own)
     Group("On the hub", "Run on ${place.hub.name}")
     (place.problem ?: place.here?.message)?.let { Line(it, Modifier.testTag("mcp-hub-problem")) }
+    place.old?.let { old ->
+        UpdateHere({ it.serverId == old }, Modifier.padding(horizontal = 20.dp))
+    }
     if (rows.isEmpty()) Line("No servers on the hub for ${place.computer.name} yet.")
     for (row in rows) key(row.id) {
         HubRow(place, row, connected) { open("$MCP_HUB/${row.id}") }
@@ -159,7 +162,7 @@ private fun Solve(place: McpHub, row: McpHubRow) {
     ) {
         sessions.mcp.solve(server)
     }
-    sessions.mcp.problem(row.id)?.let { MessageLine(it) }
+    sessions.mcp.problem(row.id)?.let { McpProblem(it, sessions) }
 }
 
 @Composable
@@ -239,6 +242,9 @@ internal fun McpOnHubPage(
         ) {
             Line("Runs on ${place.hub.name}")
             for (note in listOfNotNull(place.problem) + row.notes(place)) Line(note)
+            place.old?.let { old ->
+                UpdateHere({ it.serverId == old }, Modifier.padding(horizontal = 20.dp))
+            }
             Column(line) {
                 row.status.words()?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Solve(place, row)

@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 
 /** Where a session works: in the project's folder, or in a new worktree from a base. */
 internal interface PlaceChoice {
+    val machine: MachineSessions
     val bases: Bases?
     val failure: SessionResult.Failure?
     /** Whether the project's answer was read. */
@@ -31,7 +32,7 @@ internal interface PlaceChoice {
 }
 
 /** The place of a new session. */
-internal class WorktreeChoice(private val machine: MachineSessions) : PlaceChoice {
+internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoice {
     private data class Source(val connection: Connected, val project: String)
 
     private var source: Source? = null
@@ -135,6 +136,6 @@ internal fun SessionResult.Failure.worktreeProblem() =
     when (code) {
         ErrorCodes.NOT_A_REPOSITORY ->
             "This project does not use Git, which a new worktree needs. Sessions work in its folder."
-        ErrorCodes.UNKNOWN_METHOD -> "Update the server to use worktrees."
+        ErrorCodes.UNKNOWN_METHOD -> "The server is too old for worktrees."
         else -> displayMessage()
     }
