@@ -37,7 +37,9 @@ export function highlight(lang: string, text: string): Promise<HighlightedCode |
   if (results.has(key)) return Promise.resolve(results.get(key)!);
   let pending = running.get(key);
   if (!pending) {
-    tokenizer ??= startTokenizer();
+    tokenizer ??= startTokenizer(() => {
+      tokenizer = null;
+    });
     pending = tokenizer
       .then((started) => {
         names = started.names;
