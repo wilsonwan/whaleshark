@@ -400,6 +400,7 @@ class RowActionsTest {
         start()
         machine.selected.value = null
         testScheduler.runCurrent()
+        machine.actions.forgetLeft()
         fake.call("sessions.markUnread", markUnread("s").params)
         val gate = fake.hold("timeline.subscribe")
         fake.failNext("sessions.markRead", "unknown_method", "Older server")

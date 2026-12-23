@@ -203,6 +203,14 @@ open class WhalesharkApp : Application() {
         widgets.follow(shell.machines)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level < TRIM_MEMORY_BACKGROUND) return
+        for (machine in shell.machines.value.orEmpty()) machine.sessions?.let {
+            it.scope.launch { it.actions.forgetLeft() }
+        }
+    }
+
     override fun onTerminate() {
         scope.cancel()
         machines.close()

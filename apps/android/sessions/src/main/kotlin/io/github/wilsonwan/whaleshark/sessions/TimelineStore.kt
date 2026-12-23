@@ -39,6 +39,7 @@ private const val MAX_ITEMS = 1000
 private const val MAX_EVENTS = 1000
 private const val MAX_BYTES = 16 * 1024 * 1024
 private const val MAX_MISFITS = 2
+private const val MAX_LEFT_BYTES = 8 * 1024 * 1024
 
 enum class TimelineRetry {
     PAGE,
@@ -125,9 +126,20 @@ internal class Timelines(
         val store = stores.remove(session) ?: TimelineStore(session, this, BackOff(random))
         if (stores.size == MAX_OPEN) stores.values.first().dispose()
         stores[session] = store
-        store.connect(client.online)
+        store.open(client.online)
         return store
     }
+
+    /** Keeps the last left timelines within [MAX_LEFT_BYTES], the one left last the longest. */
+    fun trimLeft() {
+        var bytes = 0L
+        for (store in stores.values.filter { it.left }.reversed()) {
+            bytes += store.bytes
+            if (bytes > MAX_LEFT_BYTES) store.dispose()
+        }
+    }
+
+    fun forgetLeft() = stores.values.filter { it.left }.forEach { it.dispose() }
 
     fun cancelRelease(session: String): MachineState.Connected? {
         val release = releases.remove(session) ?: return null
@@ -175,6 +187,12 @@ internal constructor(
     private val following
         get() = mode == Mode.FOLLOWING || (mode == Mode.DETACHED && viewingPage)
 
+    internal var left = false
+        private set
+
+    internal val bytes
+        get() = snapshot.value.items.sumOf { it.encodedBytes.toLong() }
+
     private var connection: MachineState.Connected? = null
     private var subscription: Job? = null
     private var page: Job? = null
@@ -213,8 +231,13 @@ internal constructor(
         connect(current)
     }
 
+    internal fun open(next: MachineState.Connected?) {
+        left = false
+        connect(next)
+    }
+
     internal fun connect(next: MachineState.Connected?) {
-        if (connection === next || mode == Mode.CLOSED) return
+        if (connection === next || left || mode == Mode.CLOSED) return
         cancelWork()
         connection = next
         subscribed = false
@@ -499,6 +522,20 @@ internal constructor(
         cancelWork()
         mutable.value = TimelineSnapshot()
     }
+
+    /**
+     * Stops reading changes and keeps what was read, so that opening the session again reads only
+     * what changed since. It is dropped when others need its place.
+     */
+    suspend fun leave() =
+        withContext(owner.dispatcher) {
+            if (mode != Mode.FOLLOWING || mutable.value.cursor == null) return@withContext dispose()
+            unsubscribe()
+            connect(null)
+            left = true
+            mutable.value = mutable.value.copy(problem = null)
+            owner.trimLeft()
+        }
 
     suspend fun close() = withContext(owner.dispatcher) { dispose() }
 }

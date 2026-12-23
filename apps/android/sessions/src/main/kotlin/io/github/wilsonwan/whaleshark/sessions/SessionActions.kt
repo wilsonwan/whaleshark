@@ -180,6 +180,9 @@ class SessionActions(
 
     suspend fun open(session: String) = withContext(dispatcher) { timelines.open(session) }
 
+    /** Drops the timelines that were left. */
+    suspend fun forgetLeft() = withContext(dispatcher) { timelines.forgetLeft() }
+
     suspend fun archived(connection: Connected, before: ArchivePlace?, query: String?) =
         withContext(dispatcher) {
             client.call(archivedSessions(before, query), writeOn = connection)

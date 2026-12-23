@@ -300,6 +300,69 @@ class TimelineStoreTest {
     }
 
     @Test
+    fun openingALeftSessionReadsOnlyWhatChanged() = runTest {
+        val machine = fake(rows = (1..60).map { row(it) })
+        val actions = testActions(machine)
+        val store = actions.open("s")
+        settle()
+        store.loadOlder()
+        settle()
+        store.leave()
+        settle()
+        assertEquals(1, machine.unsubscribes.size)
+        machine.publish("s", row(61))
+        settle()
+        assertEquals(60, store.view.items.size)
+        val gate = machine.hold("timeline.subscribe")
+        assertSame(store, actions.open("s"))
+        settle()
+        assertEquals(60, store.view.items.size)
+        assertFalse(store.view.current)
+        gate.complete(Unit)
+        settle()
+        assertEquals(60L, machine.subscribes.last().getValue("cursor").jsonObject.number("seq"))
+        assertEquals((1L..61L).toList(), store.view.items.map { it.seq })
+        assertTrue(store.view.current)
+    }
+
+    @Test
+    fun aLeftSessionStaysSilentWhileTheConnectionComesAndGoes() = runTest {
+        val machine = fake(rows = listOf(row(1)))
+        val actions = testActions(machine)
+        actions.open("s").leave()
+        val store = actions.open("s")
+        settle()
+        store.leave()
+        machine.drop()
+        settle()
+        machine.connect()
+        settle()
+        val calls = machine.subscribes.size
+        machine.publish("s", row(2))
+        settle()
+        assertEquals(calls, machine.subscribes.size)
+        actions.open("s")
+        settle()
+        assertEquals(2, store.view.items.size)
+    }
+
+    @Test
+    fun leftSessionsAreForgottenOnRequest() = runTest {
+        val machine = fake(rows = listOf(row(1)))
+        val actions = testActions(machine)
+        val left = actions.open("s")
+        settle()
+        left.leave()
+        actions.forgetLeft()
+        assertEquals(TimelineSnapshot(), left.view)
+        val open = actions.open("s")
+        settle()
+        actions.forgetLeft()
+        assertFalse("cursor" in machine.subscribes.last())
+        assertEquals(1, open.view.items.size)
+    }
+
+    @Test
     fun terminalFailuresStopEvenOnReconnect() = runTest {
         for (code in listOf("not_found", "too_many_subscriptions")) {
             val machine = fake()
