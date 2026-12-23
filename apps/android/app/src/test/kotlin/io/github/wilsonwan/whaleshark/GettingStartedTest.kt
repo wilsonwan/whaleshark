@@ -9,6 +9,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -115,7 +118,7 @@ class GettingStartedShellTest : ShellFixture() {
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
         tag("start-step-1").assertTextEquals("Connect your computer")
-        compose.onNodeWithContentDescription("Step 1 of 4").assertExists()
+        compose.onNodeWithContentDescription("Step 1 of 5").assertExists()
         tag("start-add").assertExists()
         tag("start-scan").assertExists()
         tag("start-next").assertDoesNotExist()
@@ -160,6 +163,41 @@ class GettingStartedShellTest : ShellFixture() {
     }
 
     @Test
+    fun theStepAfterTheAgentsSavesHowMuchTheyMayDo() = runTest {
+        val fake = connected(FakeMachine.settings("defaultPermissionMode" to JsonPrimitive("auto")))
+        tap("start-next")
+        settle()
+        tap("start-next")
+        settle()
+        tag("start-step-3").assertTextEquals("How much may agents do without asking?")
+        tag("start-mode-auto").performScrollTo().assertIsSelected()
+        assertTrue(fake.params("settings.update").isEmpty())
+        tag("start-mode-ask").performScrollTo().performClick()
+        settle()
+        assertEquals(
+            buildJsonObject { put("defaultPermissionMode", "ask") },
+            fake.params("settings.update").single(),
+        )
+        tag("start-mode-ask").assertIsSelected()
+        tap("start-next")
+        tag("start-step-4").assertExists()
+    }
+
+    @Test
+    fun aPermissionThatCouldNotBeSavedSaysWhy() = runTest {
+        val fake =
+            connected(FakeMachine.settings("defaultPermissionMode" to JsonPrimitive("full-access")))
+        compose.runOnIdle { app.start.step = StartStep.PERMISSIONS }
+        settle()
+        fake.failNext("settings.update", "internal", "The disk is full.")
+        tag("start-mode-ask").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithText("The disk is full.", substring = true).assertExists()
+        tag("start-mode-full-access").assertIsSelected()
+        tag("start-next").assertIsEnabled()
+    }
+
+    @Test
     fun theFirstProjectLeadsToTheChoiceAboutNotifications() = runTest {
         notifications(off)
         val fake = connected()
@@ -168,7 +206,7 @@ class GettingStartedShellTest : ShellFixture() {
         tag("start-project").assertExists()
         fake.change(FakeMachine.project())
         settle()
-        tag("start-step-4").assertExists()
+        tag("start-step-5").assertExists()
         tap("start-notify")
         assertTrue(app.watch.explain.value)
         tap("skip-notifications")

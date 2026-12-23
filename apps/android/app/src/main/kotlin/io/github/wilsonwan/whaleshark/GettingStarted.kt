@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +43,9 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -114,6 +118,7 @@ internal class StartSetting(
 internal enum class StartStep {
     CONNECT,
     AGENTS,
+    PERMISSIONS,
     PROJECT,
     NOTIFICATIONS,
 }
@@ -248,6 +253,26 @@ internal fun GettingStarted(
                     Action("Default for new sessions", "start-default", look = Look.TONAL) {
                         open("new-sessions", shown)
                     }
+            }
+        StartStep.PERMISSIONS ->
+            StepPage(
+                step,
+                "How much may agents do without asking?",
+                AnnotatedString(
+                    if (connection == null) "Connect to ${machine?.name} to choose this."
+                    else "For new sessions. You can change it later in Settings, under Sessions."
+                ),
+                {
+                    if (connection == null)
+                        MainAction("Open the connection", "start-connection") {
+                            open("connection", shown)
+                        }
+                    else MainAction("Continue", "start-next") { go(1) }
+                },
+            ) {
+                val sessions = machine?.sessions
+                if (connection != null && listed != null && sessions != null)
+                    PermissionChoice(sessions, listed)
             }
         StartStep.PROJECT ->
             StepPage(
@@ -446,6 +471,62 @@ private fun AgentLine(agent: Agent, setUp: () -> Unit) {
             Action("Set up", "start-setup-${agent.id}", onClick = setUp)
     }
 }
+
+/** What the agent of new sessions offers, with the mode they start in chosen. */
+@Composable
+private fun PermissionChoice(sessions: MachineSessions, agents: List<Agent>) {
+    val writer = sessions.serverSettings
+    val settings =
+        sessions.link.directory.snapshot
+            .collectAsState()
+            .value
+            .entities[EntityKey("settings", "machine")]
+            ?.data as? EntityData.Settings
+    if (settings == null) {
+        Text("Update the server on ${sessions.name} to choose this.")
+        return
+    }
+    val preferences = sessions.agentPreferences.current
+    val ready = agents.filter { it.state == AgentState.READY && !preferences.off(it.id) }
+    val agent = ready.find { it.id == settings.newSessionAgent?.agent } ?: ready.firstOrNull()
+    if (agent == null) {
+        Text("Get an agent ready first.")
+        return
+    }
+    val offers = agent.offers()
+    if (offers.isEmpty()) {
+        Text("${agent.displayName} has no choice of permissions.")
+        return
+    }
+    val chosen = startingMode(offers, settings.defaultPermissionMode)
+    Column(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
+        for (mode in offers.map { it.mode }) Box(Modifier.clip(MaterialTheme.shapes.large)) {
+            Option(
+                mode.wire.modeName(),
+                "start-mode-${mode.wire}",
+                mode == chosen,
+                enabled = !writer.saving,
+                detail = mode.sentence,
+                icon = { ModeIcon(mode.wire) },
+            ) {
+                writer.save(SettingsChange(defaultPermissionMode = mode))
+            }
+        }
+    }
+    writer.failure?.let { MessageLine(it) }
+}
+
+/** The desktop app says the same in its own Getting started. */
+private val PermissionMode.sentence
+    get() =
+        when (this) {
+            PermissionMode.ASK -> "You approve every command and every change."
+            PermissionMode.ACCEPT_EDITS ->
+                "Changes files in the project without asking, and asks before most else."
+            PermissionMode.AUTO -> "The agent decides when to ask you."
+            PermissionMode.FULL_ACCESS ->
+                "Runs commands and changes files without asking. Quickest, and right for a project you can restore with Git."
+        }
 
 /** Brings Getting started back on Sessions, from its first step. */
 @Composable
