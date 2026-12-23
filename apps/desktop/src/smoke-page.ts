@@ -1098,6 +1098,10 @@ async function checkQueue() {
 
 const summaryLabel = "Session summary";
 
+const summaryText = (root: ParentNode) =>
+  root.querySelector(`[aria-label="${summaryLabel}"]:is(aside, [role="dialog"])`)?.textContent ??
+  "";
+
 /** Shows the session's summary while it runs a check, also in a window with no room for the card. */
 async function withSummary(check: () => Promise<void>) {
   const beside = document.querySelector(`aside[aria-label="${summaryLabel}"]`) !== null;
@@ -1577,11 +1581,16 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
     await until(() => !!child(), "the nested fake child", turnTimeoutMs);
     child()!.click();
     await until(
-      () =>
-        !!child()?.hasAttribute("aria-current") &&
-        !!document.querySelector(sessionViewSelector)?.textContent?.includes("Subagent of"),
+      () => !!child()?.hasAttribute("aria-current"),
       "the child conversation",
       turnTimeoutMs,
+    );
+    await withSummary(() =>
+      until(
+        () => summaryText(document).includes("Subagent of"),
+        "the summary to name the parent",
+        turnTimeoutMs,
+      ),
     );
   }
   return instanceBadge();
