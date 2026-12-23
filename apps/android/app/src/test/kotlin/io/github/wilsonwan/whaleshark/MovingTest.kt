@@ -2,18 +2,23 @@ package io.github.wilsonwan.whaleshark
 
 import android.os.Looper
 import android.provider.Settings
+import android.view.Choreographer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.AndroidUiFrameClock
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runAndroidComposeUiTest
 import java.time.Duration
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -70,6 +75,17 @@ class MovingTest {
             for ((a, b) in seen.zipWithNext()) assertEquals(0.065f, abs(a - b), 0.001f)
         }
 
+    /**
+     * Compose's own dispatcher lives as long as the process. When an earlier test ended while it
+     * waited for a frame, Robolectric dropped that frame and the dispatcher never asks for another.
+     */
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun ComponentActivity.ownRecomposer() =
+        window.decorView.createLifecycleAwareWindowRecomposer(
+            Dispatchers.Main + AndroidUiFrameClock(Choreographer.getInstance()),
+            lifecycle,
+        )
+
     @Test
     @LooperMode(LooperMode.Mode.PAUSED)
     fun aMarkMayBeTheFirstToReadTheScaleOfTheSystem() {
@@ -84,7 +100,8 @@ class MovingTest {
         fun pass() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
         animations(0f)
         Robolectric.buildActivity(ComponentActivity::class.java).use { owner ->
-            owner.setup().get().setContent {
+            val activity = owner.setup().get()
+            activity.setContent(activity.ownRecomposer()) {
                 val value = rememberMovement(movement).floatValue
                 SideEffect { shown = value }
             }
