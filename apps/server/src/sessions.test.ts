@@ -1993,7 +1993,6 @@ describe("a session's mode at start", () => {
     ["full-access", ["ask", "accept-edits", "auto", "full-access"], "full-access"],
     ["auto", ["ask", "accept-edits", "full-access"], "accept-edits"],
     ["auto", ["ask", "full-access"], "ask"],
-    ["ask", ["accept-edits", "full-access"], "accept-edits"],
     ["full-access", ["ask"], "ask"],
   ])(
     "with the default %s and an agent that offers %j a session starts in %s",
@@ -2002,6 +2001,21 @@ describe("a session's mode at start", () => {
       expect(sessions.start({ project: projectId, agent: "test" }).session.data.mode).toBe(chosen);
     },
   );
+
+  test("an agent without a mode as strict as the default starts no session, and says what to do", () => {
+    const { sessions } = setup({
+      defaultMode: "ask",
+      offered: everyOffer(["accept-edits", "full-access"]),
+    });
+    expect(refusalOf(() => sessions.start({ project: projectId, agent: "test" }))).toEqual({
+      code: "mode_unavailable",
+      message:
+        "The agent does not offer your default permission level, or a stricter one. Choose a level for this session or automation, or change the default in Settings.",
+    });
+    expect(sessions.size).toBe(0);
+    const chosen = sessions.start({ project: projectId, agent: "test", mode: "accept-edits" });
+    expect(chosen.session.data.mode).toBe("accept-edits");
+  });
 
   test("a mode the client names and the agent offers is used, whatever the default is", () => {
     const { sessions, directory } = setup({ defaultMode: "full-access" });

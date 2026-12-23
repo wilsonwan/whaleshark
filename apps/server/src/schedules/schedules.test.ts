@@ -530,6 +530,21 @@ test("a queued origin survives deletion and recovery until drained or explicitly
   expect(next.sessions.queue({ session }).entries).toEqual([]);
 });
 
+test("a run without a level fails with what to do when the agent has none as strict as the default", async () => {
+  const { handlers, create, run } = setup();
+  const target = { ...fresh, agent: "high" };
+  const open = await create({ ...task, target });
+  const own = await create({ ...task, target: { ...target, mode: "full-access" } });
+  expect((await run(open)).outcome).toBe("started");
+  await handlers["settings.update"]({ defaultPermissionMode: "ask" }, {} as Call);
+  expect(await run(open)).toMatchObject({
+    outcome: "failed",
+    session: null,
+    reason: expect.stringMatching(/Choose a level for this session or automation/),
+  });
+  expect((await run(own)).outcome).toBe("started");
+});
+
 test("a full queue refuses the run", async () => {
   const { sessions, start, create, run } = setup(undefined, undefined, { maxQueued: 2 });
   const session = start();

@@ -71,7 +71,7 @@ import type { AgentModels } from "./agent-models.ts";
 import type { SessionAttachments } from "./attachments/attachments.ts";
 import { publicAttachment, type StoredAttachment } from "./attachments/store.ts";
 import { SessionCommands } from "./agent-commands.ts";
-import { chooseMode, type AgentModes } from "./agent-modes.ts";
+import { chooseMode, leastPermissive, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { scrubbedError, type AgentVariableValues } from "./variables.ts";
 import { describeExit } from "./agent-process.ts";
@@ -417,6 +417,9 @@ function modelTarget(model: string | null, thinkingLevel: string | null): string
     ? `the model ${model}`
     : `the model ${model} at the thinking level ${thinkingLevel}`;
 }
+
+export const defaultModeNotOffered =
+  "The agent does not offer your default permission level, or a stricter one. Choose a level for this session or automation, or change the default in Settings.";
 
 function modeNotOffered(agent: string, mode: PermissionMode): string {
   return `The agent ${quote(agent, 64)} does not offer the mode ${mode}`;
@@ -1153,7 +1156,8 @@ export class Sessions implements ToolSessions {
       .offered(live.record.agent)
       .map((o) => o.mode)
       .filter((mode) => !higher(mode, ceiling));
-    return chooseMode(offered, higher(live.record.mode, ceiling) ? ceiling : live.record.mode);
+    const { mode } = live.record;
+    return chooseMode(offered, higher(mode, ceiling) ? ceiling : mode) ?? leastPermissive(offered);
   }
 
   #noChildMode(live: Live) {
@@ -2363,10 +2367,11 @@ export class Sessions implements ToolSessions {
       }
       return requested;
     }
-    const mode = chooseMode(
-      modes.offered(agent).map((offer) => offer.mode),
-      defaultMode(),
-    );
+    const offered = modes.offered(agent).map((offer) => offer.mode);
+    const mode = chooseMode(offered, defaultMode());
+    if (mode === undefined && offered.length) {
+      throw new MethodError(errorCode.modeUnavailable, defaultModeNotOffered);
+    }
     if (mode === undefined) {
       throw new MethodError(
         errorCode.modeUnavailable,
