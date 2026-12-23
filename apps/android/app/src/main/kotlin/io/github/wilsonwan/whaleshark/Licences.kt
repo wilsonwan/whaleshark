@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
@@ -37,9 +38,17 @@ internal class Licence(
     fun matches(terms: List<String>) = terms.all { it in words }
 }
 
-/** Whaleshark's own licence, then the others in alphabetical order. The build writes the file. */
+/**
+ * Whaleshark's own licence, then the others in alphabetical order. The build writes the file. Empty
+ * when this app does not carry it.
+ */
 private fun Context.readLicences(): List<Licence> {
-    val file = assets.open("licences.json").bufferedReader().use { it.readText() }
+    val file =
+        try {
+            assets.open("licences.json").bufferedReader().use { it.readText() }
+        } catch (_: IOException) {
+            return emptyList()
+        }
     val list = Json.parseToJsonElement(file).jsonObject
     val own =
         Licence(
@@ -128,6 +137,7 @@ internal fun LicencesPage(back: () -> Unit, open: (page: String) -> Unit) {
             shape = MaterialTheme.shapes.extraLarge,
         )
         if (licences == null) return@Page
+        if (licences.isEmpty()) return@Page MissingLicences()
         val (own, others) = licences.partition { it === licences.first() }
         val shown = others.filter { it.matches(terms) }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -145,6 +155,10 @@ internal fun LicencesPage(back: () -> Unit, open: (page: String) -> Unit) {
 }
 
 @Composable
+private fun MissingLicences() =
+    Quiet(LineIcons.file, "The licences are missing from this app. Install it again.")
+
+@Composable
 private fun LicenceRow(entry: Licence, open: (page: String) -> Unit) =
     NavRow(
         entry.name,
@@ -156,9 +170,11 @@ private fun LicenceRow(entry: Licence, open: (page: String) -> Unit) =
 
 @Composable
 internal fun LicencePage(id: String, back: () -> Unit) {
-    val entry = rememberLicences()?.find { it.id == id }
+    val licences = rememberLicences()
+    val entry = licences?.find { it.id == id }
     var link by remember { mutableStateOf<String?>(null) }
     Page(entry?.name ?: id, back, Modifier.testTag("licence")) {
+        if (licences?.isEmpty() == true) return@Page MissingLicences()
         if (entry == null) return@Page
         Column(
             Modifier.verticalScroll(rememberScrollState())

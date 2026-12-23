@@ -33,6 +33,8 @@ class PhoneKeyScriptTest {
     private val id = phone.getValue("id").jsonPrimitive.content
     private val line = phone.getValue("line").jsonPrimitive.content
 
+    private val script = checkNotNull(packedKeyScript())
+
     private lateinit var home: File
     private lateinit var stubs: File
     private lateinit var folder: File
@@ -58,7 +60,7 @@ class PhoneKeyScriptTest {
         builder.environment()["PATH"] = "$stubs:$path"
         val process = builder.start()
         try {
-            process.outputStream.use { it.write(keyScript(action, id, line).toByteArray()) }
+            process.outputStream.use { it.write(keyScript(script, action, id, line).toByteArray()) }
             val output = process.inputStream.readBytes().decodeToString()
             assertTrue(process.waitFor(WAIT_SECONDS, TimeUnit.SECONDS))
             assertTrue(output, output.startsWith("WHALESHARK-KEY 1 ") && output.endsWith("\n"))
