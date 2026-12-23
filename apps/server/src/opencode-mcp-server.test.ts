@@ -28,6 +28,7 @@ import {
   waitForOpenRequests,
   waitForState,
 } from "./test-session-server.ts";
+import { storedFiles } from "./test-support.ts";
 import type { Rule } from "./opencode-permissions.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -49,16 +50,35 @@ async function fixture(scenario = "opencode") {
     return (JSON.parse(readFileSync(join(store, name), "utf8")) as { permissions: Rule[] })
       .permissions;
   };
-  const privateOutput = async (...needles: string[]) => {
-    const check = (bytes: Buffer | string) => {
-      for (const needle of needles) expect(bytes.includes(needle)).toBe(false);
-    };
-    check(JSON.stringify([client.events, await items(), server.stderr(), server.stdout()]));
-    for (const base of [dataDir, home, folder])
-      for (const entry of readdirSync(base, { recursive: true, withFileTypes: true }))
-        if (entry.isFile()) check(readFileSync(join(entry.parentPath, entry.name)));
+  const privateFiles = (needles: string[]) => {
+    const texts = [server.stderr(), server.stdout()];
+    const files = storedFiles(dataDir, home, folder).map(({ bytes }) => bytes);
+    for (const content of [...texts, ...files])
+      for (const needle of needles) expect(content.includes(needle)).toBe(false);
   };
-  return { client, session, sink, server, send, play, items, project, rules, privateOutput };
+  const privateOutput = async (...needles: string[]) => {
+    const seen = JSON.stringify([client.events, await items()]);
+    for (const needle of needles) expect(seen.includes(needle)).toBe(false);
+    privateFiles(needles);
+  };
+  const stopPrivate = async (...needles: string[]) => {
+    await privateOutput(...needles);
+    await stop(server);
+    privateFiles(needles);
+  };
+  return {
+    client,
+    session,
+    sink,
+    server,
+    send,
+    play,
+    items,
+    project,
+    rules,
+    privateOutput,
+    stopPrivate,
+  };
 }
 
 async function status({ url, token }: { url: string; token: string }) {
@@ -72,7 +92,7 @@ async function status({ url, token }: { url: string; token: string }) {
 }
 
 test("two private processes in one folder receive independent grants, reused between turns but not on resume", async () => {
-  const { client, sink, server, play, project, items, privateOutput } = await fixture();
+  const { client, sink, play, project, items, privateOutput, stopPrivate } = await fixture();
   expect(await play("mcp-message")).toBe("done");
   expect(await play("mcp-echo")).toBe("done");
   expect((await items()).filter((i) => i.kind === "notice")).toMatchObject([
@@ -100,12 +120,11 @@ test("two private processes in one folder receive independent grants, reused bet
   expect(next.token === first.token).toBe(false);
   expect(await status(next)).toBe(415);
   expect(await status(first)).toBe(401);
-  await privateOutput(first.token, next.token, second.token);
-  await stop(server);
+  await stopPrivate(first.token, next.token, second.token);
 });
 
 test("discovery prompts for a human secret, returning only its digest; a subsequent stop cancels the request", async () => {
-  const { client, session, sink, send, items, privateOutput } = await fixture();
+  const { client, session, sink, send, items, stopPrivate } = await fixture();
   await send("mcp-find-secret");
   const [request] = await waitForOpenRequests(client, session);
   expect(request.details).toMatchObject({ kind: "secret", label: secretLabel });
@@ -128,7 +147,7 @@ test("discovery prompts for a human secret, returning only its digest; a subsequ
     { outcome: "cancelled" },
   ]);
   expect(await status(sink.toolsMessages()[0])).toBe(415);
-  await privateOutput(value, sink.toolsMessages()[0].token);
+  await stopPrivate(value, sink.toolsMessages()[0].token);
 });
 
 test("a hold stays with the calling session for one minute", async () => {
@@ -201,7 +220,7 @@ test.each([
   "missing",
   "shutdown",
 ])("%s releases immediately and never retries", async (scenario) => {
-  const { client, server, sink, play, items, rules, privateOutput } = await fixture(
+  const { client, server, sink, play, items, rules, stopPrivate } = await fixture(
     "opencode-mcp-" + scenario,
   );
   const delivered = ["late-clash", "missing", "shutdown"].includes(scenario);
@@ -224,7 +243,7 @@ test.each([
   if (sent) {
     const grant = sink.toolsMessages()[0];
     expect(await status(grant)).toBe(401);
-    await privateOutput(grant.token);
+    await stopPrivate(grant.token);
   }
 });
 

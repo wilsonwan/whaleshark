@@ -64,7 +64,7 @@ import {
   waitUntilGone,
 } from "./test-session-server.ts";
 import { codexStandInVersion } from "./test-setups.ts";
-import type { ProtocolClient, ServerProcess } from "./test-support.ts";
+import { storedFiles, type ProtocolClient, type ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -183,7 +183,7 @@ function sharedCodex() {
   const connected = async () => {
     if (!server) {
       server = await start("codex", canary);
-      project = await addProject(await connect());
+      project ||= await addProject(await connect());
     }
     return { server, client: await connect(), project };
   };
@@ -192,6 +192,10 @@ function sharedCodex() {
     async open(mode?: PermissionMode) {
       const opened = await connected();
       return { ...opened, session: await startSession(opened.client, codexId, project, mode) };
+    },
+    async stop() {
+      await stop(server!);
+      server = undefined;
     },
     async restart() {
       await stop(server!);
@@ -1302,11 +1306,12 @@ describe("Codex requests", () => {
     expect(JSON.parse(lastAgentText(await items()))).toMatchObject({ code: -32602 });
     expect((await items()).filter((i) => i.kind === "request")).toEqual([]);
     expect(server.stderr()).not.toContain("private-stand-in-value");
-    for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true }))
-      if (file.isFile())
-        expect(
-          readFileSync(join(file.parentPath, file.name)).includes("private-stand-in-value"),
-        ).toBe(false);
+    const running = storedFiles(dataDir);
+    await shared.stop();
+    const files = [...running, ...storedFiles(dataDir)];
+    const kept = files.filter(({ bytes }) => bytes.includes("private-stand-in-value"));
+    expect(kept.map(({ path }) => path)).toEqual([]);
+    expect(server.stderr()).not.toContain("private-stand-in-value");
   });
 });
 
