@@ -74,7 +74,7 @@ data class ConnectState(
     val step: ConnectStep,
     /** The names of the computers that are not connected yet and are asked for. */
     val waiting: List<String>,
-    val connected: List<String> = emptyList(),
+    val connected: List<ListedComputer> = emptyList(),
     val problems: List<ProblemAt> = emptyList(),
 )
 
@@ -162,7 +162,7 @@ internal constructor(
         letIn: Boolean,
     ): ConnectState.() -> ConnectState {
         val results = among.map { scope.async { it to entrance.join(it, letIn) } }.awaitAll()
-        val connected = mutableListOf<String>()
+        val connected = mutableListOf<ListedComputer>()
         val problems = mutableListOf<ProblemAt>()
         for ((computer, result) in results) {
             val problem =
@@ -175,7 +175,7 @@ internal constructor(
                 }
             if (problem != null) problems += ProblemAt(computer.name, problem)
             if (result is JoinResult.Joined) {
-                connected += computer.name
+                connected += computer
                 joined(result.connection, computer)
             }
             left = left - computer

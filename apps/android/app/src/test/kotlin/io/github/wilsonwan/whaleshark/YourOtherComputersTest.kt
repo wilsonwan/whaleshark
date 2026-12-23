@@ -226,10 +226,31 @@ class YourOtherComputersTest : ShellFixture() {
         awaitSaved("Kiln")
         assertEquals(app.offered, pinOf("Kiln"))
         assertTrue(signIns.get() >= 1)
-        flush()
-        compose.onNodeWithText("Kiln is connected.").assertExists()
-        tap("connect-stop")
+        awaitTag("connections")
+        tag("connect-listed").assertDoesNotExist()
         tag("listed-$KILN").assertDoesNotExist()
+    }
+
+    @Test
+    fun anotherComputerOfTheSameNameIsStillMissing() = runTest {
+        val fake = open(listed(KILN, "Kiln"), listed(PRESS, "Kiln"))
+        tag("connect-all").performScrollTo().performClick()
+        shows(fake)
+        letsIn(fake, KILN)
+        compose.mainClock.advanceTimeBy(2 * ANSWER_DELAY)
+        tag("same-number").performScrollTo().performClick()
+        awaitNode(hasTestTag("connect-again"))
+        compose.onNodeWithText("Kiln is connected.").assertExists()
+        compose
+            .onNodeWithText("The device that answered is not connected to Kiln.", substring = true)
+            .assertExists()
+        tag("connect-again").performScrollTo().performClick()
+        compose.waitUntil(10000) {
+            flush()
+            fake.sent("access.ask").size == 2
+        }
+        val asked = fake.sent("access.ask").last().getValue("computers").jsonArray
+        assertEquals(listOf(JsonPrimitive(PRESS)), asked.toList())
     }
 
     @Test

@@ -180,7 +180,7 @@ class ConnectingTest {
         assertEquals(listOf("Kiln"), connecting.state.value.waiting)
         connecting.compared(true)
         assertEquals(Ending.PROBLEMS, connecting.end)
-        assertEquals(listOf("Kiln"), connecting.state.value.connected)
+        assertEquals(listOf(kiln), connecting.state.value.connected)
         assertEquals(
             listOf(ProblemAt("Press", Problem.NotLetIn)),
             connecting.state.value.problems,

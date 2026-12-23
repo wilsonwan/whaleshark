@@ -37,14 +37,14 @@ internal fun ConnectPage(
 ) {
     val state by attempt.state.collectAsState()
     val step = state.step
-    val ended = step as? ConnectStep.Ended
-    val connected = ended?.end == Ending.CONNECTED
+    val connected = step == ConnectStep.Ended(Ending.CONNECTED)
+    val ended = step is ConnectStep.Ended && !connected
     val only = attempt.computers.singleOrNull()
     val latestStop by rememberUpdatedState(stop)
     BackHandler(onBack = stop)
     RetainedEffect(Unit) { onRetire { latestStop() } }
-    LaunchedEffect(attempt, connected) { if (connected && !attempt.hasAsked) latestStop() }
-    if (ended == null) KeepAwake()
+    LaunchedEffect(attempt, connected) { if (connected) latestStop() }
+    if (!ended) KeepAwake()
     Page(if (only != null) "Connect to ${only.name}" else "Connect to your other computers", stop) {
         Column(
             Modifier.fillMaxSize()
@@ -54,21 +54,21 @@ internal fun ConnectPage(
             Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
             Alignment.CenterHorizontally,
         ) {
-            if (ended == null && step !is ConnectStep.Comparing)
+            if (!ended && step !is ConnectStep.Comparing)
                 CircularProgressIndicator(Modifier.size(32.dp))
             StepText(state)
             for (problem in state.problems) MessageLine(problemText(problem), TextAlign.Center)
             if (step is ConnectStep.Comparing) SameNumber(attempt)
             else
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (ended != null && !connected)
+                    if (ended)
                         Action(
                             if (attempt.hasAsked) "Ask again" else "Try again",
                             "connect-again",
                             Modifier.widthIn(min = buttonWidth),
                             look = Look.FILLED,
                         ) {
-                            again(attempt.computers.filter { it.name !in state.connected })
+                            again(attempt.computers.filter { it !in state.connected })
                         }
                     if (state.mayUsePassword() && only != null)
                         Action(
@@ -79,14 +79,9 @@ internal fun ConnectPage(
                             byHand(only)
                         }
                     Action(
-                        when {
-                            connected -> "Done"
-                            ended != null -> "Close"
-                            else -> "Cancel"
-                        },
+                        if (ended) "Close" else "Cancel",
                         "connect-stop",
                         Modifier.widthIn(min = buttonWidth),
-                        look = if (connected) Look.FILLED else Look.OUTLINED,
                         onClick = stop,
                     )
                 }
@@ -106,7 +101,9 @@ private fun StepText(state: ConnectState) {
     val connected =
         state.connected
             .takeIf { it.isNotEmpty() }
-            ?.let { "${namesText(it)} ${if (it.size > 1) "are" else "is"} connected." }
+            ?.let {
+                "${namesText(it.map(ListedComputer::name))} ${if (it.size > 1) "are" else "is"} connected."
+            }
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
