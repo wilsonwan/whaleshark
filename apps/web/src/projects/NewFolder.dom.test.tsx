@@ -95,7 +95,7 @@ describe("a new folder", () => {
     await picker.findByRole("listbox", { name: /^Folders in \/home\/u\/work/ });
     fireEvent.click(picker.getByRole("button", { name: "Use this folder" }));
     expect(form().getByText("/home/u/work/site")).toBeTruthy();
-    fireEvent.click(tab("Clone from GitHub")!);
+    fireEvent.click(tab("Clone by URL")!);
     fireEvent.click(tab("New folder")!);
     expect(name().value).toBe("site");
     await act(async () => fireEvent.click(button("Make folder")));

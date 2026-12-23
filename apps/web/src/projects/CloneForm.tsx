@@ -205,8 +205,8 @@ export function CloneForm({
     <div className="flex flex-col gap-3 wrap-anywhere">
       <CloneNotice />
       <p className="text-small text-muted">
-        Any other Git address works too. Git uses the sign-ins that <PathText text={machine} />{" "}
-        already has. It does not ask for a password here.
+        Git uses the sign-ins that <PathText text={machine} /> already has. It does not ask for a
+        password here.
       </p>
       {(sample || connection.source === "sample") && (
         <p className="text-small text-muted">

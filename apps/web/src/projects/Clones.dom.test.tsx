@@ -104,7 +104,7 @@ test("keys and focus keep both tabs' values and submit original text with no sil
   shortcut("1");
   expect(field().value).toBe("/keep");
   expect(document.activeElement).toBe(form().getByRole("listbox"));
-  fireEvent.click(form().getByRole("tab", { name: "Clone from GitHub" }));
+  fireEvent.click(form().getByRole("tab", { name: "Clone by URL" }));
   expect(url().value).toBe("  host:other.git ");
   expect(name().value).toBe(raw);
   expect(document.querySelectorAll("[data-hidden-character]")).toHaveLength(2);
@@ -469,7 +469,7 @@ describe("across machines", () => {
     act(() => machines.set([local, { ...forge, active: false }]));
     act(() => openAddProject("elsewhere", forgeId));
     type(field(), "/my-work");
-    fireEvent.click(dialog().getByRole("tab", { name: "Clone from GitHub" }));
+    fireEvent.click(dialog().getByRole("tab", { name: "Clone by URL" }));
     type(url(), input.url);
     type(dialog().getByLabelText("Folder name"), "my-copy");
     fireEvent.click(dialog().getByRole("button", { name: "Connect" }));
