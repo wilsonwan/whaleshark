@@ -5,22 +5,25 @@ import { programBeside } from "../paths.ts";
 
 export const hostEntryPath = programBeside(import.meta.url, "host-main");
 
-/** The variable that keeps a server from starting its terminal host under the service manager. */
+/** The variable whose value `detached` keeps a server from starting anything under the service manager. */
 export const hostModeVariable = "WHALESHARK_TERMINAL_HOST";
 
 export type HostLaunch =
   | { kind: "detached"; command: string; args: string[] }
   | { kind: "unit"; command: string; args: string[]; unit: string };
 
-export interface LaunchContext {
+export interface ServiceManagerContext {
   /** Whether this server may use the service manager at all. */
   serviceManager: boolean;
   env: NodeJS.ProcessEnv;
+  /** The path of an executable program found on `PATH`, or undefined. */
+  findProgram?: (name: string, path: string | undefined) => string | undefined;
+}
+
+export interface LaunchContext extends ServiceManagerContext {
   /** The data folder, by its real path. */
   dataDir: string;
   nodePath: string;
-  /** The path of an executable program found on `PATH`, or undefined. */
-  findProgram?: (name: string, path: string | undefined) => string | undefined;
 }
 
 export function hostUnitName(dataDir: string): string {
@@ -29,19 +32,24 @@ export function hostUnitName(dataDir: string): string {
 }
 
 /**
- * Chooses how to start the host. It runs as a transient user unit only for a server that may use
- * the service manager, runs under it (`INVOCATION_ID` is set) and finds `systemd-run` on its
- * `PATH`, and whose `WHALESHARK_TERMINAL_HOST` is not `detached`. Otherwise it is detached.
+ * The `systemd-run` with which this server starts units of its own, or undefined when it must not:
+ * only a server that may use the service manager, runs under it (`INVOCATION_ID` is set) and finds
+ * `systemd-run` on its `PATH`, and whose `WHALESHARK_TERMINAL_HOST` is not `detached`.
  */
-export function hostLaunch(context: LaunchContext): HostLaunch {
-  const { env, dataDir, nodePath } = context;
-  const hostArgs = ["--disable-sigusr1", hostEntryPath, "--data", dataDir];
-  const detached: HostLaunch = { kind: "detached", command: nodePath, args: hostArgs };
+export function unitStarter(context: ServiceManagerContext): string | undefined {
+  const { env } = context;
   if (!context.serviceManager || env[hostModeVariable] === "detached" || !env.INVOCATION_ID) {
-    return detached;
+    return undefined;
   }
-  const systemdRun = (context.findProgram ?? findProgram)("systemd-run", env.PATH);
-  if (systemdRun === undefined) return detached;
+  return (context.findProgram ?? findProgram)("systemd-run", env.PATH);
+}
+
+/** The host runs as a transient user unit when `unitStarter` allows it. Otherwise it is detached. */
+export function hostLaunch(context: LaunchContext): HostLaunch {
+  const { dataDir, nodePath } = context;
+  const hostArgs = ["--disable-sigusr1", hostEntryPath, "--data", dataDir];
+  const systemdRun = unitStarter(context);
+  if (systemdRun === undefined) return { kind: "detached", command: nodePath, args: hostArgs };
   const unit = hostUnitName(dataDir);
   return {
     kind: "unit",

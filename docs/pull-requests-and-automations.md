@@ -89,6 +89,7 @@ typed until you save or discard it.
 
 With **Run a script first**, under **More**, a small script decides if there is work for the agent. It runs as your
 user, without asking, from the moment the automation is on. Read a script before you use it.
+What a script starts is stopped when the script ends.
 
 **Run now** tries it at once. **Runs** shows what happened, and a press on a run shows its script and
 output. The computer with the server must be on. A run that is more than 12 hours late is skipped and

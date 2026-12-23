@@ -51,6 +51,7 @@ for (const [name, args, status, message] of [
     2,
     "Usage: node scripts/check-user-service.ts [--bundle <folder>]",
   ],
+  ["script-scope", ["--unknown"], 2, "Usage: node scripts/check-script-scope.ts"],
 ] as const) {
   const script = `scripts/check-${name}.ts`;
   test.concurrent(`node ${script} ${args.join(" ")} reaches argument validation`, async ({

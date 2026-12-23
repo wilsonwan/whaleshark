@@ -39,6 +39,10 @@ On a machine with a systemd user manager, `node scripts/check-user-service.ts` c
 real user service: install, status, restart after a crash, stop, start and uninstall. It
 refuses to run when the service is already installed, and is not part of `pnpm check` or CI.
 
+`node scripts/check-script-scope.ts` checks, against the real user manager, that the script of an
+automation runs in a scope of its own, that nothing it started is left, and that a script over a
+small memory limit is stopped with that reason. It is not part of `pnpm check` or CI either.
+
 ## Commands
 
 | Command                 | Purpose                                                                                                                                                                                                            |
