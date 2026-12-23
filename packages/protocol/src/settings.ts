@@ -5,6 +5,8 @@ import {
   agentAnswerScopeSchema,
   agentPreferencesSchema,
   type AgentPreferences,
+  onlyModelsSchema,
+  type OnlyModels,
   branchNamingSchema,
   type BranchNamingChoice,
   machineIcons,
@@ -79,6 +81,7 @@ export type SettingsValues = {
   agentSettingsAccess?: z.output<typeof agentSettingsAccessSchema>;
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
   agentPreferences?: AgentPreferences;
+  onlyModels?: OnlyModels;
   promptSuggestions?: boolean;
   keepAwake?: boolean;
 };
@@ -114,6 +117,8 @@ export const settingsUpdateParamsSchema = z
     agentAnswerScope: agentAnswerScopeSchema.optional(),
     /** Replaces the preferences of every agent. */
     agentPreferences: agentPreferencesSchema.optional(),
+    /** Replaces the lists of every agent. */
+    onlyModels: onlyModelsSchema.optional(),
     promptSuggestions: z.boolean().optional(),
     keepAwake: z.boolean().optional(),
   })
@@ -142,6 +147,7 @@ export const settingsUpdateParamsSchema = z
       params.agentSettingsAccess !== undefined ||
       params.agentAnswerScope !== undefined ||
       params.agentPreferences !== undefined ||
+      params.onlyModels !== undefined ||
       params.promptSuggestions !== undefined ||
       params.keepAwake !== undefined,
     "expected at least one setting",

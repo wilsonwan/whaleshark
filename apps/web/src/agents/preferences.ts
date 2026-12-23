@@ -1,16 +1,64 @@
 import {
   maxAddedModels,
   maxModelNameLength,
+  maxOnlyModels,
   maxPreferredModels,
   modelIdSchema,
   type AgentPreference,
   type AgentPreferences,
   type AgentVariable,
+  type OnlyModels,
 } from "@whaleshark/protocol";
 import type { AgentList } from "../new-session/agents";
-import type { Model } from "../sessions";
+import type { MachineSettings, Model } from "../sessions";
+import type { Setting } from "../settings";
 
 export const addedGroup = "Added by you";
+
+/** How the agents of a connection are set up. Without `onlyModels`, its server does not know them. */
+export interface AgentChoices {
+  agentPreferences: AgentPreferences;
+  onlyModels?: OnlyModels;
+}
+
+/**
+ * One agent's choices. With a list in `only`, pickers have those models and none the agent adds
+ * later. It is null where there is no list, and absent where the server cannot keep one.
+ */
+export type AgentSetup = AgentPreference & { only?: readonly string[] | null };
+
+const hasChoices = (settings: MachineSettings): settings is MachineSettings & AgentChoices =>
+  settings.agentPreferences !== undefined;
+
+/** The settings themselves. Undefined when the server keeps no such choices. */
+export function agentChoices(
+  settings: MachineSettings | null | undefined,
+): AgentChoices | undefined {
+  return settings && hasChoices(settings) ? settings : undefined;
+}
+
+export const agentPreferences: Setting<AgentChoices> = {
+  id: "agentPreferences",
+  read: agentChoices,
+  change: (value) => value,
+  same: (a, b) =>
+    JSON.stringify([a.agentPreferences, a.onlyModels]) ===
+    JSON.stringify([b.agentPreferences, b.onlyModels]),
+};
+
+export function agentSetup(choices: AgentChoices | undefined, agent: string): AgentSetup {
+  return {
+    ...choices?.agentPreferences[agent],
+    ...(choices?.onlyModels && { only: choices.onlyModels[agent] ?? null }),
+  };
+}
+
+/** Whether pickers list a model, by its id. */
+export function visibility({ hidden, only }: AgentSetup): (id: string) => boolean {
+  const without = new Set(hidden);
+  const within = only && new Set(only);
+  return (id) => !without.has(id) && (!within || within.has(id));
+}
 
 export function isOff(preferences: AgentPreferences | undefined, agent: string): boolean {
   return preferences?.[agent]?.off === true;
@@ -58,12 +106,12 @@ export function orderedModels(
 /** What the picker lists: the saved order, without hidden models other than `keep`. */
 export function pickerModels(
   models: readonly Model[],
-  preference: AgentPreference | undefined,
+  setup: AgentSetup,
   keep: string | null,
 ): Model[] {
-  const hidden = new Set(preference?.hidden);
-  return orderedModels(models, preference?.order).filter(
-    (model) => model.id === keep || !hidden.has(model.id),
+  const visible = visibility(setup);
+  return orderedModels(models, setup.order).filter(
+    (model) => model.id === keep || visible(model.id),
   );
 }
 
@@ -74,35 +122,63 @@ function tidy(preference: AgentPreference): AgentPreference | undefined {
   return kept.length > 0 ? (Object.fromEntries(kept) as AgentPreference) : undefined;
 }
 
-export function withVariables(preference: AgentPreference, env: AgentVariable[]): AgentPreference {
-  return { ...preference, env };
+export function withVariables(setup: AgentSetup, env: AgentVariable[]): AgentSetup {
+  return { ...setup, env };
 }
 
-/** The preferences with one agent's changed. An agent left with no preference is dropped. */
-export function withPreference(
-  preferences: AgentPreferences | undefined,
+/**
+ * The choices with one agent's changed. An agent left with no preference is dropped. `onlyModels` is
+ * absent when it stays as it is.
+ */
+export function withSetup(
+  choices: AgentChoices | undefined,
   agent: string,
-  change: (preference: AgentPreference) => AgentPreference,
-): AgentPreferences {
-  const next = { ...preferences };
-  const changed = tidy(change(next[agent] ?? {}));
-  if (changed) next[agent] = changed;
-  else delete next[agent];
-  return next;
+  change: (setup: AgentSetup) => AgentSetup,
+): AgentChoices {
+  const before = agentSetup(choices, agent);
+  const { only, ...preference } = change(before);
+  const agentPreferences = { ...choices?.agentPreferences };
+  const changed = tidy(preference);
+  if (changed) agentPreferences[agent] = changed;
+  else delete agentPreferences[agent];
+  if (only === before.only) return { agentPreferences };
+  const onlyModels = { ...choices?.onlyModels };
+  if (only) onlyModels[agent] = [...only];
+  else delete onlyModels[agent];
+  return { agentPreferences, onlyModels };
 }
 
-/** Shows models in the picker, or hides those there is room for. Hiding more than fit changes less. */
-export function shown(
-  preference: AgentPreference,
-  ids: readonly string[],
-  show: boolean,
-): AgentPreference {
-  const hidden = new Set(preference.hidden);
-  for (const id of ids) {
-    if (show) hidden.delete(id);
-    else if (hidden.size < maxPreferredModels) hidden.add(id);
-  }
-  return { ...preference, hidden: [...hidden] };
+/** Shows models in the picker, as many as there is room for. */
+export function shown(setup: AgentSetup, ids: readonly string[]): AgentSetup {
+  const showing = new Set(ids);
+  const hidden = setup.hidden?.filter((id) => !showing.has(id));
+  if (!setup.only) return { ...setup, hidden };
+  const only = [...new Set([...setup.only, ...ids])].slice(0, maxOnlyModels);
+  return { ...setup, hidden, only };
+}
+
+/** The setup that has all models of the agent, those it adds later too. */
+export function shownAll(setup: AgentSetup): AgentSetup {
+  return { ...setup, hidden: [], ...(setup.only && { only: null }) };
+}
+
+/**
+ * Leaves models out of the picker, as many as there is room for. The ids are still named in
+ * `hidden` beside a list in `only`, for apps that know only the first.
+ */
+export function hidden(setup: AgentSetup, ids: readonly string[]): AgentSetup {
+  const next = [...new Set([...(setup.hidden ?? []), ...ids])].slice(0, maxPreferredModels);
+  const leaving = new Set(ids);
+  return {
+    ...setup,
+    hidden: next,
+    ...(setup.only && { only: setup.only.filter((id) => !leaving.has(id)) }),
+  };
+}
+
+/** The setup with only these models. Null when the server cannot keep a list, or not one as long. */
+export function limitedTo(setup: AgentSetup, ids: readonly string[]): AgentSetup | null {
+  return setup.only === undefined || ids.length > maxOnlyModels ? null : { ...setup, only: ids };
 }
 
 /**
@@ -110,11 +186,11 @@ export function shown(
  * already, or when the order would name more models than a server keeps.
  */
 export function placed(
-  preference: AgentPreference,
+  preference: AgentSetup,
   models: readonly Model[],
   id: string,
   place: number,
-): AgentPreference | null {
+): AgentSetup | null {
   const model = models.find((entry) => entry.id === id);
   if (!model) return null;
   const group = orderedModels(models, preference.order)
@@ -138,11 +214,11 @@ export function placed(
   return order.length > maxPreferredModels ? null : { ...preference, order };
 }
 
-export type Added = { preference: AgentPreference } | { error: string };
+export type Added = { preference: AgentSetup } | { error: string };
 
 /** Adds a model by id, refusing an id already listed or added. */
 export function added(
-  preference: AgentPreference,
+  preference: AgentSetup,
   listed: readonly Model[],
   id: string,
   name: string,
@@ -161,11 +237,15 @@ export function added(
   if (own.length >= maxAddedModels)
     return { error: `You can add up to ${maxAddedModels} models to an agent.` };
   return {
-    preference: { ...preference, added: [...own, { id: trimmed, ...(named && { name: named }) }] },
+    preference: {
+      ...preference,
+      added: [...own, { id: trimmed, ...(named && { name: named }) }],
+      ...(preference.only && { only: [...preference.only, trimmed] }),
+    },
   };
 }
 
-export function renamed(preference: AgentPreference, id: string, name: string): AgentPreference {
+export function renamed(preference: AgentSetup, id: string, name: string): AgentSetup {
   const named = name.trim().slice(0, maxModelNameLength);
   return {
     ...preference,
@@ -175,11 +255,12 @@ export function renamed(preference: AgentPreference, id: string, name: string): 
   };
 }
 
-export function removed(preference: AgentPreference, id: string): AgentPreference {
+export function removed(preference: AgentSetup, id: string): AgentSetup {
   return {
     ...preference,
     added: preference.added?.filter((model) => model.id !== id),
     hidden: preference.hidden?.filter((entry) => entry !== id),
+    ...(preference.only && { only: preference.only.filter((entry) => entry !== id) }),
     order: preference.order?.filter((entry) => entry !== id),
     ...(preference.startWith === id && { startWith: undefined }),
   };

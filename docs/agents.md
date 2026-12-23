@@ -31,7 +31,11 @@ Press the name of the agent and model at the message box. You can choose:
 
 Open an agent in **Settings**, then **Agents** to choose which models you can pick. Switch off the
 ones you do not use, or press **Hide all** for a whole provider. A star puts a model in the
-favorites. An agent can have 100 hidden models.
+favorites.
+
+The page says whether a model that the agent adds later starts switched on or off. After **Hide all**
+for every provider, or with more than 100 hidden models, new ones start switched off. Press **Show
+all** for every provider to have them switched on again.
 
 To turn the agent off, or to sign in with another account, press **…** beside its name.
 What a new session starts with is in **Settings**, then **Sessions**, as **Agent and model**.

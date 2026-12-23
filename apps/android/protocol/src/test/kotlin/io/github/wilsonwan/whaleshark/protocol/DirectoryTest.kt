@@ -545,6 +545,37 @@ class DirectoryTest {
     }
 
     @Test
+    fun readsAndWritesTheModelsAnAgentIsLimitedTo() {
+        fun settings(more: String) =
+            read(
+                    entity(
+                        "settings",
+                        """{"defaultPermissionMode":"ask","defaultProjectTrust":"ask"$more}""",
+                    )
+                )
+                .map { (it.single().data as EntityData.Settings).agentPreferences }
+        val only = """"onlyModels":{"codex":["a"],"other":[]}"""
+        val read = settings(""","agentPreferences":{"codex":{"off":true}},$only""").getOrThrow()
+        assertEquals(
+            mapOf(
+                "codex" to AgentPreference(off = true, only = listOf("a")),
+                "other" to AgentPreference(only = emptyList()),
+            ),
+            read,
+        )
+        assertEquals(null, settings(",$only").getOrThrow())
+        val change =
+            SettingsChange(agentPreferences = read, onlyModels = onlyModels(checkNotNull(read)))
+        assertEquals(
+            """{"agentPreferences":{"codex":{"off":true}},$only}""",
+            changeSettings(change).params.toString(),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            changeSettings(SettingsChange(onlyModels = mapOf("codex" to List(501) { "m$it" })))
+        }
+    }
+
+    @Test
     fun readsMcpServers() {
         val servers =
             (read(

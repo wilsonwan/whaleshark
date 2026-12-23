@@ -304,7 +304,10 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                                 }
                                 .toInt()
                         },
-                    agentPreferences = data.optional("agentPreferences", ::readAgentPreferences),
+                    agentPreferences =
+                        data
+                            .optional("agentPreferences", ::readAgentPreferences)
+                            ?.limitedTo(data.optional("onlyModels", ::readOnlyModels).orEmpty()),
                 )
             },
         "mcp" to { data -> EntityData.Mcp(data.list("servers", read = ::readMcpServer)) },

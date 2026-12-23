@@ -1,4 +1,5 @@
 import {
+  entityKinds,
   maxSettingsBytes,
   settingsEntityId,
   settingsUpdateParamsSchema,
@@ -75,6 +76,7 @@ describe("the defaults", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
     });
@@ -121,6 +123,7 @@ describe("an update", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
     });
@@ -154,6 +157,7 @@ describe("an update", () => {
           agentSettingsAccess: "default",
           agentAnswerScope: "started",
           agentPreferences: {},
+          onlyModels: {},
           promptSuggestions: true,
           keepAwake: true,
         },
@@ -189,6 +193,7 @@ describe("an update", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
     });
@@ -243,6 +248,7 @@ describe("an update", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
     });
@@ -370,6 +376,48 @@ describe("a stored value the server does not know", () => {
     expect(settings.values).toEqual(defaultSettings);
     expect(logs).toEqual([]);
     expect(stored(db)).toEqual([{ name: "defaultColour", value: '"blue"' }]);
+  });
+});
+
+describe("the models an agent is limited to", () => {
+  const only = { codex: ["large"], opencode: [] };
+
+  test("stay when an app that does not know them saves the agents, also after a restart", () => {
+    const { db, settings } = setup();
+    settings.load();
+    settings.update("person", { onlyModels: only });
+    settings.update("person", { agentPreferences: { codex: { hidden: ["small"] } } });
+    expect(settings.values.onlyModels).toEqual(only);
+    const later = setup(db).settings;
+    later.load();
+    expect(later.values).toMatchObject({
+      onlyModels: only,
+      agentPreferences: { codex: { hidden: ["small"] } },
+    });
+  });
+
+  test("are not read by an app that does not know them, which still reads every other setting", () => {
+    const { settings } = setup();
+    settings.load();
+    settings.update("person", { onlyModels: only, keepAwake: false });
+    const older = entityKinds.settings.data.omit({ onlyModels: true });
+    const { onlyModels, ...others } = settings.values;
+    expect(onlyModels).toEqual(only);
+    expect(older.parse(settings.values)).toEqual(older.parse(others));
+    expect(older.parse(settings.values)).toMatchObject({ keepAwake: false, agentPreferences: {} });
+  });
+
+  test("are at most 500 for an agent and 32 KiB in all", () => {
+    const { settings } = setup();
+    settings.load();
+    const ids = (count: number, length: number) =>
+      Array.from({ length: count }, (_, i) => String(i).padStart(length, "m"));
+    settings.update("person", { onlyModels: { codex: ids(500, 40) } });
+    for (const list of [ids(501, 4), ids(400, 100)])
+      expect(() => settings.update("person", { onlyModels: { codex: list } })).toThrow(
+        "Invalid settings",
+      );
+    expect(settings.values.onlyModels?.codex).toHaveLength(500);
   });
 });
 

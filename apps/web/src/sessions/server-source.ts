@@ -540,6 +540,7 @@ export function createServerSource(
           continueAfterLimit,
           snoozeUntilLimit,
           agentPreferences,
+          onlyModels,
           promptSuggestions,
           keepAwake,
         } = entity.data;
@@ -566,6 +567,7 @@ export function createServerSource(
           ...(priceOverrides && { priceOverrides }),
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
           ...(agentPreferences !== undefined && { agentPreferences }),
+          ...(onlyModels !== undefined && { onlyModels }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
           ...(keepAwake !== undefined && { keepAwake }),

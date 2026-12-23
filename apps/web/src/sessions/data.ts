@@ -10,6 +10,7 @@ import type {
   TitleApi,
   TitleWriter,
   AgentPreferences,
+  OnlyModels,
   AgentVariable,
   Notification,
   PriceRow,
@@ -65,6 +66,8 @@ export interface MachineSettings {
   snoozeUntilLimit?: boolean;
   allowPortForwardStreams?: boolean;
   agentPreferences?: AgentPreferences;
+  /** Absent from a server that cannot limit an agent to some models. */
+  onlyModels?: OnlyModels;
   promptSuggestions?: boolean;
   keepAwake?: boolean;
 }
@@ -98,7 +101,7 @@ export type SettingsChange =
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
   | { titleApi: TitleApi | null }
-  | { agentPreferences: AgentPreferences }
+  | { agentPreferences: AgentPreferences; onlyModels?: OnlyModels }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
   | { branchNaming: BranchNamingChoice }

@@ -1873,6 +1873,8 @@ const settingsUpdate = {
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { promptSuggestions: false },
     { keepAwake: false },
+    { onlyModels: { fake: ["fake-small", "fake-large"], other: [] } },
+    { onlyModels: {} },
     { priceOverrides },
     { priceOverrides: [] },
   ],

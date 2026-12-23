@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vite-plus/test";
 import { noCapabilities, type Agent, type Model } from "../sessions";
 import {
+  agentSetup,
+  hidden,
   added,
   groupOf,
   offeredAgents,
@@ -9,7 +11,7 @@ import {
   placed,
   removed,
   shown,
-  withPreference,
+  withSetup,
 } from "./preferences";
 
 const model = (id: string, provider?: string, more: Partial<Model> = {}): Model => ({
@@ -56,10 +58,10 @@ describe("the order of models", () => {
 
 describe("the picker's models", () => {
   test("leave out hidden models, but not the one in use", () => {
-    const preference = shown({}, ["a1", "b2"], false);
+    const preference = hidden({}, ["a1", "b2"]);
     expect(ids(pickerModels(listed, preference, null))).toEqual(["a2", "b1"]);
     expect(ids(pickerModels(listed, preference, "b2"))).toEqual(["a2", "b1", "b2"]);
-    expect(ids(pickerModels(listed, shown(preference, ["a1", "b2"], true), null))).toEqual([
+    expect(ids(pickerModels(listed, shown(preference, ["a1", "b2"]), null))).toEqual([
       "a1",
       "a2",
       "b1",
@@ -90,9 +92,9 @@ describe("adding a model", () => {
       order: ["new", "a1"],
       startWith: "new",
     };
-    expect(withPreference({ x: preference }, "x", (current) => removed(current, "new"))).toEqual({
-      x: { order: ["a1"] },
-    });
+    expect(
+      withSetup({ agentPreferences: { x: preference } }, "x", (current) => removed(current, "new")),
+    ).toEqual({ agentPreferences: { x: { order: ["a1"] } } });
   });
 });
 
@@ -110,4 +112,45 @@ test("an agent turned off is left out of the list, unless kept", () => {
   const preferences = { off: { off: true } };
   expect(offeredAgents(list, preferences)).toEqual({ status: "listed", agents: [agent("on")] });
   expect(offeredAgents(list, preferences, "off")).toBe(list);
+});
+
+describe("an agent limited to some models", () => {
+  const choices = {
+    agentPreferences: { x: { hidden: ["a2"], order: ["b2"] } },
+    onlyModels: { x: ["a1", "a2"], other: ["z"] },
+  };
+
+  test("lists only those, without any an app that knows no list hid, and one in use", () => {
+    const setup = agentSetup(choices, "x");
+    expect(ids(pickerModels(listed, setup, null))).toEqual(["a1"]);
+    expect(ids(pickerModels(listed, setup, "b1"))).toEqual(["a1", "b1"]);
+  });
+
+  test("shows a model added by id, and names it no more once it is removed", () => {
+    const result = added(agentSetup(choices, "x"), listed, "new", "");
+    if ("error" in result) throw new Error(result.error);
+    expect(result.preference.only).toEqual(["a1", "a2", "new"]);
+    expect(removed(result.preference, "new").only).toEqual(["a1", "a2"]);
+  });
+
+  test("is written only when it changes, and leaves the lists of other agents", () => {
+    expect(withSetup(choices, "x", (setup) => ({ ...setup, off: true }))).toEqual({
+      agentPreferences: { x: { hidden: ["a2"], order: ["b2"], off: true } },
+    });
+    expect(withSetup(choices, "x", (setup) => shown(setup, ["b1"])).onlyModels).toEqual({
+      x: ["a1", "a2", "b1"],
+      other: ["z"],
+    });
+    expect(withSetup(choices, "x", (setup) => ({ ...setup, only: null })).onlyModels).toEqual({
+      other: ["z"],
+    });
+  });
+
+  test("is never sent to a server that does not know it", () => {
+    const older = { agentPreferences: {} };
+    expect(agentSetup(older, "x")).toEqual({});
+    expect(withSetup(older, "x", (setup) => hidden(setup, ["a1"]))).toEqual({
+      agentPreferences: { x: { hidden: ["a1"] } },
+    });
+  });
 });
