@@ -74,4 +74,4 @@ let running work finish first.
 - **Allow notifications** tells you when an agent needs you. **Allow background use** makes them
   come on time.
 
-Then start a session, as in [Get started](get-started.md#5-start-a-session).
+Then start a session, as in [Get started](get-started.md#start-a-session).

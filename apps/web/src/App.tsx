@@ -25,6 +25,7 @@ import {
   currentView,
   dropMissingViews,
   getHistory,
+  seenView,
   subscribeHistory,
   useHistory,
 } from "./history/history";
@@ -163,7 +164,7 @@ function AppContent({
   const forge = useMemo(() => provided ?? createForgeNavigation(source), [provided, source]);
   const notice = useDropMissing(source, forge);
   const state = useSyncExternalStore(source.subscribe, source.getState, source.getState);
-  const view = currentView(useHistory());
+  const view = seenView(useHistory());
   const target = state?.filter ?? "local";
   const newTarget = useNewMachine();
   const open =

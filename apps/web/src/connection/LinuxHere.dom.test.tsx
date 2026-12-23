@@ -209,7 +209,7 @@ test("one main button and a quiet one show, and the rest is under Details", asyn
   const folded = here.getByText("Details").closest("details")!;
   const names = (within_: HTMLElement[]) => within_.map((button) => button.textContent);
   const buttons = here.getAllByRole("button").filter((button) => !folded.contains(button));
-  expect(names(buttons.slice(1))).toEqual(["Install the server", "Try again"]);
+  expect(names(buttons)).toEqual(["Install the server", "Try again"]);
   expect(names(within(folded).getAllByRole("button", { hidden: true }))).toEqual([
     "Check the connection",
     "Check again",

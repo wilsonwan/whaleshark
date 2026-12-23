@@ -222,6 +222,22 @@ export const savedSettings = {
   "notify.badge": onDevice(yesNo(true)),
 
   "shown.gettingStarted": onDevice(yesNo(false)),
+  /** The first step of Getting started that is not behind the person. */
+  "gettingStarted.step": onDevice(
+    oneOf(
+      [
+        "computer",
+        "agents",
+        "permissions",
+        "look",
+        "github",
+        "notifications",
+        "project",
+        "finished",
+      ],
+      "computer",
+    ),
+  ),
   /** The version whose release notes were read last, or null before the first start. */
   "shown.notes": onDevice(text(null)),
 };

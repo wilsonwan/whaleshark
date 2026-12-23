@@ -34,7 +34,7 @@ import { useMachines } from "../machines/context";
 import {
   canGoBack,
   canGoForward,
-  currentView,
+  seenView,
   useHistory,
   showView,
   type View,
@@ -381,7 +381,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
 function useShownSession() {
   const history = useHistory();
   const state = useSourceState();
-  const view = currentView(history);
+  const view = seenView(history);
   if (view.kind !== "session") return null;
   const session = state?.sessions.find((candidate) => candidate.id === view.id);
   return session ? { session, project: projectName(state, session.project) } : null;
@@ -395,11 +395,10 @@ function viewTitle(view: View) {
       return "Automations";
     case "usage":
       return "Usage";
-    case "start":
-      return "Getting started";
     case "coming-soon":
       return comingSoon[view.feature].name;
     case "new":
+    case "start":
     case "session":
       return "New session";
   }
@@ -445,7 +444,7 @@ export function Shell({
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
   const shown = useShownSession();
-  const view = currentView(useHistory());
+  const view = seenView(useHistory());
   const scope = useSource();
   const { machines, loaded } = useMachines();
   const { instance, localServer } = useDesktop();
@@ -613,8 +612,6 @@ export function Shell({
                 <SourceProvider source={directory ?? scope}>
                   <UsageWorkspace />
                 </SourceProvider>
-              ) : view.kind === "start" ? (
-                <GettingStarted />
               ) : view.kind === "coming-soon" ? (
                 <ComingSoon feature={view.feature} />
               ) : view.kind === "forge" && forge ? (
@@ -704,6 +701,7 @@ export function Shell({
   return (
     <PageProvider desktop={pages} session={shown?.session ?? null}>
       <HelpDialogs />
+      <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
         {layout}
       </WorktreeDialogs>

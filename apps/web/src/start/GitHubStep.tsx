@@ -1,0 +1,70 @@
+import { Check } from "lucide-react";
+import { useCopy } from "../help";
+import { Button } from "../ui/Button";
+import type { GitHubReading } from "./github";
+
+const command = "gh auth login";
+
+export function GitHubStep({
+  reading,
+  place,
+  check,
+}: {
+  reading: GitHubReading;
+  /** Where the command has to run, as it reads inside a sentence. */
+  place: string;
+  check: () => void;
+}) {
+  const [copied, copy] = useCopy();
+  if (reading.state === "checking")
+    return (
+      <p role="status" className="text-muted">
+        Checking…
+      </p>
+    );
+  if (reading.state === "signed-in")
+    return (
+      <p role="status" className="flex min-w-0 items-center gap-2">
+        <Check aria-hidden className="size-4 shrink-0 text-done" />
+        <span className="min-w-0 wrap-anywhere">
+          Signed in as <strong className="font-semibold">{reading.login}</strong>
+        </span>
+      </p>
+    );
+  return (
+    <div className="flex flex-col gap-3">
+      <p role="status" className="wrap-anywhere">
+        {reading.state === "signed-out" ? "Not signed in." : reading.message}
+      </p>
+      {reading.state !== "failed" && (
+        <>
+          {reading.state === "unavailable" && (
+            <a
+              href="https://cli.github.com"
+              target="_blank"
+              rel="noreferrer"
+              className="self-start text-small text-accent underline underline-offset-2"
+            >
+              Get the GitHub command line tool
+            </a>
+          )}
+          <p className="text-muted">Run this in a terminal on {place}:</p>
+          <div className="flex items-center gap-2 rounded-card bg-fill py-2 pr-2 pl-3.5">
+            <code className="min-w-0 flex-1 text-code select-text wrap-anywhere">{command}</code>
+            <Button size="small" onClick={() => void copy(command)}>
+              {copied === "copied" ? "Copied" : "Copy"}
+            </Button>
+          </div>
+          {copied === "failed" && (
+            <p role="alert" className="text-small text-error">
+              Could not copy it. Select the text instead.
+            </p>
+          )}
+        </>
+      )}
+      <Button className="self-start" onClick={check}>
+        Check again
+      </Button>
+    </div>
+  );
+}

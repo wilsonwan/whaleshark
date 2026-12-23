@@ -106,7 +106,6 @@ composer/focus.ts <- palette/CommandPalette.tsx
 composer/focus.ts <- palette/steps.tsx
 composer/focus.ts <- projects/CloneForm.tsx
 composer/focus.ts <- schedules/CreateWithAgent.tsx
-composer/focus.ts <- start/GettingStarted.tsx
 composer/focus.ts <- terminals/context.tsx
 composer/focus.ts <- test/dom-setup.ts
 composer/focus.ts <- worktrees/Move.tsx
@@ -195,7 +194,6 @@ desktop/server.ts <- settings/ConnectionsPage.tsx
 desktop/server.ts <- settings/DictationPage.tsx
 desktop/server.ts <- settings/SpeechPlace.tsx
 desktop/server.ts <- settings/scope.ts
-desktop/server.ts <- start/GettingStarted.tsx
 desktop/server.ts <- terminals/source.ts
 desktop/server.ts <- test/machines.ts
 desktop/server.ts <- test/server.ts
@@ -461,8 +459,6 @@ history/history.ts <- settings/SettingsWindow.dom.test.tsx
 history/history.ts <- shell/Shell.dom.test.tsx
 history/history.ts <- shell/Shell.tsx
 history/history.ts <- shell/tools-tab.ts
-history/history.ts <- start/GettingStarted.dom.test.tsx
-history/history.ts <- start/GettingStarted.tsx
 history/history.ts <- start/gate.ts
 history/history.ts <- start/progress.ts
 history/history.ts <- subagents/SubagentsView.dom.test.tsx
@@ -643,7 +639,6 @@ new-session/agents.ts <- schedules/SchedulesView.tsx
 new-session/agents.ts <- settings/NewSessionAgent.tsx
 new-session/agents.ts <- settings/TitleWriter.tsx
 new-session/agents.ts <- shell/SessionView.tsx
-new-session/agents.ts <- start/GettingStarted.tsx
 new-session/agents.ts <- timeline/Timeline.dom.test.tsx
 new-session/agents.ts <- timeline/use-feed.ts
 new-session/agents.ts <- usage/PriceOverrides.tsx
@@ -654,7 +649,6 @@ new-session/choose.ts <- schedules/CreateWithAgent.tsx
 new-session/choose.ts <- schedules/Editor.tsx
 new-session/choose.ts <- sessions/mock.ts
 new-session/choose.ts <- settings/TitleWriter.tsx
-new-session/choose.ts <- start/GettingStarted.tsx
 new-session/favorites.ts <- sessions/data.ts
 new-session/favorites.ts <- sessions/server-source.ts
 new-session/memory.ts <- App.tsx
@@ -907,14 +901,12 @@ sessions/worktree-actions.ts <- settings/MachineWorktrees.tsx
 sessions/worktree-actions.ts <- settings/ProjectWorktrees.tsx
 sessions/worktree-actions.ts <- worktrees/Move.tsx
 settings/EnvironmentVariables.tsx <- agents/AgentDetail.tsx
-settings/NewSessionAgent.tsx <- start/GettingStarted.tsx
 settings/ProjectsPage.tsx <- mcp/McpPage.dom.test.tsx
 settings/ProjectsPage.tsx <- projects/Clones.dom.test.tsx
 settings/SettingsGroup.tsx <- agents/Agents.tsx
 settings/SettingsGroup.tsx <- licences/LicencesPage.tsx
 settings/SettingsGroup.tsx <- mcp/McpPage.tsx
 settings/SettingsGroup.tsx <- projects/Clones.tsx
-settings/SettingsGroup.tsx <- start/GettingStarted.tsx
 settings/SettingsGroup.tsx <- update/Updates.tsx
 settings/SettingsWindow.tsx <- App.tsx
 settings/SettingsWindow.tsx <- test/connection-notice.tsx
@@ -993,7 +985,6 @@ shell/overlays.ts <- settings/Voice.dom.test.tsx
 shell/overlays.ts <- settings/WordListPage.tsx
 shell/overlays.ts <- settings/Workspace.dom.test.tsx
 shell/overlays.ts <- settings/search.ts
-shell/overlays.ts <- start/GettingStarted.tsx
 shell/overlays.ts <- terminals/TerminalPane.dom.test.tsx
 shell/overlays.ts <- terminals/context.tsx
 shell/overlays.ts <- test/app.tsx

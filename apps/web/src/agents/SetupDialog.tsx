@@ -26,6 +26,8 @@ interface Props {
   select: (next: Selection | null) => void;
   list: AgentList;
   reload: () => void;
+  /** Where focus goes when it closes, when the button that opened it may be gone. */
+  finalFocus?: () => HTMLElement | true;
 }
 
 function Output({ text }: { text: string }) {
@@ -293,6 +295,7 @@ export function SetupDialog(props: Props) {
         </span>
       }
       initialFocus={cancel}
+      finalFocus={props.finalFocus}
       onOpenChange={(open) => {
         if (!open) close();
       }}

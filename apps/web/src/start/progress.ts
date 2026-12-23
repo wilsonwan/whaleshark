@@ -6,7 +6,7 @@ export const gettingStartedDone = () => readSavedSetting("shown.gettingStarted")
 
 export const finishGettingStarted = () => writeSavedSetting("shown.gettingStarted", true);
 
-/** Opens the Getting started page in the centre area. */
+/** Opens Getting started with every step. */
 export function openGettingStarted(): void {
-  showView({ kind: "start" });
+  showView({ kind: "start", all: true });
 }

@@ -1,11 +1,16 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
-import type { Entity } from "@whaleshark/protocol";
-import { beforeEach, expect, test } from "vite-plus/test";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { settingsEntityId, type Entity } from "@whaleshark/protocol";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
+import type { DesktopLinux, LinuxState } from "../desktop";
 import { guideLink } from "../help";
-import { showView } from "../history/history";
+import { currentView, getHistory, showView } from "../history";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
+import { listAgents } from "../new-session";
+import type { DesktopNotifications } from "../notifications";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
-import { renderApp } from "../test/app";
+import { createMockGitSource, renderApp } from "../test/app";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import {
   agent,
   connectedState,
@@ -14,161 +19,360 @@ import {
   liveSource,
   onLocal,
   result,
+  type FakeServer,
 } from "../test/server";
+import { closeSettings, openSettings } from "../shell";
 import { gettingStartedDone } from "./progress";
 
 beforeEach(() => localStorage.clear());
 
 const projectEntity = (id: string, name: string, seq = 2): Entity =>
   ({ kind: "project", id, seq, data: { name, path: `/code/${id}` } }) as Entity;
-const page = () => screen.findByRole("heading", { name: "Getting started" });
-const section = (name: string) => screen.getByRole("region", { name });
-const step = (name: string) =>
-  screen.getByRole("button", { name: new RegExp(`^\\d?${name}`) }).getAttribute("aria-expanded");
+const modes = [{ mode: "ask" }, { mode: "full-access" }];
+const readyAgent = (id: string, name: string) => ({ ...agent(id, name), permissionModes: modes });
 
-async function answerAgents(fake: ReturnType<typeof fakeServer>, ready = true) {
+const settingsEntity = (data: object = {}): Entity =>
+  ({
+    kind: "settings",
+    id: settingsEntityId,
+    seq: 1,
+    data: {
+      defaultPermissionMode: "full-access",
+      defaultProjectTrust: "ask",
+      newSessionAgent: null,
+      ...data,
+    },
+  }) as Entity;
+
+const sheet = () => screen.findByRole("dialog", { name: "Getting started" });
+const noSheet = () => expect(screen.queryByRole("dialog", { name: "Getting started" })).toBeNull();
+const heading = (name: string) => screen.findByRole("heading", { level: 2, name });
+const button = (name: string) => screen.getByRole("button", { name });
+const card = (name: string) => screen.getByRole("radio", { name });
+const steps = () =>
+  within(screen.getByRole("navigation", { name: "Steps" }))
+    .getAllByRole("button")
+    .map((step) => step.getAttribute("title"));
+const isOff = (name: string) =>
+  button(name).hasAttribute("disabled") || button(name).getAttribute("aria-disabled") === "true";
+
+async function answerAgents(fake: FakeServer, agents: object[] = [readyAgent("fake", "Fake")]) {
   await waitFor(() => expect(fake.waiting()).toContain("agents.list"));
-  fake.replyTo(
-    "agents.list",
-    result({ agents: [{ ...agent("fake", "Fake agent"), state: ready ? "ready" : "missing" }] }),
-  );
-  await flush();
+  await act(async () => {
+    fake.replyTo("agents.list", result({ agents }));
+    await flush();
+  });
 }
 
-test("a fresh profile opens on Getting started with the server step done, the ready agents named with and, Start disabled, and Set up later finishes it until Help opens it again", async () => {
+const settings = (fake: FakeServer) =>
+  fake.requests.filter(({ method }) => method === "settings.update").map(({ params }) => params);
+
+function notRunning() {
+  return fakeServer({
+    ...connectedState(1),
+    state: "not-running",
+    connectedBefore: false,
+  } as never);
+}
+
+test("a fresh profile opens on the agents when the server runs, and Set up later finishes it until Help shows every step", async () => {
   const { fake, source } = await liveSource();
   const { user } = renderApp({ source, fresh: true });
-  await page();
-  await waitFor(() => expect(fake.waiting()).toContain("agents.list"));
-  fake.replyTo(
-    "agents.list",
-    result({
-      agents: [
-        { ...agent("fake", "Fake agent"), state: "ready" },
-        { ...agent("other", "Other agent, no auto mode"), state: "ready" },
-      ],
-    }),
-  );
-  await flush();
-  expect(within(section("This computer")).getByText(/Whaleshark is running/)).toBeTruthy();
-  expect(
-    within(section("Agents")).getByText("Fake agent and Other agent, no auto mode ready"),
-  ).toBeTruthy();
-  expect(step("Agents")).toBe("false");
-  expect(step("First project")).toBe("true");
-  expect(screen.getByRole("button", { name: "Start" }).hasAttribute("disabled")).toBe(true);
-  expect(
-    within(section("First project")).getByRole("button", { name: "Open a folder" }),
-  ).toBeTruthy();
-  expect(
-    within(section("First project")).getByRole("button", { name: "Clone by URL" }),
-  ).toBeTruthy();
+  await sheet();
+  await answerAgents(fake);
+  expect(await heading("Pick your agent")).toBeTruthy();
+  expect(steps()).toEqual(["Agents", "Permissions", "Look", "GitHub", "Notifications", "Project"]);
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   expect(screen.getByRole("link", { name: "Read the guide" }).getAttribute("href")).toBe(
     guideLink("docs/get-started.md"),
   );
   expect(gettingStartedDone()).toBe(false);
-  await user.click(screen.getByRole("button", { name: "Set up later" }));
+  await user.click(button("Set up later"));
   expect(gettingStartedDone()).toBe(true);
-  expect(screen.queryByRole("heading", { name: "Getting started" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Help" }));
+  await waitFor(noSheet);
+  expect(currentView(getHistory()).kind).toBe("new");
+  await user.click(button("Help"));
   await user.click(await screen.findByRole("menuitem", { name: "Getting started" }));
-  await page();
-  expect(within(section("This computer")).getByText("Done")).toBeTruthy();
+  await sheet();
+  expect(steps()[0]).toBe("Computer");
+  expect(steps()).toHaveLength(7);
+  await user.click(button("Project"));
+  expect(await heading("Add a project")).toBeTruthy();
+});
+
+test("Escape, a press outside and shortcuts leave it open", async () => {
+  const { source } = await liveSource();
+  const { user } = renderApp({ source, fresh: true });
+  const dialog = await sheet();
+  await user.keyboard("{Escape}");
+  fireEvent.pointerDown(document.body);
+  fireEvent.click(document.body);
+  await user.keyboard("{Control>}k{/Control}");
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect(currentView(getHistory()).kind).toBe("start");
+});
+
+test("it waits for the settings window to close", async () => {
+  const { source } = await liveSource();
+  renderApp({ source, fresh: true });
+  act(() => openSettings("general"));
+  await screen.findByRole("dialog");
+  expect(currentView(getHistory()).kind).toBe("start");
+  noSheet();
+  act(() => closeSettings());
+  await sheet();
 });
 
 test("someone who already has a project never sees it, and it is marked finished", async () => {
   const { source } = await liveSource({ entities: [projectEntity("p1", "alpha")] });
   renderApp({ source, fresh: true });
   await act(async () => {});
-  expect(screen.queryByRole("heading", { name: "Getting started" })).toBeNull();
+  noSheet();
   expect(gettingStartedDone()).toBe(true);
 });
 
-test("a server that is not installed opens it on the step that needs attention", async () => {
+test("a server that is not installed opens it on the computer, which has what gets it ready", async () => {
   const fake = fakeServer({
     ...connectedState(1),
     state: "not-installed",
     reason: "missing",
   } as never);
   renderApp({ source: createServerSource(fake.server), fresh: true });
-  await page();
-  expect(step("This computer")).toBe("true");
-  expect(within(section("This computer")).getByRole("region", { name: "Connection" })).toBeTruthy();
+  await sheet();
+  expect(await heading("Set up this computer")).toBeTruthy();
+  const area = screen.getByRole("region", { name: "This computer" });
+  expect(within(area).getByRole("region", { name: "Connection" })).toBeTruthy();
+  expect(isOff("Continue")).toBe(true);
 });
 
-test("a server that does not run opens it on a fresh profile, with the server as the first step", async () => {
-  const fake = fakeServer({
-    ...connectedState(1),
-    state: "not-running",
-    connectedBefore: false,
-  } as never);
-  renderApp({ source: createServerSource(fake.server), fresh: true });
-  await page();
-  expect(step("This computer")).toBe("true");
-  expect(section("This computer").textContent).toContain("No Whaleshark server is running");
-});
-
-test("a server that was just installed is starting in the first step", async () => {
-  const fake = fakeServer({
-    ...connectedState(1),
-    state: "not-running",
-    connectedBefore: false,
-  } as never);
+test("the computer step follows the server from not running to running", async () => {
+  const fake = notRunning();
   const { user } = renderApp({ source: createServerSource(fake.server), fresh: true });
-  await page();
+  await sheet();
+  const area = screen.getByRole("region", { name: "This computer" });
+  expect(area.textContent).toContain("No Whaleshark server is running");
   act(() => fake.setState({ state: "connecting", starting: true, ...onLocal }));
-  const area = section("This computer");
   expect(within(area).getByText("The server on this computer is starting.")).toBeTruthy();
   expect(area.textContent).not.toContain("No Whaleshark server is running");
-  await user.click(within(area).getByRole("button", { name: /This computer/ }));
-  expect(within(area).getByText("The server is starting")).toBeTruthy();
-  expect(area.textContent).not.toContain("Needs attention");
+  expect(isOff("Continue")).toBe(true);
+  await act(async () => {
+    fake.setState(connectedState(1));
+    await flush();
+    fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [] });
+    await flush();
+  });
+  expect(within(area).getByText("Whaleshark is running on this computer")).toBeTruthy();
+  await user.click(button("Continue"));
+  const title = await heading("Pick your agent");
+  expect(document.activeElement).toBe(title);
+  await user.click(button("Computer, done"));
+  expect(await heading("Set up this computer")).toBeTruthy();
 });
 
-test("once every step is done, Start opens the new session screen with the project and the other button closes", async () => {
-  const { fake, source } = await liveSource();
-  const { user } = renderApp({ source, fresh: true });
-  await page();
-  await answerAgents(fake);
-  act(() => fake.changed(1, "e1", 1, 2, [projectEntity("p1", "alpha")]));
-  const start = screen.getByRole("button", { name: "Start" });
-  await waitFor(() => expect(start.hasAttribute("disabled")).toBe(false));
-  expect(
-    within(section("First project")).queryByText("alpha") ?? screen.getByText("alpha"),
-  ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Set up later" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
-  await user.click(start);
-  expect(gettingStartedDone()).toBe(true);
-  expect(await screen.findByRole("combobox", { name: "Project" })).toBeTruthy();
-});
-
-test("the new session screen shows the connection notice when the server is not running", async () => {
-  const fake = fakeServer({
+test.each([
+  ["alone", false],
+  ["beside a connection", true],
+])("a Linux set-up that goes on opens the computer step again, %s", async (_name, beside) => {
+  writeSavedSetting("gettingStarted.step", "finished");
+  const state = {
     ...connectedState(1),
-    state: "not-running",
-    connectedBefore: false,
-  } as never);
-  renderApp({ source: createServerSource(fake.server) });
-  await act(async () => {});
-  const field = await screen.findByRole("textbox", { name: "Message" });
-  const notice = screen.getByRole("region", { name: "Connection" });
-  expect(notice.textContent).toContain("No Whaleshark server is running");
-  expect(notice.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    state: "not-installed",
+    reason: "no-linux",
+  } as never;
+  const fake = fakeServer(state);
+  const linux: LinuxState = { systems: [], chosen: null, setup: { step: "restart" } };
+  const machines = fakeMachines([
+    localSummary(state),
+    ...(beside ? [sshSummary(forgeId, "Forge")] : []),
+  ]);
+  const desktop = {
+    server: fake.server,
+    machines: machines.part,
+    linux: { state: async () => linux, onChange: () => () => {} } as unknown as DesktopLinux,
+  };
+  renderApp({ source: createServerSource(fake.server), desktop });
+  await sheet();
+  const area = await screen.findByRole("region", { name: "This computer" });
+  expect(await within(area).findByRole("button", { name: "Restart Windows" })).toBeTruthy();
 });
 
-test("adding a project from Getting started comes back to it with the step done", async () => {
+test("the ready agent is chosen by itself, and Continue saves it as the agent of new sessions", async () => {
+  const { fake, source } = await liveSource({ entities: [settingsEntity()] });
+  const { user } = renderApp({ source, fresh: true });
+  await answerAgents(fake, [
+    readyAgent("fake", "Fake"),
+    { ...agent("other", "Other"), state: "missing" },
+  ]);
+  const found = await screen.findByRole("region", { name: /^Found on/ });
+  expect(within(found).getByRole("radio", { name: "Fake" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  const add = screen.getByRole("region", { name: "You can also add" });
+  expect(within(add).getByRole("group", { name: "Other" }).textContent).toContain("Not installed");
+  await user.click(button("Continue"));
+  expect(await heading("How much may agents do without asking?")).toBeTruthy();
+  await waitFor(() =>
+    expect(settings(fake)).toMatchObject([{ newSessionAgent: { agent: "fake" } }]),
+  );
+});
+
+test("Continue waits for an agent, and the first that gets ready is chosen", async () => {
+  const { fake, source } = await liveSource({ entities: [settingsEntity()] });
+  const { user } = renderApp({ source, fresh: true });
+  await answerAgents(fake, [{ ...agent("fake", "Fake"), state: "signed-out" }]);
+  await heading("Pick your agent");
+  expect(isOff("Continue")).toBe(true);
+  expect(screen.getByText("Continue needs an agent that is ready.")).toBeTruthy();
+  await user.click(button("Continue"));
+  expect(await heading("Pick your agent")).toBeTruthy();
+  act(() => listAgents(source));
+  await answerAgents(fake);
+  await waitFor(() => expect(card("Fake").getAttribute("aria-checked")).toBe("true"));
+  expect(isOff("Continue")).toBe(false);
+});
+
+test("the permission step starts at today's default, offers what the agent has, and saves the choice", async () => {
+  writeSavedSetting("gettingStarted.step", "permissions");
+  const { fake, source } = await liveSource({ entities: [settingsEntity()] });
+  const { user } = renderApp({ source, fresh: true });
+  await answerAgents(fake);
+  await heading("How much may agents do without asking?");
+  expect(screen.getAllByRole("radio")).toHaveLength(2);
+  expect(card("Full access").getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByText("You approve every command and every change.")).toBeTruthy();
+  await user.click(card("Ask for everything"));
+  expect(card("Ask for everything").getAttribute("aria-checked")).toBe("true");
+  expect(settings(fake)).toEqual([{ defaultPermissionMode: "ask" }]);
+});
+
+test("Continue leaves the agent that the server already has", async () => {
+  const { fake, source } = await liveSource({
+    entities: [
+      settingsEntity({
+        newSessionAgent: { agent: "gone", model: null, thinkingLevel: null, fast: false },
+      }),
+    ],
+  });
+  const { user } = renderApp({ source, fresh: true });
+  await answerAgents(fake);
+  await heading("Pick your agent");
+  await user.click(button("Continue"));
+  await heading("How much may agents do without asking?");
+  expect(settings(fake)).toEqual([]);
+});
+
+test("closed half way, it opens again at the first step that is not done", async () => {
+  const first = await liveSource({ agents: [readyAgent("fake", "Fake")] });
+  const { user, unmount } = renderApp({ source: first.source, fresh: true });
+  await answerAgents(first.fake);
+  await heading("Pick your agent");
+  await user.click(button("Continue"));
+  await user.click(button("Continue"));
+  expect(await heading("Choose a look")).toBeTruthy();
+  unmount();
+  const next = await liveSource({ agents: [readyAgent("fake", "Fake")] });
+  renderApp({ source: next.source, fresh: true });
+  await answerAgents(next.fake);
+  expect(await heading("Choose a look")).toBeTruthy();
+});
+
+test("a look changes at once", async () => {
+  writeSavedSetting("gettingStarted.step", "look");
+  const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+  await act(async () => showView({ kind: "start" }));
+  await heading("Choose a look");
+  await user.click(card("Dark"));
+  expect(readSavedSetting("theme")).toBe("dark");
+});
+
+test("GitHub is skipped without an account, and Check again finds one", async () => {
+  writeSavedSetting("gettingStarted.step", "github");
+  const git = createMockGitSource({
+    repositories: {},
+    account: { state: "signed-out", message: "" },
+  });
+  const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }), git });
+  await act(async () => showView({ kind: "start" }));
+  await heading("Connect GitHub");
+  expect(await screen.findByText("gh auth login")).toBeTruthy();
+  expect(button("Skip")).toBeTruthy();
+  git.setAccount({ state: "signed-in", login: "ada" });
+  await user.click(button("Check again"));
+  expect(await screen.findByText("ada")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+  await user.click(button("Continue"));
+  expect(await heading("Know when an agent needs you")).toBeTruthy();
+});
+
+test("one switch turns every notification off, and back to what it was", async () => {
+  writeSavedSetting("gettingStarted.step", "notifications");
+  writeSavedSetting("notify.finished", "off");
+  const before = readSavedSetting("notify.question");
+  const show = vi.fn(async () => {});
+  const notifications: DesktopNotifications = {
+    supported: async () => true,
+    focused: async () => true,
+    onFocusChange: () => () => {},
+    show,
+    close: () => {},
+    setBadge: async () => true,
+    onClick: () => () => {},
+  };
+  const { user } = renderApp({
+    source: createMockSource({ projects: [], sessions: [] }),
+    desktop: { notifications },
+  });
+  await act(async () => showView({ kind: "start" }));
+  await heading("Know when an agent needs you");
+  const everything = screen.getByRole("switch", { name: "Notifications" });
+  await user.click(everything);
+  expect(readSavedSetting("notify.question")).toBe("off");
+  await user.click(everything);
+  expect(readSavedSetting("notify.question")).toBe(before);
+  expect(readSavedSetting("notify.finished")).toBe("off");
+  await user.click(button("Send a test"));
+  expect(show).toHaveBeenCalledOnce();
+});
+
+test("Start waits for a project, then opens a new session with it", async () => {
+  writeSavedSetting("gettingStarted.step", "project");
+  const { fake, source } = await liveSource({ agents: [readyAgent("fake", "Fake")] });
+  const { user } = renderApp({ source, fresh: true });
+  await answerAgents(fake);
+  await heading("Add a project");
+  expect(isOff("Start")).toBe(true);
+  act(() => fake.changed(1, "e1", 1, 2, [projectEntity("p1", "alpha")]));
+  await waitFor(() => expect(isOff("Start")).toBe(false));
+  expect(within(screen.getByRole("list", { name: "Projects" })).getByText("alpha")).toBeTruthy();
+  await user.click(button("Start"));
+  expect(gettingStartedDone()).toBe(true);
+  await waitFor(noSheet);
+  expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain("alpha");
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
+});
+
+test("adding a project comes back to the step with the project listed", async () => {
+  writeSavedSetting("gettingStarted.step", "project");
   const source = createMockSource({ projects: [], sessions: [] });
   const { user } = renderApp({ source, fresh: true });
   await act(async () => showView({ kind: "start" }));
-  await page();
-  await user.click(within(section("First project")).getByRole("button", { name: "Open a folder" }));
+  await heading("Add a project");
+  await user.click(button("Open a folder"));
   const dialog = await screen.findByRole("dialog", { name: "Add project" });
   const field = within(dialog).getByLabelText<HTMLInputElement>("Folder");
   await user.clear(field);
   await user.type(field, "/home/user");
   await user.click(within(dialog).getByRole("button", { name: "Add project" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByRole("heading", { name: "Getting started" })).toBeTruthy();
-  expect(within(section("First project")).getByText("Done")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
+  await sheet();
+  expect(screen.getByRole("list", { name: "Projects" }).textContent).toContain("user");
+});
+
+test("the new session screen shows the connection notice when the server is not running", async () => {
+  renderApp({ source: createServerSource(notRunning().server) });
+  await act(async () => {});
+  const field = await screen.findByRole("textbox", { name: "Message" });
+  const notice = screen.getByRole("region", { name: "Connection" });
+  expect(notice.textContent).toContain("No Whaleshark server is running");
+  expect(notice.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

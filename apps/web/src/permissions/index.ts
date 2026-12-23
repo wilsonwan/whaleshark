@@ -4,6 +4,7 @@ export { PermissionRow } from "./PermissionRow";
 export {
   isPermissionMode,
   modeName,
+  modeSentences,
   type OfferedMode,
   type PermissionMode,
   permissionModes,

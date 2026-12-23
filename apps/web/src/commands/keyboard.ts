@@ -1,12 +1,13 @@
 import { moveDialogOpen } from "../worktrees/move-command";
 import { useEffect } from "react";
+import { currentView, getHistory } from "../history";
 import { closePalette, getOverlays } from "../shell/overlays";
 import { commandForKey, runCommand } from "./registry";
 
 /**
   Runs the command whose shortcut was pressed, wherever the focus is. A shortcut is
   consumed even when its command cannot run, so the browser does not act on it. While the
-  palette, the settings window or the Add project dialog is open, shortcuts do nothing, except
+  palette, the settings window, the Add project dialog or Getting started is open, shortcuts do nothing, except
   that the palette's own shortcut closes it, and that the settings window goes to the page of a
   shortcut that opens one.
 */
@@ -70,6 +71,7 @@ export function handleShortcut(event: KeyboardEvent) {
     runCommand(command);
     return;
   }
+  if (currentView(getHistory()).kind === "start") return;
   if (overlays.cleanup || overlays.settings !== null || overlays.addProject !== null) return;
   runCommand(command);
 }
