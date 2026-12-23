@@ -1,1 +1,1 @@
-export type { TimelineItem } from "./model";
+export type { TimelineItem, TimelinePage } from "./model";

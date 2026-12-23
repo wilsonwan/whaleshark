@@ -217,6 +217,11 @@ export type ConnectionStatus =
 
 export interface TimelineListener {
   item: (item: TimelineItem) => void;
+  /**
+    Called at most once, before the subscribe returns, with the end of the conversation when the
+    source still holds it. It may be behind: what was written since comes as items, or a reload.
+  */
+  held?: (page: TimelinePage) => void;
   /** Everything held before is stale: start over from this page, the newest. */
   reload: (page: TimelinePage) => void;
 }

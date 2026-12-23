@@ -203,6 +203,43 @@ describe("following a timeline", () => {
     ]);
   });
 
+  test("coming back to a session shows what it held and asks only for what is newer", async () => {
+    const { fake, source } = await live([sessionEntity("s1", 1)]);
+    const leave = source.subscribeTimeline("s1", recorder().listener);
+    subscribed(fake, { seq: 2, reset: true, items: [userItem(1), userItem(2)], older: true });
+    await flush();
+    changed(fake, { previous: 2, seq: 3, items: [userItem(3)] });
+    leave();
+    fake.replyTo("timeline.unsubscribe", { outcome: "failure", reason: "timeout" });
+
+    const { received, listener } = recorder();
+    const held = vi.fn<NonNullable<TimelineListener["held"]>>();
+    source.subscribeTimeline("s1", { ...listener, held });
+    expect(
+      held.mock.calls.map(([page]) => [page.items.map(({ id }) => id), page.hasOlder]),
+    ).toEqual([[["i1", "i2", "i3"], true]]);
+    expect(timelineRequests(fake).map(({ params }) => params)).toEqual([
+      { session: "s1", cursor: { epoch: "e1", seq: 3 } },
+    ]);
+    subscribed(fake, { seq: 4, reset: false, items: [userItem(4)] });
+    await flush();
+    expect(received).toEqual([{ item: "i4" }]);
+  });
+
+  test("what was held of a session goes with its project", async () => {
+    const { fake, source } = await live([sessionEntity("s1", 1)]);
+    const leave = source.subscribeTimeline("s1", recorder().listener);
+    subscribed(fake, { seq: 1, reset: true, items: [userItem(1)], older: false });
+    await flush();
+    leave();
+    fake.changed(1, "e1", 1, 2, [
+      { kind: "project", id: "p1", seq: 2, data: { removed: true } } as Entity,
+    ]);
+    const held = vi.fn();
+    source.subscribeTimeline("s1", { ...recorder().listener, held });
+    expect(held).not.toHaveBeenCalled();
+  });
+
   test("a catch-up delivers its items one by one, and an event that follows on is delivered", async () => {
     const { fake, source } = await live();
     const { received, listener } = recorder();
