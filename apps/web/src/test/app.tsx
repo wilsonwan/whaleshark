@@ -23,8 +23,9 @@ import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme";
 
 export { createMockDictationSource, createMockGitSource, createMockSource };
-export { createWorkspace } from "../machines/workspace";
 export { type MockOptions } from "../sessions/mock";
+export { createWorkspace } from "../machines/workspace";
+export { openSettings } from "../shell/overlays";
 export { currentView, getHistory, goBack, showView } from "../history/history";
 export { toggleSidebar } from "../layout/layout";
 

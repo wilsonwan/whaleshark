@@ -6,7 +6,6 @@ import {
   chooseSpeech,
   cloudReady,
   differsBySession,
-  sessionComputer,
   shownProvider,
   speechMachine,
   useSpeechChoice,
@@ -16,14 +15,11 @@ import {
   type SpeechMachine,
 } from "../dictation/place";
 import type { DictationStatus } from "../dictation/source";
-import { computerOf, inSentence, oncePerComputer } from "../machines";
-import { ConnectionIcon } from "../machines/ConnectionIcon";
+import { computerOf, inSentence, oncePerComputer, sessionComputer } from "../machines";
 import { useSource } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
-import { Select, type SelectItem } from "../ui/Select";
+import { ComputerRow } from "./ComputerRow";
 import { SettingsRow } from "./SettingsGroup";
-
-const ofTheSession = "The computer of the session";
 
 interface Place {
   /** The connection chosen, `sessionComputer`, or null when the one chosen is gone. */
@@ -121,22 +117,6 @@ const kinds = [
 export function SpeechRows({ places }: { places: SpeechPlaces }) {
   const { choice, change, machines, statuses, differs } = places;
   const shown = choice.cloud ? places.cloud : places.model;
-  const items: SelectItem<string>[] = [
-    ...machines.map((machine, index) => {
-      const status = statuses[index]!;
-      const detail =
-        stateLine(status) ?? (choice.cloud ? keyLine(status, choice.provider) : undefined);
-      return {
-        value: machine.id,
-        label: machine.name,
-        icon: <ConnectionIcon machine={machine.id} />,
-        disabled: status.status === "available" && !status.engines,
-        ...(machine.local && { note: "This computer" }),
-        ...(detail && { detail }),
-      };
-    }),
-    { value: sessionComputer, label: ofTheSession },
-  ];
   return (
     <>
       <SettingsRow
@@ -150,26 +130,24 @@ export function SpeechRows({ places }: { places: SpeechPlaces }) {
           />
         )}
       />
-      {machines.length > 1 && (
-        <SettingsRow
-          name="Computer"
-          description={choice.cloud ? "Holds the key and talks to the service" : "Runs the model"}
-          control={(id) => (
-            <Select
-              aria-labelledby={id}
-              className="w-64"
-              items={items}
-              value={shown.value}
-              placeholder="Choose a computer"
-              onValueChange={(value) => {
-                const machine = machines.find((row) => row.id === value);
-                const computer = machine ? computerOf(machine) : sessionComputer;
-                change(choice.cloud ? { cloudComputer: computer } : { modelComputer: computer });
-              }}
-            />
-          )}
-        />
-      )}
+      <ComputerRow
+        computers={machines.map((machine, index) => {
+          const status = statuses[index]!;
+          return {
+            ...machine,
+            disabled: status.status === "available" && !status.engines,
+            detail:
+              stateLine(status) ?? (choice.cloud ? keyLine(status, choice.provider) : undefined),
+          };
+        })}
+        cloud={choice.cloud}
+        value={shown.value}
+        onChange={(value) => {
+          const machine = machines.find((row) => row.id === value);
+          const computer = machine ? computerOf(machine) : sessionComputer;
+          change(choice.cloud ? { cloudComputer: computer } : { modelComputer: computer });
+        }}
+      />
       <p className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
         {whereSoundGoes(places)}
         {differs && " Until you choose, each computer keeps what was chosen for it before."}

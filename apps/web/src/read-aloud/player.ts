@@ -1,5 +1,5 @@
 import { readAloudSampleRate } from "@whaleshark/protocol";
-import { deviceVoice } from "./choice";
+import { deviceVoice, type VoiceRequest } from "./choice";
 import { voiceFor } from "./device";
 import type { ReadAloudSource } from "./source";
 import { readingGroups, type SpokenUnit } from "./speech";
@@ -36,14 +36,9 @@ export interface AudioOutput {
   close(): void;
 }
 
-export interface PlayRequest {
+export interface PlayRequest extends VoiceRequest {
   target: ReadTarget;
   units: readonly SpokenUnit[];
-  /** A connection's id, or `deviceVoice`. */
-  from: string;
-  /** A voice of the model, or the `voiceURI` of a voice of this device, or null for the model's first voice or a device voice that needs no network. */
-  voice: string | null;
-  speed: number;
 }
 
 export interface PlayerOptions {
@@ -113,12 +108,11 @@ export function createPlayer(options: PlayerOptions) {
     const audio = options.output();
     if (!audio) return finish(token, "This app cannot play sound.");
     output = audio;
-    const voice =
-      request.voice ??
-      (() => {
-        const status = source.status();
-        return status.status === "available" ? (status.state.voices[0]?.id ?? "") : "";
-      })();
+    const status = source.status();
+    const first = status.status === "available" ? status.state.voices[0]?.id : undefined;
+    const voice = request.cloud
+      ? { cloud: request.cloud }
+      : { voice: request.voice ?? first ?? "" };
     let queued = 0;
     let heard = 0;
     let wake: (() => void) | undefined;
@@ -139,8 +133,11 @@ export function createPlayer(options: PlayerOptions) {
       let reading = "";
       let pieces: readonly { start: number; end: number }[] = [];
       const open = async (at: number) => {
-        const opened = await source.start({ text: text.slice(at), voice, speed: state.speed });
-        if (token !== run) return false;
+        const opened = await source.start({ text: text.slice(at), ...voice, speed: state.speed });
+        if (token !== run) {
+          if (opened.ok) source.stop(opened.value.reading);
+          return false;
+        }
         if (!opened.ok) {
           finish(token, opened.failure.message);
           return false;

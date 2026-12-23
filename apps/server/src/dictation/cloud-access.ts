@@ -1,8 +1,8 @@
 import {
   cloudKeySchema,
-  cloudProviderSchema,
   errorCode,
   type CloudProvider,
+  type ReadAloudService,
 } from "@whaleshark/protocol";
 import { randomUUID } from "node:crypto";
 import {
@@ -27,7 +27,7 @@ import { makePrivateFolder } from "./private-folder.ts";
 
 const consents = z.array(
   z.object({
-    provider: cloudProviderSchema,
+    provider: z.string(),
     address: z.string().optional(),
     at: z.string(),
   }),
@@ -43,30 +43,27 @@ function inFolder<T>(path: string, create: boolean, use: (folder: string, stats:
   }
 }
 
-type KeySlot = CloudProvider | "title-api";
+type Service = CloudProvider | ReadAloudService;
+type KeySlot = Service | "title-api";
+/** What the keys are for, as messages say it. */
+type Purpose = "dictation" | "reading aloud" | "title API";
 
-function purpose(provider?: KeySlot) {
-  return provider === "title-api" ? "title API" : "dictation";
-}
-
-function checkPrivateFile(stats: Stats, provider?: KeySlot): void {
+function checkPrivateFile(stats: Stats, purpose: Purpose): void {
   if (
     !stats.isFile() ||
     stats.nlink !== 1 ||
     stats.uid !== process.getuid?.() ||
     (stats.mode & 0o7777) !== 0o600
   ) {
-    throw new Error(
-      `A private ${purpose(provider)} file must belong to this user and have mode 0600`,
-    );
+    throw new Error(`A private ${purpose} file must belong to this user and have mode 0600`);
   }
 }
 
-function readPrivate(path: string, limit: number, provider?: KeySlot): string {
+function readPrivate(path: string, limit: number, purpose: Purpose): string {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stats = fstatSync(fd);
-    checkPrivateFile(stats, provider);
+    checkPrivateFile(stats, purpose);
     if (stats.size > limit) throw new Error("The file is too large");
     const buffer = Buffer.alloc(stats.size + 1);
     if (readSync(fd, buffer) !== stats.size) throw new Error("The file changed while being read");
@@ -76,9 +73,9 @@ function readPrivate(path: string, limit: number, provider?: KeySlot): string {
   }
 }
 
-function writePrivate(path: string, content: string, provider?: KeySlot): void {
+function writePrivate(path: string, content: string, purpose: Purpose): void {
   const existing = lstatSync(path, { throwIfNoEntry: false });
-  if (existing) checkPrivateFile(existing, provider);
+  if (existing) checkPrivateFile(existing, purpose);
   const next = `${path}.${randomUUID()}`;
   const fd = openSync(next, "wx", 0o600);
   try {
@@ -97,11 +94,13 @@ function writePrivate(path: string, content: string, provider?: KeySlot): void {
 
 export class CloudAccess {
   readonly #folder: string;
+  readonly #purpose: Purpose;
   readonly #log: (line: string) => void;
   readonly #reported = new Set<KeySlot>();
 
-  constructor(folder: string, log: (line: string) => void) {
+  constructor(folder: string, purpose: Purpose, log: (line: string) => void) {
     this.#folder = folder;
+    this.#purpose = purpose;
     this.#log = log;
   }
 
@@ -110,7 +109,7 @@ export class CloudAccess {
       inFolder(join(folder, "keys"), create, (keys, stats) => {
         if (stats.uid !== process.getuid?.() || (stats.mode & 0o7777) !== 0o700) {
           throw new Error(
-            `The ${purpose(provider)} keys folder must belong to this user and have mode 0700`,
+            `The ${this.#purpose} keys folder must belong to this user and have mode 0700`,
           );
         }
         return use(join(keys, provider));
@@ -120,7 +119,7 @@ export class CloudAccess {
 
   readKey(provider: KeySlot): string | undefined {
     try {
-      const key = this.#keyFile(provider, false, (path) => readPrivate(path, 4096, provider));
+      const key = this.#keyFile(provider, false, (path) => readPrivate(path, 4096, this.#purpose));
       if (!cloudKeySchema.safeParse(key).success) throw new Error("Invalid key file");
       this.#reported.delete(provider);
       return key;
@@ -130,9 +129,7 @@ export class CloudAccess {
       } else if (!this.#reported.has(provider)) {
         this.#reported.add(provider);
         this.#log(
-          provider === "title-api"
-            ? "Ignoring the invalid or inaccessible title API key"
-            : `Ignoring the invalid or inaccessible dictation key for ${provider}`,
+          `Ignoring the invalid or inaccessible ${this.#purpose} key${provider === "title-api" ? "" : ` for ${provider}`}`,
         );
       }
       return undefined;
@@ -141,9 +138,9 @@ export class CloudAccess {
 
   setKey(provider: KeySlot, key: string): void {
     if (!cloudKeySchema.safeParse(key).success) {
-      throw new MethodError(errorCode.invalidParams, `Invalid ${purpose(provider)} key`);
+      throw new MethodError(errorCode.invalidParams, `Invalid ${this.#purpose} key`);
     }
-    this.#keyFile(provider, true, (path) => writePrivate(path, key, provider));
+    this.#keyFile(provider, true, (path) => writePrivate(path, key, this.#purpose));
     this.#reported.delete(provider);
   }
 
@@ -159,7 +156,7 @@ export class CloudAccess {
   #consents(): z.output<typeof consents> {
     try {
       const text = inFolder(this.#folder, false, (folder) =>
-        readPrivate(join(folder, "consent.json"), maxJsonFileBytes),
+        readPrivate(join(folder, "consent.json"), maxJsonFileBytes, this.#purpose),
       );
       return consents.parse(JSON.parse(text));
     } catch {
@@ -167,13 +164,13 @@ export class CloudAccess {
     }
   }
 
-  consented(provider: CloudProvider, address: string | null): boolean {
+  consented(provider: Service, address: string | null): boolean {
     return this.#consents().some(
       (item) => item.provider === provider && (provider !== "custom" || item.address === address),
     );
   }
 
-  consent(provider: CloudProvider, address: string | null, given: boolean, at: string): void {
+  consent(provider: Service, address: string | null, given: boolean, at: string): void {
     const records = this.#consents().filter((item) => item.provider !== provider);
     if (given && provider === "custom") {
       if (!address) {
@@ -184,7 +181,7 @@ export class CloudAccess {
       records.push({ provider, at });
     }
     inFolder(this.#folder, true, (folder) =>
-      writePrivate(join(folder, "consent.json"), JSON.stringify(records)),
+      writePrivate(join(folder, "consent.json"), JSON.stringify(records), this.#purpose),
     );
   }
 }

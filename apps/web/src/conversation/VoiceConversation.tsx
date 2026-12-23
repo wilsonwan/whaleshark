@@ -6,8 +6,7 @@ import { unavailableLines } from "../dictation/display";
 import { finishOngoing } from "../dictation";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictationSource, type DictationSource } from "../dictation/source";
-import { useSavedSetting } from "../saved-settings/store";
-import { useReadAloud, useVoiceReady } from "../read-aloud";
+import { useReadAloud, useVoice, type VoiceRequest } from "../read-aloud";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
   useSource,
@@ -129,14 +128,13 @@ export function useStartConversation(session: Session): (() => void) | null {
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const tools = useReadAloud();
-  const [from] = useSavedSetting("readAloud.from");
-  const voiceReady = useVoiceReady(tools?.sourceFor(from), from);
+  const voice = useVoice(source.machineId ?? localMachine);
   if (!tools) return null;
   return () => {
     const dictation = dictationReady(speech());
     if (!dictation.ok)
       return openSettings("dictation", getModelSetting, voiceNeedsModel(dictation.message));
-    if (!voiceReady) return openSettings("read-aloud");
+    if (!voice.ready) return openSettings("read-aloud");
     const dictated = finishOngoing();
     if (!dictated) return setActive(session.id);
     void dictated.then(() => {
@@ -250,6 +248,8 @@ export function ConversationPanel({
   const own = useDictationSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const tools = useReadAloud();
+  const voice = useRef<() => VoiceRequest | null>(() => null);
+  voice.current = useVoice(source.machineId ?? localMachine).read;
   const desktop = useDesktop();
   const steer = useRef(capabilities.steer);
   steer.current = capabilities.steer;
@@ -279,7 +279,7 @@ export function ConversationPanel({
         ...(project && ready.source === own && { project }),
         ...(ready.engine && { engine: ready.engine }),
       })),
-      mouth: playerMouth(tools.player, id),
+      mouth: playerMouth(tools.player, id, () => voice.current()),
       timer: {
         after(ms, run) {
           const timer = setTimeout(run, ms);

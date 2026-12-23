@@ -5,11 +5,11 @@ import {
   chooseSpeech,
   differsBySession,
   readSpeechChoice,
-  sessionComputer,
   speechTarget,
   type SpeechChoice,
   type SpeechMachine,
 } from "./place";
+import { sessionComputer } from "../machines";
 
 const server = "11111111-1111-4111-8111-111111111111";
 const onServer: SpeechChoice = { cloud: false, modelComputer: server, cloudComputer: null };

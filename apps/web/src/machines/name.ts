@@ -46,3 +46,8 @@ export function useNoticeMachine(state: ServerState | undefined): NoticeMachine 
   if (id === localMachine && state?.machine !== null) return { name, local: true };
   return { name: row?.name ?? (state?.socket || "this connection"), local: false };
 }
+
+export { localMachine };
+
+/** The connection of the sessions the parts below show, by id. */
+export const useSessionMachine = () => useSource().machineId ?? localMachine;

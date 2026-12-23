@@ -355,7 +355,10 @@ describe("the ports", () => {
         output: () => null,
         speech: () => synthesis,
       });
-      return { mouth: playerMouth(made, "s1"), ends };
+      return {
+        mouth: playerMouth(made, "s1", () => ({ from: deviceVoice, voice: null, speed: 1 })),
+        ends,
+      };
     }
     const { mouth, ends } = player();
     const done = mouth.say([{ text: "All green.", leaf: 0 }], "a1");
@@ -491,8 +494,8 @@ describe("reading a reply aloud", () => {
     act(() => openSettings("read-aloud"));
     const page = await screen.findByRole("dialog", { name: "Read aloud" });
     await within(page).findByText("Kokoro 82M · 103 MB · Apache-2.0");
-    expect(within(page).getByRole("combobox", { name: "Voice from" }).textContent).toContain(
-      "This computer's model",
+    expect(within(page).getByRole("combobox", { name: "Computer" }).textContent).toContain(
+      "workstation",
     );
     expect(within(page).getByRole("combobox", { name: "Voice" }).textContent).toContain("Heart");
     await user.click(within(page).getByRole("switch", { name: "Skip code blocks" }));

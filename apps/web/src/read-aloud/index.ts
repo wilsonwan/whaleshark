@@ -1,6 +1,20 @@
 export { PlayerBar, speedLabel } from "./PlayerBar";
-export { ReadAloudButton, useVoiceReady } from "./ReadAloudButton";
-export { chosenVoice, deviceVoice, speeds } from "./choice";
+export { ReadAloudButton } from "./ReadAloudButton";
+export {
+  chooseVoice,
+  deviceVoice,
+  readingMachine,
+  serviceNames,
+  serviceReady,
+  shownService,
+  speeds,
+  useCloudVoice,
+  useVoice,
+  useVoiceChoice,
+  type VoiceChoice,
+  type VoiceRequest,
+  voiceSettings,
+} from "./choice";
 export { ReadAloudProvider, ReadingSession, usePlayerState, useReadAloud } from "./context";
 export { deviceSpeech, useDeviceVoices, voiceFor } from "./device";
 export { ReadingFollower } from "./follow";

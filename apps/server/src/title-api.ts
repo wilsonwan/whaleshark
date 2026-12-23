@@ -122,7 +122,7 @@ export class TitleService {
     log: (line: string) => void,
     saved: () => TitleApi | null | undefined,
   ) {
-    this.#access = new CloudAccess(join(folder, "title-api"), log);
+    this.#access = new CloudAccess(join(folder, "title-api"), "title API", log);
     this.#saved = saved;
   }
 

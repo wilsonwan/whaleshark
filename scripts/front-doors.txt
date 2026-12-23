@@ -210,7 +210,6 @@ dictation/display.ts <- composer/dictate.ts
 dictation/display.ts <- connection/ServerSetup.tsx
 dictation/display.ts <- conversation/VoiceConversation.tsx
 dictation/display.ts <- settings/DictationPage.tsx
-dictation/display.ts <- settings/ReadAloudPage.tsx
 dictation/display.ts <- settings/SpeechPlace.tsx
 dictation/display.ts <- settings/TermDialog.tsx
 dictation/display.ts <- settings/Transcription.tsx
@@ -500,7 +499,6 @@ machines/ConnectionDialog.tsx <- shell/Shell.tsx
 machines/ConnectionDialog.tsx <- start/GettingStarted.tsx
 machines/ConnectionIcon.tsx <- palette/steps.tsx
 machines/ConnectionIcon.tsx <- settings/ConnectionsPage.tsx
-machines/ConnectionIcon.tsx <- settings/SpeechPlace.tsx
 machines/ConnectionIcon.tsx <- usage/PriceDialog.tsx
 machines/ConnectionIcon.tsx <- usage/UsageWorkspace.tsx
 machines/IdentityDialog.tsx <- settings/ConnectionsPage.tsx
@@ -525,7 +523,6 @@ machines/context.tsx <- palette/CommandPalette.tsx
 machines/context.tsx <- phones/Phones.tsx
 machines/context.tsx <- projects/CloneForm.tsx
 machines/context.tsx <- settings/ConnectionsPage.tsx
-machines/context.tsx <- settings/ReadAloudPage.tsx
 machines/context.tsx <- shell/Shell.tsx
 machines/context.tsx <- start/GettingStarted.tsx
 machines/context.tsx <- test/connection-notice.tsx
@@ -734,7 +731,6 @@ saved-settings/store.ts <- composer/Composer.tsx
 saved-settings/store.ts <- composer/Dictation.dom.test.tsx
 saved-settings/store.ts <- composer/recording.ts
 saved-settings/store.ts <- conversation/VoiceConversation.dom.test.tsx
-saved-settings/store.ts <- conversation/VoiceConversation.tsx
 saved-settings/store.ts <- conversation/ports.ts
 saved-settings/store.ts <- conversation/settings.ts
 saved-settings/store.ts <- dictation/place.ts
@@ -757,7 +753,6 @@ saved-settings/store.ts <- palette/steps.tsx
 saved-settings/store.ts <- projects/ProjectDialogs.dom.test.tsx
 saved-settings/store.ts <- read-aloud/PlayerBar.tsx
 saved-settings/store.ts <- read-aloud/ReadAloudButton.tsx
-saved-settings/store.ts <- read-aloud/choice.ts
 saved-settings/store.ts <- schedules/Schedules.dom.test.tsx
 saved-settings/store.ts <- sessions/SessionLists.dom.test.tsx
 saved-settings/store.ts <- sessions/Subagents.dom.test.tsx
@@ -765,7 +760,6 @@ saved-settings/store.ts <- settings/ConversationPage.tsx
 saved-settings/store.ts <- settings/DictationPage.tsx
 saved-settings/store.ts <- settings/MachineWorktrees.tsx
 saved-settings/store.ts <- settings/NotificationsPage.tsx
-saved-settings/store.ts <- settings/ReadAloudPage.tsx
 saved-settings/store.ts <- settings/SidebarEntriesSetting.tsx
 saved-settings/store.ts <- settings/Voice.dom.test.tsx
 saved-settings/store.ts <- settings/confirmations.ts

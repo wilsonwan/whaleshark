@@ -6,6 +6,8 @@ import {
   maxReadingsPerConnection,
   type EngineState,
   type ModelDownload,
+  type ParsedParams,
+  type ReadAloudService,
   type ReadAloudState,
 } from "@whaleshark/protocol";
 import { randomUUID } from "node:crypto";
@@ -15,15 +17,21 @@ import { DownloadCancelled, DownloadError, Downloader } from "../dictation/downl
 import { messageText } from "../dictation/message-text.ts";
 import { ModelFiles } from "../dictation/model-files.ts";
 import type { ModelFile, StoredFile } from "../dictation/models.ts";
+import { ProviderError } from "../dictation/cloud-request.ts";
 import { MethodError } from "../method-error.ts";
+import { systemSessionClock, type SessionClock } from "../timeline.ts";
+import { services, type CloudModel, type CloudVoice } from "./cloud-services.ts";
+import { CloudVoices } from "./cloud-voices.ts";
 import { allFiles, type ReadAloudFiles } from "./files.ts";
-import { piecesOf, type Piece } from "./pieces.ts";
+import { joined, piecesOf, type Piece } from "./pieces.ts";
 import { unpackLibrary } from "./runtime.ts";
+import { atSpeed } from "./sound.ts";
 import type { VoicePaths } from "./voice-backend.ts";
 import { VoiceEngine, VoiceError, type VoiceProgram } from "./voice-engine.ts";
 
 /** A reading no one asked a piece of for this long ends. */
 export const readingIdleMs = 10 * 60_000;
+const maxListRequests = 8;
 
 export interface ReadAloudOptions {
   dataDir: string;
@@ -32,14 +40,21 @@ export interface ReadAloudOptions {
   source?: DownloadSource;
   freeSpace?: (path: string) => Promise<number | undefined>;
   log: (line: string) => void;
+  clock?: SessionClock;
+  /** Takes the place of each cloud service's own origin, for tests. */
+  cloudOrigin?: string;
 }
+
+type Say = (text: string, speed: number, signal: AbortSignal) => Promise<Int16Array>;
 
 interface Reading {
   id: string;
   owner: object;
   text: string;
   pieces: readonly Piece[];
-  voice: string;
+  say: Say;
+  /** Null for the model. */
+  service: ReadAloudService | null;
   speed: number;
   next: number;
   ahead: Promise<Int16Array> | undefined;
@@ -55,7 +70,10 @@ function base64(pcm: Int16Array): string {
   return bytes.toString("base64");
 }
 
-/** Reads text aloud with a local model. Text goes to the voice's process only and is not logged. */
+/**
+ * Reads text aloud with a local model or a cloud service. Text goes to the one chosen only, and is
+ * not logged.
+ */
 export class ReadAloud {
   #options: ReadAloudOptions;
   #folder: ModelFiles;
@@ -65,11 +83,20 @@ export class ReadAloud {
   #verified = false;
   #engine: VoiceEngine;
   #engineState: EngineState = { state: "stopped" };
+  #cloud: CloudVoices;
+  /** The requests for a service's lists that are open. */
+  #asking = new Map<AbortController, ReadAloudService>();
   #readings = new Map<string, Reading>();
   #listeners = new Set<(state: ReadAloudState) => void>();
 
   constructor(options: ReadAloudOptions) {
     this.#options = options;
+    this.#cloud = new CloudVoices({
+      dataDir: options.dataDir,
+      clock: options.clock ?? systemSessionClock,
+      log: options.log,
+      ...(options.cloudOrigin && { origin: options.cloudOrigin }),
+    });
     this.#folder = new ModelFiles({
       dataDir: options.dataDir,
       directory: join(options.dataDir, "read-aloud", "models"),
@@ -108,7 +135,41 @@ export class ReadAloud {
       },
       voices: files.voices.map(({ id, name }) => ({ id, name, language: files.language })),
       engine: this.#engineState,
+      cloud: this.#cloud.state(),
     };
+  }
+
+  async configure(params: ParsedParams<"readAloud.configure">): Promise<void> {
+    await this.#cloud.configure(params);
+    this.#afterCloudChange();
+  }
+
+  setKey(service: ReadAloudService, key: string): void {
+    this.#cloud.setKey(service, key);
+    this.#emit();
+  }
+
+  useDictationKey(service: ReadAloudService): void {
+    this.#cloud.useDictationKey(service);
+    this.#emit();
+  }
+
+  removeKey(service: ReadAloudService): void {
+    this.#cloud.removeKey(service);
+    this.#afterCloudChange();
+  }
+
+  consent(params: ParsedParams<"readAloud.consent">): void {
+    this.#cloud.consent(params);
+    this.#afterCloudChange();
+  }
+
+  cloudModels(service: ReadAloudService): Promise<CloudModel[]> {
+    return this.#list(service, (signal) => this.#cloud.models(service, signal));
+  }
+
+  cloudVoices(service: ReadAloudService, model: string | null): Promise<CloudVoice[]> {
+    return this.#list(service, (signal) => this.#cloud.voices(service, model, signal));
   }
 
   subscribe(listener: (state: ReadAloudState) => void): () => void {
@@ -172,7 +233,7 @@ export class ReadAloud {
 
   deleteModel(): void {
     this.cancelDownload();
-    for (const reading of this.#readings.values()) this.#end(reading);
+    for (const reading of this.#readings.values()) if (reading.service === null) this.#end(reading);
     this.#engine.close();
     for (const file of [...allFiles(this.#options.files), ...this.#runtimeFiles()])
       this.#folder.remove(file);
@@ -186,17 +247,17 @@ export class ReadAloud {
    */
   start(
     owner: object,
-    params: { text: string; voice: string; speed: number },
+    params: ParsedParams<"readAloud.start">,
     onEnd: () => void,
   ): { reading: string; pieces: Piece[] } {
-    if (this.#download.state !== "ready")
-      throw new MethodError(errorCode.modelMissing, "The read-aloud model is not downloaded");
-    if (!this.#options.files.voices.some((voice) => voice.id === params.voice))
-      throw new MethodError(errorCode.invalidParams, "Unknown voice");
+    const { cloud } = params;
+    const say = cloud ? this.#cloudVoice(cloud) : this.#modelVoice(params.voice);
     const mine = [...this.#readings.values()].filter((reading) => reading.owner === owner);
     if (mine.length >= maxReadingsPerConnection || this.#readings.size >= maxReadings)
       throw new MethodError(errorCode.limitReached, "Too many readings are open");
-    const pieces = piecesOf(params.text);
+    const longest = cloud && services[cloud.service].longest;
+    const cut = piecesOf(params.text, longest);
+    const pieces = longest ? joined(params.text, cut, longest) : cut;
     if (pieces.length === 0) throw new MethodError(errorCode.invalidParams, "Nothing to read");
     if (pieces.length > maxReadAloudPieces)
       throw new MethodError(errorCode.invalidParams, "The text has too many sentences");
@@ -205,7 +266,8 @@ export class ReadAloud {
       owner,
       text: params.text,
       pieces,
-      voice: params.voice,
+      say,
+      service: cloud?.service ?? null,
       speed: params.speed,
       next: 0,
       ahead: undefined,
@@ -245,7 +307,9 @@ export class ReadAloud {
       if (ended) throw new MethodError(errorCode.notFound, "The reading has ended");
       throw new MethodError(
         errorCode.failed,
-        error instanceof VoiceError ? error.message : "The voice failed",
+        error instanceof VoiceError || error instanceof ProviderError
+          ? error.message
+          : "The voice failed",
       );
     } finally {
       reading.asking = false;
@@ -259,8 +323,60 @@ export class ReadAloud {
 
   close(): void {
     for (const reading of this.#readings.values()) this.#end(reading);
+    for (const controller of this.#asking.keys()) controller.abort();
     this.cancelDownload();
     this.#engine.close();
+  }
+
+  #modelVoice(voice: string | undefined): Say {
+    if (this.#download.state !== "ready")
+      throw new MethodError(errorCode.modelMissing, "The read-aloud model is not downloaded");
+    if (voice === undefined || !this.#options.files.voices.some(({ id }) => id === voice))
+      throw new MethodError(errorCode.invalidParams, "Unknown voice");
+    return async (text, speed, signal) =>
+      this.#engine.speak(await this.#paths(), text, voice, speed, signal);
+  }
+
+  #cloudVoice(voice: NonNullable<ParsedParams<"readAloud.start">["cloud"]>): Say {
+    this.#cloud.check(voice.service);
+    if (voice.model === null && services[voice.service].hasModels)
+      throw new MethodError(errorCode.invalidParams, "Choose a model in Read aloud settings.");
+    return async (text, speed, signal) =>
+      atSpeed(await this.#cloud.say(voice, text, signal), speed);
+  }
+
+  /** Ends what a service may no longer be used for, at once. */
+  #afterCloudChange() {
+    const allowed = (service: ReadAloudService) => {
+      try {
+        this.#cloud.check(service);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (const reading of this.#readings.values())
+      if (reading.service && !allowed(reading.service)) this.#end(reading);
+    for (const [controller, service] of this.#asking) if (!allowed(service)) controller.abort();
+    this.#emit();
+  }
+
+  async #list<Item>(
+    service: ReadAloudService,
+    get: (signal: AbortSignal) => Promise<Item[]>,
+  ): Promise<Item[]> {
+    if (this.#asking.size >= maxListRequests)
+      throw new MethodError(errorCode.limitReached, "Too many lists are being read. Try again.");
+    const controller = new AbortController();
+    this.#asking.set(controller, service);
+    try {
+      return await get(controller.signal);
+    } catch (error) {
+      if (error instanceof ProviderError) throw new MethodError(errorCode.failed, error.message);
+      throw error;
+    } finally {
+      this.#asking.delete(controller);
+    }
   }
 
   #owned(owner: object, id: string): Reading {
@@ -273,9 +389,7 @@ export class ReadAloud {
   #makeAhead(reading: Reading) {
     const piece = reading.pieces[reading.next++]!;
     const text = reading.text.slice(piece.start, piece.end);
-    reading.ahead = this.#paths().then((paths) =>
-      this.#engine.speak(paths, text, reading.voice, reading.speed, reading.controller.signal),
-    );
+    reading.ahead = reading.say(text, reading.speed, reading.controller.signal);
     reading.ahead.catch(() => {});
   }
 

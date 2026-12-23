@@ -1,5 +1,6 @@
 import type { Handlers, ServerParts } from "../methods.ts";
 import type { DownloadSource } from "../dictation/download-source.ts";
+import type { SessionClock } from "../timeline.ts";
 import { kokoroFiles, type ReadAloudFiles } from "./files.ts";
 import { ReadAloud } from "./read-aloud.ts";
 import type { VoiceProgram } from "./voice-engine.ts";
@@ -9,6 +10,7 @@ export interface ReadAloudHandlerOptions {
   files?: ReadAloudFiles;
   source?: DownloadSource;
   freeSpace?: (path: string) => Promise<number | undefined>;
+  clock?: SessionClock;
 }
 
 export type ReadAloudHandlers = Pick<
@@ -17,6 +19,13 @@ export type ReadAloudHandlers = Pick<
   | "readAloud.download"
   | "readAloud.cancelDownload"
   | "readAloud.deleteModel"
+  | "readAloud.configure"
+  | "readAloud.setKey"
+  | "readAloud.useDictationKey"
+  | "readAloud.removeKey"
+  | "readAloud.consent"
+  | "readAloud.cloudModels"
+  | "readAloud.cloudVoices"
   | "readAloud.start"
   | "readAloud.next"
   | "readAloud.stop"
@@ -35,6 +44,7 @@ export function createReadAloudHandlers(
     program: options.program ?? (() => ({ backend: "real" })),
     ...(options.source && { source: options.source }),
     ...(options.freeSpace && { freeSpace: options.freeSpace }),
+    ...(options.clock && { clock: options.clock }),
   });
   parts.onStop(async () => readAloud.close());
   return {
@@ -57,6 +67,32 @@ export function createReadAloudHandlers(
       readAloud.deleteModel();
       return {};
     },
+    "readAloud.configure": async (params) => {
+      await readAloud.configure(params);
+      return {};
+    },
+    "readAloud.setKey": ({ service, key }) => {
+      readAloud.setKey(service, key);
+      return {};
+    },
+    "readAloud.useDictationKey": ({ service }) => {
+      readAloud.useDictationKey(service);
+      return {};
+    },
+    "readAloud.removeKey": ({ service }) => {
+      readAloud.removeKey(service);
+      return {};
+    },
+    "readAloud.consent": (params) => {
+      readAloud.consent(params);
+      return {};
+    },
+    "readAloud.cloudModels": async ({ service }) => ({
+      models: await readAloud.cloudModels(service),
+    }),
+    "readAloud.cloudVoices": async ({ service, model }) => ({
+      voices: await readAloud.cloudVoices(service, model),
+    }),
     "readAloud.start": (params, call) => {
       const owner = call.transfers;
       let stream: string | undefined;

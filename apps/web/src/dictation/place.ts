@@ -1,7 +1,7 @@
 import type { CloudProvider } from "@whaleshark/protocol";
 import { createContext, useContext, useRef, useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
-import { computerOf, connectionTo, type Reached } from "../machines";
+import { chosenConnection, computerOf, type Reached } from "../machines";
 import { useMachineName } from "../machines/name";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { readSavedSetting, watchSavedSettings, writeSavedSetting } from "../saved-settings/store";
@@ -15,9 +15,6 @@ import {
 } from "./source";
 
 export type SpeechEngine = "local" | CloudProvider;
-
-/** Stands for the computer of each session, where a choice names a computer. */
-export const sessionComputer = "session";
 
 /** How speech becomes text for this app. */
 export interface SpeechChoice {
@@ -218,16 +215,13 @@ export type SpeechTarget =
     };
 
 /** The connection a choice of a computer leads to, or null for each session's own. */
-export function speechMachine(
-  chosen: string | null,
-  machines: readonly SpeechMachine[],
-): string | null {
-  if (chosen === sessionComputer) return null;
-  if (chosen !== null) return connectionTo(chosen, machines, canDictate)?.id ?? chosen;
-  const here = machines.find((machine) => machine.local);
-  const status = here?.source?.state();
-  return here && status && canChoose(status) ? here.id : null;
-}
+export const speechMachine = (chosen: string | null, machines: readonly SpeechMachine[]) =>
+  chosenConnection(
+    chosen,
+    machines,
+    canDictate,
+    ({ source }) => !!source && canChoose(source.state()),
+  );
 
 /**
  * Where a dictation for a session on `session` runs. The model takes over from a cloud service that

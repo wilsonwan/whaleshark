@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { engineStateSchema, modelDownloadSchema } from "./dictation.ts";
+import {
+  cloudKeySchema,
+  cloudModelSchema,
+  customAddressSchema,
+  engineStateSchema,
+  modelDownloadSchema,
+} from "./dictation.ts";
 import { boundedText, safeCount } from "./messages.ts";
 
 /** The sample rate of the audio a reading gives, in samples a second. */
@@ -21,6 +27,9 @@ export const maxReadAloudSpeed = 2;
 export const maxReadAloudVoices = 64;
 export const maxReadAloudIdLength = 64;
 export const maxReadAloudTextFieldLength = 100;
+/** The most models, and the most voices of a model, a list of a cloud service holds. */
+export const maxCloudVoices = 1000;
+export const maxCloudVoiceLength = 200;
 
 const readAloudId = z
   .string()
@@ -45,11 +54,43 @@ export const readAloudModelSchema = z.object({
   download: modelDownloadSchema,
 });
 
+/** `custom` is an address of the person's own that takes requests as OpenAI's speech interface does. */
+export const readAloudServices = ["xai", "groq", "openrouter", "elevenlabs", "custom"] as const;
+export const readAloudServiceSchema = z.enum(readAloudServices);
+export type ReadAloudService = z.output<typeof readAloudServiceSchema>;
+
+export const cloudVoiceIdSchema = z
+  .string()
+  .max(maxCloudVoiceLength)
+  .regex(/^[^\p{C}]+$/u, "expected a voice without control characters");
+
+export const readAloudCloudSchema = z.object({
+  customAddress: customAddressSchema.nullable(),
+  services: z
+    .array(
+      z.object({
+        id: readAloudServiceSchema,
+        keySet: z.boolean(),
+        /** For `custom`, consent to the address it has now. */
+        consented: z.boolean(),
+        /** Whether a model is named with each request. */
+        hasModels: z.boolean(),
+        /** What to use until the person chooses. Null where they have to. */
+        model: cloudModelSchema.nullable(),
+        voice: cloudVoiceIdSchema.nullable(),
+      }),
+    )
+    .max(readAloudServices.length),
+});
+export type ReadAloudCloud = z.output<typeof readAloudCloudSchema>;
+
 export const readAloudStateSchema = z.object({
   model: readAloudModelSchema,
   /** The voices of the model, in the order to offer them. The first is the default. */
   voices: z.array(readAloudVoiceSchema).max(maxReadAloudVoices),
   engine: engineStateSchema,
+  /** Missing from an older server, which cannot use a cloud service. */
+  cloud: readAloudCloudSchema.optional(),
 });
 export type ReadAloudState = z.output<typeof readAloudStateSchema>;
 
@@ -60,19 +101,35 @@ const pieceSchema = z
   .object({ start: safeCount(), end: safeCount() })
   .refine(({ start, end }) => start < end, "expected start before end");
 
-export const readAloudStartParamsSchema = z.object({
-  /**
-   * Plain sentences, not Markdown. A line break ends a piece, so a client puts one between the
-   * parts it wants to tell apart, such as paragraphs.
-   */
-  text: z
-    .string()
-    .min(1)
-    .max(maxReadAloudTextLength)
-    .refine((text) => text.trim() !== "", "expected text to read"),
-  voice: readAloudId,
-  speed,
+export const readAloudCloudVoiceSchema = z.object({
+  service: readAloudServiceSchema,
+  model: cloudModelSchema.nullable(),
+  /** Null for a model that takes no voice. */
+  voice: cloudVoiceIdSchema.nullable(),
 });
+export type ReadAloudCloudVoice = z.output<typeof readAloudCloudVoiceSchema>;
+
+export const readAloudStartParamsSchema = z
+  .object({
+    /**
+     * Plain sentences, not Markdown. A line break ends a piece, so a client puts one between the
+     * parts it wants to tell apart, such as paragraphs.
+     */
+    text: z
+      .string()
+      .min(1)
+      .max(maxReadAloudTextLength)
+      .refine((text) => text.trim() !== "", "expected text to read"),
+    /** A voice of the model. */
+    voice: readAloudId.optional(),
+    /** Reads with a cloud service, only where the state has `cloud`. */
+    cloud: readAloudCloudVoiceSchema.optional(),
+    speed,
+  })
+  .refine(
+    ({ voice, cloud }) => (voice === undefined) !== (cloud === undefined),
+    "expected either a voice of the model or a cloud service",
+  );
 
 export const readAloudStartResultSchema = z.object({
   reading: readAloudId,
@@ -103,6 +160,8 @@ export const readAloudNextResultSchema = z.object({
 
 export const readAloudReadingParamsSchema = z.object({ reading: readAloudId });
 
+const serviceParams = z.object({ service: readAloudServiceSchema });
+
 export const readAloudMethods = {
   /** Gives the state, and sends `readAloud.changed` to this connection after each change. */
   "readAloud.subscribe": { params: z.object({}), result: readAloudStateSchema },
@@ -111,7 +170,50 @@ export const readAloudMethods = {
   "readAloud.cancelDownload": { params: z.object({}), result: z.object({}) },
   /** Deletes the model's files and ends the readings that use them. */
   "readAloud.deleteModel": { params: z.object({}), result: z.object({}) },
-  /** Cuts the text into pieces and starts making the first. It needs the model downloaded. */
+  "readAloud.configure": {
+    params: z.object({ customAddress: customAddressSchema.nullable() }),
+    result: z.object({}),
+  },
+  "readAloud.setKey": {
+    params: serviceParams.extend({ key: cloudKeySchema }),
+    result: z.object({}),
+  },
+  /** Copies the key dictation has for the same company. `not_found` when it has none. */
+  "readAloud.useDictationKey": { params: serviceParams, result: z.object({}) },
+  "readAloud.removeKey": { params: serviceParams, result: z.object({}) },
+  /** Allows sending text to a service, or withdraws that and ends its readings. */
+  "readAloud.consent": {
+    params: serviceParams.extend({
+      /** The address allowed, for `custom`. */
+      address: customAddressSchema.optional(),
+      given: z.boolean(),
+    }),
+    result: z.object({}),
+  },
+  /** The service's models that speak. Empty where it has no list. It needs a key and consent. */
+  "readAloud.cloudModels": {
+    params: serviceParams,
+    result: z.object({
+      models: z.array(z.object({ id: cloudModelSchema, name: field })).max(maxCloudVoices),
+    }),
+  },
+  /** The voices of a model. Empty where the service has no list. It needs a key and consent. */
+  "readAloud.cloudVoices": {
+    params: serviceParams.extend({ model: cloudModelSchema.nullable() }),
+    result: z.object({
+      voices: z
+        .array(
+          z.object({
+            id: cloudVoiceIdSchema,
+            name: field,
+            /** In a few words, such as its language. */
+            note: field.optional(),
+          }),
+        )
+        .max(maxCloudVoices),
+    }),
+  },
+  /** Cuts the text into pieces and starts making the first. The model has to be downloaded. */
   "readAloud.start": { params: readAloudStartParamsSchema, result: readAloudStartResultSchema },
   /** Gives the next piece once it is made, and starts making the one after it. */
   "readAloud.next": { params: readAloudNextParamsSchema, result: readAloudNextResultSchema },

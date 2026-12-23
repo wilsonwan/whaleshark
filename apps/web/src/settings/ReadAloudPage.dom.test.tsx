@@ -1,0 +1,147 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { readSavedSetting } from "../saved-settings";
+import { failed } from "../sessions";
+import { createWorkspace, openSettings, renderApp } from "../test/app";
+
+beforeEach(() => localStorage.clear());
+
+async function openPage() {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  act(() => openSettings("read-aloud"));
+  const page = await screen.findByRole("dialog", { name: "Read aloud" });
+  await within(page).findByText("Kokoro 82M · 103 MB · Apache-2.0");
+  const source = workspace.tools.get("local")!.readAloud;
+  const box = (name: string) => within(page).getByRole("combobox", { name });
+  const choose = async (name: string, option: string | RegExp) => {
+    await user.click(box(name));
+    await user.click(await screen.findByRole("option", { name: option }));
+  };
+  const press = (name: string) => user.click(within(page).getByRole("button", { name }));
+  return { workspace, source, user, page, box, choose, press };
+}
+
+test("a cloud service is chosen, with its model and voice, and the page says where text goes", async () => {
+  const { page, box, choose, press } = await openPage();
+  expect(within(page).getByText("Text goes to workstation and no further.")).toBeTruthy();
+  await press("A cloud service");
+  await waitFor(() => expect(box("Service").textContent).toContain("ElevenLabs"));
+  expect(
+    within(page).getByText(
+      "Text goes to workstation, and from there to ElevenLabs, which may cost money.",
+    ),
+  ).toBeTruthy();
+  await waitFor(() => expect(box("Voice").textContent).toContain("George"));
+  await choose("Voice", /Sarah/);
+  expect(readSavedSetting("readAloud.elevenlabsVoice")).toBe("sarah");
+  await choose("Model", "Eleven Multilingual v2");
+  expect(readSavedSetting("readAloud.elevenlabsModel")).toBe("eleven_multilingual_v2");
+  await waitFor(() => expect(readSavedSetting("readAloud.elevenlabsVoice")).toBe("george"));
+  await press("A model on a computer");
+  expect(await within(page).findByText("Kokoro 82M · 103 MB · Apache-2.0")).toBeTruthy();
+  expect(box("Voice").textContent).toContain("Heart");
+});
+
+test("a key is asked for and then consent, and only then the lists are read", async () => {
+  const { page, box, choose, press, source, user } = await openPage();
+  const voices = vi.spyOn(source, "cloudVoices");
+  await press("A cloud service");
+  await choose("Service", "Groq");
+  expect(
+    within(page).getByText(
+      "Nothing is read aloud until Groq has a key, is allowed and has a model.",
+    ),
+  ).toBeTruthy();
+  expect(within(page).queryByRole("combobox", { name: "Voice" })).toBeNull();
+  expect(
+    within(page).getByRole<HTMLButtonElement>("button", { name: "Play a sample" }).disabled,
+  ).toBe(true);
+  voices.mockClear();
+  await press("Add key");
+  const asked = await screen.findByRole("dialog", { name: "Add the Groq key" });
+  await user.type(within(asked).getByLabelText("API key"), "example{Enter}");
+  const consent = await screen.findByRole("dialog", { name: "Send answers to Groq?" });
+  expect(consent.textContent).toContain("sends the text of the answer to Groq");
+  expect(consent.textContent).toContain("it may charge you for it");
+  expect(voices).not.toHaveBeenCalled();
+  await user.click(within(consent).getByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(box("Voice").textContent).toContain("Hannah"));
+  expect(voices).toHaveBeenCalled();
+  await press("Withdraw");
+  await waitFor(() => expect(within(page).queryByRole("combobox", { name: "Voice" })).toBeNull());
+});
+
+test("dictation's key is offered, and used only when it is pressed", async () => {
+  const { workspace, page, choose, press, source } = await openPage();
+  const copy = vi.spyOn(source, "useDictationKey");
+  await act(() =>
+    workspace.tools.get("local")!.dictation.setKey({ provider: "xai", key: "example" }),
+  );
+  await press("A cloud service");
+  await choose("Service", "xAI");
+  expect(within(page).getByText("No key yet. Dictation has one for xAI.")).toBeTruthy();
+  expect(copy).not.toHaveBeenCalled();
+  await press("Use dictation's key");
+  expect(copy).toHaveBeenCalledWith({ service: "xai" });
+  expect(await screen.findByRole("dialog", { name: "Send answers to xAI?" })).toBeTruthy();
+});
+
+test("an own address is typed, and its model and voice too", async () => {
+  const { page, choose, press, source, user } = await openPage();
+  const text = (name: string) => within(page).getByRole<HTMLInputElement>("textbox", { name });
+  await press("A cloud service");
+  await choose("Service", "Custom (OpenAI-compatible)");
+  expect(within(page).getByRole<HTMLButtonElement>("button", { name: "Allow…" }).disabled).toBe(
+    true,
+  );
+  await user.type(text("Address"), "https://speech.example/v1");
+  await user.tab();
+  await act(() => source.setKey({ service: "custom", key: "example" }));
+  await user.click(await within(page).findByRole("button", { name: "Allow…" }));
+  const consent = await screen.findByRole("dialog", { name: "Send answers to Custom?" });
+  expect(within(consent).getByText("https://speech.example/v1")).toBeTruthy();
+  await user.click(within(consent).getByRole("button", { name: "Allow" }));
+  await user.type(await within(page).findByRole("textbox", { name: "Model" }), "not a model");
+  await user.tab();
+  expect(within(page).getByText(/Use 1 to 200 ASCII letters/)).toBeTruthy();
+  await user.clear(text("Model"));
+  await user.type(text("Model"), "kokoro");
+  await user.tab();
+  expect(readSavedSetting("readAloud.customModel")).toBe("kokoro");
+  await user.type(text("Voice"), "af_sky");
+  await user.tab();
+  expect(readSavedSetting("readAloud.customVoice")).toBe("af_sky");
+});
+
+test("a list that cannot be read says why, and a name can be typed instead", async () => {
+  const { page, press, source, user } = await openPage();
+  const voices = vi
+    .spyOn(source, "cloudVoices")
+    .mockResolvedValue(failed("ElevenLabs refused the request"));
+  await press("A cloud service");
+  expect(await within(page).findByText("ElevenLabs refused the request")).toBeTruthy();
+  const voice = within(page).getByRole("textbox", { name: "Voice" });
+  await user.clear(voice);
+  await user.type(voice, "abc");
+  await user.tab();
+  expect(readSavedSetting("readAloud.elevenlabsVoice")).toBe("abc");
+  voices.mockRestore();
+  await press("Try again");
+  expect(await within(page).findByRole("combobox", { name: "Voice" })).toBeTruthy();
+});
+
+test("a sample that fails says why", async () => {
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      currentTime = 0;
+      close = () => Promise.resolve();
+    },
+  );
+  const { page, press, source } = await openPage();
+  vi.spyOn(source, "start").mockResolvedValue(failed("xAI failed: Overloaded"));
+  await press("Play a sample");
+  expect(await within(page).findByText("xAI failed: Overloaded")).toBeTruthy();
+  vi.unstubAllGlobals();
+});

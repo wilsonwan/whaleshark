@@ -1,4 +1,12 @@
 export { ConnectionIcon } from "./ConnectionIcon";
-export { computerOf, connectionTo, isConnected, oncePerComputer, type Reached } from "./computer";
-export { useMachinesStore } from "./context";
-export { inSentence, useMachineName } from "./name";
+export {
+  chosenConnection,
+  computerOf,
+  connectionTo,
+  isConnected,
+  oncePerComputer,
+  type Reached,
+  sessionComputer,
+} from "./computer";
+export { useMachines, useMachinesStore } from "./context";
+export { inSentence, localMachine, useMachineName, useSessionMachine } from "./name";

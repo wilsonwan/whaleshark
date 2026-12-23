@@ -2,7 +2,7 @@ import { errorCode, type Params } from "@whaleshark/protocol";
 import type { Microphone } from "../dictation/microphone";
 import { busyMessage, encodePcm, microphoneFailure } from "../dictation/record";
 import type { DictationEvent, DictationSource } from "../dictation/source";
-import { chosenVoice, type Player, type ReadTarget } from "../read-aloud";
+import { type Player, type ReadTarget, type VoiceRequest } from "../read-aloud";
 import type { Ears, Mouth, Said, Transcriber, Transcription } from "./conversation";
 import { readSavedSetting } from "../saved-settings/store";
 
@@ -129,11 +129,17 @@ export function dictationTranscriber(
 }
 
 /** Says text with the voice chosen for reading aloud, through the app's one player. */
-export function playerMouth(player: Player, session: string): Mouth {
+export function playerMouth(
+  player: Player,
+  session: string,
+  voice: () => VoiceRequest | null,
+): Mouth {
   let stopping = false;
   return {
     say(units, item = "conversation") {
       const target: ReadTarget = { session, item };
+      const chosen = voice();
+      if (!chosen) return Promise.resolve({ failure: "The voice for reading aloud is not ready." });
       return new Promise<Said>((resolve) => {
         let begun = false;
         const unsubscribe = player.subscribe(() => {
@@ -152,7 +158,7 @@ export function playerMouth(player: Player, session: string): Mouth {
         player.play({
           target,
           units,
-          ...chosenVoice(),
+          ...chosen,
         });
       });
     },
