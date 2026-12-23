@@ -68,6 +68,8 @@ class DirectoryTest {
                 ""","parent":null,"limitWait":null,"unread":false,"snoozedUntil":null,"pinnedAt":null,"archivedAt":null"""
             ),
         )
+        assertEquals(old.copy(parent = "a"), readSession(""","parent":"a""""))
+        for (bad in listOf("1", "\"\"")) assertLeftOut(session(""","parent":$bad"""))
         assertEquals(
             old.copy(unread = true, pinnedAt = 0, snoozedUntil = MAX_SAFE_INTEGER),
             readSession(""","unread":true,"pinnedAt":0,"snoozedUntil":$MAX_SAFE_INTEGER"""),

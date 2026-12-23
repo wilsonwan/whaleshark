@@ -9,6 +9,7 @@ import java.time.ZoneId
 internal enum class RowPart {
     ITEM,
     STEPS,
+    SUBAGENTS,
     CHANGES,
     LINKS,
     DAY,
@@ -16,9 +17,9 @@ internal enum class RowPart {
 
 /**
  * One line of the conversation. An unchanged row equals the one built from the snapshot before, so
- * that a new word redraws only the row it belongs to. The [steps] are those of a run of steps, or
- * the edits that changed files. Those in [waiting] wait for an answer. The [pulls] are those the
- * agent linked in one turn.
+ * that a new word redraws only the row it belongs to. The [steps] are those of a run of steps, the
+ * edits that changed files, or the subagents started one after the other. Those in [waiting] wait
+ * for an answer. The [pulls] are those the agent linked in one turn.
  */
 @Immutable
 internal data class ConversationRow(
@@ -32,6 +33,8 @@ internal data class ConversationRow(
 )
 
 private fun stepsKey(id: String) = "steps-$id"
+
+private fun subagentsKey(id: String) = "subagents-$id"
 
 private fun LocalDate.key() = "day-$this"
 
@@ -92,6 +95,18 @@ internal fun conversationRows(
                         part = RowPart.STEPS,
                         steps = steps,
                         waiting = steps.map { it.id }.filterTo(HashSet()) { it in waiting },
+                    )
+                )
+            }
+            body is ItemContent.Subagent -> {
+                val joined = following { it is ItemContent.Subagent }
+                val anchor = joined.firstOrNull { subagentsKey(it.id) in previousKeys } ?: item
+                add(
+                    ConversationRow(
+                        anchor,
+                        key = subagentsKey(anchor.id),
+                        part = RowPart.SUBAGENTS,
+                        steps = joined,
                     )
                 )
             }
@@ -212,6 +227,7 @@ private val ConversationRow.began
     get() =
         when (part) {
             RowPart.CHANGES -> Long.MAX_VALUE
-            RowPart.STEPS -> steps.last().time
+            RowPart.STEPS,
+            RowPart.SUBAGENTS -> steps.last().time
             else -> item.time
         }

@@ -42,6 +42,7 @@ abstract class ConversationFixture {
     internal lateinit var sessions: MachineSessions
     internal lateinit var focusManager: FocusManager
     internal val visible = mutableStateOf(true)
+    internal val openedSessions = mutableListOf<String>()
 
     @Before
     fun completedNotificationSetup() {
@@ -95,6 +96,7 @@ abstract class ConversationFixture {
                                 state is MachineState.Connected,
                                 {},
                                 sessions,
+                                openSession = { openedSessions += it },
                             )
                         }
                 }

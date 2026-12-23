@@ -1259,6 +1259,14 @@ class FakeMachine(
             }
             "sessions.setMode" -> update(id) { put("mode", params.string("mode")) }
             "sessions.stop" -> if (id in running) end(id, "stopped")
+            "sessions.stopSubagent" -> {
+                val item =
+                    items(id)[params.string("item")]?.takeIf {
+                        it.string("kind") == "subagent"
+                    } ?: return refused("not_found")
+                if (item.string("status") != "running") return refused("invalid_params")
+                revise(id, item) { put("status", "stopped") }
+            }
             "sessions.queue" ->
                 return ok(
                     buildJsonObject {

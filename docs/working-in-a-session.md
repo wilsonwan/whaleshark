@@ -56,6 +56,19 @@ and the branch, the changes, the subagents, the pull requests and issues, how fu
 what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
 or hides it. In a small window the same button opens it over the page.
 
+## Follow the subagents on the phone
+
+An agent can give parts of the work to other agents, its subagents. In the conversation they are a
+line with a robot. Press it to see what each one was asked, how it went and its report.
+
+While some run, a line at the top of the conversation says how many. Press **Show** for all of them.
+**Subagents** in the menu of the session shows the earlier ones too. A subagent that has a session of
+its own opens that session, with all its steps. In the list of sessions it stands under the session
+that started it, and shows by itself only when it needs you.
+
+To end one, press **Stop** beside it. What it has already changed stays. Not every agent can stop a
+single subagent. Then there is no such button.
+
 ## See what changed
 
 On the desktop, press **Tools pane** and open **Changes**. Choose what to see: **Last turn**, **This

@@ -23,6 +23,8 @@ sealed interface ItemContent {
         val attachments: List<Attachment> = emptyList(),
         val automatic: String? = null,
         val automaticId: String? = null,
+        /** The session whose agent sent it, or null when the person did. */
+        val from: String? = null,
     ) : ItemContent
 
     data class Notice(val text: String) : ItemContent
@@ -61,6 +63,24 @@ sealed interface ItemContent {
         val error: String?,
     ) : ItemContent
 
+    /**
+     * An agent that the session's agent started for a part of the work. [error] is set exactly when
+     * it failed. [depth] counts how many agents stand above it, and is null when the agent does not
+     * say.
+     */
+    data class Subagent(
+        val name: String?,
+        val description: String,
+        val status: SubagentStatus,
+        val progress: SubagentProgress?,
+        val result: String?,
+        val resultCut: Boolean,
+        val error: String?,
+        /** In milliseconds. */
+        val duration: Long?,
+        val depth: Int?,
+    ) : ItemContent
+
     data class TurnEnd(
         val outcome: TurnOutcome,
         val error: String?,
@@ -95,6 +115,20 @@ enum class CompactionStatus {
     FAILED,
     CANCELLED,
 }
+
+enum class SubagentStatus {
+    RUNNING,
+    DONE,
+    FAILED,
+    STOPPED,
+}
+
+data class SubagentProgress(
+    val tokens: Long,
+    val toolUses: Long,
+    val lastTool: String?,
+    val summary: String?,
+)
 
 enum class TurnOutcome {
     STOPPED,
@@ -268,6 +302,60 @@ private fun readTool(f: Fields): Tool {
     }
 }
 
+private fun readSubagent(f: Fields): ItemContent.Subagent {
+    fun words(from: Fields, key: String, max: Int): String {
+        val text = from.string(key)
+        if (text.codePointCount(0, text.length) > max)
+            invalid(from.at(key), "expected at most $max characters")
+        return text
+    }
+    val status = f.enum<SubagentStatus>("status")
+    val result =
+        f.orNull("result") { _, _ -> words(f, "result", ProtocolLimits.MAX_SUBAGENT_RESULT_LENGTH) }
+    val duration = f.orNull("duration", ::readCount)
+    val cut = f.boolean("resultCut")
+    f.presentIf("error", status == SubagentStatus.FAILED)
+    if (status == SubagentStatus.RUNNING && (result != null || duration != null))
+        invalid(f.at("status"), "a running subagent has no end")
+    if (cut && result == null) invalid(f.at("resultCut"), "expected a result")
+    return ItemContent.Subagent(
+        name =
+            f.orNull("name") { value, path ->
+                readText(value, path, ProtocolLimits.MAX_SUBAGENT_NAME_LENGTH)
+            },
+        description = words(f, "description", ProtocolLimits.MAX_SUBAGENT_DESCRIPTION_LENGTH),
+        status = status,
+        progress =
+            f.orNull("progress") { _, _ ->
+                val progress = f.fields("progress")
+                SubagentProgress(
+                    progress.count("tokens"),
+                    progress.count("toolUses"),
+                    progress.orNull("lastTool") { _, _ ->
+                        words(progress, "lastTool", ProtocolLimits.MAX_SUBAGENT_TOOL_LENGTH)
+                    },
+                    progress.orNull("summary") { _, _ ->
+                        words(progress, "summary", ProtocolLimits.MAX_SUBAGENT_SUMMARY_LENGTH)
+                    },
+                )
+            },
+        result = result,
+        resultCut = cut,
+        error =
+            f.optional("error") { _, _ ->
+                words(f, "error", ProtocolLimits.MAX_SUBAGENT_ERROR_LENGTH)
+            },
+        duration = duration,
+        depth =
+            f.orNull("depth") { value, path ->
+                val depth = readCount(value, path)
+                if (depth !in 1..ProtocolLimits.MAX_SUBAGENT_DEPTH)
+                    invalid(path, "expected 1 to ${ProtocolLimits.MAX_SUBAGENT_DEPTH}")
+                depth.toInt()
+            },
+    )
+}
+
 private fun readContent(kind: String, f: Fields): ItemContent =
     when (kind) {
         "user" ->
@@ -285,6 +373,9 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                             ?.content
                             ?.takeIf(pattern::matches)
                     else f.match("automaticId", pattern)
+                },
+                f.optional("from") { _, _ ->
+                    f.fields("from").text("session", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
                 },
             )
         "notice" -> ItemContent.Notice(f.text("text", ProtocolLimits.MAX_NOTICE_LENGTH))
@@ -322,6 +413,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 },
             )
         }
+        "subagent" -> readSubagent(f)
         "turn-end" -> {
             val outcome = f.enum<TurnOutcome>("outcome")
             f.presentIf("error", outcome == TurnOutcome.FAILED)

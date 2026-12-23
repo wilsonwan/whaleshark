@@ -42,7 +42,7 @@ internal data class RecentSession(
     fun masked() = copy(title = project)
 }
 
-/** The newest sessions that are not archived, newest first. */
+/** The newest sessions that are neither archived nor a subagent's, newest first. */
 internal fun recentSessions(
     all: List<Pair<String, DirectorySnapshot>>,
     count: Int,
@@ -50,7 +50,7 @@ internal fun recentSessions(
     all.flatMap { (machine, directory) ->
             directory
                 .sessions()
-                .filter { it.session.archivedAt == null }
+                .filter { it.session.archivedAt == null && it.session.parent == null }
                 .map {
                     it.session.lastActivity to RecentSession(machine, it.id, it.title, it.project)
                 }

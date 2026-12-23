@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,8 +44,6 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("subagent")
-
     @Test
     fun noticesCountUnicodeCodePoints() {
         val notice = itemExamples.first { it.str("kind") == "notice" }
@@ -61,19 +60,19 @@ class SessionExamplesTest {
         assertEquals(raw.num("rev"), item.rev)
         assertEquals(raw.num("time"), item.time)
         val kind = raw.str("kind")
-        val later =
-            kind in deferred || kind == "request" && raw.obj("details").str("kind") in deferred
-        assertEquals(raw.str("id"), later, item.content == ItemContent.Unknown)
+        assertNotEquals(raw.str("id"), ItemContent.Unknown, item.content)
         when (val c = item.content) {
             ItemContent.Unknown -> Unit
             is ItemContent.Compaction -> compareFields(raw, c)
             is ItemContent.AgentSwitch -> compareFields(raw, c)
+            is ItemContent.Subagent -> compareFields(raw, c)
             is ItemContent.Page -> compareFields(raw, c)
             is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
             is ItemContent.User -> {
                 assertEquals("user", kind)
                 compareFields(raw["automatic"], c.automatic)
                 compareFields(raw["automaticId"], c.automaticId)
+                compareFields((raw["from"] as? JsonObject)?.get("session"), c.from)
                 assertEquals(raw.str("text"), c.text)
                 compareFields(raw["attachments"] ?: JsonArray(emptyList()), c.attachments)
             }
@@ -520,6 +519,7 @@ class SessionExamplesTest {
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
             "sessions.stop" -> stopSession(session())
+            "sessions.stopSubagent" -> stopSubagent(session(), p.str("item"))
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
             "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
@@ -771,6 +771,7 @@ class SessionExamplesTest {
                 "sessions.markRead",
                 "sessions.markUnread",
                 "sessions.stop",
+                "sessions.stopSubagent",
                 "sessions.setMode",
                 "sessions.switchAgent",
                 "git.status",
@@ -1076,6 +1077,7 @@ class SessionExamplesTest {
                                         "images",
                                         "files",
                                         "commands",
+                                        "stopSubagent",
                                     )
                                     .fold(agent.with("permissionModes", modes)) { fields, key ->
                                         fields.with(

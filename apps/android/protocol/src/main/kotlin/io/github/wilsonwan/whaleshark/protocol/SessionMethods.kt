@@ -56,6 +56,8 @@ data class Agent(
     val tools: Boolean? = null,
     /** Only with [AgentState.READY]: the server cannot learn whether anyone is signed in. */
     val signInUnknown: Boolean = false,
+    /** Whether one of its running subagents can be stopped alone. */
+    val stopSubagent: Boolean = false,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -104,6 +106,7 @@ private fun readAgent(f: Fields): Agent {
         f.json["canWriteTitles"] == JsonPrimitive(true),
         f.optional("tools") { _, _ -> f.boolean("tools") },
         state == AgentState.READY.wire && f.json["signInUnknown"] == JsonPrimitive(true),
+        offers("stopSubagent"),
     )
 }
 
@@ -216,6 +219,7 @@ object SessionMethods {
     val markRead = SessionMethod("sessions.markRead") { Unit }
     val markUnread = SessionMethod("sessions.markUnread") { Unit }
     val stop = SessionMethod("sessions.stop") { Unit }
+    val stopSubagent = SessionMethod("sessions.stopSubagent") { Unit }
     val setMode = SessionMethod("sessions.setMode") { Unit }
     val answer = SessionMethod("sessions.answer") { Unit }
     val fetch =
@@ -351,6 +355,7 @@ object SessionMethods {
                 markRead,
                 markUnread,
                 stop,
+                stopSubagent,
                 setMode,
                 switchAgent,
                 gitStatus,
@@ -526,6 +531,15 @@ fun sendMessage(
 
 fun stopSession(session: String) =
     SessionCall(SessionMethods.stop, buildJsonObject { put("session", entityId(session)) })
+
+fun stopSubagent(session: String, item: String) =
+    SessionCall(
+        SessionMethods.stopSubagent,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("item", item)
+        },
+    )
 
 fun setMode(session: String, mode: PermissionMode) =
     SessionCall(

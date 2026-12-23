@@ -67,7 +67,7 @@ sealed interface EntityData {
      * [suggestion] is the prompt the agent predicts the user sends next, sent only while the
      * session is idle. [pullRequest] is the main one of the linked pull requests. [links] is null
      * when nothing is linked and when an older server sends none. [line] is null when an older
-     * server sends none.
+     * server sends none. [parent] is the session whose agent started this one, if any.
      */
     data class Session(
         val project: String,
@@ -94,6 +94,7 @@ sealed interface EntityData {
         val worktree: WorktreeState? = null,
         val suggestion: String? = null,
         val line: SessionLine? = null,
+        val parent: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -351,6 +352,10 @@ internal fun readSession(data: Fields): EntityData.Session {
     val state = data.string("state")
     val archived = data.nullable("archivedAt", ::readCount)
     return EntityData.Session(
+        parent =
+            data.nullable("parent") { value, path ->
+                readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+            },
         unread = "unread" in data.json && data.boolean("unread"),
         fast = "fast" in data.json && data.boolean("fast"),
         ultracode = "ultracode" in data.json && data.boolean("ultracode"),
