@@ -522,7 +522,7 @@ internal class Notices(
                 .setContentText(
                     if (children.keys.any { it.subject.automation })
                         "${children.size} notifications"
-                    else "${children.size} sessions"
+                    else if (children.size == 1) "1 session" else "${children.size} sessions"
                 )
                 .setGroup(GROUP)
                 .setGroupSummary(true)

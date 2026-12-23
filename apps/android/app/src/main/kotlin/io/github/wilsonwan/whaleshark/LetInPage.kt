@@ -34,7 +34,7 @@ internal data class LetInWords(val title: String, val text: String)
 /** What the person sees at [step], and what to do when it went wrong. */
 internal fun letInWords(computer: String, step: LetInStep): LetInWords =
     when (step) {
-        LetInStep.LocalNetwork,
+        LetInStep.LocalNetwork -> LetInWords("Connecting to $computer", LAN_ASKED)
         LetInStep.Connecting -> LetInWords("Connecting to $computer", "This takes a few seconds.")
         is LetInStep.Waiting ->
             LetInWords(

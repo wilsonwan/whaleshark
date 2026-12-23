@@ -65,6 +65,9 @@ private fun ApprovalChoice.contradictsEffect(): Boolean {
     return if (allows) negative else !negative && approval.containsMatchIn(text)
 }
 
+private fun String.startingWith(verb: String) =
+    if (substringBefore(' ').equals(verb, ignoreCase = true)) this else "$verb $this"
+
 /** One line of at most 140 characters. What follows [text], as " and 2 more", is never cut. */
 private fun short(text: String, others: Long = 0): String {
     val more = if (others > 0) " and $others more" else ""
@@ -123,9 +126,10 @@ private fun RequestDetails.Approval.preview(): NoticePreview {
                                 label.normalizedLabel())
                 }
         )
-            add(NoticeButton(NoticeAction.ALLOW, "Allow $label", allow.id))
+            add(NoticeButton(NoticeAction.ALLOW, label.startingWith("Allow"), allow.id))
         val deny = choices.first { !it.allows }
-        add(NoticeButton(NoticeAction.DENY, "Deny " + noticeText(deny.label, LABEL), deny.id))
+        val refusing = noticeText(deny.label, LABEL).startingWith("Deny")
+        add(NoticeButton(NoticeAction.DENY, refusing, deny.id))
     }
     return NoticePreview(wanted(), lines(parts.map(::hideKeys)), buttons)
 }

@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.Manifest
 import android.app.Application
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.MachineState
@@ -176,6 +177,41 @@ class GettingStartedShellTest : ShellFixture() {
     }
 
     @Test
+    fun theStepOfTheAgentsSaysWhyTheComputerCannotBeReached() = runTest {
+        val link =
+            object : MachineLink by FakeMachine(backgroundScope) {
+                override val state =
+                    MutableStateFlow<MachineState>(
+                        MachineState.Failed("office:22 refused the connection.", 0)
+                    )
+            }
+        app.sessions = { connection, project ->
+            MachineSessions(link, connection.entry.name, backgroundScope, project)
+        }
+        openSavedMachine()
+        compose.runOnIdle { app.start.reopen() }
+        awaitTag("getting-started")
+        tap("start-next")
+        compose
+            .onNodeWithText(
+                "office:22 refused the connection. Connect to office to see its agents."
+            )
+            .assertExists()
+    }
+
+    @Test
+    fun theConnectionLeadsBackToTheStepThatWasLeft() = runTest {
+        connected(FakeMachine.project())
+        tap("start-next")
+        settle()
+        openSettings("connections")
+        tap("open-${app.shell.machines.value!!.single().entry.id}")
+        awaitTag("connection")
+        tap("continue-start")
+        awaitTag("start-step-2")
+    }
+
+    @Test
     fun withoutAServerTheStepOfTheAgentsSaysThatItComesFirst() = runTest {
         val link =
             object : MachineLink by FakeMachine(backgroundScope) {
@@ -261,8 +297,12 @@ class GettingStartedShellTest : ShellFixture() {
         settle()
         tag("start-step-6").assertExists()
         tap("start-notify")
-        assertTrue(app.watch.explain.value)
-        tap("skip-notifications")
+        compose.waitForIdle()
+        assertEquals(
+            listOf(Manifest.permission.POST_NOTIFICATIONS),
+            shadowOf(compose.activity).lastRequestedPermission.requestedPermissions.toList(),
+        )
+        tag("skip-notifications").assertDoesNotExist()
         notifications(off.copy(allowed = true, granted = true))
         tag("start-notify").assertDoesNotExist()
         tag("start-background").assertExists()

@@ -150,6 +150,7 @@ private fun OfferButton(
         label,
         if (row) "server-offer-${machine.entry.id}" else "server-offer",
         enabled = !missing,
+        look = if (!row && state.needsServerCard()) Look.FILLED else Look.OUTLINED,
     ) {
         dialogs.confirm(panel, view)
     }

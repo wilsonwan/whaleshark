@@ -98,13 +98,18 @@ internal class StartSetting(
     var showing by mutableStateOf(false)
 
     /**
-     * True from a reopen until the shell has gone back to Sessions; never restored with the page.
+     * True from [reopen] or [goOn] until the shell has gone back to Sessions; never restored with
+     * the page.
      */
     var backToSessions by mutableStateOf(false)
         private set
 
     fun wentBackToSessions() {
         backToSessions = false
+    }
+
+    fun goOn() {
+        backToSessions = true
     }
 
     fun reopen() {
@@ -154,6 +159,17 @@ internal fun showsGettingStarted(machines: List<Machine>): Boolean {
     val shows = setting.showing || !projects
     LaunchedEffect(shows) { if (shows) setting.showing = true else setting.finish() }
     return shows
+}
+
+private fun notConnected(name: String, state: MachineState?): String {
+    val reason =
+        when (state) {
+            is MachineState.Failed -> state.message.oneLine()
+            is MachineState.Reconnecting -> state.lastFailure.oneLine()
+            MachineState.Idle -> null
+            else -> trouble(name, state)?.text?.plus(".")
+        }
+    return listOfNotNull(reason, "Connect to $name to see its agents.").joinToString(" ")
 }
 
 /** What the choice about notifications needs to know, and what it does. */
@@ -246,7 +262,7 @@ internal fun GettingStarted(
                         (state as? MachineState.NotInstalled)?.reason ==
                             NotInstalledReason.Missing ->
                             "First, Whaleshark has to be installed on ${machine.name}. Open the connection and press Install the server."
-                        connection == null -> "Connect to ${machine?.name} to see its agents."
+                        connection == null -> notConnected(machine?.name.orEmpty(), state)
                         listed == null -> "Checking…"
                         listed.isEmpty() -> "No agents on ${machine.name}."
                         ready ->

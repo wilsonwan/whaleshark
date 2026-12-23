@@ -178,7 +178,7 @@ internal class Widgets(
                 else asOf(known.at, known.live, now(), ::stamp),
             )
             color(R.id.widget_when, "setTextColor", ColorTokens.textMuted)
-            setTextViewText(R.id.widget_empty, context.getString(empty))
+            setTextViewText(R.id.widget_empty, if (known.at == 0L) "" else context.getString(empty))
             color(R.id.widget_empty, "setTextColor", ColorTokens.textMuted)
             setEmptyView(R.id.widget_list, R.id.widget_empty)
         }
@@ -198,7 +198,7 @@ internal class Widgets(
         val title =
             listOfNotNull(
                     "$running running".takeIf { running > 0 },
-                    "$asking need you".takeIf { asking > 0 },
+                    (if (asking == 1) "1 needs you" else "$asking need you").takeIf { asking > 0 },
                 )
                 .joinToString(" · ")
                 .ifEmpty { context.getString(R.string.widget_sessions) }

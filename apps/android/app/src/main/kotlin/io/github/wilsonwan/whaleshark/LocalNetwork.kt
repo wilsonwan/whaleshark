@@ -27,8 +27,14 @@ internal fun Address.isLan(): Boolean {
     return a == 10 || a == 172 && b in 16..31 || a == 192 && b == 168 || a == 169 && b == 254
 }
 
+internal const val LAN_ASKED =
+    "Android first asks about nearby devices. Press Allow, or this phone cannot reach a computer on your network."
+
+internal fun List<Address>.needPermission(sdk: Int, allowed: Boolean) =
+    sdk >= 37 && !allowed && any(Address::isLan)
+
 internal fun MachineEntry.needsPermission(sdk: Int, allowed: Boolean) =
-    sdk >= 37 && !allowed && addresses.any(Address::isLan)
+    addresses.needPermission(sdk, allowed)
 
 internal fun MachineEntry.reachable(sdk: Int, allowed: Boolean): MachineEntry? {
     if (!needsPermission(sdk, allowed)) return this

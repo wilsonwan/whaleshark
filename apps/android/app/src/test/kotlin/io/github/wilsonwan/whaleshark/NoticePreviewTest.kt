@@ -109,6 +109,10 @@ class NoticePreviewTest {
             "Deny " + whale.repeat(29) + "…",
             preview(command, other = whale.repeat(31)).buttons.last().label,
         )
+        assertEquals(
+            listOf("Allow once", "Deny"),
+            preview(command, "Allow once", "Deny").buttons.map { it.label },
+        )
         for (mark in hiddenCharacters + listOf('\t', '\u007f')) {
             val marked = preview(ApprovalSubject.Command("a${mark}b"))
             assertEquals(onlyDeny, marked.ids())

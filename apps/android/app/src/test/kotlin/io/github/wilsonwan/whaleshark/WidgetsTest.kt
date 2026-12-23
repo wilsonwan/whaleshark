@@ -115,6 +115,8 @@ class WidgetViewsTest {
         assertTrue(widgets.sessionsShown)
         assertFalse(widgets.limitsShown)
         assertEquals("Open Whaleshark to load this", text(manager.getViewFor(id), R.id.widget_when))
+        widgets.render(WidgetState())
+        assertEquals("", text(manager.getViewFor(id), R.id.widget_empty))
         widgets.write(
             WidgetState(
                 Known(
@@ -125,7 +127,7 @@ class WidgetViewsTest {
             )
         )
         val view = manager.getViewFor(id)
-        assertEquals("1 running · 1 need you", text(view, R.id.widget_title))
+        assertEquals("1 running · 1 needs you", text(view, R.id.widget_title))
         assertTrue(text(view, R.id.widget_when).startsWith("Offline · last known "))
     }
 
