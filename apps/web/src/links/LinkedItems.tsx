@@ -1,22 +1,13 @@
 import { ArrowLeft, Link2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MainPullRequest } from "../git/MainPullRequest";
-import { useSource, type SessionSource, type Session } from "../sessions";
+import { useSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
+import { choiceOf, setChoice, subscribeChoices, type Choice } from "./choices";
 import { LinkDetail } from "./LinkDetail";
 import { LinksList } from "./LinksList";
 import { useLinks } from "./use-links";
 import { counted, linkKey, type LinkCounts } from "./words";
-
-type Choice = "opening" | { list: true; from?: string } | { key: string };
-
-const choices = new WeakMap<SessionSource, Map<string, Choice>>();
-
-function choicesOf(source: SessionSource) {
-  const known = choices.get(source) ?? new Map<string, Choice>();
-  choices.set(source, known);
-  return known;
-}
 
 function Bar({
   label,
@@ -59,19 +50,19 @@ export function LinkedItems({
   branch?: string;
 }) {
   const state = useLinks(session);
-  const chosen = choicesOf(useSource());
-  const memory = `${session.machine}:${session.id}`;
-  const [choice, setChoice] = useState<Choice>(() => chosen.get(memory) ?? "opening");
+  const source = useSource();
+  const choice = useSyncExternalStore(subscribeChoices, () => choiceOf(source, session));
+  const [staysOnList, setStaysOnList] = useState(false);
   const moved = useRef(false);
   const choose = (next: Choice) => {
     moved.current = true;
-    chosen.set(memory, next);
-    setChoice(next);
+    setStaysOnList(false);
+    setChoice(source, session, next);
   };
   const stayOnList = () => {
     moved.current = false;
-    chosen.set(memory, "opening");
-    setChoice({ list: true });
+    setStaysOnList(true);
+    setChoice(source, session, "opening");
   };
   const several = counts.pulls > 1;
   const link =
@@ -103,7 +94,8 @@ export function LinkedItems({
         )}
       />
     );
-  const listed = choice !== "opening" && "list" in choice ? choice : null;
+  const listed: Extract<Choice, { list: true }> | null =
+    choice === "opening" ? (staysOnList ? { list: true } : null) : "list" in choice ? choice : null;
   if (!several && !listed)
     return (
       <MainPullRequest

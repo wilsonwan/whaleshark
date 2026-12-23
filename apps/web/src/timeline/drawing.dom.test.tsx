@@ -61,7 +61,9 @@ test("a reply that grows draws its own row and no other row of the conversation"
   for (const text of versions) {
     source.write("s", reply(text));
     await frame();
-    await screen.findByText(text);
+    expect(document.querySelector(`[data-item="i${turns * 4 + 1}"] [data-body]`)?.textContent).toBe(
+      text,
+    );
   }
 
   expect(messagesDrawn).toHaveBeenCalledTimes(versions.length);

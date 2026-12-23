@@ -8,7 +8,7 @@ import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { Revealed } from "../ui/Revealed";
 import type { SubagentItem } from "./model";
 import { StopSubagent } from "./StopSubagent";
-import { StatusIcon } from "./ToolLine";
+import { StepIcon, stepPanel } from "./Step";
 import { formatDuration } from "./tools";
 
 interface StopTarget {
@@ -29,10 +29,14 @@ const statusLooks = {
 } as const;
 
 function LineEnd({ item: { status, duration, time } }: { item: SubagentItem }) {
-  const { icon, words } = statusLooks[status];
+  const { words } = statusLooks[status];
   return (
-    <span className="flex shrink-0 items-center gap-2 text-small text-muted" title={words}>
-      <span className={status === "failed" || status === "stopped" ? undefined : "sr-only"}>
+    <span className="flex shrink-0 items-center gap-2 text-muted" title={words}>
+      <span
+        className={
+          status === "failed" ? "text-error" : status === "stopped" ? undefined : "sr-only"
+        }
+      >
         {words}
       </span>
       {status === "running" ? (
@@ -40,7 +44,6 @@ function LineEnd({ item: { status, duration, time } }: { item: SubagentItem }) {
       ) : (
         duration !== null && <span>{formatDuration(duration)}</span>
       )}
-      <StatusIcon status={icon} />
     </span>
   );
 }
@@ -67,11 +70,13 @@ export function SubagentLine({
       <DisclosureButton
         ref={disclosure}
         {...trigger}
-        className="flex min-w-0 items-start gap-2 rounded-row px-1.5 py-1 text-ui [&>svg]:mt-1"
+        arrow={false}
+        className="flex min-w-0 items-start gap-2 rounded-row px-1.5 py-1.5 text-small [&>svg]:mt-0.5"
       >
+        <StepIcon kind="subagent" status={statusLooks[item.status].icon} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span className={cx("max-w-[45%] text-small font-medium", text)}>
+            <span className={cx("max-w-[45%]", text)}>
               <Revealed text={item.name ?? "Subagent"} controls />
             </span>{" "}
             <span className={cx("min-w-0 flex-1 text-muted", text)}>
@@ -80,7 +85,7 @@ export function SubagentLine({
             <LineEnd item={item} />
           </span>{" "}
           {progress ? (
-            <span className={cx("block text-small text-muted", text)}>
+            <span className={cx("block text-muted", text)}>
               {count(progress.toolUses)} tools · {count(progress.tokens)} tokens
               {progress.lastTool !== null ? (
                 <>
@@ -108,9 +113,9 @@ export function SubagentLine({
           fallbackFocus={disclosure}
         />
       ) : null}
-      <div {...panel} className="col-span-full px-1.5">
+      <div {...panel} className={cx("col-span-full", stepPanel)}>
         {open ? (
-          <div className="ml-2 flex min-w-0 flex-col gap-1 border-l border-line-strong pl-3 wrap-anywhere">
+          <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
             {item.result !== null ? <Markdown text={item.result} reveal /> : null}
             {item.resultCut ? <p className="text-small text-muted">Report cut short</p> : null}
             {item.status === "failed" && item.error !== undefined ? (

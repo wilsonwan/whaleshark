@@ -7,7 +7,7 @@ import { OptionText } from "./OptionText";
 export interface CheckboxProps extends Omit<BaseCheckbox.Root.Props, "className" | "children"> {
   label?: ReactNode;
   /**
-    Shown below the label in smaller, muted text. Giving one, even null, lets the label wrap
+    Shown after the label in muted text, or below it where the line has no room. Giving one, even null, lets the label wrap
     onto more lines instead of being cut.
   */
   description?: ReactNode;
