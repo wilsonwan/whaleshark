@@ -247,9 +247,15 @@ export const loggedDrops = 10;
 /** The error of a failed turn whose adapter gave no error text. */
 export const noErrorGiven = "The agent reported that the turn failed, and gave no reason";
 
+/** What a shell that started the agent exits with when the agent gets SIGKILL: 128 and the signal. */
+const sigkillAsExitCode = 137;
+
 /** The text of a failed turn whose agent's process ended during it. */
 export function unexpectedExit(exit: { code: number | null; signal: string | null }): string {
-  return `The agent stopped unexpectedly with ${describeExit(exit)}`;
+  const cause = describeExit(exit);
+  return exit.signal === "SIGKILL" || exit.code === sigkillAsExitCode
+    ? `The agent was stopped from outside, most likely because the computer ran out of memory (${cause})`
+    : `The agent stopped unexpectedly with ${cause}`;
 }
 
 export interface SessionsProjects {

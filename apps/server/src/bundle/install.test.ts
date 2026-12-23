@@ -181,6 +181,22 @@ describe("installing again", () => {
     expect(fake.takeCalls()).toEqual(["systemctl --user show --property=Version"]);
   });
 
+  test("the update writes the setting that keeps the service up after a kill for memory", () => {
+    mustInstall(bundle("0.0.1"));
+    markRunning();
+    const path = unitPath(fake.context);
+    const text = readFileSync(path, "utf8");
+    writeFileSync(path, text.replace("OOMPolicy=continue\n", ""));
+    fake.takeCalls();
+    mustInstall(bundle("0.0.2"));
+    expect(readFileSync(path, "utf8")).toBe(text);
+    const calls = fake.takeCalls();
+    expect(calls.indexOf("systemctl --user daemon-reload")).toBeLessThan(
+      calls.indexOf(`systemctl --user restart ${unit}`),
+    );
+    expect(calls).toContain(`systemctl --user restart ${unit}`);
+  });
+
   test("a version that is already installed but not current becomes current and restarts the server", () => {
     const first = bundle("0.0.1+a");
     mustInstall(first);

@@ -38,6 +38,8 @@ its TypeScript source on the same Node, with no build step.
 On a machine with a systemd user manager, `node scripts/check-user-service.ts` checks the
 real user service: install, status, restart after a crash, stop, start and uninstall. It
 refuses to run when the service is already installed, and is not part of `pnpm check` or CI.
+`node scripts/check-memory-kill.ts` checks that the service stays up when the kernel kills one of
+its processes for memory. It uses units of its own with a small limit, next to an installed service.
 
 `node scripts/check-script-scope.ts` checks, against the real user manager, that the script of an
 automation runs in a scope of its own, that nothing it started is left, and that a script over a
