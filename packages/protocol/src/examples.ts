@@ -727,6 +727,7 @@ const oauthExamples = {
         issuer: "https://issuer.example",
         tokenEndpoint: "https://issuer.example/token",
         confirmClientSecret: true,
+        issuerExpected: true,
       },
     ],
   },

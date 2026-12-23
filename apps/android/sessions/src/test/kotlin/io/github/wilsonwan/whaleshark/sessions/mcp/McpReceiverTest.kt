@@ -45,7 +45,7 @@ class McpReceiverTest {
     private val issuer = "https://login.example.com"
     private val receiver = McpReceiver(requestMillis = 1500)
     private val port = receiver.redirect.substringAfter("127.0.0.1:").substringBefore('/').toInt()
-    private val expected = Expected("127.0.0.1:$port", state, issuer)
+    private val expected = Expected("127.0.0.1:$port", state, issuer, issuerExpected = false)
 
     @After fun close() = receiver.close()
 
@@ -82,6 +82,30 @@ class McpReceiverTest {
                 request(headers = listOf("host:  127.0.0.1:$port ", "Content-Length: 0")),
                 expected,
             )
+        )
+    }
+
+    @Test
+    fun anAnswerWithoutTheIssuerThatIsExpectedIsNotUsed() {
+        val named = Expected("127.0.0.1:$port", state, issuer, issuerExpected = true)
+        for (answer in listOf("code=abc", "error=access_denied")) {
+            val without = readReturn(request("$answer&state=$state"), named)
+            assertEquals(true, without?.issuerMissing)
+            assertNull(without?.code)
+            assertEquals(
+                false,
+                readReturn(request("$answer&state=$state"), expected)?.issuerMissing,
+            )
+            assertEquals(
+                false,
+                readReturn(request("$answer&state=$state&iss=$issuer"), named)?.issuerMissing,
+            )
+            assertNull(readReturn(request("$answer&state=$state&iss=$issuer/"), named))
+            assertNull(readReturn(request("$answer&state=${"t".repeat(43)}"), named))
+        }
+        assertEquals(
+            "abc",
+            readReturn(request("code=abc&state=$state&iss=$issuer"), named)?.code,
         )
     }
 
@@ -153,7 +177,10 @@ class McpReceiverTest {
     fun aWrongRequestGetsAPlain404AndTheWaitGoesOn() = runBlocking {
         val early = send(request())
         assertTrue(early, early.startsWith("HTTP/1.1 404 Not Found\r\n"))
-        val answer = async(start = CoroutineStart.UNDISPATCHED) { receiver.wait(state, issuer) }
+        val answer =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                receiver.wait(state, issuer, issuerExpected = false)
+            }
         for (text in
             listOf(
                 request("code=abc&state=${"t".repeat(43)}"),
@@ -183,7 +210,10 @@ class McpReceiverTest {
 
     @Test
     fun onlyOneAnswerIsTaken() = runBlocking {
-        val answer = async(start = CoroutineStart.UNDISPATCHED) { receiver.wait(state, issuer) }
+        val answer =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                receiver.wait(state, issuer, issuerExpected = false)
+            }
         val replies =
             List(4) {
                     async(kotlinx.coroutines.Dispatchers.IO) {
@@ -197,7 +227,11 @@ class McpReceiverTest {
 
     @Test
     fun atMostFourConnectionsAreOpenAndASlowOneIsClosed() = runBlocking {
-        receiver.let { async(start = CoroutineStart.UNDISPATCHED) { it.wait(state, issuer) } }
+        receiver.let {
+            async(start = CoroutineStart.UNDISPATCHED) {
+                it.wait(state, issuer, issuerExpected = false)
+            }
+        }
         val slow = List(4) { open().apply { getOutputStream().write("GET ".toByteArray()) } }
         Thread.sleep(200)
         open().use {
@@ -214,7 +248,10 @@ class McpReceiverTest {
 
     @Test
     fun closingEndsTheWaitAndFreesThePort() = runBlocking {
-        val answer = async(start = CoroutineStart.UNDISPATCHED) { receiver.wait(state, issuer) }
+        val answer =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                receiver.wait(state, issuer, issuerExpected = false)
+            }
         val waiting = open()
         receiver.close()
         assertNull(withTimeout(5.seconds) { answer.await() })
@@ -223,7 +260,7 @@ class McpReceiverTest {
             it.soTimeout = 1000
             assertTrue(runCatching { it.getInputStream().read() }.getOrDefault(-1) == -1)
         }
-        assertNull(receiver.wait(state, issuer))
+        assertNull(receiver.wait(state, issuer, issuerExpected = false))
     }
 
     @Test

@@ -55,6 +55,7 @@ test.each([
   "cancelled",
   "timed_out",
   "authentication_failed",
+  "issuer_missing",
   "untrusted",
   "limit_reached",
 ])("native sign-in filters progress and result %s", async (result) => {

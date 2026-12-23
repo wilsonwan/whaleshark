@@ -1250,17 +1250,17 @@ A session holds at most 16 open requests. When the agent asks for a 17th, or ask
 
 Sign-in belongs to a saved HTTPS server with `auth: "oauth"` on one machine. Only a person can use these methods. Agents use their own granted relay addresses. The server shares one sign-in across those grants. Copying a definition to another machine requires signing in there.
 
-| Method             | Params                    | Result                                                             |
-| ------------------ | ------------------------- | ------------------------------------------------------------------ |
-| `mcp.signInStart`  | `{ server, redirect }`    | `{ authorizationUrl, issuer, tokenEndpoint, confirmClientSecret }` |
-| `mcp.signInFinish` | `{ server, code, state }` | `{}`                                                               |
-| `mcp.signInCancel` | `{ server }`              | `{}`                                                               |
-| `mcp.signOut`      | `{ server }`              | `{}`                                                               |
+| Method             | Params                    | Result                                                                              |
+| ------------------ | ------------------------- | ----------------------------------------------------------------------------------- |
+| `mcp.signInStart`  | `{ server, redirect }`    | `{ authorizationUrl, issuer, tokenEndpoint, confirmClientSecret, issuerExpected? }` |
+| `mcp.signInFinish` | `{ server, code, state }` | `{}`                                                                                |
+| `mcp.signInCancel` | `{ server }`              | `{}`                                                                                |
+| `mcp.signOut`      | `{ server }`              | `{}`                                                                                |
 
 The optional HTTP transport field `clientId` names a registered client (1 to 1,024 UTF-8 bytes). Without it, the server tries dynamic registration. To set or clear a registered client's secret, send `mcp.setSecret` with `{ id, kind: "oauth", name: "clientSecret", value }`. The value is a nonempty secret of at most 16 KiB or `null` to clear it. Only the listed transport has the optional boolean `clientSecretSet`. Remove any `Authorization` secret header before using OAuth. Missing header values give `needs-secret` first. Otherwise the status is `needs-sign-in` until the server has a usable sign-in, then `ok`.
 
 1. The client listens on a loopback port from 1 through 65535. It passes exactly `http://127.0.0.1:<port>/mcp/callback` as `redirect` and the saved id as `server`. The server discovers the provider and prepares PKCE within two minutes. Only this connection gets the authorization URL (at most 16 KiB), issuer and token endpoint (at most 2,048 UTF-8 bytes each).
-2. When `confirmClientSecret` is true, show the issuer and token endpoint and ask the person to confirm sending the saved secret. Cancel if they decline. Open the authorization URL in the system browser. On the same connection, return the code (1 to 4,096 UTF-8 bytes) and the 43-character base64url state once, or cancel. Disconnecting cancels the attempt. The ten-minute limit includes discovery and exchange.
+2. When `confirmClientSecret` is true, show the issuer and token endpoint and ask the person to confirm sending the saved secret. Cancel if they decline. Open the authorization URL in the system browser. Refuse an answer whose `iss` is not the issuer. `issuerExpected` is true when the provider's metadata says that it sends `iss`: then also refuse an answer without it, cancel, and let the person start again. On the same connection, return the code (1 to 4,096 UTF-8 bytes) and the 43-character base64url state once, or cancel. Disconnecting cancels the attempt. The ten-minute limit includes discovery and exchange.
 3. The server exchanges the code and stores credentials privately. It refreshes within 60 seconds of expiry or on a 401. A call that received a 401 is never replayed. After refresh the agent can retry. Signing out ends all links for that server and cancels sign-in and refresh locally. It keeps configured secrets and the confirmed provider binding.
 
 A missing row gives `not_found`, unsuitable transports or providers give `unsupported`, and bad fields give `invalid_params`. Re-enter the secret if its issuer or token endpoint changes. A second attempt for a row gives `conflict`. A fifth simultaneous attempt or a full outgoing request budget gives `limit_reached`. Expiry gives `timed_out` and an invalid return or failed exchange gives `authentication_failed`.

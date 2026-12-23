@@ -83,7 +83,7 @@ test("only one well-formed return consumes the receiver", async () => {
   expect(receiver.redirect).toMatch(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/mcp\/callback$/);
   const valid = new URLSearchParams({ state, code, iss: issuer }).toString();
   expect(await get(valid)).toMatchObject({ status: 404, body: "" });
-  const returned = receiver.wait(state, issuer);
+  const returned = receiver.wait(state, issuer, false);
   for (const query of [
     "",
     "code=x",
@@ -152,7 +152,7 @@ test("only one well-formed return consumes the receiver", async () => {
 });
 
 test.each([1, 4096])("allows a %i-byte code with exactly 8 KiB on the wire", async (size) => {
-  const returned = receiver.wait(state, issuer);
+  const returned = receiver.wait(state, issuer, false);
   const prefix =
     "GET " +
     path +
@@ -172,7 +172,7 @@ test.each([1, 4096])("allows a %i-byte code with exactly 8 KiB on the wire", asy
 test.each([1, 100])(
   "discards the provider's %i-character error and its description",
   async (size) => {
-    const returned = receiver.wait(state, issuer);
+    const returned = receiver.wait(state, issuer, false);
     expect(
       await get(
         new URLSearchParams({ state, error: "~".repeat(size), error_description: code }).toString(),
@@ -184,7 +184,7 @@ test.each([1, 100])(
 );
 
 test("simultaneous valid responses get one success", async () => {
-  const returned = receiver.wait(state, issuer);
+  const returned = receiver.wait(state, issuer, false);
   const query = "state=" + state + "&code=" + code;
   const responses = await Promise.all([get(query).catch(() => null), get(query).catch(() => null)]);
   expect(responses.filter((r) => r?.status === 200)).toHaveLength(1);
@@ -192,7 +192,7 @@ test("simultaneous valid responses get one success", async () => {
 });
 
 test("four stalled sockets expire ten seconds after accept even when still writing", async () => {
-  const returned = receiver.wait(state, issuer);
+  const returned = receiver.wait(state, issuer, false);
   const stalled: Socket[] = [];
   for (let i = 0; i < 4; i++) {
     const socket = client();
@@ -215,7 +215,7 @@ test("four stalled sockets expire ten seconds after accept even when still writi
 });
 
 test("cancellation releases an incomplete request and the pending wait", async () => {
-  const returned = receiver.wait(state, issuer);
+  const returned = receiver.wait(state, issuer, false);
   const socket = client();
   await once(socket, "connect");
   const closed = closedSocket(socket);
@@ -223,4 +223,27 @@ test("cancellation releases an incomplete request and the pending wait", async (
   await closed;
   expect(await returned).toBeUndefined();
   await expect(get("")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+});
+
+test.each([
+  ["code", true],
+  ["code", false],
+  ["error", true],
+  ["error", false],
+])("an answer with %s and no issuer, expected: %s", async (kind, expected) => {
+  const returned = receiver.wait(state, issuer, expected);
+  const query = "state=" + state + "&" + kind + "=" + code;
+  expect((await get(query + "&iss=wrong")).status).toBe(404);
+  expect((await get("state=wrong&" + kind + "=" + code)).status).toBe(404);
+  expect((await get(query)).status).toBe(200);
+  expect(await returned).toEqual({
+    state,
+    ...(expected ? { issuerMissing: true } : kind === "code" && { code }),
+  });
+});
+
+test("an expected issuer that is there is taken", async () => {
+  const returned = receiver.wait(state, issuer, true);
+  expect((await get(String(new URLSearchParams({ state, code, iss: issuer })))).status).toBe(200);
+  expect(await returned).toEqual({ state, code });
 });

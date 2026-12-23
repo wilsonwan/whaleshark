@@ -5,8 +5,8 @@ const path = "/mcp/callback";
 const message = "You can close this tab and return to Whaleshark.";
 const maxBytes = 8192;
 
-type Expected = { host: string; state: string; issuer: string };
-type Return = { state: string; code?: string };
+type Expected = { host: string; state: string; issuer: string; issuerExpected: boolean };
+type Return = { state: string; code?: string; issuerMissing?: true };
 
 function parse(request: string, expected: Expected): Return | undefined {
   const [line, ...headers] = request.slice(0, -4).split("\r\n");
@@ -43,9 +43,13 @@ function parse(request: string, expected: Expected): Return | undefined {
     return;
   const code = params.get("code");
   const error = params.get("error");
-  if (error !== null) return code === null && /^[ -~]{1,100}$/.test(error) ? { state } : undefined;
-  if (!code || !methods["mcp.signInFinish"].params.shape.code.safeParse(code).success) return;
-  return { state, code };
+  const valid =
+    error === null
+      ? !!code && methods["mcp.signInFinish"].params.shape.code.safeParse(code).success
+      : code === null && /^[ -~]{1,100}$/.test(error);
+  if (!valid) return;
+  if (expected.issuerExpected && !params.has("iss")) return { state, issuerMissing: true };
+  return code === null ? { state } : { state, code };
 }
 
 function respond(socket: Socket, accepted: boolean) {
@@ -67,7 +71,7 @@ function respond(socket: Socket, accepted: boolean) {
 
 interface Receiver {
   redirect: string;
-  wait(state: string, issuer: string): Promise<Return | undefined>;
+  wait(state: string, issuer: string, issuerExpected: boolean): Promise<Return | undefined>;
 }
 
 export function listen(signal: AbortSignal): Promise<Receiver> {
@@ -125,10 +129,10 @@ export function listen(signal: AbortSignal): Promise<Receiver> {
       const host = "127.0.0.1:" + address.port;
       resolve({
         redirect: "http://" + host + path,
-        wait: (state, issuer) =>
+        wait: (state, issuer, issuerExpected) =>
           new Promise((done) => {
             if (closed) return done(undefined);
-            expected = { host, state, issuer };
+            expected = { host, state, issuer, issuerExpected };
             complete = done;
           }),
       });

@@ -102,7 +102,11 @@ class ScriptedMcp {
 
     val state = "s".repeat(43)
 
-    fun signIn(redirect: String, confirm: Boolean = false) = buildJsonObject {
+    fun signIn(
+        redirect: String,
+        confirm: Boolean = false,
+        issuerExpected: Boolean? = null,
+    ) = buildJsonObject {
         val back = redirect.replace(":", "%3A").replace("/", "%2F")
         put(
             "authorizationUrl",
@@ -112,6 +116,7 @@ class ScriptedMcp {
         put("issuer", "https://login.example.com")
         put("tokenEndpoint", "https://login.example.com/token")
         put("confirmClientSecret", confirm)
+        if (issuerExpected != null) put("issuerExpected", issuerExpected)
     }
 
     /** Adds a server as if it had been there from the start, and gives its id. */

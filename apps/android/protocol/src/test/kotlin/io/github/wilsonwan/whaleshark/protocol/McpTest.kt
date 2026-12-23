@@ -129,6 +129,7 @@ class McpTest {
         assertEquals("https://issuer.example", page.issuer)
         assertEquals("https://issuer.example/token", page.tokenEndpoint)
         assertTrue(page.confirmClientSecret)
+        assertTrue(page.issuerExpected)
         for (method in
             listOf(
                 McpMethods.remove,
