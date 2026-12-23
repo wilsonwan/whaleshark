@@ -1,6 +1,7 @@
 import type { HubLink, HubState } from "@whaleshark/protocol";
 import type { MachineIcon } from "@whaleshark/protocol";
 import type { Delivery, Way } from "./courier.ts";
+import type { LineState } from "./mcp-line.ts";
 
 export const inWindows =
   "Other computers cannot join a hub in the Linux of a Windows computer yet.";
@@ -39,6 +40,28 @@ export function linkProblem(
         message: `This computer cannot reach the hub at ${tried}. Check that the hub is on and that both are in the same network. If they are not, connect both to Tailscale.`,
       };
     }
+  }
+}
+
+/** Why the MCP servers of the hub are missing on a computer, for its page. */
+export function mcpProblem(state: LineState): { message?: string } {
+  switch (state) {
+    case "new":
+    case "open":
+      return {};
+    case "old":
+      return { message: "Update Whaleshark on the hub to use its MCP servers on this computer." };
+    case "gone":
+    case "refused":
+      return { message: "This computer may not use the hub any more." };
+    case "failed":
+      return { message: "The hub gave no proper answer. Update Whaleshark on both computers." };
+    case "unreachable":
+      return {
+        message: "This computer cannot reach the hub now. It tries again with the next session.",
+      };
+    default:
+      return { message: linkProblem(state, []).message };
   }
 }
 

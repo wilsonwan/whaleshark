@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { realpathSync } from "node:fs";
+import { osReason } from "./exit.ts";
 import { isInside } from "./folders.ts";
 import {
   defaultSubagentSettings,
@@ -312,6 +313,8 @@ export interface SessionsOptions {
   /** Told what a turn that ended shows about the sign-in of its agent. */
   signInSeen?: (agent: string, seen: "signed-in" | "signed-out") => void;
   tools?: SessionTools;
+  /** Runs before a session gets its tools, and only for an agent that takes MCP servers. */
+  prepareTools?: () => Promise<void>;
   attachments: SessionAttachments;
   pages: PageStorage;
   /** Told the number of archived sessions at load and at each change of it. */
@@ -2971,6 +2974,14 @@ export class Sessions implements ToolSessions {
     );
   }
 
+  async #prepareTools(): Promise<void> {
+    try {
+      await this.#options.prepareTools?.();
+    } catch (error) {
+      this.#options.log(`Could not prepare the tools of a session: ${osReason(error)}`);
+    }
+  }
+
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: TurnInput): Promise<void> {
     if (live.opening) {
       await live.opening;
@@ -2990,7 +3001,10 @@ export class Sessions implements ToolSessions {
         const generation = ++live.generation;
         live.referenceReported = false;
         const { id } = live.record;
-        const inherited = await this.#options.environment();
+        const [inherited] = await Promise.all([
+          this.#options.environment(),
+          adapter.capabilities.relayedServers && this.#prepareTools(),
+        ]);
         if (this.#closed || generation !== live.generation) return;
         if (!(await this.#decided(live, turn))) return;
         if (this.#closed || generation !== live.generation) return;

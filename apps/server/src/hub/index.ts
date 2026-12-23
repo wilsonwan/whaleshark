@@ -14,6 +14,8 @@ import { runsInWsl } from "../wsl.ts";
 import type { deliver } from "./courier.ts";
 import { Keeper } from "./keeper.ts";
 import { McpCounter, type CounterOptions } from "./mcp-counter.ts";
+import { McpHere } from "./mcp-here.ts";
+import type { HubLineOptions } from "./mcp-line.ts";
 import { McpShares } from "./mcp-shares.ts";
 import { Member } from "./member.ts";
 import { inWindows, otherHome, staysOn } from "./problems.ts";
@@ -30,6 +32,8 @@ type HubHandlers = Pick<
   | "hub.mcpAdd"
   | "hub.mcpShare"
   | "hub.mcpKeep"
+  | "hub.mcpLeaveOut"
+  | "hub.mcpMove"
 >;
 
 const setting = "hub.computer";
@@ -65,6 +69,7 @@ export class Hub {
   #hub: string | null = null;
   #shares: McpShares | undefined;
   #counter: McpCounter | undefined;
+  #here: McpHere | undefined;
 
   constructor(options: HubOptions) {
     this.#options = options;
@@ -106,10 +111,15 @@ export class Hub {
     });
   }
 
-  /** Offers the MCP servers of `list` that a person put on the hub to the computers that joined. */
+  /**
+   * Offers the MCP servers of `list` that a person put on the hub to the computers that joined. It
+   * gives the ones of the hub for the agents of this computer.
+   */
   serveMcp(
-    options: Pick<CounterOptions, "list" | "environment" | "processes" | "listener" | "resolve">,
-  ): void {
+    options: Pick<CounterOptions, "list" | "environment" | "processes" | "listener" | "resolve"> & {
+      startSsh?: HubLineOptions["start"];
+    },
+  ): McpHere {
     const { db, dataDir, clock, log } = this.#options;
     const { list } = options;
     const shares = new McpShares(db, list, clock);
@@ -123,8 +133,25 @@ export class Hub {
       computerOf: (line) => this.#keeper.computerOf(line),
       used: () => this.#changed(),
     });
+    const here = new McpHere({
+      db,
+      clock,
+      log,
+      list,
+      changed: () => this.#changed(),
+      start: options.startSsh,
+      way: () => this.#member.way && { ...this.#member.way, folder: this.#member.folder },
+    });
+    this.#here = here;
+    here.use(this.#hub, this.#keeper.isHub);
     list.follow(() => this.#changed());
     this.#offerMcp();
+    return here;
+  }
+
+  /** Gives the hub a moment to say which MCP servers a new session of this computer may use. */
+  async prepareMcp(): Promise<void> {
+    await this.#here?.prepare();
   }
 
   /** Notes that a session of this computer itself called a tool of an MCP server. */
@@ -151,6 +178,11 @@ export class Hub {
     return this.#shares;
   }
 
+  #hereNow(): McpHere {
+    if (!this.#here) throw new Error("The MCP servers are not ready");
+    return this.#here;
+  }
+
   /** Call it once the directory holds every session and automation. */
   start(): void {
     this.#member.start();
@@ -158,6 +190,7 @@ export class Hub {
 
   async stop(): Promise<void> {
     this.#member.stop();
+    this.#here?.stop();
     this.#keeper.stop();
     await this.#counter?.stop();
   }
@@ -175,6 +208,7 @@ export class Hub {
     const isHub = this.#hub === this.#options.id;
     this.#keeper.use(isHub);
     this.#member.use(this.#hub, isHub);
+    this.#here?.use(this.#hub, isHub);
     this.#offerMcp();
   }
 
@@ -182,6 +216,7 @@ export class Hub {
     const stays = staysOn(this.#options.shown().icon, this.#inWsl);
     const { link } = this.#member;
     const shared = this.#shares?.state;
+    const mcpHere = this.#here?.state;
     return {
       hub: this.#hub,
       ...(stays && { stays }),
@@ -189,6 +224,7 @@ export class Hub {
       ...(link && { link }),
       ...(shared && this.#keeper.isHub && { mcp: shared.mcp }),
       ...(shared?.mcpBefore.length && { mcpBefore: shared.mcpBefore }),
+      ...(mcpHere && { mcpHere }),
       ...this.#keeper.state,
     };
   }
@@ -210,6 +246,7 @@ export class Hub {
     "hub.admit": (params) => this.#keeper.admit(params),
     "hub.join": (params) => {
       this.#member.join(params);
+      this.#here?.joined();
       return {};
     },
     "hub.remove": (params) => {
@@ -224,6 +261,16 @@ export class Hub {
     "hub.mcpKeep": ({ server }) => {
       this.#sharesNow().keep(server);
       this.#counter?.changed();
+      this.#changed();
+      return {};
+    },
+    "hub.mcpLeaveOut": (params) => {
+      this.#hereNow().leaveOut(params);
+      this.#changed();
+      return {};
+    },
+    "hub.mcpMove": (params) => {
+      this.#hereNow().move(params);
       this.#changed();
       return {};
     },

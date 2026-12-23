@@ -131,6 +131,7 @@ describe("hello and ping", () => {
         "git-folders",
         "github-repositories",
         "hub",
+        "hub-mcp",
         "image-read",
       ],
       app: { name: "whaleshark-server", version },

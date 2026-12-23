@@ -466,6 +466,38 @@ const hubStates = [
   { hub: kilnId, link: hubLink, removed: [] },
   {
     hub: kilnId,
+    link: hubLink,
+    mcpHere: {
+      state: "open",
+      servers: [
+        { id: "d1", name: "docs", status: "ok" },
+        { id: "n1", name: "notes", status: "needs-secret", taken: true },
+      ],
+      out: [
+        { server: "d1", scope: "project", id: "p1" },
+        { server: "n1", scope: "computer" },
+      ],
+      moved: [
+        { server: "n1", to: "d1", done: true },
+        { server: "n2", to: "n1", done: false },
+      ],
+    },
+    removed: [],
+  },
+  {
+    hub: kilnId,
+    link: hubLink,
+    mcpHere: {
+      state: "old",
+      message: "Update Whaleshark on the hub to use its MCP servers on this computer.",
+      servers: [],
+      out: [],
+      moved: [],
+    },
+    removed: [],
+  },
+  {
+    hub: kilnId,
     link: {
       ...hubLink,
       state: "failed",
@@ -573,6 +605,21 @@ const hubExamples = {
     result: [{}],
   },
   "hub.mcpKeep": { params: [{ server: "n2" }], result: [{}] },
+  "hub.mcpLeaveOut": {
+    params: [
+      { server: "d1", scope: "computer", out: true },
+      { server: "d1", scope: "project", id: "p1", out: false },
+      { server: "n1", scope: "agent", id: "codex", out: true },
+    ],
+    result: [{}],
+  },
+  "hub.mcpMove": {
+    params: [
+      { server: "n1", to: "d1" },
+      { server: "n1", to: null },
+    ],
+    result: [{}],
+  },
   "hub.follow": {
     params: [{}, { after: { epoch: hubEpoch, seq: 2 } }],
     result: [

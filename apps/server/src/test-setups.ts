@@ -455,6 +455,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "hub.follow": noSettings,
     "hub.mcpAdd": noSettings,
     "hub.mcpShare": noSettings,
+    "hub.mcpLeaveOut": noSettings,
+    "hub.mcpMove": noSettings,
     "hub.mcpKeep": noSettings,
     "phones.subscribe": noSessions,
     "phones.pair": noSessions,

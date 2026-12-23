@@ -868,6 +868,33 @@ export const migrations: readonly Migration[] = [
         ) STRICT, WITHOUT ROWID;`);
     },
   },
+  {
+    number: 44,
+    name: "use the MCP servers of the hub on this computer",
+    run(db) {
+      db.exec(`
+        CREATE TABLE hub_mcp_known (
+          hub TEXT NOT NULL,
+          server TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          status TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE hub_mcp_out (
+          hub TEXT NOT NULL,
+          server TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          id TEXT NOT NULL,
+          PRIMARY KEY (server, scope, id)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE hub_mcp_moved (
+          server TEXT PRIMARY KEY REFERENCES mcp_servers (id) ON DELETE CASCADE,
+          hub TEXT NOT NULL,
+          target TEXT NOT NULL,
+          done INTEGER NOT NULL
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE hub_mcp_own_names (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;`);
+    },
+  },
 ];
 
 /**

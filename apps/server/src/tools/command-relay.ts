@@ -12,6 +12,7 @@ import type { Grant } from "./tokens.ts";
 import type { HttpOptions } from "./http-transport.ts";
 import { RelayBudget, maxMcpSessionsPerToken } from "./relay-buffers.ts";
 import { RelayLink, refuse, startMs } from "./relay-link.ts";
+import type { Writable } from "node:stream";
 import type { decodeMessage } from "./relay-message.ts";
 import { relayedHttp } from "./relayed-http.ts";
 
@@ -22,7 +23,30 @@ export interface RelaySession {
   secrets: GivenSecrets;
 }
 
+export interface HubOffer {
+  /** Whether the hub answers now. Without it, no server of the hub works. */
+  isReachable: boolean;
+  servers: { id: string; name: string }[];
+}
+
+export interface HubLinkOptions {
+  id: string;
+  name: string;
+  output: (bytes: Buffer) => void;
+  fail: (reason: string) => void;
+}
+
+/** The MCP servers that run on the hub, for the agents of this computer. */
+export interface HubServersForAgents {
+  offer: (project: string, agent: string) => HubOffer;
+  /** Gives what a session writes its messages to. Destroying it ends the session at the hub. */
+  speak: (options: HubLinkOptions) => Writable;
+  /** `follower` hears when what `offer` gives may have changed. */
+  follow: (follower: () => void) => void;
+}
+
 export interface RelayOptions {
+  hub?: HubServersForAgents;
   list: McpList;
   /** Hears of each call of a tool, with the id of its server. */
   used?: (server: string) => void;
@@ -35,10 +59,13 @@ export interface RelayOptions {
   clock: SessionClock;
 }
 
+const onHub = "hub-";
+type HubTransport = { kind: "hub"; id: string };
+
 interface Route {
   id: string;
   name: string;
-  transport: McpDefinition["transport"];
+  transport: McpDefinition["transport"] | HubTransport;
   listener: URL;
   session: string;
   context: RelaySession;
@@ -65,16 +92,13 @@ export class CommandRelay {
     this.#slots = options.list.oauth.http.slots;
     options.list.oauth.http.resolve = options.resolve;
     options.list.follow((credential) => this.#refresh(credential));
+    options.hub?.follow(() => this.#refreshHub());
   }
 
   offer(grant: Grant, context: RelaySession, url: string) {
     const routes = new Map<string, Route>();
     this.#grants.set(grant, routes);
-    const servers = this.#options.list.enabled(context.project, context.agent).flatMap((server) => {
-      if (this.#options.list.hasShortCredential(server.id)) {
-        this.#shortNotice(grant.session, server.name);
-        return [];
-      }
+    const add = (server: Pick<Route, "id" | "name" | "transport">) => {
       routes.set(server.id, {
         ...server,
         context,
@@ -87,9 +111,16 @@ export class CommandRelay {
         reading: new AbortController(),
       });
       return { name: server.name, url: url + "/s/" + server.id };
+    };
+    const servers = this.#options.list.enabled(context.project, context.agent).flatMap((server) => {
+      if (this.#options.list.hasShortCredential(server.id)) {
+        this.#shortNotice(grant.session, server.name);
+        return [];
+      }
+      return add(server);
     });
     return {
-      servers,
+      servers: [...servers, ...this.#hubServers(grant.session, context).map(add)],
       confirmServers: (names: readonly string[]) => {
         for (const route of routes.values()) {
           if (names.includes(route.name)) route.confirmed = true;
@@ -97,6 +128,35 @@ export class CommandRelay {
         }
       },
     };
+  }
+
+  #hubServers(session: string, { project, agent }: RelaySession) {
+    const offer = this.#options.hub?.offer(project, agent);
+    if (!offer?.servers.length) return [];
+    if (!offer.isReachable) {
+      const names = offer.servers.map(({ name }) => name).join(", ");
+      this.#options.notice(
+        session,
+        "The hub cannot be reached now. This session works without its MCP servers: " + names + ".",
+      );
+      return [];
+    }
+    return offer.servers.map(({ id, name }) => ({
+      id: onHub + id,
+      name,
+      transport: { kind: "hub" as const, id },
+    }));
+  }
+
+  #refreshHub() {
+    for (const routes of this.#grants.values())
+      for (const route of routes.values()) {
+        const { transport, context, name } = route;
+        if (transport.kind !== "hub") continue;
+        const { servers } = this.#options.hub!.offer(context.project, context.agent);
+        if (!servers.some((server) => server.id === transport.id && server.name === name))
+          this.#withdraw(route);
+      }
   }
 
   #shortNotice(session: string, name: string) {
@@ -139,6 +199,7 @@ export class CommandRelay {
       const { project, agent } = first.context;
       const enabled = this.#options.list.enabled(project, agent);
       for (const route of routes.values()) {
+        if (route.transport.kind === "hub") continue;
         const next = enabled.find((server) => server.id === route.id);
         if (!next || !isDeepStrictEqual(next.transport, route.transport)) this.#withdraw(route);
         else if (credential === route.id) {
@@ -228,6 +289,12 @@ export class CommandRelay {
     const refused = (limit: string) =>
       log("Refused MCP work for " + route.id + " in session " + session + ": " + limit);
     const transport = route.transport;
+    if (transport.kind === "hub") {
+      const link = this.#hubLink(route, transport, refused);
+      if (!link) return res.writeHead(503).end();
+      link.handle(res, method, version, body, elapsed);
+      return;
+    }
     if (transport.kind === "http") {
       const { list, resolve } = this.#options;
       const credentials = list.values(route.id);
@@ -244,11 +311,7 @@ export class CommandRelay {
       const token = signsIn ? list.oauth.available(route.id, transport, true) : undefined;
       if (signsIn && !token) return refuse(res, id, "Sign in to " + name + " in Whaleshark.");
       if (this.#slots.full) return res.writeHead(503).end();
-      if (route.links.size >= maxMcpSessionsPerToken) {
-        const oldest = [...route.links].find((link) => !link.starting);
-        if (!oldest) return res.writeHead(503).end();
-        oldest.close();
-      }
+      if (!this.#makeRoom(route)) return res.writeHead(503).end();
       const link: RelayLink = new RelayLink({
         clock,
         budget: this.budget,
@@ -355,5 +418,42 @@ export class CommandRelay {
       link.attach(child.input, Object.values(secrets));
     };
     void start().catch(() => link.close("The MCP server " + name + " could not be started."));
+  }
+
+  /** Ends the oldest session of an address that has as many as it may have. */
+  #makeRoom({ links }: Route): boolean {
+    if (links.size < maxMcpSessionsPerToken) return true;
+    const oldest = [...links].find((link) => !link.starting);
+    oldest?.close();
+    return oldest !== undefined;
+  }
+
+  #hubLink(route: Route, { id }: HubTransport, refused: (limit: string) => void) {
+    if (!this.#makeRoom(route)) return undefined;
+    const { name, context, links } = route;
+    const link: RelayLink = new RelayLink({
+      clock: this.#options.clock,
+      budget: this.budget,
+      secrets: context.secrets,
+      name,
+      refused,
+      established: () => {
+        links.delete(link);
+        links.add(link);
+      },
+      ended: () => {
+        links.delete(link);
+        speaker.destroy();
+      },
+    });
+    const speaker = this.#options.hub!.speak({
+      id,
+      name,
+      output: (bytes) => link.read(bytes),
+      fail: (reason) => link.close(reason),
+    });
+    links.add(link);
+    link.attach(speaker, []);
+    return link;
   }
 }

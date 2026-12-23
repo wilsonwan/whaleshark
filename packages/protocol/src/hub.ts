@@ -13,13 +13,21 @@ import {
   maxSessionLineLength,
   serverIdSchema,
 } from "./directory.ts";
-import { maxMcpServers, mcpDefinitionSchema, mcpIdSchema, mcpServerSchema } from "./mcp.ts";
+import {
+  maxMcpSwitches,
+  maxMcpServers,
+  mcpDefinitionSchema,
+  mcpIdSchema,
+  mcpServerSchema,
+} from "./mcp.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { notificationSchema } from "./notifications.ts";
 import { phonePublicKeySchema } from "./phones.ts";
 
 /** A server that announces it can be the hub or hand its notices to one, with the `hub.*` methods. */
 export const hubFeature = "hub";
+/** A server that announces it can use the MCP servers of its hub, and offer its own as the hub. */
+export const hubMcpFeature = "hub-mcp";
 
 /** Agents see a server that runs on the hub under its name with this in front. */
 export const hubMcpPrefix = "hub-";
@@ -122,6 +130,46 @@ const sharedMcpSchema = z.object({
 });
 export type SharedMcp = z.output<typeof sharedMcpSchema>;
 
+const outSchema = z
+  .object({
+    server: mcpIdSchema,
+    /** A computer leaves a server out for all, for one project or for one agent. */
+    scope: z.enum(["computer", "project", "agent"]),
+    /** The id of the project or the agent. */
+    id: mcpIdSchema.optional(),
+  })
+  .refine(({ scope, id }) => (scope === "computer") === (id === undefined), {
+    path: ["id"],
+    message: "expected the id of a project or an agent, and none for the computer",
+  });
+
+const mcpHereSchema = z.object({
+  /** `new` until it asked the hub, `open`, or why it cannot use the servers. An open word. */
+  state: z.string().regex(/^[a-z-]{1,32}$/),
+  message: boundedText(1000).optional(),
+  /** What this computer may use, as the hub last said. */
+  servers: z
+    .array(
+      z.object({
+        id: mcpIdSchema,
+        name: mcpServerSchema.shape.name,
+        /** As in the list of the hub. An open word. */
+        status: z.string().regex(/^[a-z-]{1,32}$/),
+        /** A server of this computer has or had the name that agents would see. */
+        taken: z.literal(true).optional(),
+      }),
+    )
+    .max(maxMcpServers),
+  out: z.array(outSchema).max(maxMcpSwitches),
+  /**
+   * Servers of this computer's own list that a person moved to the hub, with the id there. Once
+   * `done`, the one there works and the own one was switched off.
+   */
+  moved: z
+    .array(z.object({ server: mcpIdSchema, to: mcpIdSchema, done: z.boolean() }))
+    .max(maxMcpServers),
+});
+
 const hubStateSchema = z.object({
   /** The chosen hub as this server knows it, from the setting `hub.computer`. */
   hub: serverIdSchema.nullable(),
@@ -145,6 +193,8 @@ const hubStateSchema = z.object({
    * its own now, until a person puts them on the hub again or dismisses this with `hub.mcpKeep`.
    */
   mcpBefore: z.array(mcpIdSchema).max(maxMcpServers).optional(),
+  /** The MCP servers of the hub on this computer, while another one is the hub. */
+  mcpHere: mcpHereSchema.optional(),
   /** Computers a person removed. They join again only when a person adds them. */
   removed: z.array(removedSchema),
 });
@@ -207,6 +257,19 @@ export const hubMethods = {
   /** Lets the other computers use a server of the hub's own list, or changes which ones may. */
   "hub.mcpShare": {
     params: z.object({ server: mcpIdSchema, computers: allowedSchema }),
+    result: z.object({}),
+  },
+  /** Leaves a server of the hub out on this computer, or takes it in again. */
+  "hub.mcpLeaveOut": {
+    params: outSchema.safeExtend({ out: z.boolean() }),
+    result: z.object({}),
+  },
+  /**
+   * Tells a computer that a server `to` on the hub takes the place of one of its own. The computer
+   * switches its own one off once the one on the hub gave it its tools. Null takes this back.
+   */
+  "hub.mcpMove": {
+    params: z.object({ server: mcpIdSchema, to: mcpIdSchema.nullable() }),
     result: z.object({}),
   },
   /** Makes a server the hub's own again. */
