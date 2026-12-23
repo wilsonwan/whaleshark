@@ -23,7 +23,9 @@ export function ProjectStep({
   failures: readonly string[];
 }) {
   const offersNew = useOffersNewFolder();
-  const nothingFound = !choice.looking && choice.folders.length === 0;
+  const nothingFound = [choice.here, choice.windows].every(
+    ({ looking, folders }) => !looking && folders.length === 0,
+  );
   const startsNew = useStartsWithNewFolder(projects.length > 0) && nothingFound;
   const newFolder = (
     <Button

@@ -77,7 +77,9 @@ A project is a folder that agents work in, on the computer with the server.
 
 - **Git folders on this computer** lists the Git folders that Whaleshark finds in your home folder and
   in usual places there, such as `code`, `projects` and `Documents`. Tick the ones you want. Nothing
-  is added until you press **Add it and start**.
+  is added until you press **Add it and start**. On Windows, **In Windows** below it lists the ones
+  in your Windows folders, such as `Documents`, `Desktop` and `source\repos`. Agents and Git are
+  slower in those.
 - **Make a new folder** is for a project that you start from nothing. Type a name and press **Make
   folder**. The empty folder goes into the folder `projects` in your home folder, or press
   **Change…** and choose another place. If the computer has Git, the new folder uses it
