@@ -219,6 +219,10 @@ class ExamplesTest {
         for ((method, table) in ExportedExamples.table("methods")) {
             for (params in table.jsonObject.getValue("params").jsonArray) {
                 assertEquals(
+                    "Request(id=0, method=$method)",
+                    Request(0, method, params).toString(),
+                )
+                assertEquals(
                     ParsedMessage.Known(Request(0, method, params.jsonObject)),
                     parse(
                         JsonObject(

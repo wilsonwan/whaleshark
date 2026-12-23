@@ -100,6 +100,7 @@ const signInReply = z.object({
   issuer: mcpEndpointSchema.refine((value) => !value.includes("?")),
   tokenEndpoint: mcpEndpointSchema,
   confirmClientSecret: z.boolean(),
+  issuerExpected: z.boolean().optional(),
 });
 const http = z.object({
   kind: z.literal("http"),

@@ -35,6 +35,7 @@ const providerSchema = z.object({
   token_endpoint_auth_methods_supported: strings.optional(),
   response_types_supported: strings.optional(),
   grant_types_supported: strings.optional(),
+  authorization_response_iss_parameter_supported: z.boolean().catch(false),
 });
 const registrationSchema = z.object({
   client_id: mcpClientIdSchema,
@@ -251,6 +252,7 @@ export async function authorize(
     issuer,
     tokenEndpoint,
     confirmClientSecret: !!manual.clientSecret && !manual.binding,
+    issuerExpected: provider.authorization_response_iss_parameter_supported,
   });
   return { client, verifier, state, redirect, result };
 }

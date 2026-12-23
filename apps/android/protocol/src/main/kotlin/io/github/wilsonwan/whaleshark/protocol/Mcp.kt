@@ -114,12 +114,16 @@ data class McpImported(val id: String, val server: McpServer?, val error: String
 /** [servers] is null when the file could not be read, for [reason]. */
 data class McpRepositoryFile(val file: String, val servers: List<McpOffer>?, val reason: String?)
 
-/** Not checked: whoever opens [authorizationUrl] has to check all of it first. */
+/**
+ * Not checked: whoever opens [authorizationUrl] has to check all of it first. [issuerExpected] says
+ * that the provider names itself in its answer. An older server does not tell.
+ */
 class McpSignInPage(
     val authorizationUrl: String,
     val issuer: String,
     val tokenEndpoint: String,
     val confirmClientSecret: Boolean,
+    val issuerExpected: Boolean = false,
 )
 
 private val mcpId = Regex("[A-Za-z0-9_-]{1,64}")
@@ -489,4 +493,5 @@ private fun readSignInPage(data: Fields) =
         data.text("issuer", MAX_ADDRESS_LENGTH),
         data.text("tokenEndpoint", MAX_ADDRESS_LENGTH),
         data.boolean("confirmClientSecret"),
+        data.optional("issuerExpected", ::readBoolean) == true,
     )

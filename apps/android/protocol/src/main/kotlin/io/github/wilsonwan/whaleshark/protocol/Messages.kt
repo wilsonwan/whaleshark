@@ -21,7 +21,8 @@ data class Hello(val protocol: Long, val features: List<String>, val app: AppInf
 
 /**
  * [params] is empty when the request has none. A received request's [params] may be any JSON value,
- * as the package reads it; a request this client sends carries an object.
+ * as the package reads it; a request this client sends carries an object. They can hold keys and
+ * codes, so the text form leaves them out.
  */
 data class Request(val id: Long, val method: String, val params: JsonElement) : Message {
     internal val secret: Boolean
@@ -30,16 +31,7 @@ data class Request(val id: Long, val method: String, val params: JsonElement) : 
                 ((params as? JsonObject)?.get("answer") as? JsonObject)?.get("kind") ==
                     JsonPrimitive("secret")
 
-    override fun toString() =
-        "Request(id=$id, method=$method, params=" +
-            (if (
-                secret ||
-                    method == SessionMethods.setProjectSecret.name ||
-                    method in McpMethods.withSecret
-            )
-                "[redacted]"
-            else params.toString()) +
-            ")"
+    override fun toString() = "Request(id=$id, method=$method)"
 }
 
 sealed interface Reply : Message {

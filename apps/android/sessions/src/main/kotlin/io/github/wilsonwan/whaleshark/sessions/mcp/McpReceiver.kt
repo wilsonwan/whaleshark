@@ -15,10 +15,18 @@ private const val CALLBACK = "/mcp/callback"
 private const val MAX_REQUEST_BYTES = 8192
 private const val MAX_SOCKETS = 4
 
-/** [code] is null when the person or the provider refused. */
-internal class McpReturn(val code: String?)
+/**
+ * [code] is null when the person or the provider refused, and when [issuerMissing]: the provider
+ * was to name itself and did not.
+ */
+internal class McpReturn(val code: String?, val issuerMissing: Boolean = false)
 
-internal class Expected(val host: String, val state: String, val issuer: String)
+internal class Expected(
+    val host: String,
+    val state: String,
+    val issuer: String,
+    val issuerExpected: Boolean,
+)
 
 private val requestLine = Regex("GET ([!-~]+) HTTP/1\\.[01]")
 private val headerLine = Regex("([!#$%&'*+.^_`|~A-Za-z0-9-]+):([\\t -~]*)")
@@ -43,10 +51,13 @@ internal fun readReturn(request: String, expected: Expected): McpReturn? {
     if ("iss" in answer && answer["iss"] != expected.issuer) return null
     val code = answer["code"]
     val error = answer["error"]
+    val valid =
+        if (error != null) code == null && refusal.matches(error)
+        else code != null && validSignInCode(code)
     return when {
-        error != null -> McpReturn(null).takeIf { code == null && refusal.matches(error) }
-        code != null && validSignInCode(code) -> McpReturn(code)
-        else -> null
+        !valid -> null
+        expected.issuerExpected && "iss" !in answer -> McpReturn(null, issuerMissing = true)
+        else -> McpReturn(code)
     }
 }
 
@@ -110,8 +121,10 @@ constructor(private val requestMillis: Long = 10_000) : Closeable {
     }
 
     /** Null when the receiver was closed or failed. */
-    suspend fun wait(state: String, issuer: String): McpReturn? {
-        synchronized(sockets) { if (!closed) expected = Expected(host, state, issuer) }
+    suspend fun wait(state: String, issuer: String, issuerExpected: Boolean): McpReturn? {
+        synchronized(sockets) {
+            if (!closed) expected = Expected(host, state, issuer, issuerExpected)
+        }
         return answer.await()
     }
 

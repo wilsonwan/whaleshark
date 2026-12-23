@@ -25,6 +25,7 @@ type Outcome =
   | "not_connected"
   | "connection_lost"
   | "cancelled"
+  | "issuer_missing"
   | "signed_in"
   | "failed";
 type Stop = (outcome: Outcome) => void;
@@ -167,7 +168,7 @@ export function signIns(
         }
         progress("waiting");
         if (!check()) return;
-        const returned = receiver.wait(state, issuer);
+        const returned = receiver.wait(state, issuer, !!grant.issuerExpected);
         await browser.open(authorizationUrl);
         if (!check()) return;
         const response = await returned;
@@ -176,6 +177,7 @@ export function signIns(
           needsCancel = false;
           return stop("authentication_failed");
         }
+        if (response?.issuerMissing) return stop("issuer_missing");
         if (!response?.code) return stop("authentication_failed");
         progress("exchanging");
         if (!check()) return;

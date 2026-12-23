@@ -115,6 +115,10 @@ export async function signIn(api: Bridge, machine: string, action: SignIn): Prom
         return failed(unsupported, "unknown_method");
       case "authentication_failed":
         return failed("Sign-in was refused or failed.");
+      case "issuer_missing":
+        return failed(
+          "The answer did not say which sign-in page it came from, so it was not used. Sign in again.",
+        );
       default:
         return failed("Sign-in failed. Try again.");
     }

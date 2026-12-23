@@ -262,6 +262,33 @@ class McpSignInTest {
     }
 
     @Test
+    fun anAnswerWithoutTheIssuerThatWasAnnouncedIsNotUsedAndTheNextOneCanBe() = runTest {
+        val server = prepared()
+        servers.signInPage = { servers.signIn(it, issuerExpected = true) }
+        waitsForTheBrowser(server)
+        val answer = "code=abc&state=${servers.state}"
+        assertTrue(browserReturns("$answer&iss=https://x.example").startsWith("HTTP/1.1 404"))
+        assertTrue(browserReturns(answer).startsWith("HTTP/1.1 200"))
+        until { step is McpSignInStep.Ended }
+        endsWith(McpSignInProblem.ISSUER_MISSING, tellsServer = true)
+        assertTrue(fake.calls("mcp.signInFinish").isEmpty())
+        waitsForTheBrowser(server)
+        browserReturns("$answer&iss=https://login.example.com")
+        until { step == null }
+        assertEquals(1, fake.calls("mcp.signInFinish").size)
+    }
+
+    @Test
+    fun anAnswerWithoutAnIssuerThatWasNotAnnouncedIsUsed() = runTest {
+        val server = prepared()
+        servers.signInPage = { servers.signIn(it, issuerExpected = false) }
+        waitsForTheBrowser(server)
+        browserReturns("code=abc&state=${servers.state}")
+        until { step == null }
+        assertEquals(1, fake.calls("mcp.signInFinish").size)
+    }
+
+    @Test
     fun aPageThatIsNotSafeIsNeverOffered() = runTest {
         val server = prepared()
         servers.signInPage = { servers.signIn("http://127.0.0.1:1/mcp/callback") }

@@ -49,6 +49,7 @@ enum class McpSignInProblem {
     EXPIRED,
     LOST,
     UNSAFE,
+    ISSUER_MISSING,
     TOO_MANY,
     TOO_OLD,
     GONE,
@@ -239,12 +240,13 @@ internal constructor(
             }
             page = grant.address
             show(McpSignInStep.Waiting(opened = false))
-            val answer = receiver.wait(grant.state, grant.issuer)
+            val answer = receiver.wait(grant.state, grant.issuer, grant.issuerExpected)
             page = null
             if (answer == null) return ended(McpSignInProblem.FAILED)
             if (deadline.hasPassedNow()) return ended(McpSignInProblem.EXPIRED)
             show(McpSignInStep.Finishing)
             leaveBrowser()
+            if (answer.issuerMissing) return ended(McpSignInProblem.ISSUER_MISSING)
             val code = answer.code ?: return ended(McpSignInProblem.REFUSED)
             finishing = true
             return when (

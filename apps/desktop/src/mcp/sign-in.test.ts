@@ -474,6 +474,34 @@ test.each(["cancel", "timeout", "error", "deadline"])(
   },
 );
 
+test("an answer without the issuer that was announced is not used, and the next one can be", async () => {
+  const { begin } = await setup();
+  const first = await begin();
+  await first.grant({ issuerExpected: true });
+  expect(await first.visit({ state: first.state, code: first.code, iss: tokenEndpoint })).toBe(404);
+  expect(await first.visit()).toBe(200);
+  expect(await first.done).toBe("issuer_missing");
+  expect(first.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
+  const next = await begin();
+  await next.grant({ issuerExpected: true });
+  expect(await next.visit({ state: next.state, code: next.code, iss: issuer })).toBe(200);
+  const finish = next.socket.requests().at(-1)!;
+  expect(finish.method).toBe("mcp.signInFinish");
+  next.socket.send({ type: "reply", id: finish.id, result: {} });
+  expect(await next.done).toBe("signed_in");
+});
+
+test.each([{}, { issuerExpected: false }])(
+  "an answer without an issuer that was not announced is used: %j",
+  async (change) => {
+    const { begin } = await setup();
+    const attempt = await begin();
+    await attempt.grant(change);
+    expect(await attempt.visit()).toBe(200);
+    expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInFinish"]);
+  },
+);
+
 test("discovery gets exactly 135 seconds", async () => {
   const { begin, browser } = await setup();
   const attempt = await begin();

@@ -676,6 +676,17 @@ test.each([1, 2])("discovery falls back in order through OpenID path %i", async 
   expect(fixture.docs.received[0]!.url).toBe("/mcp/");
 });
 
+test.each([
+  [true, true],
+  [false, false],
+  [undefined, false],
+  ["true", false],
+])("the start says whether the provider announces its issuer: %j", async (announced, expected) => {
+  fixture.provider.authorization_response_iss_parameter_supported = announced;
+  const { result } = await a.call("mcp.signInStart", { server, redirect });
+  expect(result?.issuerExpected).toBe(expected);
+});
+
 test("untrusted discovery and registration values never make a usable grant", async () => {
   const reject = async (record: Record<string, unknown>, key: string, values: unknown[]) => {
     const old = record[key];

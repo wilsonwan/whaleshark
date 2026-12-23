@@ -46,6 +46,7 @@ private constructor(
     val issuer: String,
     val tokenEndpoint: String,
     val confirm: Boolean,
+    val issuerExpected: Boolean,
 ) {
     companion object {
         /** Null when [page] is not safe to open or does not lead back to [redirect]. */
@@ -73,6 +74,7 @@ private constructor(
                 page.issuer,
                 page.tokenEndpoint,
                 page.confirmClientSecret,
+                page.issuerExpected,
             )
         }
     }

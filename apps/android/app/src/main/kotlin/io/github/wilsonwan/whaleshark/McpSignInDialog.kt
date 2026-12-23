@@ -249,6 +249,8 @@ private fun McpSignInProblem.words(name: String, host: String, computer: String)
             "The connection to $computer was lost, and that stopped the sign-in."
         McpSignInProblem.UNSAFE ->
             "The sign-in page of $host is not safe to open, so Whaleshark did not open it."
+        McpSignInProblem.ISSUER_MISSING ->
+            "The answer did not say which sign-in page it came from, so it was not used. Sign in again."
         McpSignInProblem.TOO_MANY ->
             "Four sign-ins are open on $computer already. Finish one of them first."
         McpSignInProblem.TOO_OLD -> "Update the server on $computer to sign in from this phone."
