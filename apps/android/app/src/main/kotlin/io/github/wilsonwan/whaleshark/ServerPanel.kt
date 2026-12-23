@@ -70,6 +70,11 @@ internal data class ServerView(
     val busy = running || checking
     val signIn =
         progress.action == Operation.UPDATE && failure?.reason == NeedsPersonReason.SignInNeeded
+    val asksSignIn =
+        !signIn &&
+            listOfNotNull(failure, refreshFailure).any {
+                it.reason == NeedsPersonReason.SignInNeeded
+            }
 
     fun sameOffer(other: ServerView) =
         offer != null &&

@@ -377,7 +377,9 @@ internal constructor(
                     val message =
                         result.unreachableMessage
                             ?: (failure as? AttachResult.Failed)?.message
-                            ?: "Could not sign in to $name."
+                            ?: if (reason == NeedsPersonReason.SignInNeeded)
+                                "$name asks you to sign in again."
+                            else "Could not sign in to $name."
                     throw Stop(Outcome.Failure(message, reason = reason))
                 }
             }

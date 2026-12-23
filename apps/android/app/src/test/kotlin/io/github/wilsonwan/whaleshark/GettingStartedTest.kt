@@ -2,9 +2,13 @@ package io.github.wilsonwan.whaleshark
 
 import android.app.Application
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.MachineLink
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -158,6 +162,29 @@ class GettingStartedShellTest : ShellFixture() {
         awaitTag("getting-started")
         tap("start-next")
         tag("start-next").assertDoesNotExist()
+        tap("start-connection")
+        awaitTag("connection")
+    }
+
+    @Test
+    fun withoutAServerTheStepOfTheAgentsSaysThatItComesFirst() = runTest {
+        val link =
+            object : MachineLink by FakeMachine(backgroundScope) {
+                override val state =
+                    MutableStateFlow<MachineState>(
+                        MachineState.NotInstalled(NotInstalledReason.Missing, 0)
+                    )
+            }
+        app.sessions = { connection, project ->
+            MachineSessions(link, connection.entry.name, backgroundScope, project)
+        }
+        openSavedMachine()
+        compose.runOnIdle { app.start.reopen() }
+        awaitTag("getting-started")
+        tap("start-next")
+        compose
+            .onNodeWithText("First, Whaleshark has to be installed on office.", substring = true)
+            .assertExists()
         tap("start-connection")
         awaitTag("connection")
     }

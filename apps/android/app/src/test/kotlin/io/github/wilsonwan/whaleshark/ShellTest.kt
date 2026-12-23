@@ -675,6 +675,15 @@ class ShellTest : ShellFixture() {
     }
 
     @Test
+    fun theFormSaysWhatUserAndHostAre() {
+        tap("add")
+        awaitTag("user")
+        for (hint in listOf("The name you log in with", "Its address, such as")) compose
+            .onNodeWithText(hint, substring = true, useUnmergedTree = true)
+            .assertExists()
+    }
+
+    @Test
     fun trustAndAnswer() {
         assertControls()
         addManual()
@@ -689,7 +698,7 @@ class ShellTest : ShellFixture() {
         assertTrue(tag("answer").fetchSemanticsNode().config.contains(SemanticsProperties.Password))
         compose.activityRule.scenario.recreate()
         awaitTag("answer")
-        tag("answer").assertTextEquals("Answer", "")
+        tag("answer").assertTextEquals("Password", "")
         tag("answer").performTextInput("é".repeat(2049))
         tag("continue").assertIsNotEnabled()
         tag("answer").performTextReplacement(answer)

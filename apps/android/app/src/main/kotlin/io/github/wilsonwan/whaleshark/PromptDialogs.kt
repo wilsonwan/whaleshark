@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.core.net.toUri
+import io.github.wilsonwan.whaleshark.connection.SignInQuestion
 import io.github.wilsonwan.whaleshark.connection.findTailscaleLink
 
 @Composable
@@ -31,7 +32,12 @@ internal fun PromptDialogs(queue: PromptQueue) {
                     title = { Text(question.connectionName) },
                     text = {
                         Text(
-                            "This is the first connection to ${question.address.host}. Check that this fingerprint matches the one on ${question.connectionName} before you trust it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}",
+                            "This is the first connection to ${question.address.host}. Check that this fingerprint matches the one on ${question.connectionName} before you trust it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}" +
+                                hostKeyFile(question.keyType)
+                                    ?.let {
+                                        "\n\nTo see it there, run this in a terminal:\nssh-keygen -lf $it"
+                                    }
+                                    .orEmpty(),
                             Modifier.verticalScroll(rememberScrollState()),
                         )
                     },
@@ -51,7 +57,7 @@ internal fun PromptDialogs(queue: PromptQueue) {
                     title = { Text("Let this phone in without a password?") },
                     text = {
                         Text(
-                            "It can then connect to ${question.connectionName} as ${question.user} at any time, and do everything there that this app can. The password is not stored, and you will not need it again.",
+                            "It can then connect to ${question.connectionName} as ${question.user} at any time, and do everything there that this app can. The password is not stored, and you will not need it again. If you choose Not now, each step asks for it again.",
                             Modifier.verticalScroll(rememberScrollState()),
                         )
                     },
@@ -96,7 +102,7 @@ internal fun PromptDialogs(queue: PromptQueue) {
                                     if (refused) revertAllChanges()
                                 },
                                 modifier = Modifier.fillMaxWidth().testTag("answer"),
-                                label = { Text("Answer") },
+                                label = { Text(question.label()) },
                                 textObfuscationMode =
                                     if (question.echo) TextObfuscationMode.Visible
                                     else TextObfuscationMode.Hidden,
@@ -116,6 +122,21 @@ internal fun PromptDialogs(queue: PromptQueue) {
         }
     }
 }
+
+/** Where OpenSSH keeps the host key of this type, or null for a type it has no usual file for. */
+private fun hostKeyFile(type: String): String? {
+    val name =
+        when {
+            type == "ssh-ed25519" -> "ed25519"
+            type.startsWith("ecdsa-sha2-") -> "ecdsa"
+            type == "ssh-rsa" || type.startsWith("rsa-sha2-") -> "rsa"
+            else -> return null
+        }
+    return "/etc/ssh/ssh_host_${name}_key.pub"
+}
+
+private fun SignInQuestion.label() =
+    if (!echo && text.contains("password", ignoreCase = true)) "Password" else "Answer"
 
 @Composable
 private fun Message(text: String, link: String?) {

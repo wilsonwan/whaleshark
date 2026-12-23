@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -172,7 +173,8 @@ internal fun GettingStarted(
 ) {
     val setting = LocalStart.current
     val machine = machines.firstOrNull()
-    val connection = machine?.state() as? MachineState.Connected
+    val state = machine?.state()
+    val connection = state as? MachineState.Connected
     val agents = machine?.sessions?.agents
     LaunchedEffect(connection, agents) { if (connection != null) agents?.refresh(connection) }
     val listed =
@@ -236,6 +238,9 @@ internal fun GettingStarted(
                 "Check your agents",
                 AnnotatedString(
                     when {
+                        (state as? MachineState.NotInstalled)?.reason ==
+                            NotInstalledReason.Missing ->
+                            "First, Whaleshark has to be installed on ${machine.name}. Open the connection and press Install the server."
                         connection == null -> "Connect to ${machine?.name} to see its agents."
                         listed == null -> "Checking…"
                         listed.isEmpty() -> "No agents on ${machine.name}."

@@ -34,6 +34,7 @@ private fun Field(
     tag: String,
     value: String,
     error: FieldError?,
+    hint: String? = null,
     update: (String) -> Unit,
 ) {
     var edited by rememberSaveable { mutableStateOf(false) }
@@ -50,7 +51,7 @@ private fun Field(
         singleLine = true,
         label = { Text(label) },
         isError = message != null,
-        supportingText = message?.let { { Text(it) } },
+        supportingText = (message ?: hint)?.let { { Text(it) } },
     )
 }
 
@@ -210,7 +211,9 @@ internal fun MachineForm(
                     Action("Open connection", "open-saved") { open(duplicate) }
                 }
             }
-            Field("User", "user", form.user, invalid) { form = form.copy(user = it) }
+            Field("User", "user", form.user, invalid, "The name you log in with on the computer") {
+                form = form.copy(user = it)
+            }
             if (code != null) {
                 for ((address, pin) in code.pins) Text("$address\n${pin.type} ${pin.fingerprint}")
             } else {
@@ -222,7 +225,13 @@ internal fun MachineForm(
                                     form.endpoints.toMutableList().apply { set(index, next) }
                             )
                     }
-                    Field("Host", "host$index", endpoint.host, invalid) {
+                    Field(
+                        "Host",
+                        "host$index",
+                        endpoint.host,
+                        invalid,
+                        "Its address, such as 192.168.1.20",
+                    ) {
                         edit(endpoint.copy(host = it))
                     }
                     Field("Port", "port$index", endpoint.port, invalid) {
