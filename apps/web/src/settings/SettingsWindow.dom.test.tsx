@@ -365,7 +365,7 @@ describe("About page", () => {
     await user.click(dialog.getByRole("button", { name: "Copy" }));
     await waitFor(() => expect(dialog.getAllByText("Copied")).toHaveLength(2));
     const text = await navigator.clipboard.readText();
-    expect(text.split("\n").slice(0, 1)).toEqual(["App: 1.2.3"]);
+    expect(text.split("\n").slice(0, 1)).toEqual(["App: 1.2.3, protocol 1"]);
     expect(text).toContain("System: ");
     expect(text).toContain("Connections: 1\n- connection 1: sample data");
   });

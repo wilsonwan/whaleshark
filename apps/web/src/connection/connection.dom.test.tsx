@@ -80,7 +80,7 @@ describe("the Connections button", () => {
     expect(
       page.getByText("This window shows sample data. It is not connected to a server."),
     ).toBeTruthy();
-    for (const text of ["App protocol", "App version", "Server in this app", "Install the server"])
+    for (const text of ["App version", "Install the server"])
       expect(page.queryByText(text)).toBeNull();
     expect(screen.queryByRole("note", { name: /Instance/ })).toBeNull();
   });
@@ -204,7 +204,7 @@ describe("the Connections page", () => {
     return within(await screen.findByRole("dialog", { name: "Connections" }));
   }
 
-  test("in the desktop app, shows this computer with its state, name, socket and versions", async () => {
+  test("in the desktop app, shows this computer with its state, name and version", async () => {
     const { fake, user } = await renderOnServer(connectedState(1, "0.4.0"));
     await act(async () => {
       fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [machine("forge", 1)] });
@@ -218,18 +218,9 @@ describe("the Connections page", () => {
     await openPage(user);
     const row = unfoldComputer("forge");
     expect(row.getByText("Connected")).toBeTruthy();
-    expect(row.getByText("Host name").nextSibling?.textContent).toBe("forge");
-    expect(row.getByText(socket)).toBeTruthy();
     expect(row.getByText("0.4.0")).toBeTruthy();
     const terms = row.getAllByRole("term").map((term) => term.textContent);
-    expect(terms).toEqual([
-      "Host name",
-      "Socket",
-      "Server version",
-      "Server protocol",
-      "App protocol",
-      "Settings",
-    ]);
+    expect(terms).toEqual(["Server version", "Settings"]);
     expect(row.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
@@ -271,14 +262,14 @@ describe("the Connections page", () => {
     expect(fake.retry).toHaveBeenCalledOnce();
   });
 
-  test("when incompatible, shows the server's version and both protocols", async () => {
+  test("when incompatible, shows the server's version", async () => {
     const { user } = await renderOnServer(incompatible(2, 1));
     await openPage(user);
     const row = unfoldComputer("This computer");
     expect(row.getByText("Server incompatible")).toBeTruthy();
     expect(row.getByText("3.1.0")).toBeTruthy();
-    expect(row.getByText("Server protocol").nextSibling?.textContent).toBe("2");
-    expect(row.getByText("App protocol").nextSibling?.textContent).toBe("1");
+    expect(row.queryByText(/protocol/)).toBeNull();
+    expect(row.getByText(socket)).toBeTruthy();
   });
 });
 

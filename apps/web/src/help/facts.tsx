@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { useDesktop } from "../connection";
+import { protocolMajor } from "@whaleshark/protocol";
+import { useDesktop, useSetupRows } from "../connection";
+import { localMachine, type SetupReport } from "../desktop";
 import type { Desktop } from "../desktop/desktop";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import {
@@ -34,11 +36,22 @@ export function serverVersion(status: ConnectionStatus) {
     : null;
 }
 
-function serverLine(status: ConnectionStatus, place: number) {
-  const name = `connection ${place}`;
-  if (status.source === "sample") return `${name}: sample data`;
+function serverText(status: ConnectionStatus) {
+  if (status.source === "sample") return "sample data";
+  const { state } = status;
+  if (state.state === "incompatible")
+    return `Not compatible: server ${state.server.version}, protocol ${state.serverProtocol}`;
   const version = serverVersion(status);
-  return version === null ? `${name}: Not connected` : `${name}: server ${version}`;
+  return version === null || state.state !== "connected"
+    ? "Not connected"
+    : `server ${version}, protocol ${state.protocol}`;
+}
+
+function serverLine(status: ConnectionStatus, place: number, system: SetupReport["system"]) {
+  return [
+    `connection ${place}: ${serverText(status)}`,
+    ...(system ? [system.os, system.arch, system.libc] : []),
+  ].join(", ");
 }
 
 function AgentFacts({
@@ -68,7 +81,8 @@ export function useFacts(): [ReportFacts, ReactNode] {
   const root = useSource();
   const own = useConnection();
   const machines = useSourceState()?.machines;
-  const statuses = machines?.length ? machines.map((machine) => machine.connection) : [own];
+  const checked = useSetupRows();
+  const connections = machines?.length ? machines : [{ id: localMachine, connection: own }];
   const [agents, setAgents] = useState<ReadonlyMap<number, string[]>>(new Map());
   const found = useCallback(
     (place: number, lines: string[]) =>
@@ -90,9 +104,11 @@ export function useFacts(): [ReportFacts, ReactNode] {
       <AgentFacts place={1} found={found} />
     );
   const facts: ReportFacts = {
-    app: desktop.app?.version ?? "browser build",
+    app: `${desktop.app?.version ?? "browser build"}, protocol ${protocolMajor}`,
     system: systemName(desktop) + (desktop.platform ? "" : ` (${navigator.userAgent})`),
-    connections: statuses.map((status, index) => serverLine(status, index + 1)),
+    connections: connections.map(({ id, connection }, index) =>
+      serverLine(connection, index + 1, checked[id]?.info?.system),
+    ),
     agents: [...agents]
       .sort(([a], [b]) => a - b)
       .flatMap(([place, lines]) => lines.map((line) => `connection ${place}: ${line}`)),
