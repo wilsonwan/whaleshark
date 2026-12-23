@@ -57,7 +57,9 @@ export interface UnitOptions {
 }
 
 /**
- * The text of the user unit. It uses no directive newer than systemd 240. The server is restarted
+ * The text of the user unit. It works from systemd 240. `OOMPolicy=` is from systemd 243, and an
+ * older one ignores it with a warning. `continue` keeps the service up when the kernel kills one
+ * of its processes for memory, where systemd would otherwise stop it whole. The server is restarted
  * two seconds after any exit but a clean stop (0), a usage error (2), which means the unit itself
  * is wrong, a database written by a newer server (5), a failed migration (6) or a damaged or
  * foreign database (7). Each of those needs a person or another server version, so a restart
@@ -81,6 +83,7 @@ WorkingDirectory=%h
 Restart=on-failure
 RestartSec=2
 RestartPreventExitStatus=2 5 6 7
+OOMPolicy=continue
 KillSignal=SIGTERM
 TimeoutStopSec=10
 SyslogIdentifier=${journalTag}

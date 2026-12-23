@@ -524,7 +524,15 @@ describe("settling", () => {
 
   test.each([
     [{ code: 1, signal: null }, "The agent stopped unexpectedly with exit code 1"],
-    [{ code: null, signal: "SIGKILL" }, "The agent stopped unexpectedly with signal SIGKILL"],
+    [{ code: null, signal: "SIGSEGV" }, "The agent stopped unexpectedly with signal SIGSEGV"],
+    [
+      { code: null, signal: "SIGKILL" },
+      "The agent was stopped from outside, most likely because the computer ran out of memory (signal SIGKILL)",
+    ],
+    [
+      { code: 137, signal: null },
+      "The agent was stopped from outside, most likely because the computer ran out of memory (exit code 137)",
+    ],
   ])(
     "an agent whose process ends during the turn gives a failed turn end: %j",
     async (exit, error) => {
