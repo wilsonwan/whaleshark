@@ -99,7 +99,12 @@ test("the protocol package's source sets android and test", () => {
 test.each([
   "apps/web/src/saved-settings/sync.ts",
   "apps/server/src/saved-settings/keeper.ts",
+  "apps/web/src/other-computers/asking.ts",
+  "apps/server/src/other-computers/access.ts",
   "tests/android-settings-partner.ts",
+  "tests/android-computers-partner.ts",
+  "tests/person-computers.ts",
+  "tests/phone-commands.ts",
   "tests/saved-settings-app.ts",
   "tests/desktop-support.ts",
 ])("%s, which a test of the phone runs, sets android", (path) => {

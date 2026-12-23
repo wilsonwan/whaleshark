@@ -75,3 +75,9 @@ internal fun FakeMachine.puts(): List<Map<String, JsonElement>> =
         }
 
 internal fun texts(vararg texts: String) = JsonArray(texts.map(::JsonPrimitive))
+
+internal fun MemoryStorage.kept(): Map<String, JsonElement> =
+    texts.keys
+        .filter { it.startsWith("setting.") }
+        .map { it.removePrefix("setting.") }
+        .associateWith { checkNotNull(value(it)) }

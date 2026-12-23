@@ -27,12 +27,16 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
-/** Real servers in a temporary folder and one desktop app, which a program of ours runs. */
-internal class RealServers : AutoCloseable {
+/**
+ * Real servers in a temporary folder and what they need around them. [script] runs them, in the
+ * folder `tests` of the repository.
+ */
+class RealServers(script: String) : AutoCloseable {
     private val program =
-        ProcessBuilder("node", "tests/android-settings.ts")
+        ProcessBuilder("node", "tests/$script")
             .directory(File(checkNotNull(System.getProperty("whaleshark.repository"))))
             .redirectError(ProcessBuilder.Redirect.INHERIT)
             .start()
@@ -41,7 +45,7 @@ internal class RealServers : AutoCloseable {
 
     suspend fun ask(command: String, vararg args: JsonElement): JsonElement =
         withContext(Dispatchers.IO) {
-            writer.write(JsonArray(listOf(text(command)) + args).toString())
+            writer.write(JsonArray(listOf(JsonPrimitive(command)) + args).toString())
             writer.newLine()
             writer.flush()
             val answer = checkNotNull(reader.readLine()) { "The program ended" }
@@ -49,10 +53,7 @@ internal class RealServers : AutoCloseable {
             checkNotNull(json["value"]) { "$command failed: ${json["error"]}" }
         }
 
-    suspend fun ask(command: String, computer: String) = ask(command, text(computer))
-
-    /** Every setting the desktop app keeps, by name. */
-    suspend fun onDesktop(): Map<String, JsonElement> = ask("kept").jsonObject
+    suspend fun ask(command: String, computer: String) = ask(command, JsonPrimitive(computer))
 
     override fun close() {
         writer.close()
@@ -61,8 +62,11 @@ internal class RealServers : AutoCloseable {
 }
 
 /** The phone's connection to a real server, over the socket that its SSH command would use. */
-internal class SocketMachine(private val scope: CoroutineScope, private val socket: String) :
-    MachineLink {
+class SocketMachine(
+    private val scope: CoroutineScope,
+    private val socket: String,
+    private val features: List<String> = listOf(SavedSettings.FEATURE, "favorites"),
+) : MachineLink {
     override val state = MutableStateFlow<MachineState>(MachineState.Idle)
     override val directory = DirectoryStore(scope)
     override val events = MutableSharedFlow<Event>()
@@ -80,7 +84,7 @@ internal class SocketMachine(private val scope: CoroutineScope, private val sock
                     while (buffer.hasRemaining()) open.write(buffer)
                 },
                 "1",
-                listOf(SavedSettings.FEATURE, "favorites"),
+                features,
             )
         connection.addEventMessageListener(delivered::add)
         channel = open
@@ -133,14 +137,8 @@ internal class SocketMachine(private val scope: CoroutineScope, private val sock
     }
 }
 
-internal fun MemoryStorage.kept(): Map<String, JsonElement> =
-    texts.keys
-        .filter { it.startsWith("setting.") }
-        .map { it.removePrefix("setting.") }
-        .associateWith { checkNotNull(value(it)) }
-
 /** Reads until the result [suits], and fails with the last one after a while. */
-internal suspend fun <T> eventually(what: String, read: suspend () -> T, suits: (T) -> Boolean): T {
+suspend fun <T> eventually(what: String, read: suspend () -> T, suits: (T) -> Boolean): T {
     var last = read()
     withTimeoutOrNull(15_000) {
         while (!suits(last)) {
