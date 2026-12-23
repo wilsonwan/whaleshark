@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection";
-import { notificationSupport } from "../notifications";
+import { notificationSupport, sendTestNotification } from "../notifications";
 import { useSavedSetting } from "../saved-settings/store";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
@@ -101,18 +101,7 @@ export function NotificationsPage() {
             </span>
           }
           control={() => (
-            <Button
-              disabled={!supported}
-              onClick={() =>
-                void notifications?.show({
-                  key: "test",
-                  title: "Whaleshark",
-                  body: "Notifications are working",
-                  silent: false,
-                  urgency: "normal",
-                })
-              }
-            >
+            <Button disabled={!supported} onClick={() => sendTestNotification(notifications)}>
               Send a test notification
             </Button>
           )}

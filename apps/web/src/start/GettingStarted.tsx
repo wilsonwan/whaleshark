@@ -1,275 +1,375 @@
-import { Check } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { Agents } from "../agents";
-import { ConnectionNotice, LinuxLifetime, useDesktop } from "../connection";
-import { localMachine } from "../desktop/server";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { composerOf, focusComposer } from "../composer";
+import { newSessionKey } from "../composer/drafts";
+import { ConnectionNotice, useDesktop } from "../connection";
+import { localMachine, useLinux } from "../desktop";
+import { type GitSource, useGitSource } from "../git";
 import { GuideLink } from "../help";
-import { showView } from "../history/history";
-import { focusComposer } from "../composer/focus";
+import { closeStart, currentView, showView, useHistory } from "../history";
+import { inSentence, useMachineName } from "../machines";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines } from "../machines/context";
-import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import { canRun } from "../new-session/choose";
-import { newSessionKey } from "../composer/drafts";
 import { selectTarget } from "../new-session/memory";
+import { useSavedSetting } from "../saved-settings";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
-import { NewSessionAgentSetting } from "../settings/NewSessionAgent";
-import { SettingsGroup } from "../settings/SettingsGroup";
-import { openAddProject } from "../shell/overlays";
+import { AgentCards } from "../agents";
+import { useOverlays } from "../shell";
 import { Button } from "../ui/Button";
-import { cx } from "../ui/classes";
-import { Revealed } from "../ui/Revealed";
+import { DialogFrame } from "../ui/Dialog";
+import { useStartAgent } from "./agent";
+import { ComputerStep, type ServerStanding } from "./ComputerStep";
+import { useGitHubAccount } from "./github";
+import { GitHubStep } from "./GitHubStep";
+import { LookStep } from "./LookStep";
+import { NotificationStep } from "./NotificationStep";
+import { PermissionStep } from "./PermissionStep";
 import { finishGettingStarted } from "./progress";
+import { ProjectStep } from "./ProjectStep";
+import { StepBar } from "./StepBar";
+import { countBehind, openingStep, positionAfter, stepIds, type StepId } from "./steps";
 
-type SectionId = "computer" | "agents" | "project";
+type GitFor = (machine: string) => GitSource;
 
-function Section({
-  number,
-  title,
-  done,
-  summary,
-  open,
-  onToggle,
-  children,
-}: {
-  number: number;
-  title: string;
-  done: boolean;
-  summary: ReactNode;
-  open: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
+/**
+ * The first steps, over the view that was open. It shows while the history says so, and waits for
+ * the settings window or the palette to close.
+ */
+export function GettingStarted({ gitFor }: { gitFor?: GitFor }) {
+  const view = currentView(useHistory());
+  const title = useRef<HTMLHeadingElement>(null);
+  const started = useRef(false);
+  const { settings, palette, cleanup } = useOverlays();
+  const waits = settings !== null || palette || cleanup !== null;
   return (
-    <section aria-label={title} className="rounded-card bg-fill">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex w-full items-center gap-3 rounded-card px-4 py-3 text-left hover:bg-hover"
-      >
-        <span
-          aria-hidden
-          className={cx(
-            "grid size-6 shrink-0 place-items-center rounded-full text-small font-semibold",
-            done ? "bg-done/15 text-done" : "bg-accent-soft text-accent",
-          )}
-        >
-          {done ? <Check className="size-3.5" /> : number}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-ui font-medium">{title}</span>
-          {!open && <span className="truncate text-small text-muted">{summary}</span>}
-        </span>
-        {done && <span className="sr-only">Done</span>}
-      </button>
-      {open && <div className="flex flex-col gap-3 px-4 pt-1 pb-4">{children}</div>}
-    </section>
+    <DialogFrame
+      aria-label="Getting started"
+      open={view.kind === "start" && !waits}
+      initialFocus={title}
+      finalFocus={() => {
+        if (waits) return false;
+        const toComposer = started.current;
+        started.current = false;
+        return toComposer ? (composerOf(newSessionKey) ?? false) : true;
+      }}
+      className="top-1/2 left-1/2 h-[min(calc(var(--spacing)*165),calc(100dvh-48px))] w-160 max-w-[calc(100vw-48px)] -translate-1/2 max-[700px]:inset-0 max-[700px]:h-auto max-[700px]:w-auto max-[700px]:max-w-none max-[700px]:translate-none max-[700px]:rounded-none"
+    >
+      <Place
+        all={view.kind === "start" && view.all === true}
+        gitFor={gitFor}
+        title={title}
+        onStart={() => {
+          started.current = true;
+        }}
+      />
+    </DialogFrame>
   );
 }
 
-const names = (items: { name: string }[]) =>
-  new Intl.ListFormat(undefined, { type: "conjunction" }).format(items.map((item) => item.name));
+interface SheetProps {
+  all: boolean;
+  gitFor?: GitFor;
+  title: RefObject<HTMLHeadingElement | null>;
+  /** Called before the sheet closes to start a session. */
+  onStart: () => void;
+}
 
-/** What a person needs before a first session: a server, an agent that is ready and a project. */
-export function GettingStarted() {
+function Place(props: SheetProps) {
   const root = useSource();
   const { machines } = useMachines();
-  const { localServer } = useDesktop();
+  const { localServer, linux } = useDesktop();
+  const { setup } = useLinux(linux);
+  const [settingUp, setSettingUp] = useState(false);
+  if (setup && !settingUp) setSettingUp(true);
   const others = machines.filter((machine) => machine.kind === "ssh");
   const here = machines.find((machine) => machine.id === localMachine)?.state;
   const noLinux = here?.state === "not-installed" && here.reason === "no-linux";
-  const client = localServer === false || (noLinux && others.length > 0);
-  const first = client ? others[0]?.id : localMachine;
-  const source = (first ? root.forMachine?.(first) : undefined) ?? root;
+  const stays = settingUp && others.length > 0;
+  const client = localServer === false || (noLinux && !stays && others.length > 0);
+  const machine = client ? others[0]?.id : localMachine;
+  const source = (machine ? root.forMachine?.(machine) : undefined) ?? root;
   return (
     <SourceProvider source={source}>
-      <Steps client={client} noLinux={noLinux} machine={first ?? null} />
+      <Sheet
+        key={stays ? "stays" : "usual"}
+        {...props}
+        client={client}
+        noLinux={noLinux}
+        machine={machine}
+      />
     </SourceProvider>
   );
 }
 
-function Steps({
+function useStanding(): ServerStanding {
+  const connection = useConnection();
+  if (connection.source === "sample") return "running";
+  const { state } = connection;
+  if (state.state === "connected") return connection.live ? "running" : "stopped";
+  return state.state === "connecting" && !state.starting ? "checking" : "stopped";
+}
+
+/** The source's computer, and where a command for it has to be typed. */
+function usePlaces(machine: string | undefined) {
+  const name = inSentence(useMachineName() ?? "this computer");
+  const { linux } = useDesktop();
+  const { systems, chosen } = useLinux(linux);
+  if (machine !== localMachine) return { computer: name, terminal: name };
+  const system = systems.find(({ id }) => id === chosen)?.name ?? "Linux";
+  return { computer: "this computer", terminal: linux ? system : "this computer" };
+}
+
+function Sheet({
+  all: allAtFirst,
+  gitFor,
+  title,
+  onStart,
   client,
   noLinux,
   machine,
-}: {
-  client: boolean;
-  noLinux: boolean;
-  machine: string | null;
-}) {
+}: SheetProps & { client: boolean; noLinux: boolean; machine: string | undefined }) {
   const source = useSource();
-  const connection = useConnection();
   const state = useSourceState();
-  useListAgentsWhenShown(source, "start");
-  const { list } = useAgentList(source);
-  const server = connection.source === "server" ? connection.state : null;
-  const starting = server?.state === "connecting" && server.starting;
-  const checking = !server || (server.state === "connecting" && !starting);
-  const running =
-    connection.source === "sample" || (server?.state === "connected" && connection.live);
-  const agents = list.status === "listed" ? list.agents : [];
-  const ready = agents.filter(canRun);
+  const standing = useStanding();
+  const running = standing === "running" && (!client || machine !== undefined);
+  const [all] = useState(allAtFirst);
+  const [withComputer] = useState(all || !running);
+  const steps = stepIds.filter((step) => withComputer || step !== "computer");
+  const [position, setPosition] = useSavedSetting("gettingStarted.step");
+  const agents = useStartAgent(machine ?? localMachine);
   const projects = (state?.projects ?? []).filter(
     (project) => !source.forMachine || project.machine === machine,
   );
-  const [adding, setAdding] = useState(false);
-  const done: Record<SectionId, boolean> = {
-    computer: running,
-    agents: ready.length > 0,
-    project: projects.length > 0,
-  };
-  const next = (["computer", "agents", "project"] as const).find((id) => !done[id]) ?? null;
-  const [chosen, choose] = useState<SectionId | null | undefined>(undefined);
-  const open = chosen === undefined ? next : chosen;
-  const toggle = (id: SectionId) => choose(open === id ? null : id);
-  const canStart = ready.length > 0 && projects.length > 0;
 
-  function start() {
+  const met = (step: StepId) =>
+    step === "computer"
+      ? running
+      : step === "agents"
+        ? agents.ready || !agents.known
+        : step !== "project" || projects.length > 0;
+  const [chosen, open] = useState<StepId | null>(null);
+  const step = chosen ?? openingStep(steps, position, met);
+  if (chosen === null && (agents.known || !running)) open(step);
+  const [furthest, setFurthest] = useState(0);
+  const at = steps.indexOf(step);
+  if (at > furthest) setFurthest(at);
+
+  const behind = countBehind(steps, position);
+  const isDone = (each: StepId) => steps.indexOf(each) < behind && met(each);
+  const canOpen = (each: StepId) =>
+    all || steps.indexOf(each) <= Math.max(furthest, behind) || isDone(each);
+
+  const shown = useRef(step);
+  useEffect(() => {
+    if (shown.current !== step) title.current?.focus();
+    shown.current = step;
+  }, [step, title]);
+
+  const ownGit = useGitSource();
+  const git = gitFor?.(machine ?? localMachine) ?? ownGit;
+  const github = useGitHubAccount(git, step === "github" && running);
+  const { computer, terminal } = usePlaces(machine);
+  const titleId = useId();
+  const [adding, setAdding] = useState(false);
+
+  const last = at === steps.length - 1;
+  const canStart = running && agents.chosen !== null && projects.length > 0;
+  const blocked = last
+    ? canStart
+      ? null
+      : "Start needs an agent that is ready and a project."
+    : step === "computer" && !running
+      ? "Continue needs a server that runs."
+      : step === "agents" && !agents.chosen
+        ? "Continue needs an agent that is ready."
+        : null;
+  const skips =
+    step === "github" &&
+    (!running || !(github.reading.state === "checking" || github.reading.state === "signed-in"));
+
+  function forward() {
+    if (blocked) return;
+    if (step === "agents" || last) agents.keep();
+    setPosition(positionAfter(step, position));
+    if (!last) return open(steps[at + 1]!);
+    onStart();
     finishGettingStarted();
-    const project = projects[0];
-    if (project && machine) selectTarget(machine, project.id);
+    if (machine && projects[0]) selectTarget(machine, projects[0].id);
+    closeStart();
     showView({ kind: "new" });
     queueMicrotask(() => focusComposer(newSessionKey));
   }
 
-  return (
-    <div data-view="start" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-4 py-8">
-        <div className="flex flex-col gap-1 px-1">
-          <h1 className="sr-only">Getting started</h1>
-          <p className="text-muted">
-            Three steps before a first session: a server, an agent that is ready, and a project.
-          </p>
-          <GuideLink page="docs/get-started.md">Read the guide</GuideLink>
-        </div>
-        <Section
-          number={1}
-          title={client ? "Add a connection" : "This computer"}
-          done={done.computer}
-          open={open === "computer"}
-          onToggle={() => toggle("computer")}
-          summary={
-            running
-              ? client
-                ? "Connected"
-                : "Whaleshark is running on this computer"
-              : checking
-                ? "Checking…"
-                : starting
-                  ? "The server is starting"
-                  : "Needs attention"
-          }
-        >
-          {client && !machine ? (
-            <div className="flex items-center gap-3">
-              <p className="min-w-0 flex-1 text-muted">
-                This computer runs no server of its own. Add a connection to one.
-              </p>
-              <Button variant="primary" onClick={() => setAdding(true)}>
-                Add a connection
-              </Button>
+  function body(): { title: string; sentence: string; content: ReactNode } {
+    switch (step) {
+      case "computer":
+        return {
+          title: client ? "Add a connection" : "Set up this computer",
+          sentence: client
+            ? "This computer runs no server of its own, so agents work on another one."
+            : "Agents work in a server on this computer.",
+          content: (
+            <section
+              aria-label={client ? "Add a connection" : "This computer"}
+              className="flex flex-col gap-4"
+            >
+              <ComputerStep
+                client={client}
+                noLinux={noLinux}
+                added={machine !== undefined}
+                standing={standing}
+                onAdd={() => setAdding(true)}
+              />
               {adding && <ConnectionDialog others={0} onClose={() => setAdding(false)} />}
-            </div>
-          ) : running ? (
-            <>
-              <p className="flex items-center gap-2">
-                <Check aria-hidden className="size-4 text-done" />
-                {client ? "Connected" : "Whaleshark is running on this computer"}
-              </p>
-              {!client && <LinuxLifetime />}
-            </>
-          ) : checking ? (
-            <p className="text-muted">Checking…</p>
+            </section>
+          ),
+        };
+      case "agents":
+        return {
+          title: "Pick your agent",
+          sentence: "New sessions start with this one. You can change it for each session.",
+          content: agentCards(),
+        };
+      case "permissions":
+        return {
+          title: "How much may agents do without asking?",
+          sentence: "For new sessions. You can change it later in Settings, under Sessions.",
+          content: agents.chosen ? (
+            <PermissionStep agent={agents.chosen} titleId={titleId} />
+          ) : agents.known ? (
+            <p className="text-muted">Get an agent ready first.</p>
           ) : (
-            <>
+            <Loading />
+          ),
+        };
+      case "look":
+        return {
+          title: "Choose a look",
+          sentence: "You can change it later in Settings, under General.",
+          content: <LookStep titleId={titleId} />,
+        };
+      case "github":
+        return {
+          title: "Connect GitHub",
+          sentence: "For pull requests, checks and publishing. You can also do without it.",
+          content: <GitHubStep reading={github.reading} place={terminal} check={github.check} />,
+        };
+      case "notifications":
+        return {
+          title: "Know when an agent needs you",
+          sentence: "Whaleshark can tell you when an agent asks something, finishes or fails.",
+          content: <NotificationStep />,
+        };
+      case "project":
+        return {
+          title: "Add a project",
+          sentence: `A project is a folder with your code on ${computer}.`,
+          content: <ProjectStep projects={projects} machine={machine} />,
+        };
+    }
+  }
+
+  function agentCards() {
+    const { list } = agents;
+    if (list.status === "failed")
+      return (
+        <div role="alert" className="flex flex-col items-start gap-3">
+          <p className="wrap-anywhere">{list.message}</p>
+          <Button onClick={agents.reload}>Try again</Button>
+        </div>
+      );
+    if (!agents.known) return <Loading />;
+    return (
+      <>
+        <AgentCards
+          agents={agents.agents}
+          list={list}
+          place={computer}
+          chosen={agents.chosen?.id ?? null}
+          onChoose={agents.choose}
+        />
+        {agents.problem && (
+          <p role="alert" className="text-small text-error whitespace-pre-line wrap-anywhere">
+            {agents.problem}
+          </p>
+        )}
+      </>
+    );
+  }
+
+  const { title: heading, sentence, content } = body();
+  const needsServer = step !== "computer" && step !== "look" && step !== "notifications";
+  return (
+    <div data-start-step={step} className="@container flex min-h-0 flex-1 flex-col">
+      <header className="flex flex-col gap-5 px-6 pt-5 pb-4">
+        <StepBar
+          steps={steps}
+          current={step}
+          isDone={isDone}
+          canOpen={canOpen}
+          onOpen={(next) => open(next)}
+        />
+        <div className="flex flex-col gap-1">
+          <h2 id={titleId} ref={title} tabIndex={-1} className="text-heading outline-none">
+            {heading}
+          </h2>
+          <p className="text-muted">{sentence}</p>
+        </div>
+      </header>
+      <div key={step} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-2">
+        {needsServer && !running ? (
+          standing === "checking" ? (
+            <Loading />
+          ) : (
+            <div className="-mx-2">
               <ConnectionNotice hasData={false} />
-              {noLinux && (
-                <div>
-                  <Button onClick={() => setAdding(true)}>Add a connection</Button>
-                  {adding && <ConnectionDialog others={0} onClose={() => setAdding(false)} />}
-                </div>
-              )}
-            </>
-          )}
-        </Section>
-        <Section
-          number={2}
-          title="Agents"
-          done={done.agents}
-          open={open === "agents"}
-          onToggle={() => toggle("agents")}
-          summary={
-            list.status === "loading"
-              ? "Checking…"
-              : ready.length
-                ? `${names(ready)} ready`
-                : "No agent is ready yet"
-          }
-        >
-          {!running ? (
-            <p className="text-muted">The agents show once the server runs.</p>
-          ) : (
-            <>
-              <Agents />
-              <SettingsGroup title="Default for new sessions">
-                <NewSessionAgentSetting />
-              </SettingsGroup>
-            </>
-          )}
-        </Section>
-        <Section
-          number={3}
-          title="First project"
-          done={done.project}
-          open={open === "project"}
-          onToggle={() => toggle("project")}
-          summary={projects.length ? names(projects) : "None yet"}
-        >
-          {projects.length > 0 && (
-            <ul className="flex flex-col gap-1">
-              {projects.map((project) => (
-                <li key={project.id} className="flex items-center gap-2">
-                  <Check aria-hidden className="size-4 text-done" />
-                  <Revealed text={project.name} />
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="flex flex-wrap gap-2">
+            </div>
+          )
+        ) : (
+          content
+        )}
+      </div>
+      <footer className="flex flex-col gap-2 px-6 pt-3 pb-5">
+        {blocked && (
+          <p id={`${titleId}-hint`} className="text-right text-small text-muted">
+            {blocked}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="mr-auto flex items-center gap-3">
             <Button
-              disabled={!running}
-              onClick={() => openAddProject("start", machine ?? undefined, "existing")}
+              variant="quiet"
+              className="-ml-4"
+              onClick={() => {
+                finishGettingStarted();
+                closeStart();
+              }}
             >
-              Open a folder
+              Set up later
             </Button>
-            <Button
-              disabled={!running}
-              onClick={() => openAddProject("start", machine ?? undefined, "clone")}
-            >
-              Clone by URL
-            </Button>
+            <span className="flex">
+              <GuideLink page="docs/get-started.md">Read the guide</GuideLink>
+            </span>
           </div>
-        </Section>
-        <div className="flex items-center justify-between gap-3 px-1 pt-2">
-          <Button
-            onClick={() => {
-              finishGettingStarted();
-              showView({ kind: "new" });
-            }}
-          >
-            {next === null ? "Close" : "Set up later"}
-          </Button>
+          {at > 0 && <Button onClick={() => open(steps[at - 1]!)}>Back</Button>}
           <Button
             variant="primary"
-            disabled={!canStart}
-            title={canStart ? undefined : "Start needs an agent that is ready and a project"}
-            onClick={start}
+            disabled={blocked !== null}
+            focusableWhenDisabled
+            aria-describedby={blocked ? `${titleId}-hint` : undefined}
+            onClick={forward}
           >
-            Start
+            {last ? "Start" : skips ? "Skip" : "Continue"}
           </Button>
         </div>
-      </div>
+      </footer>
     </div>
+  );
+}
+
+function Loading() {
+  return (
+    <p role="status" className="text-muted">
+      Loading…
+    </p>
   );
 }

@@ -26,10 +26,9 @@ import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Tabs } from "../ui/Tabs";
 import { SetupDialog, type Selection } from "./SetupDialog";
-import { Setups } from "./runs";
-import { offers, states, titleFor, type Action } from "./setup";
-
-const stores = new WeakMap<SessionSource, Setups>();
+import type { Setups } from "./runs";
+import { offers, states } from "./setup";
+import { SetupActions, setupsOf } from "./SetupActions";
 
 /** The agents of one connection at a time. `inUse` is the connection the person works on. */
 export function AgentsPage({ inUse }: { inUse?: string }) {
@@ -108,11 +107,7 @@ export function Agents({
   const name = useMachineName(server?.state.machine ?? source.machineId ?? localMachine);
   if (server?.state.state === "no-machine") return <p>Choose a connection to see its agents.</p>;
   const machine = server?.state.machine ?? "";
-  let setups = stores.get(source);
-  if (!setups || setups.machine !== machine) {
-    setups = new Setups(source, machine);
-    stores.set(source, setups);
-  }
+  const setups = setupsOf(source, machine);
   return (
     <AgentList
       key={machine}
@@ -213,7 +208,7 @@ function AgentList({
                 key={agent.id}
                 agent={agent}
                 onOpen={() => open(agent)}
-                actions={<SetupActions agent={agent} setups={setups} select={select} card />}
+                actions={<SetupActions agent={agent} setups={setups} select={select} look="card" />}
               />
             ))}
           </ul>
@@ -346,67 +341,6 @@ function AgentCard({
       </AgentLink>
       <div className="relative empty:hidden">{actions}</div>
     </li>
-  );
-}
-
-/** What can be done to get the agent ready: at most one blue button, or the run under way. */
-function SetupActions({
-  agent,
-  setups,
-  select,
-  card = false,
-}: {
-  agent: Agent;
-  setups: Setups;
-  select: (selection: Selection) => void;
-  card?: boolean;
-}) {
-  const check = agent.state === "unknown" && (
-    <Button onClick={() => listAgents(setups.source, true, true)}>Check again</Button>
-  );
-  if (setups.status === "unsupported") return check;
-  const run = setups.active().find((item) => item.summary.agent === agent.id);
-  if (run) {
-    const { action } = run.summary;
-    const label = action === "install" ? "Installing…" : "Signing in…";
-    return <Button onClick={() => select({ agent, action, run })}>{label}</Button>;
-  }
-  const { install, signIn } = offers(agent);
-  function start(action: Action, label: string, needed: boolean) {
-    const reason = setups.reason(agent.id, action);
-    return (
-      <div className="flex items-center" title={reason ?? undefined}>
-        <Button
-          variant={needed ? "primary" : "default"}
-          className={cx(card && "bg-transparent! text-accent!")}
-          disabled={!!reason}
-          onClick={() => select({ agent, action })}
-          aria-label={titleFor(agent, action)}
-        >
-          {label}
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <>
-      {check}
-      {install &&
-        (install.command ? (
-          start(
-            "install",
-            agent.state === "outdated" ? "Update" : "Install",
-            agent.state === "outdated",
-          )
-        ) : (
-          <a className="text-small underline" href={install.docs} target="_blank" rel="noreferrer">
-            How to install {agent.name}
-          </a>
-        ))}
-      {signIn &&
-        agent.state !== "ready" &&
-        start("signIn", "Sign in", agent.state === "signed-out")}
-    </>
   );
 }
 

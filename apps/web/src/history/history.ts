@@ -8,7 +8,11 @@ export type View =
   | { kind: "coming-soon"; feature: ComingSoonFeature }
   | { kind: "schedules"; machine: string; id?: string }
   | { kind: "new" }
-  | { kind: "start" }
+  | {
+      kind: "start";
+      /** Whether every step shows, also one that had nothing to do at the first look. */
+      all?: true;
+    }
   | { kind: "session"; id: string };
 
 export interface ViewHistory {
@@ -50,6 +54,11 @@ export function currentView(history: ViewHistory): View {
   return history.views[history.index]!;
 }
 
+/** The view a person sees behind what is open. Getting started lies over the view before it. */
+export function seenView({ views, index }: ViewHistory): View {
+  return views.slice(0, index + 1).findLast((view) => view.kind !== "start") ?? newView;
+}
+
 /** Shows a view. The views ahead are dropped, and the oldest past the limit. */
 export function withView(history: ViewHistory, view: View): ViewHistory {
   if (sameView(currentView(history), view)) return history;
@@ -88,6 +97,15 @@ export function withoutMissing(
     if (current) index = views.length - 1;
   });
   return { views, index };
+}
+
+/** Shows the view that Getting started lies over, and leaves no way back to Getting started. */
+export function withoutStart(history: ViewHistory): ViewHistory {
+  const others = (views: readonly View[]) => views.filter((view) => view.kind !== "start");
+  const views = others(history.views);
+  if (views.length === history.views.length) return history;
+  const index = others(history.views.slice(0, history.index + 1)).length - 1;
+  return index < 0 ? { views: [newView, ...views], index: 0 } : { views, index };
 }
 
 let visit = 0;
@@ -172,6 +190,10 @@ export function dropMissingViews(
   keepForge?: (view: ForgeView) => boolean,
 ) {
   publish((current) => withoutMissing(current, exists, keepForge));
+}
+
+export function closeStart() {
+  publish(withoutStart);
 }
 
 export function resetHistory() {

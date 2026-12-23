@@ -3,9 +3,11 @@ import {
   currentView,
   historyLimit,
   initialHistory,
+  seenView,
   withBack,
   withForward,
   withoutMissing,
+  withoutStart,
   withView,
   type View,
   type ViewHistory,
@@ -66,6 +68,16 @@ describe("history of views", () => {
       views: [fresh, open("a"), fresh],
       index: 2,
     });
+  });
+
+  test("Getting started lies over the view before it, and closing it leaves no way back to it", () => {
+    const start: View = { kind: "start" };
+    const history = through(open("a"), start);
+    expect(currentView(history)).toEqual(start);
+    expect(seenView(history)).toEqual(open("a"));
+    expect(withoutStart(history)).toEqual({ views: [fresh, open("a")], index: 1 });
+    expect(withoutStart(through(open("a")))).toEqual(through(open("a")));
+    expect(withoutStart({ views: [start], index: 0 })).toEqual({ views: [fresh], index: 0 });
   });
 
   test("with every other view removed, there is nowhere to go", () => {

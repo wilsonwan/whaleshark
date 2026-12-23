@@ -111,6 +111,7 @@ private val notHere =
         "notify.automation",
         "notify.badge",
         "shown.notes",
+        "gettingStarted.step",
     )
 
 /** Settings of the shared list that this app keeps outside the classes of [stateNames]. */

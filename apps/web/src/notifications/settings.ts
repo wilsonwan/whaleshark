@@ -1,4 +1,6 @@
-import { readSavedSetting } from "../saved-settings/store";
+import { savedSettings } from "@whaleshark/protocol";
+import { useState } from "react";
+import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 import type { DesktopNotifications } from "./desktop";
 import type { Kind, Setting } from "./display";
 
@@ -39,4 +41,40 @@ export function notificationSupport(desktop: DesktopNotifications | undefined) {
     support.set(desktop, store);
   }
   return store;
+}
+
+export function sendTestNotification(desktop: DesktopNotifications | undefined) {
+  void desktop?.show({
+    key: "test",
+    title: "Whaleshark",
+    body: "Notifications are working",
+    silent: false,
+    urgency: "normal",
+  });
+}
+
+/**
+ * Whether any kind of notification is on, and a function that turns all of them on or off. Turned
+ * on again, each kind gets back what it had while the caller was shown, or else its default.
+ */
+export function useAlertsOn() {
+  const [approval, setApproval] = useSavedSetting("notify.approval");
+  const [question, setQuestion] = useSavedSetting("notify.question");
+  const [finished, setFinished] = useSavedSetting("notify.finished");
+  const [failed, setFailed] = useSavedSetting("notify.failed");
+  const [automation, setAutomation] = useSavedSetting("notify.automation");
+  const [before, setBefore] = useState<Record<Kind, Setting> | null>(null);
+  const now = { approval, question, finished, failed, automation };
+  const on = Object.values(now).some((alert) => alert !== "off");
+  function turn(next: boolean) {
+    if (!next) setBefore(now);
+    const choose = (kind: Kind): Setting =>
+      next ? (before?.[kind] ?? savedSettings[`notify.${kind}`].initial) : "off";
+    setApproval(choose("approval"));
+    setQuestion(choose("question"));
+    setFinished(choose("finished"));
+    setFailed(choose("failed"));
+    setAutomation(choose("automation"));
+  }
+  return [on, turn] as const;
 }

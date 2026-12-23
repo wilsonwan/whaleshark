@@ -24,6 +24,15 @@ export const modeSummaries: Record<PermissionMode, string> = {
   "full-access": "the agent acts without asking first",
 };
 
+/** What happens in a mode, as one sentence that stands by itself. The Android app says the same. */
+export const modeSentences: Record<PermissionMode, string> = {
+  ask: "You approve every command and every change.",
+  "accept-edits": "Changes files in the project without asking, and asks before most else.",
+  auto: "The agent decides when to ask you.",
+  "full-access":
+    "Runs commands and changes files without asking. Quickest, and right for a project you can restore with Git.",
+};
+
 export const isPermissionMode = (mode: string): mode is PermissionMode =>
   (permissionModes as readonly string[]).includes(mode);
 
