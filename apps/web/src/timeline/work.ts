@@ -1,0 +1,165 @@
+import type { TimelineItem, ToolCall } from "./model";
+import type { ReaderRow, RequestRow } from "./reader";
+import { endedWords, toolSubject, toolVerb } from "./tools";
+import { count } from "../ui/count";
+
+export type StepRow = Extract<ReaderRow, { kind: "entry" | "files" }>;
+
+/** The steps between two texts, which show as one line that opens. */
+export interface WorkRow {
+  kind: "work";
+  steps: readonly StepRow[];
+}
+
+export type TimelineRow = ReaderRow | RequestRow | WorkRow;
+
+const isStep = (row: ReaderRow | RequestRow): row is StepRow =>
+  row.kind === "files" ||
+  (row.kind === "entry" && (row.item.kind === "tool" || row.item.kind === "thinking"));
+
+export function groupWork(rows: ReadonlyArray<ReaderRow | RequestRow>): TimelineRow[] {
+  const grouped: TimelineRow[] = [];
+  let steps: StepRow[] = [];
+  for (const row of rows) {
+    if (!isStep(row)) {
+      steps = [];
+      grouped.push(row);
+      continue;
+    }
+    if (steps.length === 0) grouped.push({ kind: "work", steps });
+    steps.push(row);
+  }
+  return grouped;
+}
+
+export const itemsOf = (step: StepRow): readonly TimelineItem[] =>
+  step.kind === "files" ? step.calls : [step.item];
+
+const callsOf = (steps: readonly StepRow[]) =>
+  steps.flatMap(itemsOf).filter((item): item is ToolCall => item.kind === "tool");
+
+const fileName = (path: string) => path.split(/[\\/]/).at(-1)!;
+
+const hasFailed = ({ tool, status }: ToolCall) =>
+  status === "failed" ||
+  (tool.kind === "command" && status === "done" && tool.exitCode !== null && tool.exitCode !== 0);
+
+/** What a step works on, by which a later try of the same is known. */
+function subjectsOf({ tool }: ToolCall): string[] {
+  switch (tool.kind) {
+    case "edit":
+      return tool.changes.map((change) => change.path);
+    case "command":
+      return [tool.command];
+    default:
+      return [
+        toolSubject(tool)
+          .map((part) => part.text)
+          .join(""),
+      ];
+  }
+}
+
+/**
+  The failed steps that matter: not a look that found nothing, and not one that a later step of
+  the same work made good.
+*/
+export function failedSteps(steps: readonly StepRow[]): StepRow[] {
+  const calls = callsOf(steps);
+  const matters = (call: ToolCall) => {
+    if (!hasFailed(call) || ["read", "search", "fetch"].includes(call.tool.kind)) return false;
+    const later = calls.slice(calls.indexOf(call) + 1);
+    return !subjectsOf(call).every((subject) =>
+      later.some(
+        (next) =>
+          next.tool.kind === call.tool.kind &&
+          next.status === "done" &&
+          !hasFailed(next) &&
+          subjectsOf(next).includes(subject),
+      ),
+    );
+  };
+  return steps.filter((step) => callsOf([step]).some(matters));
+}
+
+const counted = (n: number, one: string, many: string) =>
+  n === 1 ? one : many.replace("#", count(n));
+
+/** What the steps did, in the order they first did it: "Ran 2 commands, edited a file". */
+export function workWords(steps: readonly StepRow[]): string {
+  const done = new Map<string, Set<string>>();
+  const note = (what: string, name: string) =>
+    done.set(what, (done.get(what) ?? new Set()).add(name));
+  for (const call of callsOf(steps)) {
+    const { tool, status, id } = call;
+    if (status === "running") continue;
+    if (endedWords[status]) note(status, id);
+    else if (status === "failed" && tool.kind !== "command") note("failed", id);
+    else if (tool.kind === "edit") for (const { path } of tool.changes) note("edit", path);
+    else if (tool.kind === "read") note("read", tool.path);
+    else if (tool.kind === "other") {
+      note("other", id);
+      note("names", tool.name);
+    } else note(tool.kind, id);
+  }
+  const names = done.get("names");
+  const parts = [...done].flatMap(([what, { size }]) => {
+    switch (what) {
+      case "command":
+        return counted(size, "ran a command", "ran # commands");
+      case "edit":
+        return counted(size, "edited a file", "edited # files");
+      case "read":
+        return counted(size, "read a file", "read # files");
+      case "search":
+        return counted(size, "searched once", "searched # times");
+      case "fetch":
+        return counted(size, "fetched a page", "fetched # pages");
+      case "other":
+        return names!.size === 1 ? `used ${[...names!][0]}` : `used ${count(size)} tools`;
+      case "names":
+        return [];
+      default:
+        return counted(size, `1 step ${what}`, `# steps ${what}`);
+    }
+  });
+  const words = parts.join(", ") || "thought";
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export interface Activity {
+  verb: string;
+  subject: string;
+  /** How many other steps run beside it. */
+  others: number;
+  /** When it started, in milliseconds since the epoch. */
+  start: number;
+}
+
+/** The step that runs now, or null when none does. */
+export function activityOf(steps: readonly StepRow[]): Activity | null {
+  const running = callsOf(steps).filter((call) => call.status === "running");
+  const call = running.at(-1);
+  if (call) {
+    const { tool, time } = call;
+    const verb = toolVerb(tool, "running");
+    const subject =
+      tool.kind === "edit"
+        ? tool.changes.map((change) => fileName(change.path)).join(", ")
+        : tool.kind === "read"
+          ? fileName(tool.path)
+          : toolSubject(tool)
+              .map((part) => part.text)
+              .join("");
+    return { verb, subject, others: running.length - 1, start: time };
+  }
+  const last = steps.at(-1);
+  const item = last && itemsOf(last).at(-1);
+  return item?.kind === "thinking" && item.streaming
+    ? { verb: "Thinking", subject: "", others: 0, start: item.time }
+    : null;
+}
+
+/** Whether opening the line would show more than it says. */
+export const hasMore = (steps: readonly StepRow[]) =>
+  steps.flatMap(itemsOf).some((item) => item.kind !== "thinking" || item.text !== "");

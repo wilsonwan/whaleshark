@@ -895,12 +895,13 @@ describe("dictating an answer", () => {
 });
 
 describe("a card out of view", () => {
-  test("a button says what is asked and goes to it, and is gone while the card is in view", async () => {
+  test("a button says what is asked and goes to it, and is gone while its choices are in view", async () => {
     let top = 900;
     const measure = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
         if (this.matches("[data-request-card]")) return new DOMRect(0, top, 500, 200);
+        if (this.matches("[data-card-actions]")) return new DOMRect(0, top + 160, 500, 40);
         if (this.matches('[aria-label="Conversation"]')) return new DOMRect(0, 0, 800, 600);
         return new DOMRect();
       });
@@ -913,8 +914,17 @@ describe("a card out of view", () => {
     await user.click(away()!);
     expect(document.activeElement).toBe(card("Run this command?"));
     expect(away()).toBeNull();
-    top = -150;
-    fireEvent.scroll(screen.getByRole("region", { name: "Conversation" }));
+    const scrolledTo = (next: number) => {
+      top = next;
+      fireEvent.scroll(screen.getByRole("region", { name: "Conversation" }));
+    };
+    scrolledTo(-100);
+    expect(away()).toBeNull();
+    scrolledTo(-190);
     expect(away()).toBeTruthy();
+    scrolledTo(450);
+    expect(away()).toBeTruthy();
+    scrolledTo(400);
+    expect(away()).toBeNull();
   });
 });

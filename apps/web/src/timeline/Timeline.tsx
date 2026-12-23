@@ -32,6 +32,15 @@ import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { TimelineEntry, WorkingIndicator } from "./Items";
 import { MessageList } from "./MessageList";
 import { RequestButton } from "./RequestButton";
+import { WorkLine } from "./WorkLine";
+import {
+  activityOf,
+  failedSteps,
+  groupWork,
+  itemsOf,
+  type StepRow,
+  type TimelineRow,
+} from "./work";
 import { useFeed, useSubagentStop } from "./use-feed";
 
 const intentWindow = 250;
@@ -62,14 +71,18 @@ const bodyOf = (entry: HTMLElement) => entry.querySelector<HTMLElement>("[data-b
 const writingIn = (target: EventTarget | null) =>
   target instanceof Element && target.closest("input, textarea, [role=radio]") !== null;
 
-/** Which way the request is when it is not in view, whole or as much of it as fits. */
+const requestCardIn = (scroller: HTMLElement) =>
+  scroller.querySelector<HTMLElement>("[data-request-card]");
+
+/** Which way the request is answered, when its choices are not in view. */
 function wayToRequest(scroller: HTMLElement): "up" | "down" | null {
-  const card = scroller.querySelector("[data-request-card]")?.getBoundingClientRect();
+  const card = requestCardIn(scroller);
   if (!card) return null;
+  const actions = card.querySelector("[data-card-actions]")?.getBoundingClientRect();
+  const choices = actions?.height ? actions : card.getBoundingClientRect();
   const view = scroller.getBoundingClientRect();
-  const shown = Math.min(card.bottom, view.bottom) - Math.max(card.top, view.top);
-  if (shown >= Math.min(card.height, view.height) - 1) return null;
-  return card.top < view.top ? "up" : "down";
+  if (choices.top < view.top - 1) return "up";
+  return choices.bottom > view.bottom + 1 ? "down" : null;
 }
 
 const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
@@ -122,6 +135,26 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const rows = useMemo(
     () => withRequest(readerRows(items, reader.mode, active, names), requestSeq),
     [items, reader.mode, active, names, requestSeq],
+  );
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const toggleWork = (steps: readonly StepRow[], open: boolean) =>
+    keepInPlace(() =>
+      setToggled((map) => {
+        const next = new Map(map);
+        for (const { id } of steps.flatMap(itemsOf)) next.set(id, open);
+        return next;
+      }),
+    );
+  const opensWork = (steps: readonly StepRow[]) => {
+    const items = steps.flatMap(itemsOf);
+    const chosen = items.find((item) => toggled.has(item.id));
+    return chosen
+      ? toggled.get(chosen.id)!
+      : reader.reasoning && items.some((item) => item.kind === "thinking" && item.text !== "");
+  };
+  const shown = useMemo(
+    () => (reader.mode === "Balanced" ? groupWork(rows) : rows),
+    [reader.mode, rows],
   );
   const asking = rows.find((row) => row.kind === "request")?.item;
   const known =
@@ -392,19 +425,23 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     scrollTo(seq, targetMargin);
     setTarget(seq);
   };
+  const goToRequest = () => {
+    const element = scroller.current;
+    const card = element && requestCardIn(element);
+    if (requestSeq === undefined || !card) return;
+    const spare = element.getBoundingClientRect().height - card.getBoundingClientRect().height;
+    scrollTo(requestSeq, Math.min(requestMargin, spare));
+  };
   const showRequest = () => {
-    if (requestSeq === undefined) return;
-    scrollTo(requestSeq, requestMargin);
-    content.current
-      ?.querySelector<HTMLElement>("[data-request-card]")
-      ?.focus({ preventScroll: true });
+    goToRequest();
+    if (scroller.current) requestCardIn(scroller.current)?.focus({ preventScroll: true });
   };
   const opened = useRef(false);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!loaded || opened.current || !element) return;
     opened.current = true;
-    if (requestSeq !== undefined && wayToRequest(element)) scrollTo(requestSeq, requestMargin);
+    if (wayToRequest(element)) goToRequest();
   });
 
   const jumpToLatest = () => {
@@ -432,6 +469,9 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     [follow],
   );
 
+  const last = items.findLast((item) => item.kind === "user" || item.kind === "agent")?.seq;
+  const since = items.findLast((item) => item.kind === "user")?.time;
+  const endsInWork = shown.at(-1)?.kind === "work";
   const busy =
     reader.mode !== "Minimal" &&
     items.some(
@@ -440,8 +480,99 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         ((item.kind === "agent" || item.kind === "thinking") && item.streaming),
     );
   const indicator =
-    working && (!busy || session.hold) ? <WorkingIndicator hold={session.hold} now={now} /> : null;
+    session.hold || (working && !busy && !endsInWork) ? (
+      <WorkingIndicator hold={session.hold} now={now} since={since} />
+    ) : null;
   const dot = newestAtStop !== null && newest > newestAtStop;
+
+  function showStep(row: StepRow, { alone = false, quiet = false } = {}) {
+    const full = reader.mode === "Full" || alone;
+    if (row.kind === "files") {
+      const first = row.calls[0]!;
+      return (
+        <div
+          key={"files:" + first.id}
+          data-seq={first.seq}
+          className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
+        >
+          <FileActivity key={reader.mode} calls={row.calls} full={full} quiet={quiet} />
+        </div>
+      );
+    }
+    const { item, tight, divider } = row;
+    return (
+      <Fragment key={"entry:" + item.id}>
+        {divider && (
+          <p className="truncate text-center text-meta text-muted">
+            <Revealed text={divider} />
+          </p>
+        )}
+        <TimelineEntry
+          key={
+            item.kind === "thinking"
+              ? String(reader.reasoning)
+              : item.kind === "tool"
+                ? reader.mode
+                : item.id
+          }
+          item={item}
+          tight={tight}
+          now={now}
+          full={full}
+          quiet={quiet}
+          reasoning={reader.reasoning}
+          target={item.seq === target}
+          last={item.seq === last}
+        />
+      </Fragment>
+    );
+  }
+
+  function showWork(steps: readonly StepRow[], lastRow: boolean) {
+    const open = opensWork(steps);
+    const kept = open ? steps : failedSteps(steps);
+    return (
+      <Fragment key={"work:" + itemsOf(steps[0]!)[0]!.id}>
+        <WorkLine
+          steps={steps}
+          live={
+            session.state === "working" && !session.hold && (lastRow || activityOf(steps) !== null)
+          }
+          since={since}
+          open={open}
+          onToggle={() => toggleWork(steps, !open)}
+        />
+        {kept.map((step) =>
+          showStep({ ...step, tight: true }, { alone: open && steps.length === 1, quiet: !open }),
+        )}
+      </Fragment>
+    );
+  }
+
+  function showRow(row: TimelineRow, index: number) {
+    switch (row.kind) {
+      case "request":
+        return (
+          request && (
+            <div key={`request:${request.id}:${row.seq}`} data-seq={row.seq} className="min-w-0">
+              <RequestCard session={session} request={request} known={known} />
+            </div>
+          )
+        );
+      case "changes":
+        return (
+          <EditCards
+            key={`changes:${row.edits[0]!.id}:${reader.mode}`}
+            edits={row.edits}
+            full={reader.mode === "Full"}
+          />
+        );
+      case "work":
+        return showWork(row.steps, index === shown.length - 1);
+      default:
+        return showStep(row);
+    }
+  }
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -453,7 +584,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             title="Jump to latest"
             aria-label="Jump to latest"
             aria-description={dot ? "New activity below" : undefined}
-            className="timeline-jump floating-layer relative z-10 flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-small whitespace-nowrap text-primary @min-[960px]:absolute @min-[960px]:bottom-4 @min-[960px]:left-[calc(50%+406px)] hover:bg-hover active:bg-accent-soft motion-safe:active:scale-[0.97]"
+            className="timeline-jump floating-layer relative z-10 flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-small whitespace-nowrap text-primary @min-[960px]:absolute @min-[960px]:bottom-4 @min-[960px]:left-[calc(50%+366px)] @min-[1340px]:left-[calc(50%+446px)] hover:bg-hover active:bg-accent-soft motion-safe:active:scale-[0.97]"
           >
             <ArrowDown aria-hidden className="size-3.5 stroke-[1.75]" />
             <span data-label>Jump to latest</span>
@@ -502,7 +633,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             key="column"
             ref={content}
             data-column
-            className="mx-auto flex w-full max-w-[calc(780px+32px)] min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6"
+            className="conversation-column mx-auto flex w-full min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6"
           >
             {view.loadingOlder ? (
               <p className="flex items-center justify-center gap-1.5 text-small text-muted">
@@ -517,71 +648,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                     <QuoteContext.Provider value={canQuote ? quote : null}>
                       <ReadingSession.Provider value={reading}>
                         <SubagentStopContext.Provider value={stop}>
-                          {rows.map((row) => {
-                            if (row.kind === "request")
-                              return (
-                                request && (
-                                  <div
-                                    key={`request:${request.id}:${row.seq}`}
-                                    data-seq={row.seq}
-                                    className="min-w-0"
-                                  >
-                                    <RequestCard
-                                      session={session}
-                                      request={request}
-                                      known={known}
-                                    />
-                                  </div>
-                                )
-                              );
-                            if (row.kind === "changes")
-                              return (
-                                <EditCards key={"changes:" + row.edits[0]!.id} edits={row.edits} />
-                              );
-                            if (row.kind === "files") {
-                              const first = row.calls[0]!;
-                              return (
-                                <div
-                                  key={"files:" + first.id}
-                                  data-seq={first.seq}
-                                  className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
-                                >
-                                  <FileActivity
-                                    key={reader.mode}
-                                    calls={row.calls}
-                                    full={reader.mode === "Full"}
-                                  />
-                                </div>
-                              );
-                            }
-                            const { item, tight, divider } = row;
-                            return (
-                              <Fragment key={"entry:" + item.id}>
-                                {divider && (
-                                  <div className="flex items-center gap-3 text-meta text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
-                                    <span className="max-w-[80%] truncate">
-                                      <Revealed text={divider} />
-                                    </span>
-                                  </div>
-                                )}
-                                <TimelineEntry
-                                  key={
-                                    item.kind === "thinking"
-                                      ? String(reader.reasoning)
-                                      : item.kind === "tool"
-                                        ? reader.mode
-                                        : item.id
-                                  }
-                                  item={item}
-                                  tight={tight}
-                                  now={now}
-                                  full={reader.mode === "Full"}
-                                  reasoning={reader.reasoning}
-                                  target={item.seq === target}
-                                />
-                              </Fragment>
-                            );
-                          })}
+                          {shown.map(showRow)}
                         </SubagentStopContext.Provider>
                       </ReadingSession.Provider>
                     </QuoteContext.Provider>

@@ -402,6 +402,11 @@ describe("a compaction line", () => {
   });
 });
 
+const openWork = (region: HTMLElement) =>
+  region
+    .querySelectorAll<HTMLElement>('[data-work][aria-expanded="false"]')
+    .forEach((line) => fireEvent.click(line));
+
 describe("edit cards", () => {
   const lines = (added: number, removed: number): Hunk => ({
     oldStart: 1,
@@ -435,7 +440,7 @@ describe("edit cards", () => {
   ];
   const cards = (list = changes) =>
     render(
-      <EditCards edits={[toolItem(1, { kind: "edit", changes: list }, "done") as EditCall]} />,
+      <EditCards full edits={[toolItem(1, { kind: "edit", changes: list }, "done") as EditCall]} />,
     );
   const paths = () => [...article().querySelectorAll("bdi")].map((path) => path.textContent);
   const file = (name: RegExp) => screen.getByRole("button", { name });
@@ -462,6 +467,15 @@ describe("edit cards", () => {
     expect(file(/^packages/).textContent).toBe("packages/ssh/src/tunnel.ts+48−12");
     expect(file(/^src\/retry/).title).toBe("src/retry.ts → src/backoff.ts");
     await userEvent.click(screen.getByRole("button", { name: "Show fewer files" }));
+    expect(paths()).toHaveLength(4);
+  });
+
+  test("starts as one line that opens the files", async () => {
+    render(<EditCards edits={[toolItem(1, { kind: "edit", changes }, "done") as EditCall]} />);
+    const line = screen.getByRole("button");
+    expect(line.textContent).toBe("6 files changed+50−19");
+    expect(paths()).toEqual([]);
+    await userEvent.click(line);
     expect(paths()).toHaveLength(4);
   });
 
@@ -566,7 +580,10 @@ describe("edit cards", () => {
     ];
     render(
       <SessionFolderProvider value="/work/notes">
-        <EditCards edits={[toolItem(1, { kind: "edit", changes: list }, "done") as EditCall]} />
+        <EditCards
+          full
+          edits={[toolItem(1, { kind: "edit", changes: list }, "done") as EditCall]}
+        />
       </SessionFolderProvider>,
     );
     expect(paths()).toEqual([
@@ -592,7 +609,7 @@ describe("edit cards", () => {
         hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: "new line" }] }],
       })),
     }) as EditCall;
-    render(<EditCards edits={[edit, edit]} />);
+    render(<EditCards full edits={[edit, edit]} />);
     expect(screen.getByText("5 files changed")).toBeTruthy();
     expect(screen.getByText("+10")).toBeTruthy();
     expect(screen.queryByText("src/4.ts")).toBeNull();
@@ -933,7 +950,9 @@ describe("items from the server", () => {
   test("a diff's closing note counts the lines the server dropped", async () => {
     const user = userEvent.setup();
     const short = { ...addedFile("a.txt", ["one", "two"]), linesOmitted: 1240 };
-    render(<EditCards edits={[toolItem(1, { kind: "edit", changes: [short] }) as EditCall]} />);
+    render(
+      <EditCards full edits={[toolItem(1, { kind: "edit", changes: [short] }) as EditCall]} />,
+    );
     expect(screen.getByText("Partial")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /^a.txt/ }));
     expect(screen.getByText("1,240 lines not shown")).toBeTruthy();
@@ -946,7 +965,7 @@ describe("items from the server", () => {
       changes: [addedFile("a.txt", ["one"])],
       changesOmitted: 3,
     }) as EditCall;
-    const { unmount } = render(<EditCards edits={[edit]} />);
+    const { unmount } = render(<EditCards full edits={[edit]} />);
     const group = screen.getByRole("button", { name: /^1 file changed/ });
     const panel = document.getElementById(group.getAttribute("aria-controls")!)!;
     expect(panel.lastElementChild!.textContent).toBe(note);
@@ -1614,14 +1633,14 @@ describe("the timeline in the app", () => {
       ],
     };
 
-    test("a message from a script grows as versions arrive, with Running below it while the session works", async () => {
+    test("a message from a script grows as versions arrive, with Working below it while the session works", async () => {
       setUp({
         items: [userDraft("u1")],
         sessions: [session("a", { state: "working" })],
         scripts: [script],
       });
       const region = await open();
-      expect(within(region).getByText("Running")).toBeTruthy();
+      expect(within(region).getByText("Working")).toBeTruthy();
       await act(() => vi.advanceTimersByTimeAsync(166));
       expect(within(region).getByRole("article", { name: "Codex" }).textContent).toContain(
         "Streaming",
@@ -1630,7 +1649,7 @@ describe("the timeline in the app", () => {
       const message = within(region).getByRole("article", { name: "Codex" });
       expect(message.querySelector("strong")?.textContent).toBe("bits");
       await act(() => vi.advanceTimersByTimeAsync(100));
-      expect(within(region).queryByText("Running")).toBeNull();
+      expect(within(region).queryByText("Working")).toBeNull();
     });
   });
 
@@ -1807,6 +1826,7 @@ describe("the timeline in the app", () => {
       source.write("a", { kind: "notice", id: "n2", time: T0, text: "Second" });
       await nextFrame();
       expect(region.scrollTop).toBe(400);
+      openWork(region);
       expect(
         [...region.querySelectorAll("[data-seq]")].map((row) => row.getAttribute("data-seq")),
       ).toEqual(["1", "2", "4"]);
@@ -1818,7 +1838,6 @@ describe("the timeline in the app", () => {
       const line = within(region).getByRole("button", { name: /show_message.*Check/ });
       expect(line.querySelector('[data-status="done"]')).toBeTruthy();
       expect(line.textContent).toContain("0.4s");
-      fireEvent.click(line);
       const details = within(region).getByRole("region", { name: "Details" });
       expect(details.textContent).toBe("scrubbedEarlier output not shownFinished");
     });
@@ -2111,7 +2130,7 @@ describe("the timeline in the app", () => {
     const toolLine = (region: HTMLElement, name: string) =>
       articles(region).find((item) => itemName(item) === name)!;
 
-    test("show as lines at their place, with a card of the changes after the answer", async () => {
+    test("show as lines at their place, in one line that opens, with the changes after the answer", async () => {
       setUp({
         items: [
           userDraft("u1", "Go"),
@@ -2121,6 +2140,10 @@ describe("the timeline in the app", () => {
         ],
       });
       const region = await open();
+      expect(articles(region).map(itemName)).toEqual(["You", "Claude Code", "1 file changed+1"]);
+      const work = within(region).getByRole("button", { name: "Read a file, edited a file" });
+      expect(work.getAttribute("aria-expanded")).toBe("false");
+      act(() => work.click());
       expect(articles(region).map(itemName)).toEqual([
         "You",
         "Reada.ts",
@@ -2128,6 +2151,69 @@ describe("the timeline in the app", () => {
         "Claude Code",
         "1 file changed+1",
       ]);
+    });
+
+    test("a failed step shows while the work is closed, until a later try of it passes", async () => {
+      const { source } = setUp({
+        items: [
+          userDraft("u1"),
+          toolDraft("c1", command("pnpm test", "bad", 1), "failed"),
+          toolDraft("e1", edit),
+        ],
+      });
+      const region = await open();
+      const failed = () => within(region).queryByRole("button", { name: /pnpm test, failed/ });
+      expect(failed()!.getAttribute("aria-expanded")).toBe("false");
+      expect(within(region).queryByRole("button", { name: /^Edit/ })).toBeNull();
+      act(() => void source.write("a", toolDraft("c2", command("pnpm test", "ok"))));
+      await nextFrame();
+      expect(failed()).toBeNull();
+    });
+
+    test("work that was opened stays open when earlier steps join it", async () => {
+      const steps = Array.from({ length: 60 }, (_, index) =>
+        toolDraft(`c${index}`, command(`step ${index}`, "ok")),
+      );
+      setUp({ items: steps });
+      const region = await open();
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      openWork(region);
+      fireEvent.wheel(region, { deltaY: -100 });
+      fireEvent.scroll(region);
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      const work = within(region).getByRole("button", { name: "Ran 60 commands" });
+      expect(work.getAttribute("aria-expanded")).toBe("true");
+      expect(toolLine(region, "Ran step 0, done, 0.4s")).toBeTruthy();
+    });
+
+    test("only the newest message always shows its time and buttons", async () => {
+      setUp({ items: [userDraft("u1"), agentDraft("a1", "One"), agentDraft("a2", "Two")] });
+      const region = await open();
+      const hides = [...region.querySelectorAll("[data-meta]")].map((meta) =>
+        meta.className.includes("opacity-0"),
+      );
+      expect(hides).toEqual([true, true, false]);
+    });
+
+    test("a limit that stopped a turn is one line that opens what the agent said", async () => {
+      setUp({
+        items: [
+          userDraft("u1"),
+          {
+            id: "t1",
+            kind: "turn-end",
+            outcome: "failed",
+            error: "Weekly limit reached",
+            limit: { resetsAt: null },
+            time: T0,
+          },
+        ],
+      });
+      const region = await open();
+      const line = within(region).getByRole("button", { name: /^A usage limit stopped this turn/ });
+      expect(within(region).queryByText("Weekly limit reached")).toBeNull();
+      act(() => line.click());
+      expect(within(region).getByText("Weekly limit reached")).toBeTruthy();
     });
 
     test("a running command from a script grows its output, then shows done", async () => {
@@ -2157,10 +2243,11 @@ describe("the timeline in the app", () => {
       setUp({ sessions: [session("a", { state: "working" })], scripts: [script] });
       const region = await open();
       await act(() => vi.advanceTimersByTimeAsync(116));
+      const work = within(region).getByRole("button", { name: "Running pnpm build" });
+      expect(work.textContent).toContain("0.0s");
+      act(() => work.click());
       expect(toolLine(region, "Running pnpm build, running")).toBeTruthy();
       await act(() => vi.advanceTimersByTimeAsync(100));
-      const button = within(region).getByRole("button", { name: "Running pnpm build, running" });
-      act(() => button.click());
       const output = () => region.querySelector("[data-output]")!.textContent;
       expect(output()).toBe("one");
       await act(() => vi.advanceTimersByTimeAsync(100));
@@ -2172,6 +2259,7 @@ describe("the timeline in the app", () => {
       expect(done.querySelector("[data-status]")!.getAttribute("data-status")).toBe("done");
 
       await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(within(region).getByRole("button", { name: "Editing a.ts" })).toBe(work);
       const editing = within(region).getByRole("button", { name: /^Edit ?a.ts/ });
       expect(editing.querySelector("[data-status]")!.getAttribute("data-status")).toBe("running");
       await act(() => vi.advanceTimersByTimeAsync(500));
@@ -2230,7 +2318,7 @@ describe("the timeline in the app", () => {
       const { source } = setUp({ items });
       let region = await open();
       const button = () => within(region).getByRole("button", { name: /pnpm test/ });
-      act(() => button().click());
+      openWork(region);
       expect(button().getAttribute("aria-expanded")).toBe("true");
       act(
         () =>
@@ -2248,7 +2336,8 @@ describe("the timeline in the app", () => {
 
       await act(async () => showView({ kind: "new" }));
       region = await open();
-      expect(button().getAttribute("aria-expanded")).toBe("false");
+      expect(region.querySelector("[data-output]")).toBeNull();
+      expect(region.querySelector("[data-work]")!.getAttribute("aria-expanded")).toBe("false");
     });
 
     test("opening details when everything fits keeps following, and when it does not, keeps the line in place and stops following", async () => {
@@ -2260,6 +2349,7 @@ describe("the timeline in the app", () => {
         ],
       });
       const region = await open();
+      openWork(region);
       const sizes = { scrollHeight: 400, clientHeight: 500 };
       fakeScroll(region, sizes);
       act(() =>
@@ -2323,10 +2413,15 @@ describe("the timeline in the app", () => {
       const shownPaths = () =>
         [...document.querySelectorAll("[data-column] article bdi")].map((path) => path.textContent);
       act(() => showView({ kind: "session", id: "a" }));
-      await waitFor(() => expect(shownPaths()).toEqual(["src/notes.js"]));
+      const changed = async () =>
+        fireEvent.click(await screen.findByRole("button", { name: /^1 file changed/ }));
+      await changed();
+      expect(shownPaths()).toEqual(["src/notes.js"]);
       expect(screen.getByTitle("/work/notes/src/notes.js")).toBeTruthy();
       act(() => showView({ kind: "session", id: "w" }));
-      await waitFor(() => expect(shownPaths()).toEqual(["src/notes.js"]));
+      await waitFor(() => expect(shownPaths()).toEqual([]));
+      await changed();
+      expect(shownPaths()).toEqual(["src/notes.js"]);
       expect(screen.getByTitle(worktreeFolder + "/src/notes.js")).toBeTruthy();
     });
 

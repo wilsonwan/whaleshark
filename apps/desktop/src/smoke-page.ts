@@ -167,6 +167,11 @@ function requestButton(root: ParentNode, text: string): HTMLButtonElement | null
   return [...buttons].find((button) => button.textContent === text) ?? null;
 }
 
+/** Opens the work that shows as one line, so its steps can be read. */
+function openSteps(root: ParentNode) {
+  for (const line of conversationParts(root, '[data-work][aria-expanded="false"]')) line.click();
+}
+
 function ranCount(root: ParentNode, command: string): number {
   const names = [
     ...conversationParts(root, "button[aria-label]").map((line) => line.getAttribute("aria-label")),
@@ -277,6 +282,16 @@ export function defaultTurnMissing(root: ParentNode): string | null {
   const changes = headings.find((line) => /^\d+ files? changed/.test(line.textContent ?? ""));
   if (!changes || !follows(changes, closing)) return "the changed files after the closing message";
   return null;
+}
+
+function finishedTurnMissing(): string | null {
+  openSteps(document);
+  return defaultTurnMissing(document);
+}
+
+function stepsRan(command: string): number {
+  openSteps(document);
+  return ranCount(document, command);
 }
 
 function replyStreaming(root: ParentNode): boolean {
@@ -1035,7 +1050,7 @@ async function checkAgentTools() {
 async function checkSteering() {
   await sendFromComposer("steps");
   await seenOnAnyChange(
-    () => ranCount(document, "pnpm run step-1") === 1,
+    () => stepsRan("pnpm run step-1") === 1,
     "the first step to run",
     turnTimeoutMs,
   );
@@ -1356,8 +1371,8 @@ async function checkSession(step: SmokeChannel["step"]) {
   step("Default turn");
   await sendFromComposer("default");
   await until(
-    () => defaultTurnMissing(document) === null && smokeSessionState(document) === "Done",
-    () => `the conversation to show ${defaultTurnMissing(document) ?? "the session done"}`,
+    () => finishedTurnMissing() === null && smokeSessionState(document) === "Done",
+    () => `the conversation to show ${finishedTurnMissing() ?? "the session done"}`,
     turnTimeoutMs,
   );
   step("Decline secret");
@@ -1368,7 +1383,7 @@ async function checkSession(step: SmokeChannel["step"]) {
   await sendFromComposer("approval");
   await answerRequest("Run this command?", "Allow once");
   await until(
-    () => ranCount(document, approvalCommand) === 1 && smokeSessionState(document) === "Done",
+    () => stepsRan(approvalCommand) === 1 && smokeSessionState(document) === "Done",
     "the approved command to run and the smoke session to be done",
     turnTimeoutMs,
   );
@@ -1380,7 +1395,7 @@ async function checkSession(step: SmokeChannel["step"]) {
       if (requestTitle(document) !== null) {
         throw new Error(`In Full access, the card asked "${requestTitle(document)}"`);
       }
-      return ranCount(document, approvalCommand) === 2 && smokeSessionState(document) === "Done";
+      return stepsRan(approvalCommand) === 2 && smokeSessionState(document) === "Done";
     },
     "the command to run without a request and the smoke session to be done",
     turnTimeoutMs,

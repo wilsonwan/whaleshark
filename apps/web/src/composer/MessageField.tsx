@@ -25,7 +25,7 @@ import { SavedPrompts } from "./SavedPrompts";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useAppearance } from "../theme";
 
-export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
+export const composerColumn = "conversation-column mx-auto w-full shrink-0 px-[16px]";
 
 export type SendLabel = "Send" | "Send now" | "Send when done";
 

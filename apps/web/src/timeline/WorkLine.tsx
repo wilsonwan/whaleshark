@@ -1,0 +1,80 @@
+import { ChevronRight } from "lucide-react";
+import { cx } from "../ui/classes";
+import { Revealed } from "../ui/Revealed";
+import { Elapsed } from "./Jobs";
+import { activityOf, hasMore, workWords, type StepRow } from "./work";
+
+/** Says "Working" and for how long, while no step says more. */
+export function Working({ since }: { since: number | undefined }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-2">
+      Working
+      {since === undefined ? null : (
+        <span aria-hidden>
+          <Elapsed start={since} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The steps between two texts in one line, which opens them below it. */
+export function WorkLine({
+  steps,
+  live,
+  since,
+  open,
+  onToggle,
+}: {
+  steps: readonly StepRow[];
+  /** Whether the agent is at this work now. */
+  live: boolean;
+  /** When the turn started, in milliseconds since the epoch. */
+  since: number | undefined;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const now = live ? activityOf(steps) : null;
+  const words = now ? (
+    <>
+      <span className="min-w-0 truncate">
+        {now.verb}
+        {now.subject ? (
+          <>
+            {" "}
+            <span className="font-code text-meta">
+              <Revealed text={now.subject} />
+            </span>
+          </>
+        ) : null}
+        {now.others ? ` and ${now.others} more` : null}
+      </span>
+      <span aria-hidden>
+        <Elapsed key={now.start} start={now.start} />
+      </span>
+    </>
+  ) : live ? (
+    <Working since={since} />
+  ) : (
+    <span className="min-w-0 truncate">
+      <Revealed text={workWords(steps)} />
+    </span>
+  );
+  const line = "flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 text-small text-muted";
+  if (!hasMore(steps)) return <p className={line}>{words}</p>;
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      data-work=""
+      onClick={onToggle}
+      className={cx(line, "-mx-1.5 rounded-row px-1.5 text-left hover:bg-hover hover:text-primary")}
+    >
+      {words}
+      <ChevronRight
+        aria-hidden
+        className={cx("size-3.5 shrink-0 transition-[rotate]", open && "rotate-90")}
+      />
+    </button>
+  );
+}
