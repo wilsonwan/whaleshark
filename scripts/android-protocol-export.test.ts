@@ -12,6 +12,7 @@ import {
   messageExamples,
   methodExamples,
   protocolMajor,
+  savedSettings,
   sessionStates,
 } from "../packages/protocol/src/index.ts";
 import {
@@ -160,6 +161,14 @@ test("the export holds the major, the limits, the states and every example of ev
   expect(exported.streamFrames.map((bytes: number[]) => bytes[4])).toEqual([3, 4]);
   expect(exported.streamFrames[1]).toEqual([0, 0, 0, 7, 4, 0, 0, 0, 1, 0, 255]);
   expect(exported.machineIcons).toEqual([...machineIcons]);
+  expect(Object.keys(exported.savedSettings)).toEqual(Object.keys(savedSettings));
+  expect(exported.savedSettings.theme).toEqual({
+    belongs: "everywhere",
+    perComputer: false,
+    kind: "one-of",
+    values: ["system", "light", "dark"],
+    initial: "system",
+  });
   expect(exported.sessionStates).toEqual([...sessionStates]);
   expect(Object.keys(exported.messages).sort()).toEqual(Object.keys(messageExamples).sort());
   expect(Object.keys(exported.methods).sort()).toEqual(Object.keys(methodExamples).sort());
