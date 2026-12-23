@@ -4,6 +4,13 @@ import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 
 internal data class ModelChoice(
@@ -69,17 +76,25 @@ internal class ModelLists(private val machine: MachineSessions) {
     private var targets = emptySet<Target>()
     @Volatile private var source: Connected? = null
     private val pending = mutableMapOf<String, MutableSet<Target>>()
+    /** Reads that have to follow the pending one of the same agent, which may be too old. */
+    private val next = mutableMapOf<String, ModelsRefresh?>()
     private val results = mutableStateMapOf<String, SessionResult<List<AgentModel>>>()
+    private val stale = mutableStateMapOf<String, Unit>()
+    private var events: Job? = null
 
     fun current(connection: Connected, agent: String) =
         results[agent]?.takeIf {
             machine.connection === connection &&
                 connection === source &&
-                machine.agents.agent(connection, agent)?.models == true
+                machine.agents.listed(connection)?.find { it.id == agent }?.models == true
         }
 
     fun offered(connection: Connected, agent: String) =
         (current(connection, agent) as? SessionResult.Success)?.value
+
+    /** Whether the shown list of [agent] could not be read again since. */
+    fun outdated(connection: Connected, agent: String) =
+        agent in stale && offered(connection, agent) != null
 
     fun observe() {
         val connection = machine.connection
@@ -87,12 +102,16 @@ internal class ModelLists(private val machine: MachineSessions) {
             source = connection
             targets = emptySet()
             pending.clear()
+            next.clear()
             results.clear()
+            stale.clear()
+            events?.cancel()
+            events = connection?.let(::follow)
         }
         if (connection == null) return
         val agents = machine.agents.current(connection)
         val listed = (agents as? SessionResult.Success)?.value.orEmpty()
-        val next = buildSet {
+        val wanted = buildSet {
             machine.composer?.let { owner ->
                 owner.live(connection)?.let { add(Target(it.agent, session = owner)) }
             }
@@ -104,25 +123,55 @@ internal class ModelLists(private val machine: MachineSessions) {
                 if (agents == null) target in targets
                 else listed.any { it.id == target.agent && it.models }
             }
-        if (next == targets) return
+        if (wanted == targets) return
         for ((agent, readers) in pending) {
-            readers.retainAll(next)
-            if (readers.isNotEmpty()) next.filterTo(readers) { it.agent == agent }
+            readers.retainAll(wanted)
+            if (readers.isNotEmpty()) wanted.filterTo(readers) { it.agent == agent }
         }
-        val added = next - targets
-        targets = next
-        results.keys.retainAll(next.map { it.agent }.toSet())
-        for (target in added) {
-            val known = target.agent in shelf && results[target.agent] is SessionResult.Success
-            if (!known) read(connection, target.agent)
+        val added = wanted - targets
+        targets = wanted
+        val agentsLeft = wanted.map { it.agent }.toSet()
+        results.keys.retainAll(agentsLeft)
+        stale.keys.retainAll(agentsLeft)
+        for ((agent, readers) in added.groupBy { it.agent }) {
+            val opened = readers.any { it.visit == SHELF || it.visit == HELD }
+            read(connection, agent, ModelsRefresh.RECENT.takeIf { opened })
         }
+    }
+
+    /**
+     * The connection reads nothing more while a collector is behind, such as on a busy main thread.
+     */
+    private val changes =
+        machine.link.events
+            .filter { it.name == "agents.modelsChanged" || it.name == "agents.setupChanged" }
+            .buffer(Channel.UNLIMITED)
+            .flowOn(Dispatchers.Unconfined)
+
+    private fun follow(connection: Connected) =
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            changes.collect { event ->
+                if (machine.connection !== connection) return@collect
+                when (event.name) {
+                    "agents.modelsChanged" -> changed(connection, readModelsChange(event.data))
+                    "agents.setupChanged" -> {
+                        val run = readSetupChange(event.data)
+                        if (!run.running) changed(connection, run.agent, run = true)
+                    }
+                }
+            }
+        }
+
+    private fun changed(connection: Connected, agent: String, run: Boolean = false) {
+        if (!run || !machine.setups.listening) machine.agents.update(connection)
+        if (targets.any { it.agent == agent }) readAnew(connection, agent)
     }
 
     private var shelf = emptySet<String>()
 
     /**
      * Also reads the models of these agents, such as for the starred models they hold. A list that
-     * is known already is not read again.
+     * is known already stays while it is read again.
      */
     fun readAlso(agents: Set<String>) {
         if (agents == shelf) return
@@ -143,24 +192,49 @@ internal class ModelLists(private val machine: MachineSessions) {
         }
     }
 
-    fun retry(connection: Connected, agent: String) {
-        if (current(connection, agent) is SessionResult.Failure) read(connection, agent)
+    /** Looks whether an agent that could not run can by now. */
+    fun checkAgents() {
+        machine.connection?.let(machine.agents::update)
     }
 
-    private fun read(connection: Connected, agent: String) {
-        if (agent in pending) return
+    fun retry(connection: Connected, agent: String) {
+        if (current(connection, agent) !is SessionResult.Failure || agent in pending) return
         results.remove(agent)
+        read(connection, agent)
+    }
+
+    /** Reads the models of [agent] again, without what the server keeps. */
+    fun checkAgain(connection: Connected, agent: String) =
+        readAnew(connection, agent, ModelsRefresh.NOW)
+
+    private fun readAnew(connection: Connected, agent: String, refresh: ModelsRefresh? = null) {
+        if (agent in pending) next[agent] = refresh ?: next[agent]
+        else read(connection, agent, refresh)
+    }
+
+    private fun read(connection: Connected, agent: String, refresh: ModelsRefresh? = null) {
+        if (agent in pending) return
         pending[agent] = targets.filterTo(mutableSetOf()) { it.agent == agent }
         machine.scope.launch {
-            val result = machine.actions.models(connection, agent)
+            val result = machine.actions.models(connection, agent, refresh)
             if (machine.connection !== connection) return@launch
             val readers = pending.remove(agent).orEmpty()
-            if (readers.isNotEmpty()) {
-                results[agent] = result
-                if (result is SessionResult.Success)
-                    machine.newSession.checkModels(agent, result.value)
-            } else if (targets.any { it.agent == agent }) read(connection, agent)
+            if (readers.isNotEmpty()) take(agent, result)
+            val again = agent in next
+            val how = next.remove(agent)
+            if ((again || readers.isEmpty()) && targets.any { it.agent == agent })
+                read(connection, agent, how)
         }
+    }
+
+    private fun take(agent: String, result: SessionResult<List<AgentModel>>) {
+        if (result is SessionResult.Failure && results[agent] is SessionResult.Success) {
+            stale[agent] = Unit
+            return
+        }
+        stale.remove(agent)
+        results[agent] = result
+        if (result is SessionResult.Success) machine.newSession.checkModels(agent, result.value)
     }
 }
 

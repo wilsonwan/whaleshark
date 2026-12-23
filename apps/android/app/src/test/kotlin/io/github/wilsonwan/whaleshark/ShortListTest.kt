@@ -184,17 +184,23 @@ class ShortListTest {
     }
 
     @Test
-    fun aListThatIsKnownIsNotReadAgainForTheSheet() = runTest {
+    fun theSheetReadsAKnownListAgainEachTimeItOpensAndKeepsItMeanwhile() = runTest {
         lateinit var fake: FakeMachine
         choices(ModelChoice("a")) { fake = this }
         val reads = fake.params("agents.models").size
-        owner.models.readAlso(setOf("fake", "next"))
+        val connection = checkNotNull(owner.connection)
+        val held = List(2) { fake.hold("agents.models") }
+        owner.models.readAlso(emptySet())
+        owner.models.readAlso(setOf("fake"))
         testScheduler.runCurrent()
-        assertEquals(reads, fake.params("agents.models").size)
+        assertEquals(reads + 1, fake.params("agents.models").size)
+        assertNotNull(owner.models.offered(connection, "fake"))
+        held.forEach { it.complete(Unit) }
+        testScheduler.runCurrent()
         owner.models.readAlso(emptySet())
         owner.models.readAlso(setOf("next"))
         testScheduler.runCurrent()
-        assertEquals(reads + 1, fake.params("agents.models").size)
+        assertEquals(reads + 2, fake.params("agents.models").size)
     }
 
     @Test

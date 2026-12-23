@@ -43,7 +43,7 @@ internal fun Composer(
     val draft = controls.draft
     val hold = session.hold
     val agents = controls.machine.agents
-    val agent = connection?.let { agents.agent(it, session.agent) }
+    val agent = connection?.let { agents.listed(it) }?.find { it.id == session.agent }
     val known = agents.cached.find { it.id == session.agent }
     val problem = draft.attachmentProblem(agent)
     val reserved = controls.reserved

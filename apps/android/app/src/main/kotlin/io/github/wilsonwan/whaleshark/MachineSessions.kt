@@ -325,6 +325,35 @@ internal class AgentList(private val machine: MachineSessions, private val clock
 
     private var revision = 0L
 
+    /**
+     * Reads the agents again while the last ones stay in use. They also stay when that fails, or
+     * finds no change.
+     */
+    fun update(connection: Connected) {
+        if (connection !== machine.connection || connection !== source) return
+        val readRevision = ++revision
+        machine.scope.launch {
+            val read = machine.actions.agents(connection)
+            if (machine.connection !== connection || readRevision != revision) return@launch
+            val before = result
+            if (before is SessionResult.Success) {
+                if (read !is SessionResult.Success || read.value == before.value) return@launch
+                machine.setups.invalidateReview()
+            }
+            take(read)
+        }
+    }
+
+    private fun take(read: SessionResult<List<Agent>>) {
+        if (read is SessionResult.Success) {
+            cached = read.value
+            machine.newSession.updateAgents(read.value)
+        }
+        result = read
+        machine.setups.agentsRead()
+        machine.models.observe()
+    }
+
     fun refresh(connection: Connected, fresh: Boolean = false) {
         if (
             connection !== machine.connection || (!fresh && source === connection && result == null)
@@ -339,15 +368,7 @@ internal class AgentList(private val machine: MachineSessions, private val clock
         machine.scope.launch {
             if (machine.connection !== connection) return@launch
             val read = machine.actions.agents(connection)
-            if (machine.connection === connection && readRevision == revision) {
-                if (read is SessionResult.Success) {
-                    cached = read.value
-                    machine.newSession.updateAgents(read.value)
-                }
-                result = read
-                machine.setups.agentsRead()
-                machine.models.observe()
-            }
+            if (machine.connection === connection && readRevision == revision) take(read)
         }
     }
 }

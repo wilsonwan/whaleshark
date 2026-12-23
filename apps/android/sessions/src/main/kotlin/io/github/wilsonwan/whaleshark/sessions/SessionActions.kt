@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeChange
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.GitSide
+import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
@@ -338,8 +339,8 @@ class SessionActions(
             )
         }
 
-    suspend fun models(connection: Connected, agent: String) =
-        withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
+    suspend fun models(connection: Connected, agent: String, refresh: ModelsRefresh? = null) =
+        withContext(dispatcher) { client.call(listModels(agent, refresh), writeOn = connection) }
 
     suspend fun projectIcon(connection: Connected, project: String, version: String?) =
         withContext(dispatcher) {

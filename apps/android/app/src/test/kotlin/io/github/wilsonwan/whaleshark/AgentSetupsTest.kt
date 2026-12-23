@@ -95,6 +95,9 @@ internal fun setupRun(
 internal suspend fun FakeMachine.setupChange(run: JsonObject) =
     emit(Event("agents.setupChanged", buildJsonObject { put("run", run) }))
 
+internal suspend fun FakeMachine.modelsChange(agent: String) =
+    emit(Event("agents.modelsChanged", buildJsonObject { put("agent", agent) }))
+
 internal suspend fun FakeMachine.output(
     text: String,
     n: Int = 1,

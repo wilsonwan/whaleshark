@@ -328,6 +328,14 @@ internal fun readSetupRuns(f: Fields): List<SetupRun> {
 
 fun readSetupChange(data: JsonObject) = readSetupRun(Fields(data, "data").fields("run"))
 
+/** The agent whose sign-in, variables or added models changed, and so maybe its models. */
+fun readModelsChange(data: JsonObject): String {
+    val f = Fields(data, "data")
+    val agent = f.text("agent", Limits.MAX_AGENT_ID_LENGTH)
+    if (!agentId.matches(agent)) invalid(f.at("agent"), "invalid agent id")
+    return agent
+}
+
 fun readSetupOutput(data: JsonObject): SetupOutputEvent {
     val f = Fields(data, "data")
     val replace = "replace" in data

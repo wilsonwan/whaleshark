@@ -109,7 +109,10 @@ internal class SetupView(
 internal class InstallFailure(val reason: String?, val log: String)
 
 internal class AgentSetups(private val machine: MachineSessions) {
-    private var listening = false
+    /** Whether it follows the runs, and so reads the agents again when one ends. */
+    var listening = false
+        private set
+
     private var collector: Job? = null
     private var connection by mutableStateOf<Connected?>(null)
     var ready by mutableStateOf(false)
