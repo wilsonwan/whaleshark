@@ -15,8 +15,6 @@ agent-line/choices.ts <- timeline/AgentSwitchLine.tsx
 agent-line/compact.ts <- commands/registry.ts
 agent-line/picker.ts <- commands/registry.ts
 agent-line/picker.ts <- palette/CommandPalette.tsx
-agents/Agents.tsx <- settings/SettingsWindow.tsx
-agents/Agents.tsx <- start/GettingStarted.tsx
 agents/mock.ts <- notifications/Notifications.dom.test.tsx
 agents/mock.ts <- sessions/mock.ts
 agents/open.ts <- new-session/ComposerPicker.tsx
@@ -511,7 +509,6 @@ machines/ConnectionDialog.tsx <- shell/Shell.tsx
 machines/ConnectionDialog.tsx <- start/GettingStarted.tsx
 machines/ConnectionIcon.tsx <- palette/steps.tsx
 machines/ConnectionIcon.tsx <- settings/ConnectionsPage.tsx
-machines/ConnectionIcon.tsx <- settings/MachineCaption.tsx
 machines/ConnectionIcon.tsx <- settings/SpeechPlace.tsx
 machines/ConnectionIcon.tsx <- usage/PriceDialog.tsx
 machines/ConnectionIcon.tsx <- usage/UsageWorkspace.tsx
@@ -936,7 +933,6 @@ settings/confirmations.ts <- terminals/list.ts
 settings/machine-save.ts <- usage/PriceOverrides.tsx
 settings/machine-settings.ts <- agents/AgentDetail.tsx
 settings/machine-settings.ts <- agents/Agents.tsx
-settings/reveal.ts <- agents/Agents.tsx
 settings/reveal.ts <- conversation/VoiceConversation.tsx
 settings/reveal.ts <- update/Updates.tsx
 settings/scope.ts <- App.tsx
@@ -957,7 +953,6 @@ shell/coming-soon.ts <- sessions/SessionMenu.tsx
 shell/overlays.ts <- App.tsx
 shell/overlays.ts <- agent-line/picker.ts
 shell/overlays.ts <- agents/Agents.dom.test.tsx
-shell/overlays.ts <- agents/Agents.tsx
 shell/overlays.ts <- agents/open.ts
 shell/overlays.ts <- browser/Pane.tsx
 shell/overlays.ts <- commands/keyboard.dom.test.tsx

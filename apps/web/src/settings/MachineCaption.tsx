@@ -1,10 +1,11 @@
 import { Layers } from "lucide-react";
 import { directorySummary } from "../connection";
-import { ConnectionIcon } from "../machines/ConnectionIcon";
-import { useSource } from "../sessions";
+import { ConnectionIcon, inSentence } from "../machines";
+import { ready, useSource } from "../sessions";
 import { getOverlays, openSettings } from "../shell/overlays";
 import { Select } from "../ui/SearchSelect";
 import { chooseScope, useScope } from "./scope";
+import { listNames } from "./setting";
 
 const everyConnection = "";
 
@@ -43,6 +44,23 @@ export function MachineScope({ own }: { own: boolean }) {
         }}
       />
     </div>
+  );
+}
+
+/** Names the connections that a change leaves as they are, while all are chosen. */
+export function LeftOut() {
+  const { machines, all } = useScope();
+  const names = machines
+    .filter((machine) => !ready(machine.connection))
+    .map((machine) => inSentence(machine.name));
+  if (!all || names.length === 0) return null;
+  return (
+    <p role="status" className="pb-2 text-small text-muted wrap-anywhere">
+      {listNames(names)}{" "}
+      {names.length === 1
+        ? "is not connected and keeps its settings."
+        : "are not connected and keep their settings."}
+    </p>
   );
 }
 

@@ -1,5 +1,6 @@
-import { settingNameMark } from "./reveal";
 import { useId, type ReactNode } from "react";
+import { cx } from "../ui/classes";
+import { settingNameMark } from "./reveal";
 
 export function SettingsGroup({
   title,
@@ -64,6 +65,7 @@ export function SettingsRow({
   control,
   below,
   failure,
+  list = false,
 }: {
   name: string;
   description?: ReactNode;
@@ -74,6 +76,8 @@ export function SettingsRow({
   /** A control that takes the width of the row, under its name. It receives the same id. */
   below?: (nameId: string) => ReactNode;
   failure?: string | null;
+  /** Whether the control is a list in a box. The name then stands level with its first entry. */
+  list?: boolean;
 }) {
   const id = useId();
   return (
@@ -81,8 +85,10 @@ export function SettingsRow({
       {...{ [settingNameMark]: name }}
       className="flex flex-col rounded-row transition-colors duration-500 data-found:bg-accent-soft"
     >
-      <div className="flex min-h-11 items-center gap-4 px-3.5 py-1.5">
-        <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className={cx("flex min-h-11 gap-4 px-3.5 py-1.5", list ? "items-start" : "items-center")}
+      >
+        <div className={cx("flex min-w-0 flex-1 flex-col", list && "pt-2.5")}>
           <span id={id} className="text-ui">
             {name}
           </span>

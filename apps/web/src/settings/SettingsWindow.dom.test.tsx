@@ -635,12 +635,13 @@ describe("Applies to, with two connections", () => {
     ]);
   });
 
-  test("a connection that is away keeps its setting, and each row says so", async () => {
+  test("a connection that is away keeps its settings, which the page says once", async () => {
     const { user, a, b, lose } = await start();
     await lose();
     await page("sessions", "Sessions");
-    const row = limit().closest("[data-setting-name]")!;
-    expect(row.textContent).toContain("harbor is not connected, so it keeps its setting.");
+    expect(screen.getAllByText(/not connected/).map((line) => line.textContent)).toEqual([
+      "harbor is not connected and keeps its settings.",
+    ]);
     await user.click(limit());
     expect([updates(a), updates(b)]).toEqual([[{ continueAfterLimit: true }], []]);
   });

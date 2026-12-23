@@ -5,11 +5,13 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { SourceProvider, noCapabilities, type Agent, type Model, failed } from "../sessions";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
 import { closeSettings, openSettings } from "../shell/overlays";
-import { renderApp } from "../test/app";
+import { createWorkspace, renderApp } from "../test/app";
 import { agentButton, openPicker, pickerName } from "../test/composer-picker";
 import { project } from "../test/sessions";
-import { connectedState, liveSource, onLocal, result } from "../test/server";
+import { connectedState, fakeServer, liveSource, onLocal, result } from "../test/server";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { AgentsPage } from "./Agents";
+import { openAgentSettings } from "./open";
 import { sampleSetup } from "./mock";
 
 const target: Agent = {
@@ -70,31 +72,36 @@ test("Settings opened from the palette shows the machine’s agents in order, me
   expect(start).not.toHaveBeenCalled();
 
   const rows = await page.findAllByRole("group");
+  const names = (agents: readonly Agent[]) => agents.map((a) => a.name);
   expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
-    ...sampleAgents.map((a) => a.name),
+    ...names(sampleAgents.filter((a) => a.state !== "missing")),
     "Claude Code",
+    ...names(sampleAgents.filter((a) => a.state === "missing")),
     "Manual",
   ]);
+  const absent = within(page.getByRole("region", { name: "Not installed" }));
+  expect(absent.getAllByRole("group")).toHaveLength(2);
   for (const [index, state] of [
     "Ready",
     "Ready",
-    "Not installed",
     "Needs an update",
     "Signed out",
     "Unknown",
+    "Signed out",
   ].entries()) {
     expect(within(rows[index]!).getByText(state)).toBeTruthy();
   }
-  expect(within(rows[6]!).getByText("Please sign in.")).toBeTruthy();
-  expect(within(rows[6]!).getByText("1.2")).toBeTruthy();
+  expect(within(rows[5]!).getByText("Please sign in.")).toBeTruthy();
+  expect(within(rows[5]!).getByText("1.2")).toBeTruthy();
   expect(
-    within(rows[6]!)
+    within(rows[5]!)
       .queryAllByRole("button")
-      .map((each) => each.getAttribute("aria-label")),
-  ).toEqual(["Claude Code settings and models"]);
+      .map((each) => each.textContent),
+  ).toEqual(["Claude Code"]);
   expect(page.getByRole("link", { name: "How to install Manual" }).getAttribute("href")).toBe(
     "https://example.org/how",
   );
+  await user.click(page.getByRole("button", { name: "Sample agent" }));
   await user.click(await page.findByRole("button", { name: "Actions for Sample agent" }));
   await user.click(await screen.findByRole("menuitem", { name: "Sign in again" }));
   expect(await screen.findByRole("dialog", { name: "Sign in to Sample agent" })).toBeTruthy();
@@ -583,12 +590,19 @@ describe("an agent's settings and models", () => {
     };
   }
 
+  type Page = ReturnType<typeof within>;
+
   async function codexDetail(user: ReturnType<typeof app>["user"]) {
     act(() => openSettings("agents"));
     const page = within(await screen.findByRole("dialog", { name: "Agents" }));
-    await user.click(await page.findByRole("button", { name: "Codex settings and models" }));
+    await user.click(await page.findByRole("button", { name: "Codex" }));
     await page.findByRole("switch", { name: "Show Small in the picker" });
     return page;
+  }
+
+  async function turnOff(user: ReturnType<typeof app>["user"], page: Page) {
+    await user.click(page.getByRole("button", { name: "Actions for Codex" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Turn off" }));
   }
 
   async function fill(user: ReturnType<typeof app>["user"], field: HTMLElement, text: string) {
@@ -622,14 +636,14 @@ describe("an agent's settings and models", () => {
     const large = page.getByText("Large").closest("li")!;
     expect(within(large as HTMLElement).getByText("Agent's default")).toBeTruthy();
     expect(page.queryByText("Default", { exact: true })).toBeNull();
-    await user.click(page.getByRole("switch", { name: "Turned on" }));
-    await page.findByText("Turned off");
+    await turnOff(user, page);
+    await page.findByText(/Turned off/);
     let picker = await pickerOutsideSettings(user);
     expect(picker.queryByRole("button", { name: "Codex" })).toBeNull();
     expect(picker.getByRole("button", { name: "Claude Code" })).toBeTruthy();
     await closePicker(user);
     const models = await codexDetail(user);
-    await user.click(models.getByRole("switch", { name: "Turned on" }));
+    await user.click(models.getByRole("button", { name: "Turn on" }));
     expect(models.getByText("2 models, 2 shown, 0 favorites")).toBeTruthy();
     await user.click(models.getByRole("switch", { name: "Show Small in the picker" }));
     expect(update).toHaveBeenLastCalledWith({ agentPreferences: { codex: { hidden: ["small"] } } });
@@ -652,12 +666,13 @@ describe("an agent's settings and models", () => {
 
     act(() => openSettings("agents"));
     const agents = within(await screen.findByRole("dialog", { name: "Agents" }));
-    await user.click(agents.getByRole("button", { name: "Claude Code settings and models" }));
-    const claude = within(agents.getByRole("group", { name: "Claude Code" }));
-    expect(claude.getByRole("switch", { name: "Turned on" }).hasAttribute("data-disabled")).toBe(
-      true,
-    );
-    expect(claude.getByText(/is the default for new sessions/)).toBeTruthy();
+    await user.click(agents.getByRole("button", { name: "Claude Code" }));
+    await user.click(agents.getByRole("button", { name: "Actions for Claude Code" }));
+    const off = await screen.findByRole("menuitem", { name: /^Turn off/ });
+    expect(off.getAttribute("aria-disabled")).toBe("true");
+    expect(off.textContent).toContain("New sessions start with it.");
+    await user.keyboard("{Escape}");
+    await user.click(agents.getByRole("button", { name: /^Agents on / }));
 
     const detail = await codexDetail(user);
     await fill(user, detail.getByRole("textbox", { name: "Model id for Codex" }), "fresh-1");
@@ -726,5 +741,92 @@ describe("an agent's settings and models", () => {
         source.getState()?.settings?.agentPreferences?.codex?.env?.map(({ name }) => name),
       ).toEqual(["SERVICE_TOKEN"]),
     );
+  });
+});
+
+describe("the agents of several computers", () => {
+  const long = "a computer with a name that is much too long for a small tab";
+
+  async function start({ away = false } = {}) {
+    const local = localSummary(connectedState(1), { name: "desk" });
+    const state = away
+      ? ({ ...onLocal, state: "not-running", connectedBefore: true, machine: forgeId } as const)
+      : connectedState(1, "1", [], forgeId);
+    const machines = fakeMachines([local, sshSummary(forgeId, long, undefined, { state })]);
+    const a = fakeServer(local.state);
+    const b = fakeServer(state);
+    machines.part.server = (id) => (id === "local" ? a.server : b.server);
+    const desktop = { machines: machines.part, server: a.server };
+    const workspace = createWorkspace(desktop);
+    const { user } = renderApp({ workspace, desktop });
+    const live = away ? [a] : [a, b];
+    await waitFor(() => {
+      for (const fake of live) expect(fake.waiting()).toContain("directory.subscribe");
+    });
+    await act(async () => {
+      for (const fake of live)
+        fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] });
+    });
+    const answer = (fake: typeof a, agents: readonly Agent[]) =>
+      waitFor(async () => {
+        await act(async () => fake.replyTo("agents.list", result({ agents: [...agents] })));
+      });
+    return { user, a, b, answer, machines };
+  }
+
+  const tab = (name: RegExp) => screen.getByRole("tab", { name });
+  const chosen = () =>
+    screen.getAllByRole("tab").map((each) => each.getAttribute("aria-selected") === "true");
+
+  test("each has a tab that says whether it is connected, and the chosen one stays while Settings is open", async () => {
+    const { user, a, b, answer } = await start();
+    await answer(a, [target]);
+    act(() => openSettings("agents"));
+    await waitFor(() => expect(chosen()).toEqual([true, false]));
+    expect(tab(/^desk, Connected$/)).toBeTruthy();
+    expect(tab(/much too long/).title).toBe(long);
+    await user.click(tab(/much too long/));
+    await answer(b, [{ ...target, state: "missing" }]);
+    expect(await screen.findByRole("heading", { name: `No agents on ${long} yet` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Install Future" }).textContent).toBe("Install");
+    act(() => openSettings("general"));
+    act(() => openSettings("agents"));
+    expect(chosen()).toEqual([false, true]);
+    act(() => closeSettings());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => openSettings("agents"));
+    await waitFor(() => expect(chosen()).toEqual([true, false]));
+  });
+
+  test("a link to an agent opens its page on its computer, and the way back leads to that computer's list", async () => {
+    const { user, b, answer } = await start();
+    act(() => openAgentSettings("future", forgeId));
+    await answer(b, [target]);
+    expect(await screen.findByRole("heading", { name: "Future" })).toBeTruthy();
+    expect(screen.queryByRole("tab")).toBeNull();
+    await user.click(screen.getByRole("button", { name: `Agents on ${long}` }));
+    expect(chosen()).toEqual([false, true]);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Future" })),
+    );
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: `Agents on ${long}` }),
+      ),
+    );
+  });
+
+  test("one that is away says so and can be connected again", async () => {
+    const { user, machines } = await start({ away: true });
+    act(() => openAgentSettings("future", forgeId));
+    expect(await screen.findByText(`Connect to ${long} to see its agents.`)).toBeTruthy();
+    const notice = within(
+      within(screen.getByRole("dialog", { name: "Agents" })).getByRole("region", {
+        name: "Connection",
+      }),
+    );
+    await user.click(notice.getByRole("button", { name: "Try again" }));
+    expect(machines.mocks.retry).toHaveBeenCalledWith(forgeId);
   });
 });

@@ -652,6 +652,7 @@ export function ComposerPicker({
 }
 
 function AgentProblem({ agent, retry }: { agent: Agent; retry: () => void }) {
+  const source = useSource();
   return (
     <div
       role="note"
@@ -666,7 +667,7 @@ function AgentProblem({ agent, retry }: { agent: Agent; retry: () => void }) {
         <div className="flex gap-3 text-muted">
           <Popover.Close
             className="underline hover:text-primary"
-            onClick={() => openAgentSettings(agent.id)}
+            onClick={() => openAgentSettings(agent.id, source.machineId)}
           >
             Open in Settings
           </Popover.Close>
