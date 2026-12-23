@@ -213,6 +213,37 @@ test("each listed model has its provider and the level Pi starts it with, its ow
   ]);
 });
 
+test.each([
+  ["late", "", true],
+  ["late", "1", false],
+  ["late-fail", "", false],
+])(
+  "a listing reads Pi's newest models first, unless it cannot (%s, offline %s)",
+  async (script, offline, newest) => {
+    const list = (name: string) =>
+      piAdapter(() => piStandIn(undefined, 0, name)).listModels({
+        clean: plainText,
+        env: { HOME: home, PI_OFFLINE: offline },
+        signal: new AbortController().signal,
+      });
+    const all = await list("normal");
+    expect(all.length).toBeGreaterThan(1);
+    expect(await list(script)).toHaveLength(newest ? all.length : 1);
+  },
+);
+
+test("a listing goes on with the models Pi has when the newest take over ten seconds", async () => {
+  const clock = new TestClock();
+  const listing = piAdapter(() => piStandIn(undefined, 0, "late-hang"), clock).listModels({
+    clean: plainText,
+    env: { HOME: home },
+    signal: new AbortController().signal,
+  });
+  expect(clock.pending).toBe(1);
+  clock.advance(10_000);
+  expect(await listing).toHaveLength(1);
+});
+
 test("aborting a listing removes the working folder and ends the child", async () => {
   const controller = new AbortController();
   const pi = piAdapter(() => piStandIn("hang-listing"));

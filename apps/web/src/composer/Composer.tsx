@@ -2,7 +2,7 @@ import { AgentPicker } from "../agent-line";
 import { waitAction } from "../usage";
 import { quotedReply } from "./quote";
 import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
-import { AudioLines, Square } from "lucide-react";
+import { Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import {
@@ -12,7 +12,7 @@ import {
   useSessionSpeechTarget,
 } from "../dictation";
 import { useNoticeMachine } from "../machines/name";
-import { activeRecording, dictate, finishBeforeSend, micBusy } from "./dictate";
+import { activeRecording, dictate, finishBeforeSend, micBusy, sendsWhenReady } from "./dictate";
 import { useBox } from "./ongoing";
 import { useHearing } from "./hearing";
 import { DeafNotice } from "./DeafNotice";
@@ -32,7 +32,6 @@ import {
   runningBelow,
 } from "../sessions";
 import { IconButton } from "../ui/IconButton";
-import { MenuItem } from "../ui/Menu";
 import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
@@ -48,7 +47,8 @@ import {
 import { blockedBy } from "./attachments";
 import { worktreeBlock } from "./worktree-block";
 import { DictationControls } from "./DictationControls";
-import { MessageField, SendButton, StopButton, type SendLabel } from "./MessageField";
+import { EndButton, sendHints, sendWaits, type EndAction, type SendLabel } from "./EndButton";
+import { MessageField } from "./MessageField";
 import { useQueue } from "./queue";
 import { StopDialog } from "./StopDialog";
 import {
@@ -85,7 +85,10 @@ export function Composer({
   children?: ReactNode;
 }) {
   const source = useSource();
-  const { draft, machine, text, chips, taking, dictation } = useDraft(session.id, session.project);
+  const { draft, machine, text, quote, chips, taking, dictation, outgoing } = useDraft(
+    session.id,
+    session.project,
+  );
   const field = useRef<HTMLTextAreaElement | null>(null);
   const caretAtEnd = useRef(false);
   const id = session.id;
@@ -96,7 +99,8 @@ export function Composer({
   const offline = !!source.forMachine && connection.source === "server" && !connection.live;
   const archived = session.archivedAt !== null;
   const active = activeRecording(draft);
-  const sending = !!active?.send;
+  const sending = sendsWhenReady(dictation);
+  const speaking = !!active || dictation?.kind === "recording";
   const agentCapabilities = useCapabilities(source, session.agent);
   const hearing = useHearing(source, session.agent, session.model, agentCapabilities);
   const capabilities = { ...agentCapabilities, audio: hearing.hears };
@@ -110,12 +114,10 @@ export function Composer({
       rank: "page",
       start: () => {
         if (conversationSession() === id) return;
+        field.current?.focus();
         if (readSavedSetting("dictation.sendRecordings") && hears.current)
           return recordClip(draft, voice, source, id);
-        if (field.current) {
-          field.current.focus();
-          dictate(draft, speech(), voice, source, id, field.current);
-        }
+        if (field.current) dictate(draft, speech(), voice, source, id, field.current);
       },
       listening: () => {
         const kind = draft.read().dictation?.kind;
@@ -141,13 +143,11 @@ export function Composer({
       (!current.worktree || current.worktree.state === "ready")
     );
   };
-  const reason = offline
-    ? fallback.name + " is not connected"
-    : (blocked ??
-      (dictation?.kind === "recording"
-        ? "Stop the recording to attach it."
-        : (blockedBy(chips, capabilities) ??
-          (!message && !usableChips(chips).length ? "Write a message" : undefined))));
+  const reasonNotToWrite = offline ? fallback.name + " is not connected" : blocked;
+  const reason =
+    reasonNotToWrite ??
+    blockedBy(sending ? [] : chips, capabilities) ??
+    (!speaking && !message && !usableChips(chips).length ? "Write a message" : undefined);
   const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const { entries, failure: queueFailure } = useQueue(session);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
@@ -295,11 +295,13 @@ export function Composer({
     );
   };
 
-  const submit = (delivery: Delivery) =>
-    !offline &&
-    !blocked &&
-    draft.read().dictation?.kind !== "recording" &&
+  const submit = (delivery: Delivery) => {
+    const current = draft.read();
+    if (offline || blocked || blockedBy(current.chips, capabilities)) return;
+    if (current.dictation && !micBusy(current.dictation) && (current.text || current.chips.length))
+      draft.update({ dictation: undefined });
     finishBeforeSend(draft, session.agent, () => send(delivery));
+  };
 
   const stop = () => {
     const opened = openedSession();
@@ -367,9 +369,33 @@ export function Composer({
     (session.state === "stopped" || session.state === "error") &&
     entries.some((entry) => entry.kind === "follow-up");
 
-  const sendable = !!message || chips.length > 0 || !!active;
+  const sendable = !!message || chips.length > 0 || speaking;
   const stoppable = running || below.length > 0;
   const stopLabel = below.length ? "Stop the agent and running subagents" : "Stop";
+  const talks =
+    !!startConversation &&
+    !(sendable || quote || outgoing.length || reasonNotToWrite || archived || conversing || taking);
+  const end: EndAction =
+    stoppable && !sendable
+      ? { kind: "stop", label: stopLabel }
+      : talks
+        ? { kind: "voice" }
+        : {
+            kind: "send",
+            label: sendLabels[enterDelivery],
+            ...(reason && { reason }),
+            ...(speaking && { hint: sendHints[active ? "words" : "recording"] }),
+            ...(sending && { working: sendWaits[active ? "words" : "recording"] }),
+          };
+  const press = (kind: EndAction["kind"]) => {
+    if (kind === "stop") return stop();
+    if (kind === "send") {
+      field.current?.focus();
+      return submit(enterDelivery);
+    }
+    if (dictation && !micBusy(dictation)) draft.update({ dictation: undefined });
+    startConversation?.();
+  };
   const next = session.limitWait && waitAction(session.limitWait.action);
 
   return (
@@ -438,39 +464,22 @@ export function Composer({
                 dismiss: () => dismissPrediction(session),
               }
         }
-        readOnly={taking === "send" || !!active}
+        readOnly={taking === "send" || !!active || sending}
         offline={offline ? fallback.name + " is not connected" : undefined}
-        menuKeepsFocus={() => conversationSession() !== id}
-        menu={
-          startConversation &&
-          !(offline || archived || conversing || taking || dictation) && (
-            <MenuItem icon={<AudioLines />} onClick={startConversation}>
-              Voice conversation
-            </MenuItem>
-          )
-        }
         action={
           <>
             <AgentPicker session={session} />
             <DictationControls
               bar={dictation}
               records={recordsAsIs}
+              sendShowsWork
               disabled={offline || archived || conversing || !!taking}
               onPress={toggleDictation}
             />
             {stoppable && sendable && (
               <IconButton label={stopLabel} icon={<Square />} onClick={stop} />
             )}
-            {stoppable && !sendable ? (
-              <StopButton label={stopLabel} onClick={stop} />
-            ) : (
-              <SendButton
-                reason={reason}
-                label={sendLabels[enterDelivery]}
-                finishing={sending}
-                onClick={() => submit(enterDelivery)}
-              />
-            )}
+            <EndButton action={end} onPress={press} />
           </>
         }
       />

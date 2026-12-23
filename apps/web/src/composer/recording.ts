@@ -20,6 +20,7 @@ import { machineOf, usableChips, type Chip, type Clip, type Draft } from "./draf
 import { readSavedSetting } from "../saved-settings/store";
 
 export const recordingName = "Recording.wav";
+const nothingRecorded = "Nothing was recorded, so nothing was sent.";
 const wavHeaderBytes = 44;
 const maxSamples = Math.floor((maxAudioBytes - wavHeaderBytes) / 2);
 const levelBars = 24;
@@ -41,24 +42,30 @@ async function upload(
 ) {
   const machine = machineOf(source.getConnection());
   const outcome = await source.uploadRecording(recordingName, clip.wav, chip.controller.signal);
-  if (chip.controller.signal.aborted) return;
+  if (chip.controller.signal.aborted) return false;
   if (!outcome.ok || machineOf(source.getConnection()) !== machine) {
     const message = outcome.ok ? appFailures.connection_lost : outcome.failure.message;
     draft.finish(chip, { state: "failed", file: chip.file, message, clip });
-    return;
+    return false;
   }
   draft.finish(chip, { state: "ready", file: outcome.value, clip });
+  return true;
 }
 
-function attach(source: SessionSource, draft: Draft, samples: readonly Int16Array[]) {
+/** Adds the recording to the draft. Resolves to whether it was uploaded. */
+async function attach(
+  source: SessionSource,
+  draft: Draft,
+  samples: readonly Int16Array[],
+): Promise<boolean> {
   const wav = encodeWav(samples);
   const reason = refusal(draft.read().chips, wav.length);
   if (reason) {
     draft.update({ dictation: { kind: "error", message: reason } });
-    return;
+    return false;
   }
   const finished = begin("upload");
-  if (!finished) return;
+  if (!finished) return false;
   const clip: Clip = { durationMs: durationOf(samples), levels: levelsOf(samples, levelBars), wav };
   const chip = {
     state: "uploading",
@@ -67,7 +74,7 @@ function attach(source: SessionSource, draft: Draft, samples: readonly Int16Arra
     clip,
   } as const;
   draft.update({ chips: [...draft.read().chips, chip], failure: null });
-  void upload(source, draft, chip, clip).finally(finished);
+  return upload(source, draft, chip, clip).finally(finished);
 }
 
 /**
@@ -89,12 +96,14 @@ export function recordClip(
   const samples: Int16Array[] = [];
   let count = 0;
   let release: (() => Promise<void>) | undefined;
+  let sent: Chip | undefined;
   const ongoing = startInBox({ draft, sessions, session, finish: () => stop() });
-  let phase: "starting" | "recording" | "stopping" | "closed" = "starting";
+  let phase: "starting" | "recording" | "stopping" | "uploading" | "closed" = "starting";
+  let sendAfter: (() => void) | undefined;
 
   const ours = () => {
     const current = draft.read().dictation;
-    return current?.kind === "recording" && current.stop === stop;
+    return current?.kind === "recording" && current.stop === stop ? current : undefined;
   };
 
   function close(failure?: string) {
@@ -120,8 +129,25 @@ export function recordClip(
     if (count >= maxSamples) stop();
   }
 
-  function stop() {
-    if (phase === "starting") return cancel();
+  async function uploadAndSend(send: () => void) {
+    phase = "uploading";
+    const before = draft.read().chips;
+    const uploaded = attach(sessions, draft, samples);
+    sent = draft.read().chips.find((chip) => !before.includes(chip));
+    const arrived = await uploaded;
+    if (phase !== "uploading") return;
+    if (!sent) return close(ours() && "The recording was not sent.");
+    close(arrived ? undefined : "The recording was not uploaded, so nothing was sent.");
+    if (arrived) send();
+  }
+
+  function stop(send?: () => void) {
+    const bar = ours();
+    if (send && bar && phase !== "uploading") {
+      sendAfter ??= send;
+      draft.update({ dictation: { ...bar, sending: true } });
+    }
+    if (phase === "starting") return send ? close(nothingRecorded) : cancel();
     if (phase !== "recording") return;
     phase = "stopping";
     const drain = release?.() ?? Promise.resolve();
@@ -129,9 +155,14 @@ export function recordClip(
       .catch(() => {})
       .then(() => {
         if (phase !== "stopping") return;
+        if (sendAfter) {
+          if (count) void uploadAndSend(sendAfter);
+          else close(nothingRecorded);
+          return;
+        }
         const kept = [...samples];
         close();
-        if (count) attach(sessions, draft, kept);
+        if (count) void attach(sessions, draft, kept);
       });
   }
 
@@ -139,6 +170,7 @@ export function recordClip(
     if (phase === "closed") return;
     const releasing = release;
     close();
+    if (sent) draft.remove(sent);
     void releasing?.().catch(() => {});
   }
 

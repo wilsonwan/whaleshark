@@ -8,7 +8,14 @@ import type { AgentAdapter, AdapterOpenOptions, AdapterSession } from "./adapter
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { killGraceMs, killProcessGroup, startAgentProcess } from "./agent-process.ts";
 import { PiConversation } from "./pi-conversation.ts";
-import { checkPi, installedPi, piArguments, piVersion, type PiProgram } from "./pi-program.ts";
+import {
+  checkPi,
+  installedPi,
+  piArguments,
+  piVersion,
+  refreshPiModels,
+  type PiProgram,
+} from "./pi-program.ts";
 import { PiLines } from "./pi-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
@@ -71,6 +78,7 @@ export function piAdapter(
     async listModels(options) {
       const program = locate(options.env);
       if (!program) throw new Error("Pi is not installed.");
+      await refreshPiModels(program, options, clock);
       return listPiModels(program, options, clock);
     },
     async check(options) {

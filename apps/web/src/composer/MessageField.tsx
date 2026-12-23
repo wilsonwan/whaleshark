@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { matchKey, maxMessageLength, type GitTarget } from "@whaleshark/protocol";
-import { ArrowUp, BookMarked, Clock, Paperclip, Plus, Quote, Square, X } from "lucide-react";
+import { BookMarked, Paperclip, Plus, Quote, X } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -13,7 +13,6 @@ import {
 import { useSource, useSourceState, type AgentCapabilities } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
-import { Tooltip } from "../ui/Tooltip";
 import { Revealed } from "../ui/Revealed";
 import { AttachmentChips } from "./AttachmentChips";
 import { KeyDialog, type PastedKey } from "./KeyDialog";
@@ -27,80 +26,10 @@ import { registerComposer } from "./focus";
 import { SavedPrompts } from "./SavedPrompts";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useAppearance } from "../theme";
-import { cx } from "../ui/classes";
 
 export const composerColumn = "conversation-column mx-auto w-full shrink-0 px-[16px]";
 
 const typeLook = "py-1 text-prose";
-
-export type SendLabel = "Send" | "Send now" | "Send when done";
-
-export function SendButton({
-  onClick,
-  disabled,
-  finishing,
-  reason,
-  label = "Send",
-}: {
-  onClick: () => void;
-  disabled?: boolean;
-  finishing?: boolean;
-  reason?: string;
-  label?: SendLabel;
-}) {
-  return (
-    <Tooltip
-      content={
-        reason ?? (
-          <span className="flex flex-col gap-1">
-            <span className="flex items-center justify-between gap-2">
-              {label}
-              <KeyHint>Enter</KeyHint>
-            </span>
-            {label === "Send now" && (
-              <span className="flex items-center justify-between gap-2">
-                Send when done
-                <KeyHint>Alt+Enter</KeyHint>
-              </span>
-            )}
-          </span>
-        )
-      }
-    >
-      <BaseButton
-        aria-label={finishing ? "Finishing dictation…" : label}
-        aria-busy={finishing}
-        onClick={onClick}
-        disabled={disabled || !!reason || finishing}
-        aria-description={reason}
-        focusableWhenDisabled={!!reason}
-        className={cx(
-          "flex size-8 shrink-0 items-center justify-center rounded-full transition-colors data-disabled:cursor-default [&_svg]:size-4 [&_svg]:stroke-[2]",
-          (disabled || reason) && !finishing
-            ? "bg-control text-subtle"
-            : "bg-accent text-accent-fg not-data-disabled:hover:bg-accent-hover data-disabled:opacity-45",
-        )}
-      >
-        {finishing ? <Clock aria-hidden /> : <ArrowUp aria-hidden />}
-      </BaseButton>
-    </Tooltip>
-  );
-}
-
-/** Takes the place of the send button while there is something to stop and nothing to send. */
-export function StopButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <Tooltip content={label}>
-      <BaseButton
-        aria-label={label}
-        onClick={onClick}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-(--bg-sheet) transition-opacity hover:opacity-85"
-      >
-        <Square aria-hidden className="size-3 fill-current" />
-      </BaseButton>
-    </Tooltip>
-  );
-}
 
 export function MessageField({
   agent,
@@ -114,8 +43,6 @@ export function MessageField({
   onAltArrowUp,
   placeholder,
   prediction,
-  menu,
-  menuKeepsFocus,
   action,
   readOnly,
   offline,
@@ -135,10 +62,6 @@ export function MessageField({
   placeholder: string;
   /** A suggested message, shown while the field is empty, that Tab or Right arrow puts in it. */
   prediction?: { text: string; accept: () => void; dismiss: () => void };
-  /** More items for the menu behind the plus. */
-  menu?: ReactNode;
-  /** Whether the plus takes the focus back when its menu closes. It does by default. */
-  menuKeepsFocus?: () => boolean;
   /** What the right end of the row below the text holds. */
   action: ReactNode;
   readOnly?: boolean;
@@ -419,7 +342,6 @@ export function MessageField({
             />
           )}
           <Menu
-            finalFocus={menuKeepsFocus}
             trigger={
               <IconButton
                 label={canAttach ? "Add files, images or a saved prompt" : "Add a saved prompt"}
@@ -440,7 +362,6 @@ export function MessageField({
             <MenuItem icon={<BookMarked />} onClick={() => setPrompts(true)}>
               Saved prompts
             </MenuItem>
-            {menu}
           </Menu>
           <SavedPrompts open={prompts} onOpenChange={setPrompts} />
           <KeyDialog

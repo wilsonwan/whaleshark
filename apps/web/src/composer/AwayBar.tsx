@@ -13,6 +13,7 @@ const phases = {
   recording: "Recording",
   replaying: "Turning the recording into text",
   writing: "Writing the last words",
+  sending: "Sending the recording",
 } as const;
 
 function CopyRescued({ text }: { text: string }) {

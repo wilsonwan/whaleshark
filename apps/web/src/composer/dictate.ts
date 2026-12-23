@@ -54,7 +54,10 @@ export type Bar =
   | {
       kind: "recording";
       since: number;
-      stop: () => void;
+      /** Attaches the recording, and calls `send` once it is uploaded. */
+      stop: (send?: () => void) => void;
+      /** Whether it ended and goes out as soon as it is uploaded. */
+      sending?: boolean;
       cancel: () => void;
       /** Says that another device chose to send recordings as they are. */
       moved?: string;
@@ -72,7 +75,11 @@ export const micBusy = (bar: Bar | undefined) =>
 export const hearsMicrophone = (
   bar: Bar | undefined,
 ): bar is Extract<Bar, { kind: "listening" | "recording" }> =>
-  bar?.kind === "listening" || bar?.kind === "recording";
+  bar?.kind === "listening" || (bar?.kind === "recording" && !bar.sending);
+
+/** Whether a message goes out as soon as what was said for it is ready. */
+export const sendsWhenReady = (bar: Bar | undefined): boolean =>
+  bar?.kind === "recording" ? !!bar.sending : !!bar && "send" in bar && !!bar.send;
 
 export function activeRecording(draft: Draft) {
   const { dictation } = draft.read();
@@ -80,6 +87,9 @@ export function activeRecording(draft: Draft) {
     ? dictation
     : undefined;
 }
+
+const failureText = (message: string, sending: boolean) =>
+  sending ? `${/[.!?]$/.test(message) ? message : `${message}.`} Nothing was sent.` : message;
 
 function error(draft: Draft, message: string, code?: SetupCode) {
   draft.update({ dictation: { kind: "error", message: dictationMessage(message), code } });
@@ -251,6 +261,7 @@ export function dictate(
   let nextPiece = 0;
   let expected = text;
   let changedDuringSend = false;
+  let understood = false;
   const unsubscribe = sessions.subscribe((change) => {
     const send = activeRecording(draft)?.send;
     if (send && change.sessions.some((row) => row.id === id && row.agent !== send.agent))
@@ -287,6 +298,7 @@ export function dictate(
   }
 
   const write = (number: number, textPiece: string, revised: boolean) => {
+    if (textPiece.trim()) understood = true;
     if (detached.has(number)) return;
     const previous = pieces.get(number);
     if (revised ? !previous || previous.revised : previous) return;
@@ -393,22 +405,24 @@ export function dictate(
         draft.update({
           dictation: {
             kind: "error",
-            message: dictationMessage(message ?? "Dictation failed."),
+            message: failureText(dictationMessage(message ?? "Dictation failed."), !!send),
             code,
             cleanUp: cleanUp && dictationMessage(cleanUp),
           },
         });
       } else {
-        if (cleanUp) error(draft, cleanUp);
+        const unsent = !send
+          ? undefined
+          : changedDuringSend
+            ? "The session changed, so nothing was sent."
+            : !understood
+              ? "Nothing was understood, so nothing was sent."
+              : undefined;
+        const problem = reason === "finished" ? (unsent ?? cleanUp) : cleanUp;
+        if (problem) error(draft, problem);
         else draft.update({ dictation: undefined });
         if (reason === "finished") replay?.transcribed();
-        if (
-          reason === "finished" &&
-          !changedDuringSend &&
-          send?.agent === agent &&
-          draft.read().text.trim()
-        )
-          send.run();
+        if (reason === "finished" && !unsent) send?.run();
       }
       ongoing.end();
     },
@@ -430,7 +444,10 @@ export function dictate(
   });
 }
 
+/** Sends once what the microphone hears for the draft is written or attached, or at once. */
 export function finishBeforeSend(draft: Draft, agent: string, send: () => void) {
+  const { dictation } = draft.read();
+  if (dictation?.kind === "recording") return dictation.stop(send);
   const active = activeRecording(draft);
   if (!active) return send();
   if (active.send) return;
