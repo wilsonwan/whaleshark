@@ -160,8 +160,13 @@ internal fun elapsed(ms: Long): String {
     }
 }
 
-private const val SHIMMER_EVERY = 3000
 private const val SHIMMER_TIME = 1100
+private const val SHIMMER_STEP = 33
+private val shimmering =
+    Movement(period = 3000, still = 1f) {
+        minOf(it / SHIMMER_STEP * SHIMMER_STEP, SHIMMER_TIME) / SHIMMER_TIME.toFloat()
+    }
+private val linePulse = pulse(900, LinearOutSlowInEasing)
 
 /** Says what the agent does now. Its dot and its shimmer are all that moves by itself. */
 @Composable
@@ -180,24 +185,8 @@ internal fun WorkingLine(
                 delay(1000)
             }
         }
-    val moving = rememberInfiniteTransition("Working")
-    val pulse by
-        moving.animateFloat(
-            0.35f,
-            1f,
-            infiniteRepeatable(tween(900, easing = LinearOutSlowInEasing), RepeatMode.Reverse),
-        )
-    val shimmer by
-        moving.animateFloat(
-            0f,
-            1f,
-            infiniteRepeatable(
-                keyframes {
-                    durationMillis = SHIMMER_EVERY
-                    1f at SHIMMER_TIME
-                }
-            ),
-        )
+    val pulse = rememberMovement(linePulse)
+    val shimmer = rememberMovement(shimmering)
     Row(
         Modifier.heightIn(min = touchTarget)
             .then(
@@ -218,7 +207,7 @@ internal fun WorkingLine(
         Box(
             Modifier.padding(horizontal = 4.dp)
                 .size(9.dp)
-                .graphicsLayer { alpha = pulse }
+                .graphicsLayer { alpha = pulse.floatValue }
                 .background(dot, CircleShape)
         )
         Text(
@@ -227,9 +216,10 @@ internal fun WorkingLine(
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    if (shimmer in 0.001f..0.999f) {
+                    val way = shimmer.floatValue
+                    if (way > 0 && way < 1) {
                         val band = 72.dp.toPx()
-                        val x = -band + (size.width + 2 * band) * shimmer
+                        val x = -band + (size.width + 2 * band) * way
                         drawRect(
                             Brush.linearGradient(
                                 listOf(
