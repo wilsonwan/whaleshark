@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { networkInterfaces } from "node:os";
+import { basename, dirname, join } from "node:path";
 import type { PairingCode } from "../packages/protocol/src/index.ts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { killRunningSsh } from "../apps/desktop/src/ssh/carrier.ts";
@@ -73,6 +74,7 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
       linux: app.linux,
       connection: app.linux.connection,
       firewall,
+      program: process.execPath,
       folder,
       log: (line) => logs.push(line),
     });
@@ -139,8 +141,6 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     });
     expect(phones.state).toEqual({ open: false });
     expect(await isOn()).toBe("False");
-    const updated = new Firewall(`${process.execPath}.new`, doorPort, windows);
-    expect(await updated.read()).toMatchObject({ moved: true, rules: { private: false } });
     const onlyOrganisations = { networks: ["organisation"], unblock: false } as const;
     expect(await firewall.allow(onlyOrganisations)).toBe("done");
     expect(await phones.needs()).toEqual({ permission: false, network: "public" });
@@ -213,6 +213,17 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     await attached.ended;
     await vi.waitFor(() => expect(phones.state.problem).toMatch(/no longer lets phones in/), slow);
     expect(phones.state.open).toBe(false);
+    const before = join(dirname(process.execPath), "before", basename(process.execPath));
+    const old = new Firewall(before, doorPort, windows);
+    expect(await old.allow({ networks: ["public"], unblock: false })).toBe("done");
+    phones.done();
+    const renew = { networks: ["public"], later: false };
+    await vi.waitFor(() => expect(phones.state.renew).toEqual(renew), slow);
+    expect(await phones.renew()).toEqual({ ok: true });
+    expect(phones.state).toEqual({ open: true });
+    expect((await phone.run("id -un")).stdout).toBe(`${user}\n`);
+    expect((await old.read())?.rules.private).toBe(false);
+    await removeRules();
     expect(await phones.prepare({ network: "public" })).toHaveProperty("door");
     expect((await phone.run("id -un")).stdout).toBe(`${user}\n`);
     phones.done();

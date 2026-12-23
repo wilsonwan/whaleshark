@@ -42,7 +42,7 @@ see that Whaleshark is open there and that the computer is awake. Then open **Se
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | **Windows does not count it as private**            | See [what a public network means](connect-your-phone.md#when-windows-counts-your-network-as-public)                                     |
 | **no longer lets phones in**                        | Press **Add a phone**, then **Yes** when Windows asks. You can close the code, and the phones that were let in connect again            |
-| **Whaleshark was updated**                          | The same. [Why](connect-your-phone.md#after-an-update-of-whaleshark)                                                                    |
+| **until Windows allows the new version**            | Press **Allow**, then **Yes** when Windows asks. [Why](connect-your-phone.md#after-an-update-of-whaleshark)                             |
 | **uses port 28222**                                 | Another program is in the way. Close it, or restart Windows                                                                             |
 | **block all incoming connections**                  | In the settings of Windows, open **Windows Security**, then **Firewall & network protection**, then your network, and turn that off     |
 | **The people who manage this computer decide**      | Ask them to let phones through to Whaleshark                                                                                            |

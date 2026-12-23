@@ -24,6 +24,8 @@ async function connections(first: PhonesDoor = { open: false }) {
     needs: vi.fn<DesktopPhones["needs"]>(async () => ({ permission: true })),
     prepare: vi.fn<DesktopPhones["prepare"]>(async () => ({ door })),
     done: vi.fn(),
+    renew: vi.fn<DesktopPhones["renew"]>(async () => ({ ok: true })),
+    later: vi.fn(),
   } satisfies DesktopPhones;
   const linux: DesktopLinux = {
     state: async () => ({ systems: [{ id: "{1}", name: "Ubuntu" }], chosen: "{1}" }),
@@ -189,6 +191,39 @@ test("the list says when its phones can connect, and why they cannot", async () 
   expect(screen.queryByText(/They can connect only/)).toBeNull();
 });
 
+const updated = "Phones cannot connect until Windows allows the new version of Whaleshark.";
+const notice = () => screen.queryByRole("dialog", { name: "Allow the new version" });
+
+test("asks once after an update, and lets phones in as before", async () => {
+  const { user, windows, tell } = await connections();
+  expect(notice()).toBeNull();
+  const renew = { networks: ["public" as const], later: false };
+  tell({ open: false, problem: updated, renew });
+  const shown = within(notice()!);
+  expect(shown.getByText(/allows the new version.*public networks, as you chose/)).toBeTruthy();
+  windows.renew.mockResolvedValueOnce({ ok: false, message: "Windows did not get permission." });
+  await user.click(shown.getByRole("button", { name: "Allow" }));
+  expect(shown.getByRole("alert").textContent).toBe("Windows did not get permission.");
+  await user.click(shown.getByRole("button", { name: "Allow" }));
+  expect(windows.renew).toHaveBeenCalledTimes(2);
+  tell({ open: true });
+  expect(notice()).toBeNull();
+});
+
+test("after Later, Connections keeps the reason and the button", async () => {
+  const { user, windows, tell, list } = await connections();
+  await list(samplePhones());
+  tell({ open: false, problem: updated, renew: { networks: [], later: false } });
+  expect(within(notice()!).queryByText(/as you chose/)).toBeNull();
+  await user.click(within(notice()!).getByRole("button", { name: "Later" }));
+  expect(windows.later).toHaveBeenCalledOnce();
+  tell({ open: false, problem: updated, renew: { networks: [], later: true } });
+  expect(notice()).toBeNull();
+  expect(screen.getByText(updated)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Allow" }));
+  expect(windows.renew).toHaveBeenCalledOnce();
+});
+
 test("the reader takes only well formed answers", async () => {
   const raw = {
     state: async (): Promise<unknown> => ({ open: "yes", step: "dance", problem: 3 }),
@@ -196,6 +231,8 @@ test("the reader takes only well formed answers", async () => {
     needs: vi.fn(async (): Promise<unknown> => ({ permission: true, network: "moon" })),
     prepare: vi.fn(async (): Promise<unknown> => undefined),
     done: () => {},
+    renew: vi.fn(async (): Promise<unknown> => ({ ok: "yes" })),
+    later: () => {},
   };
   const rest = Object.fromEntries(
     ["state", "onChange", "choose", "folder", "enableSystemd", "setUp", "restartWindows"].map(
@@ -205,6 +242,7 @@ test("the reader takes only well formed answers", async () => {
   const phones = readDesktop({ linux: { ...rest, phones: raw } }).linux!.phones!;
   expect(await phones.state()).toEqual({ open: false });
   expect(await phones.needs()).toEqual({ permission: true });
+  expect(await phones.renew()).toEqual({ ok: false, message: expect.any(String) });
   raw.needs.mockRejectedValueOnce(new Error("gone"));
   expect(await phones.needs()).toHaveProperty("message");
   expect(await phones.prepare({ unblock: false })).toHaveProperty("message");

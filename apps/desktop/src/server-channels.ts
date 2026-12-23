@@ -87,6 +87,9 @@ export const linuxPhonesChannels = {
   prepare: "linux-phones:prepare",
   /** The code is no longer shown. */
   done: "linux-phones:done",
+  /** Invoke: lets phones in again after an update. Windows asks for permission. */
+  renew: "linux-phones:renew",
+  later: "linux-phones:later",
 } as const;
 
 export const mcpSignInChannels = {

@@ -4,6 +4,7 @@ export {
   type DesktopPhones,
   type DoorAgreement,
   type DoorNeeds,
+  type OpenNetwork,
   type PhonesDoor,
   usePhonesDoor,
 } from "./linux-phones";

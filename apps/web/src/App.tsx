@@ -37,6 +37,7 @@ import { keepConversations } from "./machines/memory";
 import { connectionTo, isConnected } from "./machines";
 import { createMachinesStore } from "./machines/store";
 import { Notifications } from "./notifications";
+import { PhonesAfterUpdate } from "./phones";
 import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
@@ -255,6 +256,7 @@ function AppContent({
                         </Voice>
                       </SourceProvider>
                       <AddProjectDialog />
+                      <PhonesAfterUpdate />
                     </GitHubSignInHost>
                   </SetupProvider>
                   {notice}

@@ -8,6 +8,7 @@ import { agoText } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Row } from "../ui/Row";
+import { AllowNewVersion } from "./AllowNewVersion";
 import { mockPhones } from "./mock-source";
 import { PhoneDialog } from "./PhoneDialog";
 import { createPhonesSource, type PhonesSource } from "./source";
@@ -165,6 +166,9 @@ export function Phones({
         <p role="alert" className="text-small text-error wrap-anywhere">
           {door.problem}
         </p>
+      ) : null}
+      {phones.length && door.renew && windows && !adding ? (
+        <AllowNewVersion phones={windows} networks={door.renew.networks} />
       ) : null}
       {phones.length && windows && !door.problem ? (
         <p className="text-small text-muted">

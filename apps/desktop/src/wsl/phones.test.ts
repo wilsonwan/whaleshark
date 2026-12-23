@@ -66,7 +66,7 @@ async function fixture({ count = 0, port = 0 } = {}) {
     facts: {
       networks: { WLAN: "private" },
       rules: { private: false, tailnet: false, public: false, organisation: false },
-      moved: false,
+      earlier: [],
       blocked: false,
       heeds: "yes",
       others: [],
@@ -140,6 +140,7 @@ async function fixture({ count = 0, port = 0 } = {}) {
         return world.says;
       },
     },
+    program: "Whaleshark.exe",
     folder,
     log: (line) => logs.push(line),
     port: at,
@@ -261,16 +262,62 @@ test("closes the door and says so when the rule is gone, and opens it again with
   await open();
 });
 
-test("after an update, says that Windows has to let the new version in", async () => {
-  const { world, phones, letIn, shut } = await fixture();
+const none = { private: false, tailnet: false, public: false, organisation: false };
+const wasIn = { rules: none, earlier: ["private", "tailnet", "public"] } as const;
+
+test("after an update, one yes lets phones in as before", async () => {
+  const { world, phones, letIn, shut, open, did } = await fixture();
   await phones.prepare();
   letIn(1);
   phones.done();
-  const none = { private: false, tailnet: false, public: false, organisation: false };
-  world.facts = { ...world.facts!, rules: none, moved: true };
+  world.facts = { ...world.facts!, ...wasIn };
   letIn(1);
   await shut();
-  await vi.waitFor(() => expect(phones.state.problem).toMatch(/was updated.*Press Add a phone/));
+  const renew = { networks: ["public"], later: false };
+  await vi.waitFor(() => expect(phones.state.renew).toEqual(renew));
+  expect(phones.state.problem).toMatch(/until Windows allows the new version/);
+  world.says = "refused";
+  expect(await phones.renew()).toMatchObject({
+    ok: false,
+    message: expect.stringMatching(/press Yes/) as string,
+  });
+  expect(phones.state).toMatchObject({ open: false, renew });
+  world.says = "failed";
+  expect(await phones.renew()).toMatchObject({
+    ok: false,
+    message: expect.stringMatching(/did not add/) as string,
+  });
+  phones.later();
+  expect(phones.state.renew?.later).toBe(true);
+  expect(kept()).toMatchObject({ later: "Whaleshark.exe", systems: [ids.ubuntu] });
+  letIn(1);
+  world.says = "done";
+  expect(await phones.renew()).toEqual({ ok: true });
+  await open();
+  expect(did.at(-1)).toBe("ask public");
+  expect(phones.state).toEqual({ open: true });
+});
+
+test("offers no renewal when more is wrong than the update", async () => {
+  const { world, phones, letIn, shut, did } = await fixture();
+  await phones.prepare();
+  letIn(1);
+  phones.done();
+  const facts = { ...world.facts!, ...wasIn };
+  for (const wrong of [
+    { blocked: true },
+    { heeds: "organisation" },
+    { earlier: ["public"] },
+  ] satisfies Partial<FirewallFacts>[]) {
+    world.facts = { ...facts, ...wrong };
+    letIn(1);
+    await shut();
+    await vi.waitFor(() => expect(phones.state.problem).toBeDefined());
+    expect(phones.state.renew).toBeUndefined();
+  }
+  const asked = did.length;
+  expect(await phones.renew()).toEqual({ ok: true });
+  expect(did).toHaveLength(asked);
 });
 
 test("looks at the rule again on its own, and sooner when the network changes", async () => {

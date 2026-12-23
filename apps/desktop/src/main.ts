@@ -173,6 +173,7 @@ const linuxPhones =
     linux,
     connection: linux.connection,
     firewall: new Firewall(process.execPath, doorPort, { env: process.env, platform, spawn }),
+    program: process.execPath,
     folder: app.getPath("userData"),
     log,
   });
