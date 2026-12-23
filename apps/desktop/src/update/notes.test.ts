@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { request } from "node:http";
 import { createServer, type Socket } from "node:net";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { downloads } from "../../../../scripts/release-manifest";
 import { notesLimit, releaseByTag, releaseNotes } from "./notes";
 import { releases, Requests, type Connect } from "./requests";
 
@@ -49,6 +50,14 @@ afterEach(async () => {
   vi.useRealTimers();
   for (const socket of sockets) socket.destroy();
   await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+test("the downloads are left out, and notes without them stay whole", async () => {
+  const notes = "An automatic build.\n\n- A change";
+  for (const body of [downloads(version) + notes, notes]) {
+    replies.push(ok(published({ body })));
+    expect(await reader()()).toEqual({ notes });
+  }
 });
 
 test("it asks GitHub once for the running version, without signing in, and gives the notes as they are", async () => {

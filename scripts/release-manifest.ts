@@ -76,6 +76,17 @@ export function payload(version: string, bounds = limits) {
   ];
 }
 
+const downloadsStart = "<!-- downloads -->";
+const downloadsEnd = "<!-- end of downloads -->";
+
+/** The notes of a release without the part that `downloads` wrote. Notes that do not hold the whole part stay as they are. */
+export function withoutDownloads(notes: string) {
+  const start = notes.indexOf(downloadsStart);
+  const end = notes.indexOf(downloadsEnd, start);
+  if (start < 0 || end < 0) return notes;
+  return notes.slice(0, start) + notes.slice(end + downloadsEnd.length).trimStart();
+}
+
 /** Markdown with a link to the file of `version` for each system. The notes of a release begin with it. */
 export function downloads(version: string) {
   const files = payload(version);
@@ -84,10 +95,14 @@ export function downloads(version: string) {
     const { name } = files.find((file) => file.group === group)!;
     return `- ${system}: [${name}](https://github.com/wilsonwan/whaleshark/releases/download/v${version}/${name})\n`;
   });
-  return `**Download**
+  return `${downloadsStart}
+
+**Download**
 
 ${links.join("")}
 Chrome and Android ask before an install. That is normal for an app that is not from a store.
+
+${downloadsEnd}
 
 `;
 }

@@ -1,3 +1,4 @@
+import { withoutDownloads } from "../../../../scripts/release-manifest";
 import { isRecord } from "../record";
 import { release } from "./feed";
 import { Missing, Requests, timed, Unreadable } from "./requests";
@@ -21,11 +22,11 @@ function notesIn(reply: Buffer, version: string) {
   // GitHub gives null for a release that was published without notes.
   const body = value.body ?? "";
   if (typeof body !== "string") throw new Unreadable();
-  return body;
+  return withoutDownloads(body);
 }
 
 /**
- * Reads the published notes of the running version. A build that was never released is answered
+ * Reads the published notes of the running version, without its downloads. A build that was never released is answered
  * without a request, and calls made while a read is under way share it.
  */
 export function releaseNotes(

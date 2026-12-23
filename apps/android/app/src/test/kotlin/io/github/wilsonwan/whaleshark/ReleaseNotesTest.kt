@@ -56,6 +56,32 @@ class ReleaseNotesTest {
     }
 
     @Test
+    fun theDownloadsAreLeftOut() {
+        val part = "<!-- downloads -->\n\n- Any words\n\n<!-- end of downloads -->\n\n"
+        for ((text, shown) in
+            listOf(
+                part + "The notes" to "The notes",
+                "Before\n" + part + "After" to "Before\nAfter",
+            )) {
+            assertEquals(NotesReply.Found(shown), read { releaseReply(JsonPrimitive(text)) })
+        }
+    }
+
+    @Test
+    fun notesThatDoNotHoldTheWholePartStayAsTheyAre() {
+        for (text in
+            listOf(
+                "An automatic build.\n\n- A change",
+                "**Download**\n\n- Android: a link\n\nThe notes",
+                "<!-- downloads -->\n\nThe notes",
+                "The notes\n<!-- end of downloads -->",
+                "<!-- end of downloads -->\nThe notes\n<!-- downloads -->",
+            )) {
+            assertEquals(NotesReply.Found(text), read { releaseReply(JsonPrimitive(text)) })
+        }
+    }
+
+    @Test
     fun aBuildWithoutAReleaseAsksNothing() {
         for (version in listOf("0.0.1-debug", "0.0.0", "1.2")) assertEquals(
             version,
