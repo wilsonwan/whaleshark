@@ -1,4 +1,3 @@
-import { linux } from "../platform";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { programDir } from "@whaleshark/server-release";
@@ -7,18 +6,12 @@ import type { AttemptKind } from "../server-connection";
 import type { SignIn } from "../ssh/askpass-server";
 import {
   BannerReader,
-  controlFor,
-  launcherFor,
   maxBytesBeforeStatus,
   maxStderrBytes,
-  removeSocket,
   trackSetup,
   stopChild,
-  type SshCarrierDeps,
+  type CarrierDeps,
 } from "../ssh/carrier";
-import { sshArguments, sshSpawnOptions } from "../ssh/command";
-import { windowsMissingMessage } from "../ssh/openssh";
-import { classifyFailure } from "../ssh/failure";
 import { plainText } from "../ssh/text";
 
 export { prefix, SetupError };
@@ -57,6 +50,7 @@ export interface Local {
 }
 
 const marker = Buffer.from("WHALESHARK-SETUP\n");
+const unavailable = "The computer cannot be reached.";
 export const outputLimit = 65536;
 export const stageLineLimit = 4104;
 
@@ -169,7 +163,7 @@ export class Output {
 
 export type Result = { output: Output; code: number };
 type Remote = {
-  deps: SshCarrierDeps;
+  deps: CarrierDeps;
   person: boolean;
   signInSignal?: AbortSignal;
   socket?: string;
@@ -223,7 +217,7 @@ function collect(
     }
     if (remote?.person) {
       if (remote.signInSignal?.aborted) throw new SetupError("Setup was cancelled.");
-      signIn = remote.deps.prompts?.begin(remote.deps.entry(), pause, stop);
+      signIn = remote.deps.transport.signIn?.(pause, stop);
       if (!signIn) throw new SetupError("Whaleshark could not prepare the SSH prompts.");
     }
     try {
@@ -287,22 +281,16 @@ function collect(
       end();
       clearTimeout(timer);
       if (failure) return reject(failure);
-      if (remote && code === 255) {
-        const { classification, outcome } = classifyFailure(
-          err.bytes.subarray(-maxStderrBytes).toString(),
+      if (remote && code !== null) {
+        const reason = remote.deps.transport.explainSetup(
+          {
+            stdout: out.bytes.subarray(0, maxStderrBytes),
+            stderr: err.bytes.subarray(-maxStderrBytes),
+          },
           code,
-          remote.deps.entry().host,
+          remote.person,
         );
-        const reason =
-          classification === "other"
-            ? "The connection closed."
-            : outcome.state === "needs-person" && outcome.reason !== "host-key-changed"
-              ? "SSH needs you to sign in or check the host key." +
-                (!remote.person && directWindows ? " Press Check again." : "")
-              : "message" in outcome
-                ? outcome.message
-                : "";
-        return reject(new SetupError(cutOff(output.step, reason)));
+        if (reason !== undefined) return reject(new SetupError(cutOff(output.step, reason)));
       }
       if (code === null || (remote && !out.done))
         return reject(new SetupError(cutOff(output.step)));
@@ -313,38 +301,21 @@ function collect(
   });
 }
 
-export async function runRemote(deps: SshCarrierDeps, live: boolean, run: RemoteRun) {
-  const entry = deps.entry();
-  const gate = await deps.openssh();
-  if (!gate.ok) throw new SetupError(gate.message);
-  if (deps.platform?.sshMultiplexing === false && !gate.program)
-    throw new SetupError(windowsMissingMessage);
-  const client = live && (deps.platform ?? linux).sshMultiplexing;
+export async function runRemote(deps: CarrierDeps, live: boolean, run: RemoteRun) {
+  const { transport } = deps;
+  const client = live && deps.platform?.sshMultiplexing !== false;
+  const person = !client && run.kind === "person" && !!transport.signIn;
+  const opened = await transport.open("setup", { person, shared: client });
+  if (!opened.ok)
+    throw new SetupError("message" in opened.outcome ? opened.outcome.message : unavailable);
   if (run.liveOnly && !live) throw new SetupError("The link is no longer connected.");
-  const control = controlFor(deps, entry.id);
-  if (!control.ok) throw new SetupError(control.message);
-  const person = !client && run.kind === "person";
-  const args = sshArguments(entry, control.path, {
-    platform: deps.platform,
-    person,
-    setup: client ? "client" : "direct",
-    home: deps.home,
-    extraArgs: deps.extraArgs,
-  });
-  if (!args.ok) throw new SetupError(args.message);
-  const [program, ...rest] = [...(await launcherFor(deps)), gate.program ?? "ssh", ...args.args];
   return collect(
     run,
     (signIn) => {
       if ((run.liveOnly || client) && deps.live && !deps.live())
         throw new SetupError("The link is no longer connected.");
-      if (!client) removeSocket(control.path);
       try {
-        return deps.spawn(
-          program!,
-          rest,
-          sshSpawnOptions(deps.env, signIn?.askpass, deps.platform),
-        );
+        return opened.start(signIn?.askpass);
       } catch {
         throw new SetupError("Could not start the setup command.");
       }
@@ -353,7 +324,7 @@ export async function runRemote(deps: SshCarrierDeps, live: boolean, run: Remote
       deps,
       person,
       signInSignal: run.signInSignal,
-      socket: client ? undefined : control.path,
+      socket: opened.socket,
       script: run.script,
     },
   );

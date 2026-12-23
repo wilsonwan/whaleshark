@@ -7,9 +7,10 @@ import type { AskpassServer, SignIn } from "./askpass-server";
 import { sshArguments, sshSpawnOptions } from "./command";
 import type { ControlPathResult } from "./private-folder";
 import type { MachineEntry } from "./entry";
-import { classifyFailure, usageExit } from "./failure";
-import { windowsMissingMessage, type OpenSshCheck } from "./openssh";
+import { classifyFailure, sshFailedExit, usageExit } from "./failure";
+import { opensshMissingMessage, windowsMissingMessage, type OpenSshCheck } from "./openssh";
 import type { Spawn } from "./run-limited";
+import type { Transport } from "./transport";
 
 const statusPrefix = "WHALESHARK-ATTACH ";
 /** A machine's login script can print before the status line. */
@@ -65,12 +66,18 @@ export type Status =
   | { kind: "ok" }
   | { kind: "not-running" }
   | { kind: "not-installed" }
+  | { kind: "no-systemd" }
   | { kind: "unusable"; code?: string }
   | { kind: "unknown" };
 
 function parseStatus(line: string): Status {
   const reason = line.startsWith(`${statusPrefix}1 `) ? line.slice(statusPrefix.length + 2) : "";
-  if (reason === "ok" || reason === "not-running" || reason === "not-installed") {
+  if (
+    reason === "ok" ||
+    reason === "not-running" ||
+    reason === "not-installed" ||
+    reason === "no-systemd"
+  ) {
     return { kind: reason };
   }
   if (reason.startsWith("unusable ") && reason.length > "unusable ".length) {
@@ -108,10 +115,16 @@ export class BannerReader {
   }
 }
 
-export interface SshCarrierDeps {
+export interface CarrierDeps {
   platform?: Platform;
   live?: () => boolean;
   trackForward?: (child: ChildProcess) => Promise<void>;
+  entry: () => Pick<MachineEntry, "id" | "name">;
+  transport: Transport;
+  log: (line: string) => void;
+}
+
+export interface SshCarrierDeps extends Omit<CarrierDeps, "transport"> {
   prompts?: AskpassServer;
   entry: () => MachineEntry;
   openssh: () => Promise<OpenSshCheck>;
@@ -123,7 +136,6 @@ export interface SshCarrierDeps {
   env: NodeJS.ProcessEnv;
   extraArgs?: readonly string[];
   home?: string;
-  log: (line: string) => void;
 }
 
 export function controlFor(deps: SshCarrierDeps, id: string) {
@@ -133,6 +145,89 @@ export function controlFor(deps: SshCarrierDeps, id: string) {
 }
 export async function launcherFor(deps: SshCarrierDeps) {
   return deps.platform?.sshMultiplexing === false ? [] : (deps.launcher?.() ?? []);
+}
+
+export function sshTransport(deps: SshCarrierDeps): Transport {
+  const windows = deps.platform?.sshMultiplexing === false;
+  const { prompts } = deps;
+  const refuse = (classification: string, message: string) => ({
+    ok: false as const,
+    classification,
+    outcome: { state: "unavailable" as const, message },
+  });
+  return {
+    label: "SSH",
+    async open(purpose, { person, shared }) {
+      const check = await deps.openssh();
+      if (!check.ok) return refuse("openssh", check.message);
+      if (windows && !check.program) return refuse("openssh", windowsMissingMessage);
+      const entry = deps.entry();
+      const control = controlFor(deps, entry.id);
+      if (!control.ok) return refuse("control-path", control.message);
+      const client = shared && !windows;
+      const command = sshArguments(entry, control.path, {
+        platform: deps.platform,
+        person,
+        ...(purpose === "setup" && { setup: client ? "client" : "direct" }),
+        home: deps.home,
+        extraArgs: deps.extraArgs,
+      });
+      if (!command.ok) return refuse("invalid-entry", command.message);
+      const [program = "ssh", ...args] = [
+        ...(await launcherFor(deps)),
+        check.program ?? "ssh",
+        ...command.args,
+      ];
+      return {
+        ok: true,
+        ...(!client && { socket: control.path }),
+        start: (askpass) => {
+          // With `ControlMaster=yes`, `ssh` connects beside a socket that exists, and is then no master.
+          if (!client) removeSocket(control.path);
+          return deps.spawn(program, args, sshSpawnOptions(deps.env, askpass, deps.platform));
+        },
+      };
+    },
+    signIn: (paused, failed) => prompts?.begin(deps.entry(), paused, failed),
+    startProblem: (code) =>
+      code === "ENOENT"
+        ? windows
+          ? windowsMissingMessage
+          : opensshMissingMessage
+        : `The ssh program could not be started (${code ?? "unknown"})`,
+    async explain({ stderr }, code) {
+      const entry = deps.entry();
+      const { classification, outcome, unreachable } = classifyFailure(
+        stderr.toString("utf8"),
+        code,
+        entry.host,
+      );
+      if (unreachable && outcome.state === "unavailable") {
+        const hint = await deps.hint(entry).catch(() => undefined);
+        if (hint)
+          return {
+            classification,
+            outcome: { ...outcome, message: `${outcome.message}\n${hint}` },
+          };
+      }
+      return { classification, outcome };
+    },
+    explainSetup({ stderr }, code, person) {
+      if (code !== sshFailedExit) return;
+      const { classification, outcome } = classifyFailure(
+        stderr.toString("utf8"),
+        code,
+        deps.entry().host,
+      );
+      if (classification === "other") return "The connection closed.";
+      if (outcome.state === "needs-person" && outcome.reason !== "host-key-changed")
+        return (
+          "SSH needs you to sign in or check the host key." +
+          (!person && windows ? " Press Check again." : "")
+        );
+      return "message" in outcome ? outcome.message : "";
+    },
+  };
 }
 
 /** Each running `ssh` with its control socket, which an `ssh` that is killed leaves behind. */
@@ -177,20 +272,21 @@ export const noAnswerMessage = (name: string) => `${name} did not answer within 
 
 type Phase = "waiting" | "status" | "ending" | "pipe" | "done";
 
-class SshRun implements Carrier {
-  #deps: SshCarrierDeps;
+class Run implements Carrier {
+  #deps: CarrierDeps;
   #events: CarrierEvents;
   #phase: Phase = "waiting";
   #closed = false;
   #draining = false;
   #child: ChildProcess | undefined;
-  #entry: MachineEntry | undefined;
+  #entry: ReturnType<CarrierDeps["entry"]> | undefined;
   #reader = new StatusReader();
   #banner = new BannerReader();
   #signIn?: SignIn;
   #remaining = statusDeadlineMs;
   #startedAt = 0;
   #browser?: string;
+  #stdout: Buffer = Buffer.alloc(0);
   #stderr: Buffer = Buffer.alloc(0);
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -209,7 +305,7 @@ class SshRun implements Carrier {
   readonly exited: Promise<void>;
 
   constructor(
-    deps: SshCarrierDeps,
+    deps: CarrierDeps,
     events: CarrierEvents,
     previous: Promise<void>,
     kind: AttemptKind,
@@ -217,61 +313,37 @@ class SshRun implements Carrier {
     this.#deps = deps;
     this.#events = events;
     this.exited = new Promise((resolve) => (this.#resolveExited = resolve));
+    const { transport } = deps;
     if (kind === "person") {
-      this.#signIn = deps.prompts?.begin(
-        deps.entry(),
+      this.#signIn = transport.signIn?.(
         (paused) => this.#pause(paused),
         (message) => this.#needsPerson(message),
       );
     }
-    void this.#start(previous, kind);
+    void this.#start(previous, kind === "person" && !!transport.signIn);
   }
 
-  async #start(previous: Promise<void>, kind: AttemptKind): Promise<void> {
-    const check = await this.#deps.openssh();
+  async #start(previous: Promise<void>, person: boolean): Promise<void> {
+    const { transport } = this.#deps;
+    const opened = await transport.open("attach", { person, shared: false });
     if (this.#closed) return this.#resolveExited();
-    const entry = this.#deps.entry();
-    this.#entry = entry;
-    if (!check.ok) return this.#fail("openssh", { state: "unavailable", message: check.message });
-    if (this.#deps.platform?.sshMultiplexing === false && !check.program)
-      return this.#fail("openssh", { state: "unavailable", message: windowsMissingMessage });
-    if (kind === "person" && !this.#signIn)
+    this.#entry = this.#deps.entry();
+    if (!opened.ok) return this.#fail(opened.classification, opened.outcome);
+    if (person && !this.#signIn)
       return this.#needsPerson("Whaleshark could not prepare the SSH prompts.");
-    const control = controlFor(this.#deps, entry.id);
-    if (!control.ok)
-      return this.#fail("control-path", { state: "unavailable", message: control.message });
-    const command = sshArguments(entry, control.path, {
-      platform: this.#deps.platform,
-      person: kind === "person",
-      home: this.#deps.home,
-      extraArgs: this.#deps.extraArgs,
-    });
-    if (!command.ok)
-      return this.#fail("invalid-entry", { state: "unavailable", message: command.message });
-    const [program = "ssh", ...args] = [
-      ...(await launcherFor(this.#deps)),
-      check.program ?? "ssh",
-      ...command.args,
-    ];
     await previous;
     if (this.#closed) return this.#resolveExited();
-    // With `ControlMaster=yes`, `ssh` connects beside a socket that exists, and is then no master.
-    removeSocket(control.path);
     let child: ChildProcess;
     try {
-      child = this.#deps.spawn(
-        program,
-        args,
-        sshSpawnOptions(this.#deps.env, this.#signIn?.askpass, this.#deps.platform),
-      );
+      child = opened.start(this.#signIn?.askpass);
     } catch (error) {
       return this.#fail("spawn", {
         state: "unavailable",
-        message: `The ssh program could not be started (${(error as NodeJS.ErrnoException).code ?? "unknown"})`,
+        message: transport.startProblem((error as NodeJS.ErrnoException).code ?? "unknown"),
       });
     }
     this.#child = child;
-    running.set(child, control.path);
+    running.set(child, opened.socket);
     this.#phase = "status";
     this.#resume();
     child.stdin?.on("drain", () => this.#events.drained?.());
@@ -300,12 +372,7 @@ class SshRun implements Carrier {
       this.#resolveExited();
       this.#fail("spawn", {
         state: "unavailable",
-        message:
-          error.code === "ENOENT"
-            ? this.#deps.platform?.sshMultiplexing === false
-              ? windowsMissingMessage
-              : "The ssh program was not found. Install OpenSSH 8.4 or newer."
-            : `The ssh program could not be started (${error.code ?? "unknown"})`,
+        message: transport.startProblem(error.code),
       });
     });
     child.once("exit", () => {
@@ -320,7 +387,7 @@ class SshRun implements Carrier {
         }, drainAfterExitMs);
       }
       running.delete(child);
-      removeSocket(control.path);
+      removeSocket(opened.socket);
       clearTimeout(this.#killTimer);
       this.#resolveExited();
     });
@@ -367,6 +434,8 @@ class SshRun implements Carrier {
       return;
     }
     if (this.#phase !== "status") return;
+    if (this.#stdout.length < maxStderrBytes)
+      this.#stdout = Buffer.concat([this.#stdout, chunk]).subarray(0, maxStderrBytes);
     const scan = this.#reader.push(chunk);
     const entry = this.#entry!;
     switch (scan.kind) {
@@ -394,6 +463,8 @@ class SshRun implements Carrier {
         return;
       case "not-installed":
         return this.#fail("not-installed", { state: "not-installed", reason: "missing" });
+      case "no-systemd":
+        return this.#fail("no-systemd", { state: "not-installed", reason: "no-systemd" });
       case "not-running":
         return this.#fail("not-running", { state: "not-running" });
       case "unusable":
@@ -406,7 +477,7 @@ class SshRun implements Carrier {
     }
   }
 
-  #unknownStatus(entry: MachineEntry): FailureOutcome {
+  #unknownStatus(entry: { name: string }): FailureOutcome {
     return {
       state: "unavailable",
       message: `${entry.name} answered with a status this app does not know. Update this app.`,
@@ -421,20 +492,17 @@ class SshRun implements Carrier {
       return;
     }
     if (this.#phase !== "status" || this.#closed) return;
-    const entry = this.#entry!;
     const exit = code ?? signal ?? "none";
     this.#phase = "ending";
     this.#endSignIn();
     if (code === usageExit) {
       return this.#fail("old-server", { state: "not-installed", reason: "old" }, exit);
     }
-    const classified = classifyFailure(this.#stderr.toString("utf8"), code, entry.host);
-    let { outcome } = classified;
-    if (classified.unreachable && outcome.state === "unavailable") {
-      const hint = await this.#deps.hint(entry).catch(() => undefined);
-      if (hint) outcome = { ...outcome, message: `${outcome.message}\n${hint}` };
-    }
-    this.#fail(classified.classification, outcome, exit);
+    const { classification, outcome } = await this.#deps.transport.explain(
+      { stdout: this.#stdout, stderr: this.#stderr },
+      code,
+    );
+    this.#fail(classification, outcome, exit);
   }
 
   #fail(
@@ -446,7 +514,9 @@ class SshRun implements Carrier {
     this.#phase = "done";
     this.#closed = true;
     this.#endSignIn();
-    this.#deps.log(`SSH ${this.#entry?.id ?? "unknown"}: ${classification} (exit ${exit})`);
+    this.#deps.log(
+      `${this.#deps.transport.label} ${this.#entry?.id ?? "unknown"}: ${classification} (exit ${exit})`,
+    );
     this.#events.failed({ message: "message" in outcome ? outcome.message : "", outcome });
     this.#terminate();
     if (!this.#child) this.#resolveExited();
@@ -495,10 +565,18 @@ class SshRun implements Carrier {
   }
 }
 
-/** Runs are serialised: a new `ssh` starts only after the one before it has exited. */
-export function sshCarrier(deps: SshCarrierDeps) {
+export const sshCarrier = (deps: SshCarrierDeps) =>
+  carrierFor({ ...deps, transport: sshTransport(deps) });
+
+/** Runs a setup command after the ones before it, beside the link when that is up. */
+export type CommandQueue<Deps extends CarrierDeps = CarrierDeps> = <T>(
+  work: (deps: Deps, live: boolean) => Promise<T>,
+) => Promise<T>;
+
+/** Runs are serialised: a new program starts only after the one before it has exited. */
+export function carrierFor<Deps extends CarrierDeps>(deps: Deps) {
   let last: Promise<void> = Promise.resolve();
-  let master: SshRun | undefined;
+  let master: Run | undefined;
   let command: Promise<void> = Promise.resolve();
   const forwards = new Map<ChildProcess, Promise<void>>();
   function trackForward(child: ChildProcess) {
@@ -516,12 +594,12 @@ export function sshCarrier(deps: SshCarrierDeps) {
     const closing = [...forwards.values()];
     for (const child of forwards.keys()) stopChild(child);
     const previous = closing.length ? Promise.all([last, ...closing]).then(() => {}) : last;
-    const run = new SshRun(deps, events, previous, kind);
+    const run = new Run(deps, events, previous, kind);
     master = run;
     last = Promise.all([last, run.exited]).then(() => {});
     return run;
   };
-  function setup<T>(work: (deps: SshCarrierDeps, live: boolean) => Promise<T>): Promise<T> {
+  function setup<T>(work: (deps: Deps, live: boolean) => Promise<T>): Promise<T> {
     const link = master;
     const before = last;
     const result = command.then(async () => {

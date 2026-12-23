@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { serverReleaseFileName, type ServerRelease } from "@whaleshark/server-release";
 import { entry, fakeSpawn, temporaryFolder } from "../ssh/test-support";
-import { sshCarrier, type SshCarrierDeps } from "../ssh/carrier";
+import { sshCarrier, sshTransport, type SshCarrierDeps } from "../ssh/carrier";
 import { checkChange, parseProbe, remoteReport, report, type Facts } from "./probe";
 import { Output, runRemote, type Run } from "./run";
 import { rollbackResult } from "./rollback";
@@ -253,7 +253,7 @@ afterEach(() => vi.useRealTimers());
 async function command(action: Run["action"], client = true) {
   vi.useFakeTimers();
   const { spawn, spawned } = fakeSpawn();
-  const deps: SshCarrierDeps = {
+  const ssh: SshCarrierDeps = {
     spawn,
     env: { PATH: "/fixture" },
     entry: () => entry,
@@ -262,6 +262,7 @@ async function command(action: Run["action"], client = true) {
     hint: async () => undefined,
     log: vi.fn(),
   };
+  const deps = { ...ssh, transport: sshTransport(ssh) };
   const options = { ...run(action), kind: "person" as const, script: "echo test" };
   const pending = runRemote(deps, client, options);
   const answer = pending.catch((e: unknown) => e);
