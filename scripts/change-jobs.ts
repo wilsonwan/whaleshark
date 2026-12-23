@@ -1,5 +1,6 @@
 export interface PathJobs {
   windows: boolean;
+  wsl: boolean;
   lint: boolean;
   test: boolean;
   build: boolean;
@@ -22,6 +23,7 @@ export function jobsForPaths(paths: readonly string[] | undefined): PathJobs {
   if (!paths)
     return {
       windows: true,
+      wsl: true,
       lint: true,
       test: true,
       build: true,
@@ -32,6 +34,7 @@ export function jobsForPaths(paths: readonly string[] | undefined): PathJobs {
     };
   const jobs = {
     windows: false,
+    wsl: false,
     lint: false,
     test: false,
     build: false,
@@ -49,6 +52,7 @@ export function jobsForPaths(paths: readonly string[] | undefined): PathJobs {
     jobs.android ||= affectsAndroid(path);
     if (path.endsWith(".md") || path === "LICENSE") continue;
     jobs.windows ||= affectsWindows(path);
+    jobs.wsl ||= affectsWsl(path);
     jobs.lint = true;
     const config =
       !path.startsWith("apps/") || /(?:^|\/)(?:[^/]*config[^/]*|package\.json)$/.test(path);
@@ -119,6 +123,21 @@ function affectsAndroid(path: string) {
     path.startsWith("scripts/licences/") ||
     path === "apps/web/src/licences/list.ts" ||
     androidInputs.has(path)
+  );
+}
+
+/** What sets up, reaches or holds the server in WSL, and how that server is packed and run. */
+function affectsWsl(path: string) {
+  return (
+    /^apps\/desktop\/src\/(wsl|setup|ssh)\//.test(path) ||
+    /^apps\/desktop\/src\/(platform|server-connection|server-state)\.ts$/.test(path) ||
+    /^apps\/server\/(node-runtime\.json|package\.json|src\/bundle\/|src\/(attach|cli|hold|main|service)\.ts$)/.test(
+      path,
+    ) ||
+    path.startsWith("packages/server-release/src/") ||
+    /^scripts\/(build-wsl|test-wsl|wsl-|server-bundle|node-runtime)/.test(path) ||
+    path === ".github/workflows/check.yml" ||
+    path === "pnpm-lock.yaml"
   );
 }
 

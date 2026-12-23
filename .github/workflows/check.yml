@@ -17,6 +17,7 @@ jobs:
       lint: ${{ steps.paths.outputs.lint }}
       test: ${{ steps.paths.outputs.test }}
       windows: ${{ steps.paths.outputs.windows }}
+      wsl: ${{ steps.paths.outputs.wsl }}
       build: ${{ steps.paths.outputs.build }}
       build_job: ${{ steps.paths.outputs.build_job }}
       bundle: ${{ steps.paths.outputs.bundle }}
@@ -123,6 +124,41 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/install
       - run: pnpm test:windows
+  wsl-servers:
+    name: "Servers for WSL"
+    needs: changes
+    if: needs.changes.outputs.wsl == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - run: pnpm bundle:wsl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whaleshark-wsl-servers
+          path: apps/server/dist/wsl
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  wsl:
+    name: "Server in WSL"
+    needs: [changes, wsl-servers]
+    if: needs.changes.outputs.wsl == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: whaleshark-wsl-servers
+          path: apps/server/dist/wsl
+      - run: pnpm test:wsl
   build:
     name: Lint, types and desktop start-up
     needs: changes
@@ -433,6 +469,8 @@ jobs:
         test-web,
         test-rest,
         windows,
+        wsl-servers,
+        wsl,
         build,
         package,
         package-windows,

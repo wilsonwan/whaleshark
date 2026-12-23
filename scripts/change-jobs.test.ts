@@ -6,6 +6,7 @@ import { changedPaths } from "./changed-paths.ts";
 
 const all = {
   windows: true,
+  wsl: false,
   lint: true,
   test: true,
   build: true,
@@ -16,6 +17,7 @@ const all = {
 };
 const none = {
   windows: false,
+  wsl: false,
   lint: false,
   test: false,
   build: false,
@@ -32,7 +34,11 @@ test("web styling runs lint and build", () => {
   expect(jobsForPaths(["apps/web/src/style.css"])).toEqual({ ...all, windows: false, test: false });
 });
 test("the server and the shared packages run the bundle job", () => {
-  expect(jobsForPaths(["apps/server/src/main.ts"])).toEqual({ ...all, windows: false });
+  expect(jobsForPaths(["apps/server/src/main.ts"])).toEqual({
+    ...all,
+    windows: false,
+    wsl: true,
+  });
   expect(jobsForPaths(["apps/server/node-runtime.json"]).bundle).toBe(true);
   expect(jobsForPaths(["packages/protocol/src/index.ts"]).bundle).toBe(true);
   expect(jobsForPaths(["scripts/bundle-server.ts"]).bundle).toBe(true);
@@ -52,6 +58,7 @@ test.each(["package.json"])("%s requires all workspace jobs", (path) => {
 test("the workflow requires every job", () => {
   expect(jobsForPaths([".github/workflows/check.yml"])).toEqual({
     ...all,
+    wsl: true,
     android: true,
     release: true,
   });
@@ -61,6 +68,7 @@ test.each(["", "0".repeat(40), "refs/heads/unresolvable:base"])(
   (base) => {
     expect(jobsForPaths(changedPaths(base, "HEAD"))).toEqual({
       ...all,
+      wsl: true,
       android: true,
       release: true,
     });
@@ -170,6 +178,23 @@ test.each([
   "scripts/android-sdk.ts",
   "scripts/bundle-server.ts",
 ])("%s alone skips Windows", (path) => expect(jobsForPaths([path]).windows).toBe(false));
+
+test.each([
+  "apps/desktop/src/wsl/transport.ts",
+  "apps/desktop/src/setup/actions.ts",
+  "apps/desktop/src/ssh/carrier.ts",
+  "apps/server/src/hold.ts",
+  "packages/server-release/src/setup.ts",
+  "scripts/wsl-system.ts",
+  "scripts/server-bundle.ts",
+])("%s sets up a server in WSL", (path) => expect(jobsForPaths([path]).wsl).toBe(true));
+
+test.each([
+  "README.md",
+  "apps/web/src/App.tsx",
+  "apps/server/src/acp.ts",
+  "apps/desktop/src/main.ts",
+])("%s leaves WSL alone", (path) => expect(jobsForPaths([path]).wsl).toBe(false));
 
 function gateJobs(source: string) {
   const { jobs } = load(source) as {
@@ -397,6 +422,8 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     "test-web": "Tests: web",
     "test-rest": "Tests: desktop, scripts and packages",
     windows: "Tests: Windows",
+    "wsl-servers": "Servers for WSL",
+    wsl: "Server in WSL",
     build: "Lint, types and desktop start-up",
     "package-windows": "Windows installer",
     package: "Linux app and server",
