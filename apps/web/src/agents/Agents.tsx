@@ -293,7 +293,7 @@ function AgentLink({
       type="button"
       data-agent-focus={agent.id}
       onClick={onOpen}
-      className="min-w-0 text-left outline-none after:absolute after:inset-0 after:rounded-row hover:after:bg-hover focus-visible:after:outline-2 focus-visible:after:outline-accent"
+      className="min-w-0 text-left outline-none after:absolute after:inset-0 after:rounded-row focus-visible:after:outline-2 focus-visible:after:outline-accent"
     >
       {children}
     </button>
@@ -321,7 +321,7 @@ function AgentRow({
     <div
       role="group"
       aria-label={agent.name}
-      className="relative flex min-h-13 flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2"
+      className="relative flex min-h-13 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-row px-3.5 py-2 transition-colors hover:bg-hover"
     >
       <AgentMark agent={agent.id} size="size-5.5" />
       <div className={cx("min-w-0 flex-1 wrap-anywhere", off && "text-muted")}>
@@ -360,7 +360,7 @@ function AgentCard({
   note: ReactNode;
 }) {
   return (
-    <li className="relative flex flex-col items-center gap-2 rounded-card bg-fill px-3 py-4 text-center">
+    <li className="relative flex flex-col items-center gap-2 rounded-card bg-fill px-3 py-4 text-center transition-colors hover:bg-hover">
       <AgentMark agent={agent.id} size="size-6" />
       <AgentLink agent={agent} onOpen={onOpen}>
         {agent.name}

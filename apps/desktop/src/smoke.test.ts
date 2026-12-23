@@ -8,7 +8,7 @@ import { notePassed, smokeResult } from "./smoke-timing";
 
 const getPath = vi.fn<() => string>();
 const ipc = new EventEmitter();
-const handlers = new Map<string, (event: unknown, value?: unknown) => unknown>();
+const handlers = new Map<string, (event: unknown, ...values: unknown[]) => unknown>();
 const nativeTheme = { themeSource: "system" };
 vi.mock("electron", () => ({
   app: { getPath },
@@ -16,7 +16,7 @@ vi.mock("electron", () => ({
   nativeTheme,
   session: { defaultSession: { webRequest: { onBeforeRequest: vi.fn() } } },
 }));
-const { isLocalRequest, installSmokeChecks } = await import("./smoke");
+const { coloursIn, isLocalRequest, installSmokeChecks } = await import("./smoke");
 
 test("only the app's own files count as local requests", () => {
   expect(isLocalRequest("file:///app/web/dist/assets/geist-latin-wght-normal.woff2")).toBe(true);
@@ -24,6 +24,12 @@ test("only the app's own files count as local requests", () => {
   expect(isLocalRequest("https://fonts.gstatic.com/s/geist.woff2")).toBe(false);
   expect(isLocalRequest("http://127.0.0.1:5173/")).toBe(false);
   expect(isLocalRequest("data:font/woff2;base64,AAAA")).toBe(false);
+});
+
+test("a picture's colours are counted once each", () => {
+  expect(coloursIn(Buffer.alloc(0))).toBe(0);
+  expect(coloursIn(Buffer.from([1, 2, 3, 255, 1, 2, 3, 255]))).toBe(1);
+  expect(coloursIn(Buffer.from([1, 2, 3, 255, 1, 2, 4, 255, 1, 2, 3, 255]))).toBe(2);
 });
 
 function smokeProfile(cleanup: (fn: () => void) => void) {
@@ -45,9 +51,13 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   const profile = smokeProfile(onTestFinished);
   const started = Date.now();
   const executeJavaScript = vi.fn<() => Promise<unknown>>().mockResolvedValue(false);
+  const sendInputEvent = vi.fn();
+  const capturePage = vi.fn(async () => ({ toBitmap: () => Buffer.alloc(8) }));
   const sender = Object.assign(new EventEmitter(), {
     mainFrame: {},
     focus: vi.fn(),
+    sendInputEvent,
+    capturePage,
     executeJavaScript,
   });
   const own = { sender, senderFrame: sender.mainFrame };
@@ -71,6 +81,8 @@ test("only the main frame of the live smoke window can use the smoke channels", 
     ipc.emit("smoke-failed", event, "error");
     ipc.emit("smoke-passed", event, "test");
     handlers.get("smoke-color-scheme")!(event, "dark");
+    void handlers.get("smoke-hover")!(event, 1.6, 2);
+    void handlers.get("smoke-colours")!(event);
     const name = handlers.get("smoke-machine-name")!(event);
     expect(name).toBe(handlers.get("smoke-project")!(event) && "studio");
     return handlers.get("smoke-project")!(event);
@@ -80,6 +92,8 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   destroyed = true;
   expect(send(own)).toBeUndefined();
   expect(executeJavaScript).not.toHaveBeenCalled();
+  expect(sendInputEvent).not.toHaveBeenCalled();
+  expect(capturePage).not.toHaveBeenCalled();
   expect(pass).not.toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
   expect(nativeTheme.themeSource).toBe("system");
@@ -89,6 +103,8 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   destroyed = false;
   expect(send(own)).toBe("project");
   expect(nativeTheme.themeSource).toBe("dark");
+  expect(sendInputEvent).toHaveBeenCalledExactlyOnceWith({ type: "mouseMove", x: 2, y: 2 });
+  expect(capturePage).toHaveBeenCalledOnce();
   notePassed(profile);
   expect(smokeResult(profile, started, { code: 0 }).report).toBe(
     "Launch 0 ms\nShell 0 ms\nAdd project 0 ms\nDesktop bridge 0 ms\n",

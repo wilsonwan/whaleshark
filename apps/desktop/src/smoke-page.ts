@@ -2,6 +2,10 @@ interface SmokeChannel {
   step: (name: string) => void;
   waitFor(what: string): void;
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
+  /** Moves the pointer to a point of the window. */
+  hover(x: number, y: number): Promise<void>;
+  /** How many colours the window shows in an area. One means that nothing can be seen there. */
+  coloursIn(area: { x: number; y: number; width: number; height: number }): Promise<number>;
   projectFolder(): Promise<string>;
   /** The name the server gave for the machine the app runs on. */
   machineName(): Promise<string>;
@@ -429,6 +433,31 @@ function settingsPageButton(root: ParentNode, title: string): HTMLButtonElement 
     '[role="dialog"] nav[aria-label="Settings pages"] button',
   );
   return [...buttons].find((button) => button.textContent === title) ?? null;
+}
+
+async function checkAgentUnderPointer(channel: SmokeChannel) {
+  if (!matchMedia("(hover: hover)").matches) throw new Error("The window has no hover colours");
+  settingsPageButton(document, "Agents")!.click();
+  const name = () =>
+    dialogTitled(document, "Agents")?.querySelector<HTMLElement>("[data-agent-focus]");
+  await until(() => !!name(), "the agents in Settings");
+  const agent = name()!;
+  const { x, y, width, height } = agent.getBoundingClientRect();
+  await channel.hover(x + width / 2, y + height / 2);
+  await until(() => agent.matches(":hover"), "the pointer to be over an agent");
+  await Promise.all(
+    document
+      .getAnimations()
+      .filter((animation) => animation instanceof CSSTransition)
+      .map((transition) => transition.finished.catch(() => {})),
+  );
+  const colours = await channel.coloursIn({
+    x: Math.ceil(x),
+    y: Math.ceil(y),
+    width: Math.floor(width) - 1,
+    height: Math.floor(height) - 1,
+  });
+  if (colours < 2) throw new Error("The name of an agent disappears under the pointer");
 }
 
 async function checkNotifications(step: SmokeChannel["step"]) {
@@ -1547,6 +1576,10 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
   if (!packaged) {
     channel.step("Word list");
     await checkWordList();
+  }
+  if (!packaged) {
+    channel.step("Agents");
+    await checkAgentUnderPointer(channel);
   }
   await checkNotifications(channel.step);
   if (!packaged) {
