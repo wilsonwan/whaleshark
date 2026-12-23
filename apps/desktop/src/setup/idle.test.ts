@@ -866,7 +866,8 @@ test("a failure is told once, and the same version is tried again only by the pe
   expect(await first).toMatchObject({
     ok: false,
     again: true,
-    message: "The server on this computer was not updated to 2.0.0. No space.",
+    message: "The server on this computer was not updated to 2.0.0.",
+    details: "No space.",
   });
   expect(await follow()).toEqual({ ok: true });
   expect(new LeftVersion(f.home).is("2.0.0")).toBe(true);

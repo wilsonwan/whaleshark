@@ -42,6 +42,7 @@ export type Reply = InstallResult & {
   preview?: Preview;
   /** An update that the app began by itself failed, and `follow` with `again` tries it once more. */
   again?: true;
+  details?: string;
 };
 export type Progress = {
   machine: string;
@@ -575,7 +576,7 @@ export class Setup {
   /** Brings the server of this computer to the version of the app. */
   async #follow(job: Job): Promise<Reply> {
     const { target } = job;
-    const { connection, signal, name } = target;
+    const { connection, signal } = target;
     const { state } = connection;
     const info = await this.#probe(job, "background").catch(() => undefined);
     signal.throwIfAborted();
@@ -603,7 +604,8 @@ export class Setup {
     this.#options.left!.leave(carried);
     return {
       ok: false,
-      message: `The server on ${name === localName ? "this computer" : name} was not updated to ${carried}. ${message}`,
+      message: `The server on this computer was not updated to ${carried}.`,
+      details: message,
       again: true,
     };
   }

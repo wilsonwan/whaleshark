@@ -968,7 +968,12 @@ test("the server of this computer follows the app without a word, and says when 
   await user.keyboard("{Escape}");
 });
 test("an update that failed by itself is told once with Try again", async () => {
-  const failure = { ok: false, message: "It was not updated.", again: true } as const;
+  const failure = {
+    ok: false,
+    message: "It was not updated.",
+    details: "No space.",
+    again: true,
+  } as const;
   const follow = vi.fn<DesktopSetup["follow"]>(async (_id, again) =>
     again ? { ok: true } : failure,
   );
@@ -978,6 +983,8 @@ test("an update that failed by itself is told once with Try again", async () => 
     renderNotice,
   );
   expect((await screen.findByRole("alert")).textContent).toBe("It was not updated.");
+  expect(screen.getByText("No space.").closest("details")!.open).toBe(false);
+  expect(screen.queryByRole("button", { name: /^Update the server/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(follow).toHaveBeenLastCalledWith("local", "again");
   await waitFor(() => expect(screen.queryByText("It was not updated.")).toBeNull());

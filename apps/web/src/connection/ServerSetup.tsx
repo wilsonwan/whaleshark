@@ -279,6 +279,12 @@ export function SetupMessage({
       >
         {result.message}
       </p>
+      {!result.ok && result.details ? (
+        <details>
+          <summary className="cursor-pointer text-muted">Details</summary>
+          <p className="mt-1 whitespace-pre-line [overflow-wrap:anywhere]">{result.details}</p>
+        </details>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         {!result.ok && result.again ? (
           <Button onClick={() => follow("again")}>Try again</Button>
@@ -494,6 +500,7 @@ export function ServerSetup({
         ? `A session is working on ${name}. Update when it finishes.`
         : undefined;
   const waiting = progress?.waiting;
+  const offersAgain = !!result && !result.ok && !!result.again;
   const busy = progress ? stepNames[progress.step] + "…" : undefined;
   const choose = (choice: Choice) => {
     if (choice === "rollback") {
@@ -519,7 +526,7 @@ export function ServerSetup({
   const linger = linux ? undefined : info?.system?.linger;
   return (
     <div className="flex flex-col gap-1.5 text-small [overflow-wrap:anywhere] not-has-[button,p]:hidden">
-      {message && !(brief && message === upToDate) ? <p>{message}</p> : null}
+      {message && !offersAgain && !(brief && message === upToDate) ? <p>{message}</p> : null}
       {info?.system && row && !brief ? (
         <p className="text-muted">
           {info.system.os} · {info.system.arch} · {info.system.libc} ·{" "}
@@ -542,7 +549,7 @@ export function ServerSetup({
           <WaitingActions id={id} disabled={!!hold} automatic={progress.automatic} />
         ) : (
           <>
-            {action && !(action === "install" && installFailed) ? (
+            {action && !offersAgain && !(action === "install" && installFailed) ? (
               <Button
                 variant="primary"
                 disabled={!!busy || !!info?.missing}

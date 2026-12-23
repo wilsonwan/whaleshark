@@ -312,6 +312,8 @@ export type SetupReply = ({ ok: true; message?: string } | { ok: false; message:
   preview?: RollbackPreview;
   /** An update that the app began by itself failed, and can be tried again. */
   again?: true;
+  /** What went wrong, for someone who looks further than the message. */
+  details?: string;
 };
 export const stepNames = {
   probe: "Checking the computer",
@@ -423,6 +425,7 @@ function readSetup(value: unknown): DesktopSetup | undefined {
         (reply.report !== undefined && !validReport(reply.report)) ||
         (reply.preview !== undefined && !validPreview(reply.preview)) ||
         (reply.again !== undefined && reply.again !== true) ||
+        (reply.details !== undefined && !textField(reply.details)) ||
         (reply.ok && action === "probe" && !reply.report) ||
         (reply.ok && action === "rollbackPreview" && !reply.preview)
       )
