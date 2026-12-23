@@ -32,6 +32,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 const unit = "whaleshark-server.service";
 const now = new Date("2026-03-04T05:06:07Z");
+const migrationRecord = "last-migration.json";
 const keptName = "server.db.rolled-back-20260304T050607Z";
 
 let root: string;
@@ -210,7 +211,7 @@ function migratedSetUp(): void {
 }
 
 function recordBackup(backup: string): void {
-  recordMigration(backups(), { backup, from: 2, to: 3 });
+  recordMigration(dataDir(), { backup, from: 2, to: 3 });
 }
 
 describe("what it refuses before changing anything", () => {
@@ -266,7 +267,7 @@ describe("what it refuses before changing anything", () => {
     makeDatabase(dbPath(), 3, "newer");
     const taken = addBackup(2, "2026-01-03T00:00:00Z", "months old");
     expect(await rollback()).toBe(exitCode.noBackup);
-    recordMigration(backups(), { backup: taken, from: 2, to: 4 });
+    recordMigration(dataDir(), { backup: taken, from: 2, to: 4 });
     expect(await rollback()).toBe(exitCode.noBackup);
     expect(markerOf(dbPath())).toBe("newer");
   });
@@ -349,8 +350,13 @@ describe("a rollback", () => {
     expect(current()).toBe("0.0.1");
     expect(markerOf(dbPath())).toBe("newest at 2");
     expect(markerOf(join(dataDir(), keptName))).toBe("newer");
-    expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", keptName]);
-    expect(readdirSync(backups())).toHaveLength(5);
+    expect(readdirSync(dataDir()).sort()).toEqual([
+      "backups",
+      migrationRecord,
+      "server.db",
+      keptName,
+    ]);
+    expect(readdirSync(backups())).toHaveLength(4);
   });
 
   test("keeps what only the newer database's write-ahead log holds", async () => {
@@ -362,7 +368,12 @@ describe("a rollback", () => {
     expect(fake.err).toEqual([]);
     expect(contentOf(join(dataDir(), keptName))).toBe("newer/late");
     expect(contentOf(dbPath())).toBe("newest at 2/none");
-    expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", keptName]);
+    expect(readdirSync(dataDir()).sort()).toEqual([
+      "backups",
+      migrationRecord,
+      "server.db",
+      keptName,
+    ]);
   });
 
   test("a second rollback removes the older kept database", async () => {
@@ -384,7 +395,12 @@ describe("a rollback", () => {
       ),
     ).toBe(0);
     const laterKept = "server.db.rolled-back-20260305T000000Z";
-    expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", laterKept]);
+    expect(readdirSync(dataDir()).sort()).toEqual([
+      "backups",
+      migrationRecord,
+      "server.db",
+      laterKept,
+    ]);
     expect(markerOf(join(dataDir(), laterKept))).toBe("newer again");
     expect(markerOf(dbPath())).toBe("second at 2");
   });
@@ -588,7 +604,12 @@ describe("a crash", () => {
       const kept = readdirSync(dataDir()).filter((name) => name.startsWith("server.db."));
       expect(kept).toHaveLength(1);
       expect(contentOf(join(dataDir(), kept[0] ?? ""))).toBe("newer/late");
-      expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", kept[0]]);
+      expect(readdirSync(dataDir()).sort()).toEqual([
+        "backups",
+        migrationRecord,
+        "server.db",
+        kept[0],
+      ]);
     },
   );
 });

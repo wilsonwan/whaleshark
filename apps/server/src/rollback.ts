@@ -170,7 +170,7 @@ function neededBackup({
 }: Pick<Plan, "dataDir" | "to" | "toDatabase" | "database">): FoundBackup | undefined {
   const version = databaseVersion(join(dataDir, databaseFileName));
   if ((version ?? database) <= toDatabase) return undefined;
-  const migration = readRecord(join(dataDir, backupsFolderName));
+  const migration = readRecord(dataDir);
   if (
     migration === undefined ||
     migration.from > toDatabase ||
@@ -244,13 +244,13 @@ function realOrGiven(path: string): string {
   }
 }
 
-function readRecord(folder: string): ReturnType<typeof readMigration> {
+function readRecord(dataDir: string): ReturnType<typeof readMigration> {
   const unusableFolder = () =>
     new ExitError(exitCode.unusable, "The backups folder cannot be read.");
   try {
-    const stats = lstatSync(folder);
+    const stats = lstatSync(join(dataDir, backupsFolderName));
     if (!stats.isDirectory()) throw unusableFolder();
-    return readMigration(folder);
+    return readMigration(dataDir);
   } catch (error) {
     if (isSystemError(error) && error.code === "ENOENT") return undefined;
     if (error instanceof ExitError) throw error;

@@ -75,21 +75,21 @@ export interface MigrationRecord {
 }
 
 /** Reaches the disk before it returns, so that no migration runs without its record. */
-export function recordMigration(folder: string, record: MigrationRecord): void {
-  const path = join(folder, migrationRecordName);
+export function recordMigration(dataDir: string, record: MigrationRecord): void {
+  const path = join(dataDir, migrationRecordName);
   const partial = `${path}.partial`;
   try {
     writeFileSync(partial, JSON.stringify(record), { mode: 0o600 });
     syncFile(partial);
     renameSync(partial, path);
-    syncFile(folder);
+    syncFile(dataDir);
   } catch (error) {
     throw unusable(`Cannot write ${path}`, error);
   }
 }
 
-export function forgetMigration(folder: string): void {
-  const path = join(folder, migrationRecordName);
+export function forgetMigration(dataDir: string): void {
+  const path = join(dataDir, migrationRecordName);
   try {
     rmSync(path, { force: true });
   } catch (error) {
@@ -98,18 +98,18 @@ export function forgetMigration(folder: string): void {
 }
 
 /** Undefined when no start recorded one, or when its backup is gone. */
-export function readMigration(folder: string): (MigrationRecord & FoundBackup) | undefined {
+export function readMigration(dataDir: string): (MigrationRecord & FoundBackup) | undefined {
   let value: Partial<MigrationRecord> | null;
   try {
     value = JSON.parse(
-      readFileSync(join(folder, migrationRecordName), "utf8"),
+      readFileSync(join(dataDir, migrationRecordName), "utf8"),
     ) as Partial<MigrationRecord> | null;
   } catch {
     return undefined;
   }
   const { backup, from, to } = value ?? {};
   if (typeof from !== "number" || typeof to !== "number") return undefined;
-  const found = listBackups(folder).find(({ name }) => name === backup);
+  const found = listBackups(join(dataDir, backupsFolderName)).find(({ name }) => name === backup);
   return found?.version === from ? { ...found, backup: found.name, from, to } : undefined;
 }
 

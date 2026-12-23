@@ -141,7 +141,7 @@ async function bringUpToDate(
     info: DatabaseInfo;
   },
 ): Promise<boolean> {
-  const { db, path, backupsFolder, info, uid, migrations, stopRequested } = options;
+  const { db, path, dataDir, backupsFolder, info, uid, migrations, stopRequested } = options;
   let note = "";
   if (info.version > 0) {
     if (await stopSeen(stopRequested)) return true;
@@ -157,14 +157,14 @@ async function bringUpToDate(
     });
     if (result.kind === "abandoned") return true;
     const backup = result.path.slice(backupsFolder.length + 1);
-    recordMigration(backupsFolder, {
+    recordMigration(dataDir, {
       backup,
       from: info.version,
       to: latestVersion(migrations),
     });
     pruneBackups(backupsFolder, backup, info.version);
     note = `The backup ${result.path} is kept.`;
-  } else forgetMigration(backupsFolder);
+  } else forgetMigration(dataDir);
   if (await stopSeen(stopRequested)) return true;
   runMigrations({
     db,

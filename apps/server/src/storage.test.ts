@@ -66,7 +66,6 @@ const mode = (path: string) => statSync(path).mode & 0o777;
 const hash = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const backupName = /^server-v1-\d{8}T\d{6}Z\.db$/;
 const latest = latestVersion(migrations);
-const migrationRecord = "last-migration.json";
 
 async function exitOf(server: ServerProcess, ms = 15_000) {
   return withTimeout(server.exited, ms, "the server to exit");
@@ -214,11 +213,11 @@ describe("a migrating start", () => {
     expect(versionOf(dbPath)).toBe(3);
     expect(tableNames(dbPath)).toEqual(["notes", "three", "two"]);
     expect(mode(backups)).toBe(0o700);
-    const names = readdirSync(backups).filter((name) => name !== migrationRecord);
+    const names = readdirSync(backups);
     expect(names).toHaveLength(1);
     const [name] = names as [string];
     expect(name).toMatch(backupName);
-    expect(readMigration(backups)).toMatchObject({ backup: name, from: 1, to: 3 });
+    expect(readMigration(dataDir)).toMatchObject({ backup: name, from: 1, to: 3 });
     const copy = join(backups, name);
     expect(mode(copy)).toBe(0o600);
     expect(existsSync(`${copy}-wal`)).toBe(false);
@@ -243,7 +242,7 @@ describe("a migrating start", () => {
     expect((await openWith("three")).code).toBe(0);
     rmSync(dbPath);
     expect((await openWith("three")).code).toBe(0);
-    expect(readMigration(backups)).toBeUndefined();
+    expect(readMigration(dataDir)).toBeUndefined();
   });
 
   test("runs every pending migration in one transaction: one that throws leaves the old version", async () => {
@@ -254,7 +253,7 @@ describe("a migrating start", () => {
     expect(failing.log).toMatch(/left at version 1/);
     expect(versionOf(dbPath)).toBe(1);
     expect(tableNames(dbPath)).toEqual(["notes"]);
-    expect(readdirSync(backups)).toHaveLength(2);
+    expect(readdirSync(backups)).toHaveLength(1);
 
     expect((await openWith("four")).code).toBe(0);
     expect(versionOf(dbPath)).toBe(4);
@@ -447,7 +446,6 @@ describe("backups", () => {
     expect(written).toHaveLength(1);
     expect(names).toEqual(
       [
-        migrationRecord,
         "my-server.db.partial",
         "notes.txt",
         "server-v1-20190101T000000Z.db",
@@ -489,7 +487,7 @@ describe("backups", () => {
     }
     expect(new Set(taken).size).toBe(2);
     expect(readdirSync(backups).sort()).toEqual(
-      [...earlier, migrationRecord, taken[1]?.slice(backups.length + 1)].sort(),
+      [...earlier, taken[1]?.slice(backups.length + 1)].sort(),
     );
     expect(versionOf(dbPath)).toBe(3);
   });
