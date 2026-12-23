@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.hub
 
 import io.github.wilsonwan.whaleshark.protocol.HubCursor
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
+import io.github.wilsonwan.whaleshark.saved.InStep
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.saved.SettingsStorage
 import io.github.wilsonwan.whaleshark.saved.SharedSettings
@@ -16,6 +17,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 private const val HERE = "here"
+private const val REACH = "reach"
 private const val SET_ASIDE = "set-aside"
 private const val STAY = "stay"
 private const val OFF = "off"
@@ -23,6 +25,15 @@ private const val CURSOR = "cursor"
 private const val REMOVED = "removed"
 private const val LEFT = "left"
 private const val EARLIER = "earlier"
+
+/** Reaching computers through the hub, for all of them on any device of the person. */
+data class Reach(
+    val on: Boolean = false,
+    /** Whether this phone does it too. Another device's choice alone never makes it so. */
+    val used: Boolean = false,
+    /** The computers that a person left out. */
+    val leftOut: Set<String> = emptySet(),
+)
 
 data class ChosenHub(
     /** The computer that is chosen on any device of the person, or null. */
@@ -33,6 +44,7 @@ data class ChosenHub(
     val setAside: Boolean = false,
     /** Whether this phone keeps a connection to it. */
     val stay: Boolean = true,
+    val reach: Reach = Reach(),
 ) {
     /** The hub that this phone uses. Another device's choice alone never makes it one. */
     val used
@@ -53,6 +65,14 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
 
     val seen = SeenNotices(storage)
 
+    private val watched =
+        setOf(Settings.hub.name, Settings.hubReach.name, Settings.hubReachOut.name)
+
+    internal val inStep
+        get() = shared.inStep
+
+    internal fun isSame(connection: String) = shared.inStep.value[connection] == InStep.Same
+
     /** Call it once the shared settings are loaded. */
     suspend fun load() {
         val texts = storage.load()
@@ -61,7 +81,7 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
         loaded = true
         unclean.value = names(LEFT)
         look()
-        shared.onChange { if (it == Settings.hub.name) look() }
+        shared.onChange { if (it in watched) look() }
     }
 
     private fun note(key: String, text: String?) {
@@ -79,27 +99,51 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
         }
         if (notes[SET_ASIDE] != computer) note(SET_ASIDE, null)
         if (computer != null && earlier == computer) leave(null, emptyList())
+        val leads = shared[Settings.hubReach]
+        if (!leads || notes[REACH] != notes[HERE]) note(REACH, null)
         mutableState.value =
             ChosenHub(
                 computer,
                 here = computer != null && notes[HERE] == computer,
                 setAside = computer != null && notes[SET_ASIDE] == computer,
                 stay = notes[STAY] != OFF,
+                Reach(leads, notes[REACH] != null, shared[Settings.hubReachOut].toSet()),
             )
     }
 
-    /** The person chose [computer] on this phone, or null to turn the hub off. */
+    /**
+     * The person chose [computer] on this phone, or null to turn the hub off. A new hub leads to
+     * the computers where the earlier one did for this phone.
+     */
     fun choose(computer: String?) {
+        val reach = state.value.reach
+        val leads = computer != null && reach.used
         note(HERE, computer)
+        note(REACH, computer.takeIf { leads })
         note(CURSOR, null)
         shared[Settings.hub] = computer
+        if (reach.on && !leads) shared[Settings.hubReach] = false
         look()
     }
 
-    /** The person wants the hub that another device chose. */
+    /** The person wants the hub that another device chose, and what it does there. */
     fun confirm() {
-        note(HERE, state.value.computer)
+        val (computer) = state.value
+        note(HERE, computer)
+        if (state.value.reach.on) note(REACH, computer)
         look()
+    }
+
+    /** The person lets devices reach the computers through the hub used here, or ends that. */
+    internal fun letReach(on: Boolean) {
+        note(REACH, notes[HERE].takeIf { on })
+        shared[Settings.hubReach] = on
+        look()
+    }
+
+    internal fun leaveOut(computer: String, out: Boolean) {
+        val others = shared[Settings.hubReachOut] - computer
+        shared[Settings.hubReachOut] = if (out) others + computer else others
     }
 
     fun setAside() {

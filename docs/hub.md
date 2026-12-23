@@ -11,7 +11,7 @@ computer. There is no account and no service of ours or of Google in the middle.
 The hub can also run [MCP servers](mcp-servers.md#use-one-server-on-all-your-computers) for the agents
 on all your computers, so that you set one up only once.
 
-A hub can also lead the desktop app to a computer that it cannot reach directly. That is off until you
+A hub can also lead your devices to a computer that they cannot reach directly. That is off until you
 [switch it on](#reach-a-computer-through-the-hub).
 
 You do not need a hub. Without one, everything works as before.
@@ -54,8 +54,9 @@ Android shows a small lasting notification while the phone listens to the hub. I
 the phone is in deep sleep, a notice can come some minutes late. The phone fetches what it missed, and
 the hub keeps notices for a day.
 
-Tap a notice to open its session. The phone then connects to that computer itself, so it must be able
-to reach it. Your answers never go through the hub.
+Tap a notice to open its session. The phone then connects to that computer itself. When it cannot
+reach the computer directly, it can go [through the hub](#reach-a-computer-through-the-hub). The hub
+cannot read your answers.
 
 To stop this for one phone only, switch off **Get notices on this phone**.
 
@@ -86,19 +87,20 @@ hub, until you press **Add**.
 
 ## Reach a computer through the hub
 
-Your laptop is away from home, and a computer there has no address that the laptop can reach. When
-both can reach the hub, the hub can lead the desktop app to that computer. The phone cannot do this
-yet.
+Your laptop or phone is away from home, and a computer there has no address that it can reach. When
+both can reach the hub, the hub can lead the app to that computer. This works in the desktop app and on
+the phone, also when you have only a phone.
 
 Open **Settings**, then **Hub**, and switch on **Reach my computers through the hub**. This is one
 switch for all your computers. The SSH server of each computer can then be reached from the hub. A
 computer that is not connected now follows when it is next connected.
 
 There is nothing more to do. The app always tries the computer itself first. When it does not answer
-for some seconds, the app goes through the hub, and **Connections** shows **through the hub** next to
-its address. Sessions, terminals and the pages of its programs work as always, only a little slower. A
-connection through the hub stays when the computer can be reached directly again. The next one is
-direct.
+for some seconds, the app goes through the hub. **Connections** then says **through the hub** next to
+its address, on the phone when you open the computer there. Sessions, notices, terminals and the pages
+of its programs work as always, only a little slower. When the phone leaves your Wi-Fi, it goes on
+through the hub by itself. A connection through the hub stays when the computer can be reached
+directly again. The next one is direct.
 
 The list below the switch says for each computer whether the hub can lead to it. To leave one out,
 switch it off there.
@@ -113,7 +115,8 @@ switch it off there.
 - Another of your devices does not use this before you say so there, on its **Hub** page.
 
 Switch it off, remove a computer, or turn off the hub, and the connections through it end at once. To
-switch it on again for a computer, your app must be able to reach that computer directly once.
+switch it on again for a computer, your app must be able to reach that computer directly once. So when
+the app is connected through the hub at that moment, it asks first and names the computers.
 
 ## What the hub can see and do
 

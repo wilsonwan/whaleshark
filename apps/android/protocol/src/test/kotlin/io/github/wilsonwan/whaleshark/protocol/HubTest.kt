@@ -45,6 +45,10 @@ class HubTest {
         val addresses = listOf(ListedAddress("192.168.1.20", 22))
         assertEquals(join, Hub.join(KILN, "sam", addresses, keys).params)
         assertEquals(params("hub.remove").single(), Hub.remove(lamp).params)
+        assertEquals(
+            params("hub.reach"),
+            listOf(Hub.reach(KILN, on = true), Hub.reach(KILN, on = false)).map { it.params },
+        )
         val (first, later) = params("hub.follow")
         assertEquals(first, Hub.follow(null).params)
         val after = later.getValue("after").jsonObject
@@ -60,6 +64,8 @@ class HubTest {
         assertEquals("Lamp", hub.members?.single()?.name)
         assertEquals("Old laptop", hub.removed.single().name)
         assertNotNull(hub.closed)
+        assertEquals(HubReach(true, setOf(lamp.computer)), hub.reach)
+        assertEquals("unreachable", read.firstNotNullOf { it.reachHere }.state)
         for (example in events.objects(Hub.CHANGED)) assertNotNull(
             Hub.changed(Event(Hub.CHANGED, example))
         )

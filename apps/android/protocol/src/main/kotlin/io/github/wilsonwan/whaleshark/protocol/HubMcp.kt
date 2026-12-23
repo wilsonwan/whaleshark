@@ -40,6 +40,12 @@ data class HubMcpHere(
     val moved: List<HubMcpMoved>,
 )
 
+internal fun Fields.ids(key: String, form: Regex) =
+    array(key).mapIndexed { index, value ->
+        val path = "${at(key)}[$index]"
+        readString(value, path).also { if (!form.matches(it)) invalid(path, "invalid id") }
+    }
+
 /** The part of the hub that runs MCP servers for the person's other computers. */
 object HubMcp {
     const val FEATURE = "hub-mcp"
@@ -54,12 +60,6 @@ object HubMcp {
     private const val MAX_COMPUTERS = 32
     private const val MAX_OUT = 1000
     private const val COMPUTER = "computer"
-
-    private fun Fields.ids(key: String, form: Regex) =
-        array(key).mapIndexed { index, value ->
-            val path = "${at(key)}[$index]"
-            readString(value, path).also { if (!form.matches(it)) invalid(path, "invalid id") }
-        }
 
     internal fun readShared(f: Fields) =
         SharedMcp(

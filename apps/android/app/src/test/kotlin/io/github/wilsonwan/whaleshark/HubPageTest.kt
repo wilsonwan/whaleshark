@@ -43,6 +43,7 @@ class HubPageTest : ShellFixture() {
     private var hub: String? = null
     private var members = 0
     private var before = emptyList<String>()
+    private var reach = emptyList<String>()
 
     private fun state() = buildJsonObject {
         put("hub", hub)
@@ -60,6 +61,11 @@ class HubPageTest : ShellFixture() {
                 }
             }
         putJsonArray("removed") {}
+        if (reach.isNotEmpty() || hub == OFFICE)
+            putJsonObject("reach") {
+                put("on", reach.isNotEmpty())
+                putJsonArray("computers") { reach.forEach { add(it) } }
+            }
         if (before.isNotEmpty()) putJsonArray("mcpBefore") { before.forEach { add(it) } }
     }
 
@@ -138,6 +144,103 @@ class HubPageTest : ShellFixture() {
         compose.runOnIdle { app.shared[Settings.hub] = OFFICE }
         flush()
         tag("hub-left").assertDoesNotExist()
+    }
+
+    private fun switch(name: String) = tag(name).performScrollTo()
+
+    @Test
+    fun oneSwitchReachesTheComputersAndOneOfThemCanBeLeftOut() = runTest {
+        val fake = open(Hub.FEATURE, Hub.REACH)
+        fake.answers("hub.reach") { JsonObject(emptyMap()) }
+        compose.runOnIdle { app.hub.choice.choose(OFFICE) }
+        members = 1
+        hears(fake, OFFICE)
+        openSettings("hub")
+        switch("hub-reach").assertIsOff()
+        text("The SSH server of each computer can then be reached from the hub").assertExists()
+        tag("hub-reach-$KILN").assertDoesNotExist()
+        switch("hub-reach").performClick()
+        flush()
+        assertEquals(true, app.shared[Settings.hubReach])
+        switch("hub-reach-$KILN")
+            .assertIsOn()
+            .assertTextContains("Not on the hub now", substring = true)
+        reach = listOf(KILN)
+        hears(fake, OFFICE)
+        switch("hub-reach-$KILN").assertTextContains("Can be reached through the hub")
+        assertTrue(app.engine.hubWays.leadsTo(KILN))
+        assertControls()
+        switch("hub-reach-$KILN").performClick()
+        flush()
+        tag("confirm").assertDoesNotExist()
+        switch("hub-reach-$KILN").assertIsOff().assertTextContains("Left out")
+        assertFalse(app.engine.hubWays.leadsTo(KILN))
+        switch("hub-reach").performClick()
+        flush()
+        tag("confirm").assertDoesNotExist()
+        switch("hub-reach").assertIsOff()
+        tag("hub-reach-$KILN").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSwitchOnAnotherDeviceIsConfirmedHereAndAnOldHubSaysToUpdateIt() = runTest {
+        val fake = open(Hub.FEATURE)
+        compose.runOnIdle { app.hub.choice.choose(OFFICE) }
+        members = 1
+        hears(fake, OFFICE)
+        openSettings("hub")
+        switch("hub-reach").assertIsNotEnabled()
+        text("Update the server on the hub first").assertExists()
+        compose.runOnIdle { app.shared[Settings.hubReach] = true }
+        flush()
+        switch("hub-reach").assertIsOn().assertIsEnabled()
+        tag("hub-reach-$KILN").assertDoesNotExist()
+        assertControls()
+        switch("hub-reach-confirm").performClick()
+        flush()
+        tag("hub-reach-confirm").assertDoesNotExist()
+        tag("hub-reach-$KILN").assertExists()
+    }
+
+    @Test
+    fun endingAConnectionThroughTheHubIsAskedOnce() = runTest {
+        val fake = open(Hub.FEATURE, Hub.REACH)
+        fake.answers("hub.reach") { JsonObject(emptyMap()) }
+        compose.runOnIdle {
+            app.hub.choice.choose(OFFICE)
+            app.hub.computers.letReach(true)
+        }
+        members = 1
+        hears(fake, OFFICE)
+        fake.throughHub = true
+        fake.drop()
+        fake.connect()
+        flush()
+        openSettings("hub")
+        switch("hub-reach").performClick()
+        text(
+                "You are connected to office through the hub. This ends that connection, and you can switch it on again only when this app reaches office directly."
+            )
+            .assertExists()
+        assertEquals(true, app.shared[Settings.hubReach])
+        tap("cancel")
+        switch("hub-reach").assertIsOn()
+        tag("hub-off").performScrollTo().performClick()
+        text("This ends that connection").assertExists()
+        tap("cancel")
+        switch("hub-reach").performClick()
+        tap("confirm")
+        flush()
+        switch("hub-reach").assertIsOff()
+    }
+
+    @Test
+    fun theQuestionNamesEveryComputer() {
+        assertNull(endsWay(emptyList()))
+        assertEquals(
+            "You are connected to desk, kiln and lamp through the hub. This ends those connections, and you can switch it on again only when this app reaches desk, kiln and lamp directly.",
+            endsWay(listOf("desk", "kiln", "lamp")),
+        )
     }
 
     @Test

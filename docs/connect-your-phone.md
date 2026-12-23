@@ -7,7 +7,8 @@ The phone app does the same work as the desktop app.
 
 The phone connects straight to a Linux computer, so the desktop app does not have to run, or even
 exist. You need Android 14 or later. The phone must be on the same network as the computer, or both
-must use [Tailscale](connect-a-computer.md#from-outside-your-home).
+must use [Tailscale](connect-a-computer.md#from-outside-your-home). After that, one computer that the
+phone always reaches can [lead it to the others](hub.md#reach-a-computer-through-the-hub).
 
 ## 1. Add the computer
 

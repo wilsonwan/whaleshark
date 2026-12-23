@@ -110,6 +110,7 @@ internal class ProtocolSession(
             SavedSettings.FEATURE,
             Hub.FEATURE,
             HubMcp.FEATURE,
+            Hub.REACH,
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {

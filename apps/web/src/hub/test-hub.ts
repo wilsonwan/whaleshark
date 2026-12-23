@@ -148,6 +148,11 @@ export function testComputer(index: number, name: string, isLocal = false) {
     },
     connect: (announced = features) =>
       setState(connectedState(++count, "1.0.0", announced, connection)),
+    connectThroughHub: () =>
+      setState({
+        ...connectedState(++count, "1.0.0", features, connection),
+        throughHub: true,
+      } as ServerState),
     disconnect: () => setState({ state: "connecting", socket: "", machine: connection }),
     /** What its server does when it hears of the setting. */
     hears(chosen: string | null) {

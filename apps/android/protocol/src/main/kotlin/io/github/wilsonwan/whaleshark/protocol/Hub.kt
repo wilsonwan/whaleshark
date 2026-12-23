@@ -57,6 +57,22 @@ data class HubLink(
     }
 }
 
+/** How devices reach the computers that joined, on the hub itself. */
+data class HubReach(
+    val on: Boolean,
+    /** Those that devices can reach through the hub now. */
+    val computers: Set<String>,
+)
+
+/** Whether devices reach a computer through its hub. [state] is an open word. */
+data class HubReachHere(val on: Boolean, val state: String, val message: String?) {
+    companion object {
+        const val NEW = "new"
+        const val OPEN = "open"
+        const val NO_SSH = "no-ssh"
+    }
+}
+
 data class HubState(
     val hub: String?,
     /** An open word: [STAYS_ON], [SLEEPS] or another one. */
@@ -75,6 +91,10 @@ data class HubState(
     val mcpBefore: List<String> = emptyList(),
     /** Null while the computer is the hub, knows of none, or is too old for MCP servers there. */
     val mcpHere: HubMcpHere? = null,
+    /** Null while the computer is not the hub, or is too old for this. */
+    val reach: HubReach? = null,
+    /** Null while the computer is the hub, knows of none, or is too old for this. */
+    val reachHere: HubReachHere? = null,
 ) {
     companion object {
         const val STAYS_ON = "on"
@@ -96,6 +116,8 @@ data class HubNotices(val epoch: String, val seq: Long, val notices: List<KeptHu
 /** The part of a server that collects the notices of the person's computers for the phones. */
 object Hub {
     const val FEATURE = "hub"
+    /** The feature of a server that leads devices to other computers, or is reached like that. */
+    const val REACH = "hub-reach"
     const val CHANGED = "hub.changed"
     const val NOTICES = "hub.notices"
     const val GONE = "hub.gone"
@@ -141,6 +163,19 @@ object Hub {
         return HubMember(computer, name, f.matching("key", key), lastAt)
     }
 
+    private fun readReach(f: Fields) =
+        HubReach(
+            f.boolean("on"),
+            f.ids("computers", serverId).toSet(),
+        )
+
+    private fun readReachHere(f: Fields) =
+        HubReachHere(
+            f.boolean("on"),
+            f.matching("state", word),
+            f.optionalText("message", MAX_MESSAGE_LENGTH),
+        )
+
     private fun readState(f: Fields) =
         HubState(
             if (f.required("hub") is JsonNull) null else f.matching("hub", serverId),
@@ -154,6 +189,8 @@ object Hub {
             else null,
             if ("mcpBefore" in f.json) HubMcp.readBefore(f, "mcpBefore") else emptyList(),
             if ("mcpHere" in f.json) HubMcp.readHere(f.fields("mcpHere")) else null,
+            if ("reach" in f.json) readReach(f.fields("reach")) else null,
+            if ("reachHere" in f.json) readReachHere(f.fields("reachHere")) else null,
         )
 
     /** Gives the state, and starts [CHANGED] for each later change. */
@@ -230,6 +267,19 @@ object Hub {
             buildJsonObject {
                 put("computer", computer.computer)
                 put("name", computer.name)
+            },
+        )
+
+    /**
+     * Lets devices reach computers through [hub], or ends that: on the hub for all of them, and on
+     * another computer for that one.
+     */
+    fun reach(hub: String, on: Boolean) =
+        SessionCall(
+            SessionMethod("hub.reach") { Unit },
+            buildJsonObject {
+                put("hub", hub)
+                put("on", on)
             },
         )
 

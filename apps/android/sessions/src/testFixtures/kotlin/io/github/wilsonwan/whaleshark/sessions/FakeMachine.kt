@@ -181,6 +181,7 @@ class FakeMachine(
     var titleModels = listOf("swift", "swift-mini", "swift-large")
 
     private val mutableState = MutableStateFlow<MachineState>(MachineState.Idle)
+    var throughHub = false
     override val state = mutableState.asStateFlow()
     private val changes = MutableSharedFlow<Event>()
     override val events = changes.asSharedFlow()
@@ -446,7 +447,14 @@ class FakeMachine(
         val app = AppInfo("Fake", "$generation")
         client.receive(PREAMBLE + encodeMessage(Hello(1, features, app)))
         directory.subscribe()
-        mutableState.value = MachineState.Connected(app, features, emptyList(), nextConnection++)
+        mutableState.value =
+            MachineState.Connected(
+                app,
+                features,
+                emptyList(),
+                nextConnection++,
+                throughHub = throughHub,
+            )
     }
 
     fun drop() = disconnect(MachineState.Idle)

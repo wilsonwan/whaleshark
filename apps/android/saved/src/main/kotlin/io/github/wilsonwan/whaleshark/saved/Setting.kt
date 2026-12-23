@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 private const val MAX_NAMES = 64
 private const val MAX_NAME_LENGTH = 64
 private const val MAX_TEXT_LENGTH = 512
+private const val MAX_LEFT_OUT = 256
 
 /** A setting that this app has and shares with the person's other devices. */
 class Setting<T>
@@ -131,6 +132,24 @@ object Settings {
                         ?.let { Known(it.content) }
             },
             { it?.let(::JsonPrimitive) ?: JsonNull },
+        )
+
+    /** Whether devices reach the computers through the hub. */
+    val hubReach = yesNo("hub.reach", false)
+
+    /** The servers of the computers that the person left out of [hubReach]. */
+    val hubReachOut =
+        Setting(
+            "hub.reachOut",
+            emptyList<String>(),
+            { json ->
+                (json as? JsonArray)
+                    ?.takeIf { it.size <= MAX_LEFT_OUT }
+                    ?.map { (it as? JsonPrimitive)?.takeIf { id -> id.isString }?.content }
+                    ?.takeIf { ids -> ids.all { it != null && Hub.isComputer(it) } }
+                    ?.let { Known(it.filterNotNull()) }
+            },
+            { ids -> JsonArray(ids.map(::JsonPrimitive)) },
         )
 
     val readAloudWith = wordOrNone("readAloud.with", listOf("model", "cloud", "device"))
@@ -268,8 +287,8 @@ object SettingNames {
                 "ask.stopAgent",
                 "ask.closeTerminal",
                 "dictation.sendRecordings",
-                "hub.reach",
-                "hub.reachOut",
+                Settings.hubReach.name,
+                Settings.hubReachOut.name,
             )
 }
 

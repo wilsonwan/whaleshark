@@ -120,6 +120,33 @@ class PortStreamsTest {
         assertFalse(controls.any { "reset" in it })
     }
 
+    @Test
+    fun aStreamToAComputerNamesOnlyThatAndHasAWindowOfItsOwn() = runTest {
+        val opening =
+            backgroundScope.async(start = CoroutineStart.UNDISPATCHED) {
+                streams.openComputer("lamp")
+            }
+        assertEquals("""{"type":"open-computer","stream":1,"computer":"lamp"}""", last())
+        told("""{"type":"result","stream":1,"code":"ok"}""")
+        val lamp = opening.await()
+        val writing = launch { lamp.write(ByteArray(300_000)) }
+        val port = opened(2)
+        launch { port.write(ByteArray(100_000)) }
+        runCurrent()
+        fun onItsWay(id: Long) = sent.filter { it.first == id }.sumOf { it.second.size }
+        assertEquals(256 * 1024, onItsWay(1))
+        assertEquals("a port has as much as without it", 64 * 1024, onItsWay(2))
+        repeat(16) { data(1, *ByteArray(16384)) }
+        assertFalse(controls.any { "reset" in it })
+        told("""{"type":"credit","stream":1,"bytes":${256 * 1024}}""")
+        writing.join()
+        assertEquals(300_000, onItsWay(1))
+        told("""{"type":"credit","stream":2,"bytes":65536}""")
+        runCurrent()
+        data(1, 1)
+        assertTrue("""{"type":"reset","stream":1}""" in controls)
+    }
+
     private val returned = mutableMapOf<Long, Int>()
 
     @Test

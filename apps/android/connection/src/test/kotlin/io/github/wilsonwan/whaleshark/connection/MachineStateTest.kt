@@ -167,6 +167,19 @@ class MachineStateTest {
         assertTrue(phone.next().person)
     }
 
+    @Test
+    fun aConnectionThatEndsAfterTheNetworkChangedIsTriedAgainAtOnce() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        phone.attach(phone.next())
+        machine.reaches<MachineState.Connected>()
+        machine.networkChanged()
+        phone.settle()
+        phone.links.single().server.send(Bye("stopping", "Stopping"))
+        phone.settle()
+        phone.attemptNow()
+    }
+
     private val waits = listOf(1, 2, 4, 8, 16, 30, 30)
 
     @Test

@@ -60,6 +60,7 @@ class ProtocolSessionTest {
                     "saved-settings",
                     "hub",
                     "hub-mcp",
+                    "hub-reach",
                 ),
                 (server.received.first() as Hello).features,
             )

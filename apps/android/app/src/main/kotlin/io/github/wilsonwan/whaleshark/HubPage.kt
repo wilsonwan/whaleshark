@@ -94,17 +94,17 @@ internal fun hubPlaces(
 ): List<HubPlace> {
     val hubState = picture.states[hub]
     val members = hubState?.members.orEmpty().associateBy { it.computer }
-    val removed = hubState?.removed.orEmpty().map { it.computer }
-    val names =
-        members.values.associate { it.computer to it.name } +
-            known.associate { it.computer to it.name }
-    return names
-        .filterKeys { it != hub && it !in removed }
-        .map { (computer, name) ->
-            place(NamedComputer(computer, name), hubState, members[computer], picture, ago)
-        }
-        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.computer.name })
+    return hubNames(hub, known, hubState).map {
+        place(it, hubState, members[it.computer], picture, ago)
+    }
 }
+
+internal fun hubNames(hub: String, known: List<NamedComputer>, state: HubState?) =
+    (state?.members.orEmpty().associate { it.computer to it.name } +
+            known.associate { it.computer to it.name })
+        .filterKeys { id -> id != hub && state?.removed.orEmpty().none { it.computer == id } }
+        .map { (computer, name) -> NamedComputer(computer, name) }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
 private fun place(
     computer: NamedComputer,
@@ -162,38 +162,47 @@ internal fun HubPage(
     val scope = rememberCoroutineScope()
     var changing by rememberSaveable { mutableStateOf(false) }
     var turningOff by rememberSaveable { mutableStateOf(false) }
+    var replacing by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     val hub = chosen.computer
     val name = hub?.let { owner.nameOf(it, listed) } ?: ANOTHER
     val states = machines.associate { it.entry.id to key(it.entry.id) { it.state() } }
+    val led = throughHub(machines)
+    val replaced = endsWay(led, again = "get there again")
+    val known =
+        listed.map { NamedComputer(it.id, it.name) } +
+            machines.mapNotNull { m -> m.serverId?.let { NamedComputer(it, m.name) } }
     fun choose(computer: String?) {
         changing = false
         scope.launch { owner.computers.choose(computer) }
     }
     Page("Hub", back, Modifier.testTag("hub")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-            Words(
-                "A hub is one of your computers that is always on. It collects the notices of the others, so that this phone gets them also when the app is closed and nothing is working."
+            HubWords(
+                "A hub is one of your computers that is always on. It collects the notices of the others, so that this phone gets them also when the app is closed and nothing is working. It can also lead this phone to a computer that it cannot reach directly."
             )
             if (!sharing) {
-                Words("Your computers hear which one is the hub through your shared settings.")
+                HubWords("Your computers hear which one is the hub through your shared settings.")
                 ShareSwitch()
             } else {
                 if (hub != null && !chosen.here)
-                    ChosenElsewhere(name, machines.any { it.serverId == hub }, open) {
+                    ChosenElsewhere(
+                        name,
+                        machines.any { it.serverId == hub },
+                        chosen.reach.on,
+                        open,
+                    ) {
                         owner.choice.confirm()
                     }
                 if (hub != null && chosen.here)
                     Used(owner, name, machines.find { it.serverId == hub }, connect)
-                if (hub != null && chosen.here)
-                    Computers(
-                        owner,
-                        hub,
-                        machines,
-                        picture,
-                        listed.map { NamedComputer(it.id, it.name) },
-                    )
+                if (hub != null && chosen.here) {
+                    Computers(owner, hub, machines, picture, known)
+                    Reaching(owner, hub, machines, picture, known)
+                }
                 if (hub == null || changing || !chosen.here)
-                    Candidates(hubCandidates(machines, states, picture), hub, ::choose)
+                    Candidates(hubCandidates(machines, states, picture), hub) {
+                        if (replaced == null) choose(it) else replacing = it to replaced
+                    }
                 else
                     NavRow("Choose another computer", "hub-change", LineIcons.refreshCw) {
                         changing = true
@@ -208,11 +217,14 @@ internal fun HubPage(
             if (left.isNotEmpty()) Left(left)
             McpBefore(owner, hub.takeIf { chosen.here }, picture.states, machines, showMcp)
             Group("What the hub can see")
-            Words(
+            HubWords(
                 "The titles and short texts of these notices, and which computer sent them. It cannot open your other computers or answer for you."
             )
-            Words(
+            HubWords(
                 "When MCP servers run on it: also what the agents on your computers send to these servers, and what the servers return."
+            )
+            HubWords(
+                "When it leads to your computers: which device reaches which computer, when, and how much goes through. Never what it is, because only the two of them can read it."
             )
             if (hub != null)
                 Action(
@@ -227,17 +239,31 @@ internal fun HubPage(
     }
     if (turningOff)
         Confirm(
-            "Turn off the hub on all your devices?\n\nYour computers forget the way to $name, and $name lets them in no more. One that is not connected now does so when it is next connected.",
+            "Turn off the hub on all your devices?\n\nYour computers forget the way to $name, and $name lets them in no more. One that is not connected now does so when it is next connected." +
+                ending(endsWay(led), chosen.reach.used),
             "Turn off",
             { turningOff = false },
         ) {
             turningOff = false
             choose(null)
         }
+    replacing?.let { (computer, ends) ->
+        Confirm(ends, "Choose", { replacing = null }) {
+            replacing = null
+            choose(computer)
+        }
+    }
 }
 
+private fun ending(here: String?, reached: Boolean) =
+    when {
+        here != null -> "\n\n$here"
+        reached -> " Connections through the hub end."
+        else -> ""
+    }
+
 @Composable
-private fun Words(text: String, tag: String? = null) =
+internal fun HubWords(text: String, tag: String? = null) =
     Text(
         text,
         Modifier.padding(horizontal = 20.dp, vertical = 8.dp).let {
@@ -261,15 +287,20 @@ private fun Problem(text: String, tag: String = "hub-problem") =
 private fun ChosenElsewhere(
     name: String,
     reachable: Boolean,
+    leads: Boolean,
     open: (String) -> Unit,
     confirm: () -> Unit,
 ) {
     Group("$name is chosen as the hub")
-    Words(
+    HubWords(
         if (reachable) "It was chosen on another of your devices. This phone does not use it yet."
         else
             "It was chosen on another of your devices. This phone has no connection to it. Add one to use it here."
     )
+    if (leads)
+        HubWords(
+            "It also leads your devices to your computers: the SSH server of each can then be reached from the hub."
+        )
     if (reachable)
         Action(
             "Use it on this phone",
@@ -307,7 +338,7 @@ private fun Used(owner: HubOwner, name: String, machine: Machine?, connect: (Mac
             }
         }
     } else
-        Words(
+        HubWords(
             when (owner.following) {
                 is HubFollowing.Connected -> "Connected to $name"
                 is HubFollowing.Waiting -> "$name cannot be reached. This phone tries again."
@@ -389,18 +420,17 @@ private fun Computers(
     hub: String,
     machines: List<Machine>,
     picture: HubPicture,
-    listed: List<NamedComputer>,
+    known: List<NamedComputer>,
 ) {
     val now = clock(MINUTE)
     val scope = rememberCoroutineScope()
     var removing by remember { mutableStateOf<NamedComputer?>(null) }
-    val own = machines.mapNotNull { m -> m.serverId?.let { NamedComputer(it, m.name) } }
-    val places = hubPlaces(hub, listed + own, picture) { since(it, now) }
+    val places = hubPlaces(hub, known, picture) { since(it, now) }
     val connected = picture.states[hub] != null
     picture.states[hub]?.closed?.let { Problem(it, "hub-closed") }
     picture.states[hub]?.problem?.let { Problem(it) }
     Group("Computers that send their notices")
-    if (places.isEmpty()) Words("No other computer. The hub tells you of its own sessions.")
+    if (places.isEmpty()) HubWords("No other computer. The hub tells you of its own sessions.")
     for (place in places) key(place.computer.computer) {
         PlaceRow(
             place,
@@ -413,7 +443,7 @@ private fun Computers(
         Group("Removed", "These send nothing to the hub.")
         for (one in removed) key(one.computer) {
             val here = one.computer in picture.states
-            Side(owner.nameOf(one.computer) ?: one.name, if (here) null else "Not connected") {
+            HubSide(owner.nameOf(one.computer) ?: one.name, if (here) null else "Not connected") {
                 Action(
                     "Add",
                     "hub-add-${one.computer}",
@@ -427,7 +457,11 @@ private fun Computers(
     }
     removing?.let { computer ->
         Confirm(
-            "Remove ${computer.name} from the hub?\n\nIts notices then reach this phone only while it is connected to ${computer.name} itself.",
+            "Remove ${computer.name} from the hub?\n\nIts notices then reach this phone only while it is connected to ${computer.name} itself." +
+                ending(
+                    endsWay(throughHub(machines, computer.computer), again = "add it again"),
+                    owner.choice.state.collectAsState().value.reach.used,
+                ),
             "Remove",
             { removing = null },
         ) {
@@ -438,9 +472,15 @@ private fun Computers(
 }
 
 @Composable
-private fun Side(name: String, detail: String?, end: @Composable () -> Unit) =
+internal fun HubSide(
+    name: String,
+    detail: String?,
+    modifier: Modifier = Modifier,
+    end: @Composable () -> Unit,
+) =
     Row(
-        Modifier.fillMaxWidth()
+        modifier
+            .fillMaxWidth()
             .heightIn(min = 56.dp)
             .padding(start = 20.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
         Arrangement.spacedBy(16.dp),
@@ -462,7 +502,7 @@ private fun Side(name: String, detail: String?, end: @Composable () -> Unit) =
 private fun PlaceRow(place: HubPlace, retry: () -> Unit, remove: (() -> Unit)?) {
     val id = place.computer.computer
     Column(Modifier.testTag("hub-place-$id")) {
-        Side(place.computer.name, place.text) {
+        HubSide(place.computer.name, place.text) {
             if (remove != null)
                 IconAction(
                     LineIcons.x,
@@ -513,7 +553,7 @@ private fun McpBefore(
         val next =
             if (used == null) "" else " Set $them up on the new hub if the others need $them."
         Group("MCP servers on $name")
-        Words("$what only for $name now.$next")
+        HubWords("$what only for $name now.$next")
         machines
             .find { it.serverId == computer }
             ?.let {
@@ -531,7 +571,7 @@ private fun McpBefore(
 @Composable
 private fun Left(left: List<NamedComputer>) {
     Group("Still to clean up")
-    Words(
+    HubWords(
         "${left.joinToString(", ") { it.name }}: the earlier hub is not taken off there yet. That happens when this phone is next connected to it.",
         "hub-left",
     )

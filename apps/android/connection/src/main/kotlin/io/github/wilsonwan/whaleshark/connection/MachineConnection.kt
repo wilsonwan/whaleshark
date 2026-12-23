@@ -2,10 +2,12 @@ package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStream
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
+import java.io.IOException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -16,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -71,6 +74,9 @@ class ConnectionParts(
     val random: () -> Double = Math::random,
     /** Draws what the server wants checked. Without it the app offers no such checks. */
     val visuals: VisualDrawing? = null,
+    val hubWays: HubWays = HubWays(),
+    /** Says why nothing takes a TCP connection at an address, or null when something does. */
+    val knock: suspend (Address) -> UnreachableKind? = ::knockAt,
 )
 
 /**
@@ -83,13 +89,13 @@ internal constructor(
     private val parts: ConnectionParts,
     private val scope: CoroutineScope,
     private val fileDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    attach: (suspend (address: Address, person: Boolean) -> Attachment)?,
+    private val attachOtherwise: (suspend (address: Address, person: Boolean) -> Attachment)?,
 ) {
     constructor(
         entry: MachineEntry,
         parts: ConnectionParts,
         scope: CoroutineScope,
-    ) : this(entry, parts, scope, attach = null)
+    ) : this(entry, parts, scope, attachOtherwise = null)
 
     /** What messages and prompts call this connection. Never empty. */
     @Volatile var name: String = entry.name
@@ -109,11 +115,16 @@ internal constructor(
             parts.limits,
         )
 
-    private val attach: suspend (Address, Boolean) -> Attachment =
-        attach
-            ?: { address, person ->
-                attacher.attachVerified(named, address, person) { name }
-            }
+    private val lead = parts.hubWays.to(entry.id)
+
+    /** By the last attempt. A setup command takes the same way first. */
+    @Volatile private var isThroughHub = false
+
+    /** The hub said that it leads there, and then it did not. */
+    @Volatile private var isHubInDoubt = false
+
+    /** Nothing answered at the addresses, and the hub did not lead there then. */
+    @Volatile private var isHubMissed = false
 
     private sealed interface Command {
         data object Connect : Command
@@ -207,12 +218,14 @@ internal constructor(
         val lifetime = Job(scope.coroutineContext.job)
         lifetime.invokeOnCompletion { if (it != null) caller.cancel() }
         try {
-            val routes = if (required == null) addresses() else listOf(required.address)
             val changed = mutableListOf<NeedsPersonReason.HostKeyChanged>()
             var last: AttachResult.Failure? = null
-            for (address in routes) {
+            var before: Road? = null
+            for ((address, road) in setupRoutes(required?.address)) {
                 ensureActive()
-                when (val login = attacher.signIn(named, address, person, required?.key)) {
+                if (changed.isNotEmpty() && road !== before) break
+                before = road
+                when (val login = attacher.signIn(named, address, person, required?.key, road)) {
                     is Login.Ready -> {
                         val target = VerifiedTarget(identity, entry, address, login.key)
                         val setup =
@@ -233,8 +246,12 @@ internal constructor(
                         }
                     }
                     is Login.Refused -> {
-                        last = login.failure
-                        val reason = (last as? AttachResult.NeedsPerson)?.reason
+                        val failure = login.failure
+                        if (
+                            failure !is AttachResult.Unreachable || !road.throughHub || last == null
+                        )
+                            last = failure
+                        val reason = (failure as? AttachResult.NeedsPerson)?.reason
                         if (
                             reason is NeedsPersonReason.HostKeyChanged ||
                                 reason is NeedsPersonReason.HostKeyUnknown
@@ -246,7 +263,7 @@ internal constructor(
                                 continue
                             }
                         }
-                        if (last !is AttachResult.Unreachable) break
+                        if (failure !is AttachResult.Unreachable) break
                     }
                 }
             }
@@ -263,6 +280,13 @@ internal constructor(
     }
 
     private fun publish(state: MachineState, target: VerifiedTarget? = null) {
+        when (state) {
+            is MachineState.Connected -> lead.need(state.throughHub)
+            MachineState.Idle,
+            is MachineState.NeedsPerson,
+            is MachineState.Incompatible -> lead.need(false)
+            else -> {}
+        }
         evidence = target?.let { VerifiedAttach(state, it) }
         mutableState.value = state
         mutableAttaches.value = evidence
@@ -336,7 +360,7 @@ internal constructor(
 
     /**
      * Tells that the phone's default network changed: a connection is checked as by [foreground],
-     * and a wait to reconnect ends.
+     * and tried again at once when it ends. A wait to reconnect ends.
      */
     fun networkChanged() = tell(Command.NetworkChanged)
 
@@ -380,6 +404,18 @@ internal constructor(
         return current.ports.open(sessionId, port)
     }
 
+    /**
+     * Leads to the SSH server of [computer], while this is the connection to its hub. Throws a
+     * [NotConnectedException] when it cannot do that now, and what [PortStreams.openComputer]
+     * throws.
+     */
+    internal suspend fun openComputer(computer: String): PortStream {
+        val current = session ?: throw NotConnectedException()
+        val connected = state.value as? MachineState.Connected ?: throw NotConnectedException()
+        if (Hub.REACH !in connected.features) throw NotConnectedException()
+        return current.ports.openComputer(computer)
+    }
+
     suspend fun upload(expected: MachineState.Connected, upload: Upload): JsonObject =
         uploads.run(expected) {
             if (session?.isOpen != true) throw NotConnectedException()
@@ -412,6 +448,11 @@ internal constructor(
         publish(rest.state, rest.target)
         val wait = launch { delay(rest.wait) }
         val pause = launch { delay(FOREGROUND_PAUSE) }
+        val hub = launch {
+            if (!rest.waitsForNetwork) awaitCancellation()
+            if (!isHubMissed) lead.awaitNoLead()
+            lead.awaitLead()
+        }
         var foreground = false
         var next: Step? = null
         while (next == null) {
@@ -430,8 +471,10 @@ internal constructor(
                         Command.Start ->
                             Step.Attempt(person = false).takeIf { rest.state == MachineState.Idle }
                         Command.Close -> idle().takeUnless { rest.waitsForPerson }
-                        Command.NetworkChanged ->
+                        Command.NetworkChanged -> {
+                            isHubInDoubt = false
                             Step.Attempt(person = false).takeIf { rest.waitsForNetwork }
+                        }
                         Command.Foreground -> {
                             foreground = rest.waitsForNetwork
                             null
@@ -439,12 +482,14 @@ internal constructor(
                     }
                 }
                 wait.onJoin { Step.Attempt(person = false) }
+                hub.onJoin { Step.Attempt(person = false) }
                 if (foreground) pause.onJoin { Step.Attempt(person = false) }
             }
         }
         evidence = null
         wait.cancel()
         pause.cancel()
+        hub.cancel()
         next
     }
 
@@ -465,7 +510,7 @@ internal constructor(
             next = select {
                 if (session == null) {
                     connected.onAwait {
-                        lastGood = it.address
+                        if (!it.state.throughHub) lastGood = it.address
                         session = it.session
                         if (networkChanged) it.session.check()
                         networkChanged = false
@@ -489,7 +534,9 @@ internal constructor(
                         Command.Start -> null
                         Command.Close -> stopFor(idle())
                         Command.NetworkChanged -> {
-                            session?.check() ?: run { networkChanged = true }
+                            isHubInDoubt = false
+                            session?.check()
+                            networkChanged = true
                             null
                         }
                         Command.Foreground -> {
@@ -570,7 +617,9 @@ internal constructor(
         connected: CompletableDeferred<Connected>,
     ): Outcome {
         val changed = mutableListOf<NeedsPersonReason.HostKeyChanged>()
+        isHubMissed = false
         val outcome = tryAddresses(person, changed, connected)
+        if (outcome is Outcome.Ended) isHubMissed = !lead.leads
         val refused = changed.firstOrNull()
         return if (refused == null || connected.isCompleted) outcome
         else Outcome.Refused(AttachResult.NeedsPerson(refused))
@@ -583,13 +632,17 @@ internal constructor(
         changed: MutableList<NeedsPersonReason.HostKeyChanged>,
         connected: CompletableDeferred<Connected>,
     ): Outcome {
+        isThroughHub = false
         var last: AttachResult.Failure? = null
-        for (address in addresses()) {
-            val attachment = attach(address, person)
+        val road = directRoad()
+        for (address in if (road.awaitHub == null) addresses() else answering()) {
+            val attachment =
+                attachOtherwise?.invoke(address, person)
+                    ?: attacher.attachVerified(named, address, person, { name }, road)
             val target = attachment.key?.let { VerifiedTarget(identity, entry, address, it) }
             when (val result = attachment.result) {
                 is AttachResult.Attached ->
-                    return converse(result, address, target, changed.toList(), connected)
+                    return converse(result, address, target, changed.toList(), connected, false)
                 is AttachResult.Unreachable -> last = result
                 is AttachResult.Failure -> {
                     val reason = (result as? AttachResult.NeedsPerson)?.reason
@@ -600,7 +653,104 @@ internal constructor(
                 }
             }
         }
-        return Outcome.Refused(checkNotNull(last))
+        val direct = last ?: AttachResult.Unreachable(addresses().last(), UnreachableKind.TimeOut)
+        if (direct is AttachResult.Unreachable && changed.isEmpty()) {
+            lead.need(lead.mayLead)
+            isHubMissed = !lead.leads
+            if (!isHubMissed)
+                goThroughHub(person, connected)?.let {
+                    return it
+                }
+        }
+        return Outcome.Refused(direct)
+    }
+
+    /** Where nothing answers, the hub does not wait for the full time once it leads there. */
+    private fun directRoad() =
+        Road(parts.client, awaitHub = (lead::awaitLead).takeIf { lead.mayLead && !isHubInDoubt })
+
+    /**
+     * The addresses with the one that answers first in front, without those that do not answer.
+     * None when all the others had their time before the hub.
+     */
+    private suspend fun answering(): List<Address> {
+        val all = addresses()
+        if (all.size == 1) return all
+        return coroutineScope {
+            val knocks = all.associateWithTo(linkedMapOf()) { async { parts.knock(it) } }
+            val hub = launch {
+                delay(parts.limits.connectBeforeHub)
+                lead.awaitLead()
+            }
+            val limit = launch { delay(parts.limits.connect) }
+            var found: List<Address>? = null
+            while (found == null && knocks.isNotEmpty()) {
+                select {
+                    for ((address, knock) in knocks) knock.onAwait { problem ->
+                        knocks -= address
+                        if (problem == null) found = listOf(address) + knocks.keys
+                    }
+                    hub.onJoin { found = emptyList() }
+                    limit.onJoin { found = emptyList() }
+                }
+            }
+            coroutineContext.cancelChildren()
+            found.orEmpty()
+        }
+    }
+
+    /** The addresses whose host key is known, one for each key. */
+    private suspend fun pinned(): List<Address> =
+        withContext(fileDispatcher) {
+            try {
+                addresses()
+                    .mapNotNull { address ->
+                        parts.knownHosts.find(entry.id, address)?.let { address to it }
+                    }
+                    .distinctBy { it.second }
+                    .map { it.first }
+            } catch (_: IOException) {
+                emptyList()
+            }
+        }
+
+    /** Null when the hub did not lead there. */
+    private suspend fun goThroughHub(
+        person: Boolean,
+        connected: CompletableDeferred<Connected>,
+    ): Outcome? {
+        val road = Road(lead.client, throughHub = true)
+        var refused: Outcome? = null
+        isThroughHub = true
+        for (address in pinned()) {
+            isHubInDoubt = true
+            val attachment = attacher.attachVerified(named, address, person, { name }, road)
+            val target = attachment.key?.let { VerifiedTarget(identity, entry, address, it) }
+            val result = attachment.result
+            if (result is AttachResult.Unreachable) break
+            isHubInDoubt = false
+            when (result) {
+                is AttachResult.Attached ->
+                    return converse(result, address, target, emptyList(), connected, true)
+                is AttachResult.Failure -> {
+                    val reason = (result as? AttachResult.NeedsPerson)?.reason
+                    if (reason !is NeedsPersonReason.HostKeyChanged)
+                        return Outcome.Refused(result, target)
+                    if (refused == null) refused = Outcome.Refused(result)
+                }
+            }
+        }
+        return refused
+    }
+
+    /** The ways of a setup command, with the one of the last attempt first. */
+    private suspend fun setupRoutes(required: Address?): List<Pair<Address, Road>> {
+        val road = directRoad()
+        val direct = (required?.let(::listOf) ?: addresses()).map { it to road }
+        if (!lead.leads) return direct
+        val hub = Road(lead.client, throughHub = true)
+        val led = (required?.let(::listOf) ?: pinned()).map { it to hub }
+        return if (isThroughHub) led + direct else direct + led
     }
 
     private suspend fun publicKey(): ByteArray? =
@@ -612,6 +762,7 @@ internal constructor(
         target: VerifiedTarget?,
         changed: List<NeedsPersonReason.HostKeyChanged>,
         connected: CompletableDeferred<Connected>,
+        throughHub: Boolean,
     ): Outcome {
         val carrier = attached.carrier
         val session = ProtocolSession(carrier, { name }, parts.appVersion, visuals = parts.visuals)
@@ -647,6 +798,7 @@ internal constructor(
                                     open.serverHello.app,
                                     open.features,
                                     changed,
+                                    throughHub = throughHub,
                                 ),
                                 target,
                             )

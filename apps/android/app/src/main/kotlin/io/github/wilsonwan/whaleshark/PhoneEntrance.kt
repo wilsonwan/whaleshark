@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.connection.DoorResult
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.KeyUnreadableException
 import io.github.wilsonwan.whaleshark.connection.MAX_ADDRESSES
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Access
 import io.github.wilsonwan.whaleshark.protocol.AccessOpening
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
@@ -70,14 +71,24 @@ internal class PhoneEntrance(private val shell: Shell) : Entrance {
         val (blocked, open) = computer.reachedAt().partition { shell.needsPermission(listOf(it)) }
         val pins = (open + blocked).take(MAX_ADDRESSES).associateWith { key }
         if (letIn) withContext(Dispatchers.IO) { shell.keepKeys(computer, pins) }
-        if (open.isEmpty())
-            return JoinResult.Unreachable(LAN_REFUSED.takeIf { blocked.isNotEmpty() })
-        return when (shell.knock(computer.user, pins - blocked.toSet())) {
+        val direct = shell.knock(computer.user, pins - blocked.toSet())
+        val result =
+            if (
+                direct == DoorResult.UNREACHABLE &&
+                    open.isNotEmpty() &&
+                    shell.hubLeadsTo(computer.id)
+            )
+                shell.knockThroughHub(computer, pins.entries.first().toPair())
+            else direct
+        return when (result) {
             DoorResult.OPEN -> shell.takeIn(computer, pins)
             DoorResult.CLOSED,
             DoorResult.KEY_UNREADABLE -> JoinResult.NoAccess
             DoorResult.OTHER_KEY -> JoinResult.OtherKey
-            DoorResult.UNREACHABLE -> JoinResult.Unreachable()
+            DoorResult.UNREACHABLE ->
+                JoinResult.Unreachable(
+                    LAN_REFUSED.takeIf { open.isEmpty() && blocked.isNotEmpty() }
+                )
         }
     }
 }
@@ -90,7 +101,13 @@ internal fun OtherComputers.follow(scope: CoroutineScope, machines: StateFlow<Li
             update(
                 all.map { machine ->
                     OwnConnection(machine.entry.id, machine.serverId, machine.sessions?.link) {
-                        machine.connection?.currentAttach?.target?.let { it.address to it.key }
+                        machine.connection
+                            ?.currentAttach
+                            ?.takeUnless {
+                                (it.state as? MachineState.Connected)?.throughHub == true
+                            }
+                            ?.target
+                            ?.let { it.address to it.key }
                     }
                 }
             )

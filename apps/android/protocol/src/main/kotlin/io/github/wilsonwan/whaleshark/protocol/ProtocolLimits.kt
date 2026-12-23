@@ -157,6 +157,8 @@ object ProtocolLimits {
     const val RESERVED_STREAM_BYTES = 2048
     /** What one stream may have on its way each way. */
     const val STREAM_WINDOW = 64 * 1024
+    /** The same for a stream to the SSH server of a computer, which counts for no other stream. */
+    const val COMPUTER_STREAM_WINDOW = 256 * 1024
     /** What all streams of a connection may have on their way each way. */
     const val MAX_STREAM_OUTPUT = 256 * 1024
     const val MAX_SESSION_PORTS = 50

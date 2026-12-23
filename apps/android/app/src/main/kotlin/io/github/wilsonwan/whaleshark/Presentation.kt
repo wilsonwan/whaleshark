@@ -31,7 +31,10 @@ internal fun MachineState.status(now: Long): Status =
                     statusWorking,
                 )
             is MachineState.Connected ->
-                Status("Connected · ${state.app.version.oneLine()}", statusDone)
+                Status(
+                    "Connected${if (state.throughHub) " through the hub" else ""} · ${state.app.version.oneLine()}",
+                    statusDone,
+                )
             is MachineState.Reconnecting -> {
                 val seconds = ((state.nextAttemptAt - now + 999) / 1000).coerceAtLeast(0)
                 Status("Reconnecting in $seconds s · ${state.lastFailure.oneLine()}", statusWorking)

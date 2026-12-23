@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.ConnectionParts
 import io.github.wilsonwan.whaleshark.connection.DoorResult
 import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.HubWays
 import io.github.wilsonwan.whaleshark.connection.KeySealer
 import io.github.wilsonwan.whaleshark.connection.KnownHosts
 import io.github.wilsonwan.whaleshark.connection.MachineConnections
@@ -63,6 +64,7 @@ class Machines(
 
     /** Runs on a system thread. */
     @Volatile internal var onNetworkChange: () -> Unit = {}
+    val hubWays = HubWays()
     private val parts by lazy {
         ConnectionParts(
             client = client,
@@ -74,6 +76,7 @@ class Machines(
             appVersion = BuildConfig.VERSION_NAME,
             visuals = visuals,
             phoneName = Build.MODEL,
+            hubWays = hubWays,
         )
     }
     private val engine = lazy {
@@ -120,6 +123,13 @@ class Machines(
     /** Tries this phone's key where the host keys are known. See [ComputerDoor.knock]. */
     suspend fun knock(user: String, pins: Map<Address, HostKey>): DoorResult =
         ComputerDoor(client, phoneKeys).knock(user, pins)
+
+    /** As [knock], at the server [computer] that the hub leads to. */
+    suspend fun knockThroughHub(
+        computer: String,
+        user: String,
+        pin: Pair<Address, HostKey>,
+    ): DoorResult = ComputerDoor(hubWays.client(computer), phoneKeys).knock(user, mapOf(pin))
 
     /** Whether this phone has a network that reaches the internet, and whether a VPN is on. */
     fun network(): PhoneNetwork {

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.connection
 import io.github.wilsonwan.whaleshark.connection.FakePhone.Companion.HOME
 import io.github.wilsonwan.whaleshark.connection.FakePhone.Companion.TAILNET
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.Bye
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
@@ -45,7 +46,7 @@ class MachineConnectionsTest {
     private fun phoneTest(body: suspend TestScope.(FakePhone, MachineConnections) -> Unit) =
         runTest {
             val phone = FakePhone(this, fixture)
-            body(phone, MachineConnections(phone.scope, phone::machine))
+            body(phone, MachineConnections(phone.scope, phone::machine, phone.hubWays))
             phone.end()
         }
 
@@ -78,6 +79,32 @@ class MachineConnectionsTest {
         phone.settle()
         assertEquals(listOf("Idle", "Idle"), connections.states())
         assertEquals(1L, connections.hiddenCloses(bench.id))
+    }
+
+    @Test
+    fun theHubIsOpenWhileHiddenOnlyForAWatchedLinkThatNeedsIt() = phoneTest { phone, connections ->
+        connections.update(listOf(bench, attic))
+        val servers = mapOf(bench.id to "bench-server", attic.id to "attic-server")
+        phone.hubWays.use(HubRoute(bench.id, emptySet(), setOf("bench-server")), servers)
+        connections.appVisible()
+        phone.attachAll(connections)
+        connections.watch(setOf(connections.connection(attic)))
+        connections.appHidden()
+        delay(31.seconds)
+        assertEquals("a direct one does not", listOf("Idle", "Connected"), connections.states())
+        phone.links.single { it.closed == 0 }.server.send(Bye("stopping", "Stopping"))
+        val direct = phone.attempts.receive()
+        assertEquals(TAILNET, direct.address)
+        direct.end(AttachResult.Unreachable(TAILNET, UnreachableKind.TimeOut))
+        phone.settle()
+        val hub = phone.attempts.receive()
+        assertEquals(HOME, hub.address)
+        phone.attach(hub)
+        delay(5.minutes)
+        assertEquals("Connected", connections.states().first())
+        connections.watch(emptySet())
+        phone.settle()
+        assertEquals(listOf("Idle", "Idle"), connections.states())
     }
 
     @Test
