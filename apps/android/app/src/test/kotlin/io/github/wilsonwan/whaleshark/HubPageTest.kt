@@ -131,8 +131,9 @@ class HubPageTest : ShellFixture() {
         assertNull(app.shared[Settings.hub])
         tag("hub-left").assertTextContains("office", substring = true)
         hears(fake, null)
-        tag("hub-left").assertTextContains("kiln", substring = true)
-        tag("hub-left-read").performScrollTo().performClick()
+        tag("hub-left").assertTextContains("kiln: the earlier hub", substring = true)
+        compose.runOnIdle { app.shared[Settings.hub] = OFFICE }
+        flush()
         tag("hub-left").assertDoesNotExist()
     }
 

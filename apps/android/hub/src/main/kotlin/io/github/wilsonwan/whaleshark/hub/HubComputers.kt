@@ -115,13 +115,8 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
 
     /** A computer that heard of the change has cleaned up. */
     private fun cleaned(talking: Map<String, Followed>) {
-        val used = choice.state.value.used
-        val left = choice.left.value
-        val still = left.filter { one ->
-            val state = talking[one.computer]?.state
-            state == null || state.hub != used
-        }
-        if (still.size != left.size) choice.leave(still)
+        val earlier = choice.earlier
+        choice.cleaned(talking.filterValues { earlier == null || it.state?.hub != earlier }.keys)
     }
 
     private fun joinAll(hub: Followed, id: String, others: Map<String, Followed>) {
@@ -222,7 +217,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
             val members = talking()[before]?.state?.members.orEmpty()
             val left = members.map { NamedComputer(it.computer, it.name) }
             val hub = NamedComputer(before, nameOf(before))
-            choice.leave(listOf(hub) + if (computer == null) left else emptyList())
+            choice.leave(before, listOf(hub) + if (computer == null) left else emptyList())
         }
         problems = emptyMap()
         tried.clear()

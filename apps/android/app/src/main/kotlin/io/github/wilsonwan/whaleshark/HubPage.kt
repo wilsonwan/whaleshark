@@ -204,7 +204,7 @@ internal fun HubPage(
                     state.problem?.let { "${owner.nameOf(computer, listed) ?: ANOTHER}: $it" }
                 }
                 ?.let { Problem(it) }
-            if (left.isNotEmpty()) Left(left) { owner.choice.forgetLeft() }
+            if (left.isNotEmpty()) Left(left)
             Group("What the hub can see")
             Words(
                 "The titles and short texts of these notices, and which computer sent them. It cannot open your other computers or answer for you."
@@ -490,13 +490,12 @@ private fun Command(command: String, tag: String) =
     }
 
 @Composable
-private fun Left(left: List<NamedComputer>, dismiss: () -> Unit) {
+private fun Left(left: List<NamedComputer>) {
     Group("Still to clean up")
     Words(
         "${left.joinToString(", ") { it.name }}: the earlier hub is not taken off there yet. That happens when this phone is next connected to it.",
         "hub-left",
     )
-    Chip("Got it", "hub-left-read", Modifier.padding(horizontal = 12.dp), onClick = dismiss)
 }
 
 /** Asks on the start page about a hub that another device chose. */
