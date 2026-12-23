@@ -79,6 +79,18 @@ export const agentSetupSchema = z.object({
       providerMethods: z
         .object({ canAdd: z.boolean(), apiKeyCommand: setupCommandSchema })
         .optional(),
+      /** Providers that many people use, for a person to choose from. */
+      commonProviders: z
+        .array(
+          z.object({
+            id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
+            name: boundedText(64),
+          }),
+        )
+        .max(16)
+        .optional(),
+      /** Whether the server says what each sign-in needs next. Absent from older servers. */
+      steps: z.literal(true).optional(),
     })
     .nullable(),
 });

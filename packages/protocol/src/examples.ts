@@ -1454,6 +1454,9 @@ const setupInput = {
     { run: setupId, key: "enter" },
     { run: setupId, key: "up" },
     { run: setupId, key: "down" },
+    { run: setupId, text: "y", raw: true },
+    { run: setupId, key: "escape" },
+    { run: setupId, choice: 1, step: 3 },
   ] as const,
   result: [{}],
 };
@@ -1471,6 +1474,27 @@ const setupChanged = [
   { run: failedInstall },
   { run: waitingInstall },
   { run: finishedSetup },
+];
+const setupStep = [
+  { run: setupId, step: 0 },
+  { run: setupId, step: 1, code: "ABCD-1234" },
+  {
+    run: setupId,
+    step: 2,
+    ask: { kind: "line", question: "Paste the code", secret: true },
+  },
+  {
+    run: setupId,
+    step: 3,
+    ask: { kind: "choice", question: "Select login method", options: ["Account", "API key"] },
+  },
+  {
+    run: setupId,
+    step: 4,
+    ask: { kind: "line", question: "Domain, or blank", secret: false, optional: true },
+  },
+  { run: setupId, step: 5, ask: { kind: "unknown" } },
+  { run: setupId, step: 6, problem: "That code was not accepted." },
 ];
 const setupOutput = [
   { run: setupId, text: "Installing…" },
@@ -1519,6 +1543,8 @@ const agentsList = {
               command: "opencode auth login <provider>",
               docs: "https://opencode.ai/docs",
               provider: true,
+              commonProviders: [{ id: "anthropic", name: "Anthropic" }],
+              steps: true,
             },
           },
         },
@@ -5285,6 +5311,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
     ...forgeSignInChanges.map((data) => ({ type: "event", name: "forge.signInChanged", data })),
     ...setupChanged.map((data) => ({ type: "event", name: "agents.setupChanged", data })),
+    ...setupStep.map((data) => ({ type: "event", name: "agents.setupStep", data })),
     ...setupOutput.map((data) => ({ type: "event", name: "agents.setupOutput", data })),
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
@@ -6212,6 +6239,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.ended": dictationEnded,
   "forge.signInChanged": forgeSignInChanges,
   "agents.setupChanged": setupChanged,
+  "agents.setupStep": setupStep,
   "agents.setupOutput": setupOutput,
   "terminals.changed": terminalsChanged,
   "terminals.removed": terminalsRemoved,

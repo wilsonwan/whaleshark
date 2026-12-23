@@ -47,13 +47,13 @@ test("setup examples parse in full", () => {
       expect(spec.data.parse(data)).toEqual(data);
 });
 
-test("a setup input carries exactly one line or one of three terminal keys", () => {
+test("a setup input carries exactly one line, one terminal key or one choice", () => {
   for (const key of ["enter", "up", "down"]) {
     const params = { run: run.id, key };
     expect(input.parse(params)).toEqual(params);
     expect(input.safeParse({ ...params, text: "yes" }).success).toBe(false);
   }
-  for (const key of [undefined, null, "", "escape", "left", "Enter", "\x1b[A", 1])
+  for (const key of [undefined, null, "", "Enter", "\x1b[A", 1])
     expect(input.safeParse({ run: run.id, key }).success).toBe(false);
   for (const text of ["\0", "\t", "\x1b[A", "\x7f", "\x9f"])
     expect(input.safeParse({ run: run.id, text }).success).toBe(false);

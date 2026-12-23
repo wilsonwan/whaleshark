@@ -1184,7 +1184,9 @@ export function createServerSource(
       return clones.changed(event.data.clones);
     if (
       event.kind === "event" &&
-      (event.name === "agents.setupChanged" || event.name === "agents.setupOutput")
+      (event.name === "agents.setupChanged" ||
+        event.name === "agents.setupOutput" ||
+        event.name === "agents.setupStep")
     ) {
       for (const listener of setupListeners) listener(event);
       return;

@@ -15,7 +15,7 @@ export const acpTexts = {
   noResume: (name: string) =>
     `${name} cannot continue a conversation, so Whaleshark cannot run it.`,
   signedOutTurn: (name: string) =>
-    `You are not signed in to ${name}. Sign in to ${name} in a terminal, then send the message again.`,
+    `You are not signed in to ${name}. Sign in to ${name}, then send the message again.`,
   unreadableAnswer: (name: string) => `${name} gave an answer that Whaleshark cannot read.`,
   unconfirmed: (name: string, mode: string, policy: string) =>
     `${name} could not confirm ${mode}. It reported ${policy}.`,
@@ -48,8 +48,7 @@ export const acpTexts = {
     `Whaleshark could not read the version of ${name}. Check that ${name} runs, then check again.`,
   outdated: (name: string, found: string, minimum: string) =>
     `${name} ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update ${name}, then check again.`,
-  signedOut: (name: string) =>
-    `You are not signed in to ${name}. Sign in to ${name} in a terminal, then check again.`,
+  signedOut: (name: string) => `You are not signed in to ${name}.`,
   unknownSignIn: (name: string, program: string, check: AcpSignInCheck) =>
     `Whaleshark could not tell whether you are signed in to ${name}. Check that \`${[program, ...check.args].join(" ")}\` runs, then check again.`,
 };

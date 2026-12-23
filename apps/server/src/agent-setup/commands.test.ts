@@ -110,7 +110,7 @@ test("only declared ACP setup arguments follow the locator's own arguments", () 
   const params = { agent: adapter.id, action: "signIn" } as const;
   expect(setupOffer(adapter.setup!, {}, "ready")).toEqual({
     install: null,
-    signIn: { command: "in prefix login", docs: null, provider: false },
+    signIn: { command: "in prefix login", docs: null, provider: false, steps: true },
   });
   expect(setupProgram(adapter, params, {}, "ready")).toEqual({
     command: "/stand/in",

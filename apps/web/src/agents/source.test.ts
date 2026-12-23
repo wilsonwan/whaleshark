@@ -82,6 +82,7 @@ test("sample installation and sign-in stream output and update only their source
       { data: { run: { state: "succeeded", check: "signed-out" } } },
       { data: { run: login.value } },
       { data: { link: "https://example.org/sign-in" } },
+      { name: "agents.setupStep", data: { run: login.value.id } },
     ]);
     expect(await source.setupInput({ run: login.value.id, text: "sample" })).toEqual(ok(undefined));
     expect(events.at(-1)).toMatchObject({ data: { run: { state: "succeeded", check: "ready" } } });

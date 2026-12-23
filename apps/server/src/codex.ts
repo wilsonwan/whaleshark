@@ -84,8 +84,7 @@ export const missingMessage =
   "Codex is not installed on this connection. Install it, then check again.";
 export const unreadableVersionMessage =
   "Whaleshark could not read the version of Codex. Check that Codex runs, then check again.";
-export const signedOutMessage =
-  "You are not signed in to Codex. Sign in to Codex in a terminal, then check again.";
+export const signedOutMessage = "You are not signed in to Codex.";
 export const unreadableStatusMessage =
   "Whaleshark could not tell whether you are signed in to Codex. Check that `codex login status` runs, then check again.";
 

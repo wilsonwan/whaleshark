@@ -29,6 +29,7 @@ import { installed, installFailure } from "./failure.ts";
 import { InstallProcess } from "./install-process.ts";
 import { SetupOutput } from "./output.ts";
 import { SetupProcess } from "./process.ts";
+import { SetupSteps } from "./steps.ts";
 
 type Peer = Pick<Call, "transfers" | "sendEvent">;
 type Start = ParsedParams<"agents.setupStart">;
@@ -59,6 +60,7 @@ interface Active {
   muted?: boolean;
   owner?: Transfers;
   output?: SetupOutput;
+  steps?: SetupSteps;
   process?: SetupProcess;
   install?: InstallProcess;
 }
@@ -81,6 +83,16 @@ function notRunning() {
 function sessionWorking(adapter: AgentAdapter) {
   return setupMessage(adapter.name, "A session of ", " is working. Wait for it to finish.");
 }
+
+const keys = {
+  enter: "\r",
+  up: "\x1b[A",
+  down: "\x1b[B",
+  left: "\x1b[D",
+  right: "\x1b[C",
+  tab: "\t",
+  escape: "\x1b",
+};
 
 export class AgentSetups {
   #options: Options;
@@ -222,6 +234,14 @@ export class AgentSetups {
       }
     });
     active.output = output;
+    if (run.action === "signIn")
+      active.steps = new SetupSteps({
+        clock,
+        onStep: (step) => {
+          if (active.owner)
+            this.#peers.get(active.owner)?.("agents.setupStep", { run: run.id, ...step });
+        },
+      });
     this.#changed(run);
     if (active.update && run.action === "install" && sessions.hasRunningTurn(run.agent)) {
       void this.#finish(active, null, sessionWorking(active.adapter));
@@ -234,6 +254,7 @@ export class AgentSetups {
       clock,
       onText: (text: string) => {
         if (!active.muted) output.push(text);
+        active.steps?.push(text);
       },
       onEnd: (code: number | null) => void this.#finish(active, code),
     };
@@ -282,8 +303,14 @@ export class AgentSetups {
     const { active, input } = this.#owned(params.run, call);
     if (input.waiting) throw busy("Wait for the previous line to be written.");
     if (active.privateInput && params.text !== undefined) active.muted = true;
-    const keys = { enter: "\r", up: "\x1b[A", down: "\x1b[B" };
-    input.push(Buffer.from(params.key === undefined ? params.text + "\r" : keys[params.key]));
+    if ("choice" in params) {
+      const typed = active.steps?.keys(params.step, params.choice);
+      if (!typed) throw new MethodError(errorCode.invalidParams, "The question has changed.");
+      input.push(Buffer.from(typed));
+    } else if (params.key !== undefined) input.push(Buffer.from(keys[params.key]));
+    else input.push(Buffer.from(params.raw ? params.text : params.text + "\r"));
+    if ("choice" in params || params.key === "enter" || (params.text && !params.raw))
+      active.steps?.answered();
     return {};
   }
 
@@ -311,6 +338,7 @@ export class AgentSetups {
     const outcome = active.install?.outcome ?? active.process?.outcome;
     active.install = active.process = undefined;
     output?.end();
+    await active.steps?.end(exitCode !== 0 && !outcome && !active.muted);
     const check = await this.#checkAgain(adapter, install && !outcome && !refusal);
     if (adapter.setup?.signIn?.providers) this.#options.models.forget(adapter.id);
     if (this.#closed) return;
@@ -395,6 +423,7 @@ export class AgentSetups {
     for (const active of this.#active.values()) {
       active.process?.close();
       active.install?.close();
+      void active.steps?.end(false);
     }
     for (const entry of this.#ended.values()) this.#options.clock.clearTimeout(entry.timer);
     this.#active.clear();

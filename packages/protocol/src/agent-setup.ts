@@ -10,6 +10,8 @@ export const maxActiveSetups = 4;
 export const maxEndedSetups = 8;
 export const maxSetupReasonLength = 400;
 export const maxSetupLogBytes = 32 * 1024;
+export const maxSetupQuestionLength = 300;
+export const maxSetupOptions = 30;
 
 const action = z.enum(["install", "signIn"]);
 const run = z.uuid();
@@ -63,8 +65,38 @@ export const setupLinkSchema = httpsAddress(maxSetupLinkLength);
 export const setupLineSchema = boundedText(4096).refine(
   (line) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(line),
 );
-const setupKey = z.enum(["enter", "up", "down"]);
+const setupKey = z.enum(["enter", "up", "down", "left", "right", "tab", "escape"]);
 export type SetupKey = z.output<typeof setupKey>;
+
+const question = boundedText(maxSetupQuestionLength);
+const setupStep = z.object({
+  /** Goes up with each step of a run. An answer to a choice names it. */
+  step: safeCount(),
+  /** A code to type on the page that the agent's link opens. */
+  code: boundedText(64).optional(),
+  /** What the agent wants to know now, in its own words. Absent while there is nothing to answer. */
+  ask: z
+    .discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("line"),
+        question,
+        secret: z.boolean(),
+        /** Whether an empty line is an answer too. */
+        optional: z.literal(true).optional(),
+      }),
+      z.object({
+        kind: z.literal("choice"),
+        question,
+        options: z.array(question).min(2).max(maxSetupOptions),
+      }),
+      /** It seems to wait for something that only its output shows. */
+      z.object({ kind: z.literal("unknown") }),
+    ])
+    .optional(),
+  /** The last thing the agent wrote before it ended without a sign-in. */
+  problem: question.optional(),
+});
+export type SetupStep = z.output<typeof setupStep>;
 
 export const setupProviderId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
 export const providerApiKinds = [
@@ -135,8 +167,25 @@ export const setupMethods = {
   },
   "agents.setupInput": {
     params: z.union([
-      z.object({ run, text: setupLineSchema, key: z.never().optional() }),
+      z.object({
+        run,
+        text: setupLineSchema,
+        /** Whether it is typed as it is, without Enter after it. */
+        raw: z.literal(true).optional(),
+        key: z.never().optional(),
+      }),
       z.object({ run, key: setupKey, text: z.never().optional() }),
+      z.object({
+        run,
+        /** The place in the options of the step `step`, from 0. */
+        choice: z
+          .int()
+          .min(0)
+          .max(maxSetupOptions - 1),
+        step: safeCount(),
+        text: z.never().optional(),
+        key: z.never().optional(),
+      }),
     ]),
     result: empty,
   },
@@ -163,6 +212,8 @@ export const setupMethods = {
 
 export const setupEvents = {
   "agents.setupChanged": { data: changed },
+  /** Where a sign-in is. Only its starter gets it, and only from a server that offers `steps`. */
+  "agents.setupStep": { data: setupStep.extend({ run }) },
   "agents.setupOutput": {
     data: z.object({
       run,

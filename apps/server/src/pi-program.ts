@@ -177,7 +177,7 @@ export async function checkPi(
     return {
       state: "signed-out",
       version,
-      message: `Pi is not signed in to ${provider}, its default provider. Sign in with Pi in a terminal, then check again.`,
+      message: `Pi is not signed in to ${provider}, its default provider. Sign in with Pi, then check again.`,
     };
   return {
     state: "unknown",

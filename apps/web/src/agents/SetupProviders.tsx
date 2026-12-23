@@ -9,18 +9,32 @@ import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/SearchSelect";
 import type { Setups } from "./runs";
+import { CommonProviders, type CommonProvider } from "./SignInStart";
 
 type Row = Result<"agents.setupProviders">["providers"][number];
 interface Props {
   name: string;
   agent: string;
   canAdd: boolean;
+  /** Those offered as buttons, which start the sign-in at once. */
+  common?: readonly CommonProvider[];
+  begin?: (id: string, key: boolean) => void;
   setups: Setups;
   disabled: boolean;
   choose: (id: string, key: boolean) => void;
   added: (id: string) => void;
 }
-export function SetupProviders({ name, agent, canAdd, setups, disabled, choose, added }: Props) {
+export function SetupProviders({
+  name,
+  agent,
+  canAdd,
+  common,
+  begin,
+  setups,
+  disabled,
+  choose,
+  added,
+}: Props) {
   const [rows, setRows] = useState<Row[]>([]);
   const [selected, setSelected] = useState<Row>();
   const [key, setKey] = useState(false);
@@ -76,8 +90,20 @@ export function SetupProviders({ name, agent, canAdd, setups, disabled, choose, 
     api,
     models: models.split(",").map((value) => value.trim()),
   });
+  const offered = (common ?? []).filter(({ id }) => rows.some((row) => row.id === id));
   return (
     <fieldset disabled={disabled || busy} className="flex flex-col gap-2">
+      {begin && !adding && offered.length > 0 && (
+        <>
+          <p>Which provider do you use?</p>
+          <CommonProviders
+            providers={offered}
+            disabled={disabled || busy}
+            choose={(id) => begin(id, !rows.find((row) => row.id === id)?.account)}
+          />
+          <p className="pt-2">Another provider, or an API key</p>
+        </>
+      )}
       {adding ? (
         <>
           <label>

@@ -358,7 +358,9 @@ class SessionExamplesTest {
             "agents.setupInput" ->
                 if ("key" in p)
                     setupInput(p.str("run"), SetupKey.entries.single { it.wire == p.str("key") })
-                else setupInput(p.str("run"), p.str("text"))
+                else if ("choice" in p)
+                    setupInput(p.str("run"), p.num("choice").toInt(), p.num("step"))
+                else setupInput(p.str("run"), p.str("text"), "raw" in p)
             "agents.setupStop" -> setupStop(p.str("run"))
             "agents.setupRuns" -> setupRuns()
             "sessions.commands" -> listCommands(session())

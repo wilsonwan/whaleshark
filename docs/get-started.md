@@ -39,7 +39,7 @@ Choose an agent that says **Ready**. New sessions start with it. One is enough.
 If none is ready:
 
 1. Press **Install** on the agent you want, and wait until it is there.
-2. Press **Sign in**, then **Start**, and follow the steps.
+2. Press **Sign in**, and do what it shows. It closes when the agent is ready.
 
 You need an account with the company that makes the agent. [Agents](agents.md) says more.
 

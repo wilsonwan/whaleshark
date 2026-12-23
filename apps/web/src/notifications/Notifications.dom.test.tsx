@@ -438,7 +438,6 @@ test("keeping the real sign-in dialog open after a notification click leaves the
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
   const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
   press("Sign in to Fake agent");
-  press("Start");
   await act(async () =>
     fake.replyTo(
       "agents.setupStart",
@@ -456,7 +455,7 @@ test("keeping the real sign-in dialog open after a notification click leaves the
       }),
     ),
   );
-  expect(screen.getByLabelText("Type into Fake agent")).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Sign in to Fake agent" })).toBeTruthy();
   act(() => fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, { ...done, state: "error" })]));
   send(fake, failed);
   expect(part.show).toHaveBeenCalledOnce();

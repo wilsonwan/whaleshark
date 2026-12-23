@@ -301,7 +301,7 @@ private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent
         setups.send(target, id, line)
     }
     Row {
-        for (key in SetupKey.entries) {
+        for (key in listOf(SetupKey.UP, SetupKey.DOWN, SetupKey.ENTER)) {
             Action(
                 key.wire.replaceFirstChar { it.uppercase() },
                 "setup-${key.wire}",

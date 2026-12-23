@@ -6,7 +6,7 @@ import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { Setups } from "./runs";
 import { offers, unattended } from "./setup";
-import { Output } from "./SetupDialog";
+import { Output } from "./Output";
 
 /** What the agent's install is doing, in a few words, or null when none is under way. */
 export function installWords(setups: Setups, agent: Agent, agents: readonly Agent[]) {

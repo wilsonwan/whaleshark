@@ -111,7 +111,7 @@ test("a failed auth check says which provider to sign in to", async () => {
     state: "signed-out",
     version: "1.10.0",
     message:
-      "Pi is not signed in to example, its default provider. Sign in with Pi in a terminal, then check again.",
+      "Pi is not signed in to example, its default provider. Sign in with Pi, then check again.",
   });
 });
 
