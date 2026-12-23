@@ -1,9 +1,8 @@
 import { Popover } from "@base-ui/react/popover";
-import { TableOfContents } from "lucide-react";
+import { List } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
-import { IconButton } from "../ui/IconButton";
 import { MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import type { HeldTimeline } from "./merge";
@@ -34,23 +33,21 @@ interface MessageListProps {
   onOpen: (seq: number) => void;
 }
 
-/** The item of the session menu that opens the list where the header has no room for its button. */
+/** The item of the session menu that opens the list. */
 export function MessageListItem({ onClick }: { onClick: () => void }) {
   return (
-    <MenuItem icon={<TableOfContents />} onClick={onClick}>
+    <MenuItem icon={<List />} onClick={onClick}>
       Your messages
     </MenuItem>
   );
 }
 
+/** Your messages, below the session menu. */
 export function MessageList({
-  button,
   open,
   setOpen,
   ...props
 }: MessageListProps & {
-  /** Whether it has a button of its own. Else it opens below the session menu. */
-  button: boolean;
   open: boolean;
   setOpen: (open: boolean) => void;
 }) {
@@ -59,24 +56,16 @@ export function MessageList({
     place.current?.parentElement?.querySelector<HTMLElement>("[aria-haspopup=menu]");
   return (
     <Popover.Root open={open} onOpenChange={(next) => setOpen(next)}>
-      {button ? (
-        <Popover.Trigger
-          render={
-            <IconButton label="Your messages" icon={<TableOfContents />} className="order-1" />
-          }
-        />
-      ) : (
-        <span ref={place} hidden />
-      )}
+      <span ref={place} hidden />
       <Popover.Portal>
         <Popover.Positioner
-          anchor={button ? undefined : () => menuButton() ?? null}
+          anchor={() => menuButton() ?? null}
           sideOffset={6}
           align="end"
           className="z-50"
         >
           <Popover.Popup
-            finalFocus={button ? undefined : () => menuButton() ?? true}
+            finalFocus={() => menuButton() ?? true}
             aria-label="Your messages"
             className="floating-layer flex max-h-[min(60dvh,32rem)] w-88 max-w-[calc(100vw-2rem)] flex-col rounded-card p-1.5 text-small"
           >

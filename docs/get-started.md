@@ -51,7 +51,7 @@ later in **Settings**, then **Sessions**, and for each session.
 
 ## 4. Look
 
-Choose light, dark, or the look of your system.
+Choose light, dark, or the look of your system, and how large everything and the messages are.
 
 ## 5. GitHub
 

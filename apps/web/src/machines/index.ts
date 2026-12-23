@@ -9,4 +9,5 @@ export {
   sessionComputer,
 } from "./computer";
 export { useMachines, useMachinesStore } from "./context";
+export { sshAddress } from "./distinct";
 export { inSentence, localMachine, useMachineName, useSessionMachine } from "./name";

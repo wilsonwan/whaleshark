@@ -44,14 +44,11 @@ export function ChoiceCard({
   name,
   detail,
   icon,
-  picture,
 }: {
   value: string;
   name: ReactNode;
   detail?: ReactNode;
   icon?: ReactNode;
-  /** Takes the width of the card, above the name. */
-  picture?: ReactNode;
 }) {
   const id = useId();
   return (
@@ -65,10 +62,8 @@ export function ChoiceCard({
         "not-data-disabled:hover:bg-hover data-checked:outline-accent",
         "focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-float",
         "data-disabled:opacity-45",
-        picture !== undefined && "flex-col items-stretch",
       )}
     >
-      {picture}
       <span className="flex min-w-0 flex-1 items-center gap-3">
         {icon}
         <span className="flex min-w-0 flex-1 flex-col">
@@ -85,6 +80,40 @@ export function ChoiceCard({
           aria-hidden
           className="size-4 shrink-0 text-accent opacity-0 in-data-checked:opacity-100"
         />
+      </span>
+    </Radio.Root>
+  );
+}
+
+/** One choice of `ChoiceCards` that is a picture with its name below. */
+export function PictureChoice({
+  value,
+  name,
+  children,
+}: {
+  value: string;
+  name: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <Radio.Root
+      value={value}
+      aria-labelledby={id}
+      className="group/picture flex min-w-0 cursor-default flex-col gap-1.5 text-center outline-none select-none"
+    >
+      <span
+        aria-hidden
+        className={cx(
+          "relative block h-24 overflow-hidden rounded-card outline-2 outline-offset-1 outline-transparent transition-colors",
+          "group-hover/picture:outline-line-strong group-data-checked/picture:outline-accent",
+          "group-focus-visible/picture:ring-2 group-focus-visible/picture:ring-accent group-focus-visible/picture:ring-offset-4 group-focus-visible/picture:ring-offset-float",
+        )}
+      >
+        {children}
+      </span>
+      <span id={id} className="text-small font-medium wrap-anywhere">
+        {name}
       </span>
     </Radio.Root>
   );

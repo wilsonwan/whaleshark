@@ -248,8 +248,8 @@ function Sheet({
         };
       case "look":
         return {
-          title: "Choose a look",
-          sentence: "You can change it later in Settings, under General.",
+          title: "Make it yours",
+          sentence: "Change it any time in Settings.",
           content: <LookStep titleId={titleId} />,
         };
       case "github":

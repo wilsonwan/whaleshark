@@ -326,7 +326,7 @@ const statusReads = (git: MockGitSource) =>
 
 async function runFromPalette(user: App["user"], title: string) {
   await user.keyboard("{Control>}k{/Control}");
-  const input = await screen.findByRole("combobox", { name: "Search commands and sessions" });
+  const input = await screen.findByRole("combobox", { name: "Search sessions and commands" });
   await user.type(input, title);
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());

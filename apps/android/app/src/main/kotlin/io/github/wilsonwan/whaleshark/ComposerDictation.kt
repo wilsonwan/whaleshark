@@ -39,6 +39,9 @@ internal interface Dictated {
     val sending: Boolean
     val shown: Boolean
 
+    /** The voice conversation running in this message box, or null. */
+    var conversation: VoiceConversation?
+
     /** Null once the box takes no more text. */
     val place: DictationPlace?
 }
@@ -133,7 +136,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     }
 
     fun leave(owner: Dictated) {
-        (owner as? ComposerState)?.conversation?.let {
+        owner.conversation?.let {
             return it.left()
         }
         if (waiting === owner) waiting = null
@@ -268,7 +271,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                     val attempt =
                         Attempt(owner, connection, place.agent, engine ?: state.provider, engine)
                     active = attempt
-                    if (engine != null && (owner as? ComposerState)?.conversation == null)
+                    if (engine != null && owner.conversation == null)
                         attempt.moved = machine.movedSpeech(engine)
                     attempt.start(microphone, place.project, state.cleanUp != null)
                 }

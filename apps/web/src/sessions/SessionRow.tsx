@@ -1,6 +1,5 @@
-import { maxTitleLength } from "@whaleshark/protocol";
 import { CloudOff } from "lucide-react";
-import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
 import { directorySummary, machineDescription } from "../connection";
 import { plainText } from "../git/paths";
@@ -11,6 +10,7 @@ import { Revealed } from "../ui/Revealed";
 import type { SourceMachine } from "./data";
 import { useIssueLink } from "./issue-link";
 import { Dot, sentenceOf, stateText, TitleText, type Sentence } from "./look";
+import { TitleField } from "./TitleField";
 import { requestLabels, type Section, type Session, type SummaryKind } from "./model";
 import { useOrigin } from "./Origin";
 import { pullRequestLook, pullRequestMark } from "./pull-request-look";
@@ -396,7 +396,6 @@ export function SessionRow({
   );
 }
 
-/** Enter or leaving the field saves, Escape cancels. */
 export function RenamingRow({
   subagents,
   machine,
@@ -416,18 +415,6 @@ export function RenamingRow({
   onSave: (text: string) => void;
   onCancel: () => void;
 }) {
-  const field = useRef<HTMLInputElement>(null);
-  const done = useRef(false);
-  useLayoutEffect(() => {
-    field.current?.focus();
-    field.current?.select();
-  }, []);
-  const finish = (save: boolean) => {
-    if (done.current) return;
-    done.current = true;
-    if (save) onSave(field.current?.value ?? "");
-    else onCancel();
-  };
   const look = {
     session,
     project,
@@ -440,24 +427,7 @@ export function RenamingRow({
   return (
     <div data-row-id={session.id} className={cx(rowBase, rowLook(current))}>
       <TitleLine {...look}>
-        <input
-          ref={field}
-          aria-label="Session title"
-          defaultValue={session.title}
-          maxLength={maxTitleLength}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              finish(true);
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              finish(false);
-            }
-          }}
-          onBlur={() => finish(true)}
-          className="-my-px h-5 min-w-0 flex-1 rounded-mark border border-line-strong bg-control px-1 text-ui font-medium text-primary outline-none"
-        />
+        <TitleField title={session.title} onSave={onSave} onCancel={onCancel} />
       </TitleLine>
       {!compact && <SentenceLine {...look} grouped={grouped} />}
     </div>

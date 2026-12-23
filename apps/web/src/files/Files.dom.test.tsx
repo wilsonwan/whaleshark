@@ -190,7 +190,7 @@ describe("browsing", () => {
 
   const go = () => screen.getByRole<HTMLInputElement>("combobox", { name: "Go to file" });
   const ordinary = () =>
-    screen.getByRole<HTMLInputElement>("combobox", { name: "Search commands and sessions" });
+    screen.getByRole<HTMLInputElement>("combobox", { name: "Search sessions and commands" });
 
   test("Go to file from the palette switches to an empty file field, then opens and reveals three levels", async () => {
     const path = "one/two/three/bad\n\u202e.txt";

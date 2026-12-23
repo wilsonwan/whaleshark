@@ -129,11 +129,15 @@ internal fun StartComposer(
     fun start(sent: StartChoices) {
         begin(sent)
     }
-    fun finishAndStart() =
-        sessions.dictation.finishAndSend(form) {
-            val now = sessions.link.directory.snapshot.value
-            begin(form.choices(now, now.projectList(null)))
-        }
+    fun beginWritten(): Boolean {
+        val now = sessions.link.directory.snapshot.value
+        return begin(form.choices(now, now.projectList(null)))
+    }
+    val dictation = connection?.takeIf { "dictation" in it.features }
+    val talk = rememberTalk(form) { beginWritten() }
+    val talking = form.conversation != null
+    val listening = form.dictating && !talking
+    val empty = draft.text.isBlank() && draft.chips.isEmpty() && draft.attempted == null
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     val options = opened || wide
@@ -226,6 +230,7 @@ internal fun StartComposer(
                 if (choices.project != null) PlaceChip(form.worktree, !held)
             }
         } else form.failure?.let { MessageLine(it) }
+        form.conversation?.let { ConversationBar(it) }
         MessageBox(
             form,
             START,
@@ -235,7 +240,7 @@ internal fun StartComposer(
             open = opened,
             activate = actions.open.takeUnless { opened },
             launcher = !options,
-            dictate = connection?.takeIf { "dictation" in it.features },
+            dictate = dictation,
             busy = busy,
             focus = focus,
             left = close,
@@ -244,7 +249,7 @@ internal fun StartComposer(
                 ModelButton(agentChoices, form.modelSheet)
             },
         ) {
-            EndButton(
+            val sendEnd =
                 EndAction(
                     EndLook.SEND,
                     "Start",
@@ -252,19 +257,36 @@ internal fun StartComposer(
                     disabled =
                         when {
                             form.sendsWhenWritten -> "Writing the last words, then starting."
-                            form.dictating -> blocked
+                            listening -> blocked
                             else -> disabled
                         },
-                    effect = "end dictation and start the session".takeIf { form.dictating },
+                    effect = "end dictation and start the session".takeIf { listening },
                     working = busy || form.sendsWhenWritten,
                 ) {
                     when {
-                        form.dictating -> finishAndStart()
+                        form.dictating -> sessions.dictation.finishAndSend(form) { beginWritten() }
                         options -> start(choices)
                         else -> actions.open()
                     }
                 }
-            )
+            when {
+                talking && form.dictating -> Unit
+                talking || busy || listening || !empty || dictation == null -> EndButton(sendEnd)
+                else ->
+                    EndButton(
+                        EndAction(
+                            EndLook.VOICE,
+                            "Voice conversation",
+                            "talk",
+                            disabled =
+                                if (sessions.dictation.busy) "Another dictation is running."
+                                else blocked.takeIf { options },
+                        ) {
+                            if (!options) actions.open()
+                            if (form.place != null) talk()
+                        }
+                    )
+            }
         }
     }
     if (permitting.value) PermissionSheet(agentChoices) { permitting.value = false }

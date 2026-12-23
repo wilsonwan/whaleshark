@@ -130,16 +130,7 @@ export interface TimelineHandle {
   followEnd(): void;
 }
 
-export function Timeline({
-  session,
-  handle,
-  narrow = false,
-}: {
-  session: Session;
-  handle?: Ref<TimelineHandle>;
-  /** Whether the header has room for only the most used buttons. */
-  narrow?: boolean;
-}) {
+export function Timeline({ session, handle }: { session: Session; handle?: Ref<TimelineHandle> }) {
   const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
   const agent = useMemo(
@@ -618,13 +609,12 @@ export function Timeline({
       <PageHeader
         menu={
           <>
-            {narrow && <MessageListItem onClick={() => setMessagesOpen(true)} />}
             <ReaderItems {...reader} />
+            <MessageListItem onClick={() => setMessagesOpen(true)} />
           </>
         }
       >
         <MessageList
-          button={!narrow}
           open={messagesOpen}
           setOpen={setMessagesOpen}
           timeline={view.timeline}

@@ -913,7 +913,6 @@ shell/PageHeader.tsx <- schedules/SchedulesView.tsx
 shell/Shell.tsx <- App.tsx
 shell/SidebarNavigation.tsx <- settings/SidebarEntriesSetting.tsx
 shell/coming-soon.ts <- history/history.ts
-shell/coming-soon.ts <- sessions/SessionMenu.tsx
 shell/overlays.ts <- App.tsx
 shell/overlays.ts <- agent-line/picker.ts
 shell/overlays.ts <- agents/Agents.dom.test.tsx

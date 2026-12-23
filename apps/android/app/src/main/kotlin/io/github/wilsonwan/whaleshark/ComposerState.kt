@@ -112,8 +112,7 @@ internal class ComposerState(
     /** The message that travels from the box to its place in the conversation, or null. */
     var sent by mutableStateOf<Sent?>(null)
 
-    /** The voice conversation running in this session's message box, or null. */
-    var conversation by mutableStateOf<VoiceConversation?>(null)
+    override var conversation by mutableStateOf<VoiceConversation?>(null)
 
     /** Counts the messages a voice conversation sent, so that the timeline can go to its end. */
     var spokenSent by mutableIntStateOf(0)

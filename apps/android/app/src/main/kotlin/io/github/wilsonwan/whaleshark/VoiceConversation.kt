@@ -30,6 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class TalkPhase(val words: String) {
     LISTENING("Listening"),
+    STARTING("Starting the session"),
     WRITING("Writing down what you said"),
     WORKING("The agent is working"),
     SPEAKING("Reading the answer"),
@@ -105,6 +106,8 @@ internal class SpeechGate(pauseMs: Int) {
 }
 
 private const val LONG_WORK_MS = 4000L
+
+private const val TIMELINE_MS = 2_000L
 
 /** How long a sent message may take to start a turn. */
 private const val TURN_START_MS = 20_000L
@@ -218,17 +221,23 @@ internal class VoiceActivity(private val pauseMs: Int) {
  * A voice conversation in one session: it listens, has what is said written down when the person
  * pauses, sends it, reads the answer and listens again. Sound goes only to the connection's
  * dictation, and answers are read with this phone's own voice.
+ *
+ * One that begins in the form for a new session calls [begin] with the first message in the draft,
+ * and goes on in the session that it starts. [begin] returns false when nothing was started.
+ * [inSight] says whether the person still has the app before them.
  */
 internal class VoiceConversation(
-    private val composer: ComposerState,
+    private var owner: Dictated,
     private val connection: Connected,
     private val microphone: Microphone,
     private val speaker: Speaker,
     private val pauseMs: () -> Int,
     private val firstPart: () -> Boolean,
     private val setUp: () -> Unit = {},
+    private val inSight: () -> Boolean = { true },
+    private val begin: () -> Boolean = { false },
 ) {
-    private val machine = composer.machine
+    private val machine = owner.machine
     private val dictation = machine.dictation
 
     var phase by mutableStateOf(TalkPhase.LISTENING)
@@ -243,6 +252,9 @@ internal class VoiceConversation(
         private set
 
     private var job: Job? = null
+
+    /** Whether it is on its way from the form to the session it started. */
+    private var moving = false
 
     fun start() {
         job =
@@ -260,8 +272,14 @@ internal class VoiceConversation(
         finish()
     }
 
-    /** Ends because the session left the screen or the connection went. */
-    fun left() = interrupt(if (machine.connection !== connection) LOST_LINE else LEFT_LINE)
+    /** Ends because its message box left the screen or the connection went. */
+    fun left() =
+        when {
+            machine.connection !== connection -> interrupt(LOST_LINE)
+            owner is ComposerState -> interrupt(LEFT_LINE)
+            moving && inSight() -> Unit
+            else -> end()
+        }
 
     /** Ends without sending what was being recorded, with [reason] on screen. */
     fun interrupt(reason: String) {
@@ -275,14 +293,76 @@ internal class VoiceConversation(
     private fun finish() {
         if (finished) return
         finished = true
-        note?.let { composer.failure = it }
-        dictation.cancel(composer)
+        note?.let { owner.failure = it }
+        dictation.cancel(owner)
         speaker.stop()
         speaker.close()
-        if (composer.conversation === this) composer.conversation = null
+        if (owner.conversation === this) owner.conversation = null
     }
 
     private suspend fun talk() {
+        val composer =
+            when (val place = owner) {
+                is ComposerState -> place
+                is NewSessionState -> open(place)?.also { hearAnswer(it, -1, started = true) }
+                else -> null
+            }
+        if (composer != null) talk(composer)
+    }
+
+    /** Starts a session with the first thing said, and returns it once it is on the screen. */
+    private suspend fun open(form: NewSessionState): ComposerState? {
+        do if (!hear()) return null while (form.draft.text.isBlank())
+        phase = TalkPhase.STARTING
+        moving = true
+        if (!begin()) {
+            note = form.failure ?: "The session could not start."
+            return null
+        }
+        snapshotFlow { form.pending }.first { it == null }
+        form.failure?.let {
+            note = it
+            return null
+        }
+        val id = form.destination ?: return null
+        val composer =
+            withTimeoutOrNull(TURN_START_MS) {
+                snapshotFlow { machine.composer?.takeIf { it.id == id && it.shown } }
+                    .filterNotNull()
+                    .first()
+            }
+        if (composer == null || !composer.draft.empty || !inSight()) return null
+        form.conversation = null
+        owner = composer
+        composer.conversation = this
+        moving = false
+        return composer
+    }
+
+    private suspend fun hearAnswer(
+        composer: ComposerState,
+        before: Long,
+        started: Boolean = false,
+    ) {
+        composer.spokenSent++
+        phase = TalkPhase.WORKING
+        withTimeoutOrNull(TURN_START_MS) {
+            snapshotFlow {
+                composer.session()?.let {
+                    it.running || started && it.state != SessionState.IDLE
+                } == true
+            }
+                .first { it }
+        } ?: return
+        answer(composer, before, started)
+    }
+
+    private suspend fun hear(): Boolean {
+        phase = TalkPhase.LISTENING
+        return listen().also { if (!it && dictation.needsSetUp(owner)) setUp() }
+    }
+
+    private suspend fun talk(composer: ComposerState) {
         while (true) {
             if (machine.connection !== connection) {
                 note = LOST_LINE
@@ -291,38 +371,33 @@ internal class VoiceConversation(
             val session = composer.session() ?: return
             if (session.running) {
                 phase = TalkPhase.WORKING
-                answer(lastAgentSeq())
+                answer(composer, lastAgentSeq(composer))
                 continue
             }
             if (!composer.draft.text.isBlank() || composer.draft.attachments.isNotEmpty()) {
                 note = TYPED_LINE
                 return
             }
-            phase = TalkPhase.LISTENING
-            if (!listen()) {
-                if (dictation.needsSetUp(composer)) setUp()
-                return
-            }
+            if (!hear()) return
             val draft = composer.draft
             if (draft.text.isBlank()) continue
-            val before = lastAgentSeq()
+            val before = lastAgentSeq(composer)
             composer.send(connection, draft, session.agent, SendAction.SEND)
             snapshotFlow { composer.sending }.first { !it }
             composer.failure?.let {
                 note = it
                 return
             }
-            composer.spokenSent++
-            phase = TalkPhase.WORKING
-            withTimeoutOrNull(TURN_START_MS) {
-                snapshotFlow { composer.session()?.running == true }.first { it }
-            } ?: continue
-            answer(before)
+            hearAnswer(composer, before)
         }
     }
 
     /** Waits for the running turn to end and reads its answer. */
-    private suspend fun answer(before: Long) {
+    private suspend fun answer(
+        composer: ComposerState,
+        before: Long,
+        started: Boolean = false,
+    ) {
         val announce =
             machine.scope.launch {
                 delay(LONG_WORK_MS)
@@ -348,11 +423,12 @@ internal class VoiceConversation(
         speaker.stop()
         val state = composer.session()?.state
         phase = TalkPhase.SPEAKING
+        if (started) awaitTimeline(composer)
         val text =
             when (state) {
                 SessionState.ERROR -> FAILED_LINE
                 SessionState.STOPPED -> STOPPED_LINE
-                else -> agentText(before)?.let { spokenAnswer(it, firstPart()) }
+                else -> agentText(composer, before)?.let { spokenAnswer(it, firstPart()) }
             }
         if (!text.isNullOrBlank() && !speaker.say(text)) {
             note = speaker.problem ?: "This phone could not read aloud."
@@ -361,7 +437,7 @@ internal class VoiceConversation(
         if (!text.isNullOrBlank()) delay(AFTER_SPEAKING_MS)
     }
 
-    private fun agentItems() =
+    private fun agentItems(composer: ComposerState) =
         machine.timeline.value
             ?.takeIf { it.session == composer.id }
             ?.snapshot
@@ -370,10 +446,24 @@ internal class VoiceConversation(
             .orEmpty()
             .filter { it.content is ItemContent.Agent }
 
-    private fun lastAgentSeq() = agentItems().maxOfOrNull { it.seq } ?: -1
+    /**
+     * The timeline of a session that was just started may arrive after a quick answer has ended.
+     */
+    private suspend fun awaitTimeline(composer: ComposerState) {
+        withTimeoutOrNull(TIMELINE_MS) {
+            machine.timeline
+                .filterNotNull()
+                .first { it.session == composer.id }
+                .snapshot
+                .first { agentText(composer, -1) != null }
+        }
+    }
 
-    private fun agentText(after: Long) =
-        agentItems()
+    private fun lastAgentSeq(composer: ComposerState) =
+        agentItems(composer).maxOfOrNull { it.seq } ?: -1
+
+    private fun agentText(composer: ComposerState, after: Long) =
+        agentItems(composer)
             .filter { it.seq > after }
             .joinToString("\n\n") { (it.content as ItemContent.Agent).text }
             .takeIf { it.isNotBlank() }
@@ -394,19 +484,19 @@ internal class VoiceConversation(
                 failed,
             )
         }
-        composer.failure = null
-        dictation.toggle(composer, connection, listening) { composer.shown }
+        owner.failure = null
+        dictation.toggle(owner, connection, listening) { owner.shown }
         val started =
             withTimeoutOrNull(TURN_START_MS) {
                 snapshotFlow {
-                    dictation.current(composer) != null || !dictation.locked(composer)
+                    dictation.current(owner) != null || !dictation.locked(owner)
                 }
                     .first { it }
             }
-        if (started == null || dictation.current(composer) == null) {
+        if (started == null || dictation.current(owner) == null) {
             note =
-                composer.failure
-                    ?: if (dictation.offer(composer) != null)
+                owner.failure
+                    ?: if (dictation.offer(owner) != null)
                         "Download the speech model, then start the conversation again."
                     else "Dictation could not start."
             return false
@@ -416,12 +506,12 @@ internal class VoiceConversation(
                 heard.await()
                 phase = TalkPhase.WRITING
                 asked = true
-                dictation.stop(composer)
+                dictation.stop(owner)
             }
-        snapshotFlow { dictation.current(composer) }.first { it == null }
+        snapshotFlow { dictation.current(owner) }.first { it == null }
         stopping.cancel()
         level = 0f
-        composer.failure?.let {
+        owner.failure?.let {
             note = it
             return false
         }

@@ -141,7 +141,7 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (owner.dictating && (owner as? ComposerState)?.conversation != null)
+        if (owner.dictating && owner.conversation != null)
             Disc(enabled, size = 40.dp) {
                 Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp))
             }

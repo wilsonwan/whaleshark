@@ -2,6 +2,7 @@ import { showSidebar } from "../layout/layout";
 import { families } from "./subagents";
 import { openedSession } from "./current";
 import { applicable } from "./selection";
+import type { Outcome } from "./project-actions";
 
 export type OpenSessionAction = "archive" | "snooze";
 
@@ -27,10 +28,23 @@ export function canActOnOpenSession(action: OpenSessionAction): boolean {
   return applicable(action, [opened.session], tree, Date.now()).length > 0;
 }
 
-/** Archives or snoozes the open session, showing the sidebar so its Undo can be reached. */
 export function actOnOpenSession(action: OpenSessionAction, until?: number) {
   const opened = openedSession();
   if (!handler || !opened || !canActOnOpenSession(action)) return;
+  actAsRow(opened.session.id, action, until);
+}
+
+/** Archives or snoozes a session as its row menu does, showing the sidebar so its Undo can be reached. */
+export function actAsRow(id: string, action: OpenSessionAction, until?: number) {
   showSidebar();
-  handler.act(opened.session.id, action, until);
+  handler?.act(id, action, until);
+}
+
+/** Shows the sidebar, which holds the notice of a failed action, when the action fails. */
+export function showingFailure(call: () => Promise<Outcome<void>>) {
+  return async () => {
+    const outcome = await call();
+    if (!outcome.ok) showSidebar();
+    return outcome;
+  };
 }

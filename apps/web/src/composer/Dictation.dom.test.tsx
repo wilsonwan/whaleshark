@@ -110,6 +110,7 @@ test("every shortcut mode starts and stops as set, a hold survives a machine ren
     fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
   });
   const dialog = screen.getByRole("dialog", { name: "Command palette" });
+  fireEvent.click(within(dialog).getByText("Show all commands"));
   await act(async () => {
     fireEvent.click(within(dialog).getByText("Dictate"));
   });

@@ -83,7 +83,7 @@ describe("the Connections page with machines", () => {
     const { user, machines } = await renderDesktop([
       localSummary(),
       sshSummary(forgeId, "Forge", forgeConnected),
-      sshSummary(anvilId, "Anvil", undefined, { active: false }),
+      sshSummary(anvilId, "Anvil", undefined, { active: false, user: "sam", port: 2222 }),
     ]);
     const page = await openPage(user);
     expect(page.getAllByRole("heading", { name: "Connections" })).toHaveLength(1);
@@ -98,6 +98,9 @@ describe("the Connections page with machines", () => {
     expect(page.queryByRole("status")).toBeNull();
     expect(row(page, "Forge").getByText("Connected")).toBeTruthy();
     expect(row(page, "Forge").queryAllByRole("term")).toEqual([]);
+    expect(row(page, "Forge").getByText("forge.example, over SSH")).toBeTruthy();
+    expect(row(page, "Anvil").getByText("sam@anvil.example:2222, over SSH")).toBeTruthy();
+    expect(row(page, "This computer").queryByText(/over SSH/)).toBeNull();
     expect(row(page, "Anvil").getByText("Not connected")).toBeTruthy();
     const forge = unfoldComputer("Forge");
     await flush();

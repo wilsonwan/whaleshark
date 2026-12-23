@@ -308,4 +308,103 @@ class VoiceConversationTest {
         assertNull(t.composer.conversation)
         assertEquals(1, opened)
     }
+
+    /** A conversation in the form for a new session, and its form. */
+    private suspend fun TestScope.form(
+        inSight: () -> Boolean = { true }
+    ): Pair<Talk, NewSessionState> {
+        val t = talk(start = false)
+        t.composer.conversation = null
+        val form = t.machine.newSession
+        form.open(null)
+        t.run()
+        val connection = checkNotNull(t.machine.connection)
+        val conversation =
+            VoiceConversation(
+                form,
+                connection,
+                t.mic,
+                t.speaker,
+                { 600 },
+                { false },
+                inSight = inSight,
+                begin = {
+                    val snapshot = t.fake.directory.snapshot.value
+                    form
+                        .start(connection, form.choices(snapshot, snapshot.projectList(null)))
+                        .also { if (it) form.close() }
+                },
+            )
+        form.conversation = conversation
+        conversation.start()
+        t.run()
+        return Talk(t.fake, t.machine, t.composer, t.mic, t.speaker, conversation, t.run) to form
+    }
+
+    private suspend fun Talk.speak(words: String) {
+        assertTrue(mic.samples(ShortArray(16 * 400)))
+        assertTrue(mic.samples(tone(400, 4000)))
+        fake.piece(words)
+        run()
+        assertTrue(mic.samples(ShortArray(16 * 700)))
+        run()
+        fake.ended()
+        run()
+    }
+
+    @Test
+    fun theFirstThingSaidStartsASessionAndTheConversationGoesOnThere() = runTest {
+        val (t, form) = form()
+        assertEquals(TalkPhase.LISTENING, t.conversation.phase)
+        t.speak("begin here")
+        assertEquals(1, t.fake.params("sessions.start").size)
+        assertEquals(TalkPhase.STARTING, t.conversation.phase)
+        t.machine.selected.value = checkNotNull(form.destination)
+        t.run()
+        assertNull(form.conversation)
+        val composer = checkNotNull(t.machine.composer)
+        assertSame(t.conversation, composer.conversation)
+        assertEquals(TalkPhase.WORKING, t.conversation.phase)
+        assertEquals(1, composer.spokenSent)
+        t.machine.dictation.leave(composer)
+        t.run()
+        assertNull(composer.conversation)
+        assertEquals(LEFT_LINE, composer.failure)
+    }
+
+    @Test
+    fun leavingTheFormBeforeAnythingIsSaidStartsNothing() = runTest {
+        val (t, form) = form()
+        form.close()
+        t.run()
+        assertNull(form.conversation)
+        assertNull(form.failure)
+        assertTrue(t.speaker.closed)
+        assertEquals(1, t.mic.releases)
+        assertTrue(t.fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun aSessionThatDoesNotStartKeepsTheWordsAndSaysWhy() = runTest {
+        val (t, form) = form()
+        t.fake.failNext("sessions.start", "internal", "no room")
+        t.speak("begin here")
+        assertNull(form.conversation)
+        assertEquals("no room", form.failure)
+        assertEquals("begin here", form.draft.text)
+    }
+
+    @Test
+    fun aConversationDoesNotGoOnInASessionThatNobodySees() = runTest {
+        var inSight = true
+        val (t, form) = form { inSight }
+        t.speak("begin here")
+        inSight = false
+        t.machine.selected.value = checkNotNull(form.destination)
+        t.run()
+        assertNull(form.conversation)
+        assertNull(checkNotNull(t.machine.composer).conversation)
+        assertEquals(1, t.mic.starts)
+        assertEquals(1, t.fake.params("sessions.send").size)
+    }
 }

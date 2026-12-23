@@ -57,7 +57,12 @@ internal class MachineSessions(
      * Whether the end of the app would lose what the person is saying, attaching or signing in to.
      */
     val occupied
-        get() = dictation.busy || uploads > 0 || composer?.conversation != null || gitHub.running
+        get() =
+            dictation.busy ||
+                uploads > 0 ||
+                composer?.conversation != null ||
+                newSession.conversation != null ||
+                gitHub.running
 
     /** The engine the person chose for dictation on this connection. */
     var dictationEngine: () -> String = { LOCAL_ENGINE }

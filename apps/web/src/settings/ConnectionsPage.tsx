@@ -16,6 +16,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { appVersionLabel } from "../help";
+import { sshAddress } from "../machines";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { useMachineName } from "../machines/name";
@@ -97,6 +98,12 @@ interface Row {
   awakeProblem?: string;
 }
 
+/** How the app gets to a computer, from what it already holds. */
+function wayTo({ entry, local, name }: Row): string | null {
+  if (entry) return entry.host ? `${sshAddress(entry)}, over SSH` : null;
+  return local && name !== thisComputer ? thisComputer : null;
+}
+
 function MachineRow({
   row,
   onConnect,
@@ -118,6 +125,7 @@ function MachineRow({
 }) {
   const { app, carriedServer, linux } = useDesktop();
   const { entry, state, summary } = row;
+  const way = wayTo(row);
   const goingOn = !!useLinux(row.local ? linux : undefined).setup;
   const server = serverOf(state);
   const message = messageOf(state);
@@ -148,9 +156,7 @@ function MachineRow({
           <ConnectionIcon machine={row.id} className="size-4 shrink-0 stroke-[1.75] text-muted" />
           <span className="flex min-w-0 flex-col wrap-anywhere">
             <span className="text-ui">{row.name}</span>
-            {row.local && row.name !== thisComputer ? (
-              <span className="text-small text-muted">{thisComputer}</span>
-            ) : null}
+            {way ? <span className="text-small text-muted">{way}</span> : null}
           </span>
         </button>
         <span className="flex items-center gap-2 text-small text-muted">

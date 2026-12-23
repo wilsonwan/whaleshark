@@ -53,16 +53,27 @@ function groupLabels(dialog: HTMLElement) {
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
 describe("command palette", () => {
-  test("the Search button opens it empty with every available command in registry order and the first highlighted, Escape closes it without running anything, typing filters by every word in any order keeping the order and says when nothing matches, and Enter on one that opens settings closes the palette first", async () => {
+  test("the Search button opens it empty with a few commands and the first highlighted, Show all commands lists every available one in registry order, Escape closes it without running anything, typing filters by every word in any order keeping the order and says when nothing matches, and Enter on one that opens settings closes the palette first", async () => {
     const { user } = renderApp();
     const trigger = screen.getByRole("button", { name: "Search" });
     await user.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
     const field = within(dialog).getByRole<HTMLInputElement>("combobox");
     await waitFor(() => expect(document.activeElement).toBe(field));
-    expect(field.placeholder).toBe("Search, or > for commands");
-    expect(within(dialog).getByText("Commands")).toBeTruthy();
-    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+    expect(field.placeholder).toBe("Search sessions and commands");
+    await waitFor(() => expect(highlighted()).toBe("Add project"));
+    expect(titles()).toEqual([
+      "Add project",
+      "Go to file",
+      "Terminal",
+      "Hide or show the sidebar",
+      "Switch between light and dark",
+      "Forge",
+      "Open settings",
+      "Show all commands",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Show all commands" }));
+    expect(document.activeElement).toBe(field);
     expect(titles()).toEqual([
       "Open settings",
       "Open keyboard shortcuts in Settings",
@@ -77,9 +88,10 @@ describe("command palette", () => {
       "Open bots",
       "New session",
       "Open connections",
-      "Toggle sidebar",
-      "Toggle tools pane",
-      "Toggle bottom pane",
+      "Hide or show the sidebar",
+      "Side panel",
+      "Terminal",
+      "Switch between light and dark",
       "Use light mode",
       "Use dark mode",
       "Open dictation settings",
@@ -89,14 +101,14 @@ describe("command palette", () => {
       "Open agent tools",
       "Go to file",
       "Clean up worktrees…",
-      "Forge: Open",
+      "Forge",
       "Forge: PRs",
       "Forge: Issues",
       "Forge: Runs",
       "Colour mode…",
       "Open automation…",
     ]);
-    const option = screen.getByRole("option", { name: /Toggle tools pane/ });
+    const option = screen.getByRole("option", { name: /Side panel/ });
     expect(within(option).getByText("Ctrl+Alt+B").closest("kbd")).toBeTruthy();
     await user.keyboard("tools{ArrowDown}{Escape}");
     await closed();
@@ -107,15 +119,16 @@ describe("command palette", () => {
     const again = await screen.findByRole("dialog", { name: "Command palette" });
     const search = within(again).getByRole<HTMLInputElement>("combobox");
     expect(search.value).toBe("");
-    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+    await waitFor(() => expect(highlighted()).toBe("Add project"));
     await user.paste("pane toggle");
-    await waitFor(() => expect(titles()).toEqual(["Toggle tools pane", "Toggle bottom pane"]));
+    await waitFor(() => expect(titles()).toEqual(["Side panel", "Terminal"]));
     await user.clear(search);
     await user.paste("MODE");
     expect(titles()).toEqual([
       "Use light mode",
       "Use dark mode",
       "Colour mode…",
+      "Switch between light and dark",
       "Colours",
       "Agent and model",
       "Permissions",
@@ -142,6 +155,7 @@ describe("command palette", () => {
     const errors = vi.spyOn(console, "error");
     const { user } = renderApp();
     const dialog = await openPalette(user);
+    await user.paste(">");
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
     await user.hover(screen.getByRole("option", { name: /Open projects/ }));
     expect(highlighted()).toBe("Open projects");
@@ -150,6 +164,7 @@ describe("command palette", () => {
     await user.hover(screen.getByRole("option", { name: /Open about/ }));
     await user.keyboard("{ArrowUp}{ArrowUp}");
     expect(highlighted()).toBe("Open projects");
+    await user.clear(within(dialog).getByRole("combobox"));
     await user.paste("op");
     await waitFor(() => expect(highlighted()).toBe(titles()[0]));
     expect(document.querySelectorAll("[role=option][data-highlighted]")).toHaveLength(1);
@@ -157,14 +172,15 @@ describe("command palette", () => {
     errors.mockRestore();
 
     await user.clear(within(dialog).getByRole("combobox"));
-    await user.click(screen.getByRole("option", { name: /Use dark mode/ }));
+    await user.click(screen.getByRole("option", { name: /Switch between light and dark/ }));
     expect(getAppearance().mode).toBe("dark");
     await closed();
     const again = await openPalette(user);
+    await user.paste(">");
     expect(titles()).toContain("Use the system colour scheme");
     expect(titles()).toContain("Use light mode");
     expect(titles()).not.toContain("Use dark mode");
-    await user.paste(">colour mode");
+    await user.paste("colour mode");
     await user.keyboard("{Enter}");
     expect(options(again, "Colour mode")).toEqual(["System", "Light", "Dark"]);
     expect(within(again).getByText("In use").closest("[role=option]")?.textContent).toContain(
@@ -192,23 +208,46 @@ describe("command palette", () => {
 });
 
 describe("the palette before anything is typed", () => {
-  test("shows the open session's commands, the sessions opened before it and then the rest", async () => {
+  test("shows the sessions opened last, then the others by their last activity, and then the commands that fit an open session", async () => {
     const { user } = start([
       session("a", { title: "First task" }),
       session("b", { title: "Second task" }),
       session("c", { title: "Third task" }),
+      session("d", { title: "Older task", lastActivity: T0 - 5 * minute }),
+      session("e", { title: "Newer task", lastActivity: T0 - 2 * minute }),
+      session("f", { title: "Archived task", archivedAt: T0 }),
+      session("g", { title: "Subagent", parent: "a" }),
     ]);
     await user.click(screen.getByRole("button", { name: /^First task,/ }));
     await user.click(screen.getByRole("button", { name: /^Third task,/ }));
     await user.click(screen.getByRole("button", { name: /^Second task,/ }));
     const dialog = await openPalette(user);
-    expect(groupLabels(dialog)).toEqual(["This session", "Recent sessions", "Commands"]);
-    expect(options(dialog, "Recent sessions")).toEqual(["Third task", "First task"]);
-    expect(options(dialog, "This session")).not.toContain("Open settings");
-    const recent = within(
-      within(dialog).getByRole("group", { name: "Recent sessions" }),
-    ).getAllByRole("option")[0]!;
-    expect(recent.textContent).toContain("just now");
+    expect(groupLabels(dialog)).toEqual(["Sessions", "Commands"]);
+    expect(options(dialog, "Sessions")).toEqual([
+      "Third task",
+      "First task",
+      "Newer task",
+      "Older task",
+    ]);
+    expect(options(dialog, "Commands")).toEqual([
+      "New session",
+      "Side panel",
+      "Terminal",
+      "Show changes",
+      "Switch agent…",
+      "Snooze this session…",
+      "Archive this session",
+      "Hide or show the sidebar",
+      "Switch between light and dark",
+      "Forge",
+      "Open settings",
+      "Show all commands",
+    ]);
+    const recent = within(within(dialog).getByRole("group", { name: "Sessions" })).getAllByRole(
+      "option",
+    )[0]!;
+    expect(recent.querySelector("[data-project-icon]")).toBeTruthy();
+    expect(recent.textContent).toMatch(/\dm$/);
     await user.click(recent);
     await closed();
     expect(screen.getByRole("button", { name: /^Third task,/ }).getAttribute("aria-current")).toBe(
@@ -218,7 +257,7 @@ describe("the palette before anything is typed", () => {
 });
 
 describe("the palette while typing", () => {
-  test("sessions show only while the field has text, below the commands, match every word in the title or the project's name ignoring case, > limits it to commands, and Enter opens the highlighted session, marks it read and closes the palette", async () => {
+  test("sessions match every word in the title or the project's name ignoring case, > limits it to commands, and Enter opens the highlighted session, marks it read and closes the palette", async () => {
     const { user } = start([
       session("a", { title: "Settings copy" }),
       session("b", { title: "Fix retry headers", project: "p2", unread: true }),
@@ -226,7 +265,6 @@ describe("the palette while typing", () => {
     ]);
     const dialog = await openPalette(user);
     const field = within(dialog).getByRole("combobox");
-    expect(within(dialog).queryByRole("group", { name: "Sessions" })).toBeNull();
     await user.paste("settings");
     expect(options(dialog, "Sessions")).toEqual(["Settings copy"]);
     expect(groupLabels(dialog)).toEqual(["Commands", "Sessions", "Settings"]);
@@ -235,7 +273,6 @@ describe("the palette while typing", () => {
     await user.paste("GATEWAY fix");
     expect(options(dialog, "Sessions")).toEqual(["Fix retry headers"]);
     await user.clear(field);
-    expect(groupLabels(dialog)).toEqual(["Commands"]);
     await user.paste(">settings");
     expect(groupLabels(dialog)).toEqual(["Commands"]);
     await user.paste("zzz");
@@ -328,6 +365,7 @@ describe("session commands", () => {
     const { user, source } = start([session("a", { title: "Finished task", state: "done" })]);
     await user.click(screen.getByRole("button", { name: /^Finished task,/ }));
     const dialog = await openPalette(user);
+    await user.paste(">");
     await waitFor(() => expect(titles()).toContain("Compact the conversation"));
     act(() =>
       source.put({ sessions: [session("a", { title: "Finished task", state: "working" })] }),
@@ -346,7 +384,7 @@ describe("session commands", () => {
     ]);
     await user.click(screen.getByRole("button", { name: /^Finished task,/ }));
     const dialog = await openPalette(user);
-    expect(options(dialog, "This session")).toContain("Archive this session");
+    expect(options(dialog, "Commands")).toContain("Archive this session");
     await waitFor(() => expect(highlighted()).toBeTruthy());
     expect(highlighted()).not.toBe("Archive this session");
     act(() => toggleSidebar());
@@ -388,7 +426,7 @@ describe("second steps", () => {
     expect(options(dialog, "Projects")).toEqual(["whaleshark", "api-gateway"]);
     await user.keyboard("{Backspace}");
     expect(
-      within(dialog).getByRole("combobox", { name: "Search commands and sessions" }),
+      within(dialog).getByRole("combobox", { name: "Search sessions and commands" }),
     ).toBeTruthy();
     expect(groupLabels(dialog)).toContain("Commands");
     await user.paste("new session in");
@@ -525,22 +563,17 @@ describe("what was used recently", () => {
     ]);
   });
 
-  test("recent sessions leave out the open one and the ones no longer known", () => {
+  test("recent sessions leave out the open one and the ones no longer known, and the ones never opened here follow", () => {
     const opened = [
       { id: "c", at: 4 },
       { id: "gone", at: 3 },
       { id: "a", at: 2 },
       { id: "b", at: 1 },
     ];
-    const sessions = [{ id: "a" }, { id: "b" }, { id: "c" }];
-    expect(
-      recentSessions(sessions, opened, "c").map(({ session, at }) => [session.id, at]),
-    ).toEqual([
-      ["a", 2],
-      ["b", 1],
-    ]);
-    expect(recentSessions(sessions, opened, undefined, 1).map(({ session }) => session.id)).toEqual(
-      ["c"],
-    );
+    const sessions = [{ id: "new" }, { id: "a" }, { id: "b" }, { id: "c" }];
+    const ids = (current?: string, limit?: number) =>
+      recentSessions(sessions, opened, current, limit).map(({ id }) => id);
+    expect(ids("c")).toEqual(["a", "b", "new"]);
+    expect(ids(undefined, 1)).toEqual(["c"]);
   });
 });
