@@ -50,7 +50,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-open class ScriptedApp : WhalesharkApp() {
+open class ScriptedApp : EndingApp() {
     override fun onCreate() {
         super.onCreate()
         runBlocking { lock.load() }
@@ -105,6 +105,11 @@ open class ScriptedApp : WhalesharkApp() {
     ) = panels[connection.entry.id] ?: super.createServerPanel(connection, setup)
 
     internal val conversationWorker by lazy { StandardTestDispatcher() }
+
+    override fun runQueued() {
+        conversationWorker.scheduler.runCurrent()
+        super.runQueued()
+    }
 
     internal var sessions: ((MachineConnection, MutableStateFlow<String?>) -> MachineSessions)? =
         null

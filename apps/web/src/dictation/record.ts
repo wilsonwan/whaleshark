@@ -21,6 +21,9 @@ interface Capture {
   machine: string;
   microphone?: Microphone;
   params: Params<"dictation.begin"> | Promise<Params<"dictation.begin">>;
+  /** What to wait for before the connection is asked to begin. The microphone does not wait. */
+  ready?: Promise<void>;
+  sound?: (pcm: Int16Array) => void;
   started: (model: string) => void;
   text: (piece: number, text: string, revised: boolean) => void;
   preview: (committed: string, tentative: string) => void;
@@ -76,6 +79,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
   let warning: string | undefined;
   const held: Int16Array[] = [];
   let samples = 0;
+  let mostHeld = capture.ready ? maxDictationRecordingSamples : maxHeldSamples;
   let remaining = maxDictationRecordingSamples;
   let inFlight = 0;
   let cancelledByServer = false;
@@ -172,11 +176,12 @@ export function record(source: DictationSource, capture: Capture): Recording {
   function chunk(pcm: Int16Array) {
     if (phase === "closed" || !remaining) return;
     if (pcm.length > remaining) pcm = pcm.subarray(0, remaining);
+    capture.sound?.(pcm);
     remaining -= pcm.length;
     held.push(pcm);
     samples += pcm.length;
     pump();
-    if (samples >= maxHeldSamples) {
+    if (samples >= mostHeld) {
       end("error", tooSlow);
       if (remote) void source.finish(remote.dictation);
     } else if (!remaining) finish();
@@ -224,6 +229,10 @@ export function record(source: DictationSource, capture: Capture): Recording {
       return;
     }
     const params = await capture.params;
+    if (capture.ready) {
+      await capture.ready;
+      mostHeld = samples + maxHeldSamples;
+    }
     if (abort.signal.aborted) return;
     let earlyEnd: DictationEvent | undefined;
     const reply = await source.begin((event) => {

@@ -9,7 +9,7 @@ import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { createAgentSource, deferred, openSession } from "../test/agents";
-import { renderApp } from "../test/app";
+import { fakeDesktopWindow, goBack, renderApp, showView } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { userItem } from "../test/timeline";
@@ -42,7 +42,10 @@ const announced = () =>
     .map((node) => node.textContent)
     .join(" ");
 
-async function setup(pieces: string[] = ["Hello", "world"]) {
+async function setup(
+  pieces: string[] = ["Hello", "world"],
+  desktop?: NonNullable<Parameters<typeof renderApp>[0]>["desktop"],
+) {
   const source = createAgentSource({
     sessions: [session("a"), session("b")],
     timelines: { a: [userItem(1, "Earlier")] },
@@ -67,7 +70,7 @@ async function setup(pieces: string[] = ["Hello", "world"]) {
   const send = vi.spyOn(source, "send");
   const finish = vi.spyOn(dictation, "finish");
   const cancel = vi.spyOn(dictation, "cancel");
-  const { user } = renderApp({ source, dictation });
+  const { user } = renderApp({ source, dictation, ...(desktop && { desktop }) });
   await openSession();
   const tick = async (times = 1) =>
     act(async () => {
@@ -680,6 +683,237 @@ test("only ordinary sends and an accepted write carry a private correction", asy
   }
 });
 
+const away = () => screen.queryByRole("region", { name: "Dictation in another place" });
+const inAway = (name: string) => within(away()!).getByRole<HTMLButtonElement>("button", { name });
+const show = (view: Parameters<typeof showView>[0]) => act(async () => showView(view));
+const goTo = (id: string) => show({ kind: "session", id });
+
+describe("away from its box", () => {
+  test("it goes on over the Forge, Usage, settings, another session and a new one, and says where it writes and how loud it is", async () => {
+    const { source, tick, chunk, finish, release, send } = await setup(["One", "two", "three"]);
+    act(() => source.put({ sessions: [session("a", { title: "Fix the login" })] }));
+    change("Start.");
+    field().setSelectionRange(6, 6);
+    await click("Dictate");
+    expect(away()).toBeNull();
+    await show({ kind: "usage" });
+    expect(away()?.textContent).toContain("Listening");
+    expect(away()?.textContent).toContain("Fix the login");
+    const meter = () => within(away()!).getByRole("meter").getAttribute("aria-valuenow");
+    expect(meter()).toBe("0");
+    act(() => chunk(new Int16Array(3200).fill(16384)));
+    expect(Number(meter())).toBeGreaterThan(80);
+    await tick();
+    await show({ kind: "new" });
+    await tick();
+    await goTo("b");
+    expect(field().value).toBe("");
+    expect(finish).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    act(() => source.put({ sessions: [session("a", { title: "Repair the login" })] }));
+    expect(away()?.textContent).toContain("Repair the login");
+    act(() => openSettings("general"));
+    const settings = await screen.findByRole("dialog", { name: "General" });
+    expect(settings.contains(away())).toBe(true);
+    fireEvent.keyDown(settings, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(away()?.textContent).toContain("Listening");
+    await act(async () => fireEvent.click(inAway("Go back")));
+    expect(away()).toBeNull();
+    expect(field().value).toBe("Start. One two");
+    expect(document.activeElement).toBe(field());
+    expect(bar().textContent).toContain("Listening");
+    await click("Stop");
+    await tick(2);
+    expect(field().value).toBe("Start. One two three");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test("over the settings of its own session the bar shows, and going back closes them", async () => {
+    await setup();
+    await click("Dictate");
+    act(() => openSettings("general"));
+    await screen.findByRole("dialog", { name: "General" });
+    await act(async () => fireEvent.click(inAway("Go back")));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(away()).toBeNull();
+    expect(document.activeElement).toBe(field());
+    expect(bar().textContent).toContain("Listening");
+  });
+
+  test("the bar shows over the list of settings pages too, where a narrow window shows only that", async () => {
+    await setup();
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    await click("Dictate");
+    act(() => openSettings("general"));
+    await screen.findByRole("dialog", { name: "General" });
+    await click("All settings");
+    const list = await screen.findByRole("navigation", { name: "Settings pages" });
+    expect(list.contains(away())).toBe(true);
+    width.mockRestore();
+  });
+
+  test("Stop there puts the text in its box and sends nothing, but a send asked for before goes out", async () => {
+    const { tick, send } = await setup();
+    await click("Dictate");
+    await tick();
+    await show({ kind: "usage" });
+    await act(async () => fireEvent.click(inAway("Stop")));
+    expect(away()?.textContent).toContain("Writing the last words");
+    expect(within(away()!).queryByRole("button", { name: "Stop" })).toBeNull();
+    await tick();
+    expect(away()).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => goBack());
+    expect(field().value).toBe("Hello world");
+    change("");
+    await click("Dictate");
+    await tick();
+    await enter();
+    await show({ kind: "usage" });
+    await tick();
+    expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello world", "start");
+  });
+
+  test("the shortcut stops it from a page without a box, and a key held down ends it wherever it is let go", async () => {
+    const { tick, finish } = await setup();
+    writeSavedSetting("dictation.shortcut", "toggle");
+    await press();
+    await show({ kind: "usage" });
+    await press();
+    expect(finish).toHaveBeenCalledOnce();
+    await tick(2);
+    writeSavedSetting("dictation.shortcut", "hold");
+    await goTo("a");
+    await press();
+    await show({ kind: "usage" });
+    expect(away()?.textContent).toContain("Listening");
+    await act(async () => {
+      fireEvent.keyUp(window, { key: "d" });
+    });
+    expect(finish).toHaveBeenCalledTimes(2);
+  });
+
+  test("one started elsewhere ends the first, hears at once and begins when the first has its text", async () => {
+    const { dictation, tick, start, finish, chunk } = await setup();
+    const begin = vi.spyOn(dictation, "begin");
+    const audio = vi.spyOn(dictation, "audio");
+    await click("Dictate");
+    await tick();
+    await goTo("b");
+    await click("Dictate");
+    expect(finish).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(begin).toHaveBeenCalledOnce();
+    act(() => chunk());
+    expect(audio).not.toHaveBeenCalled();
+    await tick();
+    expect(begin).toHaveBeenCalledTimes(2);
+    expect(audio).toHaveBeenCalledOnce();
+    expect(field().value).toBe("");
+    await tick();
+    await click("Stop");
+    await tick();
+    expect(field().value).toBe("Hello world");
+    await goTo("a");
+    expect(field().value).toBe("Hello world");
+  });
+
+  test("an archived session keeps the words said, and does not send them", async () => {
+    const { source, tick, finish, cancel, send } = await setup();
+    await click("Dictate");
+    await tick();
+    await enter();
+    await show({ kind: "usage" });
+    act(() => source.put({ sessions: [session("a", { archivedAt: 5 })] }));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(finish).toHaveBeenCalledOnce();
+    await tick(2);
+    expect(send).not.toHaveBeenCalled();
+    await goTo("a");
+    expect(field().value).toBe("Hello world");
+  });
+
+  test("when its session is deleted the words can still be copied", async () => {
+    const { source, tick, user } = await setup();
+    await click("Dictate");
+    await tick();
+    await show({ kind: "usage" });
+    await act(async () => void source.removeProject("p1"));
+    await tick();
+    expect(away()?.textContent).toContain("The session is gone. Its message was not sent.");
+    expect(within(away()!).queryByRole("button", { name: "Go back" })).toBeNull();
+    await user.click(inAway("Copy text"));
+    expect(await navigator.clipboard.readText()).toBe("Hello world");
+    await act(async () => fireEvent.click(inAway("Dismiss")));
+    expect(away()).toBeNull();
+  });
+
+  test("a lost connection keeps the text and the live text, and says so until it is seen", async () => {
+    const { dictation, tick, release } = await setup(["Stable", "phrase"]);
+    act(() => dictation.update({ model: "parakeet-unified-en" }));
+    await click("Dictate");
+    await tick(2);
+    expect(field().value).toBe("Stable");
+    act(() =>
+      dictation.emit({
+        name: "dictation.preview",
+        data: { dictation: "sample-1", piece: 1, committed: "and then", tentative: " some" },
+      }),
+    );
+    await show({ kind: "usage" });
+    act(() => dictation.setUnavailable("not-connected"));
+    expect(release).toHaveBeenCalledOnce();
+    expect(away()?.textContent).toContain("Lost the connection to test machine");
+    await act(async () => fireEvent.click(inAway("Go back")));
+    expect(field().value).toBe("Stable and then some");
+    expect(bar().textContent).toContain("Lost the connection to test machine");
+    await click("Dismiss");
+    await show({ kind: "usage" });
+    expect(away()).toBeNull();
+  });
+
+  test("closing the window waits for the last words, and a second attempt goes through", async () => {
+    const { window: desktop } = fakeDesktopWindow();
+    const { tick, finish } = await setup(undefined, { window: desktop });
+    const leave = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leave()).toBe(false);
+    await click("Dictate");
+    await tick();
+    await act(async () => expect(leave()).toBe(true));
+    expect(finish).toHaveBeenCalledOnce();
+    expect(desktop.close).not.toHaveBeenCalled();
+    expect(leave()).toBe(false);
+    await tick();
+    await waitFor(() => expect(desktop.close).toHaveBeenCalledOnce());
+    expect(field().value).toBe("Hello world");
+  });
+
+  test("a box scrolled out of view counts as away", async () => {
+    let seen: (rows: { isIntersecting: boolean }[]) => void = () => {};
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(listener: typeof seen) {
+          seen = listener;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    await setup();
+    await click("Dictate");
+    act(() => seen([{ isIntersecting: false }]));
+    expect(away()?.textContent).toContain("Listening");
+    act(() => seen([{ isIntersecting: true }]));
+    expect(away()).toBeNull();
+  });
+});
+
 describe("sending a recording as it is", () => {
   const chip = () => screen.getByRole("group", { name: /^Recording\.wav/ });
 
@@ -722,8 +956,31 @@ describe("sending a recording as it is", () => {
         expect(chip().getAttribute("aria-label")).toMatch(/0:01, recording, ready$/),
       );
     };
-    return { source, send, upload, start, tick, record };
+    return {
+      source,
+      send,
+      upload,
+      start,
+      tick,
+      record,
+      chunk: () => chunk(new Int16Array(16_000)),
+    };
   }
+
+  test("a recording goes on when another page is opened, and is attached where it was started", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { upload, chunk } = await setupRecording("sample-ear");
+    await click("Record");
+    await show({ kind: "usage" });
+    expect(away()?.textContent).toContain("Recording");
+    await act(async () => chunk());
+    expect(upload).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(inAway("Stop")));
+    expect(away()).toBeNull();
+    await goTo("a");
+    expect(chip()).toBeTruthy();
+    expect(upload).toHaveBeenCalledOnce();
+  });
 
   test("with the setting on and a model that hears, stopping attaches the recording, which can be removed, goes only with Send and plays from the conversation", async () => {
     writeSavedSetting("dictation.sendRecordings", true);
@@ -820,14 +1077,14 @@ describe("where dictation runs", () => {
 
   async function start() {
     const workspace = createWorkspace({});
-    renderApp({ workspace });
+    const { user } = renderApp({ workspace });
     await machinesConnected(workspace.source, 2);
     const here = voice();
     const there = voice();
     workspace.tools.get("local")!.dictation = here;
     workspace.tools.get(remote)!.dictation = there;
     const found = workspace.source.getState()!.sessions.find((item) => item.id === id)!;
-    return { workspace, here, there, session: found };
+    return { workspace, here, there, user, session: found };
   }
 
   test("without a choice, a session elsewhere is dictated on this computer with its project's terms, and Cloud waits for consent", async () => {
@@ -858,6 +1115,44 @@ describe("where dictation runs", () => {
     await click("Dictate");
     await waitFor(() => expect(begin).toHaveBeenCalledTimes(3));
     expect(begin.mock.calls[2]?.[1]).toMatchObject({ engine: "openai" });
+  });
+
+  test("a dictation on this computer goes on while the connection of its session is away", async () => {
+    const { workspace, here } = await start();
+    const cancel = vi.spyOn(here, "cancel");
+    const finish = vi.spyOn(here, "finish");
+    await openSession(id);
+    await click("Dictate");
+    await waitFor(() => expect(bar().textContent).toContain("Listening"));
+    await show({ kind: "usage" });
+    const { source } = workspace;
+    const status = source.forMachine!(remote).getConnection();
+    vi.spyOn(source.forMachine!(remote), "getConnection").mockReturnValue({
+      ...status,
+      live: false,
+    } as typeof status);
+    await act(async () => workspace.store.desktop.retry("local"));
+    expect(away()?.textContent).toContain("Listening");
+    expect(cancel).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(inAway("Stop")));
+    expect(finish).toHaveBeenCalledOnce();
+  });
+
+  test("a new session's box is found again on the connection it was written for", async () => {
+    const { user } = await start();
+    await click("Dictate");
+    await waitFor(() => expect(bar().textContent).toContain("Listening"));
+    expect(away()).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "Connection" }));
+    await user.click(await screen.findByRole("option", { name: "build-linux" }));
+    expect(away()?.textContent).toContain("Listening");
+    expect(away()?.textContent).toContain("New session");
+    await openSession(id);
+    await act(async () => fireEvent.click(inAway("Go back")));
+    expect(away()).toBeNull();
+    expect(bar().textContent).toContain("Listening");
+    expect(document.activeElement).toBe(field());
   });
 
   test("a chosen connection that is not connected is named, with a way to connect or choose another", async () => {

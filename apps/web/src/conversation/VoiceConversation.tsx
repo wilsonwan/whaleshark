@@ -3,11 +3,12 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
+import { finishOngoing } from "../dictation";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictationSource, type DictationSource } from "../dictation/source";
 import { useSavedSetting } from "../saved-settings/store";
 import { useReadAloud, useVoiceReady } from "../read-aloud";
-import { agentRunning } from "../sessions/current";
+import { agentRunning, openedSession } from "../sessions/current";
 import {
   useSource,
   type AgentCapabilities,
@@ -19,6 +20,7 @@ import { worktreeBlock } from "../composer/worktree-block";
 import { getModelSetting } from "../settings/reveal";
 import { openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
+import { LevelMeter } from "../ui/LevelMeter";
 import { begin as beginActivity } from "../update/current";
 import {
   createConversation,
@@ -135,7 +137,11 @@ export function useStartConversation(session: Session): (() => void) | null {
     if (!dictation.ok)
       return openSettings("dictation", getModelSetting, voiceNeedsModel(dictation.message));
     if (!voiceReady) return openSettings("read-aloud");
-    setActive(session.id);
+    const dictated = finishOngoing();
+    if (!dictated) return setActive(session.id);
+    void dictated.then(() => {
+      if (openedSession()?.session.id === session.id) setActive(session.id);
+    });
   };
 }
 
@@ -374,19 +380,7 @@ function Panel({
       <span aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2">
         <span className="shrink-0 font-medium">{label}</span>
         {state.phase === "listening" && !state.paused && !state.muted && !state.ended && (
-          <span
-            role="meter"
-            aria-label="Microphone level"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(state.level * 100)}
-            className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-line"
-          >
-            <span
-              className="block h-full rounded-full bg-primary"
-              style={{ width: `${Math.round(state.level * 100)}%` }}
-            />
-          </span>
+          <LevelMeter level={state.level} />
         )}
         {state.muted && !state.ended && <span className="text-muted">Muted</span>}
         {state.note && (

@@ -23,7 +23,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
-import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -49,19 +48,25 @@ import kotlinx.coroutines.withContext
 
 private fun AppWidgetProvider.redraw(context: Context) {
     val pending: BroadcastReceiver.PendingResult? = goAsync()
+    val app = context.applicationContext as? WhalesharkApp
+    if (app == null) {
+        pending?.finish()
+        return
+    }
     val widgets = Widgets(context)
-    thread(name = "widgets") {
-        val state = runCatching { widgets.read() }.getOrDefault(WidgetState())
-        val hidden = runCatching { widgets.hidden() }.getOrDefault(true)
-        context.mainExecutor.execute {
-            try {
-                widgets.render(state, hidden)
-            } finally {
-                pending?.finish()
-            }
+    app.scope.launch {
+        try {
+            val (state, hidden) =
+                withContext(Dispatchers.IO) {
+                    runCatching { widgets.read() }.getOrDefault(WidgetState()) to
+                        runCatching { widgets.hidden() }.getOrDefault(true)
+                }
+            widgets.render(state, hidden)
+        } finally {
+            pending?.finish()
         }
     }
-    (context.applicationContext as? WhalesharkApp)?.widgets?.wanted()
+    app.widgets.wanted()
 }
 
 class SessionsWidget : AppWidgetProvider() {

@@ -48,7 +48,7 @@ class Machines(
     private val probe: AddressProbe = SocketProbe,
     visuals: VisualDrawing? = null,
 ) : AutoCloseable {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connectivity = application.getSystemService(ConnectivityManager::class.java)
     private val vpn = VpnWatcher(connectivity)
 

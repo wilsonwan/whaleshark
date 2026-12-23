@@ -1,4 +1,4 @@
-import { Draft, stopRecording } from "../composer";
+import { closeBox, Draft, stopRecording } from "../composer";
 import { ready, type Failure, type SessionSource } from "../sessions";
 import type { Question, RequestSummary } from "./model";
 
@@ -12,6 +12,8 @@ export interface AnswerState {
   /** The options chosen for each question, by place. */
   chosen: ReadonlyArray<readonly number[]>;
 }
+
+const closedText = "The question no longer waits for an answer.";
 
 const untouched: AnswerState = {
   open: true,
@@ -75,8 +77,11 @@ export class Answering {
     });
   }
 
+  /** Ends what is still dictated. Words that no answer took can be copied. */
   close() {
-    for (const field of this.#fields) stopRecording(field, "cancel");
+    for (const field of this.#fields)
+      if (this.#state.busy) stopRecording(field, "cancel");
+      else closeBox(field, closedText);
   }
 }
 

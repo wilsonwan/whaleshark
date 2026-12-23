@@ -3,6 +3,7 @@ import {
   maxMessageAttachmentBytes,
   maxMessageAttachments,
 } from "@whaleshark/protocol";
+import { useEffect } from "react";
 import { begin } from "../update/current";
 import type { Microphone } from "../dictation/microphone";
 import { microphoneFailure } from "../dictation/record";
@@ -13,6 +14,7 @@ import { type SessionSource, appFailures } from "../sessions";
 import { sizeText } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
+import { boxInFront, startInBox } from "./ongoing";
 import { machineOf, usableChips, type Chip, type Clip, type Draft } from "./drafts";
 import { readSavedSetting } from "../saved-settings/store";
 
@@ -71,7 +73,12 @@ function attach(source: SessionSource, draft: Draft, samples: readonly Int16Arra
  * Records from the microphone into the draft, to send as it is. Stopping attaches the recording;
  * nothing goes anywhere until the message is sent.
  */
-export function recordClip(draft: Draft, voice: DictationSource, sessions: SessionSource) {
+export function recordClip(
+  draft: Draft,
+  voice: DictationSource,
+  sessions: SessionSource,
+  session: string,
+) {
   const { taking, dictation } = draft.read();
   if (taking || micBusy(dictation)) return;
   const begun = begin("dictation");
@@ -81,6 +88,7 @@ export function recordClip(draft: Draft, voice: DictationSource, sessions: Sessi
   const samples: Int16Array[] = [];
   let count = 0;
   let release: (() => Promise<void>) | undefined;
+  const ongoing = startInBox({ draft, sessions, session, finish: () => stop() });
   let phase: "starting" | "recording" | "stopping" | "closed" = "starting";
 
   const ours = () => {
@@ -97,10 +105,12 @@ export function recordClip(draft: Draft, voice: DictationSource, sessions: Sessi
       draft.update({
         dictation: failure ? { kind: "error", message: failure } : undefined,
       });
+    ongoing.end();
   }
 
   function chunk(pcm: Int16Array) {
     if (phase !== "recording" && phase !== "stopping") return;
+    ongoing.sound(pcm);
     const room = maxSamples - count;
     if (room <= 0) return;
     const kept = pcm.length > room ? pcm.slice(0, room) : pcm.slice();
@@ -195,6 +205,19 @@ export function stopRecording(draft: Draft, how: "finish" | "cancel") {
   const recording = activeRecording(draft)?.recording;
   if (how === "finish") recording?.finish();
   else recording?.cancel();
+}
+
+/** Lets Escape cancel what the microphone does for the box, while nothing lies in front of it. */
+export function useEscapeToCancel(draft: Draft, active = true) {
+  useEffect(() => {
+    if (!active) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && boxInFront(draft))
+        stopRecording(draft, "cancel");
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [draft, active]);
 }
 
 /**

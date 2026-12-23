@@ -264,7 +264,8 @@ export function clearCloneReview() {
   if (current.cloneReview) publish({ ...current, cloneReview: undefined });
 }
 
-export function closeForNewSession(focus: () => HTMLElement | null) {
+/** Closes what is open and puts the focus where it points, not back where it was. */
+export function closeOverlaysTo(focus: () => HTMLElement | null) {
   focusNext = focus;
   publish(closed);
 }

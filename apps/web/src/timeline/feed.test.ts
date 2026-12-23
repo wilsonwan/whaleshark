@@ -131,6 +131,25 @@ test("latest ignores an older revision queued after a newer one", () => {
 const ids = (feed: ReturnType<typeof openFeed>) =>
   feed.getView().timeline.items.map((item) => item.id);
 
+test("a conversation the source still holds shows at once and is not fetched", () => {
+  const { source, pages } = heldSource();
+  const feed = openFeed(
+    {
+      ...source,
+      subscribeTimeline: (session, listener) => {
+        listener.held?.({ items: [userItem(3)], hasOlder: true });
+        return source.subscribeTimeline(session, listener);
+      },
+    },
+    "a",
+    { frame: manualFrames().frame },
+  );
+  expect(ids(feed)).toEqual(["i3"]);
+  expect(pages).toEqual([]);
+  feed.loadOlder();
+  expect(pages).toEqual([expect.objectContaining({ before: 3 })]);
+});
+
 describe("a reload", () => {
   test("replaces what the feed holds and drops the versions waiting for a frame", async () => {
     const { source, listener } = heldSource();

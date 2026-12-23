@@ -1,10 +1,10 @@
 import type { SessionSource } from "../sessions";
 import { emptyTimeline, mergeTimeline, type HeldTimeline } from "./merge";
-import { outcomeLabels, pageSize, type TimelineItem } from "./model";
+import { outcomeLabels, pageSize, type TimelineItem, type TimelinePage } from "./model";
 
 /*
-  It subscribes to the live stream first and then fetches the newest page, so nothing written in
-  between is lost. Versions from the stream are merged at most once per animation frame.
+  It subscribes to the live stream first and then fetches the newest page, unless the source still
+  holds it, so nothing written in between is lost. Versions from the stream are merged at most once per animation frame.
 */
 
 export interface FeedView {
@@ -104,12 +104,18 @@ export function openFeed(
     if (announce) for (const text of announcements(before, received)) announce(text);
   }
 
+  function hold(page: TimelinePage) {
+    if (closed || view.reloads > 0) return;
+    set({ ...view, timeline: mergeTimeline(view.timeline, page.items, page) });
+  }
+
   const unsubscribe = source.subscribeTimeline(session, {
     item(item) {
       if (closed) return;
       queue.push(item);
       cancelFrame ??= frame(flush);
     },
+    held: hold,
     reload(page) {
       if (closed) return;
       queue = [];
@@ -123,13 +129,7 @@ export function openFeed(
     },
   });
 
-  source.fetchTimeline(session).then(
-    (page) => {
-      if (closed || view.reloads > 0) return;
-      set({ ...view, timeline: mergeTimeline(view.timeline, page.items, page) });
-    },
-    () => {},
-  );
+  if (!view.timeline.loaded) source.fetchTimeline(session).then(hold, () => {});
 
   return {
     getView: () => view,

@@ -29,12 +29,7 @@ import {
   useSourceState,
   type Failure,
 } from "../sessions";
-import {
-  closeAddProject,
-  closeForNewSession,
-  getOverlays,
-  showAddedProject,
-} from "../shell/overlays";
+import { closeAddProject, closeOverlaysTo, getOverlays, showAddedProject } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Input } from "../ui/Input";
@@ -69,7 +64,7 @@ function openSession(project: string, machine?: string) {
   if (machine) chooseTarget(machine, project);
   else remember({ project });
   showView({ kind: "new" });
-  closeForNewSession(() => composerOf(newSessionKey));
+  closeOverlaysTo(() => composerOf(newSessionKey));
   focusComposer(newSessionKey);
 }
 

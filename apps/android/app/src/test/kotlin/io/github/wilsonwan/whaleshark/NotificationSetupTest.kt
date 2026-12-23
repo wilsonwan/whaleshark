@@ -385,7 +385,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         WatchFiles(app.noBackupFilesDir, 0)
             .save(WatchFlags(refused = time, sequence = Long.MAX_VALUE))
         val release = CountDownLatch(1)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val scope = app.scope + SupervisorJob(app.scope.coroutineContext.job)
         val previous = app.watch
         try {
             app.pauseStorage = { check(release.await(30, TimeUnit.SECONDS)) }

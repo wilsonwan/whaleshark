@@ -813,43 +813,43 @@ test("folding clears a secret that was not given", async () => {
   expect(screen.getByLabelText("API key for staging")).toHaveProperty("value", "");
 });
 
-describe("dictating an answer", () => {
-  async function asked() {
-    const ticks = new Set<() => void>();
-    const dictation = createMockDictationSource({
-      pieces: ["Ports first"],
-      ticker: (tick) => {
-        ticks.add(tick);
-        return () => ticks.delete(tick);
-      },
-      microphone: {
-        start: async () => async () => {},
-        inputs: async () => [],
-        watchInputs: () => () => {},
-      },
+async function asked() {
+  const ticks = new Set<() => void>();
+  const dictation = createMockDictationSource({
+    pieces: ["Ports first"],
+    ticker: (tick) => {
+      ticks.add(tick);
+      return () => ticks.delete(tick);
+    },
+    microphone: {
+      start: async () => async () => {},
+      inputs: async () => [],
+      watchInputs: () => () => {},
+    },
+  });
+  const entry = asking(questionRequest());
+  const source = createMockSource(
+    {
+      projects: [project("p1")],
+      sessions: [entry],
+      timelines: { a: [openItem(questionRequest())] },
+    },
+    quietAgent,
+  );
+  const answer = vi.spyOn(source, "answer");
+  const { user } = renderApp({ source, dictation });
+  await open();
+  const region = within(card("Sample agent has 2 questions"));
+  const tick = () =>
+    act(async () => {
+      for (let turn = 0; turn < 3; turn++) for (const run of ticks) run();
     });
-    const entry = asking(questionRequest());
-    const source = createMockSource(
-      {
-        projects: [project("p1")],
-        sessions: [entry],
-        timelines: { a: [openItem(questionRequest())] },
-      },
-      quietAgent,
-    );
-    const answer = vi.spyOn(source, "answer");
-    const { user } = renderApp({ source, dictation });
-    await open();
-    const region = within(card("Sample agent has 2 questions"));
-    const tick = () =>
-      act(async () => {
-        for (let turn = 0; turn < 3; turn++) for (const run of ticks) run();
-      });
-    const field = region.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
-    const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
-    return { user, answer, region, tick, field, message };
-  }
+  const field = region.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
+  const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  return { user, source, answer, region, tick, field, message };
+}
 
+describe("dictating an answer", () => {
   test("its microphone writes in the field and takes the place of a choice", async () => {
     const { user, region, tick, field, message } = await asked();
     await user.click(region.getByRole("radio", { name: /Loop/ }));
@@ -891,6 +891,41 @@ describe("dictating an answer", () => {
         ],
       }),
     );
+  });
+});
+
+describe("dictating an answer from another page", () => {
+  test("it goes on, and going back opens the folded card at its field", async () => {
+    const { user, region, tick, field, message } = await asked();
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    await user.click(screen.getByRole("button", { name: /^Sample agent has 2 questions/ }));
+    act(() => showView({ kind: "usage" }));
+    const away = within(screen.getByRole("region", { name: "Dictation in another place" }));
+    expect(away.getByRole("status").textContent).toBe("Listening");
+    await user.click(away.getByRole("button", { name: "Go back" }));
+    const back = within(card("Sample agent has 2 questions"));
+    const answer = back.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
+    expect(answer.closest("[hidden]")).toBeNull();
+    expect(document.activeElement).toBe(answer);
+    await user.click(back.getByRole("button", { name: "Stop" }));
+    await tick();
+    await waitFor(() => expect(answer.value).toBe("Ports first"));
+    expect(field.isConnected).toBe(false);
+    expect(message().value).toBe("");
+  });
+
+  test("when the request is answered elsewhere, the words can be copied", async () => {
+    const { user, source, region, tick } = await asked();
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    await act(async () => source.put({ sessions: [session("a", { state: "working" })] }));
+    await tick();
+    const away = within(await screen.findByRole("region", { name: "Dictation in another place" }));
+    expect(away.getByRole("status").textContent).toBe(
+      "The question no longer waits for an answer.",
+    );
+    expect(away.queryByRole("button", { name: "Go back" })).toBeNull();
+    await user.click(away.getByRole("button", { name: "Copy text" }));
+    expect(await navigator.clipboard.readText()).toBe("Ports first");
   });
 });
 
