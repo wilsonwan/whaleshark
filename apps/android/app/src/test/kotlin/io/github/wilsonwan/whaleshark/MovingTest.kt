@@ -1,5 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
+import android.os.Looper
+import android.provider.Settings
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.runtime.SideEffect
@@ -9,13 +12,18 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runAndroidComposeUiTest
+import java.time.Duration
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
 
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -61,6 +69,32 @@ class MovingTest {
             assertEquals(1f, seen.max(), 0.001f)
             for ((a, b) in seen.zipWithNext()) assertEquals(0.065f, abs(a - b), 0.001f)
         }
+
+    @Test
+    @LooperMode(LooperMode.Mode.PAUSED)
+    fun aMarkMayBeTheFirstToReadTheScaleOfTheSystem() {
+        val movement = Movement(period = 1000, still = 1f) { 0.5f }
+        var shown = 0f
+        fun animations(scale: Float) {
+            val resolver = RuntimeEnvironment.getApplication().contentResolver
+            val name = Settings.Global.ANIMATOR_DURATION_SCALE
+            Settings.Global.putFloat(resolver, name, scale)
+            resolver.notifyChange(Settings.Global.getUriFor(name), null)
+        }
+        fun pass() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+        animations(0f)
+        Robolectric.buildActivity(ComponentActivity::class.java).use { owner ->
+            owner.setup().get().setContent {
+                val value = rememberMovement(movement).floatValue
+                SideEffect { shown = value }
+            }
+            for ((scale, expected) in listOf(0f to 1f, 1f to 0.5f, 0f to 1f)) {
+                animations(scale)
+                pass()
+                assertEquals(expected, shown)
+            }
+        }
+    }
 
     @Test
     fun aMarkStandsStillWithoutAnimations() {
