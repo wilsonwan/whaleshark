@@ -314,6 +314,7 @@ test.each([
   "Plugin Repositories (could not resolve plugin artifact 'org.example:plugin:1')",
   "Downloading from https://services.gradle.org/distributions/gradle-bin.zip failed: timeout",
   "java.io.IOException: Server returned HTTP response code: 502 for URL: https://example.org/gradle.zip",
+  "java.net.ConnectException: Connection refused\n\tat org.gradle.wrapper.Download.download(SourceFile:1)",
 ])("retries a failed plugin or wrapper download: %s", async (failure) => {
   const { run, start } = build(failure);
   expect(await start()).toBe(0);

@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename, resolve } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { draftRelease } from "./draft-release.ts";
 import { runCommand, type Runner } from "./release-command.ts";
 import { assemble, checkReleaseFolder } from "./release-contents.ts";
@@ -282,6 +282,23 @@ test("the rehearsal drafts a stable release and publishes a nightly to a stand-i
   expect(existsSync(join(files, signatureName))).toBe(false);
   writeFileSync(join(files, "server-release.json"), "{}");
   expect(() => rehearseRelease(files, nightly, log)).toThrow();
+});
+
+test("the rehearsal shows why its throwaway key could not be made", () => {
+  const { nightly, files } = nightlyFiles();
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "ssh-keygen"), "#!/bin/sh\necho no space left >&2\nexit 1\n", {
+    mode: 0o755,
+  });
+  vi.stubEnv("PATH", bin);
+  try {
+    expect(() => rehearseRelease(files, nightly, () => {})).toThrow(
+      "no space left\n\nCould not make a throwaway nightly key.",
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 const success = { status: 0, stdout: Buffer.from("[]"), stderr: Buffer.alloc(0) };

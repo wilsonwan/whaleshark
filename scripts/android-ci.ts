@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
+import { failedDownload } from "./step-failure.ts";
 
 const diagnosticCharacters = 64 * 1024;
 const appTests = ":app:testDebugUnitTest";
@@ -66,21 +67,6 @@ type Run = (
   args: string[],
   options: { cwd: string; stdio: ["ignore", "inherit", "pipe"] },
 ) => ChildProcess & { stderr: Readable };
-
-function failedDownload(stderr: string) {
-  if (
-    /verification failed|verification of gradle distribution failed|compilation (?:error|failed)|lint found errors|there were failing tests/i.test(
-      stderr,
-    )
-  )
-    return false;
-  if (/Plugin Repositories \(could not resolve plugin artifact/i.test(stderr)) return true;
-  const download =
-    /could not (?:GET|HEAD|download|get resource)|downloading from https?:|for URL: https?:/i;
-  const transient =
-    /(?:status code|HTTP response code:) (?:408|429|5\d\d)\b|connection (?:refused|reset)|timed? out|\btimeout\b|SocketTimeoutException/i;
-  return download.test(stderr) && transient.test(stderr);
-}
 
 export async function runAndroidChecks(
   job: AndroidJob,
