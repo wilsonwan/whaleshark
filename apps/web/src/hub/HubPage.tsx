@@ -4,7 +4,7 @@ import { GuideLink } from "../help";
 import { ConnectionIcon, useMachines } from "../machines";
 import { useSavedSetting } from "../saved-settings";
 import { agoText, useMinuteClock } from "../sessions";
-import { SameEverywhereSetting, SettingsGroup, SettingsPageBody } from "../settings";
+import { chooseScope, SameEverywhereSetting, SettingsGroup, SettingsPageBody } from "../settings";
 import { openSettings } from "../shell";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -38,6 +38,10 @@ export function HubPage() {
         <Words>
           The titles and short texts of these notices, and which computer sent them. It cannot open
           your other computers or answer for you.
+        </Words>
+        <Words>
+          When MCP servers run on it: also what the agents on your computers send to these servers,
+          and what the servers return.
         </Words>
       </SettingsGroup>
       {hub ? <TurnOff hub={hub} /> : null}
@@ -85,6 +89,7 @@ function Hub({ hub }: { hub: HubComputers }) {
           onCancel={isChanging ? () => setChanging(false) : undefined}
         />
       ) : null}
+      <McpBefore hub={hub} used={used} picture={picture} />
       <Unclean hub={hub} computer={computer} picture={picture} left={left} />
     </>
   );
@@ -373,6 +378,50 @@ function Candidates({
       {machines.length ? null : <Words>Add a connection first.</Words>}
     </SettingsGroup>
   );
+}
+
+/** The MCP servers that an earlier hub ran for the others. Nothing sets them up on the next one. */
+function McpBefore({
+  hub,
+  used,
+  picture,
+}: {
+  hub: HubComputers;
+  used: string | null;
+  picture: HubPicture;
+}) {
+  const { machines } = useMachines();
+  const earlier = [...picture.states].filter(
+    ([id, { mcpBefore }]) => id !== used && !!mcpBefore?.length,
+  );
+  return earlier.map(([id, { mcpBefore = [] }]) => {
+    const name = hub.nameOf(id) ?? another;
+    const connection = machines.find(({ serverId }) => serverId === id)?.id;
+    const [count, are, them] =
+      mcpBefore.length === 1
+        ? ["An MCP server", "is", "it"]
+        : [`${mcpBefore.length} MCP servers`, "are", "them"];
+    return (
+      <SettingsGroup key={id} title={`MCP servers on ${name}`}>
+        <Words>
+          {count} ran there for your other computers and {are} only for {name} now.
+          {used === null ? "" : ` Set ${them} up on the new hub if the others need ${them}.`}
+        </Words>
+        {connection === undefined ? null : (
+          <div className="px-3.5 pt-2">
+            <Button
+              onClick={() => {
+                chooseScope(connection);
+                openSettings("mcp");
+              }}
+            >
+              Show them
+            </Button>
+          </div>
+        )}
+      </SettingsGroup>
+    );
+  });
 }
 
 /** What an earlier hub left behind on a computer, until that computer is connected again. */

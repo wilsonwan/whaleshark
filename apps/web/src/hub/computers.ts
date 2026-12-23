@@ -1,5 +1,6 @@
 import {
   hubFeature,
+  hubMcpFeature,
   hubMethods,
   maxComputerAddresses,
   maxHostKeys,
@@ -27,6 +28,8 @@ export interface HubPicture {
   states: ReadonlyMap<string, HubState>;
   /** The connected computers whose server knows no hub. */
   old: ReadonlySet<string>;
+  /** The connected computers that can use MCP servers of a hub, and run them as the hub. */
+  withMcp: ReadonlySet<string>;
   joining: ReadonlySet<string>;
   problems: ReadonlyMap<string, JoinProblem>;
 }
@@ -37,6 +40,7 @@ interface Followed {
   connection?: number;
   state?: HubState;
   isOld: boolean;
+  hasMcp: boolean;
 }
 
 interface Talking extends Followed {
@@ -44,6 +48,9 @@ interface Talking extends Followed {
   connection: number;
   state: HubState;
 }
+
+type McpChange = Extract<MethodName, `hub.mcp${string}`>;
+export type McpAnswer<M extends McpChange> = { result: Result<M> } | { message: string };
 
 type Reply<M extends MethodName> = { result: Result<M> } | { problem?: JoinProblem };
 
@@ -122,6 +129,9 @@ export function createHubComputers({
       states: new Map([...talking()].map(([id, { state }]) => [id, state])),
       old: new Set(
         [...followed.values()].flatMap((one) => (one.isOld && rowOf(one)?.serverId) || []),
+      ),
+      withMcp: new Set(
+        [...followed.values()].flatMap((one) => (one.hasMcp && rowOf(one)?.serverId) || []),
       ),
       joining: new Set(joining),
       problems: new Map(problems),
@@ -245,8 +255,20 @@ export function createHubComputers({
     return outcome.reason === "invalid" ? { problem: unreadable } : {};
   }
 
+  async function changeMcp<M extends McpChange>(
+    computer: string,
+    method: M,
+    params: Params<M>,
+  ): Promise<McpAnswer<M>> {
+    const one = talking().get(computer);
+    if (!one) return { message: "It is not connected now. Connect to it, then try again." };
+    const reply = await ask(one, method, params);
+    if ("result" in reply) return reply;
+    return { message: reply.problem?.message ?? "The connection ended. Look at the list again." };
+  }
+
   function follow(machine: string, server: DesktopServer): () => void {
-    const one: Followed = { machine, server, isOld: false };
+    const one: Followed = { machine, server, isOld: false, hasMcp: false };
     let isStateSeen = false;
     followed.set(machine, one);
 
@@ -266,6 +288,7 @@ export function createHubComputers({
       one.state = undefined;
       const knowsHub = state.state === "connected" && state.features.includes(hubFeature);
       one.isOld = next !== undefined && !knowsHub;
+      one.hasMcp = state.state === "connected" && state.features.includes(hubMcpFeature);
       if (knowsHub) void subscribe();
       look();
     }
@@ -319,6 +342,8 @@ export function createHubComputers({
       const hub = used === null ? undefined : talking().get(used);
       return !!hub && "result" in (await ask(hub, "hub.remove", computer));
     },
+
+    changeMcp,
 
     /**
      * Makes a computer the hub, in place of an earlier one, or turns the hub off for null. What a

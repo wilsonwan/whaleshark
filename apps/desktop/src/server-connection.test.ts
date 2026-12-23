@@ -111,6 +111,7 @@ describe("hello and states", () => {
         "git-folders",
         "github-repositories",
         "hub",
+        "hub-mcp",
         "clientRequests",
         "browserActions",
         "grown-items",

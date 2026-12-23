@@ -10,7 +10,7 @@ export function Text({ value }: { value: string }) {
   );
 }
 
-export function Review({ value }: { value: McpDefinition }) {
+export function Review({ value, hub }: { value: McpDefinition; hub?: string }) {
   const { name, enabled, transport: t } = value;
   const command = t.kind === "command";
   const secrets = command ? t.secretEnv : t.secretHeaders;
@@ -29,7 +29,11 @@ export function Review({ value }: { value: McpDefinition }) {
               Argument {i + 1} <Text value={arg} />
             </p>
           ))}
-          <p>Agents can run this program as you, in the folders of projects you trust.</p>
+          <p>
+            {hub === undefined
+              ? "Agents can run this program as you, in the folders of projects you trust."
+              : `Agents can run this program as you on ${hub}, outside the folders of your projects.`}
+          </p>
         </>
       ) : (
         <>

@@ -41,6 +41,7 @@ export const supportedFeatures: readonly string[] = [
   gitFoldersFeature,
   gitHubRepositoriesFeature,
   hubFeature,
+  hubMcpFeature,
 ];
 
 /**

@@ -9,6 +9,7 @@ import { validMachine } from "../desktop/server";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { useSource, useSourceState, useConnection } from "../sessions";
 import { SettingsPageBody, SettingsGroup } from "../settings/SettingsGroup";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
@@ -16,8 +17,11 @@ import { Actions, type Selection } from "./Actions";
 import { credentialLabel, credentials, signInProblem } from "./Credentials";
 import { definition } from "./definition";
 import { Offers } from "./Offers";
+import { HubServers, MovedLine, RanForOthers, SharedFromHere } from "./OnHub";
+import { useHubPlace, useServersBefore, type HubAdd } from "./place";
 import { Review, Text } from "./Review";
 import { stale, uncertain, unsupported, type Action, type Target } from "./source";
+import { ToHub } from "./ToHub";
 
 export function McpPage() {
   const source = useSource();
@@ -99,6 +103,8 @@ function ServerRow({
   disabled,
   open,
   offers,
+  moved,
+  isShared,
 }: {
   row: McpServer;
   machine: string;
@@ -106,6 +112,9 @@ function ServerRow({
   disabled: (method: Action["method"]) => boolean;
   open: (selection: Selection) => void;
   offers: ReactNode;
+  moved: ReactNode;
+  /** Whether it runs on the hub for other computers, too. */
+  isShared: boolean;
 }) {
   const source = useSource();
   const [expanded, expand] = useState(false);
@@ -146,7 +155,10 @@ function ServerRow({
             )}
           />
           <span className="flex min-w-0 flex-col">
-            <span className="text-ui">{name}</span>
+            <span className="flex items-center gap-2 text-ui">
+              {name}
+              {isShared && <Badge>For other computers too</Badge>}
+            </span>
             <span className="text-small text-muted">
               {t.kind === "command" ? (
                 <>
@@ -238,6 +250,7 @@ function ServerRow({
           </div>
         </div>
       )}
+      {moved}
       {problem && status !== "ok" && <p className="pr-3.5 pb-2 pl-9.5 text-small">{problem}</p>}
     </div>
   );
@@ -273,6 +286,10 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
     };
   }, []);
   const { servers, switches } = target.directory;
+  const place = useHubPlace(id, name);
+  const before = useServersBefore(id);
+  const [toHub, sendToHub] = useState<McpServer>();
+  const canUseHub = place !== undefined && place.problem === undefined;
   function scope(selection: Selection) {
     if (selection.kind !== "offer" || selection.offer.change.method !== "mcp.setSwitch") return "";
     const p = selection.offer.change.params;
@@ -317,7 +334,15 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
       JSON.stringify(rules(target)) !== JSON.stringify(rules(current.target))
     );
   }
-  async function run(action: Action, signal: AbortSignal) {
+  async function addToHub({ method, params }: HubAdd) {
+    const answer = await place?.change(place.hub.id, method, params);
+    if (!alive.current || !answer) return stale;
+    if ("message" in answer) return answer.message;
+    show("Added on the hub. Agents get it the next time they start.");
+    return undefined;
+  }
+  async function run(action: Action | HubAdd, signal: AbortSignal) {
+    if (action.method === "hub.mcpAdd") return addToHub(action);
     const key = current?.selection.row?.id ?? "";
     if (
       !current ||
@@ -367,15 +392,33 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         pending={store.pending.has(id)}
         disabled={(method) => disabled(id, method)}
         open={open}
+        isShared={!!place?.isHub && !!place.hub.shared?.some((one) => one.server === id)}
+        moved={
+          place && (
+            <MovedLine place={place} server={row} remove={() => open({ kind: "remove", row })} />
+          )
+        }
         offers={
-          <Offers
-            server={row}
-            projects={projects}
-            agents={agents}
-            switches={switches}
-            disabled={(method) => disabled(id, method)}
-            review={(offer) => open({ kind: "offer", offer, row })}
-          />
+          <>
+            <Offers
+              server={row}
+              projects={projects}
+              agents={agents}
+              switches={switches}
+              disabled={(method) => disabled(id, method)}
+              review={(offer) => open({ kind: "offer", offer, row })}
+            />
+            {place?.isHub && (
+              <SharedFromHere place={place} server={row} share={() => sendToHub(row)} />
+            )}
+            {canUseHub && !place.isHub && !place.here?.moved.some((one) => one.server === id) && (
+              <div>
+                <Button aria-label={`Move ${row.name} to the hub`} onClick={() => sendToHub(row)}>
+                  Move to the hub
+                </Button>
+              </div>
+            )}
+          </>
         }
       />
     );
@@ -427,7 +470,28 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
           )}
         </p>
       )}
-      <SettingsGroup label="Servers">
+      {before && (
+        <RanForOthers
+          names={before.servers.flatMap(
+            (one) => servers.find((server) => server.id === one)?.name ?? [],
+          )}
+          computer={inSentence(name)}
+          isHub={!!place?.isHub}
+          dismiss={before.dismiss}
+        />
+      )}
+      {place && !place.isHub && (
+        <HubServers
+          place={place}
+          directory={target.directory}
+          projects={projects}
+          agents={agents}
+        />
+      )}
+      <SettingsGroup
+        label="Servers"
+        {...(place && !place.isHub && { title: `Only on ${inSentence(name)}` })}
+      >
         {servers.length ? (
           servers.map(server)
         ) : (
@@ -438,10 +502,22 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         <Actions
           selection={current.selection}
           machine={current.machine}
+          place={canUseHub ? place : undefined}
           conflict={conflict()}
           close={() => select(null)}
           opener={current.opener}
           run={run}
+        />
+      )}
+      {toHub && place && (
+        <ToHub
+          place={place}
+          server={toHub}
+          close={() => sendToHub(undefined)}
+          done={(line) => {
+            sendToHub(undefined);
+            show(line);
+          }}
         />
       )}
     </>

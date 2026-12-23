@@ -362,7 +362,13 @@ test("a computer, a project or an agent leaves a server out, also in a session t
   here.leaveOut({ server: "w1", scope: "project", id: "shop", out: false });
   expect(await offered("shop", "fake")).toEqual(["hub-tickets", "hub-wiki"]);
   expect(here.state?.out).toEqual([{ server: "w1", scope: "agent", id: "codex" }]);
-  expect(() => here.leaveOut({ server: "none", scope: "computer", out: true })).toThrow();
+});
+
+test("a server can be left out before this computer heard of it, and only with a hub", async () => {
+  here.leaveOut({ server: "t1", scope: "computer", out: true });
+  expect(names(await session())).toEqual(["hub-wiki"]);
+  here.use(null, false);
+  expect(() => here.leaveOut({ server: "t1", scope: "computer", out: true })).toThrow();
 });
 
 test("a server that the hub takes away ends in a session that runs, and one without its key is not offered", async () => {

@@ -8,7 +8,7 @@ export {
   type Reached,
   sessionComputer,
 } from "./computer";
-export { useMachines, useMachinesStore } from "./context";
+export { MachinesProvider, useMachines, useMachinesStore } from "./context";
 export { sshAddress } from "./distinct";
 export type { DesktopMachines, JoinResult, JoinWay, MachineSummary, TrustedWay } from "./interface";
 export { inSentence, localMachine, useMachineName, useSessionMachine } from "./name";
