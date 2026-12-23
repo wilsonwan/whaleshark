@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import {
+  aboutVersion,
   completedWorktreeRow,
   defaultTurnMissing,
   onlySmokeSessionShown,
@@ -92,4 +93,10 @@ test("only the selected session finishing satisfies the worktree smoke step", ()
   const second = root.querySelector('[data-row-id="2"]')!;
   second.setAttribute("aria-label", smokeLabel("Done"));
   expect(completedWorktreeRow(root)).toBe(second);
+});
+
+test("the smoke check wants the version as About shows it, for an own build, a release and a nightly", () => {
+  expect(aboutVersion("0.0.1+3c6ae10395f8")).toBe("Version 0.0.1, own build (3c6ae10395f8) · ");
+  expect(aboutVersion("0.0.1")).toBe("Version 0.0.1 · ");
+  expect(aboutVersion("0.0.1-nightly.20261222.1")).toBe("Version 0.0.1-nightly.20261222.1 · ");
 });
