@@ -37,7 +37,12 @@ const reach = `<body><script>
 </script>`;
 
 /** Draws pages out of sight with a real renderer: what is seen of them, and what they can reach. */
-export async function drawingSmoke(draw: DrawVisual, restyle: () => void) {
+export async function drawingSmoke(
+  draw: DrawVisual,
+  restyle: () => void,
+  step: (name: string) => void,
+) {
+  step("Drawn pages");
   const { signal } = new AbortController();
   const drawings: WebContents[] = [];
   const created = (_event: unknown, contents: WebContents) => drawings.push(contents);
@@ -92,6 +97,7 @@ export async function drawingSmoke(draw: DrawVisual, restyle: () => void) {
   const hanging = await check("<script>for(;;);</script>");
   assert.equal(hanging.state, "unresponsive");
 
+  step("End of drawn pages");
   app.off("web-contents-created", created);
   const running = drawings.filter((contents) => !contents.isDestroyed());
   await Promise.all(running.map((contents) => once(contents, "destroyed")));

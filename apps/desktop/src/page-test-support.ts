@@ -31,7 +31,7 @@ export class Guest extends EventEmitter {
     attach: vi.fn(() => {
       this.debugger.attached = true;
     }),
-    sendCommand: vi.fn(async () => {}),
+    sendCommand: vi.fn(async (_command: string, _params?: object): Promise<unknown> => undefined),
   };
   getType = () => "webview";
   getOSProcessId = () => 7;

@@ -14,6 +14,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { logLimit, namesInLog } from "./page-log";
 import { waitForEmptyDownloads } from "./smoke-page";
+import { smokeSteps } from "./smoke-timing";
 import {
   pageResponse,
   pageScheme,
@@ -196,6 +197,11 @@ async function run() {
   assert.equal(app.getPath("userData"), join(home, "profile"));
   app.setPath("downloads", join(home, "downloads"));
   app.setAppLogsPath(join(home, "logs"));
+  const step = smokeSteps(app.getPath("userData"), (reason) => {
+    console.error(reason);
+    app.exit(1);
+  });
+  step("Page limits");
   const dns = await listen();
   prepareResolver(app, dns.tcp);
   const profiles = {
@@ -258,6 +264,7 @@ async function run() {
       await capabilities(show, guards[mode], mode, pathToFileURL(file).href, allowPopups);
   }
   await waitForEmptyDownloads(() => readdirSync(join(home, "downloads")));
+  step("Page requests");
   for (const { mode, probe, ports, host } of checks) {
     const target = "http://" + host + ":" + ports.tcp + "/";
     const { wc, url, loaded, close } = await testPage(
@@ -275,6 +282,7 @@ async function run() {
     if (mode === "off" && probe !== "preconnect") await ports.received;
     await close();
   }
+  step("Page names");
   for (const { mode, probe, child, name, ports } of attempts) {
     let attempted = false;
     let settle!: (result: string | Error) => void;
@@ -342,8 +350,8 @@ async function run() {
     ports.close();
   }
   profiles.all.partition.protocol.unhandle(pageScheme);
-  await livePageSmoke();
-  await browserSmoke(win, dns.tcp);
+  await livePageSmoke(step);
+  await browserSmoke(win, dns.tcp, step);
   dns.close();
   console.log("Agent page checks passed");
 }
