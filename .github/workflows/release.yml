@@ -1,7 +1,7 @@
 name: Draft a release
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-nightly.*"]
 permissions:
   contents: read
 concurrency:

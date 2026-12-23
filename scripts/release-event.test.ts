@@ -104,5 +104,38 @@ test("a pull request rehearses a nightly of the date, once the nightly key and c
   expect(check({ ...event, NIGHTLY: "false" })).toBe("1.2.3");
   expect(() =>
     check({ ...event, GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3" }),
-  ).toThrow("Only a pull request");
+  ).toThrow("only a pull request rehearses");
+
+  const sha = "a".repeat(40);
+  const main = {
+    GITHUB_EVENT_NAME: "schedule",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_SHA: sha,
+    NIGHTLY: "true",
+    NIGHTLY_VERSION: "1.2.4-nightly.20261222.7",
+  };
+  const calls: string[][] = [];
+  const run: Runner = (_, args) => {
+    calls.push(args);
+    return { status: 0, stdout: Buffer.from(sha + "\n"), stderr: Buffer.alloc(0) };
+  };
+  for (const name of ["schedule", "workflow_dispatch"])
+    expect(checkEvent({ ...main, GITHUB_EVENT_NAME: name }, root, run)).toBe(main.NIGHTLY_VERSION);
+  expect(calls.slice(0, 2)).toEqual([
+    ["rev-parse", "HEAD"],
+    ["merge-base", "--is-ancestor", "HEAD", "origin/main"],
+  ]);
+  for (const change of [
+    { GITHUB_EVENT_NAME: "push" },
+    { GITHUB_REF: "refs/heads/other" },
+    { GITHUB_SHA: "main" },
+    { GITHUB_SHA: "b".repeat(40) },
+    { NIGHTLY: "false" },
+    { NIGHTLY_VERSION: "" },
+    { NIGHTLY_VERSION: "1.2.4" },
+    { NIGHTLY_VERSION: "1.2.2-nightly.20261222.1" },
+  ])
+    expect(() => checkEvent({ ...main, ...change }, root, run)).toThrow();
+  rmSync(key);
+  expect(() => checkEvent(main, root, run)).toThrow(/nightly-key/);
 });

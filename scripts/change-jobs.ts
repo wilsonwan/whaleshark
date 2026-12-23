@@ -63,7 +63,9 @@ function releaseInput(path: string) {
   return (
     /^(?:package\.json|pnpm-(?:workspace|lock)\.yaml|\.node-version|\.npmrc)$/.test(path) ||
     /^apps\/(desktop|server)\/package\.json$/.test(path) ||
-    /^\.github\/workflows\/(check|release|release-build|android-release)\.yml$/.test(path) ||
+    /^\.github\/workflows\/(check|release|release-build|android-release|nightly)\.yml$/.test(
+      path,
+    ) ||
     /^\.github\/actions\/(android|install)\//.test(path) ||
     /^scripts\/.*(release|nightly|set-version|signing|apk|android-setup|android-bounded-read)/.test(
       path,

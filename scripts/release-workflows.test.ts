@@ -7,6 +7,7 @@ const build = workflow("release-build");
 const tag = workflow("release");
 const ci = workflow("check");
 const sign = workflow("android-release");
+const nightly = workflow("nightly");
 const install = read(".github/actions/install/action.yml");
 const android = read(".github/actions/android/action.yml");
 
@@ -61,6 +62,8 @@ ${condition}    runs-on: ${runner}
     timeout-minutes: ${minutes}
 ${extra}    steps:`;
 }
+const jobs = (text: string) =>
+  [...text.split("\njobs:\n")[1].matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]);
 const pr = "    if: github.event_name == 'pull_request'\n";
 const assembly = (apk: string, kind = "") => [
   checkout,
@@ -76,11 +79,11 @@ const assembly = (apk: string, kind = "") => [
 ];
 
 test("the read-only rehearsal is gated and cannot invoke signing or draft jobs", () => {
-  for (const text of [ci, tag, build, sign, install, android])
+  for (const text of [ci, tag, build, sign, nightly, install, android])
     expect(text).not.toMatch(/pull_request_target|secrets: inherit|set -x|self-hosted/i);
   for (const text of [ci, build, install, android])
     expect(text).not.toMatch(
-      /\bsecrets\b|environment:|contents: write|github.token|GH_TOKEN|android-release\.yml|release\.yml|release-draft\.ts|ANDROID_RELEASE_|signing-certificate|release-key/i,
+      /\bsecrets\b|environment:|contents: write|github.token|GH_TOKEN|android-release\.yml|release\.yml|release-draft\.ts|ANDROID_RELEASE_|ANDROID_NIGHTLY_|NIGHTLY_SIGNING_KEY|nightly\.yml|(?:plan|sign|publish)-nightly\.ts|signing-certificate|release-key/i,
     );
   expect(ci).toContain("release: ${{ steps.paths.outputs.release }}");
   for (const [key, kind, nightly] of [
@@ -115,6 +118,10 @@ on:
       nightly:
         type: boolean
         default: false
+      version:
+        description: The nightly version to build, when this is not a rehearsal
+        type: string
+        default: ""
     outputs:
       version:
         value: \${{ jobs.version.outputs.version }}
@@ -122,8 +129,6 @@ permissions:
   contents: read
 jobs:
 `);
-  const jobs = (text: string) =>
-    [...text.split("\njobs:\n")[1].matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]);
   expect(jobs(build)).toEqual([
     "version",
     "server-x64",
@@ -149,6 +154,7 @@ jobs:
         env:
           DELETED: \${{ github.event.deleted }}
           NIGHTLY: \${{ inputs.nightly }}
+          NIGHTLY_VERSION: \${{ inputs.version }}
         run: node scripts/check-release-event.ts`,
   ]);
 });
@@ -263,7 +269,7 @@ test("only tag pushes call signing by name and only draft can write", () => {
   expect(tag.split("\n  assemble:\n")[0]).toBe(`name: Draft a release
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-nightly.*"]
 permissions:
   contents: read
 concurrency:
@@ -297,6 +303,84 @@ ${keys.map((key) => `      ${key}: \${{ secrets.${key} }}`).join("\n")}`);
     node,
     download("release-files", "files"),
     `run: node scripts/release-draft.ts files "$VERSION"
+        env:
+          VERSION: ${checked}
+          GH_TOKEN: \${{ github.token }}`,
+  ]);
+});
+
+test("a nightly run is planned, built, signed and published by scripts, one run at a time", () => {
+  expect(nightly.split("\n  plan:\n")[0]).toBe(`name: Publish a nightly
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+jobs:`);
+  expect(jobs(nightly)).toEqual(["plan", "build", "android", "sign", "publish"]);
+  expect(job(nightly, "plan")).toEqual([
+    `    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: \${{ steps.plan.outputs.version }}
+    steps:`,
+    checkout + "\n          fetch-depth: 0",
+    workspace,
+    `id: plan
+        run: node scripts/plan-nightly.ts
+        env:
+          NIGHTLY: \${{ vars.NIGHTLY }}
+          GH_TOKEN: \${{ github.token }}`,
+  ]);
+  expect(job(nightly, "build")).toEqual([
+    `    needs: plan
+    if: needs.plan.outputs.version != ''
+    uses: ./.github/workflows/release-build.yml
+    with:
+      nightly: true
+      version: \${{ needs.plan.outputs.version }}`,
+  ]);
+  expect(job(nightly, "android")[0]).toContain(`    needs: build
+    uses: ./.github/workflows/android-release.yml
+    with:
+      version: ${checked}
+      server-release: true
+      nightly: true
+    secrets:
+`);
+  expect(job(nightly, "sign")).toEqual([
+    steps(
+      "",
+      "[build, android]",
+      10,
+      `    environment: nightly\n    env:\n      VERSION: ${checked}\n`,
+    ),
+    ...assembly("whaleshark-android-" + checked, "-nightly"),
+    `run: node scripts/sign-nightly.ts files "$VERSION"
+        env:
+          NIGHTLY_SIGNING_KEY: \${{ secrets.NIGHTLY_SIGNING_KEY }}`,
+    "run: pnpm release:check files",
+    upload("nightly-files", "files", "7"),
+  ]);
+  expect(job(nightly, "publish")).toEqual([
+    `    needs: [build, sign]
+    permissions:
+      contents: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:`,
+    checkout + "\n          fetch-depth: 0",
+    node,
+    download("nightly-files", "files"),
+    `run: node scripts/publish-nightly.ts files "$VERSION"
         env:
           VERSION: ${checked}
           GH_TOKEN: \${{ github.token }}`,

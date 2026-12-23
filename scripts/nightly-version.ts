@@ -3,7 +3,8 @@ import {
   parseVersion,
   type ServerVersion,
 } from "../apps/server/src/bundle/version.ts";
-import { releaseHistory, type Runner } from "./release-command.ts";
+import { readNightlies, usedTags } from "./nightly-releases.ts";
+import type { Runner } from "./release-command.ts";
 import { isReleaseVersion, parseNightly } from "./release-manifest.ts";
 import { androidVersionCode, publishedVersion, releaseVersion } from "./release-version.ts";
 
@@ -16,7 +17,7 @@ function nextPatch({ major, minor, patch }: ServerVersion) {
 
 /**
  * The version of the next nightly built from a checkout at `repository`, given the tags of the
- * published releases. Throws when it would not be newer than every published nightly, both by its
+ * versions already used. Throws when it would not be newer than every published nightly, both by its
  * version and by its Android version code.
  */
 export function nextNightly(repository: string, tags: readonly string[], now: Date) {
@@ -48,11 +49,7 @@ export function nextNightly(repository: string, tags: readonly string[], now: Da
   return version;
 }
 
+/** The next version by what GitHub holds now. A version that `nightly.json` names is never used again. */
 export function readNextNightly(repository: string, now: Date, run?: Runner) {
-  const published = releaseHistory(run).filter((release) => !release.isDraft);
-  return nextNightly(
-    repository,
-    published.map((release) => release.tagName),
-    now,
-  );
+  return nextNightly(repository, usedTags(readNightlies(run)), now);
 }

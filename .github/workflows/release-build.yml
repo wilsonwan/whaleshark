@@ -5,6 +5,10 @@ on:
       nightly:
         type: boolean
         default: false
+      version:
+        description: The nightly version to build, when this is not a rehearsal
+        type: string
+        default: ""
     outputs:
       version:
         value: ${{ jobs.version.outputs.version }}
@@ -30,6 +34,7 @@ jobs:
         env:
           DELETED: ${{ github.event.deleted }}
           NIGHTLY: ${{ inputs.nightly }}
+          NIGHTLY_VERSION: ${{ inputs.version }}
         run: node scripts/check-release-event.ts
   server-x64:
     name: Server for x64

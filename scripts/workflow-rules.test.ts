@@ -5,18 +5,18 @@ import { load } from "./repository-yaml.ts";
 
 type Fields = Record<string, unknown>;
 type Workflow = { on: Fields; permissions: unknown; jobs: Record<string, Fields> };
-const signing = [
-  "ANDROID_RELEASE_KEYSTORE",
-  "ANDROID_RELEASE_STORE_PASSWORD",
-  "ANDROID_RELEASE_KEY_ALIAS",
-  "ANDROID_RELEASE_KEY_PASSWORD",
-];
+const parts = ["KEYSTORE", "STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"];
+const stableSigning = parts.map((part) => "ANDROID_RELEASE_" + part);
+const nightlySigning = parts.map((part) => "ANDROID_NIGHTLY_" + part);
+const signing = [...stableSigning, ...nightlySigning];
+type Signer = { environment: string; secrets: string[] };
 type Policy = {
   events: string[];
   push?: Fields;
-  write?: string;
-  read?: string;
-  forward?: string;
+  grants?: Record<string, Fields>;
+  signers?: Record<string, Signer>;
+  declares?: string[];
+  forwards?: Record<string, string[]>;
   calls?: Record<string, string>;
 };
 const ordinary: Policy = { events: ["pull_request", "push"], push: { branches: ["main"] } };
@@ -30,14 +30,35 @@ const policies: Record<string, Policy> = {
   },
   "release.yml": {
     events: ["push"],
-    push: { tags: ["v*"] },
-    write: "draft",
-    forward: "android",
+    push: { tags: ["v*", "!v*-nightly.*"] },
+    grants: { draft: { contents: "write" } },
+    forwards: { android: stableSigning },
+    calls: { build: "release-build.yml", android: "android-release.yml" },
+  },
+  "nightly.yml": {
+    events: ["schedule", "workflow_dispatch"],
+    grants: {
+      plan: { contents: "read", actions: "read" },
+      publish: { contents: "write", "pull-requests": "read" },
+    },
+    signers: { sign: { environment: "nightly", secrets: ["NIGHTLY_SIGNING_KEY"] } },
+    forwards: { android: nightlySigning },
     calls: { build: "release-build.yml", android: "android-release.yml" },
   },
   "release-build.yml": { events: ["workflow_call"] },
-  "android-release.yml": { events: ["workflow_call", "workflow_dispatch"], read: "sign" },
+  "android-release.yml": {
+    events: ["workflow_call", "workflow_dispatch"],
+    declares: signing,
+    signers: {
+      sign: {
+        environment: "${{ inputs.nightly && 'nightly' || 'release' }}",
+        secrets: signing,
+      },
+    },
+  },
 };
+const references = (names: readonly string[]) =>
+  Object.fromEntries(names.map((name) => [name, "${{ secrets." + name + " }}"]));
 function action(value: string) {
   if (value.split("/").includes("..")) return false;
   return (
@@ -72,7 +93,7 @@ function inspector(
           allowed.includes(key) ? "" : reference,
         );
         const rule = allowed.length
-          ? "may reference only the four named Android signing secrets"
+          ? "may reference only its named signing secrets"
           : "must not reference secrets";
         expect(remaining, `${path} ${rule}.`).not.toMatch(/\bsecrets\b/i);
       }
@@ -109,12 +130,12 @@ function workflow(file: string, data: Workflow, inspect = inspector()) {
   });
   inspect(file, rest);
   for (const [event, options] of Object.entries(on)) {
-    if (event === "workflow_call" && policy.read) {
+    if (event === "workflow_call" && policy.declares) {
       const { secrets, ...other } = options as Fields;
       expect(
         Object.keys((secrets as Fields) ?? {}).sort(),
-        `${file} must declare only the four Android signing secrets.`,
-      ).toEqual([...signing].sort());
+        `${file} must declare only the Android signing secrets.`,
+      ).toEqual([...policy.declares].sort());
       inspect(file, other);
     } else inspect(file + "." + event, options);
   }
@@ -122,9 +143,9 @@ function workflow(file: string, data: Workflow, inspect = inspector()) {
     const path = file + " jobs." + name;
     const { permissions: grant, secrets, uses, ...fields } = job;
     if (grant !== undefined)
-      expect(grant, `${path} may grant contents write only to the release draft job.`).toEqual({
-        contents: name === policy.write ? "write" : "read",
-      });
+      expect(grant, `${path} may grant contents write only to a publishing job.`).toEqual(
+        policy.grants?.[name] ?? { contents: "read" },
+      );
     if (uses !== undefined || policy.calls?.[name]) {
       const target = policy.calls?.[name];
       expect(uses, `${path} may call only its designated release workflow.`).toBe(
@@ -134,15 +155,15 @@ function workflow(file: string, data: Workflow, inspect = inspector()) {
       expect(job["runs-on"], `${path} must run on a GitHub-hosted runner.`).toMatch(
         /^(?:ubuntu|windows|macos)-(?:latest|\d+(?:\.\d+)?)(?:-arm|-intel)?$/,
       );
-    if (name === policy.read)
-      expect(job.environment, `${path} must sign in the release environment.`).toBe("release");
-    if (name === policy.forward) {
-      expect(
-        secrets,
-        `${path} must forward exactly the four signing secrets by name to Android.`,
-      ).toEqual(Object.fromEntries(signing.map((key) => [key, "${{ secrets." + key + " }}"])));
-    } else expect(secrets, `${path} must not inherit or pass secrets.`).toBeUndefined();
-    inspect(path, fields, name === policy.read ? signing : []);
+    const signer = policy.signers?.[name];
+    expect(job.environment, `${path} must use only its own signing environment.`).toBe(
+      signer?.environment,
+    );
+    const forwarded = policy.forwards?.[name];
+    expect(secrets, `${path} must forward exactly its named signing secrets, if any.`).toEqual(
+      forwarded && references(forwarded),
+    );
+    inspect(path, fields, signer?.secrets);
   }
 }
 
@@ -193,8 +214,8 @@ test("release exceptions belong to specific workflows and jobs", () => {
   const call = { uses: "./.github/workflows/release-build.yml" };
   workflow("check.yml", { ...ci, jobs: { "release-dry-run": call } });
   workflow("release-build.yml", { ...ci, on: { workflow_call: null } });
-  const values = Object.fromEntries(signing.map((key) => [key, "${{ secrets." + key + " }}"]));
-  const sign = { ...hosted, environment: "release", env: values };
+  const environment = "${{ inputs.nightly && 'nightly' || 'release' }}";
+  const sign = { ...hosted, environment, env: references(signing) };
   const android = {
     on: {
       workflow_dispatch: null,
@@ -209,30 +230,71 @@ test("release exceptions belong to specific workflows and jobs", () => {
       ...android,
       on: { workflow_dispatch: null, workflow_call: { secrets: { EXTRA: {} } } },
     }),
-  ).toThrow("four Android");
+  ).toThrow("only the Android signing");
   expect(() => workflow("release-build.yml", ci)).toThrow("workflow_call");
   for (const jobs of Array.of<Record<string, Fields>>(
     { sign: { ...sign, environment: "dev" } },
+    { sign: { ...sign, environment: "release" } },
     { sign: { ...sign, env: { x: "${{ secrets.UNKNOWN }}" } } },
     { other: sign },
   ))
     expect(() => workflow("android-release.yml", { ...android, jobs })).toThrow();
   const draft = { ...hosted, permissions: { contents: "write" } };
-  const forward = { uses: "./.github/workflows/android-release.yml", secrets: values };
+  const forward = {
+    uses: "./.github/workflows/android-release.yml",
+    secrets: references(stableSigning),
+  };
   const release = {
-    on: { push: { tags: ["v*"] } },
+    on: { push: { tags: ["v*", "!v*-nightly.*"] } },
     permissions: read,
     jobs: { draft, build: call, android: forward },
   };
   workflow("release.yml", release);
+  expect(() => workflow("release.yml", { ...release, on: { push: { tags: ["v*"] } } })).toThrow(
+    "restrict push",
+  );
   for (const jobs of Array.of<Record<string, Fields>>(
     { other: draft },
     { android: { ...forward, secrets: "inherit" } },
     { android: { ...forward, secrets: {} } },
+    { android: { ...forward, secrets: references(nightlySigning) } },
+    { android: { ...forward, secrets: references(signing) } },
     { android: { ...forward, uses: call.uses } },
     { draft: { ...draft, permissions: { actions: "write" } } },
   ))
     expect(() => workflow("release.yml", { ...release, jobs })).toThrow();
+});
+test("a nightly signs and publishes only in its own jobs, and never for a pull request", () => {
+  const read = (file: string) =>
+    load(readFileSync(".github/workflows/" + file, "utf8")) as Workflow;
+  const nightly = read("nightly.yml");
+  const { plan, build, android, sign, publish } = nightly.jobs;
+  const changed = (jobs: Record<string, Fields>) => () =>
+    workflow("nightly.yml", { ...nightly, jobs: { ...nightly.jobs, ...jobs } });
+  changed({})();
+  for (const event of ["pull_request", "pull_request_target", "push", "workflow_run"])
+    expect(() =>
+      workflow("nightly.yml", { ...nightly, on: { ...nightly.on, [event]: null } }),
+    ).toThrow("must run only on");
+  const key = references(["NIGHTLY_SIGNING_KEY"]);
+  for (const jobs of Array.of<Record<string, Fields>>(
+    { plan: { ...plan, permissions: { contents: "write" } } },
+    { plan: { ...plan, env: key } },
+    { plan: { ...plan, environment: "nightly" } },
+    { build: { ...build, secrets: key } },
+    { android: { ...android, secrets: "inherit" } },
+    { android: { ...android, secrets: references(stableSigning) } },
+    { sign: { ...sign, environment: "release" } },
+    { sign: { ...sign, permissions: { contents: "write" } } },
+    { sign: { ...sign, env: references(nightlySigning) } },
+    { publish: { ...publish, env: key } },
+    { publish: { ...publish, environment: "nightly" } },
+    { publish: { ...publish, permissions: { contents: "write", actions: "write" } } },
+    { other: { ...hosted, permissions: { contents: "write" } } },
+  ))
+    expect(changed(jobs), JSON.stringify(jobs).slice(0, 80)).toThrow();
+  const { sign: signer } = read("android-release.yml").jobs;
+  expect(signer.if).toBe("github.event_name != 'pull_request'");
 });
 test("only local actions and full GitHub pins are allowed", () => {
   const sha = "a".repeat(40);

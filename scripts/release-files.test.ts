@@ -265,13 +265,18 @@ test("a release passes only with the signature of the key for its version's kind
   expect(check(files)).toBe(nightly);
 });
 
-test("the rehearsal drafts only a stable release and checks both kinds signed", () => {
+test("the rehearsal drafts a stable release and publishes a nightly to a stand-in", () => {
   const { nightly, files } = nightlyFiles();
   assemble(folder, version);
   const lines: string[] = [];
   const log = (text: string) => lines.push(text);
   rehearseRelease(files, nightly, log);
-  expect(lines).toEqual([`Checked Whaleshark ${nightly}, signed by a throwaway key.`]);
+  expect(lines.at(-1)).toBe(`Checked Whaleshark ${nightly}, signed by a throwaway key.`);
+  expect(lines).toContain(`Test only Published Whaleshark ${nightly}.`);
+  expect(
+    lines.every((text, index) => index === lines.length - 1 || text.startsWith("Test only")),
+  ).toBe(true);
+  lines.length = 0;
   rehearseRelease(folder, version, log);
   expect(lines.filter((text) => text.startsWith("Test only gh"))).toHaveLength(2);
   expect(existsSync(join(files, signatureName))).toBe(false);
@@ -440,9 +445,13 @@ test("each release script refuses missing and extra arguments", async () => {
     ["release-check", ["--unsigned-draft", "files"], "Usage: pnpm release:check"],
     ["set-version", ["1.2.3"], "Usage: pnpm version:set"],
     ["release-collect", ["incoming", "files", version], "Expected source, folder and version."],
-    ...["release-assemble", "release-draft", "release-rehearse"].map(
-      (name) => [name, ["files", version], "Expected folder and version."] as const,
-    ),
+    ...[
+      "release-assemble",
+      "release-draft",
+      "release-rehearse",
+      "sign-nightly",
+      "publish-nightly",
+    ].map((name) => [name, ["files", version], "Expected folder and version."] as const),
   ] as const;
   const runs = cases.flatMap(([script, args, message]) =>
     [args.slice(0, -1), [...args, "extra"]].map(async (input) => ({

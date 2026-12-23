@@ -5,12 +5,14 @@ const workflow = readFileSync(".github/workflows/android-release.yml", "utf8");
 const ci = readFileSync(".github/workflows/check.yml", "utf8");
 const prepare = readFileSync(".github/actions/android/action.yml", "utf8");
 const [header, ...steps] = workflow.trimEnd().split("\n      - ");
-const secrets = [
+const stableSecrets = [
   "ANDROID_RELEASE_KEYSTORE",
   "ANDROID_RELEASE_STORE_PASSWORD",
   "ANDROID_RELEASE_KEY_ALIAS",
   "ANDROID_RELEASE_KEY_PASSWORD",
 ];
+const nightlySecrets = stableSecrets.map((name) => name.replace("RELEASE", "NIGHTLY"));
+const secrets = [...stableSecrets, ...nightlySecrets];
 
 test("only a called or manually dispatched release can sign, with read-only access", () => {
   expect(workflow).not.toMatch(/pull_request_target|set -x|secrets: inherit/i);
@@ -22,6 +24,9 @@ on:
         type: string
         required: true
       server-release:
+        type: boolean
+        default: false
+      nightly:
         type: boolean
         default: false
     secrets:
@@ -39,9 +44,10 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: release
+    environment: \${{ inputs.nightly && 'nightly' || 'release' }}
     env:
       SERVER_RELEASE: \${{ inputs.server-release }}
+      WHALESHARK_NIGHTLY_VERSION: \${{ inputs.nightly && inputs.version || '' }}
     steps:`);
 });
 
@@ -63,7 +69,7 @@ test("release steps use the same pinned actions as CI and only call repository s
     .toBe(`uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.server-release
         with:
-          name: server-release
+          name: server-release\${{ inputs.nightly && '-nightly' || '' }}
           path: \${{ runner.temp }}/server-release`);
   expect(steps[6]).toBe(
     "run: node scripts/android-release.ts version\n        env:\n          RELEASE_VERSION: ${{ inputs.version }}",
@@ -91,7 +97,7 @@ test("release steps use the same pinned actions as CI and only call repository s
     "android-release.ts version",
     "android-release.ts keystore",
     "android-release.ts build",
-    "verify-apk.ts apps/android/app/build/outputs/apk/release/app-release.apk apps/android/signing-certificate.txt",
+    "verify-apk.ts apps/android/app/build/outputs/apk/release/app-release.apk",
     "android-release.ts package",
     "android-release.ts clean",
   ]);
@@ -106,8 +112,8 @@ test("only the keystore and Gradle steps receive signing secrets, each by name",
       ...names.map((name) => `          ${name}: \${{ secrets.${name} }}`),
     ].join("\n");
   expect(steps.filter((step) => /\bsecrets\b/i.test(step))).toEqual([
-    withSecrets("keystore", secrets.slice(0, 1)),
-    withSecrets("build", secrets.slice(1)),
+    withSecrets("keystore", [stableSecrets[0], nightlySecrets[0]]),
+    withSecrets("build", [...stableSecrets.slice(1), ...nightlySecrets.slice(1)]),
   ]);
 });
 
