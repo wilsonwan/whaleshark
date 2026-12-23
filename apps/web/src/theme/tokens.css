@@ -96,8 +96,8 @@
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 
   --ui-scale: 1;
-  --message-scale: 1;
-  --code-scale: 1;
+  --message-size: 15px;
+  --code-size: 13px;
 
   --motion-fast: 160ms;
   --motion-panel: 190ms;
@@ -131,38 +131,6 @@
 :root[data-font="system"] {
   --font-sans: system-ui, sans-serif;
   --font-mono: ui-monospace, monospace;
-}
-
-:root[data-scale="compact"] {
-  --ui-scale: 0.92;
-}
-
-:root[data-scale="comfortable"] {
-  --ui-scale: 1.08;
-}
-
-:root[data-message-size="small"] {
-  --message-scale: 0.9;
-}
-
-:root[data-message-size="large"] {
-  --message-scale: 1.12;
-}
-
-:root[data-message-size="larger"] {
-  --message-scale: 1.25;
-}
-
-:root[data-code-size="small"] {
-  --code-scale: 0.9;
-}
-
-:root[data-code-size="large"] {
-  --code-scale: 1.12;
-}
-
-:root[data-code-size="larger"] {
-  --code-scale: 1.25;
 }
 
 :root[data-code-font="geist-mono"] {

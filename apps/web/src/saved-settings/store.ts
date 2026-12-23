@@ -78,6 +78,11 @@ export function readSavedSetting<Name extends SavedSettingName>(
   return known.value as SavedSettingValue<Name>;
 }
 
+/** The setting's value as it is stored, unchecked, or undefined when none is. */
+export function storedSetting(name: SavedSettingName): unknown {
+  return storedValue(storedText(keyOf(name)));
+}
+
 /** Keeps the value and tells every listener, also in other windows. A value not allowed is ignored. */
 export function writeSavedSetting<Name extends SavedSettingName>(
   name: Name,

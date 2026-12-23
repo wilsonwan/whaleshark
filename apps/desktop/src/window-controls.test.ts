@@ -7,7 +7,7 @@ import {
   type WindowIpc,
 } from "./window-controls";
 
-type Listener = (event: unknown) => unknown;
+type Listener = (event: unknown, value?: unknown) => unknown;
 
 function setup() {
   const listeners = new Map<string, Listener>();
@@ -18,7 +18,13 @@ function setup() {
   const windowEvents = new Map<string, () => void>();
   let maximised = false;
   const mainFrame = { name: "main frame" };
-  const webContents = { mainFrame, isDestroyed: () => false, send: vi.fn() };
+  const webContents = {
+    mainFrame,
+    isDestroyed: () => false,
+    send: vi.fn(),
+    getZoomFactor: () => 1.25,
+    setZoomFactor: vi.fn(),
+  };
   const window = {
     webContents,
     isMaximized: () => maximised,
@@ -35,7 +41,8 @@ function setup() {
   } satisfies ControlledWindow;
   const restart = vi.fn();
   installWindowControls(ipc, window, restart);
-  const send = (channel: string, event: unknown) => listeners.get(channel)!(event);
+  const send = (channel: string, event: unknown, value?: unknown) =>
+    listeners.get(channel)!(event, value);
   const own = { sender: webContents, senderFrame: mainFrame };
   return {
     window,
@@ -66,6 +73,24 @@ describe("window controls", () => {
     expect(window.unmaximize).toHaveBeenCalledOnce();
     send(windowChannels.close, own);
     expect(window.close).toHaveBeenCalledOnce();
+  });
+
+  test("zoom the window within limits, for its own page only", () => {
+    const { window, send, own } = context;
+    const { setZoomFactor } = window.webContents;
+    const question = { ...own, returnValue: undefined };
+    send(windowChannels.zoom, question);
+    expect(question.returnValue).toBe(1.25);
+    for (const factor of [0.5, 2]) {
+      send(windowChannels.setZoom, own, factor);
+      expect(setZoomFactor).toHaveBeenLastCalledWith(factor);
+    }
+    for (const factor of [0.4, 2.1, Number.NaN, "1"]) send(windowChannels.setZoom, own, factor);
+    const stranger = { ...own, senderFrame: { name: "child frame" }, returnValue: 1 };
+    send(windowChannels.setZoom, stranger, 1);
+    send(windowChannels.zoom, stranger);
+    expect(stranger.returnValue).toBeUndefined();
+    expect(setZoomFactor).toHaveBeenCalledTimes(2);
   });
 
   const strangers = {

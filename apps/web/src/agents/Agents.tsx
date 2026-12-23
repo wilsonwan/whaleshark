@@ -9,15 +9,12 @@ import {
   type Agent,
   type SessionSource,
 } from "../sessions";
-import { MachineCaption } from "../settings/MachineCaption";
 import { useScope } from "../settings/scope";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
 import { AgentMark } from "../agent-line/AgentMark";
 import { ChevronRight, Ellipsis } from "lucide-react";
 import { Badge } from "../ui/Badge";
 import { agentPreferences } from "../settings/machine-settings";
-import { TitleWriterSetting } from "../settings/TitleWriter";
-import { NewSessionAgentSetting } from "../settings/NewSessionAgent";
 import { useSetting } from "../settings/setting";
 import { settingNameMark } from "../settings/reveal";
 import { useOverlays } from "../shell/overlays";
@@ -44,11 +41,6 @@ export function AgentsPage() {
   const shown = forMachine && all ? machines.map((machine) => forMachine(machine.id)) : [source];
   return (
     <SettingsPageBody>
-      <MachineCaption leftOut={false} />
-      <SettingsGroup title="Default for new sessions">
-        <NewSessionAgentSetting />
-        <TitleWriterSetting />
-      </SettingsGroup>
       {shown.map((each) => (
         <SourceProvider key={each.routeKey ?? ""} source={each}>
           <ConnectionAgents />

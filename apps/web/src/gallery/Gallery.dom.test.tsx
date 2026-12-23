@@ -15,6 +15,7 @@ const issueComponents = [
   "Radio group",
   "Switch",
   "Segmented control",
+  "Stepper",
   "Tabs",
   "Tooltip",
   "Menu",
@@ -43,6 +44,7 @@ const rendered: Record<string, (section: HTMLElement) => Element[]> = {
   Switch: (section) => within(section).getAllByRole("switch"),
   "Segmented control": (section) =>
     within(within(section).getByRole("group", { name: "Compute device" })).getAllByRole("button"),
+  Stepper: (section) => within(section).getAllByRole("group", { name: "Sample size" }),
   Tabs: (section) => within(section).getAllByRole("tab"),
   Tooltip: (section) => [...section.querySelectorAll("[data-base-ui-tooltip-trigger]")],
   Menu: (section) => [...section.querySelectorAll('button[aria-haspopup="menu"]')],

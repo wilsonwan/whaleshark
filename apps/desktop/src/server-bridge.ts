@@ -18,7 +18,7 @@ import {
 } from "./server-channels";
 import type { LinuxHere } from "./wsl/local";
 import type { MachineServers, Machines } from "./ssh/machines";
-import { fromOwnPage, type ControlledWindow } from "./window-controls";
+import { fromOwnPage, type PageWindow } from "./window-controls";
 
 export interface ServerIpc {
   on(channel: string, listener: (event: IpcMainEvent, ...args: unknown[]) => void): unknown;
@@ -29,7 +29,7 @@ export interface ServerIpc {
 }
 
 export interface BridgedWindow {
-  webContents: ControlledWindow["webContents"] & {
+  webContents: PageWindow["webContents"] & {
     on(event: "did-navigate", listener: () => void): unknown;
   };
   isDestroyed(): boolean;

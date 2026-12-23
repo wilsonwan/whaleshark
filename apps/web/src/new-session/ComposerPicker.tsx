@@ -109,6 +109,8 @@ interface Props {
   label?: string;
   /** Shows on the button that it opens a list, as a setting does. */
   arrow?: boolean;
+  /** Looks like the other controls of a settings row. */
+  filled?: boolean;
   fast: boolean;
   ultracode?: boolean;
   toggleUltracode?: () => void;
@@ -149,6 +151,7 @@ export function ComposerPicker({
   automatic = false,
   label,
   arrow = false,
+  filled = false,
   fast,
   ultracode = false,
   toggleUltracode,
@@ -171,7 +174,7 @@ export function ComposerPicker({
   const headings = useId();
   const preferences = useSourceState()?.settings?.agentPreferences;
   const writer = !!onUseSessionAgent;
-  const pickerName = writer ? "Title writer" : "Agent and model";
+  const pickerName = writer ? "Written by" : "Agent and model";
   const offered = writer ? list : offeredAgents(list, preferences, agent?.id);
   const agents = pickerAgents(offered, agent?.id, writer);
   const current = model === null && !writer ? defaultModel(models) : findModel(models, model);
@@ -340,7 +343,10 @@ export function ComposerPicker({
           .concat(limitedMode ? `, ${modeName(limitedMode)}` : "")}
         title={provider ? `${displayTitle} · ${provider}` : undefined}
         className={cx(
-          "ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-row px-2 text-small hover:bg-hover data-popup-open:bg-hover",
+          "ml-auto flex min-w-0 max-w-full items-center gap-1.5",
+          filled
+            ? "h-8.5 rounded-full bg-control px-3.5 text-ui hover:bg-control-hover data-popup-open:bg-control-hover"
+            : "h-7 rounded-row px-2 text-small hover:bg-hover data-popup-open:bg-hover",
           apiSelected && "max-w-64!",
         )}
       >
@@ -420,7 +426,7 @@ export function ComposerPicker({
                     aria-pressed={apiSelected}
                     onClick={onUseApi}
                   >
-                    Model API
+                    Model by API key
                   </button>
                 )}
                 {agents.map((item) => (

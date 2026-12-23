@@ -1,60 +1,38 @@
+import { savedSettings } from "@whaleshark/protocol";
 import { useSavedSetting } from "../saved-settings";
-import { Monitor, Moon, Sun } from "lucide-react";
 import {
   codeFontLabels,
   codeFonts,
   fontPresetLabels,
   fontPresets,
   modeLabels,
-  modes,
-  textSizeLabels,
-  textSizePercent,
-  textSizes,
-  uiScaleLabels,
-  uiScales,
-  type UiScale,
+  nextZoom,
 } from "../theme";
+import { Select } from "../ui/SearchSelect";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { Stepper } from "../ui/Stepper";
 import { Switch } from "../ui/Switch";
 import { confirmations, type Confirmation } from "./confirmations";
-import { Select } from "../ui/SearchSelect";
-import { SidebarEntriesSetting } from "./SidebarEntriesSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { SidebarEntriesSetting } from "./SidebarEntriesSetting";
 
-const modeIcons = { system: <Monitor />, light: <Sun />, dark: <Moon /> };
-const modeOptions = modes.map((mode) => ({
+const modeOptions = (["light", "dark", "system"] as const).map((mode) => ({
   value: mode,
   label: modeLabels[mode],
-  icon: modeIcons[mode],
 }));
-
 const fontItems = fontPresets.map((font) => ({ value: font, label: fontPresetLabels[font] }));
-
-const scalePercent: Record<UiScale, number> = { compact: 92, default: 100, comfortable: 108 };
-const scaleItems = uiScales.map((scale) => ({
-  value: scale,
-  label: `${uiScaleLabels[scale]} (${scalePercent[scale]}%)`,
-}));
-
-const sizeItems = textSizes.map((size) => ({
-  value: size,
-  label: `${textSizeLabels[size]} (${textSizePercent[size]}%)`,
-}));
 const codeFontItems = codeFonts.map((font) => ({ value: font, label: codeFontLabels[font] }));
 
 export function GeneralPage() {
   const [theme, setTheme] = useSavedSetting("theme");
   const [font, setFont] = useSavedSetting("font");
-  const [scale, setScale] = useSavedSetting("interfaceSize");
-  const [messageSize, setMessageSize] = useSavedSetting("messageTextSize");
-  const [codeSize, setCodeSize] = useSavedSetting("codeTextSize");
   const [codeFont, setCodeFont] = useSavedSetting("codeFont");
   return (
     <SettingsPageBody>
-      <SettingsGroup title="Appearance">
+      <SettingsGroup title="Look">
         <SettingsRow
-          name="Colour mode"
-          description="System follows the light or dark setting of this computer."
+          name="Colours"
+          description="System follows this computer"
           control={(id) => (
             <SegmentedControl
               aria-labelledby={id}
@@ -66,53 +44,14 @@ export function GeneralPage() {
         />
         <SettingsRow
           name="Font"
-          description="The typeface for the interface, and for code unless a code font is chosen."
+          description="For the interface, and for code unless you choose another"
           control={(id) => (
             <Select
               aria-labelledby={id}
-              className="w-56"
+              className="w-auto"
               items={fontItems}
               value={font}
               onValueChange={setFont}
-            />
-          )}
-        />
-        <SettingsRow
-          name="UI scale"
-          description="The size of text and controls."
-          control={(id) => (
-            <Select
-              aria-labelledby={id}
-              className="w-56"
-              items={scaleItems}
-              value={scale}
-              onValueChange={setScale}
-            />
-          )}
-        />
-        <SettingsRow
-          name="Message text"
-          description="The size of the text of messages and of the message box."
-          control={(id) => (
-            <Select
-              aria-labelledby={id}
-              className="w-56"
-              items={sizeItems}
-              value={messageSize}
-              onValueChange={setMessageSize}
-            />
-          )}
-        />
-        <SettingsRow
-          name="Code size"
-          description="The size of code in messages, diffs, files and terminals."
-          control={(id) => (
-            <Select
-              aria-labelledby={id}
-              className="w-56"
-              items={sizeItems}
-              value={codeSize}
-              onValueChange={setCodeSize}
             />
           )}
         />
@@ -121,18 +60,21 @@ export function GeneralPage() {
           control={(id) => (
             <Select
               aria-labelledby={id}
-              className="w-56"
+              className="w-auto"
               items={codeFontItems}
               value={codeFont}
               onValueChange={setCodeFont}
             />
           )}
         />
+        <ZoomSetting />
+        <PixelSetting setting="messageTextSize" name="Message size" />
+        <PixelSetting setting="codeTextSize" name="Code size" />
       </SettingsGroup>
       <SettingsGroup title="Sidebar">
         <SidebarEntriesSetting />
       </SettingsGroup>
-      <SettingsGroup title="Confirmations">
+      <SettingsGroup title="Ask first">
         {(Object.keys(confirmations) as Confirmation[]).map((confirmation) => (
           <ConfirmationSetting key={confirmation} confirmation={confirmation} />
         ))}
@@ -141,11 +83,60 @@ export function GeneralPage() {
   );
 }
 
-function ConfirmationSetting({ confirmation }: { confirmation: Confirmation }) {
-  const [asks, setAsks] = useSavedSetting(`ask.${confirmation}`);
+function ZoomSetting() {
+  const [zoom, setZoom] = useSavedSetting("interfaceSize");
+  const { initial } = savedSettings.interfaceSize;
   return (
     <SettingsRow
-      {...confirmations[confirmation]}
+      name="Zoom"
+      description="Only on this computer"
+      control={() => (
+        <Stepper
+          name="Zoom"
+          text={`${zoom} %`}
+          smaller={nextZoom(zoom, -1)}
+          larger={nextZoom(zoom, 1)}
+          onValueChange={setZoom}
+          onReset={zoom === initial ? undefined : () => setZoom(initial)}
+        />
+      )}
+    />
+  );
+}
+
+function PixelSetting({
+  setting,
+  name,
+}: {
+  setting: "messageTextSize" | "codeTextSize";
+  name: string;
+}) {
+  const [size, setSize] = useSavedSetting(setting);
+  const { min, max, initial } = savedSettings[setting];
+  return (
+    <SettingsRow
+      name={name}
+      control={() => (
+        <Stepper
+          name={name}
+          text={`${size} px`}
+          smaller={size > min ? size - 1 : undefined}
+          larger={size < max ? size + 1 : undefined}
+          onValueChange={setSize}
+          onReset={size === initial ? undefined : () => setSize(initial)}
+        />
+      )}
+    />
+  );
+}
+
+function ConfirmationSetting({ confirmation }: { confirmation: Confirmation }) {
+  const [asks, setAsks] = useSavedSetting(`ask.${confirmation}`);
+  const { name, description } = confirmations[confirmation];
+  return (
+    <SettingsRow
+      name={name}
+      description={description}
       control={(id) => <Switch aria-labelledby={id} checked={asks} onCheckedChange={setAsks} />}
     />
   );

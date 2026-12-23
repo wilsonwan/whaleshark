@@ -11,7 +11,7 @@ import { initAppearance } from "./theme";
 import "./style.css";
 
 moveEarlierSettings();
-initAppearance();
+initAppearance(startupDesktop.zoom);
 initLayout();
 const root = document.getElementById("root");
 if (root) {

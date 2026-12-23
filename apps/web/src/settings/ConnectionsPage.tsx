@@ -29,7 +29,6 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { ForwardSetting } from "./ForwardSetting";
-import { LeftOut, MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function Detail({ term, children }: { term: string; children: ReactNode }) {
@@ -94,7 +93,7 @@ function ConnectsAs({ machine }: { machine: MachineSummary }) {
 
 function Access() {
   return (
-    <SettingsGroup title="Access" caption={<MachineScope />} note={<LeftOut />}>
+    <SettingsGroup title="Access">
       <ForwardSetting />
     </SettingsGroup>
   );

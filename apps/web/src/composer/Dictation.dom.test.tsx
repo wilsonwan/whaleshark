@@ -741,6 +741,18 @@ describe("away from its box", () => {
     expect(bar().textContent).toContain("Listening");
   });
 
+  test("the bar shows over the list of settings pages too, where a narrow window shows only that", async () => {
+    await setup();
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    await click("Dictate");
+    act(() => openSettings("general"));
+    await screen.findByRole("dialog", { name: "General" });
+    await click("All settings");
+    const list = await screen.findByRole("navigation", { name: "Settings pages" });
+    expect(list.contains(away())).toBe(true);
+    width.mockRestore();
+  });
+
   test("Stop there puts the text in its box and sends nothing, but a send asked for before goes out", async () => {
     const { tick, send } = await setup();
     await click("Dictate");

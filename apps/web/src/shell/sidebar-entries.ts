@@ -18,12 +18,11 @@ export function useSidebarEntries() {
   }, [order, forge, bots, automations]);
 }
 
-export function moveSidebarEntry(id: SidebarEntryId, by: -1 | 1) {
+/** Puts an entry in the place of another. */
+export function moveSidebarEntry(id: SidebarEntryId, target: SidebarEntryId) {
   const order = [...readSavedSetting("sidebar.order")];
-  const entries = order.filter(isEntry);
-  const neighbour = entries[entries.indexOf(id) + by];
-  if (!neighbour) return;
-  const to = order.indexOf(neighbour);
+  const to = order.indexOf(target);
+  if (id === target || to === -1) return;
   order.splice(order.indexOf(id), 1);
   order.splice(to, 0, id);
   writeSavedSetting("sidebar.order", order);

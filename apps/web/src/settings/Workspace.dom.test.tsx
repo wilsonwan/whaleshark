@@ -84,7 +84,6 @@ describe("Projects page", () => {
 
       const fresh = within(dialog).getByRole("region", { name: "New projects" });
       expect(within(fresh).getByText("What a newly added project starts with.")).toBeTruthy();
-      expect(dialog.textContent).toContain("Applies to this server");
       expect(defaultTrust(fresh).textContent).toBe("Trusted");
       await user.click(defaultTrust(fresh));
       await screen.findByRole("listbox");

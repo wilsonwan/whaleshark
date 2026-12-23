@@ -28,9 +28,19 @@ private fun shared(name: String) =
 private fun sharedValues(name: String): Set<JsonElement> =
     when (val kind = shared(name).getValue("kind")) {
         JsonPrimitive("one-of") -> shared(name).getValue("values").jsonArray.toSet()
+        JsonPrimitive("size") -> words(name).keys.map(::JsonPrimitive).toSet()
         JsonPrimitive("yes-no") -> setOf(JsonPrimitive(false), JsonPrimitive(true))
         else -> error("$name is of the kind $kind, which has no list of values")
     }
+
+private fun words(name: String) = shared(name).getValue("words").jsonObject
+
+/** The default as this phone names it: a size of the shared list has a word for it. */
+private fun sharedInitial(name: String): JsonElement? {
+    val initial = shared(name)["initial"]
+    if (shared(name)["kind"] != JsonPrimitive("size")) return initial
+    return words(name).entries.single { it.value == initial }.key.let(::JsonPrimitive)
+}
 
 /** A setting this phone and the shared list both have, in the words of the shared list. */
 private class Compared(val values: Set<JsonElement>, val initial: JsonElement)
@@ -178,7 +188,7 @@ class SavedSettingsTest {
             )
         for ((name, here) in settings) {
             assertEquals("The values of $name", sharedValues(name), here.values)
-            assertEquals("The default of $name", shared(name)["initial"], here.initial)
+            assertEquals("The default of $name", sharedInitial(name), here.initial)
         }
         assertEquals(
             "The settings compared one by one",

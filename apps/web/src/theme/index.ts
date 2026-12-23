@@ -9,12 +9,7 @@ export {
   modeLabels,
   modes,
   subscribeAppearance,
-  textSizeLabels,
-  textSizePercent,
-  textSizes,
-  type UiScale,
-  uiScaleLabels,
-  uiScales,
   useAppearance,
 } from "./appearance";
 export { showsDark, subscribeSystem, systemDark, useShowsDark } from "./scheme";
+export { nextZoom, zoomSteps } from "./zoom";

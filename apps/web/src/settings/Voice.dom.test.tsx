@@ -330,7 +330,7 @@ describe("Dictation page", () => {
       act(() => openSettings("dictation"));
       expect(
         await screen.findByText(
-          /If the title writer is Model API, the text goes to the API address in Agents/,
+          /If titles are written by the model by API key, the text goes to its address/,
         ),
       ).toBeTruthy();
     });
@@ -344,7 +344,7 @@ describe("Dictation page", () => {
       const { user } = await openPage(source);
       expect(
         screen.getByText(
-          /the title writer \(or the session's agent when no title writer is set\) may receive each piece of text/,
+          /the agent that writes titles \(or the session's agent when none is set\) may receive each piece of text/,
         ),
       ).toBeTruthy();
       expect(toggle().getAttribute("aria-checked")).toBe("false");

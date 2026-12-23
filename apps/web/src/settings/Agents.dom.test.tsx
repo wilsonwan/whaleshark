@@ -178,8 +178,8 @@ describe("Agents and agent tools", () => {
     const popup = () => within(screen.getByRole("dialog", { name: "Agent and model" }));
 
     async function settingsPage() {
-      act(() => openSettings("agents"));
-      return within(await screen.findByRole("dialog", { name: "Agents" }));
+      act(() => openSettings("sessions"));
+      return within(await screen.findByRole("dialog", { name: "Sessions" }));
     }
 
     const writers = [
@@ -188,7 +188,7 @@ describe("Agents and agent tools", () => {
       agent("offline", "Offline", { canWriteTitles: true, state: "missing" }),
       agent("older", "Older"),
     ];
-    const writerPopup = () => within(screen.getByRole("dialog", { name: "Title writer" }));
+    const writerPopup = () => within(screen.getByRole("dialog", { name: "Written by" }));
     const each = "Each session's agent";
 
     function renderWriters(
@@ -249,12 +249,12 @@ describe("Agents and agent tools", () => {
     test("the model API is chosen independently of setup and never appears as the session agent", async () => {
       const { user, update } = app(null, writers);
       const page = await settingsPage();
-      await user.click(await page.findByRole("button", { name: `Title writer, ${each}` }));
-      await user.click(writerPopup().getByRole("button", { name: "Model API" }));
+      await user.click(await page.findByRole("button", { name: `Written by, ${each}` }));
+      await user.click(writerPopup().getByRole("button", { name: "Model by API key" }));
       expect(update).toHaveBeenLastCalledWith({ titleWriter: "api" });
       await user.keyboard("{Escape}");
-      expect(page.getByRole("button", { name: "Title writer, Model API" })).toBeTruthy();
-      expect(page.getByText("Set up a model API connection.").getAttribute("role")).toBe("status");
+      expect(page.getByRole("button", { name: "Written by, Model by API key" })).toBeTruthy();
+      expect(page.getByText("Set up the model by API key.").getAttribute("role")).toBe("status");
     });
 
     const clickButton = async (name: string) =>
@@ -314,13 +314,13 @@ describe("Agents and agent tools", () => {
       await source.updateSettings({ titleApi: { ...endpoint, model: "sample" } });
       const page = await settingsPage();
       expect((await page.findByText(/Anthropic needs a key/)).getAttribute("role")).toBe("status");
-      await clickButton("Edit connection…");
+      await clickButton("Edit…");
       expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
       await clickButton("Add key");
       typeField("API key", "sample-key");
       await clickButton("Save");
       await page.findByText(/Key set\./);
-      expect(page.getByText(/Session text for titles/).hasAttribute("role")).toBe(false);
+      expect(page.getByText(/Session text goes to/).hasAttribute("role")).toBe(false);
     });
 
     test.each(["reconnected", "empty field"])(
@@ -374,14 +374,14 @@ describe("Agents and agent tools", () => {
       await source.updateSettings({ titleApi: api });
       await source.setTitleKey({ kind: api.kind, address, key: "sample-key" });
       const page = await settingsPage();
-      await clickButton("Edit connection…");
+      await clickButton("Edit…");
       expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
       await clickButton("Local");
       await clickButton("Save");
       await clickButton("Save changes");
       await page.findByText(/deleted the saved key/);
-      await clickButton("Edit connection…");
-      const form = within(screen.getByRole("dialog", { name: /Model API on/ }));
+      await clickButton("Edit…");
+      const form = within(screen.getByRole("dialog", { name: /Model by API key on/ }));
       expect(form.getByText(/deleted the saved key/)).toBeTruthy();
       typeField("Model", "sample-large");
       await clickButton("Save");
@@ -402,12 +402,12 @@ describe("Agents and agent tools", () => {
       expect(setKey).not.toHaveBeenCalled();
       expect(update).not.toHaveBeenCalled();
       await clickButton("Save");
-      await screen.findByRole("button", { name: "Title writer, Model API · private/sample" });
+      await screen.findByRole("button", { name: "Written by, Model by API key · private/sample" });
       expect(setKey).toHaveBeenCalledExactlyOnceWith({ ...endpoint, key: "sample-key" });
       expect(update).toHaveBeenCalledBefore(setKey);
       expect(document.body.innerHTML).not.toContain("sample-key");
       expect(JSON.stringify(source.getState())).not.toContain("sample-key");
-      await clickButton("Edit connection…");
+      await clickButton("Edit…");
       expect(screen.getByText("Key set")).toBeTruthy();
       typeField("Address", `${address}/other`);
       await clickButton("Save");
@@ -415,14 +415,14 @@ describe("Agents and agent tools", () => {
       expect(update).toHaveBeenCalledTimes(1);
       await clickButton("Save changes");
       await screen.findByText(/Anthropic needs a key/);
-      await clickButton("Edit connection…");
+      await clickButton("Edit…");
       expect(screen.getByText("Key not set")).toBeTruthy();
       await clickButton("Remove connection…");
       expect(screen.getByRole("alert").textContent).toContain("also deletes its key");
       expect(update).toHaveBeenCalledTimes(2);
       await clickButton("Remove connection");
       expect(update).toHaveBeenLastCalledWith({ titleApi: null });
-      await screen.findByText("Set up a model API connection.");
+      await screen.findByText("Set up the model by API key.");
     });
 
     test("a refused save does not send the key and cancelling clears the password", async () => {
@@ -453,13 +453,13 @@ describe("Agents and agent tools", () => {
       const replace = vi.spyOn(source, "setTitleKey");
       const remove = vi.spyOn(source, "removeTitleKey");
       await settingsPage();
-      await clickButton("Edit connection…");
+      await clickButton("Edit…");
       await clickButton("Replace key");
       typeField("API key", "second");
       expect(replace).not.toHaveBeenCalled();
       await clickButton("Save");
       expect(replace).toHaveBeenCalledExactlyOnceWith({ ...endpoint, key: "second" });
-      await clickButton("Edit connection…");
+      await clickButton("Edit…");
       await clickButton("Remove key");
       expect(remove).not.toHaveBeenCalled();
       await clickButton("Save");
@@ -472,9 +472,9 @@ describe("Agents and agent tools", () => {
       const { local, remote } = renderWriters("api");
       const other = vi.spyOn(remote, "updateSettings");
       const otherKey = vi.spyOn(remote, "setTitleKey");
-      expect(screen.getByText(/harbor: Model API — Set up/)).toBeTruthy();
+      expect(screen.getByText(/harbor: Model by API key — Set up/)).toBeTruthy();
       await clickButton("Set up…");
-      expect(screen.getByRole("dialog", { name: "Model API on desk" })).toBeTruthy();
+      expect(screen.getByRole("dialog", { name: "Model by API key on desk" })).toBeTruthy();
       typeField("Address", address);
       typeField("Model", "example");
       await clickButton("Add key");
@@ -503,7 +503,7 @@ describe("Agents and agent tools", () => {
       expect(screen.getByText(`desk: ${each}`)).toBeTruthy();
       const problem = await screen.findByText("harbor: Harbor agent — cannot write titles.");
       expect(screen.getAllByRole("status")).toEqual([problem]);
-      fireEvent.click(screen.getByRole("button", { name: "Title writer, Mixed" }));
+      fireEvent.click(screen.getByRole("button", { name: "Written by, Mixed" }));
       expect(await writerPopup().findByRole("button", { name: "Offline" })).toBeTruthy();
       expect(writerPopup().queryByRole("button", { name: "Remote writer" })).toBeNull();
     });
@@ -540,7 +540,7 @@ describe("Agents and agent tools", () => {
             <TitleWriterSetting />
           </SourceProvider>,
         );
-        await screen.findByRole("button", { name: "Title writer, Codex" });
+        await screen.findByRole("button", { name: "Written by, Codex" });
         if (reason)
           expect(screen.getByRole("status").textContent).toBe(
             `Codex cannot run on this server: ${reason}`,
@@ -557,21 +557,21 @@ describe("Agents and agent tools", () => {
         { agent: "offline", model: null, thinkingLevel: null },
       );
       const page = await settingsPage();
-      await user.click(await page.findByRole("button", { name: "Title writer, Offline" }));
+      await user.click(await page.findByRole("button", { name: "Written by, Offline" }));
       expect(writerPopup().queryByRole("searchbox")).toBeNull();
     });
 
     test("the title writer offers only capable agents and saves explicit choices without fast mode", async () => {
       const { user, update } = app(null, writers, { codex: { startWith: "large" } });
       const page = await settingsPage();
-      const trigger = await page.findByRole("button", { name: `Title writer, ${each}` });
+      const trigger = await page.findByRole("button", { name: `Written by, ${each}` });
       expect(page.queryByText(/Shown for /)).toBeNull();
       await user.click(trigger);
       const dialog = writerPopup();
       await dialog.findByRole("button", { name: "Codex" });
       expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual([
         each,
-        "Model API",
+        "Model by API key",
         "Codex",
         "Offline",
       ]);
@@ -581,7 +581,7 @@ describe("Agents and agent tools", () => {
       expect(update).toHaveBeenLastCalledWith({ titleWriter: own });
       const model = await dialog.findByRole("button", { name: "Large Default" });
       expect(trigger.textContent).toBe("Codex");
-      expect(trigger.getAttribute("aria-label")).toBe("Title writer, Codex");
+      expect(trigger.getAttribute("aria-label")).toBe("Written by, Codex");
       expect(dialog.queryByRole("slider")).toBeNull();
       await user.click(model);
       expect(update).toHaveBeenLastCalledWith({ titleWriter: { ...own, model: "large" } });
@@ -592,7 +592,7 @@ describe("Agents and agent tools", () => {
         titleWriter: { agent: "codex", model: "large", thinkingLevel: "high" },
       });
       expect(trigger.textContent).toMatch(/^Codex · Large\s*High$/);
-      expect(trigger.getAttribute("aria-label")).toBe("Title writer, Codex · Large High");
+      expect(trigger.getAttribute("aria-label")).toBe("Written by, Codex · Large High");
       await user.click(dialog.getByRole("button", { name: "Agent's own choice" }));
       expect(update).toHaveBeenLastCalledWith({ titleWriter: own });
       await user.click(dialog.getByRole("button", { name: each }));
@@ -607,7 +607,7 @@ describe("Agents and agent tools", () => {
       const page = await settingsPage();
       expect(await page.findByText(`${name} — cannot write titles.`)).toBeTruthy();
       expect(update).not.toHaveBeenCalled();
-      await user.click(page.getByRole("button", { name: `Title writer, ${name}` }));
+      await user.click(page.getByRole("button", { name: `Written by, ${name}` }));
       await user.click(writerPopup().getByRole("button", { name: each }));
       expect(update).toHaveBeenCalledExactlyOnceWith({ titleWriter: null });
     });
@@ -617,11 +617,11 @@ describe("Agents and agent tools", () => {
       const message = "This agent cannot write titles.";
       update.mockResolvedValueOnce(failed(message));
       const page = await settingsPage();
-      await user.click(await page.findByRole("button", { name: `Title writer, ${each}` }));
+      await user.click(await page.findByRole("button", { name: `Written by, ${each}` }));
       await user.click(await writerPopup().findByRole("button", { name: "Codex" }));
       await user.keyboard("{Escape}");
       expect(await page.findByText(message)).toBeTruthy();
-      expect(page.getByRole("button", { name: `Title writer, ${each}` })).toBeTruthy();
+      expect(page.getByRole("button", { name: `Written by, ${each}` })).toBeTruthy();
     });
 
     async function send(user: User, text: string) {
@@ -638,7 +638,7 @@ describe("Agents and agent tools", () => {
       const trigger = await page.findByRole("button", {
         name: /Agent and model, Claude Code Opus Low/,
       });
-      expect(page.getByText(/Chosen automatically\./)).toBeTruthy();
+      expect(page.getByText(/Chosen automatically/)).toBeTruthy();
       expect(page.queryByRole("button", { name: "Use automatic" })).toBeNull();
       await user.click(trigger);
       expect(popup().queryByRole("button", { name: "Ultracode" })).toBeNull();
@@ -659,7 +659,7 @@ describe("Agents and agent tools", () => {
       expect(popup().getByRole("button", { name: "Small" }).getAttribute("aria-pressed")).toBe(
         "true",
       );
-      expect(popup().queryByRole("button", { name: "Model API" })).toBeNull();
+      expect(popup().queryByRole("button", { name: "Model by API key" })).toBeNull();
       expect(popup().getByRole("button", { name: "Large Default" })).toBeTruthy();
       await user.keyboard("{Escape}");
       await send(user, "First");
@@ -686,7 +686,7 @@ describe("Agents and agent tools", () => {
       expect(page.queryByText(/Chosen automatically/)).toBeNull();
       await user.click(page.getByRole("button", { name: "Use automatic" }));
       expect(update).toHaveBeenCalledExactlyOnceWith({ newSessionAgent: null });
-      expect(await page.findByText(/Chosen automatically\./)).toBeTruthy();
+      expect(await page.findByText(/Chosen automatically/)).toBeTruthy();
       expect(page.queryByRole("button", { name: "Use automatic" })).toBeNull();
     });
 
@@ -731,14 +731,13 @@ describe("Sessions page", () => {
     return { ...rendered, dialog, group };
   }
 
-  const mode = (group: HTMLElement) =>
-    within(group).getByRole("combobox", { name: "Default permission mode" });
+  const mode = (group: HTMLElement) => within(group).getByRole("combobox", { name: "Permissions" });
 
-  test("the default permission mode comes first, lists the four modes, and shows a choice once the source reports it", async () => {
+  test("Permissions follows the agent and model, lists the four modes, and shows a choice once the source reports it", async () => {
     const source = createMockSource({
       projects: [],
       sessions: [],
-      settings: { defaultPermissionMode: "accept-edits", defaultProjectTrust: "trusted" },
+      settings: { ...sampleSettings, defaultPermissionMode: "accept-edits" },
     });
     const real = source.updateSettings.bind(source);
     const update = vi.spyOn(source, "updateSettings");
@@ -754,14 +753,10 @@ describe("Sessions page", () => {
       within(dialog)
         .getAllByRole("heading", { level: 3 })
         .map((heading) => heading.textContent),
-    ).toEqual(["New sessions", "Power", "Composer", "When a limit stops a turn"]);
-    expect(
-      within(group).getByText(
-        "New sessions start in this mode, or in the nearest mode their agent offers.",
-      ),
-    ).toBeTruthy();
+    ).toEqual(["New sessions", "When a limit stops an agent", "Titles and branch names", "Power"]);
+    expect(within(group).getByText("What a new session may do without asking")).toBeTruthy();
     expect(within(group).queryByText(/to change this setting/)).toBeNull();
-    expect(dialog.textContent).toContain("Applies to this server");
+    expect(within(dialog).queryByRole("combobox", { name: "Applies to" })).toBeNull();
     expect(mode(group).textContent).toBe("Accept edits");
     await user.click(mode(group));
     await screen.findByRole("listbox");
@@ -782,16 +777,16 @@ describe("Sessions page", () => {
     expect(mode(group).textContent).toBe("plan");
   });
 
-  test("the limit switches and Suggest next prompt each save on their own, and a failed write shows", async () => {
+  test("the limit switches and Suggest the next message each save on their own, and a failed write shows", async () => {
     const source = createMockSource({ projects: [project("p1")], sessions: [session("abc")] });
     const pending = deferred<Outcome<void>>();
     const write = vi.spyOn(source, "updateSettings").mockReturnValueOnce(pending.promise);
     const { user } = renderApp({ source });
     await act(async () => openSettings("sessions"));
     const page = within(screen.getByRole("dialog", { name: "Sessions" }));
-    expect(page.getByRole("heading", { name: "When a limit stops a turn" })).toBeTruthy();
-    const continuation = page.getByRole("switch", { name: "Continue after the limit resets" });
-    const snooze = page.getByRole("switch", { name: "Snooze until the limit resets" });
+    expect(page.getByRole("heading", { name: "When a limit stops an agent" })).toBeTruthy();
+    const continuation = page.getByRole("switch", { name: "Continue when the limit resets" });
+    const snooze = page.getByRole("switch", { name: "Snooze the session until then" });
     expect(continuation.getAttribute("aria-checked")).toBe("false");
     await user.click(continuation);
     expect(continuation.getAttribute("aria-disabled")).toBe("true");
@@ -806,11 +801,10 @@ describe("Sessions page", () => {
     await user.click(continuation);
     expect(continuation.getAttribute("aria-checked")).toBe("true");
     expect(page.queryByText("Write failed")).toBeNull();
-    expect(page.getByRole("heading", { name: "Composer" })).toBeTruthy();
-    const suggest = page.getByRole("switch", { name: "Suggest next prompt" });
+    const suggest = page.getByRole("switch", { name: "Suggest the next message" });
     expect(suggest.getAttribute("aria-checked")).toBe("true");
-    expect(page.getByText(/each suggestion counts toward usage/u)).toBeTruthy();
-    expect(page.getByText(/for Codex each one is an extra small request/u)).toBeTruthy();
+    expect(page.getByText(/With Codex, each one costs a little usage/u)).toBeTruthy();
+    expect(page.getByText("Up to three times in a row")).toBeTruthy();
     await user.click(suggest);
     expect(write).toHaveBeenLastCalledWith({ promptSuggestions: false });
     const awake = page.getByRole("switch", { name: "Keep awake while an agent works" });
