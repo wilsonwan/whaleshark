@@ -126,5 +126,7 @@ object ProtocolLimits {
     const val VISUAL_CHECK_DEADLINE_MS = 10_000L
     const val MAX_PAGE_HTML_BYTES = 4 * 1024 * 1024
     const val MAX_PAGE_TITLE_LENGTH = 120
+    /** With the newest. */
+    const val MAX_PAGE_VERSIONS = 10
     const val MAX_PAGES_PER_SESSION = 50
 }

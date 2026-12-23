@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonElement
 
 data class PageRecord(
     val id: String,
@@ -9,12 +10,21 @@ data class PageRecord(
     val removed: Boolean,
     val createdAt: Long,
     val updatedAt: Long,
+    /** Null from a server that keeps only the newest version. */
+    val version: Long? = null,
+    val versions: Int? = null,
 )
 
 data class PageRead(val page: PageRecord, val html: String)
 
 internal val pageId = Regex("[A-Za-z0-9-]{1,64}")
 private val invalidTitle = Regex("""[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]""")
+
+private fun readPageVersion(value: JsonElement, path: String): Long {
+    val version = readCount(value, path)
+    if (version == 0L) invalid(path, "expected a page version from 1")
+    return version
+}
 
 internal fun readPageItem(f: Fields, key: String): ItemContent.Page {
     val id = f.string(key)
@@ -23,7 +33,18 @@ internal fun readPageItem(f: Fields, key: String): ItemContent.Page {
     if (invalidTitle.containsMatchIn(title)) invalid(f.at("title"), "invalid page title")
     val size = f.count("size")
     if (size > Limits.MAX_PAGE_HTML_BYTES) invalid(f.at("size"), "page too large")
-    return ItemContent.Page(id, title, size.toInt(), f.boolean("removed"))
+    return ItemContent.Page(
+        id,
+        title,
+        size.toInt(),
+        f.boolean("removed"),
+        f.optional("version", ::readPageVersion),
+        f.optional("versions") { value, path ->
+            val versions = readPageVersion(value, path)
+            if (versions > Limits.MAX_PAGE_VERSIONS) invalid(path, "too many page versions")
+            versions.toInt()
+        },
+    )
 }
 
 internal fun readPageRecord(f: Fields): PageRecord {
@@ -35,6 +56,8 @@ internal fun readPageRecord(f: Fields): PageRecord {
         item.removed,
         f.count("createdAt"),
         f.count("updatedAt"),
+        item.version,
+        item.versions,
     )
 }
 

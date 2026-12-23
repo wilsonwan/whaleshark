@@ -98,7 +98,8 @@ test("the largest page survives a restart, and both forms of a given secret are 
     expect(secretPage).toMatchObject({ title, size });
     expect(items).toContainEqual(expect.objectContaining({ page: secretPage.id, title, size }));
     expect(outcomes[1 - index]?.outcome).toBe(
-      "result: " + JSON.stringify({ page: secretPage.id, title, size, replaced: false }),
+      "result: " +
+        JSON.stringify({ page: secretPage.id, title, size, replaced: false, version: 1 }),
     );
     expect(
       await client.client.call("pages.read", { session: secretSession, page: secretPage.id }),

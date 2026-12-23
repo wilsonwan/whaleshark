@@ -970,6 +970,7 @@ function serverHandlers(
     "browser.announce": (params, call) => browser.announce(params, call.requester),
     "pages.list": (params) => sessions.pages.list(params),
     "pages.read": (params) => sessions.pages.read(params),
+    "pages.restore": (params) => sessions.pages.restore(params),
     "attachments.upload": (params, call) =>
       attachments.upload(
         { ...params, audio: params.audio === true && !!call.features?.includes(audioFeature) },

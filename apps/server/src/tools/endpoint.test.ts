@@ -256,6 +256,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
     askForApproval: vi.fn(async () => ({ request: "request", allows: false })),
     askForSecret: vi.fn(),
     findPage: vi.fn(),
+    readPage: vi.fn(),
     showPage: vi.fn(),
   };
   const change = vi.fn();

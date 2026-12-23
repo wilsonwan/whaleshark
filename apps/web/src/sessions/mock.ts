@@ -19,6 +19,7 @@ import {
   maxHandoverLength,
   maxMessageAttachments,
   maxPagesPerSession,
+  maxPageVersions,
   maxSnoozeMs,
   sessionsSendParamsSchema,
   sessionsStopSubagentParamsSchema,
@@ -210,6 +211,18 @@ export interface MockOptions {
 
 /** The most sessions that are not archived, as the server holds. */
 export const maxSessions = 2000;
+
+function pageRecord({
+  page,
+  title,
+  size,
+  removed,
+  version,
+  versions,
+  time,
+}: Extract<TimelineItem, { kind: "page" }>) {
+  return { id: page, title, size, removed, version, versions, createdAt: time, updatedAt: time };
+}
 
 export const mockArchivedPageSize = 20;
 
@@ -1735,16 +1748,23 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
             .items.filter((item) => item.kind === "page")
             .slice(-maxPagesPerSession)
             .reverse()
-            .map(({ page, title, size, removed, time }) => ({
-              id: page,
-              title,
-              size,
-              removed,
-              createdAt: time,
-              updatedAt: time,
-            })),
+            .map(pageRecord),
         ),
       );
+    },
+    restorePage(session, page, version) {
+      const item = timeline(session).items.find(
+        (item) => item.kind === "page" && item.page === page,
+      );
+      if (item?.kind !== "page" || !item.version || !item.versions || version > item.version)
+        return Promise.resolve(failed("This version is not kept any more.", errorCode.notFound));
+      const restored = {
+        ...item,
+        version: item.version + 1,
+        versions: Math.min(item.versions + 1, maxPageVersions),
+      };
+      write(session, restored);
+      return Promise.resolve(ok(pageRecord(restored)));
     },
     fetchTimeline(session, before) {
       const result = page(session, before);

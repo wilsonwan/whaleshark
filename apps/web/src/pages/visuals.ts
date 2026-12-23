@@ -19,11 +19,20 @@ interface Summary {
   title: string;
   rev?: number;
   removed: boolean;
+  version?: number;
+  versions?: number;
 }
 
 export type Place = "reply" | "beside" | "full";
 
 export interface Visual extends Summary {
+  /** The earlier version the person looks at. Without it, the newest shows. */
+  earlier?: number;
+  /** The title of the newest version, while `title` is that of the version that shows. */
+  newestTitle: string;
+  /** Why going back to an earlier version did not work. */
+  problem?: string;
+  goingBack?: boolean;
   /** The tab it has in the side panel while it is beside the conversation. */
   value: ToolsTab;
   used: number;
@@ -62,6 +71,11 @@ const readyMs = 60;
 
 export const visualName = (title: string) => "Visual: " + plainText(title);
 
+/** Which of its versions a visual shows, counted from the oldest one that is kept. */
+export function placeOfVersion({ version = 1, versions = 1, earlier = version }: Visual) {
+  return { place: earlier - (version - versions), versions };
+}
+
 const live = (visual: Visual) =>
   visual.status.state === "loading" || visual.status.state === "ready";
 const failed = (visual: Visual) =>
@@ -89,6 +103,7 @@ export class Visuals {
   #used = 0;
   #ranking: ReturnType<typeof setTimeout> | undefined;
   #attached = false;
+  #source: SessionSource | undefined;
   /** Whether the side panel was opened only to show a visual. */
   #openedPanel = false;
   private readonly raw: string;
@@ -145,6 +160,7 @@ export class Visuals {
     if (held) return held;
     const visual: Visual = {
       ...summary,
+      newestTitle: summary.title,
       value: `page:${JSON.stringify([this.machine, this.session, summary.page])}`,
       used: 0,
       status: { state: summary.removed ? "removed" : "idle" },
@@ -205,7 +221,8 @@ export class Visuals {
     this.#release(visual);
     const { machine } = this;
     const session = this.raw;
-    visual.key = { machine, session, page: visual.page, load: ++serial, rev: visual.rev };
+    const { page, rev, earlier: version } = visual;
+    visual.key = { machine, session, page, load: ++serial, rev, version };
     visual.status = { state: "loading" };
     this.desktop.open(visual.key);
     this.desktop.whole(visual.key, this.#placeOf(visual) !== "reply");
@@ -234,7 +251,8 @@ export class Visuals {
     const visual = this.hold(summary);
     if (summary.rev !== undefined) this.#update(visual, summary, true);
     else {
-      visual.title = summary.title;
+      visual.newestTitle = summary.title;
+      if (visual.earlier === undefined) visual.title = summary.title;
       if (
         visual.removed ||
         visual.status.state === "removed" ||
@@ -300,13 +318,66 @@ export class Visuals {
   #update(visual: Visual, item: Summary, snapshot: boolean) {
     if (item.rev === undefined || item.rev <= (visual.rev ?? 0)) return;
     const firstRevision = visual.rev === undefined;
-    visual.title = item.title;
-    visual.surface?.rename(visualName(item.title));
+    const { version: newest } = visual;
+    const shown = visual.earlier;
+    visual.newestTitle = item.title;
     visual.rev = item.rev;
     visual.removed = item.removed;
+    visual.version = item.version;
+    visual.versions = item.versions;
+    this.#keepToVersions(visual);
+    if (visual.earlier === undefined) this.#rename(visual, item.title);
     if (snapshot && firstRevision && failed(visual) && !item.removed) return;
+    const sameVersion =
+      visual.earlier === undefined
+        ? shown === undefined && newest !== undefined && newest === item.version
+        : visual.earlier === shown;
+    if (sameVersion && !item.removed && live(visual)) return;
     this.#reset(visual);
     this.#rankSoon();
+  }
+  #rename(visual: Visual, title: string) {
+    visual.title = title;
+    visual.surface?.rename(visualName(title));
+  }
+  /** Moves on from a version that is not kept any more, to the oldest one that is. */
+  #keepToVersions(visual: Visual) {
+    const { version = 1, versions = 1, earlier } = visual;
+    if (earlier === undefined) return;
+    const oldest = version - versions + 1;
+    if (visual.removed || oldest >= version) visual.earlier = undefined;
+    else visual.earlier = Math.max(earlier, oldest);
+  }
+  /** Shows the version before or after the one that shows. */
+  step(visual: Visual, by: -1 | 1) {
+    const { version } = visual;
+    const { place, versions } = placeOfVersion(visual);
+    if (version === undefined || place + by < 1 || place + by > versions) return;
+    const next = (visual.earlier ?? version) + by;
+    visual.earlier = next === version ? undefined : next;
+    visual.problem = undefined;
+    if (visual.earlier === undefined) this.#rename(visual, visual.newestTitle);
+    this.load(visual);
+  }
+  /** Makes the earlier version that shows the newest. The page keeps running, as it is the same. */
+  async goBack(visual: Visual) {
+    const { earlier } = visual;
+    if (earlier === undefined || !this.#source || visual.goingBack) return;
+    visual.goingBack = true;
+    visual.problem = undefined;
+    this.#publish();
+    const outcome = await this.#source.restorePage(this.session, visual.page, earlier);
+    visual.goingBack = false;
+    if (outcome.ok) {
+      const { title, version, versions } = outcome.value;
+      if ((visual.version ?? 0) <= (version ?? 0)) {
+        visual.newestTitle = title;
+        visual.version = version;
+        visual.versions = versions;
+        if (visual.earlier === earlier) visual.earlier = undefined;
+      }
+    } else visual.problem = outcome.failure.message;
+    this.#publish();
   }
   #changed(item: TimelineItem, snapshot = false) {
     if (item.kind !== "page") return;
@@ -315,6 +386,7 @@ export class Visuals {
   }
   attach(source: SessionSource) {
     this.#attached = true;
+    this.#source = source;
     selectToolsTab(this.selected);
     const unselect = subscribeToolsTab(() => {
       this.selected = getToolsTab();
@@ -342,7 +414,9 @@ export class Visuals {
         for (const visual of this.#visuals.values()) {
           const item = items.get(visual.page);
           const waits = failed(visual) && visual.status.state !== "error";
-          const current = visual.status.state === "ready" && (!item || item.rev === visual.rev);
+          const current =
+            visual.status.state === "ready" &&
+            (!item || item.rev === visual.rev || visual.earlier !== undefined);
           if (!waits && !current) {
             visual.rev = undefined;
             visual.removed = false;
@@ -380,7 +454,7 @@ export class Visuals {
           break;
         case "ready":
           visual.status = event;
-          if (event.title !== undefined) visual.title = event.title;
+          if (event.title !== undefined) this.#rename(visual, event.title);
           visual.height.content = event.height;
           this.#remeasureSoon(visual, event.height ? readyMs : echoMs);
           break;
@@ -397,12 +471,22 @@ export class Visuals {
         case "error":
           this.#release(visual);
           visual.status = event;
+          if (
+            visual.earlier !== undefined &&
+            event.state === "error" &&
+            event.code === "not_found"
+          ) {
+            visual.earlier = undefined;
+            this.#rename(visual, visual.newestTitle);
+            this.load(visual);
+          }
       }
       this.#publish();
     });
     this.#rankSoon();
     return () => {
       this.#attached = false;
+      this.#source = undefined;
       clearTimeout(this.#ranking);
       unwatch();
       unlayout();

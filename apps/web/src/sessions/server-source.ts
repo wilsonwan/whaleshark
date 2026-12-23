@@ -1712,6 +1712,8 @@ export function createServerSource(
     },
     setAgentSecret: (agent, name, value) => call("agents.setSecret", { agent, name, value }, done),
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
+    restorePage: (session, page, version) =>
+      call("pages.restore", { session, page, version }, (result) => result.page),
     fetchTimeline: async (session, before) => {
       const outcome = await ask(
         "timeline.fetch",

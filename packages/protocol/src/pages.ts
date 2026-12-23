@@ -28,5 +28,13 @@ export const pagesListResultSchema = z.object({
   pages: z.array(pageSchema).max(maxPagesPerSession),
 });
 
-export const pagesReadParamsSchema = z.object({ session: entityIdSchema, page: pageIdSchema });
+export const pagesReadParamsSchema = z.object({
+  session: entityIdSchema,
+  page: pageIdSchema,
+  /** Left out, it is the newest. */
+  version: z.int().min(1).optional(),
+});
 export const pagesReadResultSchema = z.object({ page: pageSchema, html: pageHtmlSchema });
+
+export const pagesRestoreParamsSchema = pagesReadParamsSchema.required();
+export const pagesRestoreResultSchema = z.object({ page: pageSchema });

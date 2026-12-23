@@ -524,6 +524,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   setMode: (session: string, mode: PermissionMode) => Promise<Outcome<void>>;
 
   listPages: (session: string) => Promise<Outcome<Page[]>>;
+  /** Makes an earlier version of a page the newest one again, as a new version. Gives the page. */
+  restorePage: (session: string, page: string, version: number) => Promise<Outcome<Page>>;
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of
     all when it is missing. The fetch is the truth.

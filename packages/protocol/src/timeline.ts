@@ -143,6 +143,8 @@ export const maxWrittenLength = 10_000;
 export const maxNoticeLength = 4000;
 export const maxPageHtmlBytes = 4 * 1024 * 1024;
 export const maxPageTitleLength = 120;
+/** The most versions of one page that are kept, with the newest. */
+export const maxPageVersions = 10;
 
 export const pageIdSchema = z
   .string()
@@ -161,6 +163,10 @@ export const pageItemSchema = z.object({
   title: pageTitleSchema,
   size: z.int().min(0).max(maxPageHtmlBytes),
   removed: z.boolean(),
+  /** The number of this version. The first is 1, and a number is never used again. */
+  version: z.int().min(1).optional(),
+  /** How many versions are kept: the newest, and those right before it without a gap. */
+  versions: z.int().min(1).max(maxPageVersions).optional(),
 });
 
 /** A request's id: 1 to 64 ASCII letters, digits and hyphens, made by the server. */

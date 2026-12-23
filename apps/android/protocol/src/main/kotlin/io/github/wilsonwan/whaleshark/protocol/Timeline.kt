@@ -27,8 +27,16 @@ sealed interface ItemContent {
 
     data class Notice(val text: String) : ItemContent
 
-    data class Page(val page: String, val title: String, val size: Int, val removed: Boolean) :
-        ItemContent
+    data class Page(
+        val page: String,
+        val title: String,
+        val size: Int,
+        val removed: Boolean,
+        /** Null from a server that keeps only the newest version. */
+        val version: Long? = null,
+        /** The newest and those right before it. */
+        val versions: Int? = null,
+    ) : ItemContent
 
     data class Agent(
         val author: String,

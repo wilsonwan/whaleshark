@@ -2076,6 +2076,8 @@ const page = {
   createdAt: at + 75,
   updatedAt: at + 76,
   removed: false,
+  version: 3,
+  versions: 3,
 };
 const pageItem = {
   ...envelope(75, 76),
@@ -2084,6 +2086,8 @@ const pageItem = {
   title: page.title,
   size: page.size,
   removed: page.removed,
+  version: page.version,
+  versions: page.versions,
 };
 
 const moveToWorktree = {
@@ -2835,8 +2839,19 @@ const pagesList = {
 };
 
 const pagesRead = {
-  params: [{ session: sessionId, page: page.id }],
-  result: [{ page, html: pageHtml }],
+  params: [
+    { session: sessionId, page: page.id },
+    { session: sessionId, page: page.id, version: 2 },
+  ],
+  result: [
+    { page, html: pageHtml },
+    { page: { ...page, version: 2, updatedAt: at + 75 }, html: pageHtml },
+  ],
+};
+
+const pagesRestore = {
+  params: [{ session: sessionId, page: page.id, version: 2 }],
+  result: [{ page: { ...page, version: 4, versions: 4 } }],
 };
 
 const attachmentsUpload = {
@@ -4747,6 +4762,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
+    ...requests("pages.restore", 1215, pagesRestore.params),
     ...requests("usage.limits", 1780, usageLimits.params),
     ...requests("usage.spendReset", 1782, usageSpendReset.params),
     ...requests("usage.report", 1370, usageReport.params),
@@ -4911,6 +4927,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     refusal(1709, "forge_no_permission", "This GitHub sign-in may not do that in this repository."),
     ...replies(1200, pagesList.result),
     ...replies(1210, pagesRead.result),
+    ...replies(1215, pagesRestore.result),
     ...replies(1780, usageLimits.result),
     ...replies(1782, usageSpendReset.result),
     refusal(1783, "failed", "The agent has no banked resets"),
@@ -5921,6 +5938,7 @@ export const methodExamples: Record<
   "attachments.read": attachmentsRead,
   "pages.list": pagesList,
   "pages.read": pagesRead,
+  "pages.restore": pagesRestore,
   "browser.announce": announce,
   "usage.limits": usageLimits,
   "usage.spendReset": usageSpendReset,

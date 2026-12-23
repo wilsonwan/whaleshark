@@ -271,6 +271,26 @@ test("migration 38 names the last three agents each session had before its prese
   expect(store.session("plain")).not.toHaveProperty("earlierAgents");
 });
 
+test("migration 39 makes what each page holds its first version", () => {
+  const db = databaseAt(38);
+  db.exec(`
+    INSERT INTO projects (id, name, path) VALUES ('p', 'api', '/project');
+    INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq)
+      VALUES ('s', 'p', 'fake', '', 'idle', 1, 1, 0);
+    INSERT INTO pages (id, session_id, title, size, file, created_at, updated_at, removed)
+      VALUES ('g', 's', 'Chart', 5, 'f', 1, 2, 0);
+  `);
+  upgrade(db, 38);
+  onTestFinished(() => db.close());
+  expect({ ...db.prepare("SELECT * FROM pages").get() }).toMatchObject({
+    id: "g",
+    file: "f",
+    version: 1,
+    restored_as: null,
+  });
+  expect(db.prepare("SELECT * FROM page_versions").all()).toEqual([]);
+});
+
 describe("migration 34", () => {
   function before() {
     const db = databaseAt(33);
