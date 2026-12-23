@@ -1,8 +1,10 @@
 import { inSentence } from "../machines/name";
 import { maxMcpServers, methods, type McpDefinition } from "@whaleshark/protocol";
+import { ChevronDown } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ready, useSource, useSourceState, type SessionSource } from "../sessions";
 import { Button } from "../ui/Button";
+import { Menu, MenuItem } from "../ui/Menu";
 import { Checkbox } from "../ui/Checkbox";
 import { Dialog } from "../ui/Dialog";
 import { useChanges, current, markLost } from "./changes";
@@ -52,7 +54,7 @@ function Details({ choice }: { choice: Choice }) {
       <Review value={choice.value} />
       {choice.flags?.map(({ name, set }) => (
         <p key={name}>
-          {name} · {set ? "Set at scan" : "Needs entry"}
+          {name} · {set ? "Has a value" : "Needs a value"}
         </p>
       ))}
     </>
@@ -74,6 +76,7 @@ export function Transfers({
   const machines = useSourceState()!.machines;
   const store = useChanges();
   const [phase, set] = useState<Phase>();
+  const trigger = useRef<HTMLButtonElement>(null);
   const active = useRef<{ target: Target; name: string; opener: HTMLElement } | null>(null);
   useLayoutEffect(
     () => () => {
@@ -245,21 +248,30 @@ export function Transfers({
   const copying = !!origin || phase?.kind === "source";
   return (
     <>
-      <Button
-        disabled={disabled || !choices.length}
-        onClick={(e) => {
-          active.current = { target, name, opener: e.currentTarget };
-          set({ kind: "source" });
-        }}
+      <Menu
+        align="end"
+        trigger={
+          <Button ref={trigger} variant="quiet" disabled={disabled}>
+            Import <ChevronDown aria-hidden className="ml-1 inline size-3.5 text-muted" />
+          </Button>
+        }
       >
-        Copy from connection
-      </Button>
-      <Button
-        disabled={disabled || !source.scanMcp || !source.importMcp}
-        onClick={(e) => void scan(e.currentTarget)}
-      >
-        Import from agent
-      </Button>
+        <MenuItem
+          disabled={disabled || !source.scanMcp || !source.importMcp}
+          onClick={() => void scan(trigger.current!)}
+        >
+          From an agent…
+        </MenuItem>
+        <MenuItem
+          disabled={disabled || !choices.length}
+          onClick={() => {
+            active.current = { target, name, opener: trigger.current! };
+            set({ kind: "source" });
+          }}
+        >
+          From another connection…
+        </MenuItem>
+      </Menu>
       {phase && (
         <Dialog
           open
@@ -269,8 +281,8 @@ export function Transfers({
               : phase.kind === "saving"
                 ? "Saving servers"
                 : copying
-                  ? "Copy from connection"
-                  : "Import from agent"
+                  ? "Copy from another connection"
+                  : "Import from an agent"
           }
           size="large"
           finalFocus={() => opener ?? true}
@@ -280,7 +292,7 @@ export function Transfers({
           footer={<Button onClick={close}>{phase.kind === "done" ? "Done" : "Cancel"}</Button>}
         >
           <p>
-            Destination <Text value={name} /> · Default off, no overrides.
+            To <Text value={name} />. Each one is off until you turn it on.
           </p>
           {phase.kind === "source" && !choices.length && (
             <p role="status">No other connection is on.</p>
@@ -301,20 +313,19 @@ export function Transfers({
                 From <Text value={m.name} />
               </Button>
             ))}
-          {phase.kind === "scan" && <p role="status">Scanning agent configurations…</p>}
+          {phase.kind === "scan" && <p role="status">Looking at the settings of your agents…</p>}
           {phase.kind === "error" && <p role="alert">{phase.message}</p>}
           {"batch" in phase &&
             (copying ? (
               <p>
-                The displayed plain values, arguments, URLs, manual client ID and secret names are
-                copied between connections. Sign in again and enter secrets on {inSentence(name)}.
+                What you see here is copied. Keys and sign-ins are not: enter them again on{" "}
+                {inSentence(name)}.
               </p>
             ) : (
               <p>
-                Only formats that {inSentence(name)} supports appear. An agent’s own configuration
-                still loads and is never written. Import reads it again and stores current non-empty
-                environment and header values as secrets here. Hidden values may change after
-                review. The server keeps up to 200 choices for ten minutes.
+                The agents keep their own servers, and nothing of them is changed. Values found
+                there are saved as keys on {inSentence(name)}, as they are when you import. This
+                list is good for ten minutes.
               </p>
             ))}
           {phase.kind === "choose" && (
@@ -365,7 +376,7 @@ export function Transfers({
                 disabled={!phase.selected.length}
                 onClick={() => set({ ...phase, kind: "review" })}
               >
-                Review selection
+                Review
               </Button>
             </>
           )}

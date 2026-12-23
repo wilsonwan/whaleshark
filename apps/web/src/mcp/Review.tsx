@@ -17,7 +17,7 @@ export function Review({ value }: { value: McpDefinition }) {
   return (
     <div className="flex flex-col gap-1 rounded-row bg-fill p-3 text-small wrap-anywhere">
       <strong>
-        {name} · Default {enabled ? "On" : "Off"}
+        {name} · {enabled ? "Offered to every session" : "Off until you turn it on"}
       </strong>
       {command ? (
         <>
@@ -29,20 +29,18 @@ export function Review({ value }: { value: McpDefinition }) {
               Argument {i + 1} <Text value={arg} />
             </p>
           ))}
-          <p>
-            Whaleshark may run this program as you in each session’s folder in trusted projects.
-          </p>
+          <p>Agents can run this program as you, in the folders of projects you trust.</p>
         </>
       ) : (
         <>
           <p>
-            URL <Text value={t.url} />
+            Address <Text value={t.url} />
           </p>
           <p>
-            Origin <Text value={origin(t.url)} />
+            Server <Text value={origin(t.url)} />
           </p>
           <p>
-            {t.auth === "oauth" ? "OAuth" : "No OAuth"}
+            {t.auth === "oauth" ? "With a sign-in (OAuth)" : "Without a sign-in"}
             {t.clientId && (
               <>
                 {" "}
@@ -50,10 +48,7 @@ export function Review({ value }: { value: McpDefinition }) {
               </>
             )}
           </p>
-          <p>
-            Whaleshark may send data to this HTTP destination. HTTP servers have no extra project
-            trust check.
-          </p>
+          <p>Agents can send data to this address, also in projects you do not trust.</p>
         </>
       )}
       {Object.entries(command ? t.env : t.headers).map(([key, value]) => (
@@ -61,13 +56,13 @@ export function Review({ value }: { value: McpDefinition }) {
           <Text value={key} /> = <Text value={value} />
         </p>
       ))}
-      <p>Credentials received · {secrets.length ? secrets.join(", ") : "None"}</p>
+      {secrets.length > 0 && <p>Gets the keys {secrets.join(", ")}</p>}
       {!command && t.auth === "oauth" && (
-        <p>OAuth access token{t.clientId ? " · Optional clientSecret for sign-in" : ""}</p>
+        <p>Gets your sign-in{t.clientId ? ", with clientSecret if you set it" : ""}</p>
       )}
     </div>
   );
 }
 
 export const headerRules =
-  "Use printable ASCII header values without leading or trailing spaces. The relay controls Host, Connection, Content-Length, Transfer-Encoding, TE, Trailer, Upgrade, Expect, Keep-Alive, Proxy-Connection, Proxy-Authorization, Forwarded, X-Forwarded-*, Origin, Last-Event-ID, MCP-Session-ID, MCP-Protocol-Version, Content-Encoding, X-HTTP-Method-Override and X-Method-Override. It supplies Accept, Content-Type and Accept-Encoding itself. Other values for these headers may be ignored or prevent relay.";
+  "Header values are plain characters without spaces around them. Whaleshark sets Host, Connection, Content-Length, Transfer-Encoding, TE, Trailer, Upgrade, Expect, Keep-Alive, Proxy-Connection, Proxy-Authorization, Forwarded, X-Forwarded-*, Origin, Last-Event-ID, MCP-Session-ID, MCP-Protocol-Version, Content-Encoding, X-HTTP-Method-Override and X-Method-Override. It also sets Accept, Content-Type and Accept-Encoding. A server with other values for these may not work.";

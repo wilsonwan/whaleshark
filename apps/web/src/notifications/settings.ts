@@ -1,10 +1,25 @@
 import { savedSettings } from "@whaleshark/protocol";
-import { useState } from "react";
-import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
+import { useSyncExternalStore } from "react";
+import {
+  readSavedSetting,
+  useSavedSetting,
+  watchSavedSettings,
+  writeSavedSetting,
+} from "../saved-settings/store";
 import type { DesktopNotifications } from "./desktop";
 import type { Kind, Setting } from "./display";
 
+const everyKindOff: Record<Kind, Setting> = {
+  approval: "off",
+  question: "off",
+  finished: "off",
+  failed: "off",
+  automation: "off",
+};
+
+/** What each kind does now: nothing while all notifications are turned off. */
 export function notificationChoices(): Record<Kind, Setting> {
+  if (!readSavedSetting("notify.on")) return everyKindOff;
   return {
     approval: readSavedSetting("notify.approval"),
     question: readSavedSetting("notify.question"),
@@ -53,28 +68,27 @@ export function sendTestNotification(desktop: DesktopNotifications | undefined) 
   });
 }
 
+const kindNames = [
+  "notify.approval",
+  "notify.question",
+  "notify.finished",
+  "notify.failed",
+  "notify.automation",
+] as const;
+const watchKinds = (listener: () => void) => watchSavedSettings(kindNames, listener);
+const anyKindOn = () => kindNames.some((name) => readSavedSetting(name) !== "off");
+
 /**
- * Whether any kind of notification is on, and a function that turns all of them on or off. Turned
- * on again, each kind gets back what it had while the caller was shown, or else its default.
+ * Whether notifications are on, and a function that turns all of them on or off. Each kind keeps
+ * its own choice meanwhile. Turned on while every kind is off, each gets its default.
  */
 export function useAlertsOn() {
-  const [approval, setApproval] = useSavedSetting("notify.approval");
-  const [question, setQuestion] = useSavedSetting("notify.question");
-  const [finished, setFinished] = useSavedSetting("notify.finished");
-  const [failed, setFailed] = useSavedSetting("notify.failed");
-  const [automation, setAutomation] = useSavedSetting("notify.automation");
-  const [before, setBefore] = useState<Record<Kind, Setting> | null>(null);
-  const now = { approval, question, finished, failed, automation };
-  const on = Object.values(now).some((alert) => alert !== "off");
+  const [on, setOn] = useSavedSetting("notify.on");
+  const anyKind = useSyncExternalStore(watchKinds, anyKindOn);
   function turn(next: boolean) {
-    if (!next) setBefore(now);
-    const choose = (kind: Kind): Setting =>
-      next ? (before?.[kind] ?? savedSettings[`notify.${kind}`].initial) : "off";
-    setApproval(choose("approval"));
-    setQuestion(choose("question"));
-    setFinished(choose("finished"));
-    setFailed(choose("failed"));
-    setAutomation(choose("automation"));
+    if (next && !anyKind)
+      for (const name of kindNames) writeSavedSetting(name, savedSettings[name].initial);
+    setOn(next);
   }
-  return [on, turn] as const;
+  return [on && anyKind, turn] as const;
 }

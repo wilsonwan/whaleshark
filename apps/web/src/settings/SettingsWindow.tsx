@@ -5,7 +5,7 @@ import { useSource } from "../sessions";
 import { Button } from "@base-ui/react/button";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { findSettings, openSetting, type SettingsItem } from "./search";
+import { findSettings, findShortcuts, openSetting, type SettingsItem } from "./search";
 import { revealSetting, settingControl } from "./reveal";
 import {
   closeSettings,
@@ -191,7 +191,7 @@ function SettingsSidebar({
   const { platform } = useDesktop();
   const [query, setQuery] = useState("");
   const terms = query.trim().toLowerCase().split(/\s+/);
-  const items = findSettings(query, platform);
+  const items = [...findSettings(query, platform), ...findShortcuts(query)];
   const categories = categoriesOn(platform)
     .map((category) => ({
       ...category,

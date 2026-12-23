@@ -19,8 +19,7 @@ export function ConversationPage() {
   return (
     <SettingsPageBody>
       <p className="text-muted">
-        A voice conversation listens in a session, sends what you say when you pause, and reads the
-        answer. It uses Dictation and Read aloud as set on their pages.
+        Talk with a session. It sends what you say when you pause, and reads the answer aloud.
       </p>
       <SettingsGroup title="Voice conversation">
         <SettingsRow
@@ -37,7 +36,7 @@ export function ConversationPage() {
         />
         <SettingsRow
           name="Read answers"
-          description="Code blocks, tables, steps and tool calls are never read."
+          description="Never code blocks, tables, steps or tool calls"
           control={(id) => (
             <Select
               aria-labelledby={id}

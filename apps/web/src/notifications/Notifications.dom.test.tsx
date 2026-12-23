@@ -694,7 +694,7 @@ test("the page changes the running watcher and the next launch without starting 
   expect(part.setBadge).toHaveBeenLastCalledWith(0);
   fireEvent.click(badge);
   expect(part.setBadge).toHaveBeenLastCalledWith(1);
-  const select = screen.getByRole("combobox", { name: "Question" });
+  const select = screen.getByRole("combobox", { name: "An agent has a question" });
   fireEvent.click(select);
   await act(settle);
   const off = screen.getByRole("option", { name: "Off" });

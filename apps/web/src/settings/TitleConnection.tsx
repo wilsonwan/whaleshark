@@ -178,7 +178,7 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
   function validKey() {
     if (keyAction !== "enter" || cloudKeySchema.safeParse(password.current?.value.trim()).success)
       return true;
-    setFailure("Use 1 to 1,024 printable ASCII characters without spaces.");
+    setFailure("Use up to 1,024 plain characters without spaces.");
     password.current?.focus();
     return false;
   }

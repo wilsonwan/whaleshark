@@ -19,7 +19,7 @@ export function SessionsPage() {
         <SwitchSetting
           setting={promptSuggestions}
           name="Suggest the next message"
-          description="After each answer. Tab puts it in the box. With Codex, each one costs a little usage."
+          description="After each answer. Press Tab to take it. Codex uses a little of your usage for each."
         />
       </SettingsGroup>
       <SettingsGroup title="When a limit stops an agent">

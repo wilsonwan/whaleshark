@@ -88,27 +88,26 @@ export function Editor({
       <>
         {before && (
           <>
-            <strong>Current definition</strong>
+            <strong>Now</strong>
             <Review value={before} />
           </>
         )}
-        <strong>{before ? "Proposed definition" : "New server"}</strong>
+        <strong>{before ? "After saving" : "New server"}</strong>
         <Review value={review.next} />
         <p>
-          Plain values, arguments and URLs are visible. They must contain no secrets. Saving does
-          not run a command here.
+          Everything shown here can be read by others who use this connection, so it must hold no
+          keys. Saving does not run anything.
         </p>
         {old && (
           <p>
-            Retained credentials go to the displayed program or destination. Removing a declaration
-            can delete its saved credential. Changes to URL, authentication, client ID or client
-            secret end sign-in. Changing destination or client can also remove the manual secret.
+            Saved keys go to the program or address shown above. A key you removed from the list is
+            deleted. A new address or client ID signs you out, and can delete the client secret.
           </p>
         )}
         {moved && (
           <p>
-            Clear retained secret headers separately on the old server before changing origin, even
-            if an unreadable file shows as unset. Then start over from the current row.
+            The address leads to another server. Clear the saved secret headers of the old one
+            first, even if they show as not set because their file is unreadable. Then start again.
           </p>
         )}
         <div className="flex justify-end gap-2">
@@ -125,13 +124,13 @@ export function Editor({
   return (
     <>
       <p>
-        Plain fields, arguments and URLs are visible. Keep secrets out of them. Declare credential
-        names here and set their values after saving.
+        Put no keys in these fields, because they are not kept secret. Add a secret one by its name,
+        and enter its value after saving.
       </p>
       {field("name", "Server name", d.name, (name) => ({ name }))}
       {!initial && (
         <Switch
-          label="Offer by default"
+          label="Offer to every session"
           checked={d.enabled}
           onCheckedChange={(enabled) => edit({ enabled })}
         />
@@ -150,14 +149,17 @@ export function Editor({
       {field("address", http ? "URL" : "Command", d.address, (address) => ({ address }))}
       {http ? (
         <>
-          <p>{headerRules}</p>
+          <details>
+            <summary className="cursor-pointer">What headers can hold</summary>
+            {headerRules}
+          </details>
           <Switch
-            label="Use OAuth"
+            label="Sign in with OAuth"
             checked={d.oauth}
             onCheckedChange={(oauth) => edit({ oauth, clientId: "" })}
           />
           {d.oauth &&
-            field("clientId", "Manual client ID (optional)", d.clientId, (clientId) => ({
+            field("clientId", "Client ID (optional)", d.clientId, (clientId) => ({
               clientId,
             }))}
         </>
@@ -246,7 +248,7 @@ export function Editor({
           preview(result.review);
         }}
       >
-        Review definition
+        Review
       </Button>
     </>
   );

@@ -29,8 +29,8 @@ export interface Target {
 }
 export type Dispatch = (target: Target, action: Action) => Promise<Outcome<void>>;
 
-export const stale = "The connection or its settings changed. Reload and review again.";
-export const uncertain = "The result is uncertain. Check the synced list before deciding again.";
+export const stale = "Something changed in the meantime. Reload and look again.";
+export const uncertain = "It is not certain that this worked. Check the list before you try again.";
 export const unsupported = "Update the server on this connection to use this action.";
 export function outcome(method: Write, reply: RequestOutcome): Outcome<void> {
   if (reply.outcome === "result") return ok(undefined);
@@ -39,21 +39,19 @@ export function outcome(method: Write, reply: RequestOutcome): Outcome<void> {
   if (method === "mcp.setSecret" && reply.code === "not_found")
     return failed("This server is no longer on this connection. Reload the list.");
   if (method === "mcp.setSecret")
-    return failed("Could not change the credential. Check the saved declaration and try again.");
+    return failed("Could not change the key. Check the server and try again.");
   if (method === "mcp.signOut")
     return failed("Could not sign out. Check the saved server and try again.");
   if (reply.code === "conflict" && (method === "mcp.add" || method === "mcp.update"))
     return failed("That name is already in use. Choose a different server name.");
   if (reply.code === "not_found")
-    return failed("The server or scope no longer exists. Reload the list.");
+    return failed("The server, project or agent no longer exists. Reload the list.");
   if (reply.code === "limit_reached" && method === "mcp.add")
     return failed("This connection already has 50 servers. Remove one before adding another.");
   if (reply.code === "limit_reached" && method === "mcp.setSwitch")
-    return failed(
-      "This connection already has 1,000 overrides. Reset one to Default before adding another.",
-    );
+    return failed("This connection already has 1,000 choices. Set one back to Default first.");
   if (reply.code === "limit_reached")
-    return failed("The list is full. Remove a server or reset an override to Default.");
+    return failed("The list is full. Remove a server or set a choice back to Default.");
   return failed(
     Array.from(reply.message.slice(0, 4000)).slice(0, 2000).join("") ||
       "The server refused the change. Check the settings.",

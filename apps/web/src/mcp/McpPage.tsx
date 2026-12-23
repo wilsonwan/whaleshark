@@ -1,21 +1,22 @@
 import { useChanges, markLost } from "./changes";
 import { Transfers } from "./Transfers";
 import { maxMcpServers, type McpServer } from "@whaleshark/protocol";
-import { useLayoutEffect, useRef, useState } from "react";
+import { ChevronRight, Plus } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMachinesStore } from "../machines/context";
 import { inSentence, useMachineName } from "../machines/name";
 import { validMachine } from "../desktop/server";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { useSource, useSourceState, useConnection } from "../sessions";
 import { SettingsPageBody, SettingsGroup } from "../settings/SettingsGroup";
-import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { Actions, type Selection } from "./Actions";
 import { credentialLabel, credentials, signInProblem } from "./Credentials";
 import { definition } from "./definition";
 import { Offers } from "./Offers";
-import { Review, Text, headerRules } from "./Review";
+import { Review, Text } from "./Review";
 import { stale, uncertain, unsupported, type Action, type Target } from "./source";
 
 export function McpPage() {
@@ -50,9 +51,9 @@ function Machine({ name, id }: { name: string; id: string }) {
       return (
         <div role="status">
           {connection.syncFailed
-            ? "Directory sync failed."
+            ? "Could not read the servers."
             : loading
-              ? "Loading directory…"
+              ? "Loading servers…"
               : `Disconnected from ${inSentence(name)}.`}{" "}
           <Button
             onClick={() => {
@@ -68,7 +69,7 @@ function Machine({ name, id }: { name: string; id: string }) {
       );
     }
   }
-  if (!state) return <p>Loading directory…</p>;
+  if (!state) return <p>Loading servers…</p>;
   if (!state.mcp || !source.changeMcp) return <p>Update the server on {inSentence(name)}.</p>;
   return (
     <Servers
@@ -84,11 +85,163 @@ function Machine({ name, id }: { name: string; id: string }) {
   );
 }
 
-const statuses = {
-  ok: "OK",
-  "needs-secret": "Needs a credential",
-  "needs-sign-in": "Needs sign-in",
+const savedLines: Partial<Record<Action["method"], string>> = {
+  "mcp.add": "Added. Agents get it the next time they start.",
+  "mcp.update": "Saved. Agents get it the next time they start.",
+  "mcp.remove": "Removed.",
+  "mcp.signOut": "Signed out.",
 };
+
+function ServerRow({
+  row,
+  machine,
+  pending,
+  disabled,
+  open,
+  offers,
+}: {
+  row: McpServer;
+  machine: string;
+  pending: boolean;
+  disabled: (method: Action["method"]) => boolean;
+  open: (selection: Selection) => void;
+  offers: ReactNode;
+}) {
+  const source = useSource();
+  const [expanded, expand] = useState(false);
+  const details = useId();
+  const { name, transport: t, status } = row;
+  const keys = credentials(row);
+  const missing = status === "needs-secret" ? keys.find((entry) => !entry.set)?.key : undefined;
+  const signsIn = t.kind === "http" && t.auth === "oauth";
+  const problem = signsIn
+    ? (signInProblem(t) ?? (source.canSignInMcp ? undefined : "Update the desktop app to sign in."))
+    : undefined;
+  const signedOut = status === "needs-sign-in";
+  const signIn = (
+    <Button
+      variant={signedOut ? "primary" : "default"}
+      aria-label={"Sign in to " + name}
+      disabled={disabled("signIn")}
+      onClick={() => open({ kind: "signIn", row })}
+    >
+      Sign in
+    </Button>
+  );
+  return (
+    <div role="group" aria-label={name} className="flex flex-col wrap-anywhere">
+      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-3.5 py-1.5">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={details}
+          className="flex min-h-9 min-w-40 flex-1 items-center gap-2 text-left"
+          onClick={() => expand(!expanded)}
+        >
+          <ChevronRight
+            aria-hidden
+            className={cx(
+              "size-4 shrink-0 text-muted transition-transform",
+              expanded && "rotate-90",
+            )}
+          />
+          <span className="flex min-w-0 flex-col">
+            <span className="text-ui">{name}</span>
+            <span className="text-small text-muted">
+              {t.kind === "command" ? (
+                <>
+                  Runs <Revealed controls ignorables text={[t.command, ...t.args].join(" ")} /> on{" "}
+                  <Revealed controls ignorables text={inSentence(machine)} />
+                </>
+              ) : (
+                <Revealed controls ignorables text={t.url} />
+              )}
+            </span>
+          </span>
+        </button>
+        <div className="flex items-center gap-3 empty:hidden">
+          {pending && <span role="status">Saving…</span>}
+          {status !== "ok" && (
+            <span className="text-ui text-appr-badge-fg">
+              {signedOut ? "Signed out" : "Needs a key"}
+            </span>
+          )}
+          {missing && (
+            <Button
+              variant="primary"
+              aria-label={"Add the key for " + name}
+              disabled={disabled("mcp.setSecret")}
+              onClick={() => open({ kind: "set", row, credential: missing })}
+            >
+              Add the key
+            </Button>
+          )}
+          {signedOut && !problem && signIn}
+        </div>
+      </div>
+      {expanded && (
+        <div id={details} className="flex flex-col gap-3 pr-3.5 pb-3.5 pl-9.5 text-small">
+          <Review value={definition(row)} />
+          {keys.map(({ key, set }) => {
+            const label = set ? "Replace" : "Set";
+            const credential = credentialLabel(key);
+            return (
+              <div key={key.kind + key.name} className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1">
+                  <Text value={credential} /> · {set ? "Saved" : "Not set"}
+                </span>
+                <Button
+                  size="small"
+                  aria-label={label + " " + credential + " for " + name}
+                  disabled={disabled("mcp.setSecret")}
+                  onClick={() => open({ kind: "set", row, credential: key })}
+                >
+                  {label}
+                </Button>
+                <Button
+                  size="small"
+                  aria-label={"Clear " + credential + " for " + name}
+                  disabled={disabled("mcp.setSecret")}
+                  onClick={() => open({ kind: "clear", row, credential: key })}
+                >
+                  Clear
+                </Button>
+              </div>
+            );
+          })}
+          {offers}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              aria-label={"Edit " + name}
+              disabled={disabled("mcp.update")}
+              onClick={() => open({ kind: "edit", row })}
+            >
+              Edit
+            </Button>
+            {signsIn && !signedOut && !problem && signIn}
+            {signsIn && (
+              <Button
+                aria-label={"Sign out of " + name}
+                disabled={disabled("mcp.signOut")}
+                onClick={() => open({ kind: "signOut", row })}
+              >
+                Sign out
+              </Button>
+            )}
+            <Button
+              aria-label={"Remove " + name}
+              disabled={disabled("mcp.remove")}
+              onClick={() => open({ kind: "remove", row })}
+            >
+              Remove
+            </Button>
+          </div>
+        </div>
+      )}
+      {problem && status !== "ok" && <p className="pr-3.5 pb-2 pl-9.5 text-small">{problem}</p>}
+    </div>
+  );
+}
 
 function Servers({ name, id, target }: { name: string; id: string; target: Target }) {
   const source = useSource();
@@ -183,11 +336,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
       if (!alive.current || source.getConnection() !== target.connection || signal.aborted)
         return stale;
       if (result.ok) {
-        show(
-          action.method === "signIn"
-            ? "Sign-in complete."
-            : "Change saved. Status follows directory sync.",
-        );
+        show(action.method === "signIn" ? "Signed in." : (savedLines[action.method] ?? "Saved."));
         return;
       }
       const { code, message } = result.failure;
@@ -209,125 +358,54 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
     return waiting || store.pending.has(key) || blocked(method);
   }
   function server(row: McpServer) {
-    const { name, id, transport: t } = row;
-    const problem = signInProblem(t);
+    const { id } = row;
     return (
-      <div
+      <ServerRow
         key={id}
-        role="group"
-        aria-label={name}
-        className="flex flex-col gap-3 p-3.5 text-small wrap-anywhere"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <strong className="text-ui">{name}</strong>
-          <Badge>{statuses[row.status]}</Badge>
-          {store.pending.has(id) && <span role="status">Pending…</span>}
-          <Button
-            className="ml-auto"
-            aria-label={"Edit " + name}
-            disabled={disabled(id, "mcp.update")}
-            onClick={() => open({ kind: "edit", row })}
-          >
-            Edit
-          </Button>
-          <Button
-            aria-label={"Remove " + name}
-            disabled={disabled(id, "mcp.remove")}
-            onClick={() => open({ kind: "remove", row })}
-          >
-            Remove
-          </Button>
-        </div>
-        <Review value={definition(row)} />
-        {t.kind === "http" && (
-          <details>
-            <summary className="cursor-pointer">Header restrictions</summary>
-            {headerRules}
-          </details>
-        )}
-        {credentials(row).map(({ key, set }) => {
-          const label = set ? "Replace" : "Set";
-          const credential = credentialLabel(key);
-          return (
-            <div key={key.kind + key.name} className="flex flex-wrap items-center gap-2">
-              <Text value={credential} />
-              <span>{set ? "Saved" : "Not set"}</span>
-              <Button
-                aria-label={label + " " + credential + " for " + name}
-                disabled={disabled(id, "mcp.setSecret")}
-                onClick={() => open({ kind: "set", row, credential: key })}
-              >
-                {label}
-              </Button>
-              <Button
-                aria-label={"Clear " + credential + " for " + name}
-                disabled={disabled(id, "mcp.setSecret")}
-                onClick={() => open({ kind: "clear", row, credential: key })}
-              >
-                Clear
-              </Button>
-            </div>
-          );
-        })}
-        {t.kind === "http" && t.auth === "oauth" && (
-          <div className="flex flex-wrap items-center gap-2">
-            {problem || !source.canSignInMcp ? (
-              <span>{problem ?? "Update the desktop app to sign in."}</span>
-            ) : (
-              <Button
-                aria-label={"Sign in to " + name}
-                disabled={disabled(id, "signIn")}
-                onClick={() => open({ kind: "signIn", row })}
-              >
-                Sign in
-              </Button>
-            )}
-            <Button
-              aria-label={"Sign out of " + name}
-              disabled={disabled(id, "mcp.signOut")}
-              onClick={() => open({ kind: "signOut", row })}
-            >
-              Sign out
-            </Button>
-          </div>
-        )}
-        <Offers
-          server={row}
-          projects={projects}
-          agents={agents}
-          switches={switches}
-          disabled={(method) => disabled(id, method)}
-          review={(offer) => open({ kind: "offer", offer, row })}
-        />
-      </div>
+        row={row}
+        machine={name}
+        pending={store.pending.has(id)}
+        disabled={(method) => disabled(id, method)}
+        open={open}
+        offers={
+          <Offers
+            server={row}
+            projects={projects}
+            agents={agents}
+            switches={switches}
+            disabled={(method) => disabled(id, method)}
+            review={(offer) => open({ kind: "offer", offer, row })}
+          />
+        }
+      />
     );
   }
+  const full = servers.length >= maxMcpServers;
   return (
     <>
-      <div className="flex items-start gap-3">
-        <div className="flex-1 text-small text-muted">
-          Sign in once on <Revealed controls ignorables text={inSentence(name)} /> for all agents.
-          OK does not guarantee reachability or an agent’s grant. Additions, renames and newly
-          enabled offers wait for the next agent open. Removal, transport changes and lost
-          eligibility can withdraw access immediately.
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-52 flex-1 text-small text-muted">
+          Extra tools for agents. Sign in once for all of them.
+        </p>
+        <div className="ml-auto flex items-center gap-2">
+          <Transfers
+            name={name}
+            id={id}
+            target={target}
+            disabled={disabled("", "mcp.add") || full}
+          />
+          <Button
+            variant="primary"
+            icon={<Plus aria-hidden />}
+            aria-label="Add a server"
+            disabled={disabled("", "mcp.add") || full}
+            onClick={() => open({ kind: "edit" })}
+          >
+            Add
+          </Button>
         </div>
-        <Transfers
-          name={name}
-          id={id}
-          target={target}
-          disabled={disabled("", "mcp.add") || servers.length >= maxMcpServers}
-        />
-        <Button
-          variant="primary"
-          disabled={disabled("", "mcp.add") || servers.length >= maxMcpServers}
-          onClick={() => open({ kind: "edit" })}
-        >
-          Add server
-        </Button>
       </div>
-      {servers.length >= maxMcpServers && (
-        <p>50 servers saved. Remove one before adding another.</p>
-      )}
+      {full && <p>The list is full with {maxMcpServers} servers. Remove one to add another.</p>}
       {list.status === "loading" && <p>Loading agents…</p>}
       {list.status === "failed" && (
         <p role="alert">
@@ -337,7 +415,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
       {store.pending.has("") && <p role="status">Adding server…</p>}
       {store.unconfirmed && !waiting && (
         <p role="status">
-          A previous change has an uncertain outcome. Check the refreshed list before trying again.{" "}
+          It is not certain that the last change was made. Check the list before you try again.{" "}
           <Button onClick={() => store.dismiss()}>Dismiss</Button>
         </p>
       )}
@@ -345,12 +423,16 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         <p role="status">
           <Text value={waiting ? uncertain : notice} />
           {waiting && source.reloadDirectory && (
-            <Button onClick={source.reloadDirectory}>Reload directory</Button>
+            <Button onClick={source.reloadDirectory}>Reload</Button>
           )}
         </p>
       )}
-      <SettingsGroup title={"Configured MCP servers (" + servers.length + ")"}>
-        {servers.length ? servers.map(server) : <p className="p-3">No servers configured.</p>}
+      <SettingsGroup label="Servers">
+        {servers.length ? (
+          servers.map(server)
+        ) : (
+          <p className="px-3.5 py-1.5 text-muted">No servers yet.</p>
+        )}
       </SettingsGroup>
       {current && (
         <Actions

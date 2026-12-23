@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { cx } from "../ui/classes";
 import { settingNameMark } from "./reveal";
@@ -117,6 +118,22 @@ export function SettingsRow({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** What few people need, folded away at the end of a page. A setting found in it opens it. */
+export function SettingsMore({ children }: { children: ReactNode }) {
+  return (
+    <details className="group/more">
+      <summary className="flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 text-ui font-semibold">
+        <ChevronRight
+          aria-hidden
+          className="size-4 text-muted transition-transform group-open/more:rotate-90"
+        />
+        More
+      </summary>
+      <div className="-mx-3.5 mt-1 flex flex-col">{children}</div>
+    </details>
   );
 }
 

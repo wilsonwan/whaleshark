@@ -19,7 +19,7 @@ export type Selection =
 
 const stages: Record<Progress, string> = {
   starting: "Starting sign-in…",
-  confirming: "Confirm the issuer and token endpoint in the desktop prompt.",
+  confirming: "Check the addresses of the sign-in in the window that opened.",
   waiting: "Continue in your browser",
   exchanging: "Completing sign-in…",
 };
@@ -84,9 +84,9 @@ export function Actions({
   }
   const titles = {
     edit: row ? "Edit server" : "Add server",
-    offer: "Review access",
-    set: "Save credential",
-    clear: "Clear credential",
+    offer: "Change who gets it",
+    set: "Set the key",
+    clear: "Clear the key",
     remove: "Remove server",
     signIn: "Sign in",
     signOut: "Sign out",
@@ -131,15 +131,15 @@ export function Actions({
                     Change <Text value={selection.offer.title} />
                   </p>
                   <Button disabled={busy} onClick={() => send(selection.offer.change)}>
-                    Confirm access
+                    Confirm
                   </Button>
                 </>
               )}
               {kind === "remove" && (
                 <>
                   <p>
-                    Removing this server deletes its saved credentials and project and agent
-                    switches.
+                    Its saved keys and your choices by project and agent are deleted too. Sessions
+                    lose it at once.
                   </p>
                   <Button
                     disabled={busy}
@@ -152,9 +152,8 @@ export function Actions({
               {(kind === "set" || kind === "clear") && (
                 <>
                   <p>
-                    Credential <Text value={credentialLabel(selection.credential)} />
-                    {selection.credential.kind === "oauth" &&
-                      " · Changing the client secret ends sign-in."}
+                    Key <Text value={credentialLabel(selection.credential)} />
+                    {selection.credential.kind === "oauth" && " · Changing it signs you out."}
                   </p>
                   {kind === "set" ? (
                     <Password credential={selection.credential} busy={busy} send={send} />
@@ -176,7 +175,7 @@ export function Actions({
               {kind === "signOut" && (
                 <>
                   <p>
-                    Sign out for all agents on <Text value={inSentence(machine)} />. Manual values
+                    Sign out for all agents on <Text value={inSentence(machine)} />. Keys you typed
                     stay saved.
                   </p>
                   <Button
@@ -191,12 +190,12 @@ export function Actions({
               )}
               {kind === "signIn" &&
                 (busy ? (
-                  <p role="status">{stages[stage]} · Sign-in expires after ten minutes.</p>
+                  <p role="status">{stages[stage]} · You have ten minutes.</p>
                 ) : (
                   <>
                     <p>
-                      Sign in once for all agents. Before first use of a manual secret, check the
-                      issuer and token endpoint in the desktop prompt.
+                      Your browser opens. If a window asks first, check that the addresses in it are
+                      the ones you expect.
                     </p>
                     <Button
                       onClick={() =>

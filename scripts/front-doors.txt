@@ -48,7 +48,6 @@ commands/registry.ts <- requests/navigation.dom.test.tsx
 commands/registry.ts <- sessions/SessionMenu.tsx
 commands/registry.ts <- sessions/Subagents.dom.test.tsx
 commands/registry.ts <- settings/Agents.dom.test.tsx
-commands/registry.ts <- settings/ShortcutsPage.tsx
 commands/registry.ts <- shell/Shell.tsx
 commands/registry.ts <- shell/SidebarNavigation.tsx
 commands/registry.ts <- terminals/TerminalPane.dom.test.tsx
@@ -294,7 +293,6 @@ git/PathText.tsx <- projects/AddProjectDialog.tsx
 git/PathText.tsx <- projects/CloneForm.tsx
 git/PathText.tsx <- projects/Clones.tsx
 git/PathText.tsx <- projects/RemoveProjectDialog.tsx
-git/PathText.tsx <- settings/MachineWorktrees.tsx
 git/PathText.tsx <- settings/ProjectWorktrees.tsx
 git/PathText.tsx <- worktrees/Bases.tsx
 git/PathText.tsx <- worktrees/CleanupDialog.tsx
@@ -518,7 +516,6 @@ machines/context.tsx <- dictation/place.ts
 machines/context.tsx <- mcp/McpPage.tsx
 machines/context.tsx <- pages/PageProvider.tsx
 machines/context.tsx <- palette/CommandPalette.tsx
-machines/context.tsx <- phones/Phones.tsx
 machines/context.tsx <- projects/CloneForm.tsx
 machines/context.tsx <- settings/ConnectionsPage.tsx
 machines/context.tsx <- shell/Shell.tsx

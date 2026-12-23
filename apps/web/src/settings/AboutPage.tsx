@@ -73,7 +73,7 @@ function AppHeader() {
       )}
       {sandboxOff && (
         <p className="text-small text-muted">
-          Chromium’s sandbox is off because this system blocks user namespaces.
+          One layer of protection, the sandbox of Chromium, is off because this system blocks it.
         </p>
       )}
     </section>
@@ -126,7 +126,7 @@ function HelpGroup() {
       {listers}
       <SettingsRow
         name="Getting started"
-        description="The first steps: a connection, its agents and a first project."
+        description="The first steps again"
         control={(id) => (
           <Button
             aria-describedby={id}
@@ -141,12 +141,12 @@ function HelpGroup() {
       />
       <SettingsRow
         name="Report a problem"
-        description="Fills in a new issue on GitHub for you to check and send."
+        description="Prepares it on GitHub for you to check and send"
         control={() => <Button onClick={() => openHelp("report")}>Report…</Button>}
       />
       <SettingsRow
         name="Copy details for a bug report"
-        description="The app's version, the system, and each connection's server and agent versions. Connections are named by number."
+        description="Versions and system, without the names of your computers"
         failure={copied === "failed" ? "The details could not be copied." : null}
         control={(id) => (
           <span className="flex items-center gap-2">
@@ -160,7 +160,7 @@ function HelpGroup() {
       {logs && (
         <SettingsRow
           name="Open logs folder"
-          description="The logs of the server on this computer."
+          description="What the server on this computer wrote down"
           failure={logsFailure}
           control={(id) => (
             <Button aria-describedby={id} onClick={() => void openLogs(logs)}>
@@ -191,7 +191,7 @@ function ProjectGroup() {
       />
       <SettingsRow
         name="Licence"
-        description="Whaleshark is open source under the MIT licence."
+        description="Open source, under the MIT licence"
         control={(id) => (
           <Button aria-describedby={id} onClick={() => showSettingsPage("licence")}>
             View
@@ -200,7 +200,7 @@ function ProjectGroup() {
       />
       <SettingsRow
         name="Open source licences"
-        description="The software and other work in Whaleshark, with the licence of each."
+        description="Of the software inside Whaleshark"
         control={(id) => (
           <Button aria-describedby={id} onClick={() => showSettingsPage("licences")}>
             Open

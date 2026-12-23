@@ -101,9 +101,9 @@ export const branchPrefix: Setting<string> = {
 };
 
 export const branchNamingItems: readonly { value: BranchNamingChoice; label: string }[] = [
-  { value: "prefix", label: "Static prefix" },
-  { value: "semantic", label: "Semantic prefix" },
-  { value: "custom", label: "Custom instructions" },
+  { value: "prefix", label: "Prefix" },
+  { value: "semantic", label: "Kind of work" },
+  { value: "custom", label: "Your own rules" },
 ];
 
 export const branchNaming: Setting<BranchNamingChoice> = {

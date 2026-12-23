@@ -104,7 +104,7 @@ test("an own address is typed, and its model and voice too", async () => {
   await user.click(within(consent).getByRole("button", { name: "Allow" }));
   await user.type(await within(page).findByRole("textbox", { name: "Model" }), "not a model");
   await user.tab();
-  expect(within(page).getByText(/Use 1 to 200 ASCII letters/)).toBeTruthy();
+  expect(within(page).getByText(/Use up to 200 letters/)).toBeTruthy();
   await user.clear(text("Model"));
   await user.type(text("Model"), "kokoro");
   await user.tab();

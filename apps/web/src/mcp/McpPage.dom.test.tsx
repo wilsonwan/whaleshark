@@ -23,25 +23,56 @@ const click = (name: string | RegExp) => fireEvent.click(button(name));
 const input = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 const type = (name: string, value: string) => fireEvent.change(input(name), { target: { value } });
 const sample = () => createMockSource({ projects: [project("p1")], sessions: [] });
-async function mount(source: SessionSource = sample()) {
+/** Opens every server's row that is folded. */
+function unfoldAll() {
+  for (const row of screen.queryAllByRole("group")) {
+    const folded = row.querySelector("[aria-expanded=false]");
+    if (folded) fireEvent.click(folded);
+  }
+}
+async function importFrom(place: string) {
+  fireEvent.click(button("Import"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: `From ${place}…` }));
+}
+async function mount(source: SessionSource = sample(), folded = false) {
   const change = vi.spyOn(source, "changeMcp");
   const view = render(
     <SourceProvider source={source}>
       <McpPage />
     </SourceProvider>,
   );
-  await screen.findByRole("button", { name: "Add server" });
+  await screen.findByRole("button", { name: "Add a server" });
+  if (!folded) unfoldAll();
   return { ...view, change, source };
 }
 async function closed() {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
 
+test("a server is one folded row with its state and the one button it needs, and the rest inside", async () => {
+  await mount(sample(), true);
+  const docs = within(screen.getByRole("group", { name: "docs" }));
+  expect(docs.getByText("Needs a key")).toBeTruthy();
+  expect(docs.getAllByRole("button").map((one) => one.ariaLabel ?? "row")).toEqual([
+    "row",
+    "Add the key for docs",
+  ]);
+  const tasks = within(screen.getByRole("group", { name: "tasks" }));
+  expect(tasks.getByText("Signed out")).toBeTruthy();
+  expect(tasks.getAllByRole("button")).toHaveLength(2);
+  expect(tasks.getByRole("button", { name: "Sign in to tasks" })).toBeTruthy();
+  unfoldAll();
+  for (const name of ["Edit docs", "Remove docs", "Clear Environment variable KEY for docs"])
+    expect(docs.getByRole("button", { name })).toBeTruthy();
+  expect(docs.getByRole("switch", { name: "Offer docs to every session" })).toBeTruthy();
+  click("Add the key for docs");
+  expect(input("Environment variable KEY")).toBeTruthy();
+});
 test("Add preserves argument boundaries, rejects a whole invalid paste and shows hidden characters before saving", async () => {
   const { change } = await mount();
-  click("Add server");
+  click("Add a server");
   type("Server name", "BAD");
-  click("Review definition");
+  click("Review");
   expect(input("Server name").getAttribute("aria-describedby")).toBeTruthy();
   type("Server name", "read");
   type("Command", "/bin/sample");
@@ -56,7 +87,7 @@ test("Add preserves argument boundaries, rejects a whole invalid paste and shows
   type("Variable 1 value", "a\tb");
   click("Add secret variable");
   type("Variable 2 name", "KEY");
-  click("Review definition");
+  click("Review");
   const dialog = screen.getByRole("dialog");
   expect(
     [...dialog.querySelectorAll("[data-hidden-character]")].map((el) =>
@@ -67,7 +98,7 @@ test("Add preserves argument boundaries, rejects a whole invalid paste and shows
   click("Back to edit");
   type("Server name", "read2");
   expect(screen.queryByText("Confirm and save")).toBeNull();
-  click("Review definition");
+  click("Review");
   click("Confirm and save");
   await closed();
   expect(change.mock.calls[0]?.[1]).toEqual({
@@ -84,6 +115,7 @@ test("Add preserves argument boundaries, rejects a whole invalid paste and shows
       },
     },
   });
+  unfoldAll();
   expect(button("Set Environment variable KEY for read2")).toBeTruthy();
 });
 test("HTTP edit shows both origins, retained keys and the remedy even for an unset header", async () => {
@@ -108,7 +140,7 @@ test("HTTP edit shows both origins, retained keys and the remedy even for an uns
   const { change } = await mount(source);
   click("Edit tasks");
   type("URL", "https://LOCALHOST:8844/a/../b");
-  click("Review definition");
+  click("Review");
   const dialog = screen.getByRole("dialog");
   for (const value of [
     "https://localhost:443",
@@ -138,7 +170,7 @@ test("HTTP edit shows both origins, retained keys and the remedy even for an uns
   });
   click("Set OAuth client secret clientSecret for tasks");
   type("OAuth client secret clientSecret", "made-for-test");
-  click("Save credential");
+  click("Save");
   await closed();
   expect(change.mock.calls[1]?.[1]).toEqual({
     method: "mcp.setSecret",
@@ -161,7 +193,7 @@ test("secret inputs discard invalid pastes, cancellation, submission, replacemen
   const password = input("Environment variable KEY");
   expect(password.value).toBe("");
   type("Environment variable KEY", "fixture-only");
-  click("Save credential");
+  click("Save");
   expect(password.value).toBe("");
   await closed();
   expect(change.mock.calls[0]?.[1]).toEqual({
@@ -173,7 +205,7 @@ test("secret inputs discard invalid pastes, cancellation, submission, replacemen
   expect(input("Environment variable KEY").value).toBe("");
   type("Environment variable KEY", "second");
   change.mockResolvedValueOnce(ok(undefined));
-  click("Save credential");
+  click("Save");
   await closed();
   click("Clear Environment variable KEY for docs");
   expect(change).toHaveBeenCalledTimes(2);
@@ -198,7 +230,7 @@ test("secret inputs discard invalid pastes, cancellation, submission, replacemen
     cleared = pasted.value.length === 0;
     return ok(undefined);
   });
-  click("Save credential");
+  click("Save");
   await closed();
   expect(cleared).toBe(true);
   click("Set Environment variable KEY for docs");
@@ -213,13 +245,13 @@ test("failure requires fresh input, a duplicate click does not issue another req
   change.mockReturnValueOnce(pending.promise);
   click("Set Environment variable KEY for docs");
   type("Environment variable KEY", "discard");
-  click("Save credential");
-  click("Save credential");
+  click("Save");
+  click("Save");
   expect(change).toHaveBeenCalledTimes(1);
   expect(input("Environment variable KEY").value).toBe("");
   await act(async () => pending.resolve(failed("Try again")));
   expect(screen.getByRole("alert").textContent).toContain("Try again");
-  click("Save credential");
+  click("Save");
   expect(change).toHaveBeenCalledTimes(1);
   expect(input("Environment variable KEY").value).toBe("");
 });
@@ -233,7 +265,7 @@ test("Escape returns focus to the opener, removal is explicit and clears switche
   await waitFor(() => expect(document.activeElement).toBe(opener));
   expect(change).not.toHaveBeenCalled();
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("dialog").textContent).toMatch(/credentials and project/);
+  expect(screen.getByRole("dialog").textContent).toMatch(/saved keys and your choices/);
   click("Confirm removal");
   await closed();
   expect(change.mock.calls[0]?.[1]).toEqual({ method: "mcp.remove", params: { id: "docs" } });
@@ -242,24 +274,24 @@ test("Escape returns focus to the opener, removal is explicit and clears switche
 test("offers require review, identify the scope and use only capable agents", async () => {
   const { change } = await mount();
   const user = userEvent.setup();
-  fireEvent.click(screen.getByRole("switch", { name: "Offer docs to sessions by default" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Offer docs to every session" }));
   expect(change).not.toHaveBeenCalled();
-  click("Confirm access");
+  click("Confirm");
   await closed();
   expect(change.mock.calls[0]?.[1]).toEqual({
     method: "mcp.update",
     params: { id: "docs", enabled: true },
   });
   const group = within(screen.getByRole("group", { name: "docs" }));
-  fireEvent.click(group.getByText(/Projects and agents/));
-  expect((await group.findAllByText(/Cannot use relayed servers/)).length).toBeGreaterThan(0);
+  fireEvent.click(group.getByText(/Choose by project or agent/));
+  expect((await group.findAllByText(/Cannot use servers from here/)).length).toBeGreaterThan(0);
   const buttons = group.getAllByRole("button", { name: "Off" });
   group.getAllByRole("button", { name: "On" })[0]!.focus();
   await user.keyboard("{ArrowRight}");
   expect(document.activeElement).toBe(buttons[0]);
   await user.keyboard("{Enter}");
   expect(screen.getByRole("dialog").textContent).toContain("project");
-  click("Confirm access");
+  click("Confirm");
   await closed();
   expect(change.mock.calls[1]?.[1]).toEqual({
     method: "mcp.setSwitch",
@@ -267,11 +299,11 @@ test("offers require review, identify the scope and use only capable agents", as
   });
   fireEvent.click(group.getAllByRole("button", { name: "Default" })[0]!);
   expect(change).toHaveBeenCalledTimes(2);
-  click("Confirm access");
+  click("Confirm");
   await closed();
   expect(change.mock.calls[2]?.[1]).toMatchObject({ params: { on: null } });
   fireEvent.click(group.getAllByRole("button", { name: "On" })[1]!);
-  click("Confirm access");
+  click("Confirm");
   await closed();
   expect(change.mock.calls[3]?.[1]).toMatchObject({
     params: { id: "sample-ready", scope: "agent", on: true },
@@ -285,7 +317,7 @@ test("a live edit invalidates a review and disconnect discards credentials", asy
   const { change } = await mount(source);
   click("Edit docs");
   type("Server name", "rename");
-  click("Review definition");
+  click("Review");
   const updated = sampleDirectory();
   updated.servers[0]!.name = "other";
   act(() => fake.changed(1, "e1", 1, 2, [{ kind: "mcp", id: "machine", seq: 2, data: updated }]));
@@ -337,13 +369,14 @@ test("older and empty servers, hostile credential errors and checked calls", asy
       { kind: "mcp", id: "machine", seq: 2, data: { servers: [], switches: [] } },
     ]),
   );
-  expect(screen.getByText("No servers configured.")).toBeTruthy();
+  expect(screen.getByText("No servers yet.")).toBeTruthy();
   act(() =>
     fake.changed(1, "e1", 2, 3, [{ kind: "mcp", id: "machine", seq: 3, data: sampleDirectory() }]),
   );
+  unfoldAll();
   click("Set Environment variable KEY for docs");
   type("Environment variable KEY", "echo-fixture");
-  click("Save credential");
+  click("Save");
   expect(fake.requests.at(-1)?.options).toEqual({ connection: 1 });
   await act(async () =>
     fake.replyTo("mcp.setSecret", {
@@ -355,7 +388,7 @@ test("older and empty servers, hostile credential errors and checked calls", asy
   expect(document.body.textContent).not.toContain("echo-fixture");
   expect(input("Environment variable KEY").value).toBe("");
   type("Environment variable KEY", "another");
-  click("Save credential");
+  click("Save");
   await act(async () => fake.replyTo("mcp.setSecret", result({})));
   await closed();
   source.close();
@@ -399,7 +432,7 @@ test("sign-in through the desktop interface filters progress, expires, retries a
   act(() =>
     progress({ machine: "local", server: "tasks", stage: "confirming", url: "never-visible" }),
   );
-  expect(screen.getByRole("status").textContent).toContain("issuer");
+  expect(screen.getByRole("status").textContent).toContain("Check the addresses");
   act(() =>
     progress({ machine: "local", server: "tasks", stage: "waiting", code: "never-visible" }),
   );
@@ -410,8 +443,8 @@ test("sign-in through the desktop interface filters progress, expires, retries a
   click("Start sign-in");
   await act(async () => attempts[1]!.resolve("signed_in"));
   await closed();
-  expect(screen.getByText("Sign-in complete.")).toBeTruthy();
-  expect(screen.getByText("Needs sign-in")).toBeTruthy();
+  expect(screen.getByText("Signed in.")).toBeTruthy();
+  expect(screen.getByText("Signed out")).toBeTruthy();
   click("Sign in to tasks");
   click("Start sign-in");
   const next = sampleDirectory();
@@ -433,14 +466,14 @@ test("failed directory sync can be retried on the same connection", async () => 
       <McpPage />
     </SourceProvider>,
   );
-  expect(screen.getByText(/Loading directory/)).toBeTruthy();
+  expect(screen.getByText(/Loading servers/)).toBeTruthy();
   await act(async () => {
     await Promise.resolve();
   });
   await act(async () =>
     fake.replyTo("directory.subscribe", { outcome: "failure", reason: "timeout" }),
   );
-  expect(screen.getByText(/Directory sync failed/)).toBeTruthy();
+  expect(screen.getByText(/Could not read the servers/)).toBeTruthy();
   click("Retry");
   expect(fake.waiting()).toContain("directory.subscribe");
   await act(async () => fake.subscribed(1, { epoch: "e", seq: 1, entities: [], reset: true }));
@@ -452,7 +485,7 @@ test("classification clears the editor and a pending Add survives closing the di
   const { change } = await mount();
   const pending = deferred<Outcome<void>>();
   change.mockReturnValueOnce(pending.promise);
-  click("Add server");
+  click("Add a server");
   type("Server name", "sample");
   type("Command", "fixture");
   click("Add variable");
@@ -463,13 +496,13 @@ test("classification clears the editor and a pending Add survives closing the di
   expect(screen.queryByLabelText("Variable 1 value")).toBeNull();
   fireEvent.click(toggle);
   expect(input("Variable 1 value").value).toBe("");
-  click("Review definition");
+  click("Review");
   click("Confirm and save");
   click("Cancel");
-  expect(button("Add server").disabled).toBe(true);
+  expect(button("Add a server").disabled).toBe(true);
   expect(change).toHaveBeenCalledTimes(1);
   await act(async () => pending.resolve(ok(undefined)));
-  expect(button("Add server").disabled).toBe(false);
+  expect(button("Add a server").disabled).toBe(false);
 });
 
 test("Enter opens the review with focus inside it, and a refused definition keeps the previous row for correction", async () => {
@@ -477,14 +510,14 @@ test("Enter opens the review with focus inside it, and a refused definition keep
   const { change } = await mount();
   await user.click(button("Edit docs"));
   type("Server name", "tasks");
-  button("Review definition").focus();
+  button("Review").focus();
   await user.keyboard("{Enter}");
   expect(document.activeElement).toBe(button("Back to edit"));
   click("Confirm and save");
   expect((await screen.findByRole("alert")).textContent).toMatch(/different server name/);
   click("Back to edit");
   type("Server name", "another");
-  click("Review definition");
+  click("Review");
   change.mockResolvedValueOnce(failed("The MCP server exceeds 64 KiB."));
   click("Confirm and save");
   await screen.findByText(/exceeds 64 KiB/);
@@ -505,6 +538,7 @@ test("the workspace selector keeps namesakes separate, Escape closes only the in
   await user.click(picker);
   expect(screen.queryByRole("option", { name: "All connections" })).toBeNull();
   await user.click(await screen.findByRole("option", { name: "build-linux" }));
+  unfoldAll();
   await user.click(button("Remove docs"));
   expect(screen.getByRole("dialog", { name: "Remove server" }).textContent).toContain(
     "build-linux",
@@ -521,7 +555,7 @@ test("the workspace selector keeps namesakes separate, Escape closes only the in
   await user.click(screen.getByRole("combobox", { name: "Applies to" }));
   await user.click(await screen.findByRole("option", { name: /^vps-eu / }));
   await user.click(button("Retry"));
-  expect(await screen.findByRole("button", { name: "Edit docs" })).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "docs" })).toBeTruthy();
   expect(workspace.source.forMachine!("000000000002").getConnection()).toMatchObject({
     live: true,
   });
@@ -557,7 +591,7 @@ test("header and OAuth credentials named clientSecret have distinct controls and
       expect(dialog.textContent).toContain(label + " clientSecret");
       if (operation === "Set") {
         type(label + " clientSecret", "test-" + kind);
-        click("Save credential");
+        click("Save");
       } else click("Confirm clearing");
       await closed();
       expect(change.mock.calls.at(-1)?.[1]).toEqual({
@@ -584,8 +618,8 @@ test("incapable agents cannot change offers and a full list permits only existin
   source.listAgents = agents.listAgents;
   await mount(source);
   const group = within(screen.getByRole("group", { name: "docs" }));
-  fireEvent.click(group.getByText(/Projects and agents/));
-  await group.findAllByText(/Cannot use relayed servers/);
+  fireEvent.click(group.getByText(/Choose by project or agent/));
+  await group.findAllByText(/Cannot use servers from here/);
   const options = () => group.getAllByRole("button", { name: "Off" });
   const disabled = (element: HTMLElement) =>
     element.hasAttribute("disabled") || element.getAttribute("aria-disabled") === "true";
@@ -684,24 +718,24 @@ test("scan groups reasons, hides values, reviews a keyboard selection and matche
   show(source);
   const user = userEvent.setup();
   expect(scan).not.toHaveBeenCalled();
-  const opener = button("Import from agent");
-  await user.click(opener);
-  expect(screen.getByText("Unreadable")).toBeTruthy();
+  const opener = button("Import");
+  await importFrom("an agent");
+  expect(await screen.findByText("Unreadable")).toBeTruthy();
   expect(screen.getByRole("group", { name: "other · sample.json" })).toBeTruthy();
-  expect(button("Review selection").disabled).toBe(true);
+  expect(button("Review").disabled).toBe(true);
   expect(document.body.innerHTML).not.toContain("hidden-text");
   const boxes = screen.getAllByRole("checkbox");
   expect(boxes).toHaveLength(6);
   boxes[0]!.focus();
   await user.keyboard(" ");
   for (const box of boxes.slice(1, 5)) fireEvent.click(box);
-  click("Review selection");
+  click("Review");
   expect(screen.getByRole("dialog").querySelectorAll("[data-hidden-character]")).toHaveLength(10);
-  expect(screen.getByRole("dialog").textContent).toContain("KEY · Set at scan");
+  expect(screen.getByRole("dialog").textContent).toContain("KEY · Has a value");
   expect(send).not.toHaveBeenCalled();
   click("Back to selection");
   expect(screen.queryByText("Confirm import")).toBeNull();
-  click("Review selection");
+  click("Review");
   await user.click(button("Confirm import"));
   expect(send).toHaveBeenCalledExactlyOnceWith(
     { connection: source.getConnection(), directory: source.getState()!.mcp },
@@ -726,15 +760,15 @@ test("leaving discards a late scan, and empty, refused and oversized scans never
     .mockResolvedValueOnce(ok({ found: [entry("a"), entry("b".repeat(65))] }));
   show(source);
   const user = userEvent.setup();
-  await user.click(button("Import from agent"));
+  await importFrom("an agent");
   await user.keyboard("{Escape}");
-  await user.click(button("Import from agent"));
+  await importFrom("an agent");
   await act(async () => late.resolve(ok({ found: [entry("a")] })));
   expect(screen.getByText("No servers found.")).toBeTruthy();
   for (let i = 0; i < 2; i++) {
     await user.keyboard("{Escape}");
-    await user.click(button("Import from agent"));
-    expect(screen.getByText(refusal)).toBeTruthy();
+    await importFrom("an agent");
+    expect(await screen.findByText(refusal)).toBeTruthy();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(document.body.textContent).not.toContain("private");
   }
@@ -762,11 +796,11 @@ test("repository files are read on demand and Add uses an independent off defini
   expect(read.mock.calls[0]?.[1]).toBe("p1");
   click(/Add to my servers/);
   expect(screen.getByLabelText<HTMLInputElement>("Command").value).toBe("sample");
-  expect(screen.queryByLabelText("Offer by default")).toBeNull();
-  click("Review definition");
+  expect(screen.queryByLabelText("Offer to every session")).toBeNull();
+  click("Review");
   expect(change).not.toHaveBeenCalled();
   click("Confirm and save");
-  await screen.findByText(/Server added/);
+  await screen.findByText(/^Added\./);
   expect(change.mock.calls[0]?.[1]).toEqual({
     method: "mcp.add",
     params: {
@@ -806,13 +840,13 @@ async function copying(count?: number) {
   const change = vi.spyOn(local, "changeMcp");
   const here = vi.spyOn(remote, "changeMcp");
   const view = show(local);
-  click("Copy from connection");
+  await importFrom("another connection");
   click(/From build-linux/);
   for (const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
-  click("Review selection");
+  click("Review");
   expect(screen.getByRole("dialog").textContent).toContain("https://localhost:443");
   expect(screen.getByRole("dialog").textContent).toContain(
-    "Sign in again and enter secrets on works",
+    "Keys and sign-ins are not: enter them again on works",
   );
   expect(change).not.toHaveBeenCalled();
   return { local, remote, change, here, view };
@@ -867,7 +901,7 @@ test("copy stops between writes when a write is lost", async () => {
   expect(change).toHaveBeenCalledOnce();
   expect(screen.getByRole("dialog").textContent).toContain(uncertain);
   click("Done");
-  expect(button("Add server").disabled).toBe(true);
+  expect(button("Add a server").disabled).toBe(true);
 });
 
 test("repository reading handles errors, empty files, removal and late replies without rescanning", async () => {
@@ -904,7 +938,7 @@ test("a changed source invalidates a copy before dispatch and Escape restores fo
   await screen.findByText(stale);
   expect(screen.queryByText("Confirm copy")).toBeNull();
   await user.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(button("Copy from connection")));
+  await waitFor(() => expect(document.activeElement).toBe(button("Import")));
   expect(change).not.toHaveBeenCalled();
 });
 
@@ -913,22 +947,22 @@ test("closing a pending import prevents another Add until the reply, then sync r
   const late = deferred<Outcome<Result<"mcp.importServers">>>();
   vi.spyOn(source, "importMcp").mockReturnValueOnce(late.promise);
   const view = show(source);
-  click("Import from agent");
+  await importFrom("an agent");
   fireEvent.click(await screen.findByRole("checkbox"));
-  click("Review selection");
+  click("Review");
   click("Confirm import");
   view.unmount();
   show(source);
-  expect(button("Import from agent").disabled).toBe(true);
+  expect(button("Import").disabled).toBe(true);
   await act(async () => late.resolve(ok({ servers: [] })));
   expect(screen.getByText(uncertain)).toBeTruthy();
-  expect(button("Add server").disabled).toBe(true);
+  expect(button("Add a server").disabled).toBe(true);
   await act(async () => {
     await source.changeMcp!(
       { connection: source.getConnection(), directory: source.getState()!.mcp! },
       { method: "mcp.remove", params: { id: "docs" } },
     );
   });
-  expect(button("Import from agent").disabled).toBe(false);
+  expect(button("Import").disabled).toBe(false);
   expect(screen.queryByText(uncertain)).toBeNull();
 });

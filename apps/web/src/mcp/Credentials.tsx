@@ -30,7 +30,7 @@ export function signInProblem(t: McpServer["transport"]) {
   if (t.kind !== "http" || t.auth !== "oauth") return "Save an OAuth server first.";
   if (!t.url.startsWith("https:")) return "Sign-in requires HTTPS.";
   if (t.secretHeaders.some((h) => h.name.toLowerCase() === "authorization"))
-    return "Remove the secret Authorization header before signing in.";
+    return "Remove the secret Authorization header to sign in.";
 }
 
 export function Password({
@@ -122,14 +122,13 @@ export function Password({
       />
       <p id={feedback} role={invalid ? "alert" : "status"}>
         {trimmed && "The line break at the end was left out. "}
-        {invalid && "Invalid credential. "}Enter one non-empty value up to 16 KiB of UTF-8, without
-        line breaks.{" "}
+        {invalid && "This value cannot be used. "}One line, up to 16 KiB.
         {credential.kind !== "oauth" &&
-          "Fewer than four characters prevent relay because the value cannot be screened reliably."}
-        {credential.kind === "header" && " Use printable ASCII without leading or trailing spaces."}
+          " With fewer than four characters the server does not work, because Whaleshark could not keep the key out of what agents see."}
+        {credential.kind === "header" && " Only plain characters, without spaces around them."}
       </p>
       <Button disabled={busy} onClick={submit}>
-        Save credential
+        Save
       </Button>
     </>
   );
