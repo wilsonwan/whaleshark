@@ -20,6 +20,7 @@ import {
   type MachineEntry,
 } from "./entry";
 import { joinedEntry, type FindWay, type Way } from "./join";
+import type { HubWays } from "./hub-ways";
 import { sameHostKey, type KnownKeys } from "./known-keys";
 import type { OpenSshGate } from "./openssh";
 import type { OwnSshFiles } from "./own-files";
@@ -96,6 +97,8 @@ export interface Machines {
   device(): { name: string; key: string } | undefined;
   /** Connects to a computer of the list, when this app gets in there. */
   join(listed: unknown, way: unknown): Promise<JoinResult>;
+  /** The connection to the hub and the servers it leads to now, or null for no way through it. */
+  setHubWay(way: unknown): void;
 }
 
 /** How this computer gets to another one, with the host keys that it accepts there already. */
@@ -127,6 +130,7 @@ export interface RegistryOptions {
   files?: OwnSshFiles;
   /** This computer's own name, for when no server here has one. */
   deviceName?: () => string;
+  hubWays?: Pick<HubWays, "use" | "ledTo">;
   log?: (line: string) => void;
 }
 
@@ -190,6 +194,7 @@ export class MachineRegistry {
     this.#problem = read.problem;
     this.#localServerId = read.data.localServerId;
     this.#known = new Map(read.data.known?.map((one) => [one.id, one]));
+    if (options.hubWays) options.hubWays.ledTo = read.data.ledTo ?? [];
     if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
     for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
     this.#current = this.#links.get(read.data.chosen ?? "");
@@ -276,6 +281,17 @@ export class MachineRegistry {
     this.#listeners.clear();
   }
 
+  /** A computer that waits for its next attempt, and that the hub leads to now, makes it at once. */
+  setHubWay(way: unknown): void {
+    const { hubWays } = this.#options;
+    if (!hubWays) return;
+    const before = hubWays.ledTo;
+    const found = hubWays.use(way);
+    if (hubWays.ledTo.join() !== before.join()) this.#persist(this.#entries(), this.#current?.id);
+    for (const { entry, connection } of this.#links.values())
+      if (entry?.serverId && found.includes(entry.serverId)) connection.check(false);
+  }
+
   #link(id: unknown): Link | undefined {
     return typeof id === "string" ? this.#links.get(id) : undefined;
   }
@@ -293,6 +309,7 @@ export class MachineRegistry {
         chosen,
         localServerId: this.#localServerId,
         known: [...this.#known.values()],
+        ledTo: this.#options.hubWays?.ledTo,
       });
       return true;
     } catch {
@@ -800,6 +817,7 @@ export class MachineRegistry {
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
       device: () => this.device(),
       join: (listed, way) => this.join(listed, way),
+      setHubWay: (way) => this.setHubWay(way),
     };
   }
 }

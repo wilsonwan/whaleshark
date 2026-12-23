@@ -14,6 +14,7 @@ import { IconButton } from "../ui/IconButton";
 import type { NamedComputer } from "./choice";
 import type { HubComputers, HubPicture } from "./computers";
 import { useChosenHub, useHub, useHubPicture } from "./context";
+import { Reaching } from "./Reaching";
 import { asHub, candidates, placesOf, type Place } from "./words";
 
 const another = "Another computer";
@@ -24,8 +25,9 @@ export function HubPage() {
     <SettingsPageBody>
       <p className="text-ui text-muted">
         A hub is one of your computers that is always on. It collects the notices of the others, so
-        that your phone gets them also when its app is closed and nothing is working. This app needs
-        no hub. <GuideLink page="docs/hub.md">More about the hub</GuideLink>
+        that your phone gets them also when its app is closed and nothing is working. It can also
+        lead this app to a computer that it cannot reach directly.{" "}
+        <GuideLink page="docs/hub.md">More about the hub</GuideLink>
       </p>
       {hub ? (
         <Hub hub={hub} />
@@ -42,6 +44,10 @@ export function HubPage() {
         <Words>
           When MCP servers run on it: also what the agents on your computers send to these servers,
           and what the servers return.
+        </Words>
+        <Words>
+          When it leads to your computers: which device reaches which computer, when, and how much
+          goes through. Never what it is, because only the two of them can read it.
         </Words>
       </SettingsGroup>
       {hub ? <TurnOff hub={hub} /> : null}
@@ -79,6 +85,7 @@ function Hub({ hub }: { hub: HubComputers }) {
             onChange={isChanging ? undefined : () => setChanging(true)}
           />
           <Computers hub={hub} computer={used} picture={picture} />
+          <Reaching hub={hub} computer={used} picture={picture} />
         </>
       ) : null}
       {used === null || isChanging ? (
@@ -107,6 +114,7 @@ function ChosenElsewhere({ hub, computer }: { hub: HubComputers; computer: strin
   const { machines } = useMachines();
   const name = hub.nameOf(computer) ?? another;
   const isOwn = machines.some(({ serverId }) => serverId === computer);
+  const { reach } = useChosenHub(hub);
   return (
     <SettingsGroup title={`${name} is chosen as the hub`}>
       <Words>
@@ -115,6 +123,12 @@ function ChosenElsewhere({ hub, computer }: { hub: HubComputers; computer: strin
           ? "This app does not use it yet."
           : "This app has no connection to it. Add one to use it here."}
       </Words>
+      {reach.isOn ? (
+        <Words>
+          It also leads your devices to your computers: the SSH server of each can then be reached
+          from the hub.
+        </Words>
+      ) : null}
       <div className="px-3.5 pt-2">
         {isOwn ? (
           <Button variant="primary" onClick={() => void hub.choose(computer)}>
@@ -293,6 +307,7 @@ function RemoveFromHub({
 }) {
   const [isRemoving, setRemoving] = useState(false);
   const [hasFailed, setFailed] = useState(false);
+  const { reach } = useChosenHub(hub);
   const remove = async () => {
     setRemoving(true);
     setFailed(false);
@@ -305,7 +320,7 @@ function RemoveFromHub({
       open
       onOpenChange={onClose}
       title={`Remove ${name} from the hub?`}
-      description={`Its notices then reach your phone only while the phone is connected to ${name} itself.`}
+      description={`Its notices then reach your phone only while the phone is connected to ${name} itself.${reach.isUsed ? ` Connections to ${name} through the hub end.` : ""}`}
       footer={
         <>
           <DialogClose>
@@ -464,7 +479,7 @@ function Unclean({
 
 function TurnOff({ hub }: { hub: HubComputers }) {
   const [isShared] = useSavedSetting("sameEverywhere");
-  const { computer } = useChosenHub(hub);
+  const { computer, reach } = useChosenHub(hub);
   const [isAsking, setAsking] = useState(false);
   if (computer === null || !isShared) return null;
   const name = hub.nameOf(computer) ?? another;
@@ -476,7 +491,7 @@ function TurnOff({ hub }: { hub: HubComputers }) {
           open
           onOpenChange={() => setAsking(false)}
           title="Turn off the hub on all your devices?"
-          description={`Your computers forget the way to ${name}, and ${name} lets them in no more. One that is not connected now does so when it is next connected.`}
+          description={`Your computers forget the way to ${name}, and ${name} lets them in no more. One that is not connected now does so when it is next connected.${reach.isUsed ? " Connections through the hub end." : ""}`}
           footer={
             <>
               <DialogClose>

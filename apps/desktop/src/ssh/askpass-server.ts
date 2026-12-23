@@ -44,11 +44,20 @@ interface Attempt {
   cancel(message: string, outcome?: FailureOutcome): void;
 }
 
+/** An `ssh` starts the helper long before this. */
+const leadMs = 60_000;
+
 interface Pending {
   attempt: Attempt;
   prompt: Prompt;
   socket?: Socket;
   timer: ReturnType<typeof setTimeout>;
+}
+
+/** One way for an `ssh` to a computer, which its `ProxyCommand` leads to. */
+export interface Lead {
+  askpass: Askpass;
+  end(): void;
 }
 
 export interface SignIn {
@@ -93,10 +102,10 @@ function parseLine(bytes: Buffer) {
   try {
     const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (!isRecord(data)) return;
-    const { token, prompt, kind } = data;
+    const { token, prompt, kind, lead } = data;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) return;
+    if (lead === true && Object.keys(data).length === 2) return { token, isLead: true as const };
     if (
-      typeof token !== "string" ||
-      !/^[a-f0-9]{64}$/.test(token) ||
       typeof prompt !== "string" ||
       !prompt ||
       Buffer.byteLength(prompt) > 4096 ||
@@ -137,6 +146,7 @@ export class AskpassServer {
   #server = createServer((socket) => this.#receive(socket));
   #reading = new Set<Socket>();
   #attempts = new Map<string, Attempt>();
+  #leads = new Map<string, (socket: Socket) => void>();
   #queue: Pending[] = [];
   #paths?: Pick<Askpass, "program" | "socket">;
   #page?: PromptPage;
@@ -213,6 +223,7 @@ export class AskpassServer {
     this.#closed = true;
     this.attach();
     this.#paths = undefined;
+    this.#leads.clear();
     for (const socket of this.#reading) socket.destroy();
     if (this.#server.listening) this.#server.close();
   }
@@ -241,6 +252,19 @@ export class AskpassServer {
     };
   }
 
+  /** Hands over the paused socket of the one helper that comes with the token. */
+  lead(start: (socket: Socket) => void): Lead | undefined {
+    if (!this.#paths) return;
+    const token = randomBytes(32).toString("hex");
+    const end = () => {
+      clearTimeout(timer);
+      this.#leads.delete(token);
+    };
+    const timer = setTimeout(end, leadMs);
+    this.#leads.set(token, start);
+    return { askpass: { ...this.#paths, token }, end };
+  }
+
   #receive(socket: Socket): void {
     socket.on("error", () => socket.destroy());
     if (!this.#paths || this.#reading.size >= maxEntries) {
@@ -256,19 +280,24 @@ export class AskpassServer {
     socket.once("close", done);
     let bytes: Buffer = Buffer.alloc(0);
     const read = (chunk: Buffer) => {
-      if (bytes.length + chunk.length > 8192) return socket.destroy();
       bytes = Buffer.concat([bytes, chunk]);
       const newline = bytes.indexOf(10);
-      if (newline < 0) {
-        if (bytes.length === 8192) socket.destroy();
-        return;
-      }
+      if (newline < 0 ? bytes.length >= 8192 : newline >= 8192) return socket.destroy();
+      if (newline < 0) return;
       done();
       socket.off("data", read);
-      if (newline !== bytes.length - 1) return socket.destroy();
-      const data = parseLine(bytes);
+      const data = parseLine(bytes.subarray(0, newline));
+      const rest = bytes.subarray(newline + 1);
       bytes = Buffer.alloc(0);
-      if (!data) return socket.destroy();
+      if (data && "isLead" in data) {
+        const start = this.#leads.get(data.token);
+        if (!start) return socket.destroy();
+        this.#leads.delete(data.token);
+        socket.pause();
+        if (rest.length) socket.unshift(rest);
+        return start(socket);
+      }
+      if (!data || rest.length) return socket.destroy();
       const attempt = this.#attempts.get(data.token);
       if (!attempt) return socket.destroy();
       const shape = question(data.text, data.kind);

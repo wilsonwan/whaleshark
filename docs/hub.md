@@ -11,6 +11,9 @@ computer. There is no account and no service of ours or of Google in the middle.
 The hub can also run [MCP servers](mcp-servers.md#use-one-server-on-all-your-computers) for the agents
 on all your computers, so that you set one up only once.
 
+A hub can also lead the desktop app to a computer that it cannot reach directly. That is off until you
+[switch it on](#reach-a-computer-through-the-hub).
+
 You do not need a hub. Without one, everything works as before.
 
 ## Which computer to choose
@@ -21,8 +24,8 @@ choose that one: your phone then hears of its sessions also when nothing was wor
 - **A laptop or a desktop** can be the hub, but notices wait while it sleeps or is off.
 - **A Windows computer** works only for its own notices for now. Other computers cannot hand theirs
   to it yet. The page says so before you choose.
-- Your other computers and your phone must be able to reach it: on the same network, or through
-  [Tailscale](connect-a-computer.md#from-outside-your-home).
+- Your other computers and your phone must be able to reach the hub: on the same network, or through
+  [Tailscale](connect-a-computer.md#from-outside-your-home). They need not reach each other.
 
 ## Turn it on
 
@@ -56,7 +59,7 @@ to reach it. Your answers never go through the hub.
 
 To stop this for one phone only, switch off **Get notices on this phone**.
 
-The desktop app does not use the hub for itself, because it is connected to your computers while it
+The desktop app takes no notices from the hub, because it is connected to your computers while it
 runs.
 
 ## See who has joined
@@ -81,25 +84,61 @@ Press the cross next to a computer to remove it. The hub takes nothing more from
 the MCP servers of the hub, also in the middle of a call. It stays away, also when you choose another
 hub, until you press **Add**.
 
+## Reach a computer through the hub
+
+Your laptop is away from home, and a computer there has no address that the laptop can reach. When
+both can reach the hub, the hub can lead the desktop app to that computer. The phone cannot do this
+yet.
+
+Open **Settings**, then **Hub**, and switch on **Reach my computers through the hub**. This is one
+switch for all your computers. The SSH server of each computer can then be reached from the hub. A
+computer that is not connected now follows when it is next connected.
+
+There is nothing more to do. The app always tries the computer itself first. When it does not answer
+for some seconds, the app goes through the hub, and **Connections** shows **through the hub** next to
+its address. Sessions, terminals and the pages of its programs work as always, only a little slower. A
+connection through the hub stays when the computer can be reached directly again. The next one is
+direct.
+
+The list below the switch says for each computer whether the hub can lead to it. To leave one out,
+switch it off there.
+
+- Each computer keeps one connection to the hub for this. No computer opens a new port.
+- The computer needs an SSH server. One without it, such as a Windows computer that only runs the app,
+  cannot be reached like this.
+- The hub leads to a computer only when this app has been connected to it before, or another of your
+  devices let it in, because the app must know the host key.
+- The SSH server of the computer sees these connections as coming from the computer itself
+  (127.0.0.1), so its rules by address do not see the real device.
+- Another of your devices does not use this before you say so there, on its **Hub** page.
+
+Switch it off, remove a computer, or turn off the hub, and the connections through it end at once. To
+switch it on again for a computer, your app must be able to reach that computer directly once.
+
 ## What the hub can see and do
 
 - The hub sees the titles and short texts of the notices, and which computer sent them.
+- When it leads to your computers, it sees which device reaches which computer, when, and how much
+  goes through. It does not see what that is: the app and the computer speak SSH with each other
+  through it, and the app checks the host key of the computer as always.
 - It has no key to your other computers. It cannot open them, read your code there or answer for you.
 - When MCP servers run on it, the hub also sees what the agents on your computers send to these servers,
   and what the servers return. It keeps their keys and sign-ins. It keeps nothing of the calls, only
   which computer last used which server, and when.
-- A computer that has joined can do two things on the hub, and only in its own name: hand over notices,
-  and use the MCP servers that you allow it. It cannot open the hub, read the notices of others, change
-  the list of servers or read their keys.
+- A computer that has joined can do three things on the hub, and only in its own name: hand over notices,
+  use the MCP servers that you allow it, and let the hub lead your devices to it. It cannot open the
+  hub, read the notices of others, change the list of servers or read their keys.
 
 So someone who takes over your hub can read these notices, hold them back, or invent some. They can also
 read and change what goes to and from the MCP servers there, and use the keys of these servers. The hub
-itself cannot open your other computers. But agents read what these servers return, so a false answer can
-mislead an agent there. The question before an agent uses a tool still comes from the computer where the
-session runs. When a notice surprises you, open the session: the app shows what the computer itself says.
+itself cannot open your other computers. While it leads to them, it can knock at the SSH server of each,
+as anyone on the same network can, and cut or delay these connections. Agents read what the MCP servers
+return, so a false answer can mislead an agent there. The question before an agent uses a tool still
+comes from the computer where the session runs. When a notice surprises you, open the session: the app
+shows what the computer itself says.
 
 Each computer makes a key of its own for this and never sends the private half. The hub keeps the
-public half in `~/.ssh/authorized_keys`, on a line that allows nothing but these two things.
+public half in `~/.ssh/authorized_keys`, on a line that allows nothing but these three things.
 
 ## Turn it off, or choose another
 

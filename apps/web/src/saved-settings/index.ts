@@ -19,6 +19,12 @@ export type { InStep } from "./sync";
 export const followSettings = ownSync.follow;
 export const leaveAllComputers = ownSync.reset;
 
+/** Whether a computer has every setting as it is here, apart from those it has no room for. */
+export const inStepWith = {
+  isSame: (computer: string) => ["in-step", "refused"].includes(ownSync.inStep(computer).state),
+  subscribe: ownSync.subscribe,
+};
+
 /** How far the settings here and on the computer at a connection are the same. */
 export function useInStep(computer: string): InStep {
   const held = useRef<InStep>(undefined);

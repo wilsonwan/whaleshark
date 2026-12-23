@@ -346,6 +346,16 @@ describe("the actions", () => {
     expect(await machines.trustedWay!(id)).toBeUndefined();
   });
 
+  test("hands the way through the hub on, and is absent from older apps", () => {
+    const { raw } = rawMachines();
+    expect(readMachines(raw)!.setHubWay).toBeUndefined();
+    const setHubWay = vi.fn();
+    const machines = readMachines({ ...raw, setHubWay })!;
+    machines.setHubWay!({ hub: id, computers: [] });
+    machines.setHubWay!(null);
+    expect(setHubWay.mock.calls).toEqual([[{ hub: id, computers: [] }], [null]]);
+  });
+
   test("the error of a view is cut to the limit", async () => {
     const { raw } = rawMachines();
     raw.describe.mockResolvedValueOnce({ error: "é".repeat(maxNoteLength + 5) });

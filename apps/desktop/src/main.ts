@@ -62,6 +62,7 @@ import { installSmokeChecks } from "./smoke";
 import { platformFor } from "./platform";
 import { AskpassServer } from "./ssh/askpass-server";
 import { killRunningSsh } from "./ssh/carrier";
+import { HubWays } from "./ssh/hub-ways";
 import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
 import { plainText } from "./ssh/text";
@@ -264,10 +265,16 @@ const install =
 
 const prompts = new AskpassServer();
 const ownSshFiles = new OwnSshFiles(app.getPath("userData"), platform);
+const hubWays = new HubWays({
+  connection: (machine) => registry.target(machine)?.connection,
+  prompts,
+  log,
+});
 const links = sshLinks({
   platform,
   files: ownSshFiles,
   prompts,
+  hubWays,
   app: { name: "whaleshark-desktop", version: app.getVersion() },
   env: process.env,
   log,
@@ -294,6 +301,7 @@ const registry = new MachineRegistry({
   // Electron has no event for a change of this, and `net` works only once the app is ready.
   online: () => !app.isReady() || net.online,
   network: () => networkOf(networkInterfaces()),
+  hubWays,
   log,
 });
 let browserChanged: ((revision: number) => void) | undefined;

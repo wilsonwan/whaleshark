@@ -76,11 +76,13 @@ describe("the machines part of the desktop interface", () => {
     machines.disconnect!("b");
     machines.retry!("c");
     machines.choose!("d");
+    machines.setHubWay!(null);
     expect(ipcRenderer.send.mock.calls).toEqual([
       [machinesChannels.connect, "a"],
       [machinesChannels.disconnect, "b"],
       [machinesChannels.retry, "c"],
       [machinesChannels.choose, "d"],
+      [machinesChannels.setHubWay, null],
     ]);
   });
 

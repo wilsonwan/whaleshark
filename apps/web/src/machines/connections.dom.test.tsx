@@ -79,6 +79,19 @@ const emberId = "e0be00000000";
 const flintId = "f11e00000000";
 
 describe("the Connections page with machines", () => {
+  test("says quietly that the hub leads to a computer, and only while it does", async () => {
+    const there = connectedState(4, "1.0.0", [], forgeId);
+    const { user, machines } = await renderDesktop([
+      localSummary(),
+      sshSummary(forgeId, "Forge", { ...there, throughHub: true } as typeof there),
+    ]);
+    const page = await openPage(user);
+    expect(row(page, "Forge").getByText("Connected")).toBeTruthy();
+    expect(row(page, "Forge").getByText("forge.example, through the hub")).toBeTruthy();
+    await act(async () => machines.set([localSummary(), sshSummary(forgeId, "Forge", there)]));
+    expect(row(page, "Forge").getByText("forge.example, over SSH")).toBeTruthy();
+  });
+
   test("lists this computer and each connection in order, with its state, versions and how it connects", async () => {
     const { user, machines } = await renderDesktop([
       localSummary(),

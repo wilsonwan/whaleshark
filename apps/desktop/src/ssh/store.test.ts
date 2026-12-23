@@ -108,6 +108,17 @@ describe("the machines file", () => {
     expect(store().read()).toEqual({ data: { machines: [machine(1)] }, problem: false });
   });
 
+  test("keeps the computers that the hub last led to", () => {
+    const ledTo = ["11111111-1111-4111-8111-111111111111"];
+    store().write({ machines: [], ledTo });
+    expect(store().read().data).toEqual({ machines: [], ledTo });
+    writeFileSync(
+      join(folder, storeFileName),
+      JSON.stringify({ machines: [], "led-to": [7, ...ledTo] }),
+    );
+    expect(store().read().data).toEqual({ machines: [], ledTo });
+  });
+
   test("keeps the pinned host keys of a connection and the servers that let the app in", () => {
     const joined: MachineEntry = {
       ...machine(1),

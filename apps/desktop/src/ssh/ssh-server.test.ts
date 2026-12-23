@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { connect as connectNet, createServer, type Socket } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,9 +15,13 @@ import {
   test,
   vi,
 } from "vite-plus/test";
+import type { ForwardEndpoint, StreamResult } from "@whaleshark/protocol";
+import { socketEndpoint } from "../browser/endpoint";
 import type { ServerConnection } from "../server-connection";
+import type { ConnectionState } from "../server-state";
 import { AskpassServer, type Prompt } from "./askpass-server";
 import { endsWithApp, sshArguments, sshSpawnOptions } from "./command";
+import { HubWays } from "./hub-ways";
 import { checkOpenSsh } from "./openssh";
 import { sshLinks } from "./link";
 import { maxControlPathBytes } from "./private-folder";
@@ -226,7 +232,7 @@ afterEach(async () => {
   await removeRoot();
 });
 
-function connect(overrides: Partial<MachineEntry> = {}, person = false) {
+function connect(overrides: Partial<MachineEntry> = {}, person = false, hubWays?: HubWays) {
   const machine: MachineEntry = {
     ...entry,
     host: "127.0.0.1",
@@ -243,6 +249,7 @@ function connect(overrides: Partial<MachineEntry> = {}, person = false) {
     random: () => 1,
     backoff: fastBackoff,
     extraArgs: ["-F", configFile],
+    hubWays,
   });
   const connection = links.connect({
     id: machine.id,
@@ -254,7 +261,7 @@ function connect(overrides: Partial<MachineEntry> = {}, person = false) {
   return { connection, machine, links };
 }
 
-function runThrough(control: string): Promise<string> {
+function runThrough(control: string, port = ssh!.port): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const second = spawn(
       "ssh",
@@ -268,7 +275,7 @@ function runThrough(control: string): Promise<string> {
         "-o",
         `ControlPath=${control}`,
         "-p",
-        String(ssh!.port),
+        String(port),
         "-l",
         "tester",
         "--",
@@ -282,6 +289,67 @@ function runThrough(control: string): Promise<string> {
     second.once("error", reject);
     second.once("close", () => resolve(text));
   });
+}
+
+const computer = "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10";
+
+/** Bytes go one way until the first end. */
+function pump(from: ForwardEndpoint, to: ForwardEndpoint) {
+  from.read(from.readSize, (data) =>
+    data ? to.write(data, () => pump(from, to)) : to.end(() => {}),
+  );
+}
+
+/** A hub that leads to the SSH server of the test. */
+async function hubHere() {
+  expect(await prompts.listen(join(run, "whaleshark-app"), process.execPath, helper)).toBe(true);
+  const streams = new Set<Socket>();
+  const asked: string[] = [];
+  const state: { refusal?: StreamResult } = {};
+  const hubWays = new HubWays({
+    prompts,
+    log: (line) => log.push(line),
+    connection: (machine) =>
+      machine === "hub"
+        ? {
+            openComputer: (id, device) => {
+              asked.push(id);
+              if (state.refusal)
+                return { result: Promise.resolve(state.refusal), reset: () => device.destroy() };
+              const socket = connectNet(ssh!.port, "127.0.0.1");
+              streams.add(socket);
+              const reset = () => {
+                socket.destroy();
+                device.destroy();
+              };
+              socket.on("error", reset);
+              socket.once("close", () => {
+                streams.delete(socket);
+                device.destroy();
+              });
+              const there = socketEndpoint(
+                socket,
+                () => !socket.destroyed,
+                reset,
+                () => {},
+              );
+              pump(device, there);
+              pump(there, device);
+              return { result: Promise.resolve("ok" as const), reset };
+            },
+          }
+        : undefined,
+  });
+  hubWays.use({ hub: "hub", computers: [computer] });
+  return { hubWays, streams, asked, state };
+}
+
+async function freePort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as { port: number };
+  await new Promise((resolve) => server.close(resolve));
+  return port;
 }
 
 const controlOf = (folder = run) => join(folder, "whaleshark-app", `${entry.id}.ctl`);
@@ -440,5 +508,77 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
     await until(() => ssh!.commands.length === 1, "the login to start");
     app.kill("SIGKILL");
     await until(() => processesWith(root).length === 0, "the ssh to end after its app died");
+  });
+
+  test("the hub leads to a computer that does not answer, and the next connection is direct again", async () => {
+    const port = await freePort();
+    writeConfig({ knownHost: `[127.0.0.1]:${port} ${ssh!.hostKey.public}` });
+    const { hubWays, streams, asked } = await hubHere();
+    const { connection, links } = connect({ port, serverId: computer }, false, hubWays);
+    const states: ConnectionState[] = [];
+    connection.onStateChange((state) => states.push(state));
+    const first = await untilState(connection, (s) => s.state === "connected", "connected");
+    expect(first).toMatchObject({ connection: 1, throughHub: true });
+    expect(states).toEqual([first]);
+    expect(await connection.request("ping", {})).toMatchObject({ outcome: "result" });
+    const signedIn = ssh!.authenticated;
+    const printed = await links.commands.get(connection)!(async (_deps, live) => live);
+    expect(printed).toBe(true);
+    expect(await runThrough(controlOf(), port)).toBe("shared-21\n");
+    expect(ssh!.authenticated).toBe(signedIn);
+
+    const back = createServer((socket) => {
+      const there = connectNet(ssh!.port, "127.0.0.1");
+      for (const end of [socket, there]) end.on("error", () => {});
+      socket.pipe(there).pipe(socket);
+    }).listen(port, "127.0.0.1");
+    await once(back, "listening");
+    connection.check(true);
+    expect(await connection.request("ping", {})).toMatchObject({ outcome: "result" });
+    expect(connection.state).toBe(first);
+
+    for (const stream of streams) stream.destroy();
+    const next = await untilState(
+      connection,
+      (s) => s.state === "connected" && s.connection === 2,
+      "the second connection",
+    );
+    expect(next).not.toHaveProperty("throughHub");
+    expect(asked).toEqual([computer]);
+    connection.close();
+    await new Promise((resolve) => back.close(resolve));
+  });
+
+  test("another host key through the hub needs the person, and nothing else is tried", async () => {
+    const port = await freePort();
+    writeConfig({ knownHost: `[127.0.0.1]:${port} ${generateKey().public}` });
+    const { hubWays, asked } = await hubHere();
+    const { connection } = connect({ port, serverId: computer }, false, hubWays);
+    const state = await untilState(connection, (s) => s.state === "needs-person", "needs-person");
+    expect(state).toMatchObject({ reason: "host-key-changed" });
+    expect(asked).toEqual([computer]);
+    expect(ssh!.authenticated).toBe(0);
+  });
+
+  test("a person is not asked to accept a host key through the hub", async () => {
+    const port = await freePort();
+    writeConfig();
+    const { hubWays } = await hubHere();
+    const show = vi.fn();
+    prompts.attach({ show, open: vi.fn() });
+    const { connection } = connect({ port, serverId: computer }, true, hubWays);
+    const state = await untilState(connection, (s) => s.state === "needs-person", "needs-person");
+    expect(state).toMatchObject({ reason: "host-key-unknown" });
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  test("a hub that cannot lead there leaves why the computer itself did not answer", async () => {
+    const { hubWays, state } = await hubHere();
+    state.refusal = "offline";
+    const { connection } = connect({ port: 1, serverId: computer }, false, hubWays);
+    expect(
+      await untilState(connection, (s) => s.state === "unavailable", "unavailable"),
+    ).toMatchObject({ message: "Connection refused" });
+    expect(log).toContain(`The hub did not lead to the computer ${computer}: offline`);
   });
 });

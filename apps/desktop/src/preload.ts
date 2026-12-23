@@ -237,6 +237,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     reached: (id: unknown) => ipcRenderer.invoke(machinesChannels.reached, id),
     trustedWay: (id: unknown) => ipcRenderer.invoke(machinesChannels.trustedWay, id),
     check: (id: unknown, step: unknown) => ipcRenderer.invoke(machinesChannels.check, id, step),
+    setHubWay: (way: unknown) => ipcRenderer.send(machinesChannels.setHubWay, way),
     storeProblem: () => ipcRenderer.invoke(machinesChannels.storeProblem),
     device: () => ipcRenderer.invoke(machinesChannels.device),
     join: (listed: unknown, way: unknown) => ipcRenderer.invoke(machinesChannels.join, listed, way),

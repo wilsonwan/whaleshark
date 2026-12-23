@@ -33,6 +33,7 @@ export const machinesChannels = {
   storeProblem: "machines:store-problem",
   device: "machines:device",
   join: "machines:join",
+  setHubWay: "machines:hub-way",
 } as const;
 
 export const microphoneDeniedChannel = "microphone:denied";

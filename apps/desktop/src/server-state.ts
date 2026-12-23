@@ -26,6 +26,8 @@ export type StateBody =
        * cannot read, as from a newer server. A later connection starts without it.
        */
       dropped?: true;
+      /** The computer did not answer at its address, so the hub leads to it. */
+      throughHub?: true;
     }
   /** No file at the socket's path, or the connection was refused. */
   | { state: "not-running"; connectedBefore: boolean }
@@ -164,7 +166,7 @@ function describe(state: ConnectionState): string {
         ? `the server at ${state.socket} is starting`
         : `connecting to ${state.socket}`;
     case "connected":
-      return `connected (connection ${state.connection}, ${state.server.name} ${state.server.version}, protocol ${state.protocol}${state.dropped ? ", with values this app cannot read" : ""})`;
+      return `connected (connection ${state.connection}, ${state.server.name} ${state.server.version}, protocol ${state.protocol}${state.throughHub ? ", through the hub" : ""}${state.dropped ? ", with values this app cannot read" : ""})`;
     case "not-running":
       return `no server is running at ${state.socket}`;
     case "incompatible":

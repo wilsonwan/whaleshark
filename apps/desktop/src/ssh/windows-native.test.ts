@@ -54,9 +54,15 @@ async function fixture(cleanup: (fn: () => Promise<void>) => void) {
     USERPROFILE: path,
     ProgramData: path,
   };
-  async function run(command: string, args: string[], input: Buffer, askpass?: Askpass) {
+  async function run(
+    command: string,
+    args: string[],
+    input: Buffer,
+    askpass?: Askpass,
+    lead?: Askpass,
+  ) {
     const child = spawn(command, args, {
-      ...sshSpawnOptions(env, askpass, windows),
+      ...sshSpawnOptions(env, askpass, windows, lead),
       cwd: path,
       timeout: 20000,
     });
@@ -186,6 +192,32 @@ describe.runIf(process.platform === "win32")("Windows OpenSSH", () => {
     expect(await call(a.askpass)).toEqual(refused);
     expect(await call(b.askpass, "key fingerprint is incomplete")).toEqual(refused);
     expect(second.shown).toEqual([]);
+  }, 60000);
+  test("native ssh speaks with the computer that the app leads the helper to", async ({
+    onTestFinished,
+  }) => {
+    const { run, env, listen } = await fixture(onTestFinished);
+    const { program: ssh } = await checkNativeClient(env, () => ({
+      gate: new OpenSshGate(env, spawn, windows),
+    }));
+    const { server } = await listen();
+    const said: Buffer[] = [];
+    const way = server.lead((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", (chunk: Buffer) => {
+        said.push(chunk);
+        socket.destroy();
+      });
+    })!;
+    onTestFinished(() => way.end());
+    const args = sshArguments({ ...entry, host: "127.0.0.1", user: "tester", port: 1 }, undefined, {
+      platform: windows,
+      lead: way.askpass,
+    });
+    if (!args.ok) throw new Error(args.message);
+    const result = await run(ssh, args.args, Buffer.alloc(0), undefined, way.askpass);
+    expect(result.code).toBe(255);
+    expect(Buffer.concat(said).toString()).toMatch(/^SSH-2\.0-OpenSSH/);
   }, 60000);
   test("native ssh calls the helper for each person command and never for background", async ({
     onTestFinished,

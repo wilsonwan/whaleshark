@@ -1,7 +1,12 @@
 import { isRecord } from "../record.ts";
 import type { Duplex } from "node:stream";
 import { posix } from "node:path";
-import { isAskpassPipe, questionExpired, questionTimeoutMs } from "./askpass-protocol.ts";
+import {
+  isAskpassPipe,
+  leadArguments,
+  questionExpired,
+  questionTimeoutMs,
+} from "./askpass-protocol.ts";
 
 function answer(bytes: Buffer): string | undefined {
   try {
@@ -19,6 +24,36 @@ function answer(bytes: Buffer): string | undefined {
     return;
   }
 }
+function isWayToApp(
+  path: string | undefined,
+  token: string | undefined,
+  os: NodeJS.Platform,
+): path is string {
+  return (
+    !!path &&
+    (os === "win32" ? isAskpassPipe(path) : posix.isAbsolute(path)) &&
+    Buffer.byteLength(path) <= 90 &&
+    !!token &&
+    /^[a-f0-9]{64}$/.test(token)
+  );
+}
+
+export const isLead = (args: readonly string[]) =>
+  args.length === leadArguments.length && leadArguments.every((one, index) => args[index] === one);
+
+/** The stream that the app leads to a computer, or undefined when the app did not start this. */
+export function lead<T extends Duplex>(
+  env: NodeJS.ProcessEnv,
+  os: NodeJS.Platform,
+  connect: (path: string) => T,
+): T | undefined {
+  const { WHALESHARK_LEAD_SOCKET: path, WHALESHARK_LEAD_TOKEN: token } = env;
+  if (!isWayToApp(path, token, os)) return;
+  const socket = connect(path);
+  socket.write(JSON.stringify({ token, lead: true }) + "\n");
+  return socket;
+}
+
 export async function ask(
   env: NodeJS.ProcessEnv,
   args: string[],
@@ -32,11 +67,7 @@ export async function ask(
   } = env;
   const [prompt] = args;
   if (
-    !path ||
-    (os === "win32" ? !isAskpassPipe(path) : !posix.isAbsolute(path)) ||
-    Buffer.byteLength(path) > 90 ||
-    !token ||
-    !/^[a-f0-9]{64}$/.test(token) ||
+    !isWayToApp(path, token, os) ||
     (kind !== undefined && kind !== "confirm" && kind !== "none") ||
     args.length !== 1 ||
     !prompt ||

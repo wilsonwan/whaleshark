@@ -151,6 +151,7 @@ export function installMachinesBridge(
   tell(machinesChannels.disconnect, (id) => machines.disconnect(id));
   tell(machinesChannels.retry, (id) => machines.retry(id));
   tell(machinesChannels.choose, (id) => machines.choose(id));
+  tell(machinesChannels.setHubWay, (way) => machines.setHubWay(way));
   machines.onChange((list) => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
       window.webContents.send(machinesChannels.changed, list);

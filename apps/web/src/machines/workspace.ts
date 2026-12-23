@@ -21,7 +21,7 @@ import { createGitServerSource } from "../git/server-source";
 import type { GitSource } from "../git/source";
 import { createHubChoice, createHubComputers } from "../hub";
 import { createComputerList, createOtherComputers } from "../other-computers";
-import { followSettings, ownKept, readSavedSetting } from "../saved-settings";
+import { followSettings, inStepWith, ownKept, readSavedSetting } from "../saved-settings";
 import {
   ready,
   type ConnectionStatus,
@@ -294,6 +294,8 @@ export function createWorkspace(desktop: Desktop) {
         onMachines: (listener) => store.subscribe(listener),
         trustedWay: async (id) => machines.trustedWay?.(id),
         others: () => others?.others() ?? [],
+        settings: inStepWith,
+        setHubWay: (way) => machines.setHubWay?.(way),
       })
     : undefined;
   store.sample = sample;

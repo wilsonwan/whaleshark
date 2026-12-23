@@ -1,6 +1,7 @@
 import { linux, type Platform } from "../platform";
 import { homedir } from "node:os";
 import { checkEntry, sshHost, type MachineEntry } from "./entry";
+import { leadArguments } from "./askpass-protocol";
 import { runLimited, type Spawn } from "./run-limited";
 
 export const remoteCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; fi'`;
@@ -9,13 +10,14 @@ export function forcedOptions(
   controlPath: string | undefined,
   person = false,
   client = false,
+  connectSeconds = 15,
 ): string[] {
   const option = (setting: string) => ["-o", setting];
   return [
     ...option(person ? "BatchMode=no" : "BatchMode=yes"),
     ...option(person ? "StrictHostKeyChecking=ask" : "StrictHostKeyChecking=yes"),
     ...(person ? option("NumberOfPasswordPrompts=3") : []),
-    ...option("ConnectTimeout=15"),
+    ...option(`ConnectTimeout=${connectSeconds}`),
     ...option("ServerAliveInterval=15"),
     ...option("ServerAliveCountMax=3"),
     ...option("RequestTTY=no"),
@@ -75,6 +77,15 @@ function trustOptions({ knownHosts, alias, identity }: Trust, platform: Platform
   ];
 }
 
+/** Nobody is asked about a host key here: the computer in between could show any. */
+function leadOptions({ program }: Askpass, platform: Platform): string[] {
+  const quoted = platform.sshMultiplexing
+    ? `'${program.replaceAll("'", "'\\''")}'`
+    : `"${program}"`;
+  const command = [quoted.replaceAll("%", "%%"), ...leadArguments].join(" ");
+  return ["-o", `ProxyCommand=${command}`, "-o", "StrictHostKeyChecking=yes"];
+}
+
 export type CommandResult = { ok: true; args: string[] } | { ok: false; message: string };
 
 export function sshArguments(
@@ -87,6 +98,10 @@ export function sshArguments(
     home?: string;
     extraArgs?: readonly string[];
     trust?: Trust;
+    /** Leads to the computer in place of its address. */
+    lead?: Askpass;
+    /** How long the computer may take to answer at its address. */
+    connectSeconds?: number;
     /** What to run there, instead of attaching to the server. */
     command?: string;
   } = {},
@@ -101,12 +116,14 @@ export function sshArguments(
   return {
     ok: true,
     args: [
+      ...(options.lead ? leadOptions(options.lead, platform) : []),
       ...(options.trust?.identity === undefined ? (options.extraArgs ?? []) : []),
       ...(options.trust ? trustOptions(options.trust, platform) : []),
       ...forcedOptions(
         platform.sshMultiplexing ? controlPath : undefined,
         options.setup !== "client" && options.person,
         platform.sshMultiplexing && options.setup === "client",
+        options.connectSeconds,
       ),
       ...(port === undefined ? [] : ["-p", String(port)]),
       ...(user === undefined ? [] : ["-l", user]),
@@ -135,6 +152,7 @@ export function sshEnvironment(
   env: NodeJS.ProcessEnv,
   askpass?: Askpass,
   platform: Platform = linux,
+  lead?: Askpass,
 ): NodeJS.ProcessEnv {
   const clean = { ...env };
   for (const key of Object.keys(clean)) {
@@ -147,6 +165,8 @@ export function sshEnvironment(
         "SSH_ASKPASS_PROMPT",
         "WHALESHARK_ASKPASS_SOCKET",
         "WHALESHARK_ASKPASS_TOKEN",
+        "WHALESHARK_LEAD_SOCKET",
+        "WHALESHARK_LEAD_TOKEN",
       ].includes(name) ||
       (name === "WAYLAND_DISPLAY" && (!platform.sshMultiplexing || !askpass))
     )
@@ -160,6 +180,10 @@ export function sshEnvironment(
   } else {
     clean.SSH_ASKPASS_REQUIRE = "never";
   }
+  if (lead) {
+    clean.WHALESHARK_LEAD_SOCKET = lead.socket;
+    clean.WHALESHARK_LEAD_TOKEN = lead.token;
+  }
   return clean;
 }
 
@@ -167,11 +191,12 @@ export function sshSpawnOptions(
   env: NodeJS.ProcessEnv,
   askpass?: Askpass,
   platform: Platform = linux,
+  lead?: Askpass,
 ) {
   return {
     ...platform.child,
     stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
-    env: sshEnvironment(env, askpass, platform),
+    env: sshEnvironment(env, askpass, platform, lead),
   };
 }
 

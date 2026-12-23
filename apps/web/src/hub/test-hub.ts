@@ -1,14 +1,16 @@
 import {
   computersMethods,
   hubFeature,
+  hubReachFeature,
   otherComputersFeature,
+  savedSettingsFeature,
   type HubMember,
   type HubState,
   type MethodName,
   type Params,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop";
-import type { MachineSummary, TrustedWay } from "../machines";
+import type { HubWay, MachineSummary, TrustedWay } from "../machines";
 import { createKept, type Kept } from "../saved-settings";
 import { localSummary, sshSummary } from "../test/machines";
 import { connectedState } from "../test/server";
@@ -36,6 +38,8 @@ export function memoryStorage(): Storage {
   };
 }
 
+const features = [hubFeature, hubReachFeature, otherComputersFeature, savedSettingsFeature];
+
 export type Computer = ReturnType<typeof testComputer>;
 
 /** A computer whose server keeps a hub's members as the real one does. */
@@ -46,12 +50,7 @@ export function testComputer(index: number, name: string, isLocal = false) {
   const events = new Set<(event: ServerEventMessage) => void>();
   const asked: { method: MethodName; params: unknown }[] = [];
   let count = 1;
-  let state: ServerState = connectedState(
-    1,
-    "1.0.0",
-    [hubFeature, otherComputersFeature],
-    connection,
-  );
+  let state: ServerState = connectedState(1, "1.0.0", features, connection);
   let hub: HubState = { hub: null, stays: "on", removed: [] };
   const answers: Partial<Record<MethodName, (params: never) => object>> = {
     "hub.subscribe": () => hub,
@@ -79,6 +78,13 @@ export function testComputer(index: number, name: string, isLocal = false) {
       });
       return {};
     },
+    "hub.reach": ({ on }: Params<"hub.reach">) => {
+      if (hub.hub === id) tell({ reach: { on, computers: hub.reach?.computers ?? [] } });
+      else tell({ reachHere: { on, state: on ? "open" : "off" } });
+      return {};
+    },
+    "savedSettings.subscribe": () => ({ settings: [] }),
+    "savedSettings.put": () => ({ refused: [] }),
     "computers.subscribe": () =>
       ({
         computer: { id, name, user: "ada", ...wayTo(index) },
@@ -140,16 +146,19 @@ export function testComputer(index: number, name: string, isLocal = false) {
       for (const listener of events)
         listener({ ...event, kind: "event", connection: on } as ServerEventMessage);
     },
-    connect: (features = [hubFeature, otherComputersFeature]) =>
-      setState(connectedState(++count, "1.0.0", features, connection)),
+    connect: (announced = features) =>
+      setState(connectedState(++count, "1.0.0", announced, connection)),
     disconnect: () => setState({ state: "connecting", socket: "", machine: connection }),
     /** What its server does when it hears of the setting. */
     hears(chosen: string | null) {
       if (hub.hub === chosen) return;
       const { stays, removed, closed } = hub;
       hub = { hub: chosen, stays, removed, ...(closed !== undefined && { closed }) };
-      if (chosen === id) tell({ members: [] });
-      else tell(chosen === null ? {} : { link: { state: "new" } });
+      if (chosen === id) tell({ members: [], reach: { on: false, computers: [] } });
+      else
+        tell(
+          chosen === null ? {} : { link: { state: "new" }, reachHere: { on: false, state: "off" } },
+        );
     },
   };
 }
@@ -164,6 +173,8 @@ export function testHub(names: readonly string[], { isLocal = false } = {}) {
     for (const one of computers) one.hears(chosen);
   });
   const trusted = new Map(computers.map(({ connection }, index) => [connection, wayTo(index + 1)]));
+  const settings = { isSame: true, look: () => {} };
+  const ways: (HubWay | null)[] = [];
   const app = () => {
     const hub = createHubComputers({
       choice: createHubChoice(kept, () => storage),
@@ -171,9 +182,17 @@ export function testHub(names: readonly string[], { isLocal = false } = {}) {
       onMachines: () => () => {},
       trustedWay: async (connection) => trusted.get(connection),
       others: () => [],
+      settings: {
+        isSame: () => settings.isSame,
+        subscribe: (listener) => {
+          settings.look = listener;
+          return () => {};
+        },
+      },
+      setHubWay: (way) => ways.push(way),
     });
     for (const one of computers) hub.follow(one.connection, one.server);
     return hub;
   };
-  return { app, hub: app(), kept, computers, trusted };
+  return { app, hub: app(), kept, computers, trusted, settings, ways };
 }
