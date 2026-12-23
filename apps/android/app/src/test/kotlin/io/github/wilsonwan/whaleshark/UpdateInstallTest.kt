@@ -17,7 +17,6 @@ import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Test
@@ -406,10 +405,10 @@ class UpdateInstallTest : ShellFixture() {
     fun itGoesOnEvenWhenAndroidEndedTheAppInItsSettings() {
         askToAllow()
         phone.allows = true
-        val again = updating.createUpdates(CoroutineScope(Dispatchers.Main))
+        val again = updating.createUpdates(updating.scope)
         val newPhone = phone
         compose.runOnUiThread {
-            CoroutineScope(Dispatchers.Main.immediate).launch { again.start() }
+            updating.scope.launch { again.start() }
         }
         until { newPhone.committed.size == 1 }
         assertEquals(InstallState.Installing, again.install?.state)
@@ -434,7 +433,7 @@ class UpdateInstallTest : ShellFixture() {
         until { stored().contains("version") }
         val app = updating
         fun restarted(running: String): Updates {
-            val scope = CoroutineScope(Dispatchers.Main)
+            val scope = app.scope
             updating.installs.left = true
             val updates = Updates(app, scope, running, { "1.2.3" }, { app.createInstall(scope) })
             compose.runOnUiThread { scope.launch { updates.start() } }

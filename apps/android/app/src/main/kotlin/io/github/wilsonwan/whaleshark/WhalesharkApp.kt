@@ -105,8 +105,8 @@ open class WhalesharkApp : Application() {
         scope.launch(Dispatchers.IO) { Widgets(this@WhalesharkApp).render() }
     }
 
-    private lateinit var machines: Machines
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal lateinit var machines: Machines
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val helps = mutableMapOf<MachineEntry, ConnectionHelp>()
 
