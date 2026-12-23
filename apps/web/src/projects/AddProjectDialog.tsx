@@ -1,4 +1,4 @@
-import { ArrowUp, Folder, House, Link2 } from "lucide-react";
+import { ArrowUp, Folder, FolderOpen, House, Link2 } from "lucide-react";
 import {
   useEffectEvent,
   useEffect,
@@ -10,6 +10,8 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { useDesktop } from "../connection";
+import { localMachine } from "../desktop";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { CloneForm } from "./CloneForm";
@@ -84,6 +86,9 @@ export function rowName(entry: FolderEntry): string {
     .filter(Boolean)
     .join(", ");
 }
+
+/** A folder on a Windows drive, as Linux on Windows shows it. */
+export const onWindowsDrive = (path: string) => /^\/mnt\/[a-z](?:\/|$)/.test(path);
 
 interface Snapshot {
   field: string;
@@ -169,6 +174,11 @@ export function FolderDialog({
   const machine = useMachineName() ?? "this connection";
   const scoped = !!source.forMachine && !worktree;
   const live = !scoped || ready(connection);
+  const { linux } = useDesktop();
+  const windows =
+    linux && connection.source === "server" && connection.state.machine === localMachine
+      ? linux
+      : undefined;
   const link =
     scoped && connection.source === "server" && connection.state.state === "connected"
       ? connection.state.connection
@@ -366,6 +376,14 @@ export function FolderDialog({
     void browse(pathOf(entry), true);
   }
 
+  async function chooseWindowsFolder() {
+    const reply = await windows?.folder();
+    if (!reply || !mounted.current) return;
+    if ("message" in reply) return setAddFailure(reply.message);
+    setTyped(null);
+    void browse(reply.path, true);
+  }
+
   const goUp = () => {
     setTyped(null);
     if (up !== null) void browse(up);
@@ -488,6 +506,18 @@ export function FolderDialog({
           {addFailure && <PathText text={addFailure} />}
         </p>
       </div>
+      {windows ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <Button icon={<FolderOpen />} disabled={!live} onClick={() => void chooseWindowsFolder()}>
+            Choose a Windows folder…
+          </Button>
+          <p className="min-w-0 flex-1 text-small text-muted">
+            {onWindowsDrive(field || location)
+              ? "Agents and Git are much slower in a folder on a Windows drive than in one in Linux."
+              : "The list below shows the folders in Linux."}
+          </p>
+        </div>
+      ) : null}
       <div className="flex flex-col overflow-hidden rounded-card border border-line">
         <div className="flex items-center gap-1.5 border-b border-line bg-fill px-2.5 py-1.5">
           <span

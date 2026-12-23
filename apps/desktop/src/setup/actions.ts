@@ -3,8 +3,11 @@ import type { ServerRelease } from "@whaleshark/server-release";
 import { releaseKind } from "../../../../scripts/release-manifest";
 import type { InstallResult } from "../carried-server";
 import type { AttemptKind } from "../server-connection";
-import type { SshLinks } from "../ssh/link";
+import type { CarrierDeps, CommandQueue } from "../ssh/carrier";
+import type { LinuxHere } from "../wsl/local";
+import type { ServerConnection } from "../server-connection";
 import { gone, type MachineRegistry } from "../ssh/machines";
+import { localName } from "../server-state";
 import { plainText } from "../ssh/text";
 import {
   checkChange,
@@ -13,6 +16,7 @@ import {
   cpu,
   localVersions,
   noRelease,
+  ownReport,
   outdatedBuild,
   parseProbe,
   remoteReport,
@@ -22,16 +26,27 @@ import {
 } from "./probe";
 import { rollbackResult, type Preview } from "./rollback";
 import { localRollback, runRemote, SetupError, type Step, type Local, type RemoteRun } from "./run";
+import {
+  enableSystemdScript,
+  keepUserScript,
+  noSystemd,
+  systemdRunsScript,
+  toolsScript,
+  userIdScript,
+} from "../wsl/scripts";
 import { cannotStart, lingerScript, probeScript, rollbackScript, scripts } from "./scripts";
 
 export type Reply = InstallResult & { report?: Report; preview?: Preview };
 export type Progress = { machine: string; step: Step; waiting?: boolean };
 type Target = NonNullable<ReturnType<MachineRegistry["target"]>>;
+type Remote = Omit<RemoteRun, "signal" | "progress">;
 interface Options extends Local {
   registry: MachineRegistry;
-  commands: SshLinks["commands"];
+  commands: { get(connection: ServerConnection): CommandQueue | undefined };
   release?: ServerRelease;
   local?: { version: string; install: () => Promise<InstallResult> };
+  /** The server of this computer runs in a Linux system of Windows. */
+  linux?: Pick<LinuxHere, "restart" | "forget">;
 }
 type Action =
   | "probe"
@@ -41,6 +56,7 @@ type Action =
   | "rollbackPreview"
   | "rollback"
   | "enableLinger"
+  | "enableSystemd"
   | "localInstall";
 type Request = { action: Action; kind: AttemptKind; when?: "now" | "idle"; confirmed?: boolean };
 type Waiting = "cancel" | "now" | "elapsed";
@@ -114,7 +130,8 @@ export class Setup {
     const target = this.#options.registry.target(id);
     if (!target) return fail(gone);
     const invalid = fail("Invalid setup request.");
-    if (id === "local" && !this.#options.local) return invalid;
+    const { local, linux } = this.#options;
+    if (id === "local" && !local && !linux) return invalid;
     if (action === "resume" && !args.length) {
       const job = this.#jobs.get(id);
       if (job?.target.signal === target.signal) return job.result;
@@ -138,13 +155,22 @@ export class Setup {
       (action !== "probe" &&
         action !== "install" &&
         action !== "enableLinger" &&
+        action !== "enableSystemd" &&
         action !== "rollbackPreview" &&
         action !== "rollback" &&
         action !== "cancelUpdate")
     )
       return invalid;
-    if (id === "local" && (action === "install" || action === "enableLinger")) return invalid;
+    if (this.#carried(id) && (action === "install" || action === "enableLinger")) return invalid;
+    if (action === "enableSystemd" && !this.#linux(id)) return invalid;
     return this.#start(target, { action, kind: "person" });
+  }
+  /** The app carries this computer's server, and installs it without a download. */
+  #carried(id: string) {
+    return id === "local" && !!this.#options.local;
+  }
+  #linux(id: string) {
+    return id === "local" ? this.#options.linux : undefined;
   }
   localInstall() {
     const target = this.#options.registry.target("local");
@@ -206,13 +232,13 @@ export class Setup {
     job.progress = { machine: job.target.id, step, waiting };
     this.progress(job.progress);
   }
-  #remote(job: Job, options: Omit<RemoteRun, "signal" | "progress">) {
+  #remote(job: Job, options: Remote) {
     const { connection, signal } = job.target;
     const queue = this.#options.commands.get(connection);
     if (!queue) throw new SetupError(gone);
     signal.throwIfAborted();
     const live = connection.state.state === "connected" && connection.attempting;
-    return queue((deps, connected) =>
+    return queue((deps: CarrierDeps, connected) =>
       runRemote(deps, connected, {
         ...options,
         liveOnly: options.liveOnly || live,
@@ -232,16 +258,16 @@ export class Setup {
   async #probe(job: Job, kind: AttemptKind, liveOnly = false) {
     const { id, name, signal } = job.target;
     signal.throwIfAborted();
-    const info =
-      id === "local"
-        ? report(localVersions(this.#options), this.#options.local?.version)
-        : remoteReport(
-            name,
-            parseProbe(
-              await this.#remote(job, { action: "probe", kind, script: probeScript, liveOnly }),
-            ),
-            this.#options.release,
-          );
+    const read = this.#linux(id) ? ownReport : remoteReport;
+    const info = this.#carried(id)
+      ? report(localVersions(this.#options), this.#options.local?.version)
+      : read(
+          name,
+          parseProbe(
+            await this.#remote(job, { action: "probe", kind, script: probeScript, liveOnly }),
+          ),
+          this.#options.release,
+        );
     signal.throwIfAborted();
     job.report = info;
     return info;
@@ -273,6 +299,7 @@ export class Setup {
         throw new SetupError("The server state changed. Check again.");
       return this.#local(job);
     }
+    if (action === "enableSystemd") return this.#systemd(job);
     if (action === "enableLinger") {
       const { code } = await this.#remote(job, { action, kind, script: lingerScript });
       if (code !== 0)
@@ -322,24 +349,72 @@ export class Setup {
     return this.#change(job);
   }
 
+  async #systemd(job: Job): Promise<Reply> {
+    const { id } = job.target;
+    const linux = this.#linux(id)!;
+    const run = (script: string, root = false) =>
+      this.#remote(job, { action: "enableSystemd", kind: "person", script, root });
+    const { code, output } = await run(enableSystemdScript, true);
+    if (code === noSystemd)
+      return fail("This Linux system has no systemd at all. Choose another one, such as Ubuntu.");
+    if (code) throw output.failure(code, "Could not turn on systemd.");
+    const restarted = await linux.restart();
+    if (!restarted) return fail("Systemd is on, but Linux did not restart. Restart Windows.");
+    const runs = await run(systemdRunsScript);
+    await this.#options.registry.retry(id, "person");
+    return runs.code
+      ? fail(
+          `Systemd is on, but Linux still starts without it. The WSL of this Windows may be too old: update "Windows Subsystem for Linux" in the Microsoft Store, then try again.`,
+        )
+      : { ok: true };
+  }
+
+  /** The tools the server's download needs, installed as the administrator of that Linux. */
+  async #tools(job: Job, { adds, system }: Report) {
+    if (!adds || !system || system.packages === "none") return;
+    const { code, output } = await this.#remote(job, {
+      action: "tools",
+      kind: "person",
+      script: toolsScript(system.packages, adds),
+      root: true,
+    });
+    if (code) throw output.failure(code, "Could not install the missing tools.");
+  }
+
+  /** Without this, Linux may end the server together with the person's last program there. */
+  async #keepUser(job: Job) {
+    const user = await this.#remote(job, {
+      action: "enableLinger",
+      kind: "background",
+      script: userIdScript,
+    });
+    const uid = Number(/^(\d{1,10})\n$/.exec(user.output.text)?.[1] ?? 0);
+    if (user.code || !uid) return;
+    await this.#remote(job, {
+      action: "enableLinger",
+      kind: "background",
+      script: keepUserScript(uid),
+      root: true,
+    });
+  }
+
   async #rollback(job: Job, action: "rollback" | "rollbackPreview", guard?: () => void) {
     const { id, signal } = job.target;
     const preview = action === "rollbackPreview";
-    const result =
-      id === "local"
-        ? await localRollback(this.#options, {
-            action,
-            signal,
-            guard,
-            progress: (step) => this.#progress(job, step),
-          })
-        : await this.#remote(job, {
-            action,
-            kind: job.request.kind,
-            script: rollbackScript(preview),
-            guard,
-            liveOnly: !preview,
-          });
+    const result = this.#carried(id)
+      ? await localRollback(this.#options, {
+          action,
+          signal,
+          guard,
+          progress: (step) => this.#progress(job, step),
+        })
+      : await this.#remote(job, {
+          action,
+          kind: job.request.kind,
+          script: rollbackScript(preview),
+          guard,
+          liveOnly: !preview,
+        });
     return rollbackResult(result, preview);
   }
 
@@ -391,7 +466,7 @@ export class Setup {
     const { target, request } = job;
     const { id, connection, signal, name } = target;
     const update = request.action === "update";
-    if (id !== "local" && !this.#options.release) return fail(noRelease);
+    if (!this.#carried(id) && !this.#options.release) return fail(noRelease);
     const original = connection.state;
     const exception = tooOld(original);
     const waitForIdle = request.when === "idle";
@@ -414,6 +489,7 @@ export class Setup {
         nightly,
       );
       try {
+        await this.#tools(job, info);
         const { output, code } = await this.#remote(job, {
           action: "stage",
           kind: "person",
@@ -510,7 +586,8 @@ export class Setup {
       request,
     } = job;
     guard();
-    if (id === "local") return this.#local(job);
+    if (this.#carried(id)) return this.#local(job);
+    const where = name === localName ? "this computer" : name;
     const waitForIdle = request.when === "idle";
     let success = false;
     try {
@@ -527,20 +604,25 @@ export class Setup {
           1: "Check the service and executable.",
           2: "The installer rejected the command.",
           4: "The bundle or program folder is unusable.",
-          5: `Cannot replace the service on ${name}.`,
+          5: `Cannot replace the service on ${where}.`,
           8: `${name} already runs a newer server.`,
-          [cannotStart]: `The server cannot start on ${name}, so nothing was installed.`,
+          [cannotStart]: `The server cannot start on ${where}, so nothing was installed.`,
         };
         throw output.failure(code, reasons[code] ?? "Installation failed.");
       });
       success = true;
+      const linux = this.#linux(id);
+      if (linux) {
+        linux.forget();
+        if (job.report?.system?.linger !== "yes") await this.#keepUser(job).catch(() => {});
+      }
     } finally {
       if (!job.wake && !job.cancelled) await this.#refresh(job, success);
     }
     return {
       ok: true,
       message: job.report?.current
-        ? `Installed server ${job.report.current} on ${name}.`
+        ? `Installed server ${job.report.current} on ${where}.`
         : "The installer finished. Check again for the installed version.",
     };
   }

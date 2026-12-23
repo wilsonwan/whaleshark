@@ -39,8 +39,11 @@ export type StateBody =
       reason: "auth" | "host-key-unknown" | "host-key-changed";
       message: string;
     }
-  /** `old`: the server there cannot `attach`. */
-  | { state: "not-installed"; reason: "missing" | "old" };
+  /**
+   * `old`: the server there cannot `attach`. `no-linux`: Windows has no Linux system to run it in.
+   * `no-systemd`: that Linux system does not run systemd, which the server needs.
+   */
+  | { state: "not-installed"; reason: "missing" | "old" | "no-linux" | "no-systemd" };
 
 export type ConnectionState = StateBody & {
   /** The socket's path, with the home folder shown as `~`; `ssh://[user@]host[:port]` for SSH. */
@@ -50,6 +53,8 @@ export type ConnectionState = StateBody & {
 };
 
 export const localMachine = "local";
+/** Until its server gives a name. */
+export const localName = "This computer";
 
 export type FailureOutcome =
   | Extract<StateBody, { state: "needs-person" | "not-installed" }>

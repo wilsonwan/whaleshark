@@ -1,0 +1,100 @@
+import { useEffect, useState } from "react";
+import { callable } from "./callable";
+
+/** The Linux systems of this Windows computer. The server of this computer runs in the chosen one. */
+export interface LinuxState {
+  systems: { id: string; name: string }[];
+  chosen: string | null;
+}
+
+export type LinuxFolder = { path: string } | { message: string };
+export type LinuxReply = { ok: true } | { ok: false; message: string };
+
+export interface DesktopLinux {
+  state(): Promise<LinuxState>;
+  onChange(listener: (state: LinuxState) => void): () => void;
+  choose(id: string): void;
+  /** Asks for a Windows folder, and gives the path it has in Linux. Undefined when cancelled. */
+  folder(): Promise<LinuxFolder | undefined>;
+  /** Restarts that Linux system. */
+  enableSystemd(): Promise<LinuxReply>;
+}
+
+const none: LinuxState = { systems: [], chosen: null };
+const unreadable = "Whaleshark could not read the answer.";
+
+const record = (value: unknown) =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
+const text = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= 4096;
+
+function readState(value: unknown): LinuxState {
+  const { systems, chosen } = record(value) ?? {};
+  if (!Array.isArray(systems)) return none;
+  const read = systems.flatMap((item: unknown) => {
+    const { id, name } = record(item) ?? {};
+    return text(id) && text(name) ? [{ id, name }] : [];
+  });
+  return { systems: read, chosen: read.find(({ id }) => id === chosen)?.id ?? null };
+}
+
+function readFolder(value: unknown): LinuxFolder | undefined {
+  if (value === undefined) return;
+  const { path, message } = record(value) ?? {};
+  if (text(path) && path.startsWith("/")) return { path };
+  return { message: text(message) ? message : unreadable };
+}
+
+export function readLinux(value: unknown): DesktopLinux | undefined {
+  const source = record(value);
+  if (!source) return;
+  const { state, onChange, choose, folder, enableSystemd } = source;
+  if (
+    !callable(state) ||
+    !callable(onChange) ||
+    !callable(choose) ||
+    !callable(folder) ||
+    !callable(enableSystemd)
+  )
+    return;
+  const answer = (ask: () => unknown) =>
+    Promise.resolve()
+      .then(ask)
+      .catch(() => null);
+  return {
+    state: async () => readState(await answer(() => state())),
+    onChange: (listener) => {
+      const off: unknown = onChange((next: unknown) => listener(readState(next)));
+      return () => {
+        if (callable(off)) off();
+      };
+    },
+    choose: (id) => void choose(id),
+    folder: async () => readFolder(await answer(() => folder())),
+    enableSystemd: async () => {
+      const { ok, message } = record(await answer(() => enableSystemd())) ?? {};
+      return ok === true ? { ok } : { ok: false, message: text(message) ? message : unreadable };
+    },
+  };
+}
+
+export function useLinux(linux: DesktopLinux | undefined): LinuxState {
+  const [state, setState] = useState(none);
+  useEffect(() => {
+    if (!linux) return;
+    let told = false;
+    let active = true;
+    const off = linux.onChange((next) => {
+      told = true;
+      setState(next);
+    });
+    void linux.state().then((first) => {
+      if (active && !told) setState(first);
+    });
+    return () => {
+      active = false;
+      off();
+    };
+  }, [linux]);
+  return state;
+}

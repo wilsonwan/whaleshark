@@ -8,6 +8,9 @@ if (command === "attach") {
 } else if (command === "pair") {
   const { runPairCommand } = await import("./phones/pair-command.ts");
   await runPairCommand(args);
+} else if (command === "hold") {
+  const { runHold } = await import("./hold.ts");
+  await runHold(args);
 } else {
   const [
     { checkCacheMs },

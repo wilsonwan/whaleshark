@@ -64,7 +64,7 @@ function port(value: unknown) {
 function valid(target: Target) {
   return (
     typeof target.machine === "string" &&
-    /^[a-f0-9]{12}$/.test(target.machine) &&
+    /^(?:local|[a-f0-9]{12})$/.test(target.machine) &&
     positive(target.route) &&
     entityIdSchema.safeParse(target.session).success &&
     Object.keys(target).length === 3
@@ -225,12 +225,7 @@ interface Pane {
 }
 function scope(target: Target) {
   const { machine, session, route } = target;
-  if (
-    machine === "local"
-      ? positive(route) && entityIdSchema.safeParse(session).success
-      : valid({ machine, session, route })
-  )
-    return { machine, session, route };
+  if (valid({ machine, session, route })) return { machine, session, route };
 }
 function isView(value: unknown, target: Target): value is View {
   if (!value || typeof value !== "object") return false;

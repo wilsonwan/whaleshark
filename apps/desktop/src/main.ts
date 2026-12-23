@@ -20,6 +20,7 @@ import {
   ipcMain,
   net,
   powerMonitor,
+  powerSaveBlocker,
   screen,
   shell,
   systemPreferences,
@@ -36,6 +37,7 @@ import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
   installBrowserBridge,
+  installLinuxBridge,
   installLogsBridge,
   installReleaseNotesBridge,
   installMicrophoneBridge,
@@ -55,6 +57,7 @@ import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
 import { plainText } from "./ssh/text";
 import { MachineStore } from "./ssh/store";
+import { LinuxHere } from "./wsl/local";
 import { socketCarrier } from "./socket-carrier";
 import { installPermissions, windowOptions, guardNavigation } from "./window";
 import { restartDevExitCode } from "./window-channels";
@@ -134,6 +137,23 @@ const sandboxOff = startInstance(
 );
 if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
 const connection = platform.localServer ? localConnection() : undefined;
+const linux =
+  platform.name === "windows" && !smoke
+    ? new LinuxHere({
+        platform,
+        env: process.env,
+        folder: app.getPath("userData"),
+        app: { name: "whaleshark-desktop", version: app.getVersion() },
+        log,
+        drawVisual,
+        nextConnection,
+        stayAwake: () => {
+          const id = powerSaveBlocker.start("prevent-app-suspension");
+          return () => powerSaveBlocker.stop(id);
+        },
+      })
+    : undefined;
+const localServer = platform.localServer || !!linux;
 const store = new UpdateStore(app.getPath("userData"));
 const updater =
   copy &&
@@ -189,8 +209,12 @@ const links = sshLinks({
   drawVisual,
   nextConnection,
 });
+const commands = {
+  get: (link: ServerConnection) =>
+    link === linux?.connection ? linux.commands : links.commands.get(link),
+};
 const registry = new MachineRegistry({
-  local: connection,
+  local: connection ?? linux?.connection,
   store: new MachineStore(app.getPath("userData"), Date.now, platform),
   gate: links.gate,
   connect: links.connect,
@@ -219,8 +243,9 @@ const setup = new Setup({
   home,
   env: process.env,
   registry,
-  commands: links.commands,
+  commands,
   release,
+  linux,
   local: carried && install ? { version: carried.version, install } : undefined,
 });
 const helper = platform.sshMultiplexing
@@ -234,6 +259,7 @@ app.on("will-quit", () => {
   forwards.close();
   registry.close();
   links.close();
+  linux?.close();
   prompts.close();
 });
 process.on("exit", killRunningSsh);
@@ -268,7 +294,8 @@ async function openWindow() {
         packaged: app.isPackaged,
         ...(updater && { update: true }),
         platform: platform.name,
-        localServer: platform.localServer,
+        localServer,
+        ...(linux && { linux: true }),
         sandboxOff,
         sshMultiplexing: platform.sshMultiplexing,
       },
@@ -296,7 +323,7 @@ async function openWindow() {
     },
     badge: (count) => !smoke && app.setBadgeCount(count),
     linux: platform.name === "linux",
-    localServer: platform.localServer,
+    localServer,
     icon: linuxIcon,
     log,
   });
@@ -316,6 +343,25 @@ async function openWindow() {
       await mkdir(folder, { recursive: true });
       return shell.openPath(folder);
     });
+  if (linux) {
+    installLogsBridge(ipcMain, window, async () => {
+      const folder = await linux.logs();
+      return folder ? shell.openPath(folder) : "Whaleshark cannot reach Linux on this computer.";
+    });
+    installLinuxBridge(
+      ipcMain,
+      window,
+      linux,
+      () => registry.changeLocal(),
+      async () => {
+        const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+          properties: ["openDirectory"],
+          defaultPath: home,
+        });
+        return canceled ? undefined : filePaths[0];
+      },
+    );
+  }
   app.on(
     "before-quit",
     installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {

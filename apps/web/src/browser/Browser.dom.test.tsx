@@ -153,7 +153,7 @@ test("the desktop reader rejects malformed records, revisions, actions and mixed
   notify(2);
   expect(changed).toHaveBeenCalledExactlyOnceWith(2);
   for (const patch of [
-    { machine: "local" },
+    { machine: "locals" },
     { session: "" },
     { session: "x".repeat(201) },
     { machine: "0123456789aA" },

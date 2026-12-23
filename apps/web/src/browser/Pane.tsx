@@ -33,6 +33,7 @@ export function Pane({
   problem,
   connection,
   sample,
+  forwarded,
   children,
 }: {
   browser: DesktopBrowser;
@@ -43,6 +44,8 @@ export function Pane({
   problem: string | null;
   connection: number | null;
   sample: boolean;
+  /** Whether a port needs forwarding before the browser can reach it. */
+  forwarded: boolean;
   children?: ReactNode;
 }) {
   const { machine, session, route } = target;
@@ -197,7 +200,7 @@ export function Pane({
               ref={input}
               mono
               aria-label="Browser address"
-              placeholder={machine === "local" ? "Loopback port or URL" : "Forwarded port or URL"}
+              placeholder={forwarded ? "Forwarded port or URL" : "Loopback port or URL"}
               disabled={!pane || !!problem || !connection}
               value={edit ?? address}
               aria-invalid={invalid}
@@ -284,7 +287,7 @@ export function Pane({
         )}
       </div>
       {children &&
-        (active && machine !== "local" ? (
+        (active && forwarded ? (
           <details className="max-h-1/2 overflow-auto">
             <summary className="cursor-pointer px-3">Forwarded ports</summary>
             {children}

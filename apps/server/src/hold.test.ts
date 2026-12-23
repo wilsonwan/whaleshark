@@ -1,0 +1,89 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { connectWaiting } from "./attach.ts";
+import { exitCode } from "./exit.ts";
+import { agentWorks, hold } from "./hold.ts";
+import { entryPath } from "./paths.ts";
+import { isolatedEnvironment, temporaryFolder } from "./test-support.ts";
+
+let root: string;
+let remove: () => Promise<void>;
+beforeEach(async () => {
+  ({ path: root, remove } = await temporaryFolder());
+});
+afterEach(() => remove());
+
+const times = { checkMs: 5, idleMs: 40 };
+
+function watched(promise: Promise<void>) {
+  const state = { done: false };
+  void promise.then(() => (state.done = true));
+  return state;
+}
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("holds while the input is open, though no agent works", async () => {
+  const input = new PassThrough();
+  const works = vi.fn(async () => false);
+  const held = hold(root, input, works, times);
+  const state = watched(held);
+  await pause(120);
+  expect(state.done).toBe(false);
+  expect(works).not.toHaveBeenCalled();
+  input.end();
+  await held;
+});
+
+test("goes on after the input ends until no agent works", async () => {
+  const input = new PassThrough();
+  let working = true;
+  const held = hold(root, input, async () => working, times);
+  const state = watched(held);
+  input.end();
+  await pause(120);
+  expect(state.done).toBe(false);
+  working = false;
+  await held;
+  expect(() => readFileSync(join(root, "hold"))).toThrow();
+});
+
+test("a newer hold ends the older one and keeps its own claim", async () => {
+  const [first, second] = [new PassThrough(), new PassThrough()];
+  const older = hold(root, first, async () => true, times);
+  const newer = hold(root, second, async () => true, times);
+  const state = watched(newer);
+  await older;
+  await pause(30);
+  expect(state.done).toBe(false);
+  writeFileSync(join(root, "hold"), "another");
+  await newer;
+  expect(readFileSync(join(root, "hold"), "utf8")).toBe("another");
+});
+
+test("a server that does not answer holds nothing", async () => {
+  expect(await agentWorks(join(root, "none.sock"))).toBe(false);
+});
+
+test("the command ends after a wrong option", async () => {
+  const child = spawn(process.execPath, [entryPath, "hold", "--other"], {
+    env: isolatedEnvironment(),
+    stdio: "ignore",
+  });
+  expect(await new Promise((resolve) => child.once("close", resolve))).toBe(exitCode.usage);
+});
+
+test("a waiting connection reaches a socket that opens later", async () => {
+  mkdirSync(root, { recursive: true });
+  const path = join(root, "late.sock");
+  const server = createServer((socket) => socket.destroy());
+  setTimeout(() => server.listen(path), 100);
+  const connection = await connectWaiting(path, 5_000);
+  expect(connection.kind).toBe("ok");
+  if (connection.kind === "ok") connection.socket.destroy();
+  server.close();
+  expect((await connectWaiting(join(root, "none.sock"), 0)).kind).toBe("not-running");
+});

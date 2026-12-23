@@ -1296,3 +1296,36 @@ test("local choices stop when another session reserves their port and cannot ope
   });
   expect(windows.forwards.select(local, 7, "5173")).toBeUndefined();
 });
+
+test.each(["linux", "win32"] as const)("ports of the server of this computer on %s", async (os) => {
+  const { path, remove } = await temporaryFolder();
+  cleanups.push(remove);
+  const connection = new ServerConnection({
+    openCarrier: () => ({ write: () => {}, unsentBytes: () => 0, close: () => {} }),
+    socket: "test",
+    app: { name: "test", version: "1.0.0" },
+  });
+  const registry = new MachineRegistry({
+    local: connection,
+    store: new MachineStore(path),
+    gate: { refresh: async () => ({ ok: true }) },
+    connect: () => connection,
+    describe: async () => ({ error: "unused" }),
+  });
+  const forwards = new Forwards({
+    registry,
+    platform: platformFor(os),
+    commands: new WeakMap(),
+    log: vi.fn(),
+    open: vi.fn(),
+    changed: vi.fn(),
+  });
+  cleanups.push(() => {
+    forwards.close();
+    registry.close();
+  });
+  const { route } = registry.target("local")!;
+  const list = await forwards.request({ machine: "local", route, session: "s1", action: "list" });
+  if (os === "linux") expect(list).toBeUndefined();
+  else expect(list).toMatchObject({ machine: "local", windows: true, reason: "offline" });
+});

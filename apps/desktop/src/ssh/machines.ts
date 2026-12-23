@@ -1,7 +1,7 @@
 import type { MachineIcon } from "@whaleshark/protocol";
 import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
-import { localMachine } from "../server-state";
+import { localMachine, localName } from "../server-state";
 import { checkSteps, type CheckStep, type StepResult } from "./check";
 import type { MachineView } from "./describe";
 import {
@@ -42,7 +42,6 @@ export type MachineResult =
   | { ok: true; id: string }
   | { ok: false; field?: EntryField; message: string };
 
-const unnamed = "This computer";
 const saveFailedMessage = "The connection could not be saved.";
 export const gone = "This connection no longer exists.";
 const onlinePollMs = 2_000;
@@ -253,7 +252,7 @@ export class MachineRegistry {
   #name({ entry, connection }: Link): string {
     if (entry) return entry.name;
     const reported = connection.directory.machineName;
-    if (!reported) return unnamed;
+    if (!reported) return localName;
     return connectionName(reported);
   }
 
@@ -349,12 +348,7 @@ export class MachineRegistry {
     if (editing?.entry) {
       const before = editing.entry;
       editing.entry = entry;
-      if (!sameRoute(before, entry)) {
-        editing.routeNumber = this.#nextRoute++;
-        editing.route.abort();
-        editing.route = new AbortController();
-        editing.connection.restart(endpointOf(entry), "person");
-      }
+      if (!sameRoute(before, entry)) this.#reroute(editing, endpointOf(entry));
       this.#changed();
     } else {
       const link = this.#addEntry(entry, true);
@@ -363,6 +357,23 @@ export class MachineRegistry {
       this.#changed();
     }
     return { ok: true, id: entry.id };
+  }
+
+  #reroute(link: Link, socket: string): void {
+    link.routeNumber = this.#nextRoute++;
+    link.route.abort();
+    link.route = new AbortController();
+    link.connection.restart(socket, "person");
+  }
+
+  /** The server of this computer is another one from now on. */
+  changeLocal(): void {
+    const link = this.#links.get(localMachine);
+    if (!link) return;
+    this.#localServerId = undefined;
+    this.#persist(this.#entries(), this.#current?.id);
+    this.#reroute(link, link.connection.state.socket);
+    this.#changed();
   }
 
   remove(id: unknown): MachineResult {

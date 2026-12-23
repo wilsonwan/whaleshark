@@ -23,6 +23,15 @@ Start with the check in the app. It tries each step and says which one fails.
 | **This app and the server cannot work together**         | One of them is too old                             | Update the one it names                                                                                |
 | **The server stops when you log out**                    | Linux ends your programs when you leave            | Press **Keep it running**                                                                              |
 
+On Windows, the server runs in Linux on the same computer:
+
+| You see                                     | What to do                                                                               |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **This computer has no Linux yet**          | [Get Linux on Windows](get-started.md#linux-on-windows)                                  |
+| **Linux on this computer needs one change** | Press **Turn it on**. This restarts that Linux system                                    |
+| **… has no user yet**                       | Open it from the Start menu, choose a user name and a password, then press **Try again** |
+| **virtualisation is off on this computer**  | Turn it on in the settings that the computer shows before Windows starts                 |
+
 If **Keep it running** needs an administrator, run this on the Linux computer, with your user name:
 
 ```sh

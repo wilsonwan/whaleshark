@@ -2,6 +2,7 @@ import type { PairedPhone } from "@whaleshark/protocol";
 import { Smartphone } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection";
+import { localMachine } from "../desktop";
 import { useMachinesStore } from "../machines/context";
 import { agoText } from "../sessions";
 import { Button } from "../ui/Button";
@@ -122,6 +123,7 @@ export function Phones({
     source?.subscribe ?? never,
     source?.status ?? (() => nothing),
   );
+  const { linux } = useDesktop();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<PairedPhone>();
   const offline = status.status === "unavailable" && status.reason === "not-connected";
@@ -157,9 +159,16 @@ export function Phones({
           The phones could not be read. {status.message}
         </p>
       ) : null}
-      <Button size="small" icon={<Smartphone />} onClick={() => setAdding(true)}>
-        Add a phone
-      </Button>
+      {linux && machine === localMachine ? (
+        <p className="text-small text-muted">
+          A phone cannot reach the server on this computer yet. It can reach a server on a Linux
+          computer.
+        </p>
+      ) : (
+        <Button size="small" icon={<Smartphone />} onClick={() => setAdding(true)}>
+          Add a phone
+        </Button>
+      )}
       {adding ? <PhoneDialog source={source} name={name} onClose={() => setAdding(false)} /> : null}
       {removing ? (
         <RemovePhone

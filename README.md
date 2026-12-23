@@ -6,23 +6,27 @@ at what it changed. The two apps are equals: use both, or only one.
 
 ## What you need
 
-| Part            | What it does                                | Where it runs                    |
-| --------------- | ------------------------------------------- | -------------------------------- |
-| The server      | Runs the agents, next to your code          | Linux with systemd, x64 or arm64 |
-| The desktop app | Starts and follows sessions on your servers | Linux x64, Windows 11 x64        |
-| The phone app   | Does the same from your phone               | Android 14 or later              |
+| Part            | What it does                                | Where it runs                                                 |
+| --------------- | ------------------------------------------- | ------------------------------------------------------------- |
+| The server      | Runs the agents, next to your code          | Linux with systemd, x64 or arm64. On Windows 11 x64, in WSL 2 |
+| The desktop app | Starts and follows sessions on your servers | Linux x64, Windows 11 x64                                     |
+| The phone app   | Does the same from your phone               | Android 14 or later                                           |
 
 You need one computer for the server, and at least one of the two apps. The server's computer does
 not need a screen.
 
-macOS and iOS are not supported. **If you only have a Windows computer, or only a Mac, you
-cannot run the server yet.** You need a Linux computer that you can reach.
+**A Windows computer alone is enough.** The server then runs in the Linux that Windows can have in
+it, called WSL 2. This is new: it works on a test computer with Windows Server, and has not been tried
+on a person's own computer yet. A phone cannot reach such a computer yet.
+
+macOS and iOS are not supported. **If you only have a Mac, you cannot run the server yet.** You need
+a Linux or Windows computer.
 
 ## Install
 
 **There is no release to download yet.** For now, [build the app](CONTRIBUTING.md#build-the-apps)
-from the source code. An app you build yourself cannot install the server on another computer, so
-[install it there](CONTRIBUTING.md#install-the-server-from-a-checkout) by hand.
+from the source code. An app you build yourself cannot install the server on another computer or
+in WSL, so [install it there](CONTRIBUTING.md#install-the-server-from-a-checkout) by hand.
 
 **Linux**
 
@@ -36,7 +40,9 @@ from the source code. An app you build yourself cannot install the server on ano
 1. Open `Whaleshark-Setup-<version>-x64.exe`. Windows may warn you, because the file is not signed
    for Windows.
 2. Open Whaleshark from the Start menu.
-3. [Connect it to a Linux computer](docs/connect-a-computer.md).
+3. If Windows has Linux in it, press **Install the server** to run agents on this computer. If not,
+   [get Linux first](docs/get-started.md#linux-on-windows), or
+   [connect to a Linux computer](docs/connect-a-computer.md).
 
 **Android**
 

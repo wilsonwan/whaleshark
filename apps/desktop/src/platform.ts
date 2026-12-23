@@ -116,6 +116,13 @@ function value(env: NodeJS.ProcessEnv, name: string) {
   return text && text.length <= 32767 ? text : "";
 }
 
+/** The full path of a program that comes with Windows, so nothing on `PATH` can take its place. */
+export function windowsProgram(env: NodeJS.ProcessEnv, ...parts: string[]) {
+  const root = value(env, "systemroot") || value(env, "windir");
+  if (!/^[a-z]:[\\/]/i.test(root) || /[\p{Cc}"<>|*?:]/u.test(root.slice(2))) return;
+  return win32.join(root, "System32", ...parts);
+}
+
 async function localDriveLetters(
   platform: Platform,
   env: NodeJS.ProcessEnv,
@@ -123,9 +130,8 @@ async function localDriveLetters(
   timeoutMs: number,
   spawn?: Spawn,
 ) {
-  const root = value(env, "systemroot") || value(env, "windir");
-  if (!/^[a-z]:[\\/]/i.test(root) || /[\p{Cc}"<>|*?:]/u.test(root.slice(2))) return;
-  const program = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const program = windowsProgram(env, "WindowsPowerShell", "v1.0", "powershell.exe");
+  if (!program) return;
   const query =
     "foreach ($d in [IO.DriveInfo]::GetDrives()) { [Console]::WriteLine($d.Name[0].ToString() + ' ' + $d.DriveType) }";
   const run = await runLimited(
