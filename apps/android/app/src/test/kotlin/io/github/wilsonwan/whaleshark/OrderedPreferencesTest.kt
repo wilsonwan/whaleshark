@@ -53,8 +53,8 @@ class OrderedPreferencesTest {
     @Test
     fun theLastVoiceSettingsAreKept() = runTest {
         val voice = VoiceSettings(backgroundScope, app, storage)
-        voice.choose("m1", LOCAL_ENGINE)
-        voice.choose("m1", "groq")
+        voice.chooseModel()
+        voice.chooseCloud("groq")
         voice.chooseFirstPart(false)
         voice.chooseFirstPart(true)
         val pauses = CONVERSATION_PAUSES.filter { it != DEFAULT_PAUSE_MS }

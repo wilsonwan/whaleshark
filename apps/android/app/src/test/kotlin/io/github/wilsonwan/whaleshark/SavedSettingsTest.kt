@@ -93,6 +93,8 @@ private val notHere =
         "ask.deleteAutomation",
         "ask.stopAgent",
         "ask.closeTerminal",
+        "dictation.modelComputer",
+        "dictation.cloudComputer",
         "dictation.computer",
         "dictation.sendRecordings",
         "dictation.shortcut",
@@ -135,6 +137,8 @@ private val stateNames =
             ),
         VoiceSettings::class.java to
             mapOf(
+                "kind" to setOf("dictation.with"),
+                "service" to setOf("dictation.service"),
                 "engines" to setOf("dictation.cloud", "dictation.provider"),
                 "pauseMs" to setOf("conversation.pause"),
                 "firstPart" to setOf("conversation.read"),
@@ -174,6 +178,13 @@ class SavedSettingsTest {
                     ),
                 "conversation.read" to
                     compared(mapOf(false to "full", true to "first"), voice.firstPart),
+                "dictation.with" to
+                    compared(
+                        DictateWith.entries.associateWith { it.word } + (null to null),
+                        voice.kind,
+                    ),
+                "dictation.service" to
+                    compared(cloudProviders.associateWith { it } + (null to null), voice.service),
                 "dictation.cloud" to compared(engine != LOCAL_ENGINE),
                 "dictation.provider" to
                     compared(

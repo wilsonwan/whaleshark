@@ -1,22 +1,87 @@
+import type { CloudProvider } from "@whaleshark/protocol";
 import { localMachine } from "../desktop/server";
-import { unavailableLines } from "../dictation/display";
+import { providerNames, unavailableLines } from "../dictation/display";
 import {
   canDictate,
+  chooseSpeech,
+  cloudReady,
+  differsBySession,
+  sessionComputer,
+  shownProvider,
   speechMachine,
+  useSpeechChoice,
   useSpeechMachines,
   useSpeechStatuses,
+  type SpeechChoice,
   type SpeechMachine,
 } from "../dictation/place";
 import type { DictationStatus } from "../dictation/source";
-import { computerOf, oncePerComputer } from "../machines";
+import { computerOf, inSentence, oncePerComputer } from "../machines";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
-import { useSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { useSource } from "../sessions";
-import { RadioGroup } from "../ui/RadioGroup";
-import { SettingsGroup } from "./SettingsGroup";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import { Select, type SelectItem } from "../ui/Select";
+import { SettingsRow } from "./SettingsGroup";
 
-function stateLine(status: DictationStatus): string {
-  if (status.status === "available") return status.engines ? "Connected" : "Needs a newer server";
+const ofTheSession = "The computer of the session";
+
+interface Place {
+  /** The connection chosen, `sessionComputer`, or null when the one chosen is gone. */
+  value: string | null;
+  /** The connection whose settings are shown: the one chosen, or the one of the session. */
+  machine: SpeechMachine | undefined;
+  /** What to call it in a sentence. */
+  inSentence: string;
+}
+
+export interface SpeechPlaces {
+  choice: SpeechChoice;
+  change: (change: Partial<SpeechChoice>) => void;
+  machines: readonly SpeechMachine[];
+  statuses: readonly DictationStatus[];
+  model: Place;
+  cloud: Place;
+  /** Whether sessions differ by what an earlier version kept for their computers. */
+  differs: boolean;
+}
+
+export function useSpeechPlaces(): SpeechPlaces {
+  const reached = useSpeechMachines();
+  const machines = oncePerComputer(reached, canDictate);
+  const statuses = useSpeechStatuses(machines);
+  const session = useSource().machineId ?? localMachine;
+  const choice = useSpeechChoice(reached, session);
+  const place = (computer: string | null): Place => {
+    const on = speechMachine(computer, reached);
+    const machine = reached.find((row) => row.id === (on ?? session));
+    if (on === null)
+      return {
+        value: sessionComputer,
+        machine: machine ?? reached[0],
+        inSentence:
+          machines.length > 1
+            ? "the computer of the session"
+            : inSentence(machine?.name ?? "this connection"),
+      };
+    return {
+      value: machine?.id ?? null,
+      machine,
+      inSentence: machine ? inSentence(machine.name) : "a computer that is gone",
+    };
+  };
+  return {
+    choice,
+    change: (next) => chooseSpeech(choice, next),
+    machines,
+    statuses,
+    model: place(choice.modelComputer),
+    cloud: place(choice.cloudComputer),
+    differs: differsBySession(machines),
+  };
+}
+
+function stateLine(status: DictationStatus): string | undefined {
+  if (status.status === "available") return status.engines ? undefined : "Needs a newer server";
   switch (status.reason) {
     case "not-connected":
       return "Not connected";
@@ -27,63 +92,88 @@ function stateLine(status: DictationStatus): string {
   }
 }
 
-/** The connections dictation can run on, the one it runs on, and the one whose settings the page shows. */
-export function useSpeechPlace() {
-  const reached = useSpeechMachines();
-  const machines = oncePerComputer(reached, canDictate);
-  const statuses = useSpeechStatuses(machines);
-  const [chosen] = useSavedSetting("dictation.computer");
-  const runsOn = speechMachine(chosen, reached);
-  const scope = useSource().machineId ?? localMachine;
-  const shown = reached.find((machine) => machine.id === (runsOn ?? scope)) ?? reached[0];
-  return { machines, statuses, runsOn, shown };
+function keyLine(status: DictationStatus, provider: CloudProvider | undefined) {
+  const entry =
+    status.status === "available" &&
+    status.state.cloud?.providers.find(({ id }) => id === provider);
+  return entry && entry.keySet ? `Has a key for ${providerNames[entry.id]}` : undefined;
 }
 
-/** Chooses the connection this app runs dictation on. */
-export function SpeechMachineGroup({
-  machines,
-  statuses,
-  runsOn,
-}: {
-  machines: readonly SpeechMachine[];
-  statuses: readonly DictationStatus[];
-  runsOn: string | null;
-}) {
+function whereSoundGoes({ choice, model, cloud }: SpeechPlaces): string {
+  const own = `Sound goes to ${model.inSentence} and no further.`;
+  if (!choice.cloud) return own;
+  const status = cloud.machine?.source?.state();
+  const settings = status?.status === "available" ? status.state.cloud : undefined;
+  if (!settings) return `Sound goes to ${cloud.inSentence}, and from there to the service.`;
+  const provider = shownProvider(choice, settings);
+  const name = providerNames[provider];
+  return cloudReady(settings, provider)
+    ? `Sound goes to ${cloud.inSentence}, and from there to ${name}.`
+    : `Until ${name} has a key and is allowed, the model on ${model.inSentence} is used.`;
+}
+
+const kinds = [
+  { value: "model", label: "A model on a computer" },
+  { value: "cloud", label: "A cloud service" },
+] as const;
+
+/** The choices that hold for every connection: what turns speech into text, and on which computer. */
+export function SpeechRows({ places }: { places: SpeechPlaces }) {
+  const { choice, change, machines, statuses, differs } = places;
+  const shown = choice.cloud ? places.cloud : places.model;
+  const items: SelectItem<string>[] = [
+    ...machines.map((machine, index) => {
+      const status = statuses[index]!;
+      const detail =
+        stateLine(status) ?? (choice.cloud ? keyLine(status, choice.provider) : undefined);
+      return {
+        value: machine.id,
+        label: machine.name,
+        icon: <ConnectionIcon machine={machine.id} />,
+        disabled: status.status === "available" && !status.engines,
+        ...(machine.local && { note: "This computer" }),
+        ...(detail && { detail }),
+      };
+    }),
+    { value: sessionComputer, label: ofTheSession },
+  ];
   return (
-    <SettingsGroup
-      title="Run dictation on"
-      note={
-        runsOn === null ? (
-          <p className="px-1 text-small text-muted">
-            Until you choose, each session uses its own connection.
-          </p>
-        ) : null
-      }
-    >
-      <RadioGroup
-        aria-label="Run dictation on"
-        className="gap-0 py-0.5 [&>label]:w-full [&>label]:px-3.5 [&>label]:py-1.5"
-        value={runsOn}
-        onValueChange={(id) => {
-          const machine = machines.find((row) => row.id === id);
-          if (machine) writeSavedSetting("dictation.computer", computerOf(machine));
-        }}
-        options={machines.map((machine, index) => {
-          const status = statuses[index]!;
-          return {
-            value: machine.id,
-            disabled: status.status === "available" && !status.engines,
-            label: (
-              <span className="flex min-w-0 items-center gap-2">
-                <ConnectionIcon machine={machine.id} className="size-4 shrink-0 stroke-[1.75]" />
-                <span className="truncate font-medium">{machine.name}</span>
-                {machine.local && <span className="text-muted">This computer</span>}
-              </span>
-            ),
-            description: stateLine(status),
-          };
-        })}
+    <>
+      <SettingsRow
+        name="Dictate with"
+        control={(id) => (
+          <SegmentedControl
+            aria-labelledby={id}
+            options={kinds}
+            value={choice.cloud ? "cloud" : "model"}
+            onValueChange={(kind) => change({ cloud: kind === "cloud" })}
+          />
+        )}
       />
-    </SettingsGroup>
+      {machines.length > 1 && (
+        <SettingsRow
+          name="Computer"
+          description={choice.cloud ? "Holds the key and talks to the service" : "Runs the model"}
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-64"
+              items={items}
+              value={shown.value}
+              placeholder="Choose a computer"
+              onValueChange={(value) => {
+                const machine = machines.find((row) => row.id === value);
+                const computer = machine ? computerOf(machine) : sessionComputer;
+                change(choice.cloud ? { cloudComputer: computer } : { modelComputer: computer });
+              }}
+            />
+          )}
+        />
+      )}
+      <p className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
+        {whereSoundGoes(places)}
+        {differs && " Until you choose, each computer keeps what was chosen for it before."}
+      </p>
+    </>
   );
 }

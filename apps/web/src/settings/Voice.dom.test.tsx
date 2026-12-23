@@ -1,4 +1,4 @@
-import { readSavedSetting } from "../saved-settings/store";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { type CloudProvider, type WordListTerm } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -7,7 +7,6 @@ import {
   ticksPerDownload,
   type MockDictationSource,
 } from "../dictation/mock-source";
-import { chooseSpeechUse, readSpeechUse } from "../dictation/place";
 import type { UnavailableReason, DictationSource } from "../dictation/source";
 import { createWorkspace } from "../machines/workspace";
 import { deferred, done } from "../test/agents";
@@ -48,7 +47,7 @@ describe("Dictation page", () => {
     return { dictation: createMockDictationSource({ ticker: clock.ticker }), clock };
   }
 
-  const row = (name: string) => screen.getByRole("radio", { name }).closest("tr")!;
+  const row = (name: string) => screen.getByRole("group", { name });
   const action = (name: string) => screen.getByRole("button", { name });
   const disabled = (button: HTMLElement) => button.getAttribute("aria-disabled") === "true";
   const newsRegion = () =>
@@ -73,7 +72,18 @@ describe("Dictation page", () => {
   const qwen = "Qwen3-ASR 0.6B";
 
   describe("the model table", () => {
-    test("lists the seven models with what each offers, explains its columns, and chooses a model by keyboard or click", async () => {
+    const listed = (page: HTMLElement) =>
+      within(within(page).getByRole("radiogroup", { name: "Model" }))
+        .getAllByRole("group")
+        .map((group) => group.textContent);
+    const names = (page: HTMLElement) =>
+      within(within(page).getByRole("radiogroup", { name: "Model" }))
+        .getAllByRole("radio")
+        .map(
+          (radio) => document.getElementById(radio.getAttribute("aria-labelledby")!)!.textContent,
+        );
+
+    test("says what each model is good at, and chooses one by keyboard or click", async () => {
       const { dictation } = mockDictation();
       const configure = vi.spyOn(dictation, "configure");
       const { page, user } = await openPage(dictation);
@@ -81,73 +91,99 @@ describe("Dictation page", () => {
         within(page)
           .getAllByRole("heading", { level: 3 })
           .map((title) => title.textContent),
-      ).toEqual(["On this server, use", "Models", "Options"]);
-      expect(within(page).queryByRole("radiogroup", { name: "Run dictation on" })).toBeNull();
-      expect(within(page).queryByText(/Applies to/)).toBeNull();
+      ).toEqual(["Models", "Options"]);
+      expect(within(page).queryByRole("combobox", { name: "Computer" })).toBeNull();
       expect(within(page).getByText("Sound goes to this server and no further.")).toBeTruthy();
       expect(
         screen.getByText("This page shows sample data. It is not connected to a server."),
       ).toBeTruthy();
-      const rows = within(page)
-        .getAllByRole("row")
-        .slice(1)
-        .map((tableRow) =>
-          within(tableRow)
-            .getAllByRole("cell")
-            .slice(0, 6)
-            .map((cell) => cell.textContent),
-        );
-      expect(rows).toEqual([
-        [`${nano}Default`, "528 MB", "Multilingual", "No", "At each pause", "Apache-2.0"],
-        [cohere, "2.35 GB", "Multilingual", "No", "At each pause", "Apache-2.0"],
-        [
-          "Parakeet Unified English",
-          "731 MB",
-          "English",
-          "Yes",
-          "Yes",
-          "NVIDIA Open Model Licence",
-        ],
-        ["Parakeet TDT 0.6B v2", "730 MB", "English", "Yes", "At each pause", "CC-BY-4.0"],
-        [
-          "Parakeet TDT 0.6B v3 (25 languages)",
-          "740 MB",
-          "25 languages",
-          "Yes",
-          "At each pause",
-          "CC-BY-4.0",
-        ],
-        [qwen, "850 MB", "Multilingual", "Yes", "At each pause", "Apache-2.0"],
-        ["Qwen3-ASR 1.7B", "2.19 GB", "Multilingual", "Yes", "At each pause", "Apache-2.0"],
+      expect(names(page)).toEqual([
+        nano,
+        "Parakeet Unified English",
+        "Parakeet TDT 0.6B v2",
+        cohere,
+        "Parakeet TDT 0.6B v3 (25 languages)",
+        "Qwen3-ASR 1.7B",
+        qwen,
       ]);
-      expect(within(row(nano)).getByText("Downloaded")).toBeTruthy();
-      expect(within(row(cohere)).getByText("Not downloaded")).toBeTruthy();
+      const texts = listed(page);
+      expect(texts[0]).toContain(
+        `${nano}Fastest14 languages · 528 MB · DownloadedAccuracy: 96.0% of wordsSpeed: 30 s in 1.0 s`,
+      );
+      expect(texts[1]).toContain(
+        "Best for EnglishEnglish · 731 MB · DownloadedAccuracy: 96.0% of wordsSpeed: 30 s in 1.2 s",
+      );
+      expect(texts[5]).toContain(
+        "Most accurate30 languages · 2.19 GBAccuracy: 96.8% of wordsSpeed: 30 s in 7.4 s",
+      );
+      const filled = (name: string) => row(name).querySelectorAll('[data-step="on"]').length;
+      expect([filled(nano), filled("Qwen3-ASR 1.7B")]).toEqual([4 + 5, 5 + 2]);
       expect(screen.getByRole("radio", { name: nano }).getAttribute("aria-checked")).toBe("true");
-      await hoverForTooltip(within(screen.getByRole("table")).getByText("Word list"));
-      expect(
-        await screen.findByText("Whether the model can be given a list of terms to spell right."),
-      ).toBeTruthy();
-      await hoverForTooltip(screen.getByText("Live text"));
-      expect(
-        await screen.findByText(
-          "Live text shows words as you speak. Other models show text at each pause.",
-        ),
-      ).toBeTruthy();
       act(() => screen.getByRole("radio", { name: nano }).focus());
       await user.keyboard("{ArrowDown}");
       await waitFor(() =>
-        expect(screen.getByRole("radio", { name: cohere }).getAttribute("aria-checked")).toBe(
-          "true",
-        ),
+        expect(
+          screen
+            .getByRole("radio", { name: "Parakeet Unified English" })
+            .getAttribute("aria-checked"),
+        ).toBe("true"),
       );
       await user.click(screen.getByRole("radio", { name: qwen }));
       await waitFor(() =>
         expect(screen.getByRole("radio", { name: qwen }).getAttribute("aria-checked")).toBe("true"),
       );
       expect(configure.mock.calls).toEqual([
-        [{ model: "cohere-2" }],
+        [{ model: "parakeet-unified-en" }],
         [{ model: "qwen3-asr-0.6b" }],
       ]);
+    });
+
+    test("sorts by accuracy and by the speed that counts on this computer, and says whose numbers they are", async () => {
+      const { dictation } = mockDictation();
+      const { page, user } = await openPage(dictation);
+      await user.click(action("Accuracy"));
+      expect(names(page).slice(0, 2)).toEqual(["Qwen3-ASR 1.7B", cohere]);
+      await user.click(action("Speed"));
+      expect(names(page).slice(0, 2)).toEqual([nano, "Parakeet TDT 0.6B v2"]);
+      expect(names(page).at(-1)).toBe("Qwen3-ASR 1.7B");
+      const source = within(page).getByText(/^Measured by/);
+      expect(source.textContent).toContain("the GPU of a laptop (Ryzen 4750U)");
+      expect(source.textContent).toContain("Your computer may be faster or slower.");
+      expect(within(source).getByRole("link").getAttribute("href")).toBe(
+        "https://huggingface.co/handy-computer",
+      );
+      act(() => dictation.update({ gpu: { state: "none" } }));
+      expect(source.textContent).toContain("the CPU of a laptop");
+      expect(row(nano).textContent).toContain("30 s in 1.6 s");
+      act(() => dictation.update({ gpu: { state: "available" }, device: "cpu" }));
+      expect(row(nano).textContent).toContain("30 s in 1.6 s");
+    });
+
+    test("keeps the word list, live text and licence one press away", async () => {
+      const { user } = await openPage();
+      const more = action("More about Parakeet Unified English");
+      const licence = screen.getByText("NVIDIA Open Model Licence");
+      expect(licence.closest("[hidden]")).toBeTruthy();
+      await user.click(more);
+      expect(more.getAttribute("aria-expanded")).toBe("true");
+      const details = licence.closest("dl")!;
+      expect(details.hidden).toBe(false);
+      expect(details.textContent).toContain("Word listTakes a list of terms to spell right");
+      expect(details.textContent).toContain("Live textShows words as you speak");
+    });
+
+    test("an older server without measures lists its models as before", async () => {
+      const { dictation } = mockDictation();
+      const status = dictation.state();
+      if (status.status !== "available") throw new Error("expected dictation");
+      dictation.update({
+        models: status.state.models.map(({ measured: _, ...model }) => model),
+      });
+      const { page } = await openPage(dictation);
+      expect(names(page)[1]).toBe(cohere);
+      expect(screen.queryByRole("button", { name: "Suggested" })).toBeNull();
+      expect(screen.queryByText(/^Measured by/)).toBeNull();
+      expect(listed(page).join()).not.toMatch(/Accuracy|Fastest/);
     });
 
     test("a download shows its progress, holds the other downloads, is announced without its progress, and can be cancelled and started again", async () => {
@@ -167,7 +203,7 @@ describe("Dictation page", () => {
       await hoverForTooltip(other);
       expect(await tooltip(`Wait for ${cohere} to finish downloading`)).toBeTruthy();
       await user.click(other);
-      expect(within(row(qwen)).getByText("Not downloaded")).toBeTruthy();
+      expect(within(row(qwen)).getByRole("button", { name: `Download ${qwen}` })).toBeTruthy();
       const progress = watchNews();
       clock.advance(3);
       await act(() => Promise.resolve());
@@ -177,7 +213,7 @@ describe("Dictation page", () => {
       expect(button.getAttribute("aria-label")).toBe(`Cancel download of ${cohere}`);
       expect(document.activeElement).toBe(button);
       await user.click(button);
-      expect(within(row(cohere)).getByText("Not downloaded")).toBeTruthy();
+      expect(within(row(cohere)).getByRole("button", { name: `Download ${cohere}` })).toBeTruthy();
       expect(screen.queryByRole("progressbar")).toBeNull();
       expect(button.getAttribute("aria-label")).toBe(`Download ${cohere}`);
       expect(document.activeElement).toBe(button);
@@ -186,7 +222,7 @@ describe("Dictation page", () => {
       await waitFor(() => expect(restarted()).toBe(true));
       expect(news()).toBe(`Downloading ${cohere}`);
       clock.advance(ticksPerDownload);
-      expect(within(row(cohere)).getByText("Downloaded")).toBeTruthy();
+      expect(within(row(cohere)).getByText(/· Downloaded$/)).toBeTruthy();
       expect(button.getAttribute("aria-label")).toBe(`Delete ${cohere}`);
       await waitFor(() => expect(news()).toBe(`${cohere} is downloaded`));
     });
@@ -210,7 +246,7 @@ describe("Dictation page", () => {
       await waitFor(() =>
         expect(screen.queryByRole("dialog", { name: `Delete ${nano}?` })).toBeNull(),
       );
-      expect(within(row(nano)).getByText("Downloaded")).toBeTruthy();
+      expect(within(row(nano)).getByText(/· Downloaded$/)).toBeTruthy();
       await waitFor(() => expect(document.activeElement).toBe(button));
       await user.click(button);
       const again = await screen.findByRole("dialog", { name: `Delete ${nano}?` });
@@ -218,7 +254,8 @@ describe("Dictation page", () => {
       await waitFor(() =>
         expect(screen.queryByRole("dialog", { name: `Delete ${nano}?` })).toBeNull(),
       );
-      expect(within(row(nano)).getByText("Not downloaded")).toBeTruthy();
+      expect(within(row(nano)).queryByText(/Downloaded/)).toBeNull();
+      expect(within(row(nano)).getByRole("button", { name: `Download ${nano}` })).toBeTruthy();
       expect(button.getAttribute("aria-label")).toBe(`Download ${nano}`);
       await waitFor(() => expect(document.activeElement).toBe(button));
     });
@@ -262,7 +299,7 @@ describe("Dictation page", () => {
   });
 
   describe("options kept by this app", () => {
-    test("the shortcut mode and Send recordings as they are are remembered after the page opens again", async () => {
+    test("the shortcut mode and sending raw audio are remembered after the page opens again", async () => {
       const { user } = await openPage();
       expect(screen.getByText("Ctrl+Shift+D").closest("kbd")).toBeTruthy();
       expect(pressed("Shortcut mode")).toBe("Auto");
@@ -274,7 +311,7 @@ describe("Dictation page", () => {
       await user.click(screen.getByRole("button", { name: "Hold" }));
       expect(screen.getByText("Hold to talk, and let go to stop.")).toBeTruthy();
       expect(readSavedSetting("dictation.shortcut")).toBe("hold");
-      const toggle = () => screen.getByRole("switch", { name: "Send recordings as they are" });
+      const toggle = () => screen.getByRole("switch", { name: "Send the recording as raw audio" });
       expect(toggle().getAttribute("aria-checked")).toBe("false");
       expect(screen.getByText("For models that can hear. Others still get text.")).toBeTruthy();
       await user.click(toggle());
@@ -361,11 +398,14 @@ describe("Dictation page", () => {
     const build = "000000000001";
     const voice = (engines = true) =>
       createMockDictationSource({ ticker: () => () => {}, engines });
-    const places = () => screen.getByRole("radiogroup", { name: "Run dictation on" });
-    const place = (name: RegExp) => within(places()).getByRole("radio", { name });
-    const heading = () => screen.getByRole("heading", { name: /^On .*, use$/ }).textContent;
+    const computer = () => screen.getByRole("combobox", { name: "Computer" });
     const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
     const line = (text: string) => expect(screen.getByText(text)).toBeTruthy();
+    type User = Awaited<ReturnType<typeof open>>["user"];
+    async function choose(user: User, name: RegExp) {
+      await user.click(computer());
+      await user.click(await screen.findByRole("option", { name }));
+    }
 
     async function open() {
       const workspace = createWorkspace({});
@@ -381,42 +421,34 @@ describe("Dictation page", () => {
       return { user, here, there };
     }
 
-    test("the page asks where dictation runs, remembers the connection and, for each, local or cloud, and sends the key and consent to the chosen connection", async () => {
+    test("one choice holds for all connections, and each kind keeps its own computer", async () => {
       const { user, here, there } = await open();
       const setKey = vi.spyOn(there, "setKey");
       const consent = vi.spyOn(there, "consent");
-      const configure = vi.spyOn(there, "configure");
       const elsewhere = vi.spyOn(here, "consent");
-      const labels = within(places())
-        .getAllByRole("radio")
-        .map((radio) => radio.closest("label")!.textContent);
-      expect(labels).toEqual([
-        "workstationThis computerConnected",
-        "build-linuxConnected",
-        "vps-euNeeds a newer server",
-      ]);
-      expect(place(/^workstation/).getAttribute("aria-checked")).toBe("true");
-      expect(heading()).toBe("On workstation, use");
-      expect(button("Local model").getAttribute("aria-pressed")).toBe("true");
+      expect(button("A model on a computer").getAttribute("aria-pressed")).toBe("true");
+      expect(computer().textContent).toBe("workstation");
       line("Sound goes to workstation and no further.");
-      const titles = screen.getAllByRole("heading", { level: 3 }).map((title) => title.textContent);
-      expect(titles).toEqual(["Run dictation on", "On workstation, use", "Models", "Options"]);
-      const options = screen.getByRole("region", { name: "Options" });
-      for (const name of ["Microphone", "Shortcut mode", "Word list", "Clean-up by model"])
-        expect(within(options).getByText(name)).toBeTruthy();
-      expect(readSavedSetting("dictation.computer")).toBeNull();
-      await user.click(place(/^vps-eu/));
-      expect(readSavedSetting("dictation.computer")).toBeNull();
+      line("Runs the model");
+      await user.click(computer());
+      const options = await screen.findAllByRole("option");
+      expect(options.map((option) => option.textContent)).toEqual([
+        "workstation This computer",
+        "build-linux",
+        "vps-euNeeds a newer server",
+        "The computer of the session",
+      ]);
+      expect(options[2]!.getAttribute("aria-disabled")).toBe("true");
+      await user.keyboard("{Escape}");
+      expect(readSavedSetting("dictation.with")).toBeNull();
 
-      await user.click(place(/^build-linux/));
-      expect(readSavedSetting("dictation.computer")).toBe(build);
-      expect(heading()).toBe("On build-linux, use");
-      await user.click(button("Cloud"));
-      expect(screen.queryByRole("dialog", { name: /^(?!Dictation$)/ })).toBeNull();
-      const local =
-        "Until OpenAI has a key and is allowed, the local model on build-linux is used.";
-      line(local);
-      expect(screen.queryByRole("region", { name: "Models" })).toBeNull();
+      await user.click(button("A cloud service"));
+      expect(screen.queryByRole("region", { name: /^Models/ })).toBeNull();
+      line("Holds the key and talks to the service");
+      line("Until OpenAI has a key and is allowed, the model on workstation is used.");
+      await choose(user, /^build-linux/);
+      expect(readSavedSetting("dictation.cloudComputer")).toBe(build);
+      expect(readSavedSetting("dictation.modelComputer")).toBeNull();
       await user.click(button("Add key"));
       const keyDialog = await screen.findByRole("dialog", { name: "Add the OpenAI key" });
       await user.type(within(keyDialog).getByLabelText("API key"), "dummy");
@@ -426,22 +458,37 @@ describe("Dictation page", () => {
       expect(ask.textContent).toContain(
         "build-linux sends your recorded audio and the terms of your word list to OpenAI to be transcribed, with the key saved on build-linux.",
       );
-      line(local);
       await user.click(button("Allow"));
       expect(consent).toHaveBeenCalledExactlyOnceWith({ provider: "openai", given: true });
       line("Sound goes to build-linux, and from there to OpenAI.");
       expect(elsewhere).not.toHaveBeenCalled();
-      expect(configure).not.toHaveBeenCalled();
-      await user.click(place(/^workstation/));
-      expect(heading()).toBe("On workstation, use");
-      expect(button("Local model").getAttribute("aria-pressed")).toBe("true");
-      await user.click(place(/^build-linux/));
-      expect(button("Cloud").getAttribute("aria-pressed")).toBe("true");
-      expect(readSavedSetting("dictation.computer")).toBe(build);
-      expect(readSpeechUse(build)).toEqual({ cloud: true });
-      await user.click(button("Local model"));
-      line("Sound goes to build-linux and no further.");
-      expect(screen.getByRole("region", { name: "Models" })).toBeTruthy();
+
+      await user.click(button("A model on a computer"));
+      expect(computer().textContent).toBe("workstation");
+      expect(screen.getByRole("region", { name: "Models on workstation" })).toBeTruthy();
+      await user.click(button("A cloud service"));
+      expect(computer().textContent).toBe("build-linux");
+      await choose(user, /^The computer of the session/);
+      line("Until OpenAI has a key and is allowed, the model on workstation is used.");
+      await user.click(button("A model on a computer"));
+      await choose(user, /^The computer of the session/);
+      line("Sound goes to the computer of the session and no further.");
+    });
+
+    test("what an earlier version kept is shown until the person chooses, and then kept with the change", async () => {
+      writeSavedSetting("dictation.computer", build);
+      writeSavedSetting("dictation.cloud", true, build);
+      writeSavedSetting("dictation.provider", "groq", build);
+      const { user } = await open();
+      expect(button("A cloud service").getAttribute("aria-pressed")).toBe("true");
+      expect(computer().textContent).toBe("build-linux");
+      expect(screen.getByRole("combobox", { name: "Service" }).textContent).toBe("Groq");
+      await user.click(button("A model on a computer"));
+      expect(computer().textContent).toBe("build-linux");
+      await user.click(button("A cloud service"));
+      expect(readSavedSetting("dictation.service")).toBe("groq");
+      expect(readSavedSetting("dictation.cloudComputer")).toBe(build);
+      expect(readSavedSetting("dictation.provider", build)).toBe("groq");
     });
   });
 });
@@ -449,7 +496,7 @@ describe("Dictation page", () => {
 describe("Cloud transcription", () => {
   const custom = "Custom (OpenAI-compatible)";
   const address = "https://example.test/v1";
-  const viewed = () => screen.getByRole("combobox", { name: "Provider" });
+  const viewed = () => screen.getByRole("combobox", { name: "Service" });
   async function view(user: ReturnType<typeof renderApp>["user"], name: string) {
     await user.click(viewed());
     await user.click(await screen.findByRole("option", { name }));
@@ -469,7 +516,7 @@ describe("Cloud transcription", () => {
   };
   const mock = () => createMockDictationSource({ ticker: () => () => {} });
   async function open(dictation: DictationSource) {
-    chooseSpeechUse("local", { cloud: true });
+    writeSavedSetting("dictation.with", "cloud");
     const { user } = renderApp({ dictation });
     act(() => openSettings("dictation"));
     await dialog("Dictation");

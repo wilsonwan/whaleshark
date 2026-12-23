@@ -4,12 +4,7 @@ import { localMachine } from "../desktop/server";
 import { computerOf, connectionTo, type Reached } from "../machines";
 import { useMachineName } from "../machines/name";
 import { useMachines, useMachinesStore } from "../machines/context";
-import {
-  readSavedSetting,
-  useSavedSetting,
-  watchSavedSettings,
-  writeSavedSetting,
-} from "../saved-settings/store";
+import { readSavedSetting, watchSavedSettings, writeSavedSetting } from "../saved-settings/store";
 import { useSource, useSourceState } from "../sessions";
 import { unavailableLines } from "./display";
 import {
@@ -21,43 +16,97 @@ import {
 
 export type SpeechEngine = "local" | CloudProvider;
 
-/** How one connection turns speech into text for this app: its local model, or a cloud provider with the key saved there. */
-export interface SpeechUse {
+/** Stands for the computer of each session, where a choice names a computer. */
+export const sessionComputer = "session";
+
+/** How speech becomes text for this app. */
+export interface SpeechChoice {
+  /** A cloud service rather than a model on a computer. */
   cloud: boolean;
-  /** The cloud provider last chosen there, kept while the local model is in use. */
+  /** Missing until one is chosen. */
   provider?: CloudProvider;
+  /**
+   * The computer whose model is used, and the one that talks to the cloud service: a computer,
+   * `sessionComputer`, or null for this computer when it can dictate and the session's otherwise.
+   */
+  modelComputer: string | null;
+  cloudComputer: string | null;
 }
 
-const speechUse = (cloud: boolean, provider: CloudProvider | null): SpeechUse => ({
-  cloud,
-  ...(provider && { provider }),
+const choiceSettings = [
+  "dictation.with",
+  "dictation.service",
+  "dictation.modelComputer",
+  "dictation.cloudComputer",
+  "dictation.computer",
+  "dictation.cloud",
+  "dictation.provider",
+] as const;
+
+const earlierUse = (computer: string) => ({
+  cloud: readSavedSetting("dictation.cloud", computer),
+  provider: readSavedSetting("dictation.provider", computer),
 });
 
-export const readSpeechUse = (computer: string) =>
-  speechUse(
-    readSavedSetting("dictation.cloud", computer),
-    readSavedSetting("dictation.provider", computer),
-  );
-
-export function useSpeechUse(computer: string): SpeechUse {
-  const [cloud] = useSavedSetting("dictation.cloud", computer);
-  const [provider] = useSavedSetting("dictation.provider", computer);
-  return speechUse(cloud, provider);
+/** The choice in use for the sessions on `session`. Until one is made, what an earlier version kept. */
+export function readSpeechChoice(
+  machines: readonly SpeechMachine[],
+  session: string,
+): SpeechChoice {
+  const chosen = readSavedSetting("dictation.with");
+  if (chosen !== null) {
+    const provider = readSavedSetting("dictation.service");
+    return {
+      cloud: chosen === "cloud",
+      ...(provider && { provider }),
+      modelComputer: readSavedSetting("dictation.modelComputer"),
+      cloudComputer: readSavedSetting("dictation.cloudComputer"),
+    };
+  }
+  const computer = readSavedSetting("dictation.computer");
+  const on = speechMachine(computer, machines) ?? session;
+  const machine = machines.find((row) => row.id === on);
+  const { cloud, provider } = earlierUse(machine ? computerOf(machine) : on);
+  return {
+    cloud,
+    ...(provider && { provider }),
+    modelComputer: computer,
+    cloudComputer: computer,
+  };
 }
 
-export function chooseSpeechUse(computer: string, { cloud, provider }: SpeechUse) {
-  writeSavedSetting("dictation.cloud", cloud, computer);
-  if (provider) writeSavedSetting("dictation.provider", provider, computer);
+/** Whether the sessions of some computers still use something else, as an earlier version kept it. */
+export function differsBySession(machines: readonly SpeechMachine[]): boolean {
+  if (readSavedSetting("dictation.with") !== null) return false;
+  if (speechMachine(readSavedSetting("dictation.computer"), machines) !== null) return false;
+  return new Set(machines.map((row) => JSON.stringify(earlierUse(computerOf(row))))).size > 1;
+}
+
+/** Keeps a choice for every connection, with what the person did not change as it is now. */
+export function chooseSpeech(now: SpeechChoice, change: Partial<SpeechChoice>) {
+  const next = { ...now, ...change };
+  writeSavedSetting("dictation.service", next.provider ?? null);
+  writeSavedSetting("dictation.modelComputer", next.modelComputer);
+  writeSavedSetting("dictation.cloudComputer", next.cloudComputer);
+  writeSavedSetting("dictation.with", next.cloud ? "cloud" : "model");
 }
 
 /** Calls the listener after each change of where and how speech becomes text. Returns a stop. */
 export const watchSpeechChoice = (listener: () => void) =>
-  watchSavedSettings(["dictation.computer", "dictation.cloud", "dictation.provider"], listener);
+  watchSavedSettings(choiceSettings, listener);
 
-/** The provider the cloud settings of a connection show: the one chosen there, else the first with a key. */
-export function shownProvider(use: SpeechUse, cloud: CloudSettings): CloudProvider {
+export function useSpeechChoice(machines: readonly SpeechMachine[], session: string): SpeechChoice {
+  const read = () => JSON.stringify(readSpeechChoice(machines, session));
+  return JSON.parse(useSyncExternalStore(watchSpeechChoice, read, read)) as SpeechChoice;
+}
+
+/** The provider the cloud settings show: the one chosen, else the first with a key there. */
+export function shownProvider(
+  { provider }: Pick<SpeechChoice, "provider">,
+  cloud: CloudSettings,
+): CloudProvider {
   return (
-    use.provider ??
+    provider ??
     cloud.providers.find((entry) => entry.keySet)?.id ??
     cloud.providers[0]?.id ??
     "openai"
@@ -73,13 +122,6 @@ export function cloudReady(cloud: CloudSettings, provider: CloudProvider) {
     entry.consented &&
     (provider !== "custom" || !!cloud.customAddress)
   );
-}
-
-/** The engine a connection uses: the chosen provider once it is ready, else the local model. */
-export function speechEngine(use: SpeechUse, cloud?: CloudSettings): SpeechEngine {
-  if (!use.cloud || !cloud) return "local";
-  const provider = shownProvider(use, cloud);
-  return cloudReady(cloud, provider) ? provider : "local";
 }
 
 export interface SpeechMachine extends Reached {
@@ -175,11 +217,12 @@ export type SpeechTarget =
       chosen: boolean;
     };
 
-/** The connection dictation runs on: the one chosen, else this computer when it can dictate, else null for each session's own. */
+/** The connection a choice of a computer leads to, or null for each session's own. */
 export function speechMachine(
   chosen: string | null,
   machines: readonly SpeechMachine[],
 ): string | null {
+  if (chosen === sessionComputer) return null;
   if (chosen !== null) return connectionTo(chosen, machines, canDictate)?.id ?? chosen;
   const here = machines.find((machine) => machine.local);
   const status = here?.source?.state();
@@ -187,17 +230,45 @@ export function speechMachine(
 }
 
 /**
- * Where a dictation for a session on `session` runs. Without a choice, this computer when it can
- * dictate, and otherwise the session's own connection. It never moves elsewhere by itself.
+ * Where a dictation for a session on `session` runs. The model takes over from a cloud service that
+ * has no key or no consent yet. It never moves elsewhere by itself for any other reason.
  */
 export function speechTarget(
-  choice: string | null,
+  choice: SpeechChoice,
   machines: readonly SpeechMachine[],
   session: string,
   connect: (machine: string) => void,
 ): SpeechTarget {
-  const wanted = speechMachine(choice, machines) ?? session;
-  const chosen = choice !== null;
+  if (choice.cloud) {
+    const reached = reachMachine(choice.cloudComputer, machines, session, connect);
+    if (!reached.ok) return reached;
+    const { cloud, engines, target } = reached;
+    if (!engines) return target;
+    const provider = cloud && shownProvider(choice, cloud);
+    if (provider && cloudReady(cloud, provider)) return { ...target, engine: provider };
+  }
+  const reached = reachMachine(choice.modelComputer, machines, session, connect);
+  if (!reached.ok) return reached;
+  return reached.engines ? { ...reached.target, engine: "local" } : reached.target;
+}
+
+type ReachedMachine =
+  | Extract<SpeechTarget, { ok: false }>
+  | {
+      ok: true;
+      target: Extract<SpeechTarget, { ok: true }>;
+      engines: boolean;
+      cloud?: CloudSettings | undefined;
+    };
+
+function reachMachine(
+  computer: string | null,
+  machines: readonly SpeechMachine[],
+  session: string,
+  connect: (machine: string) => void,
+): ReachedMachine {
+  const wanted = speechMachine(computer, machines) ?? session;
+  const chosen = computer !== null;
   const machine = machines.find((row) => row.id === wanted);
   if (!machine)
     return { ok: false, chosen, message: "The connection chosen for dictation is gone." };
@@ -223,13 +294,15 @@ export function speechTarget(
     };
   return {
     ok: true,
-    source: machine.source!,
-    machine: machine.id,
-    name: machine.name,
-    chosen,
-    ...(engines && {
-      engine: speechEngine(readSpeechUse(computerOf(machine)), status.state.cloud),
-    }),
+    engines,
+    cloud: status.state.cloud,
+    target: {
+      ok: true,
+      source: machine.source!,
+      machine: machine.id,
+      name: machine.name,
+      chosen,
+    },
   };
 }
 
@@ -243,7 +316,8 @@ export function useSpeechTarget(session: string): () => SpeechTarget {
   latest.current = { machines, session, store, known, source };
   return useRef(() => {
     const now = latest.current;
-    return speechTarget(readSavedSetting("dictation.computer"), now.machines, now.session, (id) => {
+    const choice = readSpeechChoice(now.machines, now.session);
+    return speechTarget(choice, now.machines, now.session, (id) => {
       if (!now.store) return now.source.retryConnection();
       if (now.known.find((machine) => machine.id === id)?.active === false)
         now.store.desktop.connect(id);

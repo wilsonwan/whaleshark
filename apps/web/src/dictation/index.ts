@@ -1,4 +1,14 @@
-export { dictationMessage, dictationShortcut } from "./display";
+export { dictationMessage, dictationShortcut, downloadPercent, formatSize } from "./display";
+export {
+  accuracy,
+  type ModelOrder,
+  modelWords,
+  orderModels,
+  type SpeedOn,
+  speedOn,
+  speedShown,
+  steps,
+} from "./measures";
 export {
   finishOngoing,
   forgetOngoing,
@@ -9,4 +19,9 @@ export {
 } from "./ongoing";
 export { type SpeechTarget, useSessionSpeechTarget, useSpeechTarget } from "./place";
 export { registerDictation, toggleDictation } from "./shortcut";
-export { type DictationSource, useDictationOf, useDictationSource } from "./source";
+export {
+  type DictationSource,
+  type MachineDictation,
+  useDictationOf,
+  useDictationSource,
+} from "./source";

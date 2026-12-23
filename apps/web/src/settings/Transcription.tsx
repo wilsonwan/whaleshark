@@ -6,7 +6,7 @@ import {
   type ModelDownload,
 } from "@whaleshark/protocol";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { chooseSpeechUse, shownProvider, useSpeechUse } from "../dictation/place";
+import { shownProvider, type SpeechChoice } from "../dictation/place";
 import { useCloudActions } from "../dictation/cloud-actions";
 import { dictationMessage, downloadPercent, providerNames } from "../dictation/display";
 import { useDictationSource, type CloudSettings } from "../dictation/source";
@@ -367,24 +367,25 @@ export function CloudDialog({
 }
 
 /**
- * The cloud settings of one connection, as rows: the provider this app uses there, its model, key and
- * consent. Nothing opens until the person presses a button; adding a first key goes on to consent.
+ * The cloud settings of one connection, as rows: the service this app uses, and its model, key and
+ * consent there. Nothing opens until the person presses a button; adding a first key goes on to consent.
  */
 export function Transcription({
   cloud,
   machine,
-  machineId,
+  choice,
+  onChoose,
 }: {
   cloud: CloudSettings;
   /** The connection's name, as used in a sentence. */
   machine: string;
-  machineId: string;
+  choice: SpeechChoice;
+  onChoose: (provider: CloudProvider) => void;
 }) {
   const source = useDictationSource();
-  const use = useSpeechUse(machineId);
   const [prompt, setPrompt] = useState<Prompt & { opener: HTMLElement | null }>();
   const { run, clearFailure } = useCloudActions();
-  const shown = shownProvider(use, cloud);
+  const shown = shownProvider(choice, cloud);
   const entry = cloud.providers.find((item) => item.id === shown);
   const showing = cloud.providers.find((item) => item.id === prompt?.provider);
 
@@ -431,7 +432,7 @@ export function Transcription({
   return (
     <>
       <SettingsRow
-        name="Provider"
+        name="Service"
         control={(id) => (
           <Select<CloudProvider>
             aria-labelledby={id}
@@ -443,7 +444,7 @@ export function Transcription({
             value={shown}
             onValueChange={(provider) => {
               clearFailure();
-              chooseSpeechUse(machineId, { cloud: true, provider });
+              onChoose(provider);
             }}
           />
         )}

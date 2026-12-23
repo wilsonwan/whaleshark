@@ -104,7 +104,8 @@ class ConnectionIdentityTest : ShellFixture() {
 
     @Test
     fun theServersIdIsRememberedAndTakesOverTheChoices() = runTest {
-        app.voice.choose("m", "groq")
+        app.getSharedPreferences("voice", 0).edit().putString("engine.m", "groq").commit()
+        runBlocking { app.voice.load() }
         val fake = open(machine("Studio", server = SERVER))
         assertEquals(mapOf("m" to SERVER), computers())
         assertEquals("groq", app.voice.engine(SERVER))

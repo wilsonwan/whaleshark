@@ -3,7 +3,6 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { browserMicrophone, type Microphone } from "../dictation/microphone";
 import { createMockDictationSource } from "../dictation/mock-source";
-import { chooseSpeechUse } from "../dictation/place";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions";
@@ -432,7 +431,8 @@ async function cloudSetup() {
     await dictation.consent({ provider: "groq", given: true });
     await dictation.setKey({ provider: "groq", key: "dummy" });
   });
-  chooseSpeechUse("local", { cloud: true, provider: "groq" });
+  writeSavedSetting("dictation.with", "cloud");
+  writeSavedSetting("dictation.service", "groq");
   return { ...context, download: vi.spyOn(dictation, "download") };
 }
 
@@ -1104,7 +1104,8 @@ describe("where dictation runs", () => {
     expect(bar().textContent).toContain("workstation");
     await click("Cancel");
 
-    chooseSpeechUse("local", { cloud: true, provider: "openai" });
+    writeSavedSetting("dictation.with", "cloud");
+    writeSavedSetting("dictation.service", "openai");
     await here.setKey({ provider: "openai", key: "dummy" });
     await openSession("local/s01");
     await click("Dictate");

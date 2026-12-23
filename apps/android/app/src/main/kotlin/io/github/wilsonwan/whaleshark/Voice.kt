@@ -64,7 +64,13 @@ internal fun dictationEngine(
     return chosen.takeIf { id -> state.cloud.any { it.id == id && it.usable() } } ?: LOCAL_ENGINE
 }
 
-/** The engine each computer's dictation uses, as the person chose it on this phone. */
+/** Whether a model on a computer or a cloud service turns speech into text. */
+internal enum class DictateWith(val word: String) {
+    MODEL("model"),
+    CLOUD("cloud"),
+}
+
+/** How dictation and voice conversations work, as the person chose it on this phone. */
 @Stable
 internal class VoiceSettings(
     scope: CoroutineScope? = null,
@@ -73,6 +79,15 @@ internal class VoiceSettings(
 ) {
     private val store = OrderedPreferences("voice", scope, context, io)
 
+    /** Null until it is chosen for every computer. [engines] then says it for each one. */
+    var kind by mutableStateOf<DictateWith?>(null)
+        private set
+
+    /** The cloud service, also while a model is used. */
+    var service by mutableStateOf<String?>(null)
+        private set
+
+    /** The engine each computer used in an earlier version. */
     var engines by mutableStateOf(emptyMap<String, String>())
         private set
 
@@ -111,7 +126,12 @@ internal class VoiceSettings(
                     (id to value as? String).takeIf { key.startsWith(ENGINE) && value is String }
                 }
             } ?: return
+        val shared = store.read { it.getString(KIND, null) to it.getString(SERVICE, null) }
         if (changed) return
+        shared?.let { (word, provider) ->
+            kind = DictateWith.entries.find { it.word == word }
+            service = provider?.takeIf { it in cloudProviders }
+        }
         conversation?.let { (pause, first) ->
             pauseMs = pause.takeIf { it in CONVERSATION_PAUSES } ?: DEFAULT_PAUSE_MS
             firstPart = first
@@ -124,12 +144,27 @@ internal class VoiceSettings(
                 .toMap()
     }
 
-    fun engine(computer: String) = engines[computer] ?: LOCAL_ENGINE
+    fun engine(computer: String) =
+        when (kind) {
+            null -> engines[computer]
+            DictateWith.MODEL -> null
+            DictateWith.CLOUD -> service
+        } ?: LOCAL_ENGINE
 
-    fun choose(computer: String, engine: String) {
+    fun chooseModel() {
         changed = true
-        engines = engines + (computer to engine)
-        store.save { putString(ENGINE + computer, engine) }
+        kind = DictateWith.MODEL
+        store.save { putString(KIND, DictateWith.MODEL.word) }
+    }
+
+    fun chooseCloud(provider: String) {
+        changed = true
+        kind = DictateWith.CLOUD
+        service = provider
+        store.save {
+            putString(KIND, DictateWith.CLOUD.word)
+            putString(SERVICE, provider)
+        }
     }
 
     /**
@@ -143,6 +178,8 @@ internal class VoiceSettings(
     }
 
     private companion object {
+        const val KIND = "dictation.with"
+        const val SERVICE = "dictation.service"
         const val ENGINE = "engine."
         const val PAUSE = "conversation.pause"
         const val FIRST_PART = "conversation.first"
@@ -166,8 +203,50 @@ internal fun DictationPage(machines: List<Machine>, back: (() -> Unit)?) {
                 Quiet(LineIcons.mic, "Connect to a server that dictates to choose how it does.")
                 return@Column
             }
+            DictateWithSection(able, voice)
             for (machine in able) key(machine.entry.id) { MachineDictation(machine, voice) }
             if (VOICE_CONVERSATION_OFFERED) ConversationSection(voice)
+        }
+    }
+}
+
+/** The choice that holds for every computer. */
+@Composable
+private fun DictateWithSection(machines: List<Machine>, voice: VoiceSettings) {
+    val used = machines.map { voice.engine(it.computer) }.distinct()
+    val engine = used.singleOrNull()
+    val service = voice.service ?: used.find { it != LOCAL_ENGINE } ?: cloudProviders.first()
+    Group(
+        "Dictate with",
+        if (engine == null) "Until you choose, each computer keeps what was chosen for it before."
+        else null,
+    )
+    Choice(
+        "A model on a computer",
+        "The sound goes to the computer of the session and no further.",
+        engine == LOCAL_ENGINE,
+        "dictate-with-model",
+    ) {
+        voice.chooseModel()
+    }
+    val cloud = engine != null && engine != LOCAL_ENGINE
+    Choice(
+        "A cloud service",
+        "The sound goes to the computer of the session, and from there to the service.",
+        cloud,
+        "dictate-with-cloud",
+    ) {
+        voice.chooseCloud(service)
+    }
+    if (!cloud) return
+    Group("Service")
+    Column(Modifier.selectableGroup()) {
+        for (id in cloudProviders) Option(
+            providerNames.getValue(id),
+            "service-$id",
+            engine == id,
+        ) {
+            voice.chooseCloud(id)
         }
     }
 }
@@ -218,7 +297,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
         }
     }
     val engines = "dictation-engines" in connected.features
-    Group("On ${machine.name}, use")
+    Group("On ${machine.name}")
     val current =
         state
             ?: run {
@@ -231,56 +310,40 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
             }
     val chosen = voice.engine(machine.computer)
     val model = current.models.find { it.id == current.model }
-    Choice(
-        "Local model",
-        model?.let { "${it.name}. The sound stays on ${machine.name}." }
-            ?: "The sound stays on ${machine.name}.",
-        chosen == LOCAL_ENGINE,
-        "engine-${machine.entry.id}-local",
-    ) {
-        voice.choose(machine.computer, LOCAL_ENGINE)
-    }
-    if (engines)
-        for (provider in current.cloud) {
-            val name = providerNames[provider.id] ?: provider.id
-            Choice(
-                "Cloud: $name",
-                when {
-                    provider.usable() ->
-                        "${provider.model ?: "Its standard model"}. The sound goes from " +
-                            "${machine.name} to $name."
-                    !provider.keySet -> "Needs a key. Until then the local model is used."
-                    else -> "Needs your consent. Until then the local model is used."
-                },
-                chosen == provider.id,
-                "engine-${machine.entry.id}-${provider.id}",
-            ) {
-                voice.choose(machine.computer, provider.id)
-            }
-            if (chosen == provider.id && !provider.usable())
-                CloudSetup(provider, name, machine.name) { key ->
-                    scope.launch {
-                        val calls = sessions.actions.dictation
-                        val saved =
-                            if (key != null) calls.setKey(connected, provider.id, key)
-                            else SessionResult.Success(Unit)
-                        failure =
-                            when (saved) {
-                                is SessionResult.Failure -> saved.message.dictationMessage()
-                                is SessionResult.Success ->
-                                    (calls.consent(connected, provider.id, true)
-                                            as? SessionResult.Failure)
-                                        ?.message
-                                        ?.dictationMessage()
-                            }
-                    }
+    val provider = current.cloud.find { it.id == chosen }
+    val name = providerNames[chosen] ?: chosen
+    Caption(
+        when {
+            !engines -> "Update the server on ${machine.name} to choose here how it dictates."
+            chosen == LOCAL_ENGINE -> model?.let { "Uses ${it.name}." } ?: "Has no model."
+            provider == null -> "This server has no $name. Its model is used."
+            provider.usable() -> "Uses ${provider.model ?: "the standard model"} of $name."
+            !provider.keySet -> "$name needs a key here. Until then the model is used."
+            else -> "$name needs your consent here. Until then the model is used."
+        },
+        Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+            .testTag("dictates-${machine.entry.id}"),
+    )
+    if (engines && provider != null && !provider.usable())
+        key(provider.id) {
+            CloudSetup(provider, name, machine.name) { key ->
+                scope.launch {
+                    val calls = sessions.actions.dictation
+                    val saved =
+                        if (key != null) calls.setKey(connected, provider.id, key)
+                        else SessionResult.Success(Unit)
+                    failure =
+                        when (saved) {
+                            is SessionResult.Failure -> saved.message.dictationMessage()
+                            is SessionResult.Success ->
+                                (calls.consent(connected, provider.id, true)
+                                        as? SessionResult.Failure)
+                                    ?.message
+                                    ?.dictationMessage()
+                        }
                 }
+            }
         }
-    else
-        Caption(
-            "Update the server on ${machine.name} to choose a cloud provider here.",
-            Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-        )
     failure?.let {
         Text(
             it,
@@ -356,7 +419,7 @@ private fun CloudSetup(
     val key = remember { TextFieldState() }
     var agreed by remember { mutableStateOf(false) }
     Column(
-        Modifier.padding(start = 60.dp, end = 20.dp, bottom = 8.dp),
+        Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
         Arrangement.spacedBy(8.dp),
     ) {
         if (!provider.keySet)

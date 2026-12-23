@@ -154,6 +154,7 @@ export class Dictation {
         languages: entry.languages,
         wordList: this.#offers.get(entry.id)?.wordList ?? entry.wordList,
         liveText: this.#offers.get(entry.id)?.liveText ?? entry.liveText,
+        ...(entry.measured && { measured: entry.measured }),
         download: this.#downloads.get(entry.id) ?? { state: "absent" },
       })),
       model: this.#settings.model,

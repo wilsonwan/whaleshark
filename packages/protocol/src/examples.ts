@@ -3200,16 +3200,19 @@ const dictationModels = (
     false,
     nanoDownload,
   ),
-  dictationModel(
-    "parakeet-unified-en",
-    "Parakeet Unified English",
-    731357568,
-    "NVIDIA Open Model Licence",
-    "English",
-    true,
-    true,
-    parakeetDownload,
-  ),
+  {
+    ...dictationModel(
+      "parakeet-unified-en",
+      "Parakeet Unified English",
+      731357568,
+      "NVIDIA Open Model Licence",
+      "English",
+      true,
+      true,
+      parakeetDownload,
+    ),
+    measured: { wordErrors: 3.99, cpuSpeed: 13.96, gpuSpeed: 25.28 },
+  },
 ];
 
 const dictationStates = [
