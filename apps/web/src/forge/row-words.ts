@@ -45,6 +45,14 @@ export function mergeCaveats({ checks, review }: Pick<Pull, "checks" | "review">
   ].filter((caveat): caveat is string => !!caveat);
 }
 
+/** What may keep GitHub from merging a pull request it says is blocked. Empty when unknown. */
+export function mergeBlockers({ checks, review }: Pick<Pull, "checks" | "review">) {
+  return [
+    ...mergeCaveats({ checks, review }),
+    review === "required" && "It needs an approval",
+  ].filter((blocker): blocker is string => !!blocker);
+}
+
 /** Whether nothing more happens to it by itself: merged, closed, or a run that ended. */
 export function isDone(row: Row) {
   if ("status" in row) return row.status === "completed";

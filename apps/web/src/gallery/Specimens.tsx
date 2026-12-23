@@ -21,6 +21,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
+import { SuggestField, SuggestList } from "../ui/SuggestField";
 import { KeyHint } from "../ui/KeyHint";
 import { ListDetail, moveAmongRows, useListBeside } from "../ui/ListDetail";
 import { Menu, MenuCheckboxItem, MenuGroup, MenuItem, MenuSeparator } from "../ui/Menu";
@@ -45,6 +46,7 @@ export const componentNames = [
   "Button",
   "Icon button",
   "Input",
+  "Field with suggestions",
   "Select",
   "Search select",
   "Checkbox",
@@ -221,6 +223,15 @@ export function Specimens() {
           <Narrow>
             <Input aria-label="Long value" defaultValue={longLabel} />
           </Narrow>
+        </Example>
+      </Specimen>
+
+      <Specimen name="Field with suggestions">
+        <Example label="One value, known or not">
+          <SuggestFieldSample />
+        </Example>
+        <Example label="Several values: Enter adds one">
+          <SuggestListSample />
         </Example>
       </Specimen>
 
@@ -659,6 +670,37 @@ function PopoverSample() {
 }
 
 const sampleWidths = { default: 300, min: 220 };
+
+const sampleLabels = ["bug", "checkout", "speed"];
+function SuggestFieldSample() {
+  const [value, setValue] = useState("");
+  return (
+    <div className="w-56">
+      <SuggestField
+        aria-label="Sample label"
+        placeholder="Any"
+        suggestions={sampleLabels}
+        value={value}
+        onValueChange={setValue}
+      />
+    </div>
+  );
+}
+function SuggestListSample() {
+  const [values, setValues] = useState(["bug"]);
+  return (
+    <div className="w-72">
+      <SuggestList
+        aria-label="Sample labels"
+        placeholder="Any"
+        suggestions={sampleLabels}
+        values={values}
+        onValuesChange={setValues}
+        max={3}
+      />
+    </div>
+  );
+}
 
 function ListDetailSample({ className }: { className: string }) {
   const [width, setWidth] = useState(sampleWidths.default);

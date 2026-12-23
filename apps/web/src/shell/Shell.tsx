@@ -2,7 +2,7 @@ import { UsageWorkspace } from "../usage";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
-import { Forge, ForgeTitle, type ForgeNavigation } from "../forge";
+import { Forge, type ForgeNavigation } from "../forge";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals";
@@ -567,8 +567,6 @@ export function Shell({
                       belongsTo={shown.project}
                     />
                   </>
-                ) : view.kind === "forge" && view.item ? (
-                  <ForgeTitle view={view} />
                 ) : (
                   <PageTitle title={viewTitle(view)} />
                 )}

@@ -38,6 +38,15 @@ The icon in front of a pull request is green when it is ready to merge: GitHub a
 failed or still runs, and nobody asked for changes. It is grey while it waits for something, such as
 your review. Rest the pointer on a row to see its labels, people and sessions.
 
+The page of a pull request says at the top if it can be merged, and why not. **Fix with an agent**
+starts a session about the failed checks. **Activity** has the comments, reviews and commits in the
+order they happened, with the place to write a comment at the end. In **Files** you open a file, press
+a line number to comment on it, and tick the files you have reviewed. The ticks stay in the app until
+you close it, or until a new commit.
+
+When you choose **Start a review**, your comments wait until you send them together. A bar at the
+bottom says how many wait. Press **Finish review** to send them.
+
 What you do in Forge happens on GitHub, under your name. Others can see it.
 
 ## Automations

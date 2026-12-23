@@ -146,8 +146,8 @@ export function SessionsOn({ row, target }: { row: Row; target?: WatchTarget }) 
   ].slice(0, 10);
   if (!ids.length) return null;
   return (
-    <section aria-label="Sessions on this" className="flex flex-col gap-1.5">
-      <h3 className="text-small font-medium text-muted">Sessions on this</h3>
+    <section aria-label="Sessions on this" className="flex min-w-0 flex-col gap-1">
+      <h3 className="flex min-h-7 items-center text-small text-muted">Sessions on this</h3>
       <ul className="flex flex-col gap-1">
         {ids.map((id) => (
           <SessionOn key={id} id={id} target={target} />

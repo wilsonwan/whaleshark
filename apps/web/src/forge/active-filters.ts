@@ -15,6 +15,16 @@ const names: Record<string, string> = {
   pullRequest: "Pull request",
   status: "Status",
 };
+const choices = new Set(["state", "review", "checks", "draft", "status"]);
+
+/** A value GitHub knows by a fixed word, as the app writes it. */
+export function choiceLabel(value: string) {
+  const words = value.replaceAll("-", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+/** Values that are not a name: yourself, and nobody or nothing. */
+export const keywords: Record<string, string> = { "@me": "Me", none: "None" };
+
 const people = new Set(["review", "author", "assignee"]);
 
 const nameOf = (key: string) => (key.startsWith("label") ? "Label" : names[key]);
@@ -37,7 +47,8 @@ export function activeFilters(tab: Tab, fields: Fields): ActiveFilter[] {
     const name = nameOf(key);
     if (!name || !value || (key === "state" && value === "open")) return [];
     if (show && people.has(key)) return [];
-    const text = `${name}: ${value === "@me" ? "me" : value.replaceAll("-", " ")}`;
+    const said = choices.has(key) ? choiceLabel(value) : (keywords[value] ?? value);
+    const text = `${name}: ${said}`;
     return [{ key, text, without: { ...fields, [key]: key === "state" ? "open" : "" } }];
   });
   return [...chosen, ...single];

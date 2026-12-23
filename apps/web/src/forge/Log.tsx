@@ -138,7 +138,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
     <section
       data-forge-log=""
       aria-label={"Log of " + plainText(name)}
-      className="min-w-0"
+      className="flex min-w-0 flex-col gap-2"
       onKeyDown={(e) => {
         if (
           e.key === "Enter" &&
@@ -155,60 +155,77 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
         }
       }}
     >
-      <h3>
+      <h3 className="sr-only">
         Log of <Revealed controls text={name} />
       </h3>
-      <Button
-        onClick={() => {
-          if (!read.pending()) tail(true);
-        }}
-      >
-        Refresh log
-      </Button>
+      <div className="flex flex-wrap items-center gap-1">
+        {page && lines.length > 0 && (
+          <p className="mr-auto text-small text-muted">
+            Lines {first}–{last} of {page.total}
+          </p>
+        )}
+        {page && first !== undefined && first > 1 && (
+          <Button
+            size="small"
+            variant="quiet"
+            disabled={read.busy || search.busy}
+            onClick={() => extend(true)}
+          >
+            Load earlier
+          </Button>
+        )}
+        {page && last !== undefined && last < page.total && (
+          <Button
+            size="small"
+            variant="quiet"
+            disabled={read.busy || search.busy}
+            onClick={() => extend(false)}
+          >
+            Load later
+          </Button>
+        )}
+        {page && lines.length > 0 && (
+          <Button size="small" variant="quiet" onClick={() => void copyLines()}>
+            Copy lines
+          </Button>
+        )}
+        <Button
+          size="small"
+          variant="quiet"
+          onClick={() => {
+            if (!read.pending()) tail(true);
+          }}
+        >
+          Refresh log
+        </Button>
+      </div>
+      {copyError && <p role="alert">Could not copy the lines.</p>}
       {read.status}
-      {page && (
-        <>
-          {page.dropped > 0 && <p>{page.dropped} earlier lines were lost.</p>}
-          {!lines.length ? (
-            <p>The log is empty.</p>
-          ) : (
-            <>
-              <p>
-                Lines {first}–{last} of {page.total}
-              </p>
-              {first! > 1 && (
-                <Button disabled={read.busy || search.busy} onClick={() => extend(true)}>
-                  Load earlier
-                </Button>
-              )}
-              {last! < page.total && (
-                <Button disabled={read.busy || search.busy} onClick={() => extend(false)}>
-                  Load later
-                </Button>
-              )}
-              <Button onClick={() => void copyLines()}>Copy lines</Button>
-              {copyError && <p role="alert">Could not copy the lines.</p>}
-            </>
-          )}
-        </>
-      )}
-      <Input
-        aria-label="Search the log"
-        placeholder="Search the log"
-        value={query}
-        onChange={(e) => {
-          search.cancel();
-          if (jumping.current) read.cancel();
-          jumping.current = false;
-          setQuery(e.target.value);
-          setResult(undefined);
-          setSelected(undefined);
-        }}
-      />
+      {page && page.dropped > 0 && <p>{page.dropped} earlier lines were lost.</p>}
+      {page && !lines.length && <p>The log is empty.</p>}
+      <div className="flex items-center gap-2">
+        <Input
+          aria-label="Search the log"
+          placeholder="Search the log"
+          value={query}
+          onChange={(e) => {
+            search.cancel();
+            if (jumping.current) read.cancel();
+            jumping.current = false;
+            setQuery(e.target.value);
+            setResult(undefined);
+            setSelected(undefined);
+          }}
+        />
+        <Button
+          className="shrink-0"
+          disabled={!valid || read.busy || search.busy}
+          onClick={() => find(false)}
+        >
+          Find next
+        </Button>
+      </div>
       {query && !valid && <p>Enter 1 to 200 characters.</p>}
-      <Button disabled={!valid || read.busy || search.busy} onClick={() => find(false)}>
-        Find next
-      </Button>
       {search.status}
       <div role="status">
         {result && (
@@ -230,7 +247,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
       <div
         ref={viewport}
         tabIndex={0}
-        className="overflow-auto font-code text-code"
+        className="overflow-auto rounded-row bg-fill px-3 font-code text-code"
         style={{ maxHeight: height * visible }}
         onScroll={(e) => setTop(Math.floor(e.currentTarget.scrollTop / height))}
       >

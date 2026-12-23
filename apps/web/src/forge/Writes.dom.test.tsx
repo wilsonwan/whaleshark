@@ -486,12 +486,16 @@ describe("pull request actions", () => {
     await act(async () => goBack());
     await click(within(dialog()).getByText("Stay"));
     expect(field("Pending comment 1").value).toBe("edited");
+    const waiting = () => within(forgeView()).getByRole("region", { name: "Your review" });
+    expect(waiting().textContent).toContain("1 comment waits to be sent");
+    expect(within(forgeView()).getByText("Waits to be sent with your review")).toBeTruthy();
     await click(within(forgeView()).getByRole("tab", { name: "Overview" }));
+    expect(waiting()).toBeTruthy();
     await press(/^Session s/);
     await click(within(dialog()).getByText("Leave"));
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
     await act(async () => goBack());
-    await run("review");
+    await click(within(waiting()).getByRole("button", { name: "Finish review" }));
     expect(field("Pending comment 1").value).toBe("edited");
     await click(within(actions()).getByRole("radio", { name: "Request changes" }));
     change("Review body", "change this");
@@ -505,6 +509,7 @@ describe("pull request actions", () => {
       comments: [{ path: "README.md", side: "old", startLine: 1, line: 2, body: "edited" }],
     });
     expect(single).not.toHaveBeenCalled();
+    expect(within(forgeView()).queryByRole("region", { name: "Your review" })).toBeNull();
     await act(async () => goForward());
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -684,6 +689,23 @@ describe("pull request actions", () => {
     await press("Comment");
     expect(field("Comment").value).toBe("");
   });
+  test("a comment is written at the end of the activity, and stays when another tab opens", async () => {
+    const forge = await open();
+    const post = vi.spyOn(forge, "addComment");
+    const tab = (name: string) => click(within(forgeView()).getByRole("tab", { name }));
+    await tab("Activity");
+    const last = within(forgeView()).getAllByRole("article").at(-1)!;
+    await press("Write a comment");
+    const box = within(forgeView()).getByLabelText<HTMLTextAreaElement>("Comment");
+    expect(document.activeElement).toBe(box);
+    expect(last.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.change(box, { target: { value: "looks good" } });
+    await tab("Overview");
+    expect(field("Comment").value).toBe("looks good");
+    await tab("Activity");
+    await press("Post comment");
+    expect(post).toHaveBeenCalledExactlyOnceWith({ ...destination, body: "looks good" });
+  });
   test("a moved head before merge never rebinds or dispatches", async () => {
     const forge = await open(108);
     const send = vi.spyOn(forge, "merge");
@@ -780,6 +802,11 @@ describe("forms", () => {
       return (
         <>
           {tools.thread(pull.threads[0]!)}
+          {tools.mergeStep && (
+            <button disabled={tools.mergeStep.disabled} onClick={tools.mergeStep.run}>
+              {tools.mergeStep.label}
+            </button>
+          )}
           {tools.select && (
             <button
               onClick={() => {

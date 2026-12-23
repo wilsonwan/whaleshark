@@ -6,6 +6,7 @@ import {
   CircleDashed,
   CircleDot,
   CircleX,
+  Clock,
   GitMerge,
 } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -20,7 +21,8 @@ import { ItemEdits } from "./ItemFrame";
 import { listFor } from "./navigation";
 import { useForge } from "./reads";
 import { date, elapsed, resultTone } from "./Rows";
-import { asksYou, isReady, mergeCaveats } from "./row-words";
+import { PullTools } from "./PullActions";
+import { asksYou, isReady, mergeBlockers, mergeCaveats } from "./row-words";
 
 const NeedsYou = states["needs-you"][0];
 type Check = ForgePullRequest["checks"]["items"][number];
@@ -52,9 +54,9 @@ function Row({
   children?: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-2 px-3 py-2.5">
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 shrink-0 [&_svg]:size-4">{icon}</span>
+    <section aria-label={title} className="flex flex-col gap-2 px-4 py-2.5">
+      <div className="flex items-center gap-3">
+        <span className="shrink-0 [&_svg]:size-4">{icon}</span>
         <div className="min-w-0 flex-1">
           <h3 className="font-medium">{title}</h3>
           {detail && <p className="text-small text-muted">{detail}</p>}
@@ -82,6 +84,8 @@ function CheckLine({ check, repository }: { check: Check; repository: string }) 
         {took && <span className="shrink-0 text-muted">{took}</span>}
         {check.run && check.job ? (
           <Button
+            size="small"
+            variant="quiet"
             aria-label={"Open log of " + check.name}
             onClick={() =>
               showView({ ...listFor(view, "runs"), repository, item: check.run, job: check.job })
@@ -98,6 +102,8 @@ function CheckLine({ check, repository }: { check: Check; repository: string }) 
         )}
         {check.state === "failed" && check.run && rerunFailed && (
           <Button
+            size="small"
+            variant="quiet"
             aria-label={"Rerun failed jobs of " + check.name}
             disabled={disabled}
             onClick={() => rerunFailed(check.run!)}
@@ -149,9 +155,11 @@ const checkKey = (check: ForgePullRequest["checks"]["items"][number], index: num
 function Checks({
   checks,
   repository,
+  fix,
 }: {
   checks: ForgePullRequest["checks"];
   repository: string;
+  fix?: () => void;
 }) {
   const { passed, failed, pending, skipped } = checks.counts;
   const total = passed + failed + pending + skipped;
@@ -164,7 +172,9 @@ function Checks({
   const finished = items.every((c) => c.completedAt) && items.length > 0;
   const last = Math.max(...items.map((c) => c.completedAt ?? 0));
   const title = failed
-    ? `${failed} of ${total} checks failed`
+    ? total === 1
+      ? "1 check failed"
+      : `${failed} of ${total} checks failed`
     : pending
       ? `${pending} of ${total} checks running`
       : total === 1
@@ -182,12 +192,19 @@ function Checks({
         ) : undefined
       }
       after={
-        <IconButton
-          label={open ? "Hide checks" : "Show checks"}
-          aria-expanded={open}
-          icon={open ? <ChevronUp /> : <ChevronDown />}
-          onClick={() => setOpen(!open)}
-        />
+        <>
+          {failed > 0 && fix && (
+            <Button size="small" onClick={fix}>
+              Fix with an agent
+            </Button>
+          )}
+          <IconButton
+            label={open ? "Hide checks" : "Show checks"}
+            aria-expanded={open}
+            icon={open ? <ChevronUp /> : <ChevronDown />}
+            onClick={() => setOpen(!open)}
+          />
+        </>
       }
     >
       {open && (
@@ -249,8 +266,9 @@ function Review({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
         ? "Changes requested"
         : pull.review === "required"
           ? "Review required"
-          : null;
-  if (!title) return null;
+          : pull.reviews.length
+            ? "No one has approved this yet"
+            : "No one has reviewed this yet";
   return (
     <Row
       icon={
@@ -258,12 +276,20 @@ function Review({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
           <CircleCheck aria-hidden className={checkTones.passed} />
         ) : changes ? (
           <CircleX aria-hidden className={checkTones.failed} />
-        ) : (
+        ) : asked || pull.review ? (
           <NeedsYou aria-hidden className="text-appr-badge-fg" />
+        ) : (
+          <Clock aria-hidden className="text-muted" />
         )
       }
       title={title}
-      detail={<Revealed controls text={reviewDetail(changes, approvers, requesters)} />}
+      detail={
+        asked || pull.review ? (
+          <Revealed controls text={reviewDetail(changes, approvers, requesters)} />
+        ) : (
+          "GitHub does not ask for a review"
+        )
+      }
     />
   );
 }
@@ -278,24 +304,28 @@ function reviewDetail(changes: boolean, approvers: string[], requesters: string[
 }
 
 const mergeTexts: Record<ForgePullRequest["mergeable"], [string, string]> = {
-  clean: ["Ready to merge", "Nothing blocks merging"],
+  clean: ["Ready to merge", "Nothing blocks it"],
   unstable: ["Ready to merge", "Some checks did not pass, but they are not required"],
-  behind: ["Behind the base branch", "Update the branch before merging"],
-  blocked: ["Merging is blocked", "Needs the required approvals and passing checks"],
-  conflicting: ["Has conflicts", "Resolve the conflicts with the base branch first"],
-  draft: ["Still a draft", "Mark it ready for review before merging"],
+  behind: ["Can't be merged yet", "It is behind the base branch. Update it first"],
+  blocked: ["Can't be merged yet", "The rules of the repository do not allow it yet"],
+  conflicting: ["Can't be merged yet", "It has conflicts with the base branch. Resolve them first"],
+  draft: ["Can't be merged yet", "It is still a draft"],
   unknown: ["Checking whether it can merge", "GitHub has not answered yet"],
 };
 
 function Merging({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
+  const step = useContext(PullTools)?.mergeStep;
   if (pull.state === "closed") return null;
   if (pull.state === "merged")
     return <Row icon={<GitMerge aria-hidden className="text-github-merged" />} title="Merged" />;
   const allowed = pull.mergeable === "clean" || pull.mergeable === "unstable";
   const caveats = allowed ? mergeCaveats(pull, asked) : [];
+  const blockers = pull.mergeable === "blocked" ? mergeBlockers(pull) : [];
   const [title, detail] = caveats.length
     ? ["Can be merged", caveats.join(". ")]
-    : mergeTexts[pull.mergeable];
+    : blockers.length
+      ? ["Can't be merged yet", blockers.join(". ")]
+      : mergeTexts[pull.mergeable];
   const ready = isReady(pull, asked);
   const bad = pull.mergeable === "conflicting";
   return (
@@ -311,6 +341,18 @@ function Merging({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
       }
       title={title}
       detail={pull.autoMerge ? detail + ". Automatic merging is on." : detail}
+      after={
+        step && (
+          <Button
+            size="small"
+            variant={step.primary ? "primary" : "default"}
+            disabled={step.disabled}
+            onClick={step.run}
+          >
+            {step.label}
+          </Button>
+        )
+      }
     />
   );
 }
@@ -319,19 +361,22 @@ export function StatusCard({
   pull,
   repository,
   login,
+  fix,
 }: {
   pull: ForgePullRequest;
   repository: string;
   login?: string;
+  /** Starts a session that fixes the failed checks. */
+  fix?: () => void;
 }) {
   const asked = asksYou(pull, login);
   return (
-    <div
-      aria-label="Status"
-      role="group"
-      className="flex flex-col divide-y divide-line rounded-card bg-fill"
-    >
-      <Checks checks={pull.checks} repository={repository} />
+    <div aria-label="Status" role="group" className="flex flex-col rounded-card bg-fill py-1.5">
+      <Checks
+        checks={pull.checks}
+        repository={repository}
+        fix={pull.state === "open" || pull.state === "draft" ? fix : undefined}
+      />
       <Review pull={pull} asked={asked} />
       <Merging pull={pull} asked={asked} />
     </div>

@@ -1,9 +1,9 @@
 import type { ForgeJob, ForgeRun } from "@whaleshark/protocol";
 import { githubAddress } from "../git/publish";
 import { plainText } from "../git/paths";
-import { useState } from "react";
+import type { ReactNode } from "react";
 import {
-  ChevronDown,
+  ChevronRight,
   CircleCheck,
   CircleDashed,
   CircleDot,
@@ -11,11 +11,11 @@ import {
   Clock,
   ExternalLink,
 } from "lucide-react";
-import { Button } from "../ui/Button";
-import { IconButton } from "../ui/IconButton";
+import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { Ago, elapsed, resultTone } from "./Rows";
 import { CommitHash } from "./ItemDetails";
+import { DetailSection, ItemColumns } from "./ItemFrame";
 import { Log } from "./Log";
 
 type Ran = ForgeJob | ForgeJob["steps"][number];
@@ -33,33 +33,47 @@ function StateIcon({ value }: { value: Ran }) {
             : [CircleDot, "text-working"];
   return <Icon aria-label={state} className={"size-3.5 shrink-0 " + tone} />;
 }
-function JobRow({ job: j, selectJob }: { job: ForgeJob; selectJob: (id: string) => void }) {
+function JobRow({
+  job: j,
+  open,
+  onOpen,
+  log,
+}: {
+  job: ForgeJob;
+  open: boolean;
+  onOpen: () => void;
+  log: ReactNode;
+}) {
   const failing = j.result === "failed" || j.result === "timed-out";
-  const [open, setOpen] = useState(failing);
   const url = githubAddress(j.url);
   const took = elapsed(j.startedAt, j.completedAt);
+  const steps = (open || failing) && (j.steps.length > 0 || j.stepsMore > 0);
   return (
-    <li data-job={j.id} className="flex flex-col gap-1.5 px-3 py-2">
-      <div className="flex min-w-0 items-center gap-2 text-small">
-        <StateIcon value={j} />
-        <span className="min-w-0 flex-1 truncate font-medium">
-          <Revealed controls text={j.name} />
-        </span>
-        {took ? (
-          <span className="shrink-0 text-muted">{took}</span>
-        ) : (
-          j.startedAt !== null && (
-            <span className="shrink-0 text-muted">
-              <Ago prefix="started" time={j.startedAt} />
-            </span>
-          )
-        )}
-        <Button aria-label={"Open log of " + plainText(j.name)} onClick={() => selectJob(j.id)}>
-          Open log
-        </Button>
+    <li data-job={j.id} className="flex flex-col gap-1.5">
+      <div className="flex min-w-0 items-center gap-1 text-ui">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-description={(j.result ?? j.status).replaceAll("-", " ")}
+          aria-label={(open ? "Close log of " : "Open log of ") + plainText(j.name)}
+          className="flex min-h-10 min-w-0 flex-1 items-center gap-3 rounded-row px-3 text-left hover:bg-hover"
+          onClick={onOpen}
+        >
+          <StateIcon value={j} />
+          <span className="min-w-0 flex-1 truncate">
+            <Revealed controls text={j.name} />
+          </span>
+          <span className="shrink-0 text-small text-muted">
+            {took ?? (j.startedAt !== null && <Ago prefix="started" time={j.startedAt} />)}
+          </span>
+          <ChevronRight
+            aria-hidden
+            className={cx("size-4 shrink-0 text-muted", open && "rotate-90")}
+          />
+        </button>
         {url && (
           <a
-            className="shrink-0 text-muted hover:text-primary"
+            className="shrink-0 p-2 text-muted hover:text-primary"
             href={url}
             target="_blank"
             rel="noreferrer"
@@ -69,17 +83,9 @@ function JobRow({ job: j, selectJob }: { job: ForgeJob; selectJob: (id: string) 
             <ExternalLink aria-hidden className="size-3.5" />
           </a>
         )}
-        {(j.steps.length > 0 || j.stepsMore > 0) && (
-          <IconButton
-            label={open ? "Hide steps" : "Show steps"}
-            icon={<ChevronDown className={open ? "rotate-180" : undefined} />}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          />
-        )}
       </div>
-      {open && (
-        <ul data-steps="" className="flex flex-col gap-1 pl-5.5">
+      {steps && (
+        <ul data-steps="" className="flex flex-col gap-1 pr-3 pb-1 pl-9.5">
           {j.steps.map((step) => {
             const stepTook = elapsed(step.startedAt, step.completedAt);
             return (
@@ -97,7 +103,15 @@ function JobRow({ job: j, selectJob }: { job: ForgeJob; selectJob: (id: string) 
           )}
         </ul>
       )}
+      {open && <div className="min-w-0 pr-3 pb-3 pl-9.5">{log}</div>}
     </li>
+  );
+}
+function Fact({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <DetailSection title={title}>
+      <span className="text-small">{children}</span>
+    </DetailSection>
   );
 }
 export function Run({
@@ -108,46 +122,64 @@ export function Run({
 }: {
   run: ForgeRun;
   job?: string;
-  selectJob: (id: string) => void;
+  selectJob: (id: string | undefined) => void;
   revision: number;
 }) {
   const jobs = run.jobs;
   const selected = jobs.find((j) => j.id === job);
+  const log = job && (
+    <Log
+      key={JSON.stringify([run.headCommit, run.attempt, job])}
+      job={job}
+      name={selected?.name ?? job}
+      revision={revision}
+    />
+  );
   return (
-    <>
-      <p className="flex flex-wrap items-center gap-x-1.5 text-small text-muted">
-        <span>Attempt {run.attempt}</span>
-        <span aria-hidden>·</span>
-        <CommitHash id={run.headCommit} />
-        {run.startedAt !== null && (
-          <>
-            <span aria-hidden>·</span>
-            <Ago prefix="Started" time={run.startedAt} />
-          </>
-        )}
-        <span aria-hidden>·</span>
-        <Ago prefix="Updated" time={run.updatedAt} />
-      </p>
-
-      {run.jobsMore > 0 && <p>{run.jobsMore} more jobs omitted.</p>}
-      <ul aria-label="Jobs" className="flex flex-col divide-y divide-line rounded-card bg-fill">
-        {jobs.map((j) => (
-          <JobRow key={j.id} job={j} selectJob={selectJob} />
-        ))}
-      </ul>
-      {job && !selected && (
-        <p>
-          Job <Revealed controls text={job} /> is not listed in the latest attempt.
-        </p>
-      )}
-      {job && (
-        <Log
-          key={JSON.stringify([run.headCommit, run.attempt, job])}
-          job={job}
-          name={selected?.name ?? job}
-          revision={revision}
-        />
-      )}
-    </>
+    <ItemColumns
+      main={
+        <>
+          {run.jobsMore > 0 && <p>{run.jobsMore} more jobs omitted.</p>}
+          <ul aria-label="Jobs" className="flex flex-col gap-1">
+            {jobs.map((j) => (
+              <JobRow
+                key={j.id}
+                job={j}
+                open={j.id === job}
+                onOpen={() => selectJob(j.id === job ? undefined : j.id)}
+                log={log}
+              />
+            ))}
+          </ul>
+          {job && !selected && (
+            <>
+              <p>
+                Job <Revealed controls text={job} /> is not listed in the latest attempt.
+              </p>
+              {log}
+            </>
+          )}
+        </>
+      }
+      aside={
+        <>
+          <Fact title="Event">
+            <Revealed controls text={run.event} />
+          </Fact>
+          <Fact title="Attempt">{run.attempt}</Fact>
+          <DetailSection title="Commit">
+            <CommitHash id={run.headCommit} />
+          </DetailSection>
+          {run.startedAt !== null && (
+            <Fact title="Started">
+              <Ago time={run.startedAt} />
+            </Fact>
+          )}
+          <Fact title="Updated">
+            <Ago time={run.updatedAt} />
+          </Fact>
+        </>
+      }
+    />
   );
 }

@@ -112,12 +112,12 @@ describe("item detail", () => {
     const groups = [...region().querySelectorAll('[role="group"]')].filter(
       (group) => !["More actions", "Status"].includes(group.getAttribute("aria-label")!),
     );
-    expect(groups[1]?.getAttribute("aria-label")).toBe("file[U+202E] new line 1");
-    expect(groups[0]?.textContent).toContain("Resolved");
+    expect(groups[0]?.getAttribute("aria-label")).toBe("file[U+202E] new line 1");
+    expect(groups[1]?.textContent).toContain("Resolved");
     expect(content().match(/Sent from Whaleshark/g)).toHaveLength(1);
     await click(within(region()).getAllByText("Show the whole comment")[0]!);
     expect(content()).toContain("Reply 1 in full");
-    await click(within(groups[1] as HTMLElement).getByText("Show the whole comment"));
+    await click(within(groups[0] as HTMLElement).getByText("Show the whole comment"));
     expect(expand).toHaveBeenLastCalledWith({ id: "2" });
     expect(content()).not.toContain("Reply 1 in full");
     expect(content()).toContain("still cut short");
@@ -179,7 +179,7 @@ describe("item detail", () => {
       within(card)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["", "Open log", "Rerun failed", ""]);
+    ).toEqual(["Fix with an agent", "", "Open log", "Rerun failed", "", "Merge"]);
     expect(within(card).getByRole("link").getAttribute("href")).toBe("https://ci.example/test");
     expect(run).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
@@ -203,7 +203,7 @@ describe("item detail", () => {
   };
   const page = { items: [file], next: "opaque/==", unreadable: 3, filesCapped: false };
 
-  test("changed files restart once, count skipped records and hold only the selected path", async () => {
+  test("changed files restart once, count skipped records and open each file by itself", async () => {
     const { forge } = setup();
     const pages = vi
       .spyOn(forge, "changedFiles")
@@ -243,6 +243,9 @@ describe("item detail", () => {
     await click(button("new[U+202E]"));
     expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 100, path: file.path, refresh: true });
     await click(button("second"));
+    expect(content()).toContain("Binary file");
+    await click(button("new[U+202E]"));
+    expect(button("new[U+202E]").getAttribute("aria-expanded")).toBe("false");
     await act(async () => held.resolve(failed("late")));
     expect(content()).not.toContain("late");
     expect(content()).toContain("Binary file");
@@ -325,21 +328,16 @@ describe("item detail", () => {
     ]);
     expect(groups[4]?.getAttribute("aria-label")).toContain("new line 20–22");
     expect(groups[4]?.textContent).toContain("new line 20–22");
-    expect(groups.map((g) => g.previousElementSibling?.getAttribute("data-line"))).toEqual([
-      "context",
-      null,
-      "removed",
-      "added",
-      "context",
-      null,
-    ]);
+    expect(
+      groups.map((g) => g.parentElement?.previousElementSibling?.getAttribute("data-line")),
+    ).toEqual(["context", null, "removed", "added", "context", null]);
     await tab("Activity");
     expect(content()).toContain("thread 9");
     const unplaced = within(region()).getByText("thread 6").closest('[role="group"]')!;
     expect(unplaced.getAttribute("aria-label")).toBe("src/a[U+202E] new");
     expect(unplaced.textContent).not.toContain("line null");
   });
-  test("files and checks have empty states and a same-file refusal keeps the diff", async () => {
+  test("files and checks have empty states and a file GitHub refuses can be tried again", async () => {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 101 }));
     const p = data.pullRequest;
@@ -360,16 +358,18 @@ describe("item detail", () => {
     await tab("Files");
     expect(content()).toContain("No readable files");
     await click(button("Refresh"));
-    await click(button("README.md"));
     vi.spyOn(forge, "fileDiff").mockResolvedValueOnce(failed("Limited", "forge_rate_limited"));
     await click(button("README.md"));
-    expect(content()).toContain("Welcome");
     expect(content()).toContain("Limited");
+    await click(button("README.md"));
+    await click(button("README.md"));
+    expect(content()).not.toContain("Limited");
+    expect(content()).toContain("Welcome");
   });
   test("the header offers the next step, Work on this and the rest under More actions", async () => {
     setup();
     await open();
-    expect(pageTitle()).toEqual(["Pull request #100", "p1"]);
+    expect(pageTitle()).toEqual(["Forge"]);
     const more = within(region()).getByRole("button", { name: "More actions" });
     const menu = document.getElementById(more.getAttribute("aria-controls")!)!;
     expect(more.getAttribute("aria-expanded")).toBe("false");
@@ -465,15 +465,11 @@ describe("item detail", () => {
   test("a run shows its short commit, relative times with the exact ones on hover and job durations", async () => {
     setup();
     await open("1001", "runs");
-    expect(pageTitle()).toEqual(["Run #1", "p1"]);
-    const line = within(region()).getByText(/^Attempt /).parentElement!;
-    expect(line.querySelector("code")?.textContent).toHaveLength(7);
-    expect(within(line).getByRole("button", { name: "Copy commit" })).toBeTruthy();
-    expect(
-      within(line)
-        .getByText(/^Updated /)
-        .getAttribute("title"),
-    ).toMatch(/\d{4}/);
+    expect(region().querySelector("[data-item-meta]")!.textContent).toMatch(/^p1 #1 · /);
+    const fact = (name: string) => within(within(region()).getByRole("region", { name }));
+    expect(fact("Commit").getByRole("button", { name: "Copy commit" })).toBeTruthy();
+    expect(fact("Commit").getByText(/^[0-9a-f]{7}$/)).toBeTruthy();
+    expect(fact("Updated").getByTitle(/\d{4}/)).toBeTruthy();
     const job = region().querySelector<HTMLElement>("li[data-job]")!;
     expect(job.textContent).toMatch(/\d+m \d{2}s|\d+s/);
     expect(job.querySelector("details, summary")).toBeNull();
@@ -516,6 +512,77 @@ describe("item detail", () => {
     const status = within(region()).getByRole("group", { name: "Status" });
     expect(status.textContent).toContain("Can be mergedYour review is asked for");
     expect(status.textContent).not.toContain("Ready to merge");
+  });
+  test("the line under the title says in words who wants what", async () => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    const read = vi.spyOn(forge, "pullRequest");
+    const said = async (fields: object) => {
+      read.mockResolvedValue(
+        ok({ ...data, pullRequest: { ...data.pullRequest, head: "topic", ...fields } }),
+      );
+      await click(button("Refresh"));
+      return region().querySelector("[data-item-meta]")!.textContent;
+    };
+    await open();
+    const { base } = data.pullRequest;
+    expect(await said({ state: "open", author: { login: "ada" } })).toContain(
+      `p1 #100 · You want to merge topic into ${base} · changed `,
+    );
+    expect(await said({ state: "draft", author: { login: "bo" } })).toContain(
+      `p1 #100 · Draft · bo wants to merge topic into ${base}`,
+    );
+    expect(await said({ state: "merged", author: { login: "bo" } })).toContain(
+      `p1 #100 · Merged · topic into ${base}, opened by bo`,
+    );
+  });
+  test("a reviewed file is ticked and folded, also after another item, until a new commit", async () => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    const read = vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+    const tick = () => within(region()).getByRole("checkbox", { name: "Reviewed README.md" });
+    await open();
+    await tab("Files");
+    await click(button("README.md"));
+    await click(tick());
+    expect(button("README.md").getAttribute("aria-expanded")).toBe("false");
+    expect(content()).toContain("1 of ");
+    await act(async () => goBack());
+    await act(async () => goForward());
+    expect(tick().getAttribute("aria-checked")).toBe("true");
+    read.mockResolvedValue(
+      ok({ ...data, pullRequest: { ...data.pullRequest, headCommit: "c".repeat(40) } }),
+    );
+    await click(button("Refresh"));
+    expect(tick().getAttribute("aria-checked")).toBe("false");
+  });
+  test("comments, reviews, threads and commits stand in the order they happened", async () => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 101 }));
+    const p = data.pullRequest;
+    const comment = p.commentPage.items[0] ?? p.threads[0]!.comments[0]!;
+    p.commentPage = {
+      items: [
+        { ...comment, id: "a", body: "first words", createdAt: 10 },
+        { ...comment, id: "b", body: "last words", createdAt: 50 },
+      ],
+      next: null,
+    };
+    p.commits = [
+      { id: "d".repeat(40), headline: "the commit", author: { login: "bo" }, committedAt: 20 },
+    ];
+    p.commitsTotal = 1;
+    p.reviews = [{ author: { login: "bo" }, state: "approved", submittedAt: 40 }];
+    p.threads = [
+      { ...p.threads[0]!, comments: [{ ...comment, id: "t", body: "the thread", createdAt: 30 }] },
+    ];
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+    await open("101");
+    await tab("Activity");
+    const order = ["first words", "the commit", "the thread", "approved", "last words"];
+    const places = order.map((text) => content().indexOf(text));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
   });
   test("a merged pull request offers no Review, lists no waiting reviewers and counts one check in words", async () => {
     setup();
@@ -611,13 +678,11 @@ describe("run log", () => {
     expect(region().querySelectorAll("[data-hidden-character]")).toHaveLength(8);
     expect(content()).toContain("4 more jobs omitted");
     expect(content()).toContain("3 more steps omitted");
-    expect(within(region()).getByLabelText("running")).toBeTruthy();
+    expect(content()).toContain("Running");
     expect(content().indexOf("Build")).toBeLessThan(content().indexOf("Failed"));
     for (const job of region().querySelectorAll<HTMLElement>("li[data-job]")) {
       const failed = !!job.querySelector(':scope > div [aria-label="failed"]');
       expect(!!job.querySelector("[data-steps]")).toBe(failed);
-      const show = within(job).queryByRole("button", { name: "Show steps" });
-      if (show) fireEvent.click(show);
     }
     expect(
       within(region()).getByRole("link", { name: "Open job on GitHub" }).getAttribute("href"),
@@ -652,7 +717,7 @@ describe("run log", () => {
       count: 200,
       refresh: true,
     });
-    expect(content()).toContain("Attempt 2");
+    expect(content()).toContain("try 2");
   });
   test("short tail, lost and cut lines, a contiguous earlier range, later pages and plain text copy", async () => {
     const { log } = setup();

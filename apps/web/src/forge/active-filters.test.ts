@@ -11,8 +11,8 @@ test("a chosen Show is one filter, and the open items in any order are none", ()
   ]);
   expect(
     texts("issues", { state: "closed", author: "@me", assignee: "bob", label2: "bug" }),
-  ).toEqual(["State: closed", "Author: me", "Assignee: bob", "Label: bug"]);
-  expect(texts("runs", { status: "failed", branch: "" })).toEqual(["Status: failed"]);
+  ).toEqual(["State: Closed", "Author: Me", "Assignee: bob", "Label: bug"]);
+  expect(texts("runs", { status: "failed", branch: "" })).toEqual(["Status: Failed"]);
 });
 
 test("a cleared filter leaves the others, and clearing all keeps the search and the order", () => {

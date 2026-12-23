@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { Row } from "./navigation";
-import { rowDescription, rowMarks, rowName, stateWords } from "./row-words";
+import { mergeBlockers, rowDescription, rowMarks, rowName, stateWords } from "./row-words";
 
 const counts = { passed: 1, failed: 0, pending: 0, skipped: 0 };
 const pull = (fields: object = {}) =>
@@ -88,4 +88,13 @@ test("the description adds the people, labels and sessions", () => {
     "by ghost. Assigned to bob and others. Labels: bug, web",
   );
   expect(rowDescription(run(), [])).toBe("Checks · page · pull request. by ada");
+});
+
+test("a blocked pull request names what GitHub may wait for", () => {
+  const blockers = (fields: object) => mergeBlockers(pull(fields) as never);
+  expect(blockers({})).toEqual([]);
+  expect(blockers({ review: "required", checks: { summary: "failed", counts } })).toEqual([
+    "Checks failed",
+    "It needs an approval",
+  ]);
 });

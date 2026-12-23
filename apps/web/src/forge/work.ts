@@ -17,6 +17,8 @@ export interface Work {
   drafts: Map<Edit["form"], Edit>;
   pending?: Promise<void>;
   head?: string;
+  /** The files ticked as reviewed, at one commit. */
+  reviewed?: { commit: string; paths: ReadonlySet<string> };
   notice?: string;
   stale?: boolean;
 }

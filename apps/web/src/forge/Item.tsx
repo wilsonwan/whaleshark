@@ -1,4 +1,4 @@
-import { rememberIssue, ok, agoText } from "../sessions";
+import { rememberIssue, ok, agoText, useSourceState } from "../sessions";
 import { Writes } from "./Writes";
 import { confirmSeen, isConfirmedSeen, rememberSeen } from "./seen";
 import { createdNotices } from "./work";
@@ -19,10 +19,9 @@ import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
 import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
-import { cx } from "../ui/classes";
 import { useListBeside } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
-import { registerActions, repositoryKey, setShownNumber, showListOf } from "./navigation";
+import { registerActions, repositoryKey, showListOf } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
 import { IconButton } from "../ui/IconButton";
@@ -34,10 +33,11 @@ import {
   ItemSlots,
   ItemTabs,
   MoreActions,
+  Slot,
 } from "./ItemFrame";
-import { ClosingDetails, PeopleDetails, RelatedRow, StateChip } from "./ItemDetails";
+import { ClosingDetails, PeopleDetails, RelatedRow, StateWord, useWho } from "./ItemDetails";
 import { useProposal } from "./Start";
-import { Comments, Conversation } from "./Comments";
+import { Activity, Conversation } from "./Comments";
 import { PullRequest } from "./PullRequest";
 import { Run } from "./Run";
 import type { Reply } from "./source";
@@ -82,9 +82,6 @@ export function Item({
     onShown?.(shown);
     return () => onShown?.(false);
   }, [onShown, shown]);
-  useEffect(() => {
-    if (row) setShownNumber(view, row.number);
-  }, [view, row]);
   const pull = row && "threads" in row ? row : undefined;
   const marked = useRef("");
   const markSeen = useEffectEvent(() => {
@@ -191,6 +188,7 @@ export function Item({
   const refresh = () => read(true);
   const url = githubAddress(row?.url);
   const startable = row && !("jobs" in row);
+  const issue = row && "stateReason" in row;
   const loadItem = useEffectEvent(() => {
     read();
   });
@@ -242,14 +240,19 @@ export function Item({
   );
   const [primary, setPrimary] = useState<HTMLElement | null>(null);
   const [more, setMore] = useState<HTMLElement | null>(null);
+  const [meta, setMeta] = useState<HTMLElement | null>(null);
+  const [comment, setComment] = useState<HTMLElement | null>(null);
   const [claimed, setClaimed] = useState(0);
   const claimPrimary = useCallback(
     (claim: boolean) => setClaimed((count) => count + (claim ? 1 : -1)),
     [],
   );
-  const slots = useMemo(() => ({ primary, more, claimPrimary }), [primary, more, claimPrimary]);
+  const slots = useMemo(
+    () => ({ primary, more, meta, comment, setComment, claimPrimary }),
+    [primary, more, meta, comment, claimPrimary],
+  );
   return (
-    <div className="@container flex flex-col gap-3">
+    <div className="@container mx-auto flex w-full max-w-280 grow flex-col gap-3">
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-start gap-x-2 gap-y-2">
           {backShown && (
@@ -262,21 +265,23 @@ export function Item({
             />
           )}
           <div className="min-w-0 flex-1 basis-0">
-            <h2 data-focus="" tabIndex={-1} className="w-fit max-w-full text-title font-semibold">
+            <h2
+              data-focus=""
+              tabIndex={-1}
+              className="w-fit max-w-full text-title font-semibold @lg:text-heading"
+            >
               {row ? (
-                <>
-                  <Revealed controls text={row.title} />{" "}
-                  <span className="font-normal text-muted">#{row.number}</span>
-                </>
+                <Revealed controls text={row.title} />
               ) : load.busy ? (
                 "Loading…"
               ) : (
                 "Item unavailable"
               )}
             </h2>
+            <div ref={setMeta} />
           </div>
-          <div className="order-3 flex basis-full flex-wrap items-center gap-2 @2xl:order-none @2xl:ml-auto @2xl:shrink-0 @2xl:basis-auto">
-            {startable && proposal.controls(claimed === 0)}
+          <div className="flex basis-full flex-wrap items-center gap-2 @lg:ml-auto @lg:shrink-0 @lg:basis-auto">
+            {startable && proposal.controls(!!issue && claimed === 0)}
             <span ref={setPrimary} className="contents" />
             <MoreActions register={setMore}>
               <div className="flex flex-col">
@@ -315,11 +320,6 @@ export function Item({
               </div>
             </MoreActions>
           </div>
-          {row && (
-            <div className="order-2 min-w-0 basis-full @2xl:order-none">
-              <ItemMeta row={row} indent={backShown} />
-            </div>
-          )}
         </div>
         {extras}
       </header>
@@ -349,6 +349,9 @@ export function Item({
               );
             }}
           >
+            <Slot to="meta">
+              <ItemMeta row={detail.row} />
+            </Slot>
             <ForgeContext.Provider value={{ ...access, verify: detail.verify }}>
               {"jobs" in detail.row ? (
                 <Run run={detail.row} job={job} selectJob={selectJob} revision={detail.revision} />
@@ -364,6 +367,7 @@ export function Item({
                       repository={detail.repository}
                       revision={detail.revision}
                       linked={linked}
+                      fix={proposal.startWork && (() => proposal.startWork?.("checks"))}
                     />
                   ) : (
                     <Issue issue={detail.row} restart={refresh} linked={linked} />
@@ -382,46 +386,62 @@ export function Item({
     </div>
   );
 }
-function ItemMeta({ row, indent }: { row: Detail; indent: boolean }) {
-  const time = "workflow" in row ? row.createdAt : row.updatedAt;
+function Branch({ name }: { name: string }) {
   return (
-    <p
-      className={cx(
-        "flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-small text-muted",
-        indent && "@md:pl-9",
-      )}
-    >
-      <StateChip row={row} />
-      {"workflow" in row ? (
-        <Revealed
-          controls
-          text={[row.workflow, row.branch, row.event, row.actor?.login ?? "ghost"]
-            .filter(Boolean)
-            .join(" · ")}
-        />
-      ) : (
+    <code className="inline-block max-w-60 truncate rounded-mark bg-control px-1 align-bottom font-code text-code">
+      <Revealed controls text={name} />
+    </code>
+  );
+}
+function ItemMeta({ row }: { row: Detail }) {
+  const { view } = useForge();
+  const state = useSourceState();
+  const who = useWho();
+  const project = state?.projects.find((p) => p.id === view.project && p.machine === view.machine);
+  const name = who(("workflow" in row ? row.actor : row.author)?.login);
+  const person = <Revealed controls text={name} />;
+  const time = "workflow" in row ? (row.startedAt ?? row.createdAt) : row.updatedAt;
+  const ago = <span title={date(time)}>{agoText(time, Date.now())}</span>;
+  const unmerged = "state" in row && (row.state === "open" || row.state === "draft");
+  const word = StateWord({ row });
+  return (
+    <p data-item-meta="" className="mt-1 min-w-0 text-small text-muted">
+      {project && (
         <>
-          <span className="font-medium text-primary">
-            <Revealed controls text={row.author?.login ?? "ghost"} />
-          </span>
-          {"threads" in row ? (
-            <>
-              {row.state === "merged" ? "merged" : "wants to merge"}
-              <code className="max-w-60 truncate rounded-mark bg-control px-1 font-code text-code">
-                <Revealed controls text={row.head} />
-              </code>
-              into
-              <code className="max-w-60 truncate rounded-mark bg-control px-1 font-code text-code">
-                <Revealed controls text={row.base} />
-              </code>
-            </>
-          ) : (
-            "opened this issue"
-          )}
+          <Revealed controls text={project.name} />{" "}
         </>
       )}
-      <span aria-hidden>·</span>
-      <span title={date(time)}>{agoText(time, Date.now())}</span>
+      #{row.number}
+      {word && <> · {word}</>}
+      {" · "}
+      {"workflow" in row ? (
+        <>
+          <Revealed controls text={row.workflow} />
+          {row.branch && (
+            <>
+              {" on "}
+              <Branch name={row.branch} />
+            </>
+          )}
+          {" · started by "}
+          {name === "You" ? "you" : person} {ago} ·{" "}
+          {row.attempt === 1 ? "first try" : `try ${row.attempt}`}
+        </>
+      ) : "threads" in row ? (
+        <>
+          {unmerged && (
+            <>
+              {person} {name === "You" ? "want" : "wants"} to merge{" "}
+            </>
+          )}
+          <Branch name={row.head} /> into <Branch name={row.base} />
+          {!unmerged && <>, opened by {name === "You" ? "you" : person}</>} · changed {ago}
+        </>
+      ) : (
+        <>
+          {person} opened this · changed {ago}
+        </>
+      )}
     </p>
   );
 }
@@ -468,6 +488,7 @@ function Issue({
                   )}
                   <DetailSection
                     title="Sub-issues"
+                    empty={!issue.subIssueItems.length && !issue.subIssuesMore}
                     edit={{
                       label: "Add sub-issue",
                       icon: <Plus />,
@@ -477,7 +498,6 @@ function Issue({
                   >
                     <div className="flex flex-col gap-1">
                       {issue.subIssueItems.slice(0, 50).map(related)}
-                      {!issue.subIssueItems.length && <p className="text-small text-muted">None</p>}
                       {issue.subIssuesMore && (
                         <p className="text-small text-muted">More sub-issues are available.</p>
                       )}
@@ -493,7 +513,7 @@ function Issue({
           value: "Activity",
           label: "Activity",
           count: issue.comments,
-          panel: <Comments issue={issue} restart={restart} />,
+          panel: <Activity issue={issue} restart={restart} events={[]} />,
         },
       ]}
     />
