@@ -1,4 +1,10 @@
-import { entryPath, errorCode, maxProjectNameLength, type FolderEntry } from "@whaleshark/protocol";
+import {
+  entryPath,
+  errorCode,
+  maxProjectNameLength,
+  type FolderEntry,
+  type GitFolders,
+} from "@whaleshark/protocol";
 import {
   checkPath,
   failed,
@@ -161,7 +167,11 @@ export interface MockFolders {
     folder, can be listed, and its real path holds no control character.
   */
   checkProjectFolder(path: string): Outcome<string>;
+  /** The repositories up to four levels below the home folder that are no project. */
+  repositories(now: number): Outcome<GitFolders>;
 }
+
+const daysSinceUse = [0, 1, 4, 8, 45];
 
 export function mockFolders(
   tree: FolderTree,
@@ -202,7 +212,26 @@ export function mockFolders(
     };
   }
 
+  function repositoriesIn(path: string, node: TreeEntry, levels: number): string[] {
+    if (node.kind !== "folder" || node.locked || projectAt(path) !== undefined) return [];
+    if (own(node.entries, ".git")) return [path];
+    if (levels === 0) return [];
+    return Object.entries(node.entries)
+      .filter(([name]) => !name.startsWith("."))
+      .flatMap(([name, entry]) => repositoriesIn(entryPath(path, name), entry, levels - 1));
+  }
+
   return {
+    repositories(now) {
+      const found = lookup(root, home, true);
+      const paths = "error" in found ? [] : repositoriesIn(found.real, found.node, 4);
+      const folders = paths.map((path, index) => ({
+        path,
+        used: now - daysSinceUse[index % daysSinceUse.length]! * 86_400_000,
+      }));
+      folders.sort((a, b) => b.used - a.used);
+      return ok({ home: realHome(), folders, complete: true });
+    },
     occupied(path) {
       return !("error" in lookup(root, path, false));
     },

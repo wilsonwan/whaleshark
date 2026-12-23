@@ -76,7 +76,7 @@ export { ready } from "./ready";
 export { matchingSessions, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
 export { families, type Families, runningBelow, sessionTitle } from "./subagents";
-export { agoText, sinceText, untilText } from "./time";
+export { agoText, dayText, sinceText, untilText } from "./time";
 export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";

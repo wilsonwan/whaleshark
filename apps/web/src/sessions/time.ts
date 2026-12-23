@@ -45,6 +45,17 @@ export function agoText(time: number, now: number): string {
   return now - time < 7 * day ? `${since} ago` : since;
 }
 
+/** "today", "yesterday", "3 days ago", "last week", and from 14 days a date such as "12 Mar". */
+export function dayText(time: number, now: number): string {
+  const days = Math.round((midnight(now) - midnight(time)) / day);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 7) return `${days} days ago`;
+  return days < 14 ? "last week" : dateText(new Date(time), now);
+}
+
+const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+
 /**
   "today 18:00", "tomorrow 09:00", a weekday such as "Mon 09:00" up to 6 days ahead, and then a date
   such as "12 Mar 09:00". A time that has passed reads as `agoText` gives it.

@@ -22,6 +22,7 @@ import type {
   Attachment,
   Page,
   FilesFindResult,
+  GitFolders,
   GitTarget,
   SessionsCommandsResult,
   KeptWorktrees,
@@ -582,6 +583,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     reaches the UI through a change, as every change does.
   */
   listFolder: (...args: [...T, params: ListFolderParams]) => Promise<Outcome<FolderListing>>;
+  /** Looks for Git folders in the usual places. Those that are projects are left out. */
+  findGitFolders: (...args: T) => Promise<Outcome<GitFolders>>;
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
   createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;

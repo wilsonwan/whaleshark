@@ -1,3 +1,4 @@
+import { gitFoldersFeature, newFolderFeature } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
 import type { Desktop } from "../desktop/desktop";
 import { unavailableServer, type MachineState } from "../desktop/server";
@@ -50,7 +51,7 @@ function sampleConnection(id: string, name: string): MachineState {
     socket: "",
     connection: 1,
     server: { name, version: "" },
-    features: [],
+    features: [newFolderFeature, gitFoldersFeature],
     protocol: 1,
   };
 }

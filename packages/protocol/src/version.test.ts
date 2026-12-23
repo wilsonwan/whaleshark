@@ -27,6 +27,7 @@ describe("compatibility", () => {
       "saved-settings",
       "new-folder",
       "other-computers",
+      "git-folders",
     ]);
   });
 
@@ -50,6 +51,7 @@ describe("compatibility", () => {
       "saved-settings",
       "new-folder",
       "other-computers",
+      "git-folders",
     ]);
   });
 
@@ -88,6 +90,7 @@ describe("compatibility", () => {
       "saved-settings",
       "new-folder",
       "other-computers",
+      "git-folders",
     ]);
   });
 

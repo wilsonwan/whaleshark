@@ -91,6 +91,7 @@ describe("client connection", () => {
           "saved-settings",
           "new-folder",
           "other-computers",
+          "git-folders",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

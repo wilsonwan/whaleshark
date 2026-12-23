@@ -9,9 +9,11 @@ import {
   newProjectsFolder,
   type FolderEntry,
   type FoldersListResult,
+  type GitFolders,
 } from "@whaleshark/protocol";
 import { isStagingFolder } from "./clone-staging.ts";
 import { systemClock, type Clock } from "./connection.ts";
+import { findGitFolders } from "./git-folders.ts";
 import { MethodError } from "./method-error.ts";
 
 /** The most entries of every type the server reads from one folder. */
@@ -253,6 +255,26 @@ export class Folders {
     );
   }
 
+  /** The repositories in the usual places of the home folder that are no project yet. */
+  repositories(): Promise<GitFolders> {
+    return this.#limited("Looking for Git folders", async (abandon) => {
+      const home = await this.#realHome(abandon);
+      const worktrees = await this.#realWorktreeFolder(abandon);
+      const found = await findGitFolders({
+        reader: this.#reader,
+        home,
+        platform: process.platform,
+        clock: this.#clock,
+        leaveOut: (path) =>
+          this.#projectAt(path) !== undefined ||
+          holdsControlCharacter(path) ||
+          isInside(path, this.#dataDir) ||
+          (worktrees !== undefined && isInside(path, worktrees)),
+      });
+      return { home, ...found };
+    });
+  }
+
   /**
    * Checks a folder a client wants to add as a project, in the order the protocol gives, each on
    * its real path, and returns that real path: it exists, is a folder, can be listed and entered,
@@ -431,23 +453,26 @@ export class Folders {
         `${real} is the server's data folder, or inside it, so it cannot be a project`,
       );
     }
-    if (this.#worktreeFolder !== undefined) {
-      const worktrees = this.#worktreeFolder();
-      const realWorktrees = await call(abandon, () => this.#reader.realPath(worktrees)).then(
-        (bytes) => decode(bytes) ?? worktrees,
-        (error: unknown) => {
-          if (error instanceof Abandoned) throw error;
-          return worktrees;
-        },
+    const worktrees = await this.#realWorktreeFolder(abandon);
+    if (worktrees !== undefined && isInside(real, worktrees)) {
+      throw new MethodError(
+        errorCode.notAllowed,
+        "This folder is a worktree Whaleshark made for a session",
       );
-      if (isInside(real, realWorktrees)) {
-        throw new MethodError(
-          errorCode.notAllowed,
-          "This folder is a worktree Whaleshark made for a session",
-        );
-      }
     }
     return real;
+  }
+
+  async #realWorktreeFolder(abandon: Abandon): Promise<string | undefined> {
+    const worktrees = this.#worktreeFolder?.();
+    if (worktrees === undefined) return undefined;
+    return call(abandon, () => this.#reader.realPath(worktrees)).then(
+      (bytes) => decode(bytes) ?? worktrees,
+      (error: unknown) => {
+        if (error instanceof Abandoned) throw error;
+        return worktrees;
+      },
+    );
   }
 
   async #list(path: string, hidden: boolean, abandon: Abandon): Promise<FoldersListResult> {

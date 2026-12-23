@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
-import { boundedText } from "./messages.ts";
+import { boundedText, safeCount } from "./messages.ts";
 import { clientPathSchema, maxPathLength, realPathSchema } from "./paths.ts";
 
 export const foldersListParamsSchema = z.object({
@@ -48,3 +48,35 @@ export type FoldersListResult = z.output<typeof foldersListResultSchema>;
 export function entryPath(folder: string, name: string): string {
   return folder.endsWith("/") ? `${folder}${name}` : `${folder}/${name}`;
 }
+
+/** The most repositories `folders.repositories` gives. */
+export const maxGitFolders = 100;
+
+export const gitFolderSchema = z.object({
+  /** The folder's real path. */
+  path: realPathSchema,
+  /** When someone last worked in it, in milliseconds since the epoch. Null when that is not known. */
+  used: safeCount().nullable(),
+});
+
+export type GitFolder = z.output<typeof gitFolderSchema>;
+
+export const gitFolderMethods = {
+  /**
+    Looks for about a second for Git repositories in the usual places of the server's home folder,
+    and changes nothing. Leaves out projects and linked worktrees.
+  */
+  "folders.repositories": {
+    params: z.object({}),
+    result: z.object({
+      /** The server's home folder, as a real path. */
+      home: realPathSchema,
+      /** The repositories, the ones used last first. */
+      folders: z.array(gitFolderSchema).max(maxGitFolders),
+      /** False when the search ended before it had looked everywhere. */
+      complete: z.boolean(),
+    }),
+  },
+};
+
+export type GitFolders = z.output<(typeof gitFolderMethods)["folders.repositories"]["result"]>;

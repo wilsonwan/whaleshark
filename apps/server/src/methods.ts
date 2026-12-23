@@ -209,7 +209,10 @@ export function createProjectHandlers(
 ): {
   projects: Projects;
   folders: Folders;
-  handlers: Pick<Handlers, "folders.list" | "projects.add" | "projects.rename">;
+  handlers: Pick<
+    Handlers,
+    "folders.list" | "folders.repositories" | "projects.add" | "projects.rename"
+  >;
 } {
   const projects = new Projects({
     db: parts.db,
@@ -231,6 +234,7 @@ export function createProjectHandlers(
     folders,
     handlers: {
       "folders.list": (params) => folders.list(params),
+      "folders.repositories": () => folders.repositories(),
       "projects.add": async (params) => {
         const path = await folders.checkProjectFolder(params.path);
         return { project: clientProject(projects.add(path)) };
