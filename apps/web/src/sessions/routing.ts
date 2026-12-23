@@ -146,6 +146,7 @@ export function routed(
     requestDetails: (id, request) => entity(id, (s, key) => s.requestDetails(key, request)),
     setMode: (id, mode) => entity(id, (s, key) => s.setMode(key, mode)),
     listPages: (id) => entity(id, (s, key) => s.listPages(key)),
+    restorePage: (id, page, version) => entity(id, (s, key) => s.restorePage(key, page, version)),
     projectIcon: (whole) => {
       const parsed = splitId(whole);
       return (parsed && part(parsed.machine)?.source.projectIcon(parsed.id)) ?? null;

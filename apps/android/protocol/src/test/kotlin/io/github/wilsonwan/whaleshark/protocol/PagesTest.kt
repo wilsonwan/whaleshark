@@ -47,6 +47,10 @@ class PagesTest {
             )) reject("title", JsonPrimitive(title))
         for (size in listOf(-1, 4194305, 4294967296, 0.5)) reject("size", JsonPrimitive(size))
         reject("removed", JsonPrimitive("true"))
+        for (version in listOf(0, 1.5, -1)) reject("version", JsonPrimitive(version))
+        for (versions in listOf(0, 11)) reject("versions", JsonPrimitive(versions))
+        assertThrows(IllegalArgumentException::class.java) { readPage("s", "p", 0) }
+        assertThrows(IllegalArgumentException::class.java) { restorePage("s", "p", 0) }
         for (time in listOf("createdAt", "updatedAt")) {
             assertThrows(JsonReadException::class.java) {
                 list(1, record.with(time, JsonPrimitive(-1)))
@@ -67,8 +71,11 @@ class PagesTest {
                     .with("title", title)
                     .with("size", JsonPrimitive(size))
                     .with("future", "field")
-            assertEquals(ItemContent.Page(id, title, size, false), raw.item().content)
+            assertEquals(ItemContent.Page(id, title, size, false, 3, 3), raw.item().content)
         }
+        val older = JsonObject(item - "version" - "versions").item().content as ItemContent.Page
+        assertNull(older.version)
+        assertNull(older.versions)
         val pages = list(50, record.with("id", id).with("title", title).with("later", "field"))
         assertEquals(50, pages.size)
         assertEquals(title, pages.last().title)

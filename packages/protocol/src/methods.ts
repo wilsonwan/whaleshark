@@ -95,6 +95,8 @@ import {
   pagesListResultSchema,
   pagesReadParamsSchema,
   pagesReadResultSchema,
+  pagesRestoreParamsSchema,
+  pagesRestoreResultSchema,
 } from "./pages.ts";
 import {
   projectsAddParamsSchema,
@@ -306,6 +308,7 @@ export const methods = {
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
   "pages.list": { params: pagesListParamsSchema, result: pagesListResultSchema },
   "pages.read": { params: pagesReadParamsSchema, result: pagesReadResultSchema },
+  "pages.restore": { params: pagesRestoreParamsSchema, result: pagesRestoreResultSchema },
   /**
    * Gives a session's newest page, or what changed since the client's cursor, and starts sending
    * every later version of its items as a `timeline.changed` event.

@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from "react";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { useVisuals } from "./context";
+import { VersionProblem, Versions } from "./Versions";
 import { VisualBody } from "./VisualBody";
 import { VisualMenu } from "./VisualMenu";
 import { visualName, type Full, type Visuals } from "./visuals";
@@ -76,8 +77,10 @@ function Content({ visuals, full }: { visuals: Visuals; full: Full }) {
         <span className="min-w-0 flex-1 truncate font-semibold">
           <Revealed text={visual.title} />
         </span>
+        <Versions visuals={visuals} visual={visual} />
         <VisualMenu visuals={visuals} visual={visual} />
       </div>
+      <VersionProblem visual={visual} className="px-3 pt-2" />
       <VisualBody
         visuals={visuals}
         visual={visual}

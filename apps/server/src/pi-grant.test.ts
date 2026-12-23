@@ -192,6 +192,7 @@ test("late registration cannot call show_message, while a neighbour and a reopen
       turnRunning: () => true,
       setHold() {},
       findPage: vi.fn(),
+      readPage: vi.fn(),
       showPage: vi.fn(),
       askForApproval: vi.fn(),
       askForSecret: vi.fn(),

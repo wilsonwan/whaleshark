@@ -138,6 +138,7 @@ test("the export holds the major, the limits, the states and every example of ev
     maxVisualChecks: 4,
     visualCheckDeadlineMs: 10_000,
     maxPageTitleLength: 120,
+    maxPageVersions: 10,
     maxPagesPerSession: 50,
     maxDictationModels: 64,
     maxDictationModelIdLength: 64,

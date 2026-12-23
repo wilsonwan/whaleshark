@@ -7,6 +7,8 @@ export interface PageKey {
   page: string;
   load: number;
   rev?: number;
+  /** Left out, it is the newest. */
+  version?: number;
 }
 export type PageStatus =
   | { state: "ready"; title?: string; height: number }

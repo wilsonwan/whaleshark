@@ -380,7 +380,9 @@ class SessionExamplesTest {
                 }
             }
             "pages.list" -> listPages(session())
-            "pages.read" -> readPage(session(), p.str("page"))
+            "pages.read" -> readPage(session(), p.str("page"), p["version"]?.jsonPrimitive?.long)
+            "pages.restore" ->
+                restorePage(session(), p.str("page"), p.getValue("version").jsonPrimitive.long)
             "sessions.start" ->
                 if ("worktree" in p) null
                 else
@@ -631,6 +633,7 @@ class SessionExamplesTest {
                 "sessions.compact",
                 "pages.list",
                 "pages.read",
+                "pages.restore",
                 "sessions.start",
                 "sessions.send",
                 "sessions.queue",
@@ -783,6 +786,7 @@ class SessionExamplesTest {
                     is FileSearch,
                     is FoundFiles,
                     is PageRead -> compareFields(raw, result)
+                    is PageRecord -> compareFields(raw["page"], result)
                     is UsageReport -> {
                         compareFigures(raw.obj("totals"), result.totals)
                         val rows = raw.objects("rows")
@@ -936,6 +940,7 @@ class SessionExamplesTest {
                 "agents.models",
                 "pages.list",
                 "pages.read",
+                "pages.restore",
             )) {
             val server = FakeServer().apply { accept() }
             val call =

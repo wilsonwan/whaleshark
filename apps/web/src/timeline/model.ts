@@ -151,6 +151,10 @@ export interface PageItem extends ItemFields {
   title: string;
   size: number;
   removed: boolean;
+  /** The number of the newest version. Absent from older servers. */
+  version?: number;
+  /** How many versions are kept, up to the newest. Absent from older servers. */
+  versions?: number;
 }
 
 export type AgentSwitch = Extract<ProtocolItem, { kind: "agent-switch" }>;

@@ -750,6 +750,25 @@ export const migrations: readonly Migration[] = [
         ) AS kept WHERE kept.session_id = sessions.id`);
     },
   },
+  {
+    number: 39,
+    name: "keep the earlier versions of each page",
+    run(db) {
+      db.exec(`
+        ALTER TABLE pages ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE pages ADD COLUMN restored_from INTEGER;
+        ALTER TABLE pages ADD COLUMN restored_as INTEGER;
+        CREATE TABLE page_versions (
+          page_id TEXT NOT NULL REFERENCES pages (id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          title TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          file TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (page_id, version)
+        ) STRICT, WITHOUT ROWID;`);
+    },
+  },
 ];
 
 /**

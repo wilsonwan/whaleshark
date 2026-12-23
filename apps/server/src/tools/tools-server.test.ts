@@ -528,7 +528,7 @@ describe("show_page", () => {
       expect.soft(result.content).toEqual([
         {
           type: "text",
-          text: JSON.stringify({ page, title: expected, size: 2, replaced: false }),
+          text: JSON.stringify({ page, title: expected, size: 2, replaced: false, version: 1 }),
         },
       ]);
       expect.soft(pages[0]!.title).toBe(expected);

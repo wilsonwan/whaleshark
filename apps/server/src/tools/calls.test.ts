@@ -43,6 +43,9 @@ function setup() {
     findPage: () => {
       throw new Error("These tests have no page");
     },
+    readPage: () => {
+      throw new Error("These tests have no page");
+    },
     showPage: () => Promise.reject(new Error("These tests show no page")),
     askForApproval: () => Promise.reject(new Error("Unexpected approval")),
     askForSecret: () => Promise.reject(new Error("These tests ask for no secret")),
@@ -303,7 +306,7 @@ describe("find_tools", () => {
 
   test("names the catalogue's areas in its description", () => {
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
-      "The catalogue has tools for: secrets, browser, terminals, sessions, schedules, subagents, settings, forge, tests.",
+      "The catalogue has tools for: secrets, messages, browser, terminals, sessions, schedules, subagents, settings, forge, tests.",
     );
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
       `Returns up to ${maxMatches} matches`,

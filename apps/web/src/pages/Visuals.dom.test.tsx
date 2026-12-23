@@ -106,6 +106,148 @@ test("the browser shows only a quiet line with the title", async () => {
   expect(document.querySelector("webview,iframe")).toBeNull();
 });
 
+const versioned = (version: number, versions = version, title = "Chart") => ({
+  ...page("a", title),
+  version,
+  versions,
+});
+const steps = (from = visual()) => within(from).queryByRole("group", { name: "Versions" });
+const isDisabled = (name: string) => button(name).getAttribute("aria-disabled") === "true";
+
+test("a visual with one version, or from an older server, shows no steps", async () => {
+  const { loaded, write, current } = await setup();
+  await loaded(1);
+  expect(steps()).toBeNull();
+  write(versioned(1));
+  expect(steps()).toBeNull();
+  expect(current().version).toBeUndefined();
+});
+
+test("the arrows step through the versions, in the reply and in full screen", async () => {
+  const { user, loaded, current, show, report, choose } = await setup([versioned(5, 3)]);
+  await loaded(1);
+  await show();
+  expect(steps()!.textContent).toBe("3 of 3");
+  expect([isDisabled("Earlier version"), isDisabled("Later version")]).toEqual([false, true]);
+  await user.click(button("Earlier version"));
+  await loaded(2);
+  expect(current().version).toBe(4);
+  report({ state: "attach", url: "whaleshark-page://a" });
+  report({ state: "ready", height: 200, title: "Old chart" });
+  expect(steps(visual("Old chart"))!.textContent).toBe("2 of 3");
+  await user.click(button("Full screen", visual("Old chart")));
+  const dialog = await screen.findByRole("dialog");
+  await user.click(button("Earlier version", dialog));
+  expect(current().version).toBe(3);
+  expect(steps(dialog)!.textContent).toBe("1 of 3");
+  await user.click(button("Earlier version", dialog));
+  await loaded(3);
+  await user.click(button("Later version", dialog));
+  await user.click(button("Later version", dialog));
+  expect(current().version).toBeUndefined();
+  expect(await screen.findByRole("dialog", { name: "Visual: Chart" })).toBe(dialog);
+  await choose("Reload", dialog);
+  expect(current().version).toBeUndefined();
+});
+
+test("a new version shows at once, but not to a person who looks at an older one", async () => {
+  const { user, loaded, current, show, write, desktop } = await setup([versioned(2)]);
+  await loaded(1);
+  await show();
+  write(versioned(3));
+  await loaded(2);
+  expect(steps()!.textContent).toBe("3 of 3");
+  await user.click(button("Earlier version"));
+  await loaded(3);
+  const old = await show();
+  desktop.close.mockClear();
+  write(versioned(4, 4, "New chart"));
+  await waitFor(() => expect(steps()!.textContent).toBe("2 of 4"));
+  expect(old.isConnected).toBe(true);
+  expect(desktop.close).not.toHaveBeenCalled();
+  await loaded(3);
+  await user.click(button("Later version"));
+  await user.click(button("Later version"));
+  expect(current().version).toBeUndefined();
+  expect(steps(visual("New chart"))!.textContent).toBe("4 of 4");
+});
+
+test("losing an older version leaves the newest running, and moves a person off it", async () => {
+  const { user, loaded, current, show, write } = await setup([versioned(3)]);
+  await loaded(1);
+  const newest = await show();
+  write(versioned(3, 2));
+  await waitFor(() => expect(steps()!.textContent).toBe("2 of 2"));
+  expect(newest.isConnected).toBe(true);
+  await user.click(button("Earlier version"));
+  await loaded(2);
+  write(versioned(12, 10));
+  await loaded(3);
+  expect(current().version).toBe(3);
+  expect(steps()!.textContent).toBe("1 of 10");
+  write(versioned(12, 1));
+  await loaded(4);
+  expect(current().version).toBeUndefined();
+  expect(steps()).toBeNull();
+});
+
+test("a version the server no longer has gives way to the newest", async () => {
+  const { user, loaded, current, report } = await setup([versioned(2)]);
+  await loaded(1);
+  await user.click(button("Earlier version"));
+  await loaded(2);
+  report({ state: "error", code: "not_found", message: "gone" });
+  await loaded(3);
+  expect(current().version).toBeUndefined();
+  expect(steps()!.textContent).toBe("2 of 2");
+});
+
+test("going back to an older version makes it the newest, and the page keeps running", async () => {
+  const { user, loaded, current, show, choose, source, opened } = await setup([versioned(3)]);
+  const restore = vi.spyOn(source, "restorePage");
+  await loaded(1);
+  await user.click(button("More about this visual"));
+  await screen.findByRole("menuitem", { name: "Reload" });
+  expect(screen.queryByRole("menuitem", { name: "Go back to this one" })).toBeNull();
+  await user.keyboard("{Escape}");
+  await user.click(button("Earlier version"));
+  await user.click(button("Earlier version"));
+  await loaded(3);
+  const element = await show();
+  await choose("Go back to this one");
+  expect(restore).toHaveBeenCalledExactlyOnceWith("s1", "a", 1);
+  await waitFor(() => expect(steps()!.textContent).toBe("4 of 4"));
+  expect(element.isConnected).toBe(true);
+  expect(opened()).toHaveLength(3);
+  await choose("Reload");
+  expect(current().version).toBeUndefined();
+});
+
+test("going back twice before the server answers makes one new version", async () => {
+  const { user, choose, source } = await setup([versioned(2)]);
+  const restore = vi.spyOn(source, "restorePage").mockReturnValue(new Promise(() => {}));
+  await user.click(button("Earlier version"));
+  await choose("Go back to this one");
+  await choose("Go back to this one");
+  expect(restore).toHaveBeenCalledOnce();
+});
+
+test("a refused go-back says why, until the person steps on", async () => {
+  const { user, choose, source } = await setup([versioned(2)]);
+  vi.spyOn(source, "restorePage").mockResolvedValue({
+    ok: false,
+    failure: { message: "No room.\u202e" },
+  } as Awaited<ReturnType<typeof source.restorePage>>);
+  await user.click(button("Earlier version"));
+  await choose("Go back to this one");
+  expect((await within(visual()).findByRole("alert")).textContent).toBe(
+    "Could not go back to this one. No room.[U+202E]",
+  );
+  expect(steps()!.textContent).toBe("1 of 2");
+  await user.click(button("Later version"));
+  expect(within(visual()).queryByRole("alert")).toBeNull();
+});
+
 test("a visual loads by itself in the reply, waits quietly and takes the page's height", async () => {
   const { loaded, current, report, desktop } = await setup();
   await loaded(1);

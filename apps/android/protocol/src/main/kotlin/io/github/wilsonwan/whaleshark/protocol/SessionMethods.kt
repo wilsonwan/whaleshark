@@ -149,6 +149,7 @@ object SessionMethods {
             it.list("pages", max = Limits.MAX_PAGES_PER_SESSION, read = ::readPageRecord)
         }
     val page = SessionMethod("pages.read", ::readPageResult)
+    val restorePage = SessionMethod("pages.restore") { readPageRecord(it.fields("page")) }
     val agents =
         SessionMethod("agents.list") {
             it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
@@ -282,6 +283,7 @@ object SessionMethods {
                 removeProject,
                 pages,
                 page,
+                restorePage,
                 agents,
                 setupStart,
                 setupInput,
@@ -552,15 +554,19 @@ fun unsubscribeTimeline(session: String) =
 fun listPages(session: String) =
     SessionCall(SessionMethods.pages, buildJsonObject { put("session", entityId(session)) })
 
-fun readPage(session: String, page: String) =
-    SessionCall(
-        SessionMethods.page,
-        buildJsonObject {
-            require(pageId.matches(page))
-            put("session", entityId(session))
-            put("page", page)
-        },
-    )
+fun readPage(session: String, page: String, version: Long? = null) =
+    SessionCall(SessionMethods.page, pageParams(session, page, version))
+
+fun restorePage(session: String, page: String, version: Long) =
+    SessionCall(SessionMethods.restorePage, pageParams(session, page, version))
+
+private fun pageParams(session: String, page: String, version: Long?) = buildJsonObject {
+    require(pageId.matches(page))
+    require(version == null || version >= 1)
+    put("session", entityId(session))
+    put("page", page)
+    version?.let { put("version", it) }
+}
 
 fun switchAgent(session: String, agent: String) =
     SessionCall(

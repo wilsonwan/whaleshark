@@ -47,8 +47,10 @@ export function deleteProjectRecords(
     .all(project)
     .map((row) => String(row.id));
   const pages = db
-    .prepare(`SELECT file FROM pages WHERE session_id IN (${ofProject})`)
-    .all(project)
+    .prepare(`SELECT file FROM pages WHERE session_id IN (${ofProject})
+      UNION ALL SELECT v.file FROM page_versions v JOIN pages p ON p.id = v.page_id
+      WHERE p.session_id IN (${ofProject})`)
+    .all(project, project)
     .map((row) => String(row.file));
   const run = (sql: string) => db.prepare(sql).run(project);
   run(`INSERT OR IGNORE INTO removed_sessions (id, agent, agent_reference, title)
