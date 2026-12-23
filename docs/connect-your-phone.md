@@ -27,7 +27,8 @@ The phone connects by itself, so go on with step 4. The code works for five minu
 
 1. In **Getting started**, press **Use address and password**. Later, use **Menu**, then **Add a connection**.
 2. Fill in **User** and **Host**. Leave **Port** at 22.
-3. Press **Add**.
+3. Press **Add**. If Android asks whether Whaleshark may find and connect to nearby devices, press
+   **Allow**. It needs this to reach a computer on your own network.
 
 ## 2. Sign in, if you added it by hand
 
@@ -35,7 +36,8 @@ Compare the fingerprint that the phone shows with the one of the computer, and p
 connect**. Then sign in with the password of your user on the computer.
 
 The phone asks **Let this phone in without a password?** Press **Let in**, and you do not need the
-password again, also not to install the server. The app does not store the password.
+password again, also not to install the server. The app does not store the password. If you press
+**Not now**, each step below asks for the password again.
 
 If the phone says that it could not be let in, or you do not want to use the password at all, add its
 key by hand:

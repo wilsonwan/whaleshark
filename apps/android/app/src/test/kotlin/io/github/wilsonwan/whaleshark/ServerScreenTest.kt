@@ -161,7 +161,7 @@ class ServerScreenTest : ShellFixture() {
         card()
         panel.display = panel.display.copy(checking = true)
         text("Checking office…")
-        tag("server-check").assertIsNotEnabled()
+        tag("server-check").assertIsNotEnabled().assertTextEquals("Check again")
         tag("server-offer").assertDoesNotExist()
         panel.display =
             panel.display.copy(
@@ -175,6 +175,7 @@ class ServerScreenTest : ShellFixture() {
         text("Could not read")
         tag("server-offer").assertDoesNotExist()
         text("Needs you · sign-in needed")
+        tag("server-check").assertTextEquals("Sign in")
         assertEquals(listOf(ServerCommand.OPEN), panel.calls)
         tap("server-check")
         val change =

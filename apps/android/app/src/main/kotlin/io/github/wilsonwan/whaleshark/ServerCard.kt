@@ -66,7 +66,11 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
             Action(if (view.running) "Show progress" else "Show result", "server-progress") {
                 dialogs.progress(panel)
             }
-        Action("Check again", "server-check", enabled = !view.busy) {
+        Action(
+            if (view.asksSignIn) "Sign in" else "Check again",
+            "server-check",
+            enabled = !view.busy,
+        ) {
             panel.sendIfCurrent(ServerCommand.CHECK, view)
         }
         val facts = offer?.facts ?: return@Column

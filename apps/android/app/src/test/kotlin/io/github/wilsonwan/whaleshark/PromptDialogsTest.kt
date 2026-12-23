@@ -3,11 +3,16 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.HostKeyQuestion
 import io.github.wilsonwan.whaleshark.connection.LetInQuestion
+import io.github.wilsonwan.whaleshark.connection.SignInQuestion
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -43,10 +48,50 @@ class PromptDialogsTest {
             compose
                 .onNodeWithText("connect to studio as sam at any time", substring = true)
                 .assertTextContains("do everything there that this app can", substring = true)
+                .assertTextContains("each step asks for it again", substring = true)
             assertEquals(emptyList<Boolean>(), answers)
             compose.onNodeWithTag(button).performClick()
             compose.waitForIdle()
             assertEquals(listOf(wanted), answers)
+        }
+    }
+
+    @Test
+    fun theFingerprintComesWithTheCommandThatShowsItOnTheComputer() {
+        compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
+        val files =
+            mapOf(
+                "ssh-ed25519" to "ssh_host_ed25519_key.pub",
+                "ecdsa-sha2-nistp256" to "ssh_host_ecdsa_key.pub",
+                "ssh-rsa" to "ssh_host_rsa_key.pub",
+                "ssh-other" to null,
+            )
+        for ((type, file) in files) {
+            val question = HostKeyQuestion("studio", Address("work.example", 22), type, "SHA256:a")
+            compose.runOnUiThread {
+                queue.pending.value = listOf(Prompt.Trust(question, CompletableDeferred()))
+            }
+            val command = compose.onNodeWithText("ssh-keygen -lf", substring = true)
+            if (file == null) command.assertDoesNotExist()
+            else command.assertTextContains("/etc/ssh/$file", substring = true)
+        }
+    }
+
+    @Test
+    fun aQuestionForAPasswordIsCalledThat() {
+        compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
+        val questions =
+            listOf(
+                SignInQuestion("studio", "Password for sam@studio", false, null) to "Password",
+                SignInQuestion("studio", "(sam@studio) password:", false, null) to "Password",
+                SignInQuestion("studio", "Verification code:", false, null) to "Answer",
+                SignInQuestion("studio", "Keep the old password?", true, null) to "Answer",
+            )
+        for ((question, label) in questions) {
+            compose.runOnUiThread {
+                queue.pending.value = listOf(Prompt.Answer(question, CompletableDeferred()))
+            }
+            compose.onNodeWithTag("answer").assertTextEquals(label, "")
         }
     }
 }

@@ -343,10 +343,9 @@ class WaitingUpdateTest : SetupFixture() {
             assertEquals(2, phone.prompts.questions.size)
             phone.prompts.questions.clear()
             assertEquals(listOf("probe", "probe", "stage", "stopped"), scripts.calls)
-            assertEquals(
-                NeedsPersonReason.SignInNeeded,
-                engine.progress.value.refreshFailure?.reason,
-            )
+            val refused = engine.progress.value.refreshFailure
+            assertEquals(NeedsPersonReason.SignInNeeded, refused?.reason)
+            assertEquals("Workbench asks you to sign in again.", refused?.message)
         }
     }
 
