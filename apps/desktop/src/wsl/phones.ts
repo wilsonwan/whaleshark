@@ -1,9 +1,12 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { ServerConnection } from "../server-connection";
+import { plainText } from "../ssh/text";
 import { doorAddresses, firstAddress, type DoorAddress } from "./door-addresses";
-import { Door, doorPort, type DoorOptions } from "./door";
+import { Door, doorPort, type DoorState } from "./door";
+import type { Firewall, FirewallFacts, NetworkKind, OpenNetwork } from "./firewall";
 import type { LinuxHere } from "./local";
 import {
   installPhoneSshScript,
@@ -18,8 +21,44 @@ const fileName = "linux-phones.json";
 /** Linux may first have to download its SSH server. */
 const installMs = 10 * 60_000;
 const removeMs = 60_000;
+const answerMs = 15_000;
+const lookMs = 60_000;
+/** Windows is asked about its rules this often, and at once when the network changes. */
+const looksPerRead = 5;
 
-export type DoorReply = { door: { port: number; addresses: DoorAddress[] } } | { message: string };
+export interface PhonesState {
+  open: boolean;
+  /** What goes on before a code can be shown. */
+  step?: "permission" | "linux" | "check";
+  /** Why phones that are let in cannot connect. */
+  problem?: string;
+}
+
+/** What Windows needs from the person before phones can connect. */
+export type DoorNeeds =
+  | {
+      permission: boolean;
+      /** Another rule blocks this program, and the permission turns it off. */
+      blocked?: true;
+      /** The kind of the network this computer is on, while its other computers are kept out. */
+      network?: OpenNetwork;
+    }
+  | { message: string };
+
+/** What the person agreed to after `needs`. */
+export interface DoorAgreement {
+  /** Computers in networks of this kind may connect, though Windows does not count it as private. */
+  network?: OpenNetwork;
+  /** A rule that blocks this program is turned off. */
+  unblock?: boolean;
+}
+
+export type DoorReply =
+  | {
+      door: { port: number; addresses: { address: string; tailnet: boolean }[] };
+      note?: string;
+    }
+  | { message: string };
 
 export interface LinuxPhonesOptions {
   linux: Pick<LinuxHere, "run" | "state">;
@@ -27,11 +66,12 @@ export interface LinuxPhonesOptions {
     ServerConnection,
     "openPhones" | "onPhones" | "onStateChange" | "request" | "state"
   >;
+  firewall: Pick<Firewall, "read" | "allow">;
   /** The app's own folder for what it keeps. */
   folder: string;
   log: (line: string) => void;
-  port?: DoorOptions["port"];
-  addresses?: () => Promise<DoorAddress[]>;
+  port?: number;
+  addresses?: () => DoorAddress[];
 }
 
 /** The systems in which the app put the SSH server for phones. */
@@ -57,12 +97,51 @@ class Systems {
   }
 }
 
+const again = "Press Add a phone to set this right.";
+const unread = "Windows did not say what its firewall lets through. Try again.";
+const portText = (port: number) =>
+  `Another program on this computer uses port ${port}, which phones need. Close it, then try again.`;
+
+/** Why nothing would come in, whatever the person allows. */
+function unheeded({ heeds }: FirewallFacts): string | undefined {
+  if (heeds === "organisation")
+    return "The people who manage this computer decide what its firewall lets in, so Whaleshark cannot let phones in. Ask them to allow it.";
+  if (heeds === "nothing-comes-in")
+    return "Windows is set to block all incoming connections. Turn that off in the firewall settings of Windows, then try again.";
+}
+
+const openNetworks: readonly OpenNetwork[] = ["public", "organisation"];
+
+const hasRules = ({ rules, blocked }: FirewallFacts) => rules.private && rules.tailnet && !blocked;
+
+const noLongerIn = ({ moved, blocked }: FirewallFacts) =>
+  moved && !blocked
+    ? `Whaleshark was updated, and Windows asks again before it lets phones in to the new version. ${again}`
+    : `The firewall of Windows no longer lets phones in, so Whaleshark closed the way in for them. ${again}`;
+
+const kindOf = ({ networks }: FirewallFacts, { adapter }: DoorAddress): NetworkKind =>
+  networks[adapter] ?? "public";
+
+const lets = (facts: FirewallFacts, address: DoorAddress) =>
+  address.tailnet || facts.rules[kindOf(facts, address)];
+
+/** The kind of the network this computer is on, when its rules keep that network out. */
+function keptOut(facts: FirewallFacts, addresses: readonly DoorAddress[]) {
+  const current = addresses.find(({ tailnet }) => !tailnet);
+  if (!current || lets(facts, current)) return;
+  const kind = kindOf(facts, current);
+  return kind === "private" ? undefined : kind;
+}
+
 /**
  * Lets phones reach the server in Linux through this Windows computer. The door is open only while
- * a code is shown or a phone is let in. When the last phone goes, so does the SSH server for them.
+ * a code is shown or a phone is let in, and only while Windows' firewall has the app's rules. When
+ * the last phone goes, so does the SSH server for them.
  */
 export class LinuxPhones {
+  state: PhonesState = { open: false };
   #options: LinuxPhonesOptions;
+  #port: number;
   #systems: Systems;
   #door: Door;
   #showing = false;
@@ -70,24 +149,53 @@ export class LinuxPhones {
   #closed = false;
   #work: Promise<unknown> = Promise.resolve();
   #stop: (() => void)[];
+  #listeners = new Set<(state: PhonesState) => void>();
+  #timer?: ReturnType<typeof setInterval>;
+  #looks = 0;
+  #seen = "";
 
   constructor(options: LinuxPhonesOptions) {
     this.#options = options;
+    this.#port = options.port ?? doorPort;
     this.#systems = new Systems(options.folder);
-    const { connection, log, port } = options;
-    this.#door = new Door({ through: () => connection.openPhones, port, log });
+    const { connection, log } = options;
+    this.#door = new Door({
+      through: () => connection.openPhones,
+      own: () => this.#addresses().map(({ address }) => address),
+      port: this.#port,
+      log,
+    });
     this.#stop = [
       connection.onStateChange(() => void this.#connection()),
       connection.onPhones((count) => {
         this.#count = count;
-        void this.#settle();
+        this.#settle();
       }),
     ];
     void this.#connection();
   }
 
-  get door(): Pick<Door, "state" | "port"> {
-    return this.#door;
+  onChange(listener: (state: PhonesState) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  #show(change: Partial<PhonesState>): void {
+    const { step, problem } = { ...this.state, ...change };
+    const next = {
+      open: this.#door.state === "open",
+      ...(step && { step }),
+      ...(problem !== undefined && { problem }),
+    };
+    if (this.#closed || JSON.stringify(next) === JSON.stringify(this.state)) return;
+    this.state = next;
+    for (const listener of this.#listeners) listener(next);
+  }
+
+  #addresses(first?: string): DoorAddress[] {
+    return this.#options.addresses?.() ?? doorAddresses(networkInterfaces(), first);
   }
 
   #connected(): boolean {
@@ -97,14 +205,14 @@ export class LinuxPhones {
   async #connection(): Promise<void> {
     if (!this.#connected()) {
       this.#count = undefined;
-      this.#door.close();
+      this.#settle();
       return;
     }
     if (this.#count !== undefined || !this.#options.connection.openPhones) return;
     const reply = await this.#options.connection.request("phones.subscribe", {});
     if (this.#closed || reply.outcome !== "result" || !this.#connected()) return;
     this.#count ??= (reply.result as { phones: unknown[] }).phones.length;
-    await this.#settle();
+    this.#settle();
   }
 
   #installed(): boolean {
@@ -114,29 +222,80 @@ export class LinuxPhones {
 
   /** Whether the door should be open. */
   #wanted(): boolean {
-    return !this.#closed && this.#connected() && (this.#showing || (this.#count ?? 0) > 0);
+    return (
+      !this.#closed &&
+      this.#connected() &&
+      (this.#showing || (this.#count ?? 0) > 0) &&
+      this.#installed()
+    );
   }
 
-  async #settle(): Promise<void> {
-    if (this.#wanted() && this.#installed()) {
-      await this.#door.open();
-      return;
-    }
-    this.#door.close();
-    if (this.#count === 0 && this.#installed()) await this.#queue(() => this.#remove());
-  }
-
-  /** One script at a time changes the SSH server. */
+  /** One thing at a time changes Windows, Linux and the door. */
   #queue<T>(work: () => Promise<T>): Promise<T> {
     const next = this.#work.then(work);
     this.#work = next.catch(() => {});
     return next;
   }
 
+  #settle(): void {
+    if (this.#wanted()) this.#timer ??= setInterval(() => this.#look(), lookMs);
+    else {
+      clearInterval(this.#timer);
+      this.#timer = undefined;
+      this.#door.close();
+      this.#show({ problem: undefined });
+    }
+    this.#queue(() => this.#apply()).catch((error: unknown) =>
+      this.#options.log(`The door for phones could not be set right: ${String(error)}`),
+    );
+  }
+
+  #look(): void {
+    const seen = JSON.stringify(this.#addresses());
+    if (seen === this.#seen && ++this.#looks < looksPerRead) return;
+    this.#seen = seen;
+    this.#looks = 0;
+    this.#settle();
+  }
+
+  async #apply(): Promise<void> {
+    if (!this.#wanted()) {
+      if (this.#count === 0 && !this.#showing && this.#installed()) await this.#remove();
+      return;
+    }
+    const facts = await this.#options.firewall.read();
+    if (!this.#wanted() || (!facts && this.#door.state === "open")) return;
+    this.#show({ problem: await this.#openWith(facts) });
+  }
+
+  /** Opens the door when the rules are there, and closes it when they are not. Says what is wrong. */
+  async #openWith(facts: FirewallFacts | undefined): Promise<string | undefined> {
+    const reason = !facts
+      ? unread
+      : (unheeded(facts) ?? (hasRules(facts) ? undefined : noLongerIn(facts)));
+    if (reason) {
+      this.#door.close();
+      return reason;
+    }
+    const state = await this.#door.open();
+    if (state !== "open") return this.#doorProblem(state);
+    const addresses = this.#addresses();
+    if (!facts || !keptOut(facts, addresses)) return;
+    return addresses.some(({ tailnet }) => tailnet)
+      ? `Phones in this network cannot connect, because Windows does not count it as private. Over Tailscale they can. ${again}`
+      : `Phones cannot connect in this network, because Windows does not count it as private. ${again}`;
+  }
+
+  #doorProblem(state: DoorState): string {
+    return state === "port-taken"
+      ? portText(this.#port)
+      : "Windows did not open the port for phones. Restart Whaleshark, then try again.";
+  }
+
   async #remove(): Promise<void> {
     const { linux, log } = this.#options;
     const { chosen } = linux.state;
-    if (this.#wanted() || this.#closed || !chosen || !this.#installed()) return;
+    if (this.#closed || !chosen) return;
     const run = await linux.run(removePhoneSshScript, { root: true, timeoutMs: removeMs });
     if (run?.kind !== "done" || run.exitCode !== 0)
       return log("The SSH server for phones was not removed from Linux. The app tries again later");
@@ -165,61 +324,155 @@ export class LinuxPhones {
     if (code === noSuchUser)
       return "The user of Linux on this computer cannot sign in over SSH. Set up Linux with an ordinary user, then try again.";
     if (code === portTaken)
-      return "Another program in Linux uses the port that Whaleshark needs for phones. Restart Linux, then try again.";
+      return "Another program in Linux uses the port that Whaleshark needs for phones. Restart Windows, then try again.";
     return "Linux could not get an SSH server for phones. Check that this computer is online, then try again.";
   }
 
+  #notReady(): string | undefined {
+    if (!this.#connected()) return "The server on this computer is not connected.";
+    if (!this.#options.connection.openPhones)
+      return "The server on this computer is older than this app. Update it, then try again.";
+  }
+
+  /** What has to be asked before `prepare`. Changes nothing. */
+  async needs(): Promise<DoorNeeds> {
+    const notReady = this.#notReady();
+    if (notReady) return { message: notReady };
+    const facts = await this.#options.firewall.read();
+    if (!facts) return { message: unread };
+    const message = unheeded(facts);
+    if (message) return { message };
+    const network = keptOut(facts, this.#addresses(await firstAddress()));
+    return {
+      permission: !hasRules(facts),
+      ...(facts.blocked && { blocked: true }),
+      ...(network && { network }),
+    };
+  }
+
   /** Gets everything ready for a code, and keeps the door open until `done`. */
-  async prepare(): Promise<DoorReply> {
+  async prepare(agreement: DoorAgreement = {}): Promise<DoorReply> {
     this.#showing = true;
     let ready = false;
     try {
-      const reply = await this.#prepare();
+      const reply = await this.#queue(() => this.#prepare(agreement));
       ready = "door" in reply;
       return reply;
     } finally {
+      this.#show({ step: undefined });
       if (!ready) this.done();
     }
   }
 
-  async #prepare(): Promise<DoorReply> {
-    if (!this.#options.connection.openPhones)
-      return {
-        message: this.#connected()
-          ? "The server on this computer is older than this. Update it, then try again."
-          : "The server on this computer is not connected.",
-      };
-    const addresses = await (this.#options.addresses ?? ownAddresses)();
-    if (!addresses.length)
+  async #allow({
+    network,
+    unblock = false,
+  }: DoorAgreement): Promise<FirewallFacts | { message: string }> {
+    const { firewall, log } = this.#options;
+    const facts = await firewall.read();
+    if (!facts) return { message: unread };
+    const message = unheeded(facts);
+    if (message) return { message };
+    if (facts.blocked && !unblock)
       return {
         message:
-          "This computer is on no network that a phone can reach. Connect it to your network or to Tailscale, then try again.",
+          "Windows has a rule that blocks Whaleshark, so nothing was changed. Try again to turn it off.",
       };
-    const problem = await this.#queue(() => this.#install());
+    if (hasRules(facts) && (!network || facts.rules[network])) return facts;
+    this.#show({ step: "permission" });
+    const allowed = await firewall.allow({
+      networks: openNetworks.filter((kind) => kind === network || facts.rules[kind]),
+      unblock,
+    });
+    log(`The rule of the firewall for phones: ${allowed}`);
+    if (allowed === "refused")
+      return {
+        message:
+          "Windows did not get permission, so nothing was changed and phones cannot connect. Try again and press Yes when Windows asks. On a computer from work, ask the people who manage it.",
+      };
+    const after = allowed === "done" ? await firewall.read() : undefined;
+    if (!after || !hasRules(after))
+      return {
+        message:
+          "Windows did not add the rule that lets phones through its firewall, so phones cannot connect. Try again. On a computer from work, ask the people who manage it.",
+      };
+    return after;
+  }
+
+  async #prepare(agreement: DoorAgreement): Promise<DoorReply> {
+    const notReady = this.#notReady();
+    if (notReady) return { message: notReady };
+    const facts = await this.#allow(agreement);
+    if ("message" in facts) return facts;
+    const all = this.#addresses(await firstAddress());
+    const addresses = all.filter((address) => lets(facts, address));
+    if (!addresses.length)
+      return {
+        message: all.length
+          ? "Phones in this network may not connect, because Windows does not count it as private. Allow it here, or connect this computer and the phone to Tailscale."
+          : "This computer is on no network that a phone can reach. Connect it to your network or to Tailscale, then try again.",
+      };
+    if (!this.#showing) return { message: "The code was closed." };
+    this.#show({ step: "linux" });
+    const problem = await this.#install();
     if (problem) return { message: problem };
     if (!this.#wanted()) return { message: "The connection to the server on this computer ended." };
+    this.#show({ step: "check" });
     const state = await this.#door.open();
-    if (state === "port-taken")
+    if (state !== "open") return { message: this.#doorProblem(state) };
+    if (!(await answers(addresses[0]!.address, this.#port)))
       return {
-        message: `Another program on this computer uses port ${this.#options.port ?? doorPort}, which phones need. Close it, then try again.`,
+        message:
+          "The SSH server in Linux did not answer through this computer. Restart Windows, then try again.",
       };
-    const { port } = this.#door;
-    return state === "open" && port !== undefined
-      ? { door: { port, addresses } }
-      : { message: "This computer did not open the port for phones. Restart it, then try again." };
+    this.#seen = JSON.stringify(this.#addresses());
+    const others = facts.others.map((name) => plainText(name)).join(", ");
+    return {
+      door: {
+        port: this.#port,
+        addresses: addresses.map(({ address, tailnet }) => ({ address, tailnet })),
+      },
+      ...(others && {
+        note: `This computer also has a firewall from another maker (${others}). If the phone cannot connect, allow Whaleshark there.`,
+      }),
+    };
   }
 
   /** The code is no longer shown. */
   done(): void {
     this.#showing = false;
-    void this.#settle();
+    this.#settle();
   }
 
   close(): void {
     this.#closed = true;
+    clearInterval(this.#timer);
     for (const stop of this.#stop) stop();
+    this.#listeners.clear();
     this.#door.close();
   }
 }
 
-const ownAddresses = async () => doorAddresses(networkInterfaces(), await firstAddress());
+/**
+ * Whether an SSH server answers at this computer's own address. Windows does not ask its firewall
+ * about a connection from the same computer, so this says nothing about the rules.
+ */
+function answers(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host, port });
+    const done = (answer: boolean) => {
+      socket.destroy();
+      resolve(answer);
+    };
+    socket.setTimeout(answerMs, () => done(false));
+    socket.once("error", () => done(false));
+    socket.once("close", () => done(false));
+    // The door ends a connection that says nothing.
+    socket.write("SSH-2.0-Whaleshark\r\n");
+    let text = "";
+    socket.on("data", (chunk: Buffer) => {
+      text += chunk.toString("latin1");
+      if (text.length >= 8) done(text.startsWith("SSH-2.0-"));
+    });
+  });
+}

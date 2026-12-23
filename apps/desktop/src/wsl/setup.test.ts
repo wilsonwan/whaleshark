@@ -10,7 +10,8 @@ import { temporaryFolder } from "../ssh/test-support";
 import { LinuxHere } from "./local";
 import { linuxUser, newSystem, type LinuxSetupState } from "./setup";
 import { ids, registry, standInWindows } from "./test-support";
-import { askScript, elevatedScript, wslInstaller } from "./windows-part";
+import { askScript } from "./powershell";
+import { elevatedScript, wslInstaller } from "./windows-part";
 
 vi.mock("./windows-part", async (original) => {
   const real = await original<typeof import("./windows-part")>();

@@ -2,7 +2,7 @@ import type { PairedPhone } from "@whaleshark/protocol";
 import { Smartphone } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection";
-import { localMachine } from "../desktop";
+import { localMachine, usePhonesDoor } from "../desktop";
 import { useMachinesStore } from "../machines/context";
 import { agoText } from "../sessions";
 import { Button } from "../ui/Button";
@@ -124,6 +124,8 @@ export function Phones({
     source?.status ?? (() => nothing),
   );
   const { linux } = useDesktop();
+  const windows = linux && machine === localMachine ? linux.phones : undefined;
+  const door = usePhonesDoor(windows);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<PairedPhone>();
   const offline = status.status === "unavailable" && status.reason === "not-connected";
@@ -159,17 +161,27 @@ export function Phones({
           The phones could not be read. {status.message}
         </p>
       ) : null}
-      {linux && machine === localMachine ? (
-        <p className="text-small text-muted">
-          A phone cannot reach the server on this computer yet. It can reach a server on a Linux
-          computer.
+      {phones.length && door.problem && !adding ? (
+        <p role="alert" className="text-small text-error wrap-anywhere">
+          {door.problem}
         </p>
-      ) : (
-        <Button size="small" icon={<Smartphone />} onClick={() => setAdding(true)}>
-          Add a phone
-        </Button>
-      )}
-      {adding ? <PhoneDialog source={source} name={name} onClose={() => setAdding(false)} /> : null}
+      ) : null}
+      {phones.length && windows && !door.problem ? (
+        <p className="text-small text-muted">
+          They can connect only while Whaleshark is open on this computer.
+        </p>
+      ) : null}
+      <Button size="small" icon={<Smartphone />} onClick={() => setAdding(true)}>
+        Add a phone
+      </Button>
+      {adding ? (
+        <PhoneDialog
+          source={source}
+          name={name}
+          windows={windows && { phones: windows, step: door.step }}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
       {removing ? (
         <RemovePhone
           phone={removing}

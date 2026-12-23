@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { AskpassServer } from "./ssh/askpass-server";
 import { entry, helper, temporaryFolder } from "./ssh/test-support";
 import {
+  installLinuxPhonesBridge,
   installLogsBridge,
   installReleaseNotesBridge,
   installMicrophoneBridge,
@@ -13,6 +14,7 @@ import {
   type ServerIpc,
 } from "./server-bridge";
 import {
+  linuxPhonesChannels,
   microphoneDeniedChannel,
   openLogsChannel,
   releaseNotesChannel,
@@ -23,6 +25,7 @@ import {
 } from "./server-channels";
 import type { PageSink } from "./server-connection";
 import type { Machines } from "./ssh/machines";
+import type { PhonesState } from "./wsl/phones";
 
 type Listener = (event: unknown, ...args: unknown[]) => unknown;
 
@@ -38,7 +41,8 @@ function setup() {
     mainFrame,
     isDestroyed: () => false,
     send: vi.fn(),
-    on: (_event: "did-navigate", listener: () => void) => navigations.push(listener),
+    on: (_event: "did-navigate" | "render-process-gone", listener: () => void) =>
+      navigations.push(listener),
   };
   const window = { webContents, isDestroyed: () => false };
   let page: PageSink | undefined;
@@ -436,6 +440,45 @@ test("only the main frame can ask for microphone denial without arguments", () =
   window.isDestroyed = () => true;
   expect(send(microphoneDeniedChannel, own)).toBeUndefined();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("only the main frame can open the way for phones, and it closes when the page goes", async () => {
+  const { ipc, window, send, own, webContents, navigations } = setup();
+  let tell!: (state: PhonesState) => void;
+  const phones = {
+    state: { open: false },
+    onChange: (listener: typeof tell) => {
+      tell = listener;
+      return () => {};
+    },
+    needs: vi.fn(async () => ({ permission: true })),
+    prepare: vi.fn(async () => ({ message: "No" })),
+    done: vi.fn(),
+  };
+  installLinuxPhonesBridge(ipc, window, phones);
+  const { state, changed, needs, prepare, done } = linuxPhonesChannels;
+  const other = { ...own, senderFrame: {} };
+  for (const channel of [state, needs, done]) expect(send(channel, other)).toBeUndefined();
+  expect(send(prepare, other, "public", true)).toBeUndefined();
+  expect(send(prepare, own, "private", true)).toBeUndefined();
+  expect(send(prepare, own, "public", "yes")).toBeUndefined();
+  expect(phones.needs).not.toHaveBeenCalled();
+  expect(phones.prepare).not.toHaveBeenCalled();
+  expect(phones.done).not.toHaveBeenCalled();
+
+  expect(send(state, own)).toEqual({ open: false });
+  expect(await send(needs, own)).toEqual({ permission: true });
+  expect(await send(prepare, own, "public", false)).toEqual({ message: "No" });
+  expect(phones.prepare).toHaveBeenCalledExactlyOnceWith({ network: "public", unblock: false });
+  send(done, own);
+  expect(phones.done).toHaveBeenCalledOnce();
+  navigations.at(-1)!();
+  expect(phones.done).toHaveBeenCalledTimes(2);
+
+  tell({ open: true });
+  window.isDestroyed = () => true;
+  tell({ open: false });
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(changed, { open: true });
 });
 
 test("only the main frame can open the logs folder, without arguments", async () => {

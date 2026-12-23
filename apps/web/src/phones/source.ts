@@ -7,6 +7,7 @@ import type {
   Params,
   Result,
 } from "@whaleshark/protocol";
+import type { DesktopPhones, DoorAgreement } from "../desktop";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
 import type { Reached } from "../machines/interface";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
@@ -23,7 +24,7 @@ export type PhonesStatus =
 /** Where a pairing is. All but `making`, `code`, `asked` and `let-in` are its end. */
 export type PairingStep =
   | { step: "making" }
-  | { step: "code"; code: PairingCode }
+  | { step: "code"; code: PairingCode; note?: string }
   | { step: "unavailable"; refusal: Omit<PairingRefusal, "state"> }
   | { step: "asked"; name: string; number: string }
   | { step: "let-in" | "connected" | "refused"; name: string }
@@ -38,13 +39,19 @@ export interface Pairing {
   close(): void;
 }
 
+export interface PairingWay {
+  /** The SSH server's. The server finds it when missing. */
+  port?: number;
+  /** Through this Windows computer. */
+  door?: { phones: Pick<DesktopPhones, "prepare" | "done">; agreement: DoorAgreement };
+}
+
 export interface PhonesSource {
   /** Shows sample data, with no server behind it. */
   sample: boolean;
   status(this: void): PhonesStatus;
   subscribe(this: void, listener: () => void): () => void;
-  /** `port` is the SSH server's. The server finds it when missing. */
-  pair(port?: number): Pairing;
+  pair(way?: PairingWay): Pairing;
   remove(id: string): Promise<Outcome<Result<"phones.remove">>>;
   close(): void;
 }
@@ -150,7 +157,7 @@ export function createPhonesSource(
     if (!seen) applyState(first);
   });
 
-  function pair(port?: number): Pairing {
+  function pair({ port, door }: PairingWay = {}): Pairing {
     const step = store<PairingStep>({ step: "making" });
     let number: number | undefined;
     let closed = false;
@@ -170,11 +177,17 @@ export function createPhonesSource(
     const cancel = (pairing: number) => void request("phones.cancel", { pairing });
     async function make() {
       if (connection === undefined) return finish({ step: "lost" });
-      const at = await reached().catch(() => undefined);
+      const opened = await door?.phones.prepare(door.agreement);
+      if (opened && "message" in opened) return finish({ step: "failed", message: opened.message });
+      const at = door ? undefined : await reached().catch(() => undefined);
       if (closed) return;
       const reply = await request(
         "phones.pair",
-        { ...(port !== undefined && { port }), ...(at && { reached: at }) },
+        {
+          ...(port !== undefined && { port }),
+          ...(at && { reached: at }),
+          ...(opened && { door: opened.door }),
+        },
         pairTimeoutMs,
       );
       if (closed) {
@@ -188,7 +201,7 @@ export function createPhonesSource(
       }
       const code = reply.value;
       number = code.pairing;
-      finish({ step: "code", code });
+      finish({ step: "code", code, ...(opened?.note && { note: opened.note }) });
       ends = setTimeout(() => {
         cancel(code.pairing);
         finish({ step: "expired" });
@@ -211,6 +224,7 @@ export function createPhonesSource(
         closed = true;
         clearTimeout(ends);
         pairings.delete(entry);
+        door?.phones.done();
         if (number !== undefined && running.has(step.get().step)) cancel(number);
       },
     };

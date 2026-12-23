@@ -216,15 +216,14 @@ test("one main button and a quiet one show, and the rest is under Details", asyn
   ]);
 });
 
-test("Connections says what happens when the app closes, and that no phone can come in", async () => {
+test("Connections says what happens when the app closes, and offers to add a phone", async () => {
   setup(connectedState(1), { systems: [ubuntu, debian] });
   await flush();
   openConnections();
   const row = within(await screen.findByRole("group", { name: "This computer" }));
-  expect(await row.findByText(/phone cannot reach the server on this computer yet/)).toBeTruthy();
+  expect(await row.findByRole("button", { name: "Add a phone" })).toBeTruthy();
   expect(row.getByText(/agents that are working finish first/)).toBeTruthy();
   expect(row.getByRole("combobox", { name: "Linux system" })).toBeTruthy();
-  expect(row.queryByRole("button", { name: "Add a phone" })).toBeNull();
   expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
   expect(screen.getByText(/open the pages that programs in Linux serve/)).toBeTruthy();
   expect(screen.queryByText(/SSH forwarding rules/)).toBeNull();

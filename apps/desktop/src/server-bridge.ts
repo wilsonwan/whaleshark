@@ -10,6 +10,7 @@ import {
   openLogsChannel,
   releaseNotesChannel,
   linuxChannels,
+  linuxPhonesChannels,
   mcpSignInChannels,
   setupChannels,
   machinesChannels,
@@ -17,6 +18,7 @@ import {
   serverChannels,
 } from "./server-channels";
 import type { LinuxHere } from "./wsl/local";
+import type { LinuxPhones } from "./wsl/phones";
 import type { MachineServers, Machines } from "./ssh/machines";
 import { fromOwnPage, type PageWindow } from "./window-controls";
 
@@ -178,6 +180,40 @@ export function installLinuxBridge(
   linux.onChange((state) => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed())
       window.webContents.send(linuxChannels.changed, state);
+  });
+}
+
+interface PhonesWindow extends BridgedWindow {
+  webContents: BridgedWindow["webContents"] & {
+    on(event: "did-navigate" | "render-process-gone", listener: () => void): unknown;
+  };
+}
+
+export function installLinuxPhonesBridge(
+  ipc: ServerIpc,
+  window: PhonesWindow,
+  phones: Pick<LinuxPhones, "state" | "onChange" | "needs" | "prepare" | "done">,
+) {
+  const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
+    !window.isDestroyed() && fromOwnPage(window, event);
+  const { state, changed, needs, prepare, done } = linuxPhonesChannels;
+  ipc.handle(state, (event) => (own(event) ? phones.state : undefined));
+  ipc.handle(needs, (event) => (own(event) ? phones.needs() : undefined));
+  ipc.handle(prepare, (event, network, unblock) =>
+    own(event) &&
+    (network === undefined || network === "public" || network === "organisation") &&
+    typeof unblock === "boolean"
+      ? phones.prepare({ network, unblock })
+      : undefined,
+  );
+  ipc.on(done, (event) => {
+    if (own(event)) phones.done();
+  });
+  for (const gone of ["did-navigate", "render-process-gone"] as const)
+    window.webContents.on(gone, () => phones.done());
+  phones.onChange((next) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send(changed, next);
   });
 }
 

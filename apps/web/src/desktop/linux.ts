@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { callable } from "./callable";
+import { readPhones, type DesktopPhones } from "./linux-phones";
 
 /** Putting Linux on this Windows computer, while that goes on or after it failed. */
 export type LinuxSetup =
@@ -29,6 +30,7 @@ export interface DesktopLinux {
   setUp(): void;
   /** Whether Windows restarts. */
   restartWindows(): Promise<boolean>;
+  phones?: DesktopPhones;
 }
 
 const none: LinuxState = { systems: [], chosen: null };
@@ -96,7 +98,9 @@ export function readLinux(value: unknown): DesktopLinux | undefined {
     Promise.resolve()
       .then(ask)
       .catch(() => null);
+  const phones = readPhones(source.phones);
   return {
+    ...(phones && { phones }),
     state: async () => readState(await answer(() => state())),
     onChange: (listener) => {
       const off: unknown = onChange((next: unknown) => listener(readState(next)));

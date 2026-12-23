@@ -6,6 +6,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import {
   browserChannels,
   linuxChannels,
+  linuxPhonesChannels,
   mcpSignInChannels,
   setupChannels,
   machinesChannels,
@@ -122,6 +123,14 @@ contextBridge.exposeInMainWorld("whaleshark", {
       setUp: () => ipcRenderer.send(linuxChannels.setUp),
       restartWindows: () => ipcRenderer.invoke(linuxChannels.restartWindows),
       enableSystemd: () => ipcRenderer.invoke(setupChannels.action, "enableSystemd", "local"),
+      phones: {
+        state: () => ipcRenderer.invoke(linuxPhonesChannels.state),
+        onChange: (listener: unknown) => listen(linuxPhonesChannels.changed, listener),
+        needs: () => ipcRenderer.invoke(linuxPhonesChannels.needs),
+        prepare: (network: unknown, unblock: unknown) =>
+          ipcRenderer.invoke(linuxPhonesChannels.prepare, network, unblock),
+        done: () => ipcRenderer.send(linuxPhonesChannels.done),
+      },
     },
   }),
   releaseNotes: { read: () => ipcRenderer.invoke(releaseNotesChannel) },

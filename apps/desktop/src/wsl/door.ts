@@ -6,6 +6,10 @@ import { appStream } from "../browser/streams";
 export const doorPort = 28222;
 /** As many as the SSH server behind it takes. */
 const maxConnections = 32;
+/** One computer of the network then cannot keep the phones out. */
+const maxPerAddress = 8;
+/** The SSH server ends a connection that did not sign in, but it cannot see one that says nothing. */
+const silentMs = 5_000;
 
 export type DoorState = "closed" | "opening" | "open" | "port-taken" | "failed";
 
@@ -13,6 +17,8 @@ export interface DoorOptions {
   /** Undefined while the server in Linux is not connected. */
   through: () => ((endpoint: ForwardEndpoint) => ForwardHandle) | undefined;
   port?: number;
+  /** The addresses of this computer that phones were given. A connection to another one ends. */
+  own: () => readonly string[];
   log: (line: string) => void;
 }
 
@@ -20,7 +26,7 @@ export interface DoorOptions {
 export class Door {
   #options: DoorOptions;
   #server?: Server;
-  #sockets = new Set<Socket>();
+  #sockets = new Map<Socket, string>();
   #opening?: Promise<DoorState>;
   state: DoorState = "closed";
 
@@ -63,7 +69,7 @@ export class Door {
     if (this.state === "open") this.#options.log("The door for phones is closed");
     this.state = "closed";
     server?.close();
-    for (const socket of this.#sockets) socket.destroy();
+    for (const socket of this.#sockets.keys()) socket.destroy();
   }
 
   get port(): number | undefined {
@@ -74,13 +80,23 @@ export class Door {
   #take(socket: Socket): void {
     const through = this.#options.through();
     socket.on("error", () => socket.destroy());
-    if (!through) {
+    const from = socket.remoteAddress ?? "";
+    const taken = [...this.#sockets.values()].filter((address) => address === from).length;
+    if (
+      !through ||
+      taken >= maxPerAddress ||
+      !this.#options.own().includes(socket.localAddress ?? "")
+    ) {
       socket.destroy();
       return;
     }
     const abort = new AbortController();
-    this.#sockets.add(socket);
+    this.#sockets.set(socket, from);
+    const silent = setTimeout(() => {
+      if (socket.bytesRead === 0) socket.destroy();
+    }, silentMs);
     socket.once("close", () => {
+      clearTimeout(silent);
       this.#sockets.delete(socket);
       abort.abort();
     });
