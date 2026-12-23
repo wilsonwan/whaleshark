@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { McpHttpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -26,7 +26,7 @@ import {
   waitForOpenRequests,
   waitForState,
 } from "./test-session-server.ts";
-import type { ServerProcess } from "./test-support.ts";
+import { storedFiles, type ServerProcess } from "./test-support.ts";
 import { turnStoppedText } from "./tools/calls.ts";
 import { FakeSink } from "./tools/test-sink.ts";
 
@@ -83,13 +83,11 @@ async function received(server: ServerProcess, session: string) {
 function checkFiles(server: ServerProcess, needles: string[]) {
   const clean = (bytes: Buffer) => needles.every((needle) => !bytes.includes(needle));
   for (const folder of [dataDir, home]) {
-    const paths = readdirSync(folder, { recursive: true, encoding: "utf8" })
-      .map((name) => join(folder, name))
-      .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
-    expect(paths.length).toBeGreaterThan(0);
-    for (const path of paths) {
+    const files = storedFiles(folder);
+    expect(files.length).toBeGreaterThan(0);
+    for (const { path, bytes } of files) {
       expect(clean(Buffer.from(path))).toBe(true);
-      expect(clean(readFileSync(path))).toBe(true);
+      expect(clean(bytes)).toBe(true);
     }
   }
   expect(clean(Buffer.from(server.stdout() + server.stderr()))).toBe(true);

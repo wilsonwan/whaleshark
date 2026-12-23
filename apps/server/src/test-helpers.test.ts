@@ -1,5 +1,6 @@
-import { EventEmitter } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -9,6 +10,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { AgentProcess, killGraceMs } from "./agent-process.ts";
 import { finishWork } from "./server.ts";
 import { MemoryProcesses, TestClock } from "./test-sessions.ts";
+import { storedFiles } from "./test-support.ts";
 
 const folders: string[] = [];
 
@@ -189,4 +191,41 @@ test("AgentProcess close yields to timers when the child closed before its proce
   } finally {
     spy.mockRestore();
   }
+});
+
+test("storedFiles gives every file that stays, while others come and go", async () => {
+  const folder = tempFolder("ws-stored-");
+  mkdirSync(join(folder, "inner"));
+  writeFileSync(join(folder, "top"), "one");
+  writeFileSync(join(folder, "inner", "deep"), "two");
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const { mkdirSync, rmSync, writeFileSync } = require("node:fs");
+      process.stdout.write("ready");
+      for (;;) {
+        mkdirSync("passing");
+        for (let i = 0; i < 20; i++) writeFileSync("passing/" + i, "three");
+        rmSync("passing", { recursive: true });
+      }`,
+    ],
+    { cwd: folder, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const closed = once(child, "close");
+  try {
+    await once(child.stdout, "data");
+    for (let i = 0; i < 300; i++) {
+      const found = new Map(storedFiles(folder).map(({ path, bytes }) => [path, String(bytes)]));
+      expect(found.get(join(folder, "top"))).toBe("one");
+      expect(found.get(join(folder, "inner", "deep"))).toBe("two");
+    }
+  } finally {
+    child.kill("SIGKILL");
+    await closed;
+  }
+});
+
+test("storedFiles gives nothing for a folder that is not there", () => {
+  expect(storedFiles(join(tempFolder("ws-stored-"), "missing"))).toEqual([]);
 });

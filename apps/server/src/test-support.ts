@@ -295,6 +295,31 @@ export async function withTimeout<T>(promise: Promise<T>, ms: number, what: stri
   }
 }
 
+function ifPresent<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Every file below the folders, with its content. A running server may remove a file during the
+ * reading: that one is left out. A stop removes files too, so a test that looks for a value nobody
+ * may keep reads both before and after the stop.
+ */
+export function storedFiles(...folders: string[]): { path: string; bytes: Buffer }[] {
+  return folders.flatMap((folder) =>
+    (ifPresent(() => readdirSync(folder, { withFileTypes: true })) ?? []).flatMap((entry) => {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) return storedFiles(path);
+      const bytes = entry.isFile() ? ifPresent(() => readFileSync(path)) : undefined;
+      return bytes ? [{ path, bytes }] : [];
+    }),
+  );
+}
+
 /** A connected client. Rejects when the connection fails. */
 export function connectClient(path: string): Promise<Socket> {
   return new Promise((resolve, reject) => {

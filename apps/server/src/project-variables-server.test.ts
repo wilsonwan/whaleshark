@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join, relative } from "node:path";
 import type { AgentVariable } from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -21,7 +21,7 @@ import {
   waitForState,
   waitUntilGone,
 } from "./test-session-server.ts";
-import type { ProtocolClient, ServerProcess } from "./test-support.ts";
+import { storedFiles, type ProtocolClient, type ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -49,19 +49,10 @@ const closedLine = (session: string, owner: "agent" | "project") =>
     `Closed the agent of session ${session}: the environment variables of its ${owner} changed`,
   );
 
-function contentsIfPresent(path: string) {
-  try {
-    return lstatSync(path).isFile() ? readFileSync(path) : undefined;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
 function storedFilesWith(value: string) {
-  return readdirSync(dataDir, { recursive: true, encoding: "utf8" }).filter(
-    (file) => contentsIfPresent(join(dataDir, file))?.includes(value) === true,
-  );
+  return storedFiles(dataDir)
+    .filter(({ bytes }) => bytes.includes(value))
+    .map(({ path }) => relative(dataDir, path));
 }
 
 async function newProject(client: ProtocolClient) {

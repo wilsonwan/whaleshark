@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import {
   agentFieldsFeature,
   agentPreferencesSaveExample,
@@ -25,7 +25,7 @@ import {
   turn,
   useSessionServers,
 } from "./test-session-server.ts";
-import { RawClient, type ProtocolClient } from "./test-support.ts";
+import { RawClient, storedFiles, type ProtocolClient } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 30000 });
 useSessionServers();
@@ -39,10 +39,9 @@ async function variables(client: ProtocolClient) {
 }
 
 function storedFilesWith(value: string) {
-  return readdirSync(dataDir, { recursive: true, encoding: "utf8" }).filter((file) => {
-    const path = join(dataDir, file);
-    return lstatSync(path).isFile() && readFileSync(path).includes(value);
-  });
+  return storedFiles(dataDir)
+    .filter(({ bytes }) => bytes.includes(value))
+    .map(({ path }) => relative(dataDir, path));
 }
 
 test("a secret value goes only to its private file, and the app gets back its name alone; removing or unticking it deletes its file, and a plain value then lives in the settings", async () => {

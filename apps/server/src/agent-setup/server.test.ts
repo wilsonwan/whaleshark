@@ -1,12 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  chmodSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -21,7 +14,7 @@ import {
   useSessionServers,
   waitUntilGone,
 } from "../test-session-server.ts";
-import { connectProtocolClient, type ProtocolClient } from "../test-support.ts";
+import { connectProtocolClient, storedFiles, type ProtocolClient } from "../test-support.ts";
 
 vi.setConfig({ testTimeout: 30000 });
 useSessionServers();
@@ -67,10 +60,8 @@ async function finished(peer: ProtocolClient, id: string) {
 }
 
 function noMarker() {
-  for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
-    if (file.isFile())
-      expect(readFileSync(join(file.parentPath, file.name)).includes(marker)).toBe(false);
-  }
+  const kept = storedFiles(dataDir).filter(({ bytes }) => bytes.includes(marker));
+  expect(kept.map(({ path }) => path)).toEqual([]);
 }
 
 test("sign-in stays with its starter, submits one line, hides an echoed key and leaves no transcript", async () => {

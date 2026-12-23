@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -35,7 +35,7 @@ import {
   waitForState,
   type RequestItem,
 } from "../test-session-server.ts";
-import { type ProtocolClient, type ServerProcess } from "../test-support.ts";
+import { storedFiles, type ProtocolClient, type ServerProcess } from "../test-support.ts";
 import { stoppingText } from "./calls.ts";
 import { secretMark } from "../given-secrets.ts";
 import { FakeSink } from "./test-sink.ts";
@@ -134,19 +134,10 @@ async function endedOnce(name = secretTool): Promise<string> {
   return outcome as string;
 }
 
-function filesUnder(folder: string): string[] {
-  return readdirSync(folder, { recursive: true, encoding: "utf8" })
-    .map((name) => join(folder, name))
-    .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true);
-}
-
 function holding(needles: readonly Buffer[]): { found: string[]; read: number } {
-  const paths = [...filesUnder(dataDir), ...filesUnder(home)];
-  const found = paths.filter((path) => {
-    const bytes = readFileSync(path);
-    return needles.some((needle) => bytes.includes(needle));
-  });
-  return { found, read: paths.length };
+  const files = storedFiles(dataDir, home);
+  const found = files.filter(({ bytes }) => needles.some((needle) => bytes.includes(needle)));
+  return { found: found.map(({ path }) => path), read: files.length };
 }
 
 describe("the secret scripts", () => {
