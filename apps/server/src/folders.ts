@@ -294,10 +294,15 @@ export class Folders {
     );
   }
 
-  checkCloneParent(path: string, name: string, temporary: string) {
-    return this.#limited("Checking the clone destination", (abandon) =>
-      this.#checkParent(path, name, [temporary + "/template"], abandon),
-    );
+  /**
+   * Checks where a clone goes. Without a path that is the folder for new projects, which is made
+   * when it is missing.
+   */
+  checkCloneParent(path: string | undefined, name: string, temporary: string) {
+    return this.#limited("Checking the clone destination", async (abandon) => {
+      if (path === undefined) await this.#makeProjectsFolder(abandon);
+      return this.#checkParent(path ?? newProjectsFolder, name, [temporary + "/template"], abandon);
+    });
   }
 
   /**

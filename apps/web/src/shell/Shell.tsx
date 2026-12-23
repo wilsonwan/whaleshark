@@ -5,6 +5,7 @@ import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge, type ForgeNavigation } from "../forge";
 import { SchedulesView } from "../schedules/SchedulesView";
+import { AllCloneNotices } from "../projects";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals";
 import { WorktreeDialogs } from "../worktrees/SessionWorktree";
@@ -358,6 +359,9 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       </div>
       <SidebarNavigation view={view} />
       <SessionLists fallbackFocus={() => search.current} />
+      <div className="mx-2 flex max-h-72 shrink-0 flex-col gap-2 overflow-y-auto not-empty:mb-2">
+        <AllCloneNotices />
+      </div>
       <NewerServerNotice />
       <UpdateNotice />
       <JoinedNotice />
@@ -553,6 +557,13 @@ export function Shell({
           !sidebar && "pl-2",
         )}
       >
+        {!sidebar && (
+          <SourceProvider source={directory ?? scope}>
+            <div className="flex max-h-72 shrink-0 flex-col gap-2 overflow-y-auto not-empty:mb-2">
+              <AllCloneNotices className="sheet bg-sheet" />
+            </div>
+          </SourceProvider>
+        )}
         {settings === null && <AwayBar className="sheet mb-2 bg-sheet" drags={desktop} />}
         <div className="relative flex min-h-0 flex-1">
           <main

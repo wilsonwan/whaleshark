@@ -1,5 +1,5 @@
 import { Check, FolderOpen, FolderPlus, GitBranch } from "lucide-react";
-import { useOffersNewFolder, useStartsWithNewFolder } from "../projects";
+import { CloneNotices, useOffersNewFolder, useStartsWithNewFolder } from "../projects";
 import type { Project } from "../sessions";
 import { openAddProject } from "../shell";
 import type { GitFolderChoice } from "./git-folders";
@@ -50,6 +50,7 @@ export function ProjectStep({
           ))}
         </ul>
       )}
+      <CloneNotices />
       <GitFolderList choice={choice} computer={computer} disabled={adding} />
       {failures.length > 0 && (
         <div role="alert" className="flex flex-col gap-1 text-small text-error">
@@ -68,8 +69,8 @@ export function ProjectStep({
         <Button icon={<FolderOpen />} onClick={() => openAddProject("start", machine, "existing")}>
           Another folder
         </Button>
-        <Button icon={<GitBranch />} onClick={() => openAddProject("start", machine, "clone")}>
-          Clone from GitHub
+        <Button icon={<GitBranch />} onClick={() => openAddProject("start", machine, "github")}>
+          From GitHub
         </Button>
         {offersNew && !startsNew && newFolder}
       </div>

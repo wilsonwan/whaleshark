@@ -94,6 +94,7 @@ const own: Record<string, LucideIcon> = {
   "help.report": Bug,
   "update.check": RefreshCw,
   "project.add": FolderPlus,
+  "project.github": GitBranch,
   "schedules.open": CalendarClock,
   "bots.open": Bot,
   "session.new": Plus,

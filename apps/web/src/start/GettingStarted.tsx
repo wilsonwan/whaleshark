@@ -4,10 +4,9 @@ import { newSessionKey } from "../composer/drafts";
 import { ConnectionNotice, useDesktop } from "../connection";
 import { localMachine, useLinux } from "../desktop";
 import { type GitSource, useGitSource } from "../git";
-import { GitHubSignInHost } from "../github";
+import { GitHubSignInHost, GitHubStep, usePlaces } from "../github";
 import { GuideLink } from "../help";
 import { closeStart, currentView, showView, useHistory } from "../history";
-import { inSentence, useMachineName } from "../machines";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines } from "../machines/context";
 import { memoryFor, selectTarget } from "../new-session/memory";
@@ -21,7 +20,6 @@ import { useStartAgent } from "./agent";
 import { ComputerStep, type ServerStanding } from "./ComputerStep";
 import { useGitFolders } from "./git-folders";
 import { useGitHubAccount } from "./github";
-import { GitHubStep } from "./GitHubStep";
 import { LookStep } from "./LookStep";
 import { NotificationStep } from "./NotificationStep";
 import { PermissionStep } from "./PermissionStep";
@@ -110,16 +108,6 @@ function useStanding(): ServerStanding {
   const { state } = connection;
   if (state.state === "connected") return connection.live ? "running" : "stopped";
   return state.state === "connecting" && !state.starting ? "checking" : "stopped";
-}
-
-/** The source's computer, and where a command for it has to be typed. */
-function usePlaces(machine: string | undefined) {
-  const name = inSentence(useMachineName() ?? "this computer");
-  const { linux } = useDesktop();
-  const { systems, chosen } = useLinux(linux);
-  if (machine !== localMachine) return { computer: name, terminal: name };
-  const system = systems.find(({ id }) => id === chosen)?.name ?? "Linux";
-  return { computer: "this computer", terminal: linux ? system : "this computer" };
 }
 
 function Sheet({

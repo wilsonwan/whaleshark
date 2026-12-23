@@ -1,5 +1,6 @@
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
+import { gitHubRepositoriesFeature } from "./github-repositories.ts";
 import type { Hello } from "./messages.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 
@@ -35,6 +36,7 @@ export const supportedFeatures: readonly string[] = [
   newFolderFeature,
   otherComputersFeature,
   gitFoldersFeature,
+  gitHubRepositoriesFeature,
 ];
 
 /**
@@ -70,6 +72,8 @@ export const androidAppName = "whaleshark-android";
  * folder of a new project with `projects.create`. `other-computers`: it tells how other devices reach
  * its computer and carries requests for access, with the `computers.*` and `access.*` methods and
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
+ * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
+ * `projects.repositories`, and `projects.clone` chooses the folder.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -97,6 +101,7 @@ export const serverFeatures: readonly string[] = [
   newFolderFeature,
   otherComputersFeature,
   gitFoldersFeature,
+  gitHubRepositoriesFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

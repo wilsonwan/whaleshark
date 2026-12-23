@@ -4,6 +4,7 @@ import { listRuns, readRun, runBranch } from "./forge-github-runs.ts";
 import { GitHubItems, gitHubItem } from "./forge-github-items.ts";
 import { ForgeCache } from "./forge-cache.ts";
 import { changedFiles, filesEndpoint, findDiff } from "./forge-github-files.ts";
+import { GitHubRepositories } from "./forge-github-repositories.ts";
 import { GitHubPullWrites } from "./forge-github-pull-writes.ts";
 import {
   address,
@@ -16,7 +17,7 @@ import {
   text,
   unreadable,
 } from "./forge-github-fields.ts";
-import { errorCode, isBranchName } from "@whaleshark/protocol";
+import { errorCode, isBranchName, type ParsedParams } from "@whaleshark/protocol";
 import type {
   Account,
   Check,
@@ -118,6 +119,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
   #clock: GhOptions["clock"];
   #account = new MinuteCache<Account>();
   #items: GitHubItems;
+  #repositories: GitHubRepositories;
 
   constructor(options: GhOptions) {
     super(
@@ -126,12 +128,14 @@ export class GitHub extends GitHubPullWrites implements Forge {
         onRateLimit: (reason) => this.cache.rateLimited(reason),
         onSignedOut: (reason) => {
           this.#account.clear();
+          this.#repositories.clear();
           this.cache.signedInAs(undefined, reason);
         },
       }),
     );
     this.cache = new ForgeCache(options.clock, () => this.runner.checkLimit());
     this.#clock = options.clock;
+    this.#repositories = new GitHubRepositories(this.runner, options.clock);
     this.#items = new GitHubItems(this.runner, options.clock, (...args) =>
       this.fullChecks(...args),
     );
@@ -155,6 +159,15 @@ export class GitHub extends GitHubPullWrites implements Forge {
     return { host: "github.com", owner, name };
   }
 
+  listRepositories(params: ParsedParams<"forge.repositories">, request: ForgeRequest) {
+    return this.#repositories.list(params, request);
+  }
+
+  /** See `GhRunner.cloneTool`. */
+  cloneTool(request: ForgeRequest) {
+    return this.runner.cloneTool(request);
+  }
+
   account(request: ForgeRequest, refresh = false): Promise<Account> {
     return this.runner.withinDeadline(request, (signal) =>
       this.#account.get(
@@ -162,7 +175,11 @@ export class GitHub extends GitHubPullWrites implements Forge {
         signal,
         (shared) => this.#readAccount({ ...request, signal: shared }),
         refresh,
-        (value) => this.cache.signedInAs(value.state === "signed-in" ? value.login : undefined),
+        (value) => {
+          const login = value.state === "signed-in" ? value.login : undefined;
+          if (login === undefined || login !== this.cache.login) this.#repositories.clear();
+          this.cache.signedInAs(login);
+        },
       ),
     );
   }

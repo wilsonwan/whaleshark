@@ -1508,6 +1508,36 @@ const projectsIcon = {
   ],
 };
 
+const forgeRepositories = {
+  params: [
+    { forge: "github" },
+    { forge: "github", refresh: true },
+    { forge: "github", cursor: "2" },
+    { forge: "github", query: "tide tables" },
+  ],
+  result: [
+    {
+      repositories: [
+        {
+          owner: "ada",
+          name: "tide-tables",
+          private: true,
+          description: "High and low water for the whole coast",
+        },
+        { owner: "harbour-works", name: "buoy.js", private: false, description: "" },
+      ],
+      next: "2",
+      complete: true,
+    },
+    { repositories: [], next: null, complete: false },
+  ],
+};
+
+const projectsRepositories = {
+  params: [{}],
+  result: [{ projects: [{ project: apiId, owner: "ada", name: "tide-tables" }] }, { projects: [] }],
+};
+
 const cloneId = "246811cc-340b-44c3-a90a-0281ec370647";
 const cloneSource = { url: "git@example.org:ada/api.git", parent: "/home/ada/code", name: "api" };
 const runningClone = {
@@ -1539,7 +1569,10 @@ const cloneStates = [
     ],
   },
 ];
-const projectsClone = { params: [cloneSource], result: [{ clone: cloneId }] };
+const projectsClone = {
+  params: [cloneSource, { url: cloneSource.url }],
+  result: [{ clone: cloneId }],
+};
 const clonesSubscribe = { params: [{}], result: cloneStates };
 const clonesCancel = { params: [{ clone: cloneId }], result: [{}] };
 
@@ -5107,6 +5140,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("folders.repositories", 215, foldersRepositories.params),
     ...requests("server.activity", 216, serverActivity.params),
     ...requests("projects.clone", 225, projectsClone.params),
+    ...requests("forge.repositories", 205, forgeRepositories.params),
+    ...requests("projects.repositories", 224, projectsRepositories.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
@@ -5260,6 +5295,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(215, foldersRepositories.result),
     ...replies(216, serverActivity.result),
     ...replies(225, projectsClone.result),
+    ...replies(205, forgeRepositories.result),
+    ...replies(224, projectsRepositories.result),
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
@@ -6251,6 +6288,8 @@ export const methodExamples: Record<
   "projects.create": projectsCreate,
   "folders.repositories": foldersRepositories,
   "server.activity": serverActivity,
+  "forge.repositories": forgeRepositories,
+  "projects.repositories": projectsRepositories,
   "projects.clone": projectsClone,
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,

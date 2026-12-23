@@ -86,12 +86,33 @@ A project is a folder that agents work in, on the computer with the server.
   from the start.
 - **Another folder** takes a folder that is already there. On Windows, **Choose a Windows folder…** in
   the next window takes one that you see in File Explorer. Agents and Git are much slower there than
-  in a folder in Linux, so **Clone from GitHub** is the better start for a big project.
-- **Clone from GitHub** gets a copy from GitHub or any other Git address.
+  in a folder in Linux, so **From GitHub** is the better start for a big project.
+- **From GitHub** gets a copy of a repository. See [Add a project from GitHub](#add-a-project-from-github).
 
 The agent can change the files in this folder. Use Git, or keep a copy, so that you can go back.
 
 Then press **Start**.
+
+## Add a project from GitHub
+
+Press **Add project**, then **From GitHub**. You also find it in the project choice of **New session**,
+and in the command search under "github" or "clone".
+
+- The list shows your repositories and those of the organisations and people you work with, the last
+  changed first. Type to search all of them. Press one to clone it.
+- To get any other repository, paste its address, or write `owner/name`, and press **Clone**. The
+  address of a file or a pull request works too, and so does one from another Git host.
+- A repository that is **Already a project** opens in place of a second copy.
+- If you are not signed in to GitHub, press **Sign in** there. A public repository needs no sign-in
+  when you paste its address.
+
+The copy goes into the folder `projects` in your home folder. Open **Where** to choose another folder
+or name first. You can close the window while it is cloned: the sidebar shows how far it is, with
+**Cancel**, and says why if it fails, with **Try again**. When it is done, the project is chosen for
+your next session.
+
+A private repository is cloned with the GitHub sign-in of that computer. If GitHub's tool there is
+set to SSH, your SSH key is used.
 
 ## Start a session
 

@@ -142,7 +142,7 @@ test("the session row, the project picker and the projects page show each projec
   expect(iconIn(picker)).toBe(picture);
   await user.click(picker);
   const options = await screen.findAllByRole("option");
-  expect(options.map(iconIn)).toEqual([picture, "O"]);
+  expect(options.slice(0, 2).map(iconIn)).toEqual([picture, "O"]);
   await user.click(options[1]!);
   expect(iconIn(picker)).toBe("O");
 

@@ -290,6 +290,15 @@ export function routed(
         return ok({ ...qualify(reply.value), entries: reply.value.entries.map(qualify) });
       }),
     findGitFolders: (machine, place) => call(machine, (source) => source.findGitFolders(place)),
+    listRepositories: (machine, params) =>
+      call(machine, (source) => source.listRepositories(params)),
+    projectRepositories: (machine) =>
+      call(machine, async (source, { translate }) => {
+        const found = await source.projectRepositories();
+        return found.ok
+          ? ok(found.value.map((entry) => ({ ...entry, project: translate.key(entry.project) })))
+          : found;
+      }),
     titleApiState: (machine) => call(machine, (source) => source.titleApiState()),
     checkTitleApi: (machine, params) => call(machine, (source) => source.checkTitleApi(params)),
     setTitleKey: (machine, params) => call(machine, (source) => source.setTitleKey(params)),
@@ -370,6 +379,8 @@ export function bind(source: Explicit, machine: string): SessionSource {
     readRecording: (id) => source.readRecording(machine, id),
     listFolder: (params) => source.listFolder(machine, params),
     findGitFolders: (place) => source.findGitFolders(machine, place),
+    listRepositories: (params) => source.listRepositories(machine, params),
+    projectRepositories: () => source.projectRepositories(machine),
     addProject: (path) => source.addProject(machine, path),
     createProject: (input) => source.createProject(machine, input),
     updateSettings: (change) => source.updateSettings(machine, change),

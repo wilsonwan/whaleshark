@@ -1,3 +1,4 @@
+import { GitBranch } from "lucide-react";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { ProjectIcon } from "../projects/ProjectIcon";
@@ -121,6 +122,9 @@ function useRetryInputs(
     ],
   );
 }
+
+/** The choice that adds a project, among the ids of projects. */
+const fromGitHub = "from-github";
 
 const notReadyText = "The session could not start yet.";
 
@@ -449,14 +453,26 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                       <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
                     )
                   }
-                  items={projects.map((entry) => ({
-                    value: entry.id,
-                    label: entry.name,
-                    icon: <ProjectIcon project={entry.id} name={entry.name} />,
-                  }))}
+                  items={[
+                    ...projects.map((entry) => ({
+                      value: entry.id,
+                      label: entry.name,
+                      icon: <ProjectIcon project={entry.id} name={entry.name} />,
+                    })),
+                    {
+                      value: fromGitHub,
+                      label: "From GitHub",
+                      icon: <GitBranch />,
+                      group: "Add a project",
+                    },
+                  ]}
                   disabled={starting}
                   value={project}
-                  onValueChange={(id) => remember({ project: id })}
+                  onValueChange={(id) =>
+                    id === fromGitHub
+                      ? openAddProject("elsewhere", target?.id, "github")
+                      : remember({ project: id })
+                  }
                 />
               </div>
             )}
@@ -464,13 +480,19 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             {source.forMachine && !target ? (
               <p className="px-3 text-small text-muted">Choose a connection to start a session.</p>
             ) : !live ? null : projects.length === 0 ? (
-              <div className="flex items-center gap-3 px-3 text-small text-muted">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-small text-muted">
                 <span>
                   {target
                     ? "Add a project on " + inSentence(target.name) + " to start a session"
                     : "Add a project to start a session"}
                 </span>
                 <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>
+                <Button
+                  icon={<GitBranch />}
+                  onClick={() => openAddProject("elsewhere", target?.id, "github")}
+                >
+                  From GitHub
+                </Button>
               </div>
             ) : (
               tree.controls

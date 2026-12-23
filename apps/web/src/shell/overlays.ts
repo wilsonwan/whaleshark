@@ -1,5 +1,5 @@
 import type { CleanupTarget } from "../worktrees/cleanup";
-import type { SessionSource, CloneInput } from "../sessions";
+import type { SessionSource } from "../sessions";
 import { useSyncExternalStore } from "react";
 
 /*
@@ -30,7 +30,7 @@ export type SettingsPage =
 /** Where the Add project dialog was opened from. After Getting started, it returns there. */
 export type AddProjectFrom = "projects" | "elsewhere" | "start";
 
-export type AddProjectTab = "existing" | "clone" | "new";
+export type AddProjectTab = "existing" | "github" | "new";
 
 export interface Overlays {
   cleanup: CleanupTarget | null;
@@ -39,7 +39,6 @@ export interface Overlays {
   addTab?: AddProjectTab;
   addOpening?: number;
   revealSource?: SessionSource;
-  cloneReview?: { source: SessionSource; input: CloneInput };
   palette: boolean;
   fileMode: boolean;
   /** The settings page shown, or null when the settings window is closed. */
@@ -249,20 +248,6 @@ export function resetOverlays() {
   returnFocus = null;
   focusNext = null;
   publish(closed);
-}
-
-export function reviewClone({ url, parent, name }: CloneInput, source: SessionSource) {
-  publish({
-    ...closed,
-    addProject: "projects",
-    addOpening: ++opening,
-    addMachine: source.machineId,
-    cloneReview: { source, input: { url, parent, name } },
-  });
-}
-
-export function clearCloneReview() {
-  if (current.cloneReview) publish({ ...current, cloneReview: undefined });
 }
 
 /** Closes what is open and puts the focus where it points, not back where it was. */

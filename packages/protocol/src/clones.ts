@@ -128,8 +128,17 @@ const snapshot = z.object({
 const id = z.object({ clone: z.uuid() });
 const empty = z.object({});
 export const cloneMethods = {
+  /**
+    Without `parent` the folder goes into `newProjectsFolder`, which is made when it is missing.
+    Without `name` it gets the repository's name, or the first of `name-2`, `name-3` and so on that
+    is free. Only for servers with the feature `github-repositories`; others need both.
+  */
   "projects.clone": {
-    params: z.object({ url: z.string(), parent: clientPathSchema, name: folderNameSchema }),
+    params: z.object({
+      url: z.string(),
+      parent: clientPathSchema.optional(),
+      name: folderNameSchema.optional(),
+    }),
     result: id,
   },
   "clones.subscribe": { params: empty, result: snapshot },

@@ -1,4 +1,6 @@
 import {
+  cloneAddress,
+  cloneFolderName,
   entryPath,
   maxEndedClones,
   maxRunningClones,
@@ -13,7 +15,7 @@ type Running = Extract<Clone, { state: "running" }>;
 type Ended = Exclude<Clone, Running>;
 
 interface CloneFolders {
-  checkProjectFolder(path: string): Outcome<string>;
+  checkParent(path?: string): Outcome<string>;
   occupied(path: string): boolean;
   checkout(parent: string, name: string): boolean;
 }
@@ -51,6 +53,16 @@ export function mockClones(folders: CloneFolders, directoryFull: () => boolean) 
   }
   publish();
 
+  const taken = (path: string) =>
+    folders.occupied(path) ||
+    [...running.values()].some((job) => entryPath(job.parent, job.name) === path);
+
+  function freeName(parent: string, name: string) {
+    let free = name;
+    for (let count = 2; taken(entryPath(parent, free)); count++) free = `${name}-${count}`;
+    return free;
+  }
+
   async function start(
     values: CloneInput,
     add: SessionSource["addProject"],
@@ -61,9 +73,12 @@ export function mockClones(folders: CloneFolders, directoryFull: () => boolean) 
         checked.urlError ?? checked.nameError ?? checked.parentError!,
         checked.urlError ? "invalid_url" : "invalid_params",
       );
-    const { url, name } = checked.input;
-    const parent = folders.checkProjectFolder(values.parent);
+    const { url } = checked.input;
+    const address = cloneAddress(url);
+    const script = "path" in address ? cloneFolderName(address.path) : "";
+    const parent = folders.checkParent(values.parent);
     if (!parent.ok) return parent;
+    const name = values.name ?? freeName(parent.value, script);
     const path = entryPath(parent.value, name);
     const id = crypto.randomUUID();
     const template = entryPath(parent.value, stagingPrefix + id + "/template");
@@ -71,10 +86,7 @@ export function mockClones(folders: CloneFolders, directoryFull: () => boolean) 
       return failed("The clone needs a shorter folder path.", "not_allowed");
     if (path.split("/").some(stagingFolder))
       return failed("Choose a destination outside temporary clone folders.", "not_allowed");
-    if (
-      [...running.values()].some((job) => entryPath(job.parent, job.name) === path) ||
-      folders.occupied(path)
-    )
+    if (taken(path))
       return failed("This name is already in use. Choose another folder name.", "already_exists");
     if (directoryFull())
       return failed(
@@ -100,7 +112,6 @@ export function mockClones(folders: CloneFolders, directoryFull: () => boolean) 
     };
     running.set(id, job);
     publish();
-    const script = checked.suggested;
     async function step() {
       const current = running.get(id);
       if (!current) return;
@@ -110,7 +121,8 @@ export function mockClones(folders: CloneFolders, directoryFull: () => boolean) 
           state: "failed",
           endedAt: Date.now(),
           code: "authentication_failed",
-          message: "Git could not authenticate. Check access on this connection.",
+          message:
+            "There is no such public repository on GitHub. If it is private, sign in to GitHub first.",
         });
         return;
       }

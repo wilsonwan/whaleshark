@@ -86,7 +86,6 @@ composer/drafts.ts <- new-session/memory.ts
 composer/drafts.ts <- new-session/propose.ts
 composer/drafts.ts <- new-session/start.ts
 composer/drafts.ts <- permissions/ModePicker.tsx
-composer/drafts.ts <- projects/CloneForm.tsx
 composer/drafts.ts <- projects/Clones.dom.test.tsx
 composer/drafts.ts <- start/GettingStarted.tsx
 composer/drafts.ts <- terminals/TerminalPane.tsx
@@ -287,7 +286,6 @@ git/PathText.tsx <- forge/PullFields.tsx
 git/PathText.tsx <- forge/PullRequest.tsx
 git/PathText.tsx <- palette/CommandPalette.tsx
 git/PathText.tsx <- projects/AddProjectDialog.tsx
-git/PathText.tsx <- projects/CloneForm.tsx
 git/PathText.tsx <- projects/Clones.tsx
 git/PathText.tsx <- projects/RemoveProjectDialog.tsx
 git/PathText.tsx <- settings/ProjectWorktrees.tsx
@@ -342,7 +340,6 @@ git/paths.ts <- pages/VisualMenu.tsx
 git/paths.ts <- pages/visuals.ts
 git/paths.ts <- palette/CommandPalette.tsx
 git/paths.ts <- projects/AddProjectDialog.tsx
-git/paths.ts <- projects/CloneForm.tsx
 git/paths.ts <- projects/Clones.tsx
 git/paths.ts <- sessions/Origin.tsx
 git/paths.ts <- sessions/SessionRow.tsx
@@ -512,7 +509,6 @@ machines/context.tsx <- dictation/place.ts
 machines/context.tsx <- mcp/McpPage.tsx
 machines/context.tsx <- pages/PageProvider.tsx
 machines/context.tsx <- palette/CommandPalette.tsx
-machines/context.tsx <- projects/CloneForm.tsx
 machines/context.tsx <- settings/ConnectionsPage.tsx
 machines/context.tsx <- shell/Shell.tsx
 machines/context.tsx <- start/GettingStarted.tsx
@@ -552,7 +548,6 @@ machines/name.ts <- new-session/NewSessionView.tsx
 machines/name.ts <- pages/VisualBody.tsx
 machines/name.ts <- pages/VisualItem.tsx
 machines/name.ts <- projects/AddProjectDialog.tsx
-machines/name.ts <- projects/CloneForm.tsx
 machines/name.ts <- projects/Clones.tsx
 machines/name.ts <- schedules/SchedulesView.tsx
 machines/name.ts <- settings/AboutPage.tsx
@@ -643,7 +638,6 @@ new-session/memory.ts <- forge/Start.tsx
 new-session/memory.ts <- machines/memory.ts
 new-session/memory.ts <- machines/workspace.dom.test.tsx
 new-session/memory.ts <- palette/steps.tsx
-new-session/memory.ts <- projects/CloneForm.tsx
 new-session/memory.ts <- projects/Clones.dom.test.tsx
 new-session/memory.ts <- schedules/Editor.tsx
 new-session/memory.ts <- schedules/Schedules.dom.test.tsx
@@ -941,9 +935,7 @@ shell/overlays.ts <- palette/CommandPalette.tsx
 shell/overlays.ts <- palette/steps.tsx
 shell/overlays.ts <- phones/phones.dom.test.tsx
 shell/overlays.ts <- projects/AddProjectDialog.tsx
-shell/overlays.ts <- projects/CloneForm.tsx
 shell/overlays.ts <- projects/Clones.dom.test.tsx
-shell/overlays.ts <- projects/Clones.tsx
 shell/overlays.ts <- projects/ProjectDialogs.dom.test.tsx
 shell/overlays.ts <- projects/ProjectIcon.dom.test.tsx
 shell/overlays.ts <- read-aloud/ReadAloudButton.tsx

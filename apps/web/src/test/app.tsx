@@ -13,6 +13,7 @@ import { DictationProvider, type DictationSource } from "../dictation/source";
 import { createMockGitSource } from "../git/mock-source";
 import type { GitSource } from "../git/source";
 import { resetHistory } from "../history/history";
+import { resetFollowedClones } from "../projects";
 import { finishGettingStarted } from "../start";
 import { initLayout } from "../layout/layout";
 import { resetNewSession } from "../new-session/memory";
@@ -113,6 +114,7 @@ export function renderApp({
   chooseScope(null);
   resetHistory();
   resetNewSession();
+  resetFollowedClones();
   if (!fresh) finishGettingStarted();
   initAppearance();
   initLayout();

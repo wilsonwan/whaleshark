@@ -172,6 +172,8 @@ export interface MockFolders {
     project.
   */
   repositories(now: number, place?: "windows"): Outcome<GitFolders>;
+  /** The same for a folder that gets a new project: without a path `projects` at home, which it makes. */
+  checkParent(path?: string): Outcome<string>;
 }
 
 const windowsHomes = "/mnt/c/Users";
@@ -294,6 +296,12 @@ export function mockFolders(
         entries,
         truncated,
       });
+    },
+
+    checkParent(path) {
+      if (path !== undefined) return this.checkProjectFolder(path);
+      this.make(realHome(), "projects", folder());
+      return this.checkProjectFolder(entryPath(realHome(), "projects"));
     },
 
     checkProjectFolder(path) {
