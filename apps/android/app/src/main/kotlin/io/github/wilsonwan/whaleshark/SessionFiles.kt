@@ -101,6 +101,7 @@ private sealed interface Destination {
 internal class SessionFiles(private val machine: MachineSessions, val session: String) {
     private val epoch = machine.link.directory.cursor?.epoch
     private val actions = machine.actions
+    val pictures = machine.pictures
     private val listings = linkedMapOf<String, FileListing>()
     var path by mutableStateOf("")
         private set

@@ -34,7 +34,7 @@ data class QueueEntry(
 
 internal val queueId = Regex("[A-Za-z0-9-]{1,${Limits.MAX_QUEUE_ENTRY_ID_LENGTH}}")
 private val attachmentId = Regex("[A-Za-z0-9-]{1,${Limits.MAX_ATTACHMENT_ID_LENGTH}}")
-private val imageTypes = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
+internal val imageTypes = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
 
 internal fun Fields.attachments(): List<Attachment> {
     if ("attachments" !in json) return emptyList()

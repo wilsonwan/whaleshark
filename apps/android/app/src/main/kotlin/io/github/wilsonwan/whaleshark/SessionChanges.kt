@@ -19,7 +19,12 @@ import kotlinx.coroutines.sync.withPermit
 
 internal data class LineCounts(val added: Long, val removed: Long)
 
-internal class OpenedChange(val entry: GitEntry, val sides: List<Pair<GitSide, ForgeDiff>>)
+/** A change as it was at one time, which the [stamp] names. */
+internal class OpenedChange(
+    val entry: GitEntry,
+    val sides: List<Pair<GitSide, ForgeDiff>>,
+    val stamp: String,
+)
 
 internal enum class FileMark(val label: String) {
     CHANGED("Changed"),
@@ -44,6 +49,7 @@ internal val GitEntry.isNew
 /** The session's changes since its last commit, as Git sees them. */
 internal class SessionChanges(private val machine: MachineSessions, val session: String) {
     val work = GitWork(machine, this)
+    val pictures = machine.pictures
 
     var showing by mutableStateOf(machine.filesShowChanges)
 
@@ -188,7 +194,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                         is SessionResult.Success -> sides += side to result.value
                     }
                 }
-                opened = OpenedChange(entry, sides)
+                opened = OpenedChange(entry, sides, pictures.stamp())
             }
     }
 

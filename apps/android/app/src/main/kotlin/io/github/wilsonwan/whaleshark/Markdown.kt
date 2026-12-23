@@ -23,6 +23,18 @@ internal sealed interface MarkdownBlock {
     data class Indented(val marker: String, val body: List<MarkdownBlock>) : MarkdownBlock
 
     data object Rule : MarkdownBlock
+
+    /**
+     * A picture on the computer, by its [address] and by where in the source it stands. The [text]
+     * is for where it cannot be shown.
+     */
+    data class Picture(
+        val address: String,
+        val at: Int,
+        val name: String,
+        val alt: String,
+        val text: AnnotatedString,
+    ) : MarkdownBlock
 }
 
 internal data class MarkdownSource(
@@ -31,7 +43,12 @@ internal data class MarkdownSource(
     val text: String,
     val streaming: Boolean,
     val reveal: Boolean = false,
+    /** Where the part of each of the [revisions] ends in the [text], when there are several. */
+    val ends: List<Int> = emptyList(),
 ) {
+    /** The item whose text holds the character at [offset]. */
+    fun itemAt(offset: Int): String = revisions.getOrNull(ends.count { it <= offset })?.first ?: id
+
     val plain = if (streaming || reveal) null else plainParagraphs(text)
 }
 
@@ -53,7 +70,7 @@ private fun plainParagraphs(text: String): List<MarkdownBlock>? {
 }
 
 internal class MarkdownCache(
-    private val parse: suspend (String) -> List<MarkdownBlock> = ::parseMarkdown,
+    private val parse: suspend (String) -> List<MarkdownBlock> = { parseMarkdown(it) },
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val worker: CoroutineDispatcher = Dispatchers.Default,
 ) {
@@ -93,18 +110,35 @@ internal class MarkdownCache(
     }
 }
 
-internal suspend fun parseMarkdown(source: String): List<MarkdownBlock> {
+/** The pictures in the blocks, in their order. */
+internal fun List<MarkdownBlock>.pictures(): List<MarkdownBlock.Picture> = flatMap {
+    when (it) {
+        is MarkdownBlock.Picture -> listOf(it)
+        is MarkdownBlock.Indented -> it.body.pictures()
+        else -> emptyList()
+    }
+}
+
+/** With [pictures], an image that names a file of the computer is a block of its own. */
+internal suspend fun parseMarkdown(
+    source: String,
+    pictures: Boolean = false,
+): List<MarkdownBlock> {
     val context = currentCoroutineContext()
     val parser =
         MarkdownParser(GFMFlavourDescriptor(), cancellationToken = { context.ensureActive() })
     val root = parser.buildMarkdownTreeFromString(source as CharSequence)
-    val reader = MarkdownReader(source, LinkMap.buildLinkMap(root, source))
+    val reader = MarkdownReader(source, LinkMap.buildLinkMap(root, source), pictures)
     return reader.blocks(root).ifEmpty { listOf(MarkdownBlock.Prose(AnnotatedString(source))) }
 }
 
 private const val MAX_INDENT_LEVELS = 8
 
-private class MarkdownReader(private val source: String, private val references: LinkMap) {
+private class MarkdownReader(
+    private val source: String,
+    private val references: LinkMap,
+    private val pictures: Boolean,
+) {
     private val ASTNode.raw
         get() = source.substring(startOffset, endOffset)
 
@@ -165,7 +199,7 @@ private class MarkdownReader(private val source: String, private val references:
                                 }
                         )
                     )
-                Block.PARAGRAPH -> add(MarkdownBlock.Prose(inline(node)))
+                Block.PARAGRAPH -> addAll(paragraph(node))
                 else -> {
                     val heading = node.child(Token.ATX_CONTENT) ?: node.child(Token.SETEXT_CONTENT)
                     if (heading != null) add(MarkdownBlock.Prose(inline(heading), true))
@@ -173,6 +207,54 @@ private class MarkdownReader(private val source: String, private val references:
                 }
             }
         }
+    }
+
+    private fun paragraph(node: ASTNode): List<MarkdownBlock> {
+        val found =
+            if (!pictures) emptyMap()
+            else
+                node.children
+                    .filter { it.type == Block.IMAGE }
+                    .mapNotNull { image -> picture(image)?.let { image to it } }
+                    .toMap()
+        if (found.isEmpty()) return listOf(MarkdownBlock.Prose(inline(node)))
+        return buildList {
+            var between = mutableListOf<ASTNode>()
+            fun close() {
+                val text = inline(between).trimmed()
+                if (text.isNotEmpty()) add(MarkdownBlock.Prose(text))
+                between = mutableListOf()
+            }
+            for (part in node.children) {
+                val picture = found[part]
+                if (picture == null) between += part
+                else {
+                    close()
+                    add(picture)
+                }
+            }
+            close()
+        }
+    }
+
+    private fun picture(image: ASTNode): MarkdownBlock.Picture? {
+        val link = image.children.lastOrNull() ?: return null
+        val address = destination(link) ?: return null
+        val path = picturePath(address) ?: return null
+        val alt = title(link)?.let { inline(it.children.drop(1).dropLast(1)).text }.orEmpty()
+        return MarkdownBlock.Picture(
+            address,
+            image.startOffset,
+            path.substringAfterLast('/'),
+            alt,
+            inline(listOf(image)),
+        )
+    }
+
+    private fun AnnotatedString.trimmed(): AnnotatedString {
+        val first = text.indexOfFirst { !it.isWhitespace() }
+        return if (first == -1) AnnotatedString("")
+        else subSequence(first, text.indexOfLast { !it.isWhitespace() } + 1)
     }
 
     private fun code(node: ASTNode) = buildString {
@@ -189,8 +271,16 @@ private class MarkdownReader(private val source: String, private val references:
         }
     }
 
-    private fun inline(node: ASTNode) = buildAnnotatedString {
-        node.children.forEach { draw(it) }
+    private fun inline(node: ASTNode) = inline(node.children)
+
+    private fun inline(parts: List<ASTNode>) = buildAnnotatedString { parts.forEach { draw(it) } }
+
+    private fun title(link: ASTNode) = link.child(Block.LINK_TEXT) ?: link.child(Block.LINK_LABEL)
+
+    private fun destination(link: ASTNode): String? {
+        val label = link.child(Block.LINK_LABEL)
+        val definition = label?.let { references.getLinkInfo(it.raw)?.node } ?: link
+        return definition.child(Block.LINK_DESTINATION)?.raw?.removeSurrounding("<", ">")
     }
 
     private fun AnnotatedString.Builder.draw(node: ASTNode) {
@@ -229,10 +319,8 @@ private class MarkdownReader(private val source: String, private val references:
     }
 
     private fun AnnotatedString.Builder.link(node: ASTNode, image: Boolean) {
-        val label = node.child(Block.LINK_LABEL)
-        val title = node.child(Block.LINK_TEXT) ?: label
-        val definition = label?.let { references.getLinkInfo(it.raw)?.node } ?: node
-        val url = definition.child(Block.LINK_DESTINATION)?.raw?.removeSurrounding("<", ">")
+        val title = title(node)
+        val url = destination(node)
         if (title == null || url == null) {
             append(node.raw)
             return

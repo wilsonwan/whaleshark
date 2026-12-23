@@ -425,6 +425,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "usage.report": noSessions,
     "attachments.upload": noAttachments,
     "attachments.read": noAttachments,
+    "images.read": noAttachments,
     "files.find": noProjects,
     "forge.lineComment": noProjects,
     "forge.reply": noProjects,

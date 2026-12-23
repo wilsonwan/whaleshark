@@ -70,6 +70,14 @@ internal fun conversationRows(
                             parts.map { it.id to it.rev },
                             text,
                             (parts.last().content as ItemContent.Agent).streaming,
+                            ends =
+                                if (parts.size == 1) emptyList()
+                                else
+                                    parts
+                                        .runningFold(0) { end, part ->
+                                            end + (part.content as ItemContent.Agent).text.length
+                                        }
+                                        .drop(1),
                         ),
                     )
                 )

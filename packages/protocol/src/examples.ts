@@ -4540,6 +4540,45 @@ const sessionLinks = {
   stacks: [{ id: "7", repository: linkRepository, base: "main", size: 2, pulls: [42, 43] }],
 };
 const noLinks = { pulls: [], issues: [], stacks: [] };
+const imageVersion = "66306-1204-68-1734950400000000000";
+const imageData =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+const imageExamples = {
+  "images.read": {
+    params: [
+      { source: { kind: "sent", session: sessionId, item: "u1", attachment: "a1" } },
+      { source: { kind: "reply", session: sessionId, item: "i2", address: "./docs/a%20map.png" } },
+      {
+        source: {
+          kind: "file",
+          session: sessionId,
+          path: "docs/map.png",
+          version: imageVersion,
+        },
+      },
+      {
+        source: {
+          kind: "change",
+          session: sessionId,
+          path: "docs/map.png",
+          side: "unstaged",
+          end: "before",
+        },
+        after: { version: imageVersion, offset: 262_144 },
+      },
+    ],
+    result: [
+      { mediaType: "image/png", version: imageVersion, size: 67, data: imageData, next: null },
+      {
+        mediaType: "image/png",
+        version: imageVersion,
+        size: 2_000_000,
+        data: imageData,
+        next: 262_144,
+      },
+    ],
+  },
+};
 const linkExamples = {
   "links.list": { params: [{ session: sessionId }], result: [sessionLinks, noLinks] },
   "links.refresh": {
@@ -5320,6 +5359,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(linkExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 9200 + index * 10, examples.params),
     ),
+    ...requests("images.read", 9400, imageExamples["images.read"].params),
     ...requests("forge.account", 1700, forgeAccount.params),
     ...Object.entries(forgeSignInExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1710 + index * 10, examples.params),
@@ -5483,6 +5523,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(linkExamples).flatMap(({ result }, index) =>
       replies(9200 + index * 10, result),
     ),
+    ...replies(9400, imageExamples["images.read"].result),
     refusal(
       1831,
       "same_branch",
@@ -6511,6 +6552,7 @@ export const methodExamples: Record<
   "pullRequests.generate": pullGenerate,
   "pullRequests.publish": pullPublish,
   ...linkExamples,
+  ...imageExamples,
   "forge.account": forgeAccount,
   ...forgeSignInExamples,
   ...forgeExamples,

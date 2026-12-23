@@ -11,6 +11,7 @@ import { isSystemError } from "./exit.ts";
 import { Abandoned, FileCall, filesTimeLimitMs, privateDataPath } from "./files-call.ts";
 import { FileListings } from "./files-find.ts";
 import { bestMatches } from "./files-find-match.ts";
+import { readImageFile, type ImagePage, type ImageStart } from "./images.ts";
 import { listFolder } from "./files-list.ts";
 import { readFile, readHtmlFile } from "./files-read.ts";
 import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
@@ -32,12 +33,19 @@ export interface FilesOptions {
   system?: FilesSystem;
 }
 
-type FilesMethod = "files.list" | "files.read" | "files.search" | "files.find" | "show_page";
+type FilesMethod =
+  | "images.read"
+  | "files.list"
+  | "files.read"
+  | "files.search"
+  | "files.find"
+  | "show_page";
 
 interface CallSettings {
   timeLimitMs: number;
   timedOutMessage: string;
   unloggedCode: string;
+  root?: string;
   signal?: AbortSignal;
 }
 
@@ -108,6 +116,29 @@ export class Files {
         unloggedCode: errorCode.notFound,
       },
       (call) => readFile(call, params, maxBytes),
+    );
+  }
+
+  /**
+   * Reads a page of an image inside `root`, or inside the session's own folder without one. The
+   * path comes from that folder.
+   */
+  readImage(
+    session: string,
+    pathIn: (root: string) => string,
+    after: ImageStart | undefined,
+    root?: string,
+  ): Promise<ImagePage> {
+    return this.#call(
+      "images.read",
+      { session },
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The picture took longer than 10 seconds to read.",
+        unloggedCode: errorCode.notFound,
+        root,
+      },
+      (call) => readImageFile(call, pathIn(call.root.toString()), after),
     );
   }
 
@@ -207,7 +238,7 @@ export class Files {
           this.#running--;
           this.#startNext();
         };
-        this.#run(target, startedAt, abandon)
+        this.#run(target, startedAt, abandon, settings.root)
           .then((call) => work(call, subject, release))
           .then(
             (value) => {
@@ -248,8 +279,10 @@ export class Files {
     target: GitTarget,
     startedAt: number,
     abandon: { abandoned: boolean },
+    within?: string,
   ): Promise<FileCall> {
-    const { path: folder, worktree } = await this.#options.folder(target);
+    const { path, worktree } = await this.#options.folder(target);
+    const folder = within ?? path;
     if (abandon.abandoned) throw new Abandoned("The call timed out");
     let root: Buffer;
     try {

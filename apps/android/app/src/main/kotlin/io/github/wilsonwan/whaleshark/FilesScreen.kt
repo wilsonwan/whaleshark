@@ -436,8 +436,35 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
         }
     }
     if (book.kind != ContentKind.TEXT) {
-        Text(fileSize(book.size))
-        Text(fileNotice(book.kind, book.path))
+        val notice =
+            @Composable {
+                Text(fileSize(book.size))
+                Text(fileNotice(book.kind, book.path))
+            }
+        val store = files.pictures
+        val version = book.version
+        if (version == null || !isPictureName(book.path) || !store.offers(store.connection))
+            return notice()
+        val picture =
+            remember(book, version) {
+                Picture(
+                    ImageSource.File(files.session, book.path, version),
+                    book.path.substringAfterLast('/'),
+                )
+            }
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            FilePicture(store, listOf(picture), picture, "Picture, ${picture.name}") { words ->
+                Text(words)
+            }
+            Text(
+                fileSize(book.size),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         return
     }
     if (book.beyond) Text("This line is beyond what can be shown on the phone.")

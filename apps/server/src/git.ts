@@ -6,6 +6,7 @@ import {
   maxGitBaseFiles,
   type FileChange,
   type GitTarget,
+  type ImageSource,
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
@@ -75,7 +76,7 @@ export interface GitReaderOptions {
   log: (line: string) => void;
 }
 
-type GitMethod = "git.status" | "git.diff" | "git.baseFiles";
+type GitMethod = "images.read" | "git.status" | "git.diff" | "git.baseFiles";
 
 interface Base {
   name: string;
@@ -210,6 +211,81 @@ export class GitReader {
       parsePatch(patch.stdout, patch.cut),
       summary.counts,
     );
+  }
+
+  /**
+   * One end of a file that differs on the change's side: the bytes Git holds, or the repository's
+   * folder when that end is the file on disk. It fails with `not_found` for a file that does not
+   * differ.
+   */
+  changedFile(
+    change: Extract<ImageSource, { kind: "change" }>,
+    maxBytes: number,
+    tooLarge: () => MethodError,
+  ): Promise<{ kind: "bytes"; bytes: Buffer } | { kind: "disk"; root: string }> {
+    const target = { session: change.session };
+    return this.#logged("images.read", target, async (run) => {
+      const { targets } = this.#options;
+      const folder = await targets.folder(target);
+      const repository = await targets.repository(run, folder);
+      if (repository === null) {
+        throw new MethodError(
+          errorCode.notARepository,
+          "The working folder is not in a Git repository.",
+        );
+      }
+      const { root } = repository;
+      const hidden = { files: [change.path], folders: hiddenFolders(folder, root) };
+      const base = change.side === "base" ? await this.#base(run, root, hidden) : undefined;
+      if (base === null)
+        throw new MethodError(errorCode.notFound, "The repository names no default branch.");
+      if (!(await this.#differs(this.#gitIn(run, root, hidden), change, base?.commit)))
+        throw new MethodError(errorCode.notFound, "This file has no such change.");
+      if (change.end === "after" && change.side !== "staged") return { kind: "disk", root };
+      const revision =
+        base?.commit ?? (change.side === "staged" && change.end === "before" ? "HEAD" : ":0");
+      const blob = { cwd: root, overflow: "fail" as const, localOnly: true };
+      const name = `${revision}:${change.path}`;
+      const size = await run({
+        ...blob,
+        args: ["cat-file", "-s", name],
+        maxStdout: maxSmallOutputBytes,
+      });
+      if (size.code !== 0) {
+        throw new MethodError(errorCode.notFound, "This side of the change holds no such file.");
+      }
+      if (Number(outputLines(size.stdout, 1)[0]) > maxBytes) throw tooLarge();
+      const output = await run({ ...blob, args: ["cat-file", "blob", name], maxStdout: maxBytes });
+      if (output.code !== 0) {
+        throw new MethodError(errorCode.notFound, "This side of the change holds no such file.");
+      }
+      return { kind: "bytes", bytes: output.stdout };
+    });
+  }
+
+  async #differs(
+    git: GitRun,
+    { side, path }: { side: "staged" | "unstaged" | "base"; path: string },
+    base: string | undefined,
+  ): Promise<boolean> {
+    const against = side === "staged" ? ["--cached"] : base === undefined ? [] : [base];
+    const { stdout } = await git(
+      [
+        ...diffCommand,
+        ...against,
+        "--name-only",
+        "--no-renames",
+        "--no-ext-diff",
+        "-z",
+        "--",
+        path,
+      ],
+      maxSmallOutputBytes,
+      "fail",
+    );
+    const wanted = Buffer.from(path);
+    if (splitRecords(stdout).some((name) => name.equals(wanted))) return true;
+    return side !== "staged" && (await this.#listed(git, [path])).get(path) === "untracked";
   }
 
   baseFiles(params: ParsedParams<"git.baseFiles">): Promise<Result<"git.baseFiles">> {

@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -238,7 +240,10 @@ internal fun Conversation(
         }
     }
     if (state.cursor == null && state.items.isEmpty()) return
-    val cache = remember(store, state.cursor?.epoch) { MarkdownCache() }
+    val cache =
+        remember(store, state.cursor?.epoch) {
+            MarkdownCache({ parseMarkdown(it, pictures = true) })
+        }
     var seen by rememberSaveable(state.cursor?.epoch) { mutableLongStateOf(0) }
     LaunchedEffect(list, state.cursor?.epoch) {
         var height = 0
@@ -280,11 +285,24 @@ internal fun Conversation(
         else if (first?.key == key && list.firstVisibleItemScrollOffset > 0)
             list.dispatchRawDelta(grown)
     }
+    val offered = machine.pictures.offers(source)
+    var resting by remember(list) { mutableStateOf(following) }
+    LaunchedEffect(list) {
+        snapshotFlow { near to list.isScrollInProgress }
+            .collect { (atEnd, moves) -> if (atEnd || moves) resting = atEnd }
+    }
+    val top = remember { mutableFloatStateOf(0f) }
+    val keepPlace by rememberUpdatedState { grown: Float, from: Float ->
+        if (resting && !page.snapshot.detached) list.requestScrollToItem(counted(page))
+        else if (from < top.floatValue) list.dispatchRawDelta(grown)
+    }
     ShowVisuals(visuals)
     Box(Modifier.fillMaxSize()) {
         MessageText {
             LazyColumn(
-                Modifier.fillMaxSize().testTag("timeline"),
+                Modifier.fillMaxSize().testTag("timeline").onGloballyPositioned {
+                    top.floatValue = it.positionInWindow().y
+                },
                 state = list,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             ) {
@@ -299,37 +317,48 @@ internal fun Conversation(
                         if (row.key != arriving) Modifier
                         else Modifier.arrives(list, row.key) { controls?.sent = null }
                     ) {
-                        ConversationItem(
-                            row,
-                            agent,
-                            cache,
-                            visuals,
-                            { grown -> keep(row.key, grown) },
-                            open,
-                            book?.own,
-                            { machine.links.visit(store.session, it) },
-                            {
-                                if (mendable != null && mendable.id == row.item.id)
-                                    if (mendable.end.untrusted)
-                                        UntrustedActions(
-                                            machine,
-                                            session.project,
-                                            store.session,
-                                            mendable.message,
-                                            connected,
-                                        )
-                                    else
-                                        SignedOutActions(
-                                            machine,
-                                            session.agent,
-                                            store.session,
-                                            mendable.message,
-                                            connected,
-                                        )
-                            },
-                        ) {
-                            if (near && !page.snapshot.detached)
-                                list.requestScrollToItem(counted(page))
+                        val pictures =
+                            remember(offered, store) {
+                                if (!offered) null
+                                else
+                                    SessionPictures(machine.pictures, store.session) { grown, from
+                                        ->
+                                        keepPlace(grown, from)
+                                    }
+                            }
+                        CompositionLocalProvider(LocalSessionPictures provides pictures) {
+                            ConversationItem(
+                                row,
+                                agent,
+                                cache,
+                                visuals,
+                                { grown -> keep(row.key, grown) },
+                                open,
+                                book?.own,
+                                { machine.links.visit(store.session, it) },
+                                {
+                                    if (mendable != null && mendable.id == row.item.id)
+                                        if (mendable.end.untrusted)
+                                            UntrustedActions(
+                                                machine,
+                                                session.project,
+                                                store.session,
+                                                mendable.message,
+                                                connected,
+                                            )
+                                        else
+                                            SignedOutActions(
+                                                machine,
+                                                session.agent,
+                                                store.session,
+                                                mendable.message,
+                                                connected,
+                                            )
+                                },
+                            ) {
+                                if (near && !page.snapshot.detached)
+                                    list.requestScrollToItem(counted(page))
+                            }
                         }
                     }
                 }

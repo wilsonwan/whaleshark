@@ -64,7 +64,7 @@ internal fun ConversationItem(
             .padding(vertical = if (item.content is ItemContent.Request) 0.dp else 8.dp)
     ) {
         when (val content = item.content) {
-            is ItemContent.User -> UserText(content)
+            is ItemContent.User -> UserText(content, item.id)
             is ItemContent.Page -> VisualItem(content, visuals, keep)
             is ItemContent.Agent -> {
                 val source = checkNotNull(row.markdown)
@@ -166,16 +166,23 @@ private val longestMessage = 220.dp
 private const val WIDEST_MESSAGE = 0.86f
 
 @Composable
-internal fun UserText(message: ItemContent.User) {
+internal fun UserText(message: ItemContent.User, id: String? = null) {
     val author = message.watchAuthor()
     val text =
         if (author == null) message.text
         else remember(message.text) { revealHidden(message.text.forgePlain()).text }
+    val pictures = LocalSessionPictures.current
+    val (sent, files) =
+        remember(message, pictures, id) {
+            message.attachments.partition {
+                pictures != null && id != null && it.kind == AttachmentKind.IMAGE
+            }
+        }
     val label =
-        remember(message) {
+        remember(message, files) {
             buildList {
                     if (text.isNotEmpty()) add(text)
-                    message.attachments.forEach { add(revealHidden(it.description()).text) }
+                    files.forEach { add(revealHidden(it.description()).text) }
                 }
                 .joinToString("\n", prefix = "${author ?: "You"}: ")
         }
@@ -199,7 +206,11 @@ internal fun UserText(message: ItemContent.User) {
                     Modifier.testTag("wake-author-${message.automaticId}").clearAndSetSemantics {},
                     style = MaterialTheme.typography.labelLarge,
                 )
-            for ((index, file) in message.attachments.withIndex()) {
+            if (pictures != null && id != null && sent.isNotEmpty()) {
+                SentPictures(pictures, id, sent)
+                if (text.isNotEmpty() || files.isNotEmpty()) Spacer(Modifier.height(8.dp))
+            }
+            for ((index, file) in files.withIndex()) {
                 Box(
                     Modifier.clearAndSetSemantics {
                         if (index == 0 && text.isEmpty()) contentDescription = label

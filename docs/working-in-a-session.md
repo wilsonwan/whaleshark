@@ -60,7 +60,7 @@ or hides it. In a small window the same button opens it over the page.
 
 On the desktop, press **Tools pane** and open **Changes**. Choose what to see: **Last turn**, **This
 session**, **Not committed** or **Against base branch**. **Files** shows the whole project. On the phone,
-choose **Changes** in the menu of a session.
+choose **Changes** in the menu of a session. A changed picture shows before and after.
 
 If you do not like a change, say so in the session, or undo it with Git.
 
@@ -72,6 +72,16 @@ If you do not like a change, say so in the session, or undo it with Git.
 
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.
+
+## Look at pictures on the phone
+
+The phone shows the pictures you sent, the pictures of your project that the agent puts in an answer,
+and picture files in **Files** and in the changes. PNG, JPEG, GIF and WebP pictures of up to 10 MB
+are shown. A GIF does not move.
+
+Press a picture to open it. Pinch or press twice to zoom, and swipe for the next one of the same
+message. You can share it or save it to the phone. A picture from the web stays a link, because
+loading it would tell the website that you read the message.
 
 ## Worktrees
 

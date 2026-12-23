@@ -98,6 +98,7 @@ internal class MachineSessions(
     val models = ModelLists(this)
     val stars = ServerStars(this)
     val icons = ProjectIcons(this)
+    val pictures = PictureStore(this)
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
 
@@ -147,6 +148,7 @@ internal class MachineSessions(
 
     private fun showVisuals(store: TimelineStore?) {
         visuals?.close()
+        pictures.viewing = null
         visuals = store?.let { Visuals(this, it) }
     }
 

@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PageRead
@@ -85,6 +86,7 @@ internal class ProtocolSession(
                 Computers.FEATURE,
                 "project-icons",
                 SESSION_LINKS,
+                IMAGE_READ,
                 SCHEDULES,
                 AUTOMATION_NOTICES,
                 AGENT_FIELDS,

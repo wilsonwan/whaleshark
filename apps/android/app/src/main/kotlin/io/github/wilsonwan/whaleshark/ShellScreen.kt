@@ -1374,6 +1374,9 @@ internal fun ShellScreen(shell: Shell) {
             all?.find { it.entry.id == identified }?.let { IdentitySheet(it) { identified = null } }
             for (machine in all.orEmpty()) key(machine.entry.id) {
                 machine.sessions?.let { GitHubSignInDialog(it.gitHub, machine.name) }
+                machine.sessions?.pictures?.let { store ->
+                    store.viewing?.let { key(it) { PictureViewer(store, it) } }
+                }
             }
             PromptDialogs(shell.prompts, shell::expected)
             val asked by shell.prompts.pending.collectAsState()

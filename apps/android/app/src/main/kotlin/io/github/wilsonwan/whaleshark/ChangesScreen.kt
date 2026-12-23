@@ -262,6 +262,8 @@ internal fun ColumnScope.ChangeDiff(changes: SessionChanges) {
                 ?.toString()
                 ?.length ?: 1
         }
+    val pictured =
+        isPictureName(opened.entry.path) && changes.pictures.offers(changes.pictures.connection)
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val screen = maxWidth
         LazyColumn(
@@ -290,7 +292,16 @@ internal fun ColumnScope.ChangeDiff(changes: SessionChanges) {
                             )
                         }
                         when (diff.hidden) {
-                            "binary" -> Text("Binary file")
+                            "binary" ->
+                                if (pictured)
+                                    ChangedPicture(
+                                        changes.pictures,
+                                        changes.session,
+                                        opened,
+                                        side,
+                                        Modifier.width(screen - 24.dp).padding(top = 8.dp),
+                                    )
+                                else Text("Binary file")
                             "too-large" -> Text("The diff is too large to show.")
                             "not-utf8" -> Text("The diff is not UTF-8.")
                         }

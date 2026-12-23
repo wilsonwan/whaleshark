@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +42,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -316,6 +318,17 @@ class FakeMachine(
     fun projectIcons() {
         features = features + "project-icons"
     }
+
+    /** The images of a server with the `image-read` feature, by their id, address or path. */
+    val images = ConcurrentHashMap<String, ByteArray>()
+
+    /** Gives the server the `image-read` feature, with pages of [imagePage] bytes. */
+    fun imageRead(page: Int = 256 * 1024) {
+        features = features + "image-read"
+        imagePage = page
+    }
+
+    private var imagePage = 0
 
     /** What is linked to each session, for a server with the `session-links` feature. */
     val links = mutableMapOf<String, ScriptedLinks>()
@@ -1067,6 +1080,28 @@ class FakeMachine(
                 val project = params.string("project")
                 if (EntityKey("project", project) !in entries) return refused("not_found")
                 return bases[project]?.let { ok(it) } ?: refused("not_a_repository")
+            }
+            "images.read" -> {
+                val source = params.getValue("source").jsonObject
+                val name = source["attachment"] ?: source["address"] ?: source.getValue("path")
+                val key = name.jsonPrimitive.content
+                val end = source["end"]?.jsonPrimitive?.content?.let { ":$it" }.orEmpty()
+                val image = images[key + end] ?: return refused("not_found")
+                val offset =
+                    params["after"]?.jsonObject?.getValue("offset")?.jsonPrimitive?.int ?: 0
+                val next = minOf(image.size, offset + imagePage)
+                return ok(
+                    buildJsonObject {
+                        put("mediaType", "image/png")
+                        put("version", "v${image.contentHashCode()}")
+                        put("size", image.size)
+                        put(
+                            "data",
+                            Base64.getEncoder().encodeToString(image.copyOfRange(offset, next)),
+                        )
+                        if (next == image.size) put("next", JsonNull) else put("next", next)
+                    }
+                )
             }
             "projects.icon" -> {
                 val icon = icons[params.string("project")]
