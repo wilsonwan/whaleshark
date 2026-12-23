@@ -1,21 +1,32 @@
 import type { KeySharing } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import { createMockReadAloud, sampleCloud } from "../read-aloud";
+import type { ReadAloudSource } from "../read-aloud";
 import { readSavedSetting } from "../saved-settings";
 import { failed } from "../sessions";
 import { createWorkspace, openSettings, renderApp } from "../test/app";
 
 beforeEach(() => localStorage.clear());
 
-async function openPage(cloud = sampleCloud) {
+function shareGroqKey(source: ReadAloudSource, keySharing: KeySharing) {
+  const now = source.status();
+  if (now.status !== "available" || !now.state.cloud) throw new Error("No cloud services");
+  const { cloud } = now.state;
+  const services = cloud.services.map((entry) =>
+    entry.id === "groq" ? { ...entry, keySet: true, keySharing } : entry,
+  );
+  const shared = { ...now, state: { ...now.state, cloud: { ...cloud, services } } };
+  source.status = () => shared;
+}
+
+async function openPage(groqKey?: KeySharing) {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   act(() => openSettings("read-aloud"));
   const page = await screen.findByRole("dialog", { name: "Read aloud" });
   await within(page).findByText("Kokoro 82M · 103 MB · Apache-2.0");
-  const source = createMockReadAloud(cloud);
-  workspace.tools.get("local")!.readAloud = source;
+  const source = workspace.tools.get("local")!.readAloud;
+  if (groqKey) shareGroqKey(source, groqKey);
   const box = (name: string) => within(page).getByRole("combobox", { name });
   const choose = async (name: string, option: string | RegExp) => {
     await user.click(box(name));
@@ -75,15 +86,8 @@ test("a key is asked for and then consent, and only then the lists are read", as
   await waitFor(() => expect(within(page).queryByRole("combobox", { name: "Voice" })).toBeNull());
 });
 
-const withGroq = (keySharing: KeySharing) => ({
-  ...sampleCloud,
-  services: sampleCloud.services.map((entry) =>
-    entry.id === "groq" ? { ...entry, keySet: true, keySharing } : entry,
-  ),
-});
-
 test("dictation's key is used with nothing to press, and a separate one can be added", async () => {
-  const { page, choose, press, source, user } = await openPage(withGroq("borrowed"));
+  const { page, choose, press, source, user } = await openPage("borrowed");
   const setKey = vi.spyOn(source, "setKey");
   await press("A cloud service");
   await choose("Service", "Groq");
@@ -106,7 +110,7 @@ test.each([
   ["separate", "Key saved on workstation", "The key from dictation is used from then on."],
 ] as const)("removing a %s key says first what dictation has to do with it", async (...row) => {
   const [sharing, line, warning] = row;
-  const { page, choose, press, source, user } = await openPage(withGroq(sharing));
+  const { page, choose, press, source, user } = await openPage(sharing);
   const removeKey = vi.spyOn(source, "removeKey");
   await press("A cloud service");
   await choose("Service", "Groq");

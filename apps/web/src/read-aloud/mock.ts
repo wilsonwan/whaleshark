@@ -19,7 +19,7 @@ const service = (
 
 type ServiceState = ReadAloudCloud["services"][number];
 
-export const sampleCloud: ReadAloudCloud = {
+const sampleCloud: ReadAloudCloud = {
   customAddress: null,
   services: [
     service("xai", null, "eve", false),
@@ -69,6 +69,7 @@ const sampleState: ReadAloudState = {
     { id: "am_michael", name: "Michael", language: "American English" },
   ],
   engine: { state: "stopped" },
+  cloud: sampleCloud,
 };
 
 /** Silence as base64 PCM, in whole groups of three samples, which are six bytes. */
@@ -79,8 +80,8 @@ function silence(characters: number, speed: number): string {
 }
 
 /** A voice that says nothing, at the pace of speech, for sample data and tests. */
-export function createMockReadAloud(initial = sampleCloud): ReadAloudSource {
-  let state: ReadAloudState = { ...sampleState, cloud: initial };
+export function createMockReadAloud(): ReadAloudSource {
+  let state = sampleState;
   let status: ReadAloudStatus = { status: "available", state };
   const listeners = new Set<() => void>();
   const readings = new Map<
@@ -94,7 +95,7 @@ export function createMockReadAloud(initial = sampleCloud): ReadAloudSource {
     for (const listener of listeners) listener();
     return Promise.resolve(ok(undefined));
   };
-  const cloud = () => state.cloud ?? initial;
+  const cloud = () => state.cloud ?? sampleCloud;
   const change = (id: ReadAloudService, next: Partial<ServiceState>) =>
     publish({
       cloud: {
