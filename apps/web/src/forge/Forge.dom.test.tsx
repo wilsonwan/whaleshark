@@ -767,7 +767,7 @@ describe("All projects", () => {
     setup(["alpha", "beta"]);
     await act(async () => showView(allView));
     await settle();
-    expect(headings()).toEqual(["Needs your review", "Yours", "Other open", "Merged and closed"]);
+    expect(headings()).toEqual(["Needs your review", "Yours", "Merged and closed"]);
     await act(async () =>
       fireEvent.click(within(region()).getByRole("button", { name: "Show all merged and closed" })),
     );

@@ -82,14 +82,14 @@ test("what is read beside an open list joins it once, and only the last ended on
   const rows = withAround(
     [found(5, "open"), found(3, "open")],
     { ...people, asked: [found(5, "open"), found(4, "open")], known: true },
-    { mine: [found(1, "open")], ended: [found(3, "closed"), ...ended], known: true },
+    { mine: [found(2, "open")], ended: [found(3, "closed"), ...ended], known: true },
     "updated",
     { repository: "o/r", row: found(4, "merged", 200).row },
   );
   expect(rows.map(({ row }) => row.number)).toEqual([
     5,
     3,
-    1,
+    2,
     4,
     ...Array.from({ length: endedShown - 1 }, (_, i) => 114 - i),
   ]);
