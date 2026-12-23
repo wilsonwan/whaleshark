@@ -66,14 +66,16 @@ again and compare the fingerprint.
 
 ## Agents and sessions
 
-| You see                                            | What to do                                                                    |
-| -------------------------------------------------- | ----------------------------------------------------------------------------- |
-| **Start** cannot be pressed in **Getting started** | You need an agent that is ready and a project                                 |
-| **Not installed**, but you installed the agent     | Press **Check again**. If that does not help, use **Install** in Whaleshark   |
-| A session does nothing and shows a question        | The agent waits for [your answer](working-in-a-session.md#answer-the-agent)   |
-| **GitHub is not signed in on …**                   | Press **Sign in**, or run `gh auth login` on that computer                    |
-| **The microphone is blocked**                      | Allow the microphone in the privacy settings of your system                   |
-| **Notifications** come late or never on the phone  | Open **Settings**, then **Notifications**, and press **Allow background use** |
+| You see                                             | What to do                                                                                                                                                                  |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Start** cannot be pressed in **Getting started**  | You need an agent that is ready and a project                                                                                                                               |
+| **Not installed**, but you installed the agent      | Press **Check again**. If that does not help, use **Install** in Whaleshark                                                                                                 |
+| A session does nothing and shows a question         | The agent waits for [your answer](working-in-a-session.md#answer-the-agent)                                                                                                 |
+| **GitHub is not signed in on …**                    | Press **Sign in**                                                                                                                                                           |
+| **could not download GitHub's tool**                | See that the computer with the server is on the internet, then press **Try again**                                                                                          |
+| **GitHub's tool is missing on …, or it is too old** | You installed `gh` yourself and it is old, or Whaleshark has none for that processor. [Install the newest one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) |
+| **The microphone is blocked**                       | Allow the microphone in the privacy settings of your system                                                                                                                 |
+| **Notifications** come late or never on the phone   | Open **Settings**, then **Notifications**, and press **Allow background use**                                                                                               |
 
 ## Report a problem
 

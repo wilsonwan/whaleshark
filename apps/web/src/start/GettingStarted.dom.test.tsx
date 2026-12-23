@@ -304,6 +304,19 @@ test("GitHub is skipped without an account, and Check again finds one", async ()
   expect(await heading("Know when an agent needs you")).toBeTruthy();
 });
 
+test("a computer that needs GitHub's tool by hand gets the server's reason and the guide for Linux", async () => {
+  writeSavedSetting("gettingStarted.step", "github");
+  const git = createMockGitSource({
+    repositories: {},
+    account: { state: "unavailable", message: "GitHub's tool is too old." },
+  });
+  renderApp({ source: createMockSource({ projects: [], sessions: [] }), git });
+  await act(async () => showView({ kind: "start" }));
+  expect(await screen.findByText("GitHub's tool is too old.")).toBeTruthy();
+  const guide = screen.getByRole("link", { name: "How to install GitHub's tool" });
+  expect(guide.getAttribute("href")).toContain("install_linux");
+});
+
 test("one switch turns every notification off, and back to what it was", async () => {
   writeSavedSetting("gettingStarted.step", "notifications");
   writeSavedSetting("notify.finished", "off");

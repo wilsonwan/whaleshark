@@ -4,6 +4,7 @@ import { useCopy } from "../help";
 import type { SessionSource } from "../sessions";
 import { Button, ButtonLink } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { Progress as ProgressBar } from "../ui/Progress";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
 import { startSignIn, type Progress, type SignIn } from "./sign-in";
@@ -34,12 +35,12 @@ export function SignInDialog({
   const gitUse = useId();
   const next = useRef<HTMLButtonElement>(null);
   const { state } = progress;
-  const under = state === "starting" || state === "waiting";
+  const under = state === "starting" || state === "getting-tool" || state === "waiting";
   useEffect(() => () => signIn.current?.leave(), []);
   useLayoutEffect(() => {
     if (state !== "choosing") next.current?.focus();
-    if (state !== "starting" && state !== "waiting") setConfirming(false);
-  }, [state]);
+    if (!under) setConfirming(false);
+  }, [state, under]);
 
   function begin() {
     signIn.current = startSignIn(source, git, setProgress);
@@ -99,6 +100,12 @@ export function SignInDialog({
       )}
       <div role="status" className="flex flex-col gap-3 empty:hidden">
         {state === "starting" && <p>Asking GitHub for a code…</p>}
+        {state === "getting-tool" && (
+          <>
+            <p>Getting GitHub's tool. This is needed only once.</p>
+            <ProgressBar aria-label="Download of GitHub's tool" value={progress.percent} />
+          </>
+        )}
         {state === "waiting" && <Code code={progress.code} link={progress.link} />}
         {state === "signed-in" && (
           <>
@@ -111,7 +118,7 @@ export function SignInDialog({
             {progress.git === "failed" && (
               <p className="wrap-anywhere">
                 Git could not be set up. Run <code className="text-code">gh auth setup-git</code> in
-                a terminal on <Revealed controls text={computer} />.
+                a Whaleshark terminal on <Revealed controls text={computer} />.
               </p>
             )}
           </>

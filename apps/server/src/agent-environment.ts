@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { delimiter } from "node:path";
 import { homedir, userInfo } from "node:os";
 import { describeExit, killProcessGroup } from "./agent-process.ts";
 import { phoneVariable } from "./attach.ts";
@@ -164,6 +165,8 @@ export interface AgentEnvironmentsOptions {
   fallback: () => NodeJS.ProcessEnv;
   clock: SessionClock;
   log: (line: string) => void;
+  /** Searched after every folder of the environment's own `PATH`. It need not exist. */
+  programs?: string;
 }
 
 /**
@@ -192,7 +195,15 @@ export class AgentEnvironments {
     );
   }
 
-  get(): Promise<AgentEnvironment> {
+  async get(): Promise<AgentEnvironment> {
+    const environment = await this.#current();
+    const { programs } = this.#options;
+    const { PATH } = environment;
+    if (!programs || !PATH || PATH.split(delimiter).includes(programs)) return environment;
+    return { ...environment, PATH: PATH + delimiter + programs };
+  }
+
+  #current(): Promise<AgentEnvironment> {
     if (this.#kept !== undefined) return Promise.resolve(this.#kept);
     if (this.#reading !== undefined) return this.#reading;
     if (this.#failedAt !== undefined && this.#options.clock.now() - this.#failedAt < retryAfterMs) {

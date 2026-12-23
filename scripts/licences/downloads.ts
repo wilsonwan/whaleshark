@@ -1,6 +1,7 @@
 import type { Licence } from "../../apps/web/src/licences/list.ts";
 import { modelList, type ModelList } from "../../apps/server/src/dictation/models.ts";
 import { kokoroFiles, type ReadAloudFiles } from "../../apps/server/src/read-aloud/files.ts";
+import { gitHubToolVersion } from "../../apps/server/src/forge-github-tool-release.ts";
 import { voiceRuntimeVersion } from "../../apps/server/src/read-aloud/runtime.ts";
 import { licenceText } from "./entries.ts";
 
@@ -140,6 +141,16 @@ export function downloadEntries(
       source: "https://github.com/microsoft/onnxruntime",
       note: `The server downloads Microsoft's own build. The notices of what is in it are at ${notices}`,
       text: licenceText("onnx-runtime.txt"),
+    },
+    {
+      name: "GitHub CLI",
+      version: gitHubToolVersion,
+      licence: "MIT",
+      places: ["Server"],
+      downloaded: true,
+      source: "https://github.com/cli/cli",
+      note: "The server downloads GitHub's own build, on a computer that has none. The command gh licenses shows the notices of what is in it.",
+      text: licenceText("github-cli.txt"),
     },
   ];
 }

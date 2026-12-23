@@ -2,6 +2,8 @@ import { z } from "zod";
 import { boundedText } from "./messages.ts";
 
 export const forgeSignInFeature = "github-sign-in";
+/** A client that announces it is told how far the download of GitHub's tool is. */
+export const forgeToolFeature = "github-tool";
 
 const run = z.uuid();
 
@@ -13,6 +15,7 @@ export const gitHubLinkSchema = boundedText(300).refine((address) =>
 export const oneTimeCodeSchema = z.string().regex(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
 
 const change = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("getting-tool"), percent: z.int().min(0).max(100) }),
   z.object({ state: z.literal("waiting"), code: oneTimeCodeSchema, link: gitHubLinkSchema }),
   z.object({
     state: z.literal("signed-in"),
@@ -36,6 +39,9 @@ export const forgeSignInMethods = {
 } as const;
 
 export const forgeSignInEvents = {
-  /** Sent only to the connection that started the run. Every state but `waiting` ends it. */
+  /**
+   * Sent only to the connection that started the run. Every state but `getting-tool` and
+   * `waiting` ends it. `getting-tool` is sent only where `github-tool` is in use.
+   */
   "forge.signInChanged": { data: z.object({ run, change }) },
 } as const;

@@ -594,8 +594,8 @@ private fun GitHubAccount(
         else -> Text(fileLabel(account.message.orEmpty()), inlineContent = marks)
     }
     if (account.state == "unavailable")
-        Action("Get the GitHub command line tool", "start-gh") {
-            context.openPage("https://cli.github.com")
+        Action("How to install GitHub's tool", "start-gh") {
+            context.openPage("https://github.com/cli/cli/blob/trunk/docs/install_linux.md")
         }
     if (account.state == "signed-in" || signsIn) return
     Text("Run this in a terminal on $computer:")

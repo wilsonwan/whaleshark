@@ -38,7 +38,7 @@ export function startSignIn(
   }
   function take(change: ForgeSignInChange) {
     if (over) return;
-    if (change.state !== "waiting") end();
+    if (change.state !== "waiting" && change.state !== "getting-tool") end();
     show(change);
   }
   const stopEvents = offered.subscribe((event) => {

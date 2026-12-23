@@ -55,6 +55,29 @@ test("the first run signs in with a code, and then shows the account", async () 
   expect(signIn.stop).not.toHaveBeenCalled();
 });
 
+test("the missing tool is downloaded in view, and the code follows by itself", async () => {
+  const { user, signIn } = await firstRun();
+  await user.click(button("Get a code"));
+  await signIn.tell({ state: "getting-tool", percent: 0 });
+  expect(dialog().getByText(/^Getting GitHub's tool\./)).toBeTruthy();
+  await signIn.tell({ state: "getting-tool", percent: 40 });
+  expect(dialog().getByRole("progressbar").getAttribute("aria-valuenow")).toBe("40");
+  expect(dialog().queryByRole("button", { name: "Try again" })).toBeNull();
+  await signIn.tell(waitingForCode);
+  expect(dialog().getByText("1A2B-3C4D")).toBeTruthy();
+  expect(dialog().queryByRole("progressbar")).toBeNull();
+  expect(signIn.start).toHaveBeenCalledTimes(1);
+});
+
+test("Cancel stops the download at once", async () => {
+  const { user, signIn } = await firstRun();
+  await user.click(button("Get a code"));
+  await signIn.tell({ state: "getting-tool", percent: 40 });
+  await user.click(button("Cancel"));
+  expect(signIn.stop).toHaveBeenCalledExactlyOnceWith({ run: "run-1" });
+  noDialog();
+});
+
 test("Git can be left out, and a failure to set it up is said", async () => {
   const { user, signIn } = await firstRun();
   await user.click(dialog().getByRole("switch"));

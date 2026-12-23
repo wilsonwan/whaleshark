@@ -3,6 +3,9 @@ package io.github.wilsonwan.whaleshark.protocol
 import kotlinx.serialization.json.*
 
 const val GITHUB_SIGN_IN = "github-sign-in"
+
+/** Asks the server to tell how far the download of GitHub's tool is. */
+const val GITHUB_TOOL = "github-tool"
 const val SIGN_IN_CHANGED = "forge.signInChanged"
 
 /** What came of also giving Git the account. */
@@ -12,8 +15,11 @@ enum class GitSetUp(val wire: String) {
     FAILED("failed"),
 }
 
-/** Every one but [Waiting] ends the sign-in. */
+/** Every one but [GettingTool] and [Waiting] ends the sign-in. */
 sealed interface SignInChange {
+    /** The computer had no tool of GitHub, and downloads it. [percent] is from 0 to 100. */
+    data class GettingTool(val percent: Int) : SignInChange
+
     /** [link] is an address on github.com itself, over HTTPS. */
     data class Waiting(val code: String, val link: String) : SignInChange
 
@@ -31,12 +37,16 @@ data class SignInEvent(val run: String, val change: SignInChange)
 private val oneTimeCode = Regex("[A-Z0-9]{4}-[A-Z0-9]{4}")
 private val gitHubLink = Regex("https://github\\.com/[A-Za-z0-9_/-]*")
 
+private val states =
+    arrayOf("getting-tool", "waiting", "signed-in", "failed", "stopped", "timed-out")
+
 fun readSignInEvent(data: JsonObject): SignInEvent {
     val f = Fields(data, "data")
     val change = f.fields("change")
     return SignInEvent(
         f.runId("run"),
-        when (change.one("state", "waiting", "signed-in", "failed", "stopped", "timed-out")) {
+        when (change.one("state", *states)) {
+            "getting-tool" -> SignInChange.GettingTool(change.percent())
             "waiting" ->
                 SignInChange.Waiting(
                     change.matching("code", oneTimeCode),
@@ -54,6 +64,12 @@ fun readSignInEvent(data: JsonObject): SignInEvent {
             else -> SignInChange.TimedOut
         },
     )
+}
+
+private fun Fields.percent(): Int {
+    val percent = count("percent")
+    if (percent > 100) invalid(at("percent"), "expected at most 100")
+    return percent.toInt()
 }
 
 private fun Fields.matching(key: String, form: Regex) =

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   errorCode,
+  forgeToolFeature,
   gitHubLinkSchema,
   type ForgeSignInChange,
   type ParsedParams,
@@ -10,6 +11,8 @@ import { SetupOutput } from "./agent-setup/output.ts";
 import { SetupProcess } from "./agent-setup/process.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { Transfers } from "./connection.ts";
+import { DownloadCancelled } from "./dictation/downloads.ts";
+import { GitHubToolNeeded, type GitHubTool } from "./forge-github-tool.ts";
 import type { GitHub } from "./forge-github.ts";
 import { configFolders, diagnosticText } from "./forge-run.ts";
 import type { ForgeRequest } from "./forge.ts";
@@ -33,16 +36,21 @@ const gitArgs = ["auth", "setup-git", "--hostname", "github.com"] as const;
 const signInLimitMs = 15 * 60_000;
 const codeLimitMs = 30_000;
 const gitLimitMs = 30_000;
+const toolLimitMs = 15 * 60_000;
 const maxKeptText = 4096;
 
-const noCode =
-  "The GitHub CLI (gh) gave no one-time code. Run gh auth login in a terminal on this computer.";
-const noStart = "Whaleshark could not start the GitHub CLI (gh).";
-const noReason = "The GitHub CLI (gh) ended without giving a reason.";
-const stillSignedOut = "The GitHub CLI (gh) ended, but GitHub is still not signed in.";
+const noCode = "GitHub's tool gave no one-time code. Try again.";
+const noStart = "Whaleshark could not start GitHub's tool.";
+const noReason = "GitHub's tool ended without giving a reason.";
+const stillSignedOut = "GitHub's tool ended, but GitHub is still not signed in. Try again.";
+const toolTooSlow =
+  "GitHub's tool was not downloaded within 15 minutes. Try again, and the download goes on where it stopped.";
+const toolDoesNotStart =
+  "Whaleshark downloaded GitHub's tool, but it does not start on the computer with the server.";
 
 interface Options {
-  gitHub: Pick<GitHub, "program" | "accountAfterSignIn">;
+  gitHub: Pick<GitHub, "program" | "forgetProgram" | "accountAfterSignIn">;
+  tool?: Pick<GitHubTool, "get">;
   request: () => ForgeRequest;
   clock: SessionClock;
   home: string;
@@ -52,7 +60,8 @@ interface Options {
 interface Active {
   id: string;
   git: boolean;
-  owner?: Pick<Call, "transfers" | "sendEvent">;
+  owner?: Pick<Call, "transfers" | "sendEvent" | "features">;
+  download?: AbortController;
   process?: SetupProcess;
   codeTimer?: unknown;
   codeShown?: true;
@@ -62,6 +71,17 @@ interface Active {
 interface Program {
   command: string;
   env: Record<string, string>;
+}
+
+function tokenRefusal(env: AgentEnvironment) {
+  const variable = ["GH_TOKEN", "GITHUB_TOKEN"].find((name) => env[name]);
+  return (
+    variable &&
+    new MethodError(
+      errorCode.notAllowed,
+      `GitHub is used here with the token in ${variable}. Remove or renew that token instead.`,
+    )
+  );
 }
 
 /** Keeps the bus, which `gh` needs to reach the keyring. Without a screen it leaves the clipboard alone. */
@@ -88,20 +108,17 @@ export class GitHubSignIn {
       const active = this.#active;
       if (active?.owner?.transfers !== peer) return;
       active.owner = undefined;
+      active.download?.abort();
       if (!active.approved) active.process?.stop();
     };
   }
 
   async start({ git }: ParsedParams<"forge.signIn">, call: Call) {
-    const { gitHub, request, home } = this.#options;
+    const { home } = this.#options;
     this.#refuseSecond();
-    const { command, env } = await gitHub.program(request());
-    const variable = ["GH_TOKEN", "GITHUB_TOKEN"].find((name) => env[name]);
-    if (variable)
-      throw new MethodError(
-        errorCode.notAllowed,
-        `GitHub is used here with the token in ${variable}. Remove or renew that token instead.`,
-      );
+    const found = await this.#findProgram();
+    const refused = found && tokenRefusal(found.env);
+    if (refused) throw refused;
     if (this.#closed || !this.#peers.has(call.transfers))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
     this.#refuseSecond();
@@ -111,10 +128,20 @@ export class GitHubSignIn {
       owner: call,
     };
     this.#active = active;
-    call.afterReply(
-      () => void this.#launch(active, { command, env: signInEnvironment(env, home) }),
-    );
+    const program = found && { ...found, env: signInEnvironment(found.env, home) };
+    call.afterReply(() => void this.#launch(active, program));
     return { run: active.id };
+  }
+
+  /** Undefined where the server first has to get the program. */
+  async #findProgram() {
+    const { gitHub, request } = this.#options;
+    try {
+      return await gitHub.program(request());
+    } catch (error) {
+      if (error instanceof GitHubToolNeeded) return undefined;
+      throw error;
+    }
   }
 
   #refuseSecond() {
@@ -129,6 +156,7 @@ export class GitHubSignIn {
     const active = this.#active;
     if (active?.id !== id || active.owner?.transfers !== call.transfers)
       throw new MethodError(errorCode.notFound, "There is no such sign-in.");
+    active.download?.abort(new DownloadCancelled());
     if (!active.approved) active.process?.stop();
     return {};
   }
@@ -136,12 +164,13 @@ export class GitHubSignIn {
   shutdown() {
     this.#closed = true;
     this.#options.clock.clearTimeout(this.#active?.codeTimer);
+    this.#active?.download?.abort();
     this.#active?.process?.close();
     this.#active = undefined;
     this.#peers.clear();
   }
 
-  async #launch(active: Active, program: Program) {
+  async #launch(active: Active, program: Program | undefined) {
     if (this.#closed) return;
     if (!active.owner) {
       this.#active = undefined;
@@ -151,17 +180,59 @@ export class GitHubSignIn {
     log(`Started GitHub sign-in ${active.id}`);
     let change: ForgeSignInChange;
     try {
-      change = await this.#signIn(active, program);
+      change = await (program ? this.#signIn(active, program) : this.#getAndSignIn(active));
     } catch (error) {
-      change = {
-        state: "failed",
-        message: error instanceof MethodError ? error.message : noStart,
-      };
+      change =
+        active.download?.signal.aborted && !(error instanceof MethodError)
+          ? { state: "stopped" }
+          : { state: "failed", message: error instanceof MethodError ? error.message : noStart };
     }
     if (this.#closed) return;
     this.#active = undefined;
     log(`Ended GitHub sign-in ${active.id} ${change.state}`);
     this.#send(active, change);
+  }
+
+  async #getAndSignIn(active: Active): Promise<ForgeSignInChange> {
+    const { gitHub, request, home } = this.#options;
+    const download = new AbortController();
+    active.download = download;
+    await this.#getTool(active, download);
+    gitHub.forgetProgram();
+    const found = await this.#findProgram();
+    if (!found) return { state: "failed", message: toolDoesNotStart };
+    const program = { ...found, env: signInEnvironment(found.env, home) };
+    const refused = tokenRefusal(found.env);
+    const account = await gitHub.accountAfterSignIn(request());
+    if (download.signal.aborted) return { state: "stopped" };
+    active.download = undefined;
+    if (account.state !== "signed-in") {
+      if (refused) throw refused;
+      return this.#signIn(active, program);
+    }
+    active.approved = true;
+    const git = active.git && !refused ? await this.#setUpGit(active, program) : "left-alone";
+    return { state: "signed-in", login: account.login, git };
+  }
+
+  async #getTool(active: Active, download: AbortController) {
+    const { tool, clock } = this.#options;
+    const tell = (percent: number) => {
+      if (active.owner?.features?.includes(forgeToolFeature))
+        this.#send(active, { state: "getting-tool", percent });
+    };
+    tell(0);
+    const timer = clock.setTimeout(
+      () => download.abort(new MethodError(errorCode.timedOut, toolTooSlow)),
+      toolLimitMs,
+    );
+    try {
+      await tool?.get(download.signal, (received, total) =>
+        tell(Math.floor((received * 100) / total)),
+      );
+    } finally {
+      clock.clearTimeout(timer);
+    }
   }
 
   async #signIn(active: Active, program: Program): Promise<ForgeSignInChange> {

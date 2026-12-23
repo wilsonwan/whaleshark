@@ -20,6 +20,9 @@ internal sealed interface SignInStep {
     data object Lost : SignInStep
 }
 
+private fun goesOn(change: SignInChange) =
+    change is SignInChange.GettingTool || change is SignInChange.Waiting
+
 /** The sign-in to GitHub on one computer, and the account that is signed in there. */
 internal class GitHubSignIn(private val machine: MachineSessions) {
     private class Attempt {
@@ -56,7 +59,9 @@ internal class GitHubSignIn(private val machine: MachineSessions) {
         get() = (step as? SignInStep.Changed)?.change as? SignInChange.Waiting
 
     val running
-        get() = step == SignInStep.Starting || waiting != null
+        get() =
+            step == SignInStep.Starting ||
+                (step as? SignInStep.Changed)?.change?.let(::goesOn) == true
 
     fun open() {
         if (step != null) return
@@ -120,7 +125,7 @@ internal class GitHubSignIn(private val machine: MachineSessions) {
                 for (event in events) {
                     if (event.run != reply.value) continue
                     val change = event.change
-                    ended = change !is SignInChange.Waiting
+                    ended = !goesOn(change)
                     show(own, SignInStep.Changed(change))
                     if (change is SignInChange.SignedIn) renew(change.login)
                     if (ended) break

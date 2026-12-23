@@ -55,12 +55,15 @@ Choose light, dark, or the look of your system.
 
 ## 5. GitHub
 
-Whaleshark uses GitHub for pull requests, checks and publishing. For this it needs
-[GitHub's command line tool](https://cli.github.com), signed in on the computer with the server.
+Whaleshark uses GitHub for pull requests, checks and publishing.
 
-If it is not signed in, press **Sign in**, then **Get a code**. Press **Open GitHub** and enter the
-code there. If the step shows a command in place of **Sign in**, run that in a terminal, then press
-**Check again**. Press **Skip** if you do not use GitHub.
+If you are not signed in, press **Sign in**, then **Get a code**. Press **Open GitHub** and enter the
+code there. Press **Skip** if you do not use GitHub.
+
+Signing in uses [GitHub's own tool](https://cli.github.com) on the computer with the server. If that
+computer has none, Whaleshark downloads it first, about 15 MB, and keeps it in its own folder there.
+If the step shows a command in place of **Sign in**, run that in a terminal, then press
+**Check again**.
 
 ## 6. Notifications
 

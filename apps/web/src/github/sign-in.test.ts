@@ -38,6 +38,7 @@ test("only the forge and the choice for Git are sent, and only its own run is sh
       name: "forge.signInChanged",
       data: { run: id, change },
     } as never);
+  emit(run, { state: "getting-tool", percent: 100 });
   emit(run, waitingForCode);
   fake.replyTo("forge.signIn", result({ run }, 2));
   await flush();
@@ -47,6 +48,7 @@ test("only the forge and the choice for Git are sent, and only its own run is sh
   emit(run, { state: "stopped" });
   expect(shown).toEqual([
     { state: "starting" },
+    { state: "getting-tool", percent: 100 },
     waitingForCode,
     { state: "signed-in", login: "octocat", git: "left-alone" },
   ]);

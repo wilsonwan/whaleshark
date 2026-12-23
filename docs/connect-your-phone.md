@@ -80,7 +80,8 @@ let running work finish first.
   **Full access** never asks. For a first try, choose **Ask for everything**. You can change it later
   in **Settings**, then **Sessions**.
 - **Connect GitHub:** press **Sign in**, then **Get a code**. **Copy** the code, press **Open
-  GitHub** and enter it there. Then come back to Whaleshark. Press **Skip** if you do not use GitHub.
+  GitHub** and enter it there. Then come back to Whaleshark. If the computer has no
+  GitHub tool yet, Whaleshark downloads it there first. Press **Skip** if you do not use GitHub.
 - **Add a project:** choose a folder on the computer.
 - **Allow notifications** tells you when an agent needs you. **Allow background use** makes them
   come on time.

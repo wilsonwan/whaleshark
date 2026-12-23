@@ -45,6 +45,7 @@ describe("the dictation methods", () => {
         "agent-fields",
         "phoneDoor",
         "github-sign-in",
+        "github-tool",
         "saved-settings",
       ],
     });

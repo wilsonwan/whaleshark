@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
+import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
@@ -84,6 +85,7 @@ internal class ProtocolSession(
                 AUTOMATION_NOTICES,
                 AGENT_FIELDS,
                 GITHUB_SIGN_IN,
+                GITHUB_TOOL,
                 visuals?.let { VisualChecks.FEATURE },
             ),
         )

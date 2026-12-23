@@ -43,6 +43,7 @@ export interface HandlerSetupOptions {
   maxQueued?: number;
   sessionClock?: HandlerOptions["sessionClock"];
   environment?: HandlerOptions["environment"];
+  gitHubTool?: HandlerOptions["gitHubTool"];
   presenceFiles?: HandlerOptions["presenceFiles"];
 }
 
@@ -95,6 +96,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       checkCacheMs,
       adapters: options.adapters ?? [],
       environment: options.environment ?? serverEnvironmentReader,
+      gitHubTool: options.gitHubTool,
       dictation: fakeDictation,
       tools: firstTools(),
       ...(options.reader ? { reader: options.reader } : {}),

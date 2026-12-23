@@ -167,7 +167,11 @@ export class GitHub extends GitHubPullWrites implements Forge {
     );
   }
 
-  /** The `gh` this forge runs, with its environment. Throws when it is missing or too old. */
+  forgetProgram() {
+    this.runner.forgetProgram();
+  }
+
+  /** See `GhRunner.program`. */
   program(request: ForgeRequest) {
     return this.runner.program(request);
   }

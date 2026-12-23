@@ -205,7 +205,7 @@ describe("lists, search and items", () => {
     await command("issues");
     for (const message of [
       "GitHub is not signed in on",
-      "The GitHub tool (gh) is not installed on",
+      "GitHub's tool is missing on",
       "GitHub is not signed in on",
     ]) {
       expect(region().textContent).toContain(message);

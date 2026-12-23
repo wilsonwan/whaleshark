@@ -14,7 +14,7 @@ export function problemText(code: string | undefined, machine: string, message: 
   if (code === "forge_signed_out")
     return `${notSignedIn(machine)} Run ${signIn} there, then Check again.`;
   if (code === "forge_unavailable")
-    return `The GitHub tool (gh) is not installed on ${machine}, or the server cannot find it. Install it from cli.github.com, run ${signIn} there, then Check again.`;
+    return `GitHub's tool is missing on ${machine}, or it is too old. Install the newest one there, run ${signIn}, then Check again.`;
   if (code === "no_remote" || code === "not_a_repository")
     return "This project has no GitHub remote.";
   if (code === "not_on_forge") return message + " Only GitHub is supported for now.";

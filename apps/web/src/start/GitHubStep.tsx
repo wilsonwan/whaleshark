@@ -5,6 +5,7 @@ import { Button } from "../ui/Button";
 import type { GitHubReading } from "./github";
 
 const command = "gh auth login";
+const installGuide = "https://github.com/cli/cli/blob/trunk/docs/install_linux.md";
 
 export function GitHubStep({
   reading,
@@ -52,12 +53,12 @@ export function GitHubStep({
         <>
           {reading.state === "unavailable" && (
             <a
-              href="https://cli.github.com"
+              href={installGuide}
               target="_blank"
               rel="noreferrer"
               className="self-start text-small text-accent underline underline-offset-2"
             >
-              Get the GitHub command line tool
+              How to install GitHub's tool
             </a>
           )}
           <p className="text-muted">Run this in a terminal on {place}:</p>

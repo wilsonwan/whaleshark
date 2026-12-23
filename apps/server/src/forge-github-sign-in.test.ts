@@ -1,11 +1,22 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import type { ForgeSignInChange, Reply } from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  encodeMessage,
+  forgeToolFeature,
+  preamble,
+  supportedFeatures,
+  type ForgeSignInChange,
+  type Reply,
+} from "@whaleshark/protocol";
+import { httpsSource, type DownloadSource } from "./dictation/download-source.ts";
+import { chunkedSource } from "./dictation/test-downloads.ts";
+import { testRelease } from "./forge-github-tool-test-support.ts";
 import { setupConnection, setupHandlers } from "./test-connection.ts";
 import { TestClock } from "./test-sessions.ts";
 import { isRunning } from "./test-session-server.ts";
+import { clientHello } from "./test-support.ts";
 
 type Peer = ReturnType<typeof setupConnection>;
 
@@ -42,10 +53,12 @@ afterEach(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-function gh(login: string, { version = "2.45.0", setUpGit = "exit 0", user = "" } = {}) {
-  writeFileSync(
-    join(home, "gh"),
-    `#!/bin/bash
+function gh(login: string, options: Parameters<typeof script>[1] = {}) {
+  writeFileSync(join(home, "gh"), script(login, options), { mode: 0o700 });
+}
+
+function script(login: string, { version = "2.45.0", setUpGit = "exit 0", user = "" } = {}) {
+  return `#!/bin/bash
 if [ "$1" != --version ] && [ "$1" != api ]; then
   echo "$*" >> "$HOME/calls"
   /usr/bin/env > "$HOME/env"
@@ -66,15 +79,13 @@ case "$1 $2" in
   ;;
 "auth setup-git") ${setUpGit} ;;
 esac
-`,
-    { mode: 0o700 },
-  );
+`;
 }
 
 const approve = () => writeFileSync(join(home, "approve"), "");
 const calls = () => readFileSync(join(home, "calls"), "utf8").trim().split("\n");
 
-function shared() {
+function shared(options: Partial<Parameters<typeof setupHandlers>[0]> = {}) {
   return setupHandlers({
     home,
     dataDir: join(home, "data"),
@@ -82,13 +93,15 @@ function shared() {
     environment: async () => env,
     log: (line) => logs.push(line),
     onStop: (end) => stop.push(end),
+    ...options,
   });
 }
 
-function connect(handlers = shared()) {
+function connect(handlers = shared(), without?: string) {
   const peer = setupConnection({ handlers });
   peers.push(peer);
-  peer.hello();
+  const features = supportedFeatures.filter((name) => name !== without);
+  peer.connection.receive(Buffer.concat([preamble, encodeMessage({ ...clientHello(), features })]));
   return peer;
 }
 
@@ -291,5 +304,133 @@ test("a sign-in that GitHub does not take in the end is a failure", async () => 
   await begin(peer);
   expect(await reach(peer, "failed")).toMatchObject({
     message: expect.stringContaining("still not signed in"),
+  });
+});
+
+describe("on a computer without gh", () => {
+  const { release, content } = testRelease(Buffer.from(script(succeed)));
+  const served = chunkedSource(content, 200, () => {});
+  const never: DownloadSource = {
+    get: (_url, _headers, signal) =>
+      new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason as Error)),
+      ),
+  };
+  const owned = () => join(home, "data", "github-tool", "bin", "gh");
+  const without = (source: DownloadSource, from: typeof release | undefined = release) =>
+    shared({ gitHubTool: { release: from, source } });
+
+  beforeEach(() => rmSync(join(home, "gh")));
+
+  test("the sign-in gets the tool by itself and goes on with the code", async () => {
+    const peer = connect(without(served));
+    const before = await call(peer, "forge.account", { forge: "github" });
+    expect(before.result).toMatchObject({ state: "signed-out" });
+    await begin(peer);
+    await reach(peer, "waiting");
+    approve();
+    expect(await reach(peer, "signed-in")).toMatchObject({ login: "octocat", git: "set-up" });
+    const states = changes(peer).map(({ change }) => change);
+    expect(states[0]).toEqual({ state: "getting-tool", percent: 0 });
+    expect(states).toContainEqual({ state: "getting-tool", percent: 100 });
+    const after = await call(peer, "forge.account", { forge: "github" });
+    expect(after.result).toEqual({ state: "signed-in", login: "octocat" });
+    expect(readFileSync(join(home, "env"), "utf8")).toContain(
+      `PATH=${home}:${join(home, "data", "github-tool", "bin")}\n`,
+    );
+  });
+
+  test("an app that does not know the download still gets the code", async () => {
+    const peer = connect(without(served), forgeToolFeature);
+    await begin(peer);
+    await reach(peer, "waiting");
+    expect(changes(peer)).toHaveLength(1);
+  });
+
+  test("a gh of the person is used, and nothing is downloaded", async () => {
+    gh(succeed);
+    const peer = connect(without(never));
+    await begin(peer);
+    await reach(peer, "waiting");
+    expect(existsSync(owned())).toBe(false);
+  });
+
+  test("a second press is refused while the tool is on its way, and a stop ends that", async () => {
+    const handlers = without(never);
+    const [first, second] = [connect(handlers), connect(handlers)];
+    const run = await begin(first);
+    await reach(first, "getting-tool");
+    const other = await call(second, "forge.signIn", { forge: "github", git: true });
+    expect(other.error?.code).toBe("setup_busy");
+    expect((await call(first, "forge.signInStop", { run })).error).toBeUndefined();
+    await reach(first, "stopped");
+    expect(existsSync(owned())).toBe(false);
+    await begin(second);
+    await reach(second, "getting-tool");
+  });
+
+  test("closing the connection stops the download", async () => {
+    const handlers = without(never);
+    const peer = connect(handlers);
+    await begin(peer);
+    await reach(peer, "getting-tool");
+    peer.connection.closed();
+    const next = connect(handlers);
+    await vi.waitFor(() => begin(next), { timeout: 5000 });
+  });
+
+  test("offline says so in plain words, and the next try works", async () => {
+    let online = false;
+    const source: DownloadSource = {
+      get: (...args) =>
+        online ? served.get(...args) : Promise.reject(new TypeError("fetch failed")),
+    };
+    const peer = connect(without(source));
+    await begin(peer);
+    expect(await reach(peer, "failed")).toEqual({
+      state: "failed",
+      message:
+        "Whaleshark could not download GitHub's tool. Check that the computer with the server is on the internet, then try again.",
+    });
+    online = true;
+    await begin(peer);
+    await reach(peer, "waiting");
+  });
+
+  test("a download that takes more than fifteen minutes ends", async () => {
+    const peer = connect(without(never));
+    await begin(peer);
+    await reach(peer, "getting-tool");
+    clock.advance(15 * 60_000);
+    expect(await reach(peer, "failed")).toMatchObject({
+      message: expect.stringContaining("15 minutes"),
+    });
+  });
+
+  test("a tool that does not start is said, and is no way into a loop", async () => {
+    const broken = testRelease(Buffer.from("#!/nowhere/bash\n"));
+    const source = chunkedSource(broken.content, 200, () => {});
+    const peer = connect(without(source, broken.release));
+    await begin(peer);
+    expect(await reach(peer, "failed")).toMatchObject({
+      message: expect.stringContaining("does not start"),
+    });
+  });
+
+  test("an account that is there already needs no code", async () => {
+    writeFileSync(join(home, "signed-in"), "");
+    const peer = connect(without(served));
+    await begin(peer);
+    expect(await reach(peer, "signed-in")).toMatchObject({ login: "octocat", git: "set-up" });
+    expect(calls()).toEqual(["auth setup-git --hostname github.com"]);
+  });
+
+  test("a processor without a build says what to do", async () => {
+    const peer = connect(shared({ gitHubTool: { release: undefined, source: httpsSource } }));
+    const reply = await call(peer, "forge.signIn", { forge: "github", git: true });
+    expect(reply.error).toMatchObject({
+      code: "forge_unavailable",
+      message: expect.stringContaining("processor"),
+    });
   });
 });
