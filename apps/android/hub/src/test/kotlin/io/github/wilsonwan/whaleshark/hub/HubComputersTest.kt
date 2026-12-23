@@ -212,6 +212,44 @@ class HubComputersTest {
     }
 
     @Test
+    fun whatIsLeftToCleanUpEndsAlsoWhenAnotherDeviceChoseTheNextHub() = runTest {
+        val (choice, shared) = choice()
+        val home = Home(this, choice)
+        home.kiln.fake.connect()
+        home.kiln.members = listOf(LAMP, DESK)
+        home.update()
+        testScheduler.runCurrent()
+        home.computers.choose(KILN)
+        home.hears(KILN)
+        testScheduler.runCurrent()
+        home.computers.choose(null)
+        home.lamp.fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(
+            "one that did not hear of the change is still to clean up",
+            LAMP in choice.left.value.map { it.computer },
+        )
+        shared[Settings.hub] = DESK
+        home.hears(DESK)
+        testScheduler.runCurrent()
+        assertNull(choice.state.value.used)
+        assertEquals(listOf(DESK), choice.left.value.map { it.computer })
+        home.desk.fake.connect()
+        testScheduler.runCurrent()
+        assertEquals(emptyList<NamedComputer>(), choice.left.value)
+    }
+
+    @Test
+    fun aListFromAnOlderVersionEndsWhenTheComputersConnect() = runTest {
+        val notes = MemoryStorage(mutableMapOf("left" to """{"$LAMP":"lamp","$DESK":"desk"}"""))
+        val home = Home(this, choice(notes).first)
+        home.lamp.fake.connect()
+        home.update()
+        testScheduler.runCurrent()
+        assertEquals(listOf(DESK), home.choice.left.value.map { it.computer })
+    }
+
+    @Test
     fun anOldServerIsNotOfferedAndHoldsUpNobody() = runTest {
         val home = home()
         home.lamp.fake.features = emptyList()

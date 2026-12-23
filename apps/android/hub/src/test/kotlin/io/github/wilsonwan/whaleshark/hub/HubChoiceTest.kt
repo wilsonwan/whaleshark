@@ -37,18 +37,32 @@ class HubChoiceTest {
         choice.choose(KILN)
         choice.stay(false)
         choice.cursor = HubCursor("an epoch", 12)
-        choice.leave(listOf(NamedComputer(LAMP, "Lamp")))
+        choice.leave(DESK, listOf(NamedComputer(LAMP, "Lamp")))
         choice.removed = listOf(NamedComputer(DESK, "Desk"))
         val later = choice(storage, kept).first
         assertEquals(KILN, later.state.value.used)
         assertFalse(later.state.value.stay)
         assertEquals(HubCursor("an epoch", 12), later.cursor)
         assertEquals(listOf(NamedComputer(LAMP, "Lamp")), later.left.value)
+        assertEquals(DESK, later.earlier)
         assertEquals(listOf(NamedComputer(DESK, "Desk")), later.removed)
         later.choose(LAMP)
         assertNull("another hub counts from the start", later.cursor)
-        later.forgetLeft()
+        later.cleaned(setOf(LAMP))
         assertEquals(emptyList<NamedComputer>(), choice(storage, kept).first.left.value)
+    }
+
+    @Test
+    fun nothingIsLeftToCleanUpOnceTheEarlierHubIsTheHubAgain() = runTest {
+        val (choice, shared) = choice()
+        choice.choose(KILN)
+        choice.leave(KILN, listOf(NamedComputer(LAMP, "Lamp")))
+        choice.choose(null)
+        shared[Settings.hub] = DESK
+        assertEquals(listOf(NamedComputer(LAMP, "Lamp")), choice.left.value)
+        shared[Settings.hub] = KILN
+        assertEquals(emptyList<NamedComputer>(), choice.left.value)
+        assertNull(choice.earlier)
     }
 
     @Test

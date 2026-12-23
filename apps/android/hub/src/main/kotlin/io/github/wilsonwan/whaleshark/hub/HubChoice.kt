@@ -22,6 +22,7 @@ private const val OFF = "off"
 private const val CURSOR = "cursor"
 private const val REMOVED = "removed"
 private const val LEFT = "left"
+private const val EARLIER = "earlier"
 
 data class ChosenHub(
     /** The computer that is chosen on any device of the person, or null. */
@@ -47,7 +48,7 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
 
     val state: StateFlow<ChosenHub> = mutableState.asStateFlow()
 
-    /** The computers that still have a line or a key of a hub that was turned off. */
+    /** The computers that have not taken off an [earlier] hub yet. */
     val left: StateFlow<List<NamedComputer>> = unclean.asStateFlow()
 
     val seen = SeenNotices(storage)
@@ -77,6 +78,7 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
             note(CURSOR, null)
         }
         if (notes[SET_ASIDE] != computer) note(SET_ASIDE, null)
+        if (computer != null && earlier == computer) leave(null, emptyList())
         mutableState.value =
             ChosenHub(
                 computer,
@@ -129,13 +131,20 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
         get() = names(REMOVED)
         internal set(value) = keep(REMOVED, value)
 
-    internal fun leave(computers: List<NamedComputer>) {
+    /** The hub that [left] is about. Null when an older version of the app wrote the list. */
+    internal val earlier: String?
+        get() = notes[EARLIER]
+
+    internal fun cleaned(computers: Set<String>) {
+        val still = left.value.filter { it.computer !in computers }
+        if (still.size != left.value.size) leave(earlier, still)
+    }
+
+    internal fun leave(hub: String?, computers: List<NamedComputer>) {
+        note(EARLIER, hub.takeIf { computers.isNotEmpty() })
         keep(LEFT, computers)
         unclean.value = computers
     }
-
-    /** The person needs no list of what is still to clean up. It happens all the same. */
-    fun forgetLeft() = leave(emptyList())
 
     private fun keep(key: String, computers: List<NamedComputer>) =
         note(
