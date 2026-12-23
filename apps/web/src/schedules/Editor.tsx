@@ -7,7 +7,7 @@ import { ComposerPicker } from "../new-session/ComposerPicker";
 import { memoryFor, newMachine } from "../new-session/memory";
 import { useModelsOf, usePreset } from "../new-session/starting";
 import { offered } from "../new-session/WorktreeChoice";
-import { modeItems, isPermissionMode, type PermissionMode } from "../permissions";
+import { modeItems, modeName, isPermissionMode, type PermissionMode } from "../permissions";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
   useSource,
@@ -21,13 +21,13 @@ import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { cx, fieldLook } from "../ui/classes";
 import { Input } from "../ui/Input";
-import { hiddenRanges, Revealed } from "../ui/Revealed";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
 import { BasePicker, BasesStatus, useBases } from "../worktrees/Bases";
 import { check, localZone, preserve, type Definition, type Field, type Time } from "./form";
 import { whole } from "./Links";
+import { hidden, ScriptText } from "./Script";
 import { dayText } from "./timing";
 import { oldScriptAdvice } from "./source";
 
@@ -39,6 +39,8 @@ export interface Draft {
   target: "new" | "self";
   worktree: boolean;
   script?: string;
+  /** What a copy runs as, kept whole while it is not changed. */
+  from?: Schedule["target"];
 }
 
 /** Where an automation runs, as chosen so far. What is undefined follows the computer. */
@@ -108,6 +110,15 @@ function Group({
           {error}
         </p>
       )}
+    </div>
+  );
+}
+
+function Labelled({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1 text-small text-muted">
+      <span aria-hidden>{label}</span>
+      {children}
     </div>
   );
 }
@@ -208,34 +219,20 @@ function Timing({ time, set, error }: { time: Time; set: (time: Time) => void; e
               />
             ))}
           </div>
-          <Select
-            aria-label="Time zone"
-            items={[
-              ...new Set([time.zone, zone, "UTC", ...Intl.supportedValuesOf("timeZone")]),
-            ].map((value) => ({ value, label: value }))}
-            value={time.zone}
-            onValueChange={(zone) => set({ ...time, zone })}
-          />
+          <Labelled label="Time zone">
+            <Select
+              aria-label="Time zone"
+              items={[
+                ...new Set([time.zone, zone, "UTC", ...Intl.supportedValuesOf("timeZone")]),
+              ].map((value) => ({ value, label: value }))}
+              value={time.zone}
+              onValueChange={(zone) => set({ ...time, zone })}
+            />
+          </Labelled>
         </>
       )}
       {next && <p className="text-small text-muted">{next}</p>}
     </Group>
-  );
-}
-export function hidden(text: string) {
-  return Array.from(text).some((c) => {
-    const n = c.charCodeAt(0);
-    return (
-      (n !== 10 && (n < 32 || (n >= 127 && n <= 159))) ||
-      hiddenRanges.some(([a, b]) => a <= n && n <= b)
-    );
-  });
-}
-function ScriptText({ text }: { text: string }) {
-  return (
-    <pre className="font-code whitespace-pre-wrap wrap-anywhere">
-      <Revealed text={text} controls />
-    </pre>
   );
 }
 const scriptRule =
@@ -276,7 +273,7 @@ export function Editor({
     return target && target.machine === source.machineId ? target.id : "";
   }
   const memory = memoryFor(source.machineId ?? newMachine());
-  const initial = original?.target;
+  const initial = original?.target ?? draft?.from;
   const start = initial?.kind === "new" ? initial : undefined;
   const [own, change] = useState<{
     name?: string;
@@ -358,6 +355,7 @@ export function Editor({
   const script = own.script ?? original?.check?.script ?? draft?.script ?? "";
   const useScript = own.useScript ?? (!!original?.check || !!draft?.script);
   const text = useScript ? preserve(script, original?.check?.script) : undefined;
+  const [hinting, startHint] = useState(false);
   const [problem, report] = useState<Problem>();
   const errorOf = (field: Place) => (problem?.field === field ? problem.message : undefined);
   function fail(field: Place, message: string) {
@@ -469,8 +467,9 @@ export function Editor({
             )}
             {creator && (
               <p className="text-small text-muted">
-                The server limits permissions to the lower of the saved cap ({original?.modeCap})
-                and the creator’s current mode ({owner?.mode ?? "unknown"}).
+                The server limits permissions to the lower of the saved cap (
+                {original?.modeCap ? modeName(original.modeCap) : "None"}) and the creator’s current
+                mode ({owner?.mode ? modeName(owner.mode) : "Unknown"}).
               </p>
             )}
           </Group>
@@ -532,7 +531,7 @@ export function Editor({
                   />
                 </Group>
               )}
-              <Group label="Worktree" error={errorOf("worktree")} several>
+              <div role="group" aria-label="Worktree" className="flex min-w-0 flex-col gap-1.5">
                 <Switch
                   label="Run in a new worktree"
                   checked={worktree}
@@ -558,17 +557,33 @@ export function Editor({
                           onCheckedChange={(fetch) => aim({ base: { ...base, fetch } })}
                         />
                       )}
-                      <label className="flex flex-col gap-1 text-small text-muted">
-                        Branch hint
-                        <Input value={hint} onChange={(e) => aim({ hint: e.target.value })} />
-                      </label>
+                      {hint || hinting ? (
+                        <label className="flex flex-col gap-1 text-small text-muted">
+                          Branch hint
+                          <Input
+                            autoFocus={hinting}
+                            value={hint}
+                            onChange={(e) => aim({ hint: e.target.value })}
+                          />
+                        </label>
+                      ) : (
+                        <Button
+                          size="small"
+                          variant="quiet"
+                          className="-ml-3 self-start"
+                          onClick={() => startHint(true)}
+                        >
+                          Add a branch hint
+                        </Button>
+                      )}
                     </>
                   )
                 )}
-              </Group>
+                <FieldError error={errorOf("worktree")} />
+              </div>
             </>
           )}
-          <Group label="Check script" error={errorOf("script")} several>
+          <div role="group" aria-label="Check script" className="flex min-w-0 flex-col gap-1.5">
             <Switch
               label="Run a script first"
               checked={useScript}
@@ -595,7 +610,8 @@ export function Editor({
                 )}
               </>
             )}
-          </Group>
+            <FieldError error={errorOf("script")} />
+          </div>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">

@@ -4,7 +4,7 @@ import { timelineItem } from "../sessions";
 import { connected, id, run, sample, setup, summary } from "./fixtures";
 import { mergeRuns, uncertain, updateAdvice } from "./source";
 const signal = new AbortController().signal;
-test("a hundred rows share four read slots, drop scripts and prompts and stop on leaving", async () => {
+test("a hundred rows share four read slots, keep what was read and stop on leaving", async () => {
   const rows = Array.from({ length: 101 }, (_, n) => summary(1, String(n).padStart(22, "0")));
   const { fake, store, requests } = await setup(rows);
   const current = [...store.snapshot().rows.values()];
@@ -17,13 +17,38 @@ test("a hundred rows share four read slots, drop scripts and prompts and stop on
   fake.replyTo("schedules.get", result({ schedule: { ...sample, id: current[0]!.id } }));
   const detail = await reads[0]!;
   expect(detail.waiting).toBe(false);
-  expect(detail).not.toHaveProperty("check");
-  expect(detail).not.toHaveProperty("prompt");
+  expect(detail.prompt).toBe(sample.prompt);
+  expect(detail.check).toEqual(sample.check);
+  expect(store.known(current[0]!.id)).toBe(detail);
   expect(requests()).toHaveLength(4);
   controller.abort();
   for (const _ of requests()) fake.replyTo("schedules.get", result({ schedule: sample }));
   expect((await done).filter((x) => x.status === "fulfilled")).toHaveLength(1);
   expect(requests()).toEqual([]);
+});
+test("an automation is read again only after a change to it or a new connection", async () => {
+  const { fake, store, requests } = await setup();
+  const row = () => store.snapshot().rows.get(id)!;
+  const first = store.detail(row(), signal);
+  fake.replyTo("schedules.get", result({ schedule: sample }));
+  const detail = await first;
+  const ran = summary(2);
+  ran.data.lastRun = { outcome: "no-work", at: 5 };
+  fake.changed(1, "e", 1, 2, [ran]);
+  await expect(store.detail(row(), signal)).resolves.toBe(detail);
+  expect(requests()).toEqual([]);
+  const edited = summary(3);
+  edited.data.updatedAt = 3;
+  fake.changed(1, "e", 2, 3, [edited]);
+  const second = store.detail(row(), signal);
+  expect(requests()).toHaveLength(1);
+  fake.replyTo("schedules.get", result({ schedule: { ...sample, updatedAt: 3, name: "New" } }));
+  expect((await second).name).toBe("New");
+  fake.setState(connected(2));
+  fake.subscribed(2, { epoch: "e", seq: 3, reset: false, entities: [] });
+  await flush();
+  void store.detail(row(), signal).catch(() => {});
+  expect(requests()).toHaveLength(1);
 });
 test("equal times, catch-up, removal and reset supersede outstanding replies", async () => {
   const { fake, source, store } = await setup();

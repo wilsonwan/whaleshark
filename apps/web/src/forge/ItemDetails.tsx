@@ -15,7 +15,8 @@ import { linkColors } from "../ui/github";
 import { useForge } from "./reads";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
-import { DetailSection, ItemEdits, type EditField } from "./ItemFrame";
+import { DetailSection } from "../ui/ItemColumns";
+import { ItemEdits, type EditField } from "./ItemFrame";
 import type { Row } from "./navigation";
 import { Avatar } from "./Avatar";
 

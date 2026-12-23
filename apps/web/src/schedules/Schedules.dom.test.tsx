@@ -12,14 +12,23 @@ import { currentView, getHistory, goBack, goForward, showView } from "../history
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockSource } from "../sessions/mock";
-import { result, flush, sessionEntity } from "../test/server";
+import { onLocal, result, flush, sessionEntity } from "../test/server";
 import { id, run, sample, setup, summary } from "./fixtures";
-import { outcomes, when } from "./Runs";
+import { when } from "./Runs";
+import { outcomes } from "./results";
 import { oldScriptAdvice, updateAdvice } from "./source";
 import { firstWords } from "./CreateWithAgent";
 import { getMemory } from "../new-session/memory";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const rowOf = (name = sample.name) => button(new RegExp(`^${name}, `));
+const queryRow = (name = sample.name) =>
+  screen.queryByRole("button", { name: new RegExp(`^${name}, `) });
+const history = () => within(screen.getByRole("region", { name: "Runs" }));
+const more = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await user.click(button("More actions"));
+  await user.click(await screen.findByRole("menuitem", { name }));
+};
 const view = () => currentView(getHistory());
 const open = () => act(() => showView({ kind: "schedules", machine: "local" }));
 async function blank(user: ReturnType<typeof userEvent.setup>) {
@@ -45,9 +54,13 @@ test("the browser sample supports navigation, keyboard editing, manual runs and 
   const { user } = renderApp({ source });
   await user.click(button("Automations"));
   expect(view()).toEqual({ kind: "schedules", machine: "local" });
-  const row = await screen.findByRole("button", { name: "Daily project check" });
+  const row = await screen.findByRole("button", { name: /^Daily project check, / });
   expect(screen.queryByRole("combobox", { name: "Applies to" })).toBeNull();
-  for (const item of ["Create with agent…", "Blank automation", "From a template…"]) {
+  await user.click(button("Create with agent"));
+  await screen.findByRole("dialog");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button("Create with agent")));
+  for (const item of ["Blank automation", /^Morning briefing/]) {
     await user.click(button("New automation"));
     await user.click(await screen.findByRole("menuitem", { name: item }));
     await screen.findByRole("dialog");
@@ -55,37 +68,42 @@ test("the browser sample supports navigation, keyboard editing, manual runs and 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(button("New automation")));
   }
-  await user.click(row);
-  expect(await screen.findByText(/Scheduled · No work/)).toBeTruthy();
+  row.focus();
   await user.keyboard("{Enter}");
-  await screen.findByLabelText("Name");
-  await user.type(screen.getByLabelText("Name"), "r");
+  expect(view()).toMatchObject({ kind: "schedules", id: expect.any(String) });
+  const title = await screen.findByRole("heading", { name: "Daily project check" });
+  await waitFor(() => expect(document.activeElement).toBe(title));
+  expect(await history().findByRole("button", { name: /^No work/ })).toBeTruthy();
+  await user.click(button("Edit"));
+  await user.type(await screen.findByLabelText("Name"), "r");
   expect(screen.getByRole("dialog")).toBeTruthy();
   await user.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(row));
+  await waitFor(() => expect(document.activeElement).toBe(button("Edit")));
   await user.click(screen.getByRole("switch", { name: "Run Daily project check on schedule" }));
-  const off = await screen.findByRole("button", { name: "Daily project check" });
-  expect(screen.getByRole("switch", { name: /Run Daily/ }).getAttribute("aria-checked")).toBe(
-    "false",
+  await waitFor(() =>
+    expect(screen.getByRole("switch", { name: /Run Daily/ }).getAttribute("aria-checked")).toBe(
+      "false",
+    ),
   );
-  off.focus();
+  expect(rowOf("Daily project check").getAttribute("aria-label")).toContain(", off");
+  rowOf("Daily project check").focus();
   await user.keyboard("r");
-  expect(await screen.findByText(/Manual · Sent/)).toBeTruthy();
-  button("Daily project check").focus();
+  expect(await history().findByRole("button", { name: /^Sent/ })).toBeTruthy();
+  rowOf("Daily project check").focus();
   await user.keyboard("{Delete}");
   expect(screen.getByText(/and its run history/)).toBeTruthy();
   await user.click(button("Delete"));
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Daily project check" })).toBeNull(),
-  );
-  expect(button("Create with agent…")).toBeTruthy();
+  await waitFor(() => expect(queryRow("Daily project check")).toBeNull());
+  expect(view()).toEqual({ kind: "schedules", machine: "local" });
+  expect(button("Create with agent")).toBeTruthy();
+  act(goBack);
   act(goBack);
   expect(view().kind).toBe("new");
   act(goForward);
   expect(view().kind).toBe("schedules");
 });
 const waiting: Schedule = { ...sample, check: { ...sample.check!, approved: false } };
-test("a script that waits on an older server says what to update, in the row and the editor", async () => {
+test("a script that waits on an older server says what to update, in the details and the editor", async () => {
   const data = await setup();
   const { user } = renderApp({ source: data.source });
   open();
@@ -95,18 +113,21 @@ test("a script that waits on an older server says what to update, in the row and
       await flush();
     });
   await reply();
+  await user.click(rowOf());
   expect(screen.getByText(oldScriptAdvice)).toBeTruthy();
-  await user.click(button(/Actions for/));
+  await user.click(button("More actions"));
   const copy = await screen.findByRole("menuitem", { name: "Duplicate" });
   expect(copy.getAttribute("aria-disabled")).toBe("true");
-  await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await user.click(button("Edit"));
   await reply();
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText(oldScriptAdvice)).toBeTruthy();
-  expect(data.requests()).toEqual([]);
+  expect(data.requests().map((r) => r.method)).toEqual(["schedules.runs"]);
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  button(sample.name).focus();
+  rowOf().focus();
   await user.keyboard("r");
   await act(async () =>
     data.fake.replyTo("schedules.runNow", {
@@ -119,9 +140,9 @@ test("a script that waits on an older server says what to update, in the row and
 });
 test("a script needs no approval", async () => {
   const { user, reply } = await start();
+  await user.click(rowOf());
   expect(screen.queryByText(/approv|allow/i)).toBeNull();
-  button(sample.name).focus();
-  await user.keyboard("{Enter}");
+  await user.click(button("Edit"));
   await reply();
   expect(screen.getByRole("dialog").textContent).not.toMatch(/approv|allow/i);
 });
@@ -134,7 +155,7 @@ test("Create with agent opens a new session in the chosen project and sends noth
   const write = vi.spyOn(source.schedules!, "write");
   const { user } = renderApp({ source });
   open();
-  await user.click(await screen.findByRole("button", { name: "Create with agent…" }));
+  await user.click(await screen.findByRole("button", { name: "Create with agent" }));
   const dialog = within(screen.getByRole("dialog", { name: "Create with agent" }));
   expect(dialog.queryByText(/replaces the message/)).toBeNull();
   await user.click(dialog.getByRole("combobox", { name: "Project" }));
@@ -149,7 +170,7 @@ test("Create with agent opens a new session in the chosen project and sends noth
   expect(write).not.toHaveBeenCalled();
   await user.keyboard("runs the tests at 9");
   open();
-  await user.click(await screen.findByRole("button", { name: "Create with agent…" }));
+  await user.click(await screen.findByRole("button", { name: "Create with agent" }));
   expect(screen.getByText(/replaces the message/)).toBeTruthy();
   await user.click(button("Cancel"));
   expect(getMemory().draft).toBe(firstWords + "runs the tests at 9");
@@ -166,17 +187,17 @@ test("Create with agent names the agents that cannot make automations and needs 
     );
   const { user } = renderApp({ source });
   open();
-  await user.click(await screen.findByRole("button", { name: "Create with agent…" }));
+  await user.click(await screen.findByRole("button", { name: "Create with agent" }));
   expect(await screen.findByText("Pine cannot make automations.")).toBeTruthy();
   expect(screen.getByText("Add a project first.")).toBeTruthy();
   expect(button("Open new session").hasAttribute("disabled")).toBe(true);
 });
 test("the editor keeps unsaved inputs on changes, omits unchanged CRLF text and explains server failures", async () => {
   const { user, fake, reply, requests } = await start();
-  expect(screen.getByText(/^Every day at 07:00/)).toBeTruthy();
+  await user.click(rowOf());
+  expect(screen.getByText(/^Every day at 07:00.* · off$/)).toBeTruthy();
   expect(screen.getByText("Turned off: Timed out")).toBeTruthy();
-  button(sample.name).focus();
-  await user.keyboard("{Enter}");
+  await user.click(button("Edit"));
   await reply();
   expect(screen.getByText(/Hidden characters/)).toBeTruthy();
   const field = screen.getByLabelText("Name");
@@ -185,10 +206,13 @@ test("the editor keeps unsaved inputs on changes, omits unchanged CRLF text and 
   expect(button("Save").hasAttribute("disabled")).toBe(true);
   expect(screen.getByDisplayValue(sample.name + "r")).toBe(field);
   await reply();
-  await reply();
   expect(screen.queryByRole("button", { name: "Keep my changes" })).toBeNull();
   await user.click(button("Save"));
-  expect(requests()[0]?.params).toEqual({ id, name: sample.name + "r", ifUpdatedAt: 2 });
+  expect(requests().find((r) => r.method === "schedules.update")?.params).toEqual({
+    id,
+    name: sample.name + "r",
+    ifUpdatedAt: 2,
+  });
   await act(async () =>
     fake.replyTo("schedules.update", {
       outcome: "error",
@@ -199,7 +223,7 @@ test("the editor keeps unsaved inputs on changes, omits unchanged CRLF text and 
   expect(screen.getByText("Invalid name")).toBeTruthy();
   await user.click(screen.getByRole("switch", { name: "Run a script first" }));
   await user.click(button("Save"));
-  expect(requests()[0]?.params).toEqual({
+  expect(requests().find((r) => r.method === "schedules.update")?.params).toEqual({
     id,
     name: sample.name + "r",
     script: null,
@@ -221,8 +245,8 @@ const newer = (seq: number) => ({
 });
 async function edit() {
   const data = await start();
-  button(sample.name).focus();
-  await data.user.keyboard("{Enter}");
+  await data.user.click(rowOf());
+  await data.user.click(button("Edit"));
   await data.reply();
   return data;
 }
@@ -234,7 +258,9 @@ test("a change made elsewhere is said, and keeping mine writes only what I touch
   await reply(theirs);
   expect(screen.getByText(/was changed since you opened it/)).toBeTruthy();
   expect(button("Save").hasAttribute("disabled")).toBe(true);
-  expect(screen.getByLabelText<HTMLTextAreaElement>(/^Prompt/).value).toBe("Theirs");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Prompt/ }).value).toBe(
+    "Theirs",
+  );
   expect(screen.getByLabelText<HTMLInputElement>(/^Times/).value).toBe("08:30");
   await user.click(button("Keep my changes"));
   expect(screen.getByDisplayValue(sample.name + "r")).toBeTruthy();
@@ -259,7 +285,9 @@ test("a refusal by the server shows the newer automation, and it can replace my 
   expect(screen.queryByText("The automation just changed. Save again.")).toBeNull();
   await user.click(button("Take the new one"));
   expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(sample.name);
-  expect(screen.getByLabelText<HTMLTextAreaElement>(/^Prompt/).value).toBe("Theirs");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Prompt/ }).value).toBe(
+    "Theirs",
+  );
   expect(screen.queryByText(/was changed since/)).toBeNull();
   expect(button("Save").hasAttribute("disabled")).toBe(false);
 });
@@ -268,7 +296,9 @@ test("a form that nobody touched shows the newer automation without a question",
   act(() => fake.changed(1, "e", 1, 2, [newer(2)]));
   await reply(theirs);
   await reply(theirs);
-  expect(screen.getByLabelText<HTMLTextAreaElement>(/^Prompt/).value).toBe("Theirs");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Prompt/ }).value).toBe(
+    "Theirs",
+  );
   expect(screen.queryByRole("button", { name: "Keep my changes" })).toBeNull();
 });
 test("what was typed stays when the automation is removed or cannot be read again", async () => {
@@ -295,10 +325,11 @@ test("what was typed stays when the automation is removed or cannot be read agai
 });
 test("a manual reply appears before history, then pages merge and refresh with the latest outcome", async () => {
   const { user, fake, requests } = await start();
-  button(sample.name).focus();
+  rowOf().focus();
   await user.keyboard("r");
   await act(async () => fake.replyTo("schedules.runNow", result({ run: run(100) })));
-  expect(screen.getByText(/Manual · Starting/)).toBeTruthy();
+  expect(view()).toMatchObject({ id });
+  expect(history().getByText("Starting")).toBeTruthy();
   expect(requests()[0]?.params).toEqual({ id, limit: 50 });
   const runs = Object.keys(outcomes).map((outcome, i) => ({
     ...run(100 - i),
@@ -311,15 +342,17 @@ test("a manual reply appears before history, then pages merge and refresh with t
     outputCut: true,
   }));
   await act(async () => fake.replyTo("schedules.runs", result({ runs, more: true })));
-  const section = within(screen.getByRole("region", { name: "Run history" }));
-  for (const label of Object.values(outcomes))
-    expect(section.getAllByText(new RegExp("Manual · " + label))).toHaveLength(1);
-  expect(section.getAllByText("Output (shortened)")[0]?.parentElement?.hasAttribute("open")).toBe(
-    false,
-  );
-  expect(section.getByText(/Manual · Failed/).parentElement?.querySelector("button")).toBeTruthy();
-  expect(section.getAllByText("Check took 10 ms, exit code 0")).toHaveLength(runs.length);
-  const started = screen.getByRole("region", { name: "Run history" }).querySelector("time")!;
+  for (const [word] of Object.values(outcomes))
+    expect(history().getAllByText(`${word}:`)).toHaveLength(1);
+  const failed = history().getByRole("button", { name: /^Failed: Check complete/ });
+  expect(failed.getAttribute("aria-expanded")).toBe("false");
+  await user.click(failed);
+  const opened = within(failed.closest("li")!);
+  expect(opened.getByText(/^Failed · Started by hand · /)).toBeTruthy();
+  expect(opened.getByText("Script took 10 ms, exit code 0")).toBeTruthy();
+  expect(opened.getByText("Output (shortened)")).toBeTruthy();
+  expect(opened.getByText("out")).toBeTruthy();
+  const started = screen.getByRole("region", { name: "Runs" }).querySelector("time")!;
   expect(started.getAttribute("title")).toBe(when(runs[0]!.startedAt));
   expect(started.textContent).not.toBe(when(runs[0]!.startedAt));
   await user.click(button("Show more"));
@@ -399,6 +432,8 @@ test("creating a new session uses the offered agent, remote fetch default, hint 
   expect(screen.getByRole("checkbox", { name: "Fetch first" }).getAttribute("aria-checked")).toBe(
     "true",
   );
+  expect(screen.queryByLabelText("Branch hint")).toBeNull();
+  await user.click(button("Add a branch hint"));
   await user.type(screen.getByLabelText("Branch hint"), "report");
   await user.click(button("Save"));
   expect(screen.queryByRole("alert")?.textContent).toBeUndefined();
@@ -437,13 +472,11 @@ test("a failed detail or run read waits for retry and a missing schedule is not 
   expect(requests()).toHaveLength(0);
   await user.click(button("Retry"));
   await act(async () => fake.replyTo("schedules.get", result({ schedule: sample })));
-  await user.click(button(sample.name));
+  await user.click(rowOf());
   await act(async () => fake.replyTo("schedules.runs", { outcome: "failure", reason: "timeout" }));
   await user.click(button("Retry"));
   await act(async () => fake.replyTo("schedules.runs", result({ runs: [], more: false })));
-  const history = screen.getByRole("region", { name: "Run history" });
-  expect(within(history).getByRole("heading").textContent).toBe(`Runs · ${sample.name}`);
-  expect(history.querySelector("p")!.textContent).toBe("No runs yet");
+  expect(history().getByText("No runs yet")).toBeTruthy();
 });
 test("an agent schedule stays in its creator's project and the server chooses permissions", async () => {
   const source = createMockSource({
@@ -453,9 +486,8 @@ test("an agent schedule stays in its creator's project and the server chooses pe
   const write = vi.spyOn(source.schedules!, "write");
   const { user } = renderApp({ source });
   open();
-  const row = await screen.findByRole("button", { name: "Daily project check" });
-  row.focus();
-  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("button", { name: /^Daily project check, / }));
+  await user.click(button("Edit"));
   const dialog = within(await screen.findByRole("dialog"));
   await user.click(await dialog.findByText("New session"));
   expect(dialog.queryByLabelText("Permission mode")).toBeNull();
@@ -546,18 +578,17 @@ test("a schedule saved with Claude Code's old default entry shows the default mo
 test("delete sends at once when asking first is turned off", async () => {
   writeSavedSetting("ask.deleteAutomation", false);
   const { user, requests } = await start();
-  await user.click(button(/Actions for/));
-  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  rowOf().focus();
+  await user.keyboard("{Delete}");
   expect(screen.queryByRole("dialog", { name: "Delete automation" })).toBeNull();
   expect(requests()).toMatchObject([{ method: "schedules.delete", params: { id } }]);
 });
 test("a run that started a session shows how that session is doing or ended, once it is known", async () => {
   const { fake, user } = await start();
-  await user.click(button(sample.name));
+  await user.click(rowOf());
   const started = { ...run(100), outcome: "started" as const, session: "s" };
   await act(async () => fake.replyTo("schedules.runs", result({ runs: [started], more: false })));
-  const section = () => within(screen.getByRole("region", { name: "Run history" }));
-  expect(section().getByText(/Manual · Started/)).toBeTruthy();
+  expect(history().getByRole("button", { name: /^Started · / })).toBeTruthy();
   const states = [
     ["working", "Running"],
     ["done", "Done"],
@@ -569,8 +600,10 @@ test("a run that started a session shows how that session is doing or ended, onc
     act(() =>
       fake.changed(1, "e", seq - 1, seq, [sessionEntity("s", seq, { schedule: id, state })]),
     );
-    await waitFor(() => expect(section().getByText(new RegExp(`Manual · ${label}`))).toBeTruthy());
-    expect(section().queryByText(/Manual · Started/)).toBeNull();
+    await waitFor(() =>
+      expect(history().getByRole("button", { name: new RegExp(`^${label} · `) })).toBeTruthy(),
+    );
+    expect(history().queryByRole("button", { name: /^Started · / })).toBeNull();
   }
 });
 
@@ -585,7 +618,7 @@ test("a row says a recent run in words with the full time on hover", async () =>
     fake.replyTo("schedules.get", result({ schedule: sample }));
     await flush();
   });
-  expect(screen.getByText("2h ago").title).toBe(when(now - 2 * 3_600_000));
+  expect(screen.getByText("Done 2h ago").title).toBe(when(now - 2 * 3_600_000));
 });
 
 test("an empty connection offers the templates, a template can bring a script, and a chosen one is saved switched off", async () => {
@@ -619,7 +652,11 @@ test("an empty connection offers the templates, a template can bring a script, a
     },
     target: { kind: "new", project: "p1" },
   });
-  expect(await screen.findByRole("button", { name: "Morning briefing" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /^Morning briefing, / })).toHaveProperty(
+    "ariaCurrent",
+    "true",
+  );
+  expect(await screen.findByRole("heading", { name: "Morning briefing" })).toBeTruthy();
 });
 
 test("Last run failed shows only the automations whose last run failed", async () => {
@@ -634,31 +671,30 @@ test("Last run failed shows only the automations whose last run failed", async (
     fake.replyTo("schedules.get", result({ schedule: { ...sample, id: other, name: "Nightly" } }));
     await flush();
   });
-  expect(button(sample.name)).toBeTruthy();
-  await user.click(button("Last run failed"));
-  expect(screen.queryByRole("button", { name: sample.name })).toBeNull();
-  expect(button("Nightly")).toBeTruthy();
-  await user.click(button("All"));
+  expect(rowOf()).toBeTruthy();
+  const choose = async (name: string) => {
+    await user.click(screen.getByRole("combobox", { name: "Show" }));
+    await user.click(await screen.findByRole("option", { name }));
+  };
+  await choose("Last run failed");
+  expect(queryRow()).toBeNull();
+  expect(rowOf("Nightly").dataset["tone"]).toBe("failed");
+  await choose("All");
   await user.type(screen.getByRole("searchbox", { name: "Search automations" }), "zzz");
   expect(screen.getByText("No automations match “zzz”.")).toBeTruthy();
 });
 
-test("Duplicate makes a switched off copy named with (copy)", async () => {
-  const { source, fake, requests } = await setup();
-  const { user } = renderApp({ source });
-  open();
-  await act(async () => {
-    fake.replyTo("schedules.get", result({ schedule: sample }));
-    await flush();
-  });
-  await user.click(button(/Actions for/));
-  await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
-  await act(async () => {
-    fake.replyTo("schedules.get", result({ schedule: { ...sample, enabled: true } }));
-    await flush();
-  });
-  await waitFor(() => expect(requests().map((r) => r.method)).toEqual(["schedules.create"]));
-  expect(requests()[0]!.params).toEqual({
+test("Duplicate opens the form with a switched off copy, and only Save makes it", async () => {
+  const { user, fake, reply, requests } = await start();
+  await user.click(rowOf());
+  await more(user, "Duplicate");
+  const dialog = within(await screen.findByRole("dialog", { name: "New automation" }));
+  expect(dialog.getByLabelText("Name")).toHaveProperty("value", "Review builds (copy)");
+  expect(dialog.getByRole("switch", { name: "On" }).getAttribute("aria-checked")).toBe("false");
+  expect(requests().some((r) => r.method === "schedules.create")).toBe(false);
+  await user.click(dialog.getByRole("button", { name: "Save" }));
+  const create = requests().find((r) => r.method === "schedules.create")!;
+  expect(create.params).toEqual({
     name: "Review builds (copy)",
     enabled: false,
     prompt: sample.prompt,
@@ -666,6 +702,107 @@ test("Duplicate makes a switched off copy named with (copy)", async () => {
     target: sample.target,
     script: sample.check!.script,
   });
+  const copy = { ...sample, id: "c".repeat(22), name: "Review builds (copy)" };
+  await act(async () => {
+    fake.replyTo("schedules.create", result({ schedule: copy }));
+    fake.changed(1, "e", 1, 2, [summary(2, copy.id)]);
+    await flush();
+  });
+  if (requests().some((r) => r.method === "schedules.get")) await reply(copy);
+  await waitFor(() => expect(view()).toMatchObject({ id: copy.id }));
+  expect(await screen.findByRole("heading", { name: copy.name })).toBeTruthy();
+});
+test("a right click offers what the details offer under More actions", async () => {
+  const { user, requests } = await start();
+  await user.pointer({ keys: "[MouseRight]", target: rowOf() });
+  const names = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(rowOf()));
+  expect(view()).toEqual({ kind: "schedules", machine: "local" });
+  await user.click(rowOf());
+  await user.click(button("More actions"));
+  expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(names);
+  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+  await screen.findByRole("dialog", { name: "Delete automation" });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button("More actions")));
+  expect(requests().some((r) => r.method === "schedules.delete")).toBe(false);
+});
+test("the arrow keys move in the list, and back and forward go through the chosen ones", async () => {
+  const other = "b".repeat(22);
+  const { source, fake } = await setup([summary(), summary(1, other)]);
+  const { user } = renderApp({ source });
+  open();
+  await act(async () => {
+    fake.replyTo("schedules.get", result({ schedule: sample }));
+    fake.replyTo("schedules.get", result({ schedule: { ...sample, id: other, name: "Nightly" } }));
+    await flush();
+  });
+  rowOf().focus();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(rowOf("Nightly"));
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("heading", { name: "Nightly" })).toBeTruthy();
+  await user.click(rowOf());
+  act(goBack);
+  expect(screen.getByRole("heading", { name: "Nightly" })).toBeTruthy();
+  act(goForward);
+  expect(screen.getByRole("heading", { name: sample.name })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(view()).toEqual({ kind: "schedules", machine: "local" });
+});
+test("the details say what it does, and a script opens in full with hidden characters marked", async () => {
+  const { user } = await start();
+  await user.click(rowOf());
+  expect(screen.getByRole("region", { name: "Prompt" }).textContent).toContain("changes");
+  for (const fact of ["Runs as", "Computer", "Made by", "Script first"])
+    expect(screen.getByRole("heading", { name: fact })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Worktree" })).toBeNull();
+  expect(screen.queryByText("Show all")).toBeNull();
+  await user.click(button("Show the script"));
+  const dialog = await screen.findByRole("dialog", { name: "Script first" });
+  expect(within(dialog).getByText("Hidden characters are marked.")).toBeTruthy();
+  expect(dialog.textContent).toContain("exit 1");
+  expect(within(dialog).queryByRole("textbox")).toBeNull();
+});
+test("a long prompt shows its first lines until all of it is asked for", async () => {
+  const data = await setup();
+  const { user } = renderApp({ source: data.source });
+  open();
+  await act(async () => {
+    const prompt = Array.from({ length: 30 }, (_, i) => `Line ${i}`).join("\n");
+    data.fake.replyTo("schedules.get", result({ schedule: { ...sample, prompt } }));
+    await flush();
+  });
+  await user.click(rowOf());
+  await user.click(button("Show all"));
+  expect(button("Show less").getAttribute("aria-expanded")).toBe("true");
+});
+test("a link to an automation that is gone says so", async () => {
+  const { user } = await start();
+  act(() => showView({ kind: "schedules", machine: "local", id: "z".repeat(22) }));
+  expect(screen.getByRole("heading", { name: "This automation was deleted" })).toBeTruthy();
+  await user.click(button("Show list"));
+  expect(view()).toEqual({ kind: "schedules", machine: "local" });
+});
+test("while disconnected the list and the details last read stay, without buttons that write", async () => {
+  const { user, fake, requests } = await start();
+  await user.click(rowOf());
+  await act(async () => fake.replyTo("schedules.runs", result({ runs: [run(5)], more: false })));
+  const asked = requests().length;
+  act(() => fake.setState({ state: "not-running", connectedBefore: true, ...onLocal }));
+  expect(screen.getByText(/Showing the last list read/)).toBeTruthy();
+  expect(rowOf()).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Prompt" }).textContent).toContain("changes");
+  expect(history().getByText("Starting")).toBeTruthy();
+  for (const name of ["Run now", "Edit", "More actions", "New automation"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByRole("switch")).toBeNull();
+  rowOf().focus();
+  await user.keyboard("r{Delete}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(requests()).toHaveLength(asked);
 });
 test("the page's button lies in the header, beside its title", async () => {
   await start();

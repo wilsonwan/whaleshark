@@ -1,9 +1,9 @@
 import { expect, test } from "vite-plus/test";
 import { sample, summary } from "./fixtures";
 import { shown } from "./filter";
-import { overview, type Row } from "./source";
+import { detailOf, type Row } from "./source";
 
-const detail = overview(sample);
+const detail = detailOf(sample);
 const row = (enabled: boolean, outcome?: "failed" | "missed" | "no-work"): Row => {
   const base = summary();
   return { ...base, data: { ...base.data, enabled, lastRun: outcome ? { outcome, at: 1 } : null } };

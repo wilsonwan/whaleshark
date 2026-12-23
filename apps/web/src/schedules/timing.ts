@@ -21,12 +21,23 @@ function everyText(minutes: number) {
 
 type Day = (typeof weekdays)[number];
 
+const dayNames: Record<Day, string> = {
+  mon: "Monday",
+  tue: "Tuesday",
+  wed: "Wednesday",
+  thu: "Thursday",
+  fri: "Friday",
+  sat: "Saturday",
+  sun: "Sunday",
+};
+
 function daysText(chosen: readonly Day[]) {
   const days = weekdays.filter((name) => chosen.includes(name));
   if (days.length === 7) return "Every day";
   const weekend = days.filter((name) => name === "sat" || name === "sun").length;
-  if (days.length === 5 && weekend === 0) return "Weekdays";
+  if (days.length === 5 && weekend === 0) return "Every weekday";
   if (days.length === 2 && weekend === 2) return "Weekends";
+  if (days.length === 1) return dayNames[days[0]!] + "s";
   return days.map((name) => name[0]!.toUpperCase() + name.slice(1)).join(", ");
 }
 
@@ -76,9 +87,45 @@ export function dayText(at: number, now: number) {
   return [weekday, near ? "" : `${date} ${month}`, `${hours}:${minutes}`].filter(Boolean).join(" ");
 }
 
-/** When an automation runs, in words, such as "Weekdays at 09:00" or "Once, Thu 17 Dec 14:00". */
+/** When an automation runs, in words, such as "Every weekday at 09:00" or "Once, Thu 17 Dec 14:00". */
 export function whenText(time: Time, now: number, zone = localZone()) {
   return time.kind === "once"
     ? "Once, " + dayText(time.at, Number.POSITIVE_INFINITY)
     : repeatText(time, zone);
+}
+
+/** "Today", "Tomorrow", a weekday such as "Sunday" up to six days ahead, then a date such as "24 Dec". */
+function dateName(at: number, now: number) {
+  const ahead = new Date(now);
+  for (let days = 0; days < 7; days++) {
+    if (ahead.toDateString() === new Date(at).toDateString())
+      return days === 0
+        ? "Today"
+        : days === 1
+          ? "Tomorrow"
+          : new Intl.DateTimeFormat("en-GB", { weekday: "long" }).format(at);
+    ahead.setDate(ahead.getDate() + 1);
+  }
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(at);
+}
+
+const clock = (at: number) => {
+  const { hour, minute: minutes } = parts(at, {});
+  return `${hour}:${minutes}`;
+};
+
+/** A coming run in the fewest words, such as "in 20 min", "16:30", "Tomorrow", "Sunday" or "24 Dec". */
+export function nextShort(at: number, now: number) {
+  const left = Math.ceil((at - now) / minute);
+  if (left <= 0) return "Now";
+  if (left < 60) return `in ${left} min`;
+  const name = dateName(at, now);
+  return name === "Today" ? clock(at) : name;
+}
+
+/** A coming run in full, to follow a word, such as "tomorrow, 07:00" or "Sunday, 22:00". */
+export function nextFull(at: number, now: number) {
+  if (at <= now) return "now";
+  const name = dateName(at, now);
+  return `${name === "Today" || name === "Tomorrow" ? name.toLowerCase() : name}, ${clock(at)}`;
 }

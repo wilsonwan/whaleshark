@@ -1,5 +1,6 @@
 import { useContext, type ReactNode } from "react";
-import { DetailSection, ItemColumns, ItemEdits, ItemTabs } from "./ItemFrame";
+import { DetailSection, ItemColumns } from "../ui/ItemColumns";
+import { ItemEdits, ItemTabs } from "./ItemFrame";
 import { ClosingDetails, CommitHash, PeopleDetails, useWho } from "./ItemDetails";
 import { StatusCard } from "./StatusCard";
 import { PullTools } from "./PullActions";

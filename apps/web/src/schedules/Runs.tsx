@@ -1,32 +1,25 @@
 import type { ScheduleRun } from "@whaleshark/protocol";
-import { useEffect, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import {
+  agoText,
+  displayTitle,
+  openSession,
+  states,
+  useMinuteClock,
+  useSessionReference,
+  useSource,
+} from "../sessions";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
-import { agoText, useSessionReference, useSource } from "../sessions";
-import { useMinuteClock } from "../sessions";
-import { SessionLink, whole } from "./Links";
+import { SectionHeading } from "../ui/SectionHeading";
+import { whole } from "./Links";
+import { outcomes } from "./results";
 import { mergeRuns, type Row, type Schedules } from "./source";
 
-export const outcomes = {
-  starting: "Starting",
-  started: "Started",
-  sent: "Sent",
-  "no-work": "No work",
-  skipped: "Skipped",
-  missed: "Missed",
-  failed: "Failed",
-  interrupted: "Interrupted",
-};
 export const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-
-const sessionEndings = {
-  working: "Running",
-  "needs-you": "Needs you",
-  done: "Done",
-  error: "Error",
-  stopped: "Stopped",
-} as const;
 
 function RunTime({ at }: { at: number }) {
   const now = useMinuteClock();
@@ -39,32 +32,131 @@ function RunTime({ at }: { at: number }) {
   );
 }
 
-function RunOutcome({ run }: { run: ScheduleRun }) {
-  const scope = useSource();
-  const key = run.outcome === "started" && run.session ? whole(scope, run.session) : null;
+const sentence = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
+
+function scriptText({ checkMs, checkExit }: ScheduleRun) {
+  return [
+    checkMs !== undefined && `took ${checkMs} ms`,
+    checkExit !== undefined && `exit code ${checkExit}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function RunRow({ run }: { run: ScheduleRun }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const source = useSource();
+  const key = run.session === null ? null : whole(source, run.session);
   const { state } = useSessionReference(key);
   const session = key ? state?.sessions.find((candidate) => candidate.id === key) : undefined;
-  const ending = session && session.state !== "idle" ? sessionEndings[session.state] : null;
-  return <>{ending ?? outcomes[run.outcome]}</>;
+  const own = run.outcome === "started" && session?.state !== "idle" ? session?.state : undefined;
+  const [outcome, plain] = outcomes[run.outcome];
+  const look = own ?? plain;
+  const [Icon, ownWord, color] = states[look];
+  const word = own ? ownWord : outcome;
+  const title = session && displayTitle(session.title);
+  const script = scriptText(run);
+  return (
+    <li>
+      <div className="flex min-w-0 items-center gap-2 rounded-row pr-2 hover:bg-hover">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-row px-2.5 py-1.5 text-left outline-offset-[-2px]"
+          onClick={() => setOpen(!open)}
+        >
+          <Icon aria-hidden data-icon={look} className={cx("size-4 shrink-0", color)} />
+          <span
+            className={cx(
+              "min-w-0 flex-1",
+              open ? "wrap-anywhere whitespace-pre-line" : "truncate",
+              look === "idle" && "text-muted",
+            )}
+          >
+            {run.reason ? (
+              <>
+                <span className="sr-only">{word}:</span>{" "}
+                <Revealed text={sentence(run.reason)} controls />
+              </>
+            ) : (
+              <>
+                {word}
+                {title && (
+                  <>
+                    {" · "}
+                    <Revealed text={title} controls />
+                  </>
+                )}
+              </>
+            )}
+          </span>
+        </button>
+        {session && (
+          <Button
+            size="small"
+            variant="quiet"
+            className="shrink-0"
+            onClick={() => openSession(source, session)}
+          >
+            Open session
+          </Button>
+        )}
+        <span className="shrink-0 text-small text-muted">
+          <RunTime at={run.startedAt} />
+        </span>
+        <ChevronRight
+          aria-hidden
+          className={cx("size-4 shrink-0 text-muted", open && "rotate-90")}
+        />
+      </div>
+      <div
+        id={id}
+        hidden={!open}
+        className={cx(open && "flex", "flex-col gap-1.5 pt-1 pr-2.5 pb-3 pl-9 text-small")}
+      >
+        <p className="text-muted">
+          {word} · {run.manual ? "Started by hand" : "Started on schedule"} · {when(run.startedAt)}
+        </p>
+        {run.session && !session && <p className="text-muted">Its session is not available.</p>}
+        {script && <p className="text-muted">Script {script}</p>}
+        {run.output !== undefined && (
+          <>
+            <p className="text-muted">Output{run.outputCut ? " (shortened)" : ""}</p>
+            <pre className="max-h-80 overflow-auto rounded-row bg-fill px-3 py-2 font-code text-code whitespace-pre-wrap">
+              <Revealed text={run.output} controls />
+            </pre>
+          </>
+        )}
+      </div>
+    </li>
+  );
 }
 
 export function Runs({
   store,
   row,
-  name,
+  offline,
   manual,
 }: {
   store: Schedules;
   row: Row;
-  name: string | undefined;
+  /** Shows the runs last read, and reads none. */
+  offline: boolean;
+  /** A run started by hand, shown before the history has it. */
   manual?: ScheduleRun;
 }) {
-  const [page, set] = useState<{ runs: ScheduleRun[]; cursor?: string }>({ runs: [] });
+  const known = store.knownRuns(row.id);
+  const [page, set] = useState<{ runs: ScheduleRun[]; cursor?: string }>(() => ({
+    runs: mergeRuns([], known?.runs ?? []),
+  }));
   const [request, load] = useState<{ row?: Row; before?: string }>({});
   const [error, fail] = useState("");
-  const [busy, wait] = useState(true);
+  const [busy, wait] = useState(!offline);
   const before = request.row === row ? request.before : undefined;
   useEffect(() => {
+    if (offline) return wait(false);
     const controller = new AbortController();
     wait(true);
     fail("");
@@ -87,73 +179,45 @@ export function Runs({
       },
     );
     return () => controller.abort();
-  }, [store, row, request, before, manual]);
+  }, [store, row, request, before, manual, offline]);
   const runs = mergeRuns(manual ? [manual] : [], page.runs);
   return (
-    <section
-      aria-label="Run history"
-      className="min-w-0 flex-[1_1_18rem] overflow-y-auto rounded-card bg-fill p-2"
-    >
-      <h2 className="truncate px-2 py-1.5 font-medium">
-        Runs
-        {name ? (
-          <span className="text-muted">
-            {" "}
-            · <Revealed text={name} />
-          </span>
-        ) : null}
-      </h2>
-      {runs.map((run) => (
-        <div
-          key={run.id}
-          className={
-            " rounded-row px-2 py-1.5 text-small wrap-anywhere hover:bg-hover " +
-            (run.outcome === "no-work" ? "text-subtle" : "")
-          }
-        >
-          <p>
-            <RunTime at={run.startedAt} /> · {run.manual ? "Manual" : "Scheduled"} ·{" "}
-            <RunOutcome run={run} />
-          </p>
-          {run.reason && (
-            <p>
-              <Revealed text={run.reason} controls />
-            </p>
-          )}
-          {(run.checkMs !== undefined || run.checkExit !== undefined) && (
-            <p className="text-muted">
-              {[
-                run.checkMs !== undefined && `Check took ${run.checkMs} ms`,
-                run.checkExit !== undefined && `exit code ${run.checkExit}`,
-              ]
-                .filter(Boolean)
-                .join(", ")}
-            </p>
-          )}
-          {run.session && <SessionLink id={run.session} />}
-          {run.output !== undefined && (
-            <details>
-              <summary>Output{run.outputCut ? " (shortened)" : ""}</summary>
-              <pre className="font-code whitespace-pre-wrap">
-                <Revealed text={run.output} controls />
-              </pre>
-            </details>
-          )}
-        </div>
-      ))}
+    <section aria-label="Runs" className="flex min-w-0 flex-col">
+      <SectionHeading level={3}>Runs</SectionHeading>
+      <ul className="flex flex-col">
+        {runs.map((run) => (
+          <RunRow key={run.id} run={run} />
+        ))}
+      </ul>
       {busy ? (
-        <p role="status">Loading runs…</p>
+        !runs.length && (
+          <p role="status" className="px-2.5 py-1.5 text-small text-muted">
+            Loading runs…
+          </p>
+        )
       ) : error ? (
-        <p role="alert">
-          <Revealed text={error} controls />{" "}
-          <Button onClick={() => load({ ...request })}>Retry</Button>
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-2 px-2.5 py-1.5">
+          <Revealed text={error} controls />
+          <Button size="small" onClick={() => load({ ...request })}>
+            Retry
+          </Button>
+        </div>
       ) : !runs.length ? (
-        <p className="px-2 py-1.5 text-small text-muted">No runs yet</p>
+        <p className="px-2.5 py-1.5 text-small text-muted">
+          {offline ? "The runs were not read." : "No runs yet"}
+        </p>
       ) : (
+        !offline &&
         page.cursor &&
         runs.length < 200 && (
-          <Button onClick={() => load({ row, before: page.cursor })}>Show more</Button>
+          <Button
+            size="small"
+            variant="quiet"
+            className="self-start"
+            onClick={() => load({ row, before: page.cursor })}
+          >
+            Show more
+          </Button>
         )
       )}
     </section>

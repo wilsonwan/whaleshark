@@ -1,6 +1,7 @@
 import type { NewSessionAgent } from "@whaleshark/protocol";
 import { permissionModes, type OfferedMode, type PermissionMode } from "../permissions";
-import { findModel } from "../agent-line/choices";
+import { chosenModel, defaultModel, findModel } from "../agent-line/choices";
+import { useKnownAgent } from "./agents";
 import { useSourceState, type Agent, type SessionSource } from "../sessions";
 import { canRun, newSessionAgent } from "./choose";
 import type { NewSessionMemory } from "./memory";
@@ -134,4 +135,29 @@ export function pickedMode(
   if (!carried) return null;
   if (offers(picked.mode)) return picked.mode;
   return permissionModes.find(offers) ?? null;
+}
+
+/** The name of an agent, or its id until it has been listed. */
+export const useAgentName = (source: SessionSource, agent: string) =>
+  useKnownAgent(source, agent)?.name ?? agent;
+
+/**
+  The name of a saved choice of model and thinking level, such as "Opus 5.6 · High". Lists the
+  agent's models only when they are not listed yet, and gives the id until then.
+*/
+export function useModelName(
+  source: SessionSource,
+  agent: string,
+  model: string | null,
+  level: string | null,
+) {
+  const id = chosenModel(agent, model);
+  const capable = !!useKnownAgent(source, agent)?.capabilities.models;
+  const { list } = useModelList(source, agent, false);
+  useModelList(source, agent, id !== null && capable && list.status !== "listed");
+  const found = id === null ? defaultModel(list) : findModel(list, id);
+  const levelName = level && (found?.levels?.find((entry) => entry.id === level)?.name ?? level);
+  return [id === null ? "Default model" : (found?.name ?? id), levelName]
+    .filter(Boolean)
+    .join(" · ");
 }

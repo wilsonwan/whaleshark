@@ -2,7 +2,6 @@ agent-line/AgentMark.tsx <- agents/Agents.tsx
 agent-line/AgentMark.tsx <- agents/SetupDialog.tsx
 agent-line/AgentMark.tsx <- new-session/ComposerPicker.tsx
 agent-line/AgentMark.tsx <- palette/CommandPalette.tsx
-agent-line/AgentMark.tsx <- schedules/SchedulesView.tsx
 agent-line/AgentMark.tsx <- usage/AccountPlans.tsx
 agent-line/AgentMark.tsx <- usage/UsageCharts.tsx
 agent-line/choices.ts <- composer/hearing.ts
@@ -649,7 +648,6 @@ new-session/agents.ts <- mcp/McpPage.tsx
 new-session/agents.ts <- permissions/ModePicker.tsx
 new-session/agents.ts <- schedules/CreateWithAgent.tsx
 new-session/agents.ts <- schedules/Editor.tsx
-new-session/agents.ts <- schedules/Links.tsx
 new-session/agents.ts <- schedules/SchedulesView.tsx
 new-session/agents.ts <- settings/NewSessionAgent.tsx
 new-session/agents.ts <- settings/TitleWriter.tsx
@@ -720,7 +718,6 @@ projects/Clones.tsx <- settings/ProjectsPage.tsx
 projects/ProjectIcon.tsx <- new-session/NewSessionView.tsx
 projects/ProjectIcon.tsx <- palette/steps.tsx
 projects/ProjectIcon.tsx <- schedules/Editor.tsx
-projects/ProjectIcon.tsx <- schedules/SchedulesView.tsx
 projects/ProjectIcon.tsx <- settings/ProjectsPage.tsx
 projects/RemoveProjectDialog.tsx <- sessions/ProjectGroupHeading.tsx
 projects/RemoveProjectDialog.tsx <- settings/ProjectsPage.tsx

@@ -26,15 +26,8 @@ import { ForgeContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
 import { IconButton } from "../ui/IconButton";
 import { ArrowLeft, Plus } from "lucide-react";
-import {
-  DetailSection,
-  ItemColumns,
-  ItemEdits,
-  ItemSlots,
-  ItemTabs,
-  MoreActions,
-  Slot,
-} from "./ItemFrame";
+import { DetailSection, ItemColumns } from "../ui/ItemColumns";
+import { ItemEdits, ItemSlots, ItemTabs, MoreActions, Slot } from "./ItemFrame";
 import { ClosingDetails, PeopleDetails, RelatedRow, StateWord, useWho } from "./ItemDetails";
 import { useProposal } from "./Start";
 import { Activity, Conversation } from "./Comments";

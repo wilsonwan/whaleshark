@@ -9,6 +9,8 @@ export interface MenuProps {
   trigger: ReactElement;
   children: ReactNode;
   align?: "start" | "center" | "end";
+  /** Makes room for items with a `detail`. */
+  wide?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** Where focus goes when the menu closes. False leaves it alone. The trigger by default. */
@@ -19,6 +21,7 @@ export function Menu({
   trigger,
   children,
   align = "start",
+  wide = false,
   open,
   onOpenChange,
   finalFocus,
@@ -33,7 +36,12 @@ export function Menu({
         <BaseMenu.Positioner sideOffset={4} align={align} className="z-50 outline-none">
           <BaseMenu.Popup
             finalFocus={finalFocus}
-            className="floating-layer max-w-80 min-w-52 rounded-card p-1"
+            className={cx(
+              "floating-layer min-w-52 rounded-card p-1",
+              wide
+                ? "max-h-(--available-height) max-w-[min(var(--available-width),--spacing(144))] overflow-y-auto"
+                : "max-w-80",
+            )}
           >
             {children}
           </BaseMenu.Popup>
@@ -81,7 +89,7 @@ export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: An
 }
 
 const item = cx(
-  "flex h-9 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none",
+  "flex min-h-9 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none",
   "data-highlighted:bg-hover",
   inlineIcon,
   disabledLook,
@@ -90,16 +98,25 @@ const item = cx(
 function ItemBody({
   lead,
   hint,
+  detail,
   children,
 }: {
   lead: ReactNode;
   hint?: string;
+  detail?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <>
       <span className="flex size-4 shrink-0 text-muted">{lead}</span>
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {detail ? (
+        <span className="flex min-w-0 flex-1 flex-col py-1.5">
+          <span className="truncate">{children}</span>
+          <span className="text-small text-muted">{detail}</span>
+        </span>
+      ) : (
+        <span className="min-w-0 flex-1 truncate">{children}</span>
+      )}
       {hint ? <KeyHint className="ml-3">{hint}</KeyHint> : null}
     </>
   );
@@ -109,13 +126,15 @@ export interface MenuItemProps extends Omit<BaseMenu.Item.Props, "className" | "
   icon?: ReactNode;
   /** A keyboard shortcut shown at the end of the item. */
   hint?: string;
+  /** A second line under the label, in smaller, muted text. */
+  detail?: ReactNode;
   children: ReactNode;
 }
 
-export function MenuItem({ icon, hint, children, ...props }: MenuItemProps) {
+export function MenuItem({ icon, hint, detail, children, ...props }: MenuItemProps) {
   return (
     <BaseMenu.Item {...props} className={item}>
-      <ItemBody lead={icon} hint={hint}>
+      <ItemBody lead={icon} hint={hint} detail={detail}>
         {children}
       </ItemBody>
     </BaseMenu.Item>
