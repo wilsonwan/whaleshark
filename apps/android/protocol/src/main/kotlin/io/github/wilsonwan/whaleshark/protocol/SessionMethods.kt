@@ -118,6 +118,7 @@ object SessionMethods {
     val dictationConsent = SessionMethod("dictation.consent") { Unit }
     val notifications = SessionMethod("notifications.subscribe", ::readStanding)
     val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
+    val setupProviders = SessionMethod("agents.setupProviders", ::readSetupProviders)
     val setupInput = SessionMethod("agents.setupInput") { Unit }
     val setupStop = SessionMethod("agents.setupStop") { Unit }
     val setupRuns = SessionMethod("agents.setupRuns", ::readSetupRuns)
@@ -298,6 +299,7 @@ object SessionMethods {
                 restorePage,
                 agents,
                 setupStart,
+                setupProviders,
                 setupInput,
                 setupStop,
                 setupRuns,

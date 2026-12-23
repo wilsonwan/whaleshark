@@ -46,8 +46,9 @@ You need an account with the company that makes the agent. [Agents](agents.md) s
 ## 3. Permissions
 
 Choose how much agents may do without asking. **Full access** is chosen at first, which means that they
-never ask. For a first try, choose **Ask for everything** if the agent has it. You can change this
-later in **Settings**, then **Sessions**, and for each session.
+never ask. That is quickest, and right for a project that you can restore with Git. Choose **Ask for
+everything**, if the agent has it, when there is no copy of the files, or when you want to see each
+step first. You can change this later in **Settings**, then **Sessions**, and for each session.
 
 ## 4. Look
 

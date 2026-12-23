@@ -679,9 +679,26 @@ class ShellTest : ShellFixture() {
     fun theFormSaysWhatUserAndHostAre() {
         tap("add")
         awaitTag("user")
-        for (hint in listOf("The name you log in with", "Its address, such as")) compose
+        for (hint in
+            listOf("The name you log in with", "Such as 192.168.1.20", "Next, you type")) compose
             .onNodeWithText(hint, substring = true, useUnmergedTree = true)
             .assertExists()
+    }
+
+    @Test
+    fun aPastedAddressIsTakenApartAndThePortStaysAway() {
+        tap("add")
+        tag("port0").assertDoesNotExist()
+        tag("host0").performTextReplacement("sam@work.example")
+        tag("host0").assertTextContains("work.example")
+        tag("user").assertTextContains("sam")
+        tag("port0").assertDoesNotExist()
+        tap("form-more")
+        tag("port0").assertTextContains("22")
+        tag("host0").performTextReplacement("joe@work.example:2222")
+        tag("user").assertTextContains("joe")
+        tag("port0").assertTextContains("2222")
+        tag("save").assertIsEnabled()
     }
 
     @Test
@@ -689,6 +706,7 @@ class ShellTest : ShellFixture() {
         assertControls()
         addManual()
         assertControls()
+        tap("trust-check")
         compose.onNodeWithText(app.offered.fingerprint, substring = true).assertExists()
         tap("trust")
         awaitTag("answer")

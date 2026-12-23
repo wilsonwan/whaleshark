@@ -59,6 +59,7 @@ internal class PanelPeer(private val features: List<String> = emptyList()) : Ssh
     val requests = ConcurrentLinkedQueue<Request>()
     var old = false
     var installed = "1.0.0"
+    var installs = false
     val replies = ConcurrentLinkedQueue<String>()
     val changes = ConcurrentLinkedQueue<String>()
 
@@ -97,6 +98,7 @@ internal class PanelPeer(private val features: List<String> = emptyList()) : Ssh
                             }
                             "install" -> {
                                 changes.add(operation)
+                                if (installs) installed = "2.0.0"
                                 "STEP install\n"
                             }
                             else ->
@@ -111,11 +113,12 @@ packages=apt
 tools=sha256sum tar gzip
 free=800000
 current=$installed
+service=no
 versions=0.9.0
 """
                         }
                     stdout.trySend("WHALESHARK-SETUP\n$text".encodeToByteArray())
-                    finish(if (operation == "install") 255 else 0)
+                    finish(if (operation == "install" && !installs) 255 else 0)
                 }
             }
         }
@@ -212,6 +215,21 @@ class MachineServerPanelTest : ShellFixture() {
             listOf("stage", "install"),
             peer.changes.toList(),
         )
+    }
+
+    @Test
+    fun anInstallIsForgottenOnceTheComputerAnswers() {
+        peer.installed = "none"
+        peer.installs = true
+        start()
+        send(ServerCommand.INSTALL)
+        assertTrue(finished(Operation.INSTALL) is Outcome.Installed)
+        assertTrue(panel.current().progress.result is Outcome.Installed)
+        compose.runOnUiThread { machine.start() }
+        awaitState { panel.current().progress.action == null }
+        send(ServerCommand.CHECK)
+        finished(Operation.PROBE)
+        assertNull(panel.current().progress.result as? Outcome.Installed)
     }
 
     @Test

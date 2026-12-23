@@ -6,12 +6,8 @@ The phone app does the same work as the desktop app.
 [A Windows computer](#a-windows-computer).
 
 The phone connects straight to a Linux computer, so the desktop app does not have to run, or even
-exist.
-
-You need Android 14 or later, and a Linux computer with an SSH server.
-[Prepare the Linux computer](connect-a-computer.md#1-prepare-the-linux-computer) shows how to turn
-it on and find the user name, the address and the fingerprint. The phone must be on the same
-network, or both must use [Tailscale](connect-a-computer.md#from-outside-your-home).
+exist. You need Android 14 or later. The phone must be on the same network as the computer, or both
+must use [Tailscale](connect-a-computer.md#from-outside-your-home).
 
 ## 1. Add the computer
 
@@ -19,32 +15,39 @@ network, or both must use [Tailscale](connect-a-computer.md#from-outside-your-ho
 **Connections**, and press **Connect** next to the other one. See
 [Your computers on every device](your-computers-everywhere.md).
 
-**With a code**, when you also have the desktop app and it is connected to that computer:
+**With a code.** This is the shortest way, and you type nothing. Use it when Whaleshark is open on
+the computer, or on another computer that is connected to it:
 
-1. In the desktop app, open **Settings**, then **Connections**, and press **Add a phone** at that
-   computer.
+1. On the computer, open **Settings**, then **Connections**, and press **Add a phone**. If it says that
+   something is missing, it also says what to do.
 2. On the phone, press **Scan a code** in **Getting started**. Later, use **Menu**, then **Add a
-   connection**, then **Scan a code**. No camera? Open **Details** in the desktop app, press **Copy
+   connection**, then **Scan a code**. No camera? Open **Details** on the computer, press **Copy
    as text**, and paste it into **Paste a code** on the phone.
 3. Both now show a number. When it is the same, press **Let in** on the computer.
 
 The phone connects by itself, so go on with step 4. The code works for five minutes.
 
-**By hand**, for example when the computer has no screen:
+**With its address**, when Whaleshark is not on the computer yet, or the computer has no screen. The
+computer needs an SSH server.
+[Prepare the Linux computer](connect-a-computer.md#1-prepare-the-linux-computer) shows how to turn it
+on, and how to find the address and the user name.
 
 1. In **Getting started**, press **Use address and password**. Later, use **Menu**, then **Add a connection**.
-2. Fill in **User** and **Host**. Leave **Port** at 22.
+2. Fill in **Computer's address** and **User name**. You can also paste both at once, as
+   `sam@192.168.1.20`. If the computer uses another port than 22, it is under **More**.
 3. Press **Add**. If Android asks whether Whaleshark may find and connect to nearby devices, press
    **Allow**. It needs this to reach a computer on your own network.
 
-## 2. Sign in, if you added it by hand
+## 2. Sign in, if you typed the address
 
-Compare the fingerprint that the phone shows with the one of the computer, and press **Trust and
-connect**. Then sign in with the password of your user on the computer.
+The phone says that this is the **first connection** to the computer. If it is your own computer on
+your own network, press **Trust and connect**. To be sure, open **How to check** and compare the
+fingerprint there with the one of the computer. Then type the password of your user on the computer.
+**Show** lets you see what you type.
 
 The phone asks **Let this phone in without a password?** Press **Let in**, and you do not need the
-password again, also not to install the server. The app does not store the password. If you press
-**Not now**, each step below asks for the password again.
+password again, also not to install Whaleshark there. The app does not store the password. If you
+press **Not now**, each step below asks for the password again.
 
 If the phone says that it could not be let in, or you do not want to use the password at all, add its
 key by hand:
@@ -62,14 +65,16 @@ key by hand:
 
 4. On the phone, connect again.
 
-## 3. Install the server from the phone
+## 3. Put Whaleshark on the computer
 
-The phone can install the server on the computer, and update it later.
+If Whaleshark is not on the computer yet, the phone can put it there, and update it later.
 
-1. In **Getting started**, press **Open the connection**. Later, press **Set up** where the phone says
-   **Whaleshark is not installed**.
-2. Press **Install the server**, then **Install**. Keep Whaleshark open until it finishes.
-3. If it says that the server stops when you log out, press **Keep it running**.
+1. In **Getting started**, press **Install**. Later, press **Set up** where the phone says **Whaleshark
+   is not installed**, then **Install the server**.
+2. Keep the app open. It shows each step and goes on by itself when it is done.
+
+If agents have to go on working after you log out of the computer, open **Settings**, then
+**Connections**, then the computer, then **Server**, and press **Keep it running** if it is there.
 
 If you see **This build of the app carries no server release**,
 [install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout).
@@ -81,13 +86,14 @@ let running work finish first.
 
 - **Agents:** press **Install** next to an agent. Then press **Sign in** if it says **Signed out**.
 - **How much may agents do without asking?** Choose what new sessions on this computer start with.
-  **Full access** never asks. For a first try, choose **Ask for everything**. You can change it later
-  in **Settings**, then **Sessions**.
+  **Full access** is chosen at first: agents never ask, which is quickest, and right for a project that
+  you can restore with Git. Choose **Ask for everything** when there is no copy of the files, or when
+  you want to see each step first. You can change it later in **Settings**, then **Sessions**.
 - **Connect GitHub:** press **Sign in**, then **Get a code**. **Copy** the code, press **Open
   GitHub** and enter it there. Then come back to Whaleshark. If the computer has no
   GitHub tool yet, Whaleshark downloads it there first. Press **Skip** if you do not use GitHub.
 - **Add a project:** under **New folder**, type a name to make an empty folder on the computer. Under
-  **Existing folder**, choose one that is already there.
+  **Existing folder**, choose one that is already there. Then setup goes on by itself.
 - **Allow notifications** tells you when an agent needs you. **Allow background use** makes them
   come on time.
 
@@ -163,3 +169,10 @@ If you pressed **Later**, the same button is in **Settings**, then **Connections
   in, they cannot connect until you press **Add a phone** again.
 - When you turn **Keep running in the background** off, or remove Whaleshark, it no longer starts when
   you sign in.
+
+## Remove the connection
+
+On the phone, open **Settings**, then **Connections**, then the computer, then **Connection settings**, and press
+**Remove connection**. The key of the phone stays on the computer. To take it away as well, open
+**Settings** in Whaleshark on the computer, then **Connections**, and press **Remove** at the phone.
+Without Whaleshark there, delete the line of the phone from the file `~/.ssh/authorized_keys`.

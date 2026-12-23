@@ -137,6 +137,8 @@ export const setupProviderList = z
   .array(
     z.object({
       id: setupProviderId,
+      /** Its name for people. Absent from older servers, and where only the id is known. */
+      name: boundedText(64).optional(),
       account: z.boolean(),
       apiKey: z.boolean(),
       removable: z.boolean(),

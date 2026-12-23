@@ -144,6 +144,21 @@ class PairingTest {
     }
 
     @Test
+    fun anAddressWithAUserAndAPortIsTakenApart() {
+        fun parts(text: String, user: String = "ann") =
+            Form(user = user, endpoints = listOf(Endpoint(text))).apart().let {
+                Triple(it.user, it.endpoints.single().host, it.endpoints.single().port)
+            }
+        assertEquals(Triple("sam", "work", "22"), parts("sam@work"))
+        assertEquals(Triple("sam", "192.168.1.20", "2222"), parts(" sam@192.168.1.20:2222 "))
+        assertEquals(Triple("ann", "work", "2222"), parts("work:2222"))
+        assertEquals(Triple("sam", "fe80::1", "22"), parts("sam@fe80::1"))
+        assertEquals(Triple("sam", "::1", "23"), parts("sam@[::1]:23"))
+        assertEquals(Triple("ann", "work", "22"), parts("@work"))
+        assertEquals(Triple("ann", "", "22"), parts(""))
+    }
+
+    @Test
     fun onlyUtf8ByteSegmentsAreAccepted() {
         val text = EXAMPLE.replace("studio", "étude")
         val latin1 = mapOf(EncodeHintType.CHARACTER_SET to "ISO-8859-1")

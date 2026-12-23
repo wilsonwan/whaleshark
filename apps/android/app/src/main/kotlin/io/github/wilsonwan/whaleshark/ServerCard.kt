@@ -58,7 +58,10 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
         ServerFacts(name, machine.state(), view, compact = false)
         ServerReport(name, view)
         if (view.progress.canCancel || view.signIn) WaitingActions(machine, panel, view, dialogs)
-        else OfferButton(machine, panel, view, dialogs)
+        else {
+            OfferButton(machine, panel, view, dialogs)
+            if (offer?.install == true && !view.busy) InstallDetails(view)
+        }
         if (
             view.progress.action in listOf(Operation.INSTALL, Operation.UPDATE) &&
                 !view.progress.waiting

@@ -307,6 +307,7 @@ class GitHubSignInScreenTest : ShellFixture() {
         press("start-check")
         assertEquals(2, fake.params("forge.account").size)
         compose.onNodeWithText("gh auth login").assertExists()
+        tag("start-later").assertDoesNotExist()
         press("start-skip")
         tag("start-step-5").assertExists()
     }

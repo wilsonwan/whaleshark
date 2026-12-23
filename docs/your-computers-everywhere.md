@@ -37,9 +37,10 @@ A request ends after five minutes. Then press **Ask again**.
 This device must be connected to at least one of your computers, because the request goes through it.
 
 **Use the password instead** opens the form for [a connection by hand](connect-a-computer.md), with the
-address and user filled in. The app shows the fingerprint of the computer that answers. Compare it with
-the one on the computer itself, then press **Trust and connect** and type your password. If the
-computer shows another key than your list has for it, the app stops there.
+address and user name filled in. The app says that this is the first connection to the computer. **How to
+check** shows its fingerprint, to compare with the one on the computer itself. Then press **Trust and
+connect** and type your password. If the computer shows another key than your list has for it, the app
+stops there.
 
 ## Take one off the list
 

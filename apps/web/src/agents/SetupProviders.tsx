@@ -149,7 +149,7 @@ export function SetupProviders({
             aria-label="Provider"
             placeholder="Choose a provider"
             aria-busy={busy}
-            items={rows.map((row) => ({ value: row.id, label: row.id }))}
+            items={rows.map((row) => ({ value: row.id, label: row.name ?? row.id }))}
             value={selected?.id ?? null}
             disabled={disabled || busy}
             onValueChange={(value) => pick(rows.find((row) => row.id === value))}
@@ -172,7 +172,7 @@ export function SetupProviders({
           {confirm ? (
             <>
               <p>
-                Sign out of {selected?.id} and remove its models from {name}?
+                Sign out of {selected?.name ?? selected?.id} and remove its models from {name}?
               </p>
               <Button
                 onClick={() => {

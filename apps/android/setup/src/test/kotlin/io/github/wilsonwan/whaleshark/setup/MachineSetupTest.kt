@@ -159,7 +159,7 @@ class MachineSetupTest : SetupFixture() {
         setup.finished(Action.PROBE)
         val state = setup.ready()
         assertTrue(state.canInstall)
-        assertNotNull(state.warning)
+        assertTrue(state.replaces)
         assertEquals(fixtureRelease.arm64.size, state.facts.size)
         server.behaviour = peer.behind()
         assertEquals(Outcome.Installed("1.2.3"), setup.install())

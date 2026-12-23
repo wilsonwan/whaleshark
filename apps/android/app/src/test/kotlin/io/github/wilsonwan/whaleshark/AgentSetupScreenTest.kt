@@ -434,8 +434,17 @@ class AgentSetupScreenTest : ShellFixture() {
         tag("agents").assertExists()
     }
 
+    private fun provider(id: String, name: String?, account: Boolean, apiKey: Boolean) =
+        buildJsonObject {
+            put("id", id)
+            if (name != null) put("name", name)
+            put("account", account)
+            put("apiKey", apiKey)
+            put("removable", false)
+        }
+
     @Test
-    fun aProviderIsChosenByAButtonOrByItsName() = runTest {
+    fun aProviderIsChosenByAButtonOrFromAListWithASearch() = runTest {
         val fake = open {
             agents = setupAgents("signed-out", provider = true, steps = true)
             setupStart = setupRun()
@@ -450,7 +459,7 @@ class AgentSetupScreenTest : ShellFixture() {
         tap("setup-signIn-future7")
         assertTrue(fake.params("agents.setupStart").isEmpty())
         tag("setup-command").assertDoesNotExist()
-        tag("setup-start").assertIsNotEnabled()
+        tag("setup-provider").assertDoesNotExist()
         tap("setup-provider-acme")
         testScheduler.runCurrent()
         assertEquals(mapOf("provider" to JsonPrimitive("acme")), sent())
@@ -460,10 +469,32 @@ class AgentSetupScreenTest : ShellFixture() {
         val key = "apiKey" to JsonPrimitive(true)
         assertEquals(mapOf("provider" to JsonPrimitive("keys"), key), sent())
         again(2)
-        tag("setup-provider").performTextInput("other")
-        tap("setup-start-key")
+        fake.setupProviders =
+            listOf(
+                provider("mistral", "Mistral", account = false, apiKey = true),
+                provider("studio", null, account = true, apiKey = true),
+                provider("local", null, account = false, apiKey = false),
+            )
+        fake.failNext("agents.setupProviders", "later", "Not now")
+        tap("setup-others")
         testScheduler.runCurrent()
-        assertEquals(mapOf("provider" to JsonPrimitive("other"), key), sent())
+        compose.onNodeWithText("Not now").assertExists()
+        tap("providers-again")
+        testScheduler.runCurrent()
+        tag("provider-local").assertDoesNotExist()
+        tag("provider-studio").assertExists()
+        tag("provider-search").performTextInput("MIST")
+        tag("provider-studio").assertDoesNotExist()
+        tap("provider-mistral")
+        testScheduler.runCurrent()
+        assertEquals(mapOf("provider" to JsonPrimitive("mistral"), key), sent())
+        again(3)
+        tap("setup-others")
+        testScheduler.runCurrent()
+        tap("provider-studio")
+        tap("provider-account")
+        testScheduler.runCurrent()
+        assertEquals(mapOf("provider" to JsonPrimitive("studio")), sent())
     }
 
     @Test

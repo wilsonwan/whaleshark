@@ -493,6 +493,7 @@ internal constructor(
                 status != shown.status ||
                     facts.cpu != shown.facts.cpu ||
                     facts.current?.text != shown.facts.current?.text ||
+                    action == Action.INSTALL && facts.service != shown.facts.service ||
                     link.tooOld() != confirmed
             )
                 refuse(CHANGED)

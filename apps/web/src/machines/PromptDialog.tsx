@@ -11,7 +11,7 @@ const titles = {
   question: "Question",
   confirm: "Confirm",
   information: "Information",
-  "host-key": "New host key",
+  "host-key": "First connection",
   tailscale: "Tailscale asks you to sign in",
 };
 
@@ -23,6 +23,42 @@ export function PromptDialog({ prompts }: { prompts: DesktopPrompts }) {
   return prompt && machine ? (
     <Question key={prompt.id} prompt={prompt} name={machine.name} prompts={prompts} />
   ) : null;
+}
+
+function FirstConnection({
+  name,
+  text,
+  fingerprint,
+}: {
+  name: string;
+  text: string;
+  fingerprint: string;
+}) {
+  return (
+    <>
+      <p>
+        This app remembers the computer from now on, and warns you if it ever changes. Is it your
+        own computer, on your own network? Then it is fine to go on.
+      </p>
+      <details>
+        <summary className="text-muted">How to check</summary>
+        <div className="mt-2 flex flex-col gap-2">
+          <p>
+            The computer shows this app a fingerprint. It is the right computer when the same
+            fingerprint is on {name} itself:
+          </p>
+          <p className="font-code [overflow-wrap:anywhere]">{fingerprint}</p>
+          <p>To see it there, run this in a terminal:</p>
+          <p className="font-code [overflow-wrap:anywhere]">
+            for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $key; done
+          </p>
+          <p className="whitespace-pre-wrap text-small text-muted [overflow-wrap:anywhere]">
+            {text}
+          </p>
+        </div>
+      </details>
+    </>
+  );
 }
 
 function Question({
@@ -72,7 +108,7 @@ function Question({
   return (
     <Dialog
       open
-      title={`${titles[kind]} for ${name}`}
+      title={`${titles[kind]} ${kind === "host-key" ? "to" : "for"} ${name}`}
       onOpenChange={(open) => {
         if (!open) cancel();
       }}
@@ -102,14 +138,14 @@ function Question({
         </>
       }
     >
-      <p className="font-medium [overflow-wrap:anywhere]">{name}</p>
-      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
       {prompt.kind === "host-key" ? (
+        <FirstConnection name={name} text={text} fingerprint={prompt.fingerprint} />
+      ) : (
         <>
-          <p className="font-code [overflow-wrap:anywhere]">{prompt.fingerprint}</p>
-          <p>Check that this fingerprint matches the one on {name} before you trust it.</p>
+          <p className="font-medium [overflow-wrap:anywhere]">{name}</p>
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
         </>
-      ) : null}
+      )}
       {path ? (
         <p className="[overflow-wrap:anywhere]">
           Unlock the key {Array.from(path).slice(0, 200).join("")}.

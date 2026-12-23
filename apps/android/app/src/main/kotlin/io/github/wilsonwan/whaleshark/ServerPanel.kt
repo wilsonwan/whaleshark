@@ -2,11 +2,13 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.setup.*
 import io.github.wilsonwan.whaleshark.setup.Action as Operation
 import io.github.wilsonwan.whaleshark.setup.Status as ServerStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 internal enum class ServerCommand {
@@ -34,6 +36,8 @@ internal data class ServerOffer(
     val canRollback: Boolean,
     val plan: Preview?,
     val source: SetupState.Ready?,
+    /** True when installing puts this server in the place of one that is set up there. */
+    val replaces: Boolean = source?.replaces == true,
 )
 
 internal data class ServerFailure(
@@ -102,7 +106,19 @@ internal class MachineServerPanel(
     private val scope: CoroutineScope,
 ) : ServerPanel {
     private var lastChange by mutableStateOf<Progress?>(null)
+    private var over by mutableStateOf<Outcome?>(null)
     private var refused by mutableStateOf<Pair<Progress, Outcome.Failure>?>(null)
+
+    private val ending = scope.launch {
+        combine(setup.progress, connection.attaches) { progress, attempt ->
+                progress.result.takeIf {
+                    progress.action == Operation.INSTALL &&
+                        it is Outcome.Installed &&
+                        attempt?.state is MachineState.Connected
+                }
+            }
+            .collect { if (it != null) over = it }
+    }
 
     private val observation = scope.launch {
         setup.progress.collect { progress ->
@@ -116,7 +132,10 @@ internal class MachineServerPanel(
         }
     }
 
-    override fun close() = observation.cancel()
+    override fun close() {
+        observation.cancel()
+        ending.cancel()
+    }
 
     @Composable
     override fun view(): ServerView {
@@ -137,6 +156,13 @@ internal class MachineServerPanel(
                 changedHostKeys = progress.changedHostKeys,
                 refreshFailure = progress.result as? Outcome.Failure,
             ) ?: progress
+        val shown =
+            if (report.result != null && report.result === over)
+                Progress(
+                    changedHostKeys = report.changedHostKeys,
+                    refreshFailure = report.refreshFailure,
+                )
+            else report
         return ServerView(
             ready?.carried ?: CarriedServerRelease.release?.version,
             attempt,
@@ -157,9 +183,9 @@ internal class MachineServerPanel(
             },
             state == SetupState.Probing ||
                 (progress.action == Operation.PROBE && progress.result == null),
-            report,
+            shown,
             refreshFailure =
-                (refused?.takeIf { it.first === progress }?.second ?: report.refreshFailure)
+                (refused?.takeIf { it.first === progress }?.second ?: shown.refreshFailure)
                     ?.details(),
         )
     }

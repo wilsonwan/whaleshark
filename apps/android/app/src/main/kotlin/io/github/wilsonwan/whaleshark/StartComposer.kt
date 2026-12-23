@@ -40,9 +40,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.SetupAction
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -75,6 +78,26 @@ internal class StartActions(
     val close: () -> Unit,
     val open: () -> Unit,
 )
+
+/** The agent that takes the least to get ready, and the way to its page. */
+@Composable
+private fun StoppedAgent(machine: Machine, agents: List<Agent>) {
+    val agent =
+        agents.find { it.state == AgentState.SIGNED_OUT && it.offers(SetupAction.SIGN_IN) }
+            ?: agents.firstOrNull()
+            ?: return
+    val name = agent.displayName.marked()
+    agent.message?.let { Text(it.oneLine()) }
+    val open = LocalOpenAgent.current ?: return
+    val signsIn = agent.state == AgentState.SIGNED_OUT && agent.offers(SetupAction.SIGN_IN)
+    Action(
+        if (signsIn) "Sign in to $name" else "Set up $name",
+        "start-agent-setup",
+        look = Look.FILLED,
+    ) {
+        open(machine.entry.id, agent.id)
+    }
+}
 
 /** [room] is the available height. The [wide] pane keeps its options visible between edits. */
 @Composable
@@ -190,7 +213,7 @@ internal fun StartComposer(
                 if (connection != null) AgentFailures(sessions, connection, agent)
                 if (connection != null && read is SessionResult.Success && agent == null) {
                     MessageLine("No agent can run")
-                    read.value.firstOrNull()?.message?.let { Text(it.oneLine()) }
+                    StoppedAgent(machine, read.value)
                 }
                 if (!busy && form.unavailable)
                     MessageLine(
