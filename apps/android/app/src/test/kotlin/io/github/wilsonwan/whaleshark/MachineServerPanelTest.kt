@@ -122,7 +122,7 @@ versions=0.9.0
 }
 
 class MachineServerPanelTest : ShellFixture() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope by lazy { app.scope + SupervisorJob(app.scope.coroutineContext.job) }
     private val peer = PanelPeer()
     private val address = Address("test.example", 22)
     private lateinit var machine: MachineConnection
