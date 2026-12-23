@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.machines.Machines
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
@@ -267,6 +268,8 @@ internal class Shell(
 
     private val file by lazy { SavedMachines(folder, known) }
     private val identities = SeenIdentities(folder)
+    private val lists = KeptLists(folder)
+    private val firstLists = mutableMapOf<String, DirectorySnapshot>()
     private val writing = Mutex()
     @Volatile private var seen = emptyMap<String, Identity>()
     private val told = mutableMapOf<String, ToldServer>()
@@ -289,6 +292,11 @@ internal class Shell(
             }
         if (saved.damaged) message.value = DAMAGED
         seen = withContext(Dispatchers.IO) { identities.read() }
+        withContext(Dispatchers.IO) {
+            val ids = saved.entries.map { it.id }
+            lists.keepOnly(ids)
+            for (id in ids) lists.read(id)?.let { firstLists[id] = it }
+        }
         for ((id, identity) in seen) identity.server?.let { renameComputer(id, it) }
         publish(saved.entries)
     }
@@ -320,7 +328,10 @@ internal class Shell(
                     if (connection === old?.connection) old?.sessions
                     else
                         connection?.let {
-                            createSessions(it, project).also { follow(entry.id, it) }
+                            createSessions(it, project).also { sessions ->
+                                keepList(entry.id, sessions)
+                                follow(entry.id, sessions)
+                            }
                         }
                 val setup =
                     if (connection === old?.connection && entry == old?.entry) old.setup
@@ -354,6 +365,12 @@ internal class Shell(
                     )
                 }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+
+    private fun keepList(id: String, sessions: MachineSessions) {
+        val last = KeptList(id, lists, firstLists.remove(id))
+        sessions.last = last
+        last.follow(sessions.scope, sessions.link.directory)
     }
 
     private fun follow(id: String, sessions: MachineSessions) {
@@ -526,6 +543,7 @@ internal class Shell(
                 publish(updated)
                 try {
                     withContext(Dispatchers.IO) {
+                        if (moved) lists.drop(old.id)
                         for (address in forget) known.forget(old.id, address)
                     }
                 } catch (_: Exception) {

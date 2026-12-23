@@ -17,6 +17,14 @@ private val emptyDirectory = DirectorySnapshot(null, emptyMap())
 internal fun Machine.directory() =
     sessions?.link?.directory?.snapshot?.collectAsState()?.value ?: emptyDirectory
 
+/** The directory, or the last list the phone kept while the server sent none. */
+@Composable
+internal fun Machine.shownDirectory(): DirectorySnapshot {
+    val directory = directory()
+    val last = sessions?.last?.snapshot?.collectAsState()?.value
+    return if (directory.cursor == null && last != null) last else directory
+}
+
 @Composable internal fun Machine.state() = sessions?.link?.state?.collectAsState()?.value
 
 @Composable
