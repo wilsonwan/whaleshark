@@ -38,6 +38,6 @@
 
 - [ ] One change, complete by itself
 - [ ] New behaviour has a test
-- [ ] `pnpm check` passes; `pnpm build` and `pnpm smoke` pass, or the change is Markdown only
+- [ ] `pnpm lint` and the tests of what changed pass; every check on GitHub is green
 - [ ] Visual proof attached, or `N/A` with a reason
 - [ ] Every commit shows as Verified
