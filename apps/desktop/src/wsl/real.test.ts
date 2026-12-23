@@ -94,6 +94,11 @@ describe.skipIf(!name)(
         release,
         linux,
       });
+      const seen = new Set<string>();
+      linux.connection.onStateChange((state) => {
+        const { state: name, starting } = state as { state: string; starting?: boolean };
+        seen.add(starting ? "starting" : name);
+      });
       machines.start();
       const until = (expected: object) =>
         vi.waitFor(() => expect(linux.connection.state).toMatchObject(expected), {
@@ -104,6 +109,7 @@ describe.skipIf(!name)(
         linux,
         setup,
         until,
+        seen,
         close: () => {
           machines.close();
           linux.close();
@@ -116,7 +122,7 @@ describe.skipIf(!name)(
       const systems = await readSystems({ env: process.env, platform });
       const system = systems?.find((item) => item.name === name);
       expect(system).toMatchObject({ unopened: false });
-      new ChoiceStore(folder).write(system!.id);
+      new ChoiceStore(folder).write({ system: system!.id, served: false });
       app = await start(releases()[0]!);
     });
     afterAll(async () => {
@@ -135,8 +141,10 @@ describe.skipIf(!name)(
       const [first] = releases();
       const probe = await app.setup.invoke("probe", "local");
       expect(probe.report).toMatchObject({ current: null, adds: ["curl", "ca-certificates"] });
+      app.seen.clear();
       expect(await app.setup.invoke("install", "local")).toMatchObject({ ok: true });
       await app.until({ state: "connected", server: { version: first!.version } });
+      expect([...app.seen]).not.toContain("not-running");
       expect(await inLinux("loginctl show-user person --property=Linger --value")).toBe("yes\n");
       expect(await app.linux.connection.request("folders.list", {}, undefined)).toMatchObject({
         outcome: "result",
@@ -179,12 +187,14 @@ describe.skipIf(!name)(
     });
 
     test("starts the server again after Linux stopped", async () => {
+      app.seen.clear();
       await run(["--terminate", name]);
       await vi.waitFor(
         () => expect(app.linux.connection.state).not.toMatchObject({ state: "connected" }),
         minute,
       );
       await app.until({ state: "connected" });
+      expect([...app.seen]).toEqual(["starting", "connected"]);
     });
 
     test("one holder keeps Linux running after the app closed, and Linux stops after it", async () => {
@@ -196,9 +206,10 @@ describe.skipIf(!name)(
       await vi.waitFor(async () => expect(await running()).toBe(false), slow);
     });
 
-    test("uninstalls", async () => {
+    test("starts Linux and the server when the app opens, and uninstalls", async () => {
       app = await start(releases()[0]!);
       await app.until({ state: "connected" });
+      expect([...app.seen]).toEqual(["starting", "connected"]);
       await inLinux(
         '"$HOME/.local/share/whaleshark/server/current/node" "$HOME/.local/share/whaleshark/server/current/lib/main.js" uninstall',
       );

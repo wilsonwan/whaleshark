@@ -346,6 +346,7 @@ class Run implements Carrier {
     this.#child = child;
     running.set(child, opened.socket);
     this.#phase = "status";
+    this.#remaining = transport.answerMs ?? statusDeadlineMs;
     this.#resume();
     child.stdin?.on("drain", () => this.#events.drained?.());
     child.stdin?.on("error", () => {});

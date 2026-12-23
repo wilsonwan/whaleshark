@@ -49,6 +49,7 @@ export class LinuxHere {
   #holder: Holder;
   #systems: LinuxSystem[] = [];
   #chosen?: string;
+  #served: boolean;
   /** Why the last attempt found no server to talk to, so a later one need not start Linux. */
   #without?: FailureOutcome;
   #listeners = new Set<(state: LinuxState) => void>();
@@ -58,7 +59,9 @@ export class LinuxHere {
     this.#options = options;
     this.#spawn = options.spawn ?? nodeSpawn;
     this.#choice = new ChoiceStore(options.folder);
-    this.#chosen = this.#choice.read();
+    const choice = this.#choice.read();
+    this.#chosen = choice?.system;
+    this.#served = choice?.served ?? false;
     this.#holder = new Holder(options.env, this.#spawn);
     const transport = wslTransport({
       platform: options.platform,
@@ -85,15 +88,17 @@ export class LinuxHere {
       drawVisual: options.drawVisual,
       nextConnection: options.nextConnection,
       noHelloMessage: () => noAnswerMessage(name),
+      startsServer: () => this.#served,
     });
     this.connection.onStateChange((state) => {
       if (state.state === "not-installed" && state.reason !== "no-linux")
         this.#without = { state: "not-installed", reason: state.reason };
       else if (state.state !== "connecting") this.#without = undefined;
+      if (state.state === "not-installed" && this.#chosen) this.#keep(this.#chosen, false);
       if (state.state !== "connected") return;
       const system = this.#current();
       if (system) {
-        this.#keep(system.id);
+        this.#keep(system.id, true);
         this.#holder.hold(system.name);
       }
       this.connection.directory.watch();
@@ -116,11 +121,12 @@ export class LinuxHere {
     }
   }
 
-  #keep(id: string) {
-    if (this.#choice.read() === id) return;
+  #keep(id: string, served: boolean) {
+    if (this.#chosen === id && this.#served === served && this.#choice.read()) return;
     this.#chosen = id;
+    this.#served = served;
     try {
-      this.#choice.write(id);
+      this.#choice.write({ system: id, served });
     } catch {
       this.#options.log("The chosen Linux system could not be saved");
     }
@@ -181,7 +187,7 @@ export class LinuxHere {
   choose(id: unknown): boolean {
     if (id === this.#current()?.id || !this.#systems.some((system) => system.id === id))
       return false;
-    this.#keep(id as string);
+    this.#keep(id as string, false);
     this.#without = undefined;
     this.#holder.release();
     for (const listener of this.#listeners) listener(this.state);

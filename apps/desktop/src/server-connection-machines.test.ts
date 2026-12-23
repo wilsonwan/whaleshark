@@ -25,7 +25,13 @@ afterEach(() => {
 });
 
 function setup(
-  options: { machine?: string; backoff?: Backoff; random?: () => number; socket?: string } = {},
+  options: {
+    machine?: string;
+    backoff?: Backoff;
+    random?: () => number;
+    socket?: string;
+    startsServer?: () => boolean;
+  } = {},
 ) {
   const sockets: FakeSocket[] = [];
   const states: ConnectionState[] = [];
@@ -37,6 +43,7 @@ function setup(
     machine: options.machine,
     backoff: options.backoff,
     random: options.random ?? (() => 0),
+    startsServer: options.startsServer,
     log: (line) => log.push(line),
     openCarrier: (carrierEvents) => {
       const socket = new FakeSocket(carrierEvents);
@@ -568,6 +575,35 @@ describe("a server that a change just started", () => {
     last().end();
     await settle();
     expect(connection.state).toEqual(starting);
+  });
+
+  test("is starting from the first attempt, and after a loss, where an attempt starts it", async () => {
+    let installed = true;
+    const { connection, last, fail, states } = setup({
+      machine: "m",
+      startsServer: () => installed,
+    });
+    connection.start();
+    expect(connection.state).toEqual(starting);
+    fail({ state: "not-running" });
+    expect(connection.state).toEqual(starting);
+    await vi.advanceTimersByTimeAsync(startRetryMs);
+    last().hello();
+    await settle();
+    states.length = 0;
+    last().send({ type: "bye", reason: "stopping", message: "The server is stopping" });
+    last().end();
+    await settle();
+    expect(states).toEqual([starting]);
+    await vi.advanceTimersByTimeAsync(startLimitMs);
+    fail({ state: "not-running" });
+    expect(connection.state.state).toBe("not-running");
+    connection.retry("person");
+    expect(connection.state).toEqual(starting);
+    fail({ state: "not-installed", reason: "missing" });
+    installed = false;
+    connection.retry("person");
+    expect(connection.state.state).toBe("not-installed");
   });
 
   test("shows every other failure, and a failed change, at once", async () => {

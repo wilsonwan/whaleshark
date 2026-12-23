@@ -159,6 +159,8 @@ export interface ServerConnectionOptions {
   drawVisual?: DrawVisual;
   /** What an `unavailable` state says when the server sent no hello in time. */
   noHelloMessage?: () => string;
+  /** Whether an attempt itself starts the server there, so one that does not run yet is starting. */
+  startsServer?: () => boolean;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -324,9 +326,15 @@ export class ServerConnection {
   start(kind: AttemptKind = "background"): void {
     if (this.#started || this.#closed) return;
     this.#started = true;
-    if (this.#state.state === "connecting") this.#log(describeState(this.#state));
-    else this.#setState({ state: "connecting" });
+    this.#wake();
+    if (this.#state.state === "connecting" && !this.#starting)
+      this.#log(describeState(this.#state));
+    else this.#setState(this.#connecting());
     this.#connect(kind);
+  }
+
+  #wake(): void {
+    if (this.#options.startsServer?.()) this.expectStart();
   }
 
   /**
@@ -373,7 +381,8 @@ export class ServerConnection {
     this.forgetStart();
     this.#failures = 0;
     this.#connectedBefore = false;
-    this.#setState({ state: "connecting" });
+    this.#wake();
+    this.#setState(this.#connecting());
     this.#connect(kind);
   }
 
@@ -425,6 +434,7 @@ export class ServerConnection {
     this.#failures = 0;
     clearTimeout(this.#wait);
     this.#wait = undefined;
+    if (kind === "person") this.#wake();
     this.#connect(kind);
   }
 
@@ -841,6 +851,7 @@ export class ServerConnection {
       );
       return;
     }
+    this.#wake();
     if (end.kind === "bye" && end.bye.reason === byeReason.stopping) {
       this.#failures = 0;
       if (this.#starting) return this.#awaitStart();
@@ -856,6 +867,7 @@ export class ServerConnection {
 
   #failed(next: StateBody): void {
     if (next.state === "not-running" && this.#starting) return this.#awaitStart();
+    if (next.state === "not-installed" && this.#options.startsServer) this.forgetStart();
     this.#setState(next);
     switch (next.state) {
       case "incompatible":

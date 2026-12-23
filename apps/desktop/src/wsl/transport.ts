@@ -6,6 +6,9 @@ import type { Printed, Transport } from "../ssh/transport";
 import { attachScript } from "./scripts";
 import type { LinuxSystem } from "./systems";
 
+/** Linux itself starts first, and the script then waits up to 20 seconds for the server. */
+const answerMs = 60_000;
+
 export const wslMissing =
   "Windows cannot find WSL, the part of it that runs Linux. Restart Windows, then try again.";
 
@@ -73,6 +76,7 @@ export function wslTransport({
   let name = "Linux";
   return {
     label: "WSL",
+    answerMs,
     async open(purpose, { kind, root }) {
       const answer = purpose === "attach" && kind === "background" ? known() : undefined;
       if (answer) return { ok: false, classification: "known", outcome: answer };

@@ -7,6 +7,7 @@ import { MachineRegistry } from "../ssh/machines";
 import { MachineStore } from "../ssh/store";
 import { fastBackoff, temporaryFolder } from "../ssh/test-support";
 import { Setup } from "../setup/actions";
+import { ChoiceStore } from "./choice";
 import { attachScript } from "./scripts";
 import { LinuxHere } from "./local";
 import { ids, registry as systems, standInWindows } from "./test-support";
@@ -154,6 +155,22 @@ test("finds a Windows folder in Linux", async () => {
   expect(await linux.folder("C:\\other")).toHaveProperty("message");
   expect(await linux.folder("\\\\server\\share")).toHaveProperty("message");
   expect(await linux.folder("\\\\wsl.localhost\\Ubuntu\\home")).toEqual({ path: "/home" });
+});
+
+test("a server that ran before is starting while Linux wakes up, until it is found missing", async () => {
+  const choice = new ChoiceStore(root);
+  choice.write({ system: ids.ubuntu, served: true });
+  installServer();
+  const { windows, machines, state, linux } = fixture();
+  windows.state.registry = both;
+  machines.start();
+  await vi.waitFor(() => expect(windows.calls.some((call) => call[0] === "wsl.exe")).toBe(true));
+  await vi.waitFor(() => expect(linux.connection.attempting).toBe(false));
+  expect(linux.connection.state).toMatchObject({ state: "connecting", starting: true });
+  rmSync(join(root, ".local"), { recursive: true });
+  await machines.retry("local");
+  await state({ state: "not-installed", reason: "missing" });
+  expect(choice.read()).toEqual({ system: ids.ubuntu, served: false });
 });
 
 test("the holder is one program for each system, and hears that the app is done", async () => {

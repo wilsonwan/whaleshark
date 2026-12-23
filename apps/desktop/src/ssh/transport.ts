@@ -43,6 +43,8 @@ export interface OpenOptions {
 export interface Transport {
   /** Names the way in the log. */
   label: string;
+  /** How long the server there may take to answer, in milliseconds, when not `statusDeadlineMs`. */
+  answerMs?: number;
   open(purpose: Purpose, options: OpenOptions): Promise<Opened>;
   /** Asks the person to sign in while a command starts. Absent where nobody signs in. */
   signIn?(paused: (paused: boolean) => void, failed: (message: string) => void): SignIn | undefined;
