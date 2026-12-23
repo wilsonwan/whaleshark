@@ -1,8 +1,8 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CallException
-import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd

@@ -238,8 +238,7 @@ class AgentPageTest : ShellFixture() {
                 .use { Json.parseToJsonElement(it.readText()).jsonObject }
                 .getValue("agentPreferencesSave")
                 .jsonObject
-        val fake =
-            connected(FakeMachine.settings("agentPreferences" to example.getValue("saved")))
+        val fake = connected(FakeMachine.settings("agentPreferences" to example.getValue("saved")))
         tag("agent-show-b").performScrollTo().performClick()
         settle()
         assertEquals(example.getValue("sent"), fake.preferences())
