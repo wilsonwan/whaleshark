@@ -181,6 +181,9 @@ export function routed(
           item: (item) => {
             if (!target.retired.aborted) listener.item(target.translate.item(item));
           },
+          held: (page) => {
+            if (!target.retired.aborted) listener.held?.(target.translate.page(page));
+          },
           reload: (page) => {
             if (!target.retired.aborted) listener.reload(target.translate.page(page));
           },

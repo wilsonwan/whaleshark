@@ -12,6 +12,7 @@ import {
   type Directory,
 } from "../mcp/source";
 import type { FollowSlots } from "./follow-slots";
+import { FollowedItems, KeptTimelines } from "./kept-timelines";
 import { noMachine } from "../desktop/server";
 import { serverClones } from "./server-clones";
 import type {
@@ -274,6 +275,8 @@ interface Follow {
   release?: () => void;
   listeners: Set<TimelineListener>;
   cursor: Cursor | undefined;
+  /** What the listeners have received, up to the cursor. */
+  items: FollowedItems;
   generation: number;
   state: "idle" | "subscribing" | "current";
   held: TimelineChanged[];
@@ -412,6 +415,7 @@ export function createServerSource(
   }
 
   const follows = new Map<string, Follow>();
+  const kept = new KeptTimelines();
 
   const nameOf = (agent: string) => names.get(agent) ?? agent;
 
@@ -426,6 +430,7 @@ export function createServerSource(
     versions.delete(id);
     used.delete(id);
     details.delete(id);
+    kept.drop(id);
   }
 
   function hold(entity: SessionEntity, epoch: string): Session | undefined {
@@ -654,8 +659,9 @@ export function createServerSource(
 
   const noChange = { projects: [], sessions: [], removedProjects: [], removedSessions: [] };
 
-  function deliver(follow: Follow, send: (listener: TimelineListener) => void) {
-    for (const listener of follow.listeners) send(listener);
+  function deliver(follow: Follow, item: TimelineItem) {
+    follow.items.add(item);
+    for (const listener of follow.listeners) listener.item(item);
   }
 
   function followTimeline(session: string, follow: Follow) {
@@ -683,9 +689,10 @@ export function createServerSource(
         if (result.reset) {
           follow.seen = undefined;
           const page = { items, hasOlder: result.older };
-          deliver(follow, (listener) => listener.reload(page));
+          follow.items.start(page);
+          for (const listener of follow.listeners) listener.reload(page);
         } else {
-          for (const item of items) deliver(follow, (listener) => listener.item(item));
+          for (const item of items) deliver(follow, item);
         }
         for (const change of pending) {
           judgeTimeline(session, follow, change);
@@ -710,7 +717,7 @@ export function createServerSource(
     if (change.previous !== cursor.seq) return followTimeline(session, follow);
     follow.cursor = { epoch: change.epoch, seq: change.seq };
     const items: TimelineItem[] = change.items.map(timelineItem);
-    for (const item of items) deliver(follow, (listener) => listener.item(item));
+    for (const item of items) deliver(follow, item);
   }
 
   function followAll() {
@@ -742,6 +749,7 @@ export function createServerSource(
     cursor = undefined;
     names = new Map();
     archivedCount = null;
+    kept.clear();
     for (const follow of follows.values()) {
       follow.cursor = undefined;
       follow.seen = undefined;
@@ -1488,6 +1496,7 @@ export function createServerSource(
       subscription++;
       for (const follow of follows.values()) stopFollowing(follow);
       follows.clear();
+      kept.clear();
     },
     subscribeNotifications: (listener) => notifications.listen(listener),
     getState: () => data,
@@ -1726,9 +1735,13 @@ export function createServerSource(
       const entry = { ...listener };
       if (follow) follow.listeners.add(entry);
       else {
+        const before = kept.take(session);
+        const items = new FollowedItems();
+        if (before) items.start(before.page);
         follow = {
           listeners: new Set([entry]),
-          cursor: undefined,
+          cursor: before?.cursor,
+          items,
           generation: 0,
           state: "idle",
           held: [],
@@ -1741,10 +1754,13 @@ export function createServerSource(
         followTimeline(session, follow);
       }
       const followed = follow;
+      if (followed.cursor) listener.held?.(followed.items.page());
       return () => {
         if (!followed.listeners.delete(entry) || followed.listeners.size > 0) return;
         follows.delete(session);
         stopFollowing(followed);
+        if (!closed && followed.cursor && sessions.has(session))
+          kept.keep(session, { cursor: followed.cursor, page: followed.items.page() });
         if (connection !== undefined) void ask("timeline.unsubscribe", { session });
       };
     },
