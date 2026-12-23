@@ -206,7 +206,7 @@ private class SshlibConnection(
         val callbacks = Callbacks(handler)
         var result = client.authenticate(user, callbacks)
         currentCoroutineContext().ensureActive()
-        // sshlib never tries a password when the server also offers keyboard-interactive.
+        // sshlib never tries a password after a keyboard-interactive challenge.
         if (
             result is AuthResult.Failure &&
                 "password" in result.allowedMethods &&
@@ -301,7 +301,7 @@ private class SshlibCommand(
     override suspend fun finishInput() = session.sendEof()
 
     override suspend fun awaitClose() {
-        // sshlib 0.6.11 ends both streams at EOF. It exposes CLOSE only through isOpen,
+        // sshlib 0.6.16 ends both streams at EOF. It exposes CLOSE only through isOpen,
         // and on disconnect closes the transport before marking the channels closed.
         while (session.isOpen) delay(10)
         if (!client.isAuthenticated) throw IOException()
