@@ -1,4 +1,4 @@
-import { SlidersHorizontal } from "lucide-react";
+import { Eye } from "lucide-react";
 import { useState } from "react";
 import { MenuCheckboxItem, MenuChoice, MenuSeparator, MenuSubmenu } from "../ui/Menu";
 import { modes, type Mode } from "./reader";
@@ -37,9 +37,9 @@ export function useReader(session: string) {
 
 export function ReaderItems({ mode, reasoning, update }: ReturnType<typeof useReader>) {
   return (
-    <MenuSubmenu label="Conversation display" icon={<SlidersHorizontal />}>
+    <MenuSubmenu label="What to show" icon={<Eye />}>
       <MenuChoice
-        label="Conversation display"
+        label="What to show"
         options={modes}
         value={mode}
         onChange={(mode) => update({ mode })}

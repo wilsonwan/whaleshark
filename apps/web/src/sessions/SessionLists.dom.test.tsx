@@ -731,27 +731,20 @@ describe("row actions", () => {
         session("x", { title: "Gone", archivedAt: T0 }),
       ]);
       await openMenu("Asking");
-      expect(menuItems()).toEqual([
-        "Pin",
-        "Rename",
-        "Mark as unread",
-        "Move to worktree…",
-        "Continue in…",
-      ]);
+      expect(menuItems()).toEqual(["Rename", "Pin", "Mark as unread", "Move to worktree…"]);
       await closeMenu(user);
       await openMenu("Listed");
       expect(menuItems()).toEqual([
-        "Pin",
         "Rename",
+        "Pin",
+        "Snooze",
         "Mark as read",
         "Move to worktree…",
-        "Continue in…",
-        "Snooze",
         "Archive",
       ]);
       await closeMenu(user);
       await openMenu("Held");
-      expect(menuItems()[0]).toBe("Unpin");
+      expect(menuItems()[1]).toBe("Unpin");
       await closeMenu(user);
       for (const [item, action] of [
         ["Mark as read", "markRead"],
@@ -768,10 +761,9 @@ describe("row actions", () => {
       await openMenu("Asleep");
       expect(menuItems()).toEqual([
         "Rename",
+        "Wake now",
         "Mark as unread",
         "Move to worktree…",
-        "Continue in…",
-        "Wake now",
         "Archive",
       ]);
       await closeMenu(user);

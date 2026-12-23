@@ -28,7 +28,8 @@ import {
   type SessionSource,
   projectName,
   type SourceState,
-  agoText,
+  byLastActivity,
+  sinceText,
   openSession,
   matchingSessions,
   type SessionMatch,
@@ -41,7 +42,10 @@ import { cx } from "../ui/classes";
 import { DialogFrame } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { useAutomationNames } from "./automations";
-import { limitGroups, sessionGroup } from "./groups";
+import { limitGroups } from "./groups";
+import { commandsFor } from "./place";
+import { ProjectIcon } from "../projects";
+import { currentView, useHistory } from "../history";
 import { canActOnOpenSession } from "../sessions/open-actions";
 import { findSettings } from "../settings/search";
 import { commandIcon } from "./icons";
@@ -64,9 +68,10 @@ import {
 type PaletteItem =
   | { kind: "file"; path: string }
   | { kind: "command"; command: Command }
-  | ({ kind: "session"; at?: number } & SessionMatch)
+  | ({ kind: "session" } & SessionMatch)
   | { kind: "choice"; choice: Choice }
-  | { kind: "more"; group: string; count: number };
+  | { kind: "more"; group: string; count: number }
+  | { kind: "all-commands" };
 
 interface PaletteGroup {
   value: string;
@@ -85,6 +90,8 @@ function itemKey(item: PaletteItem) {
       return item.choice.key;
     case "more":
       return "more:" + item.group;
+    case "all-commands":
+      return item.kind;
   }
 }
 
@@ -100,17 +107,12 @@ function itemText(item: PaletteItem) {
       return item.choice.title;
     case "more":
       return `Show all ${item.count}`;
+    case "all-commands":
+      return allCommands;
   }
 }
 
-function Hint({ keys, children }: { keys: string; children: ReactNode }) {
-  return (
-    <span className="flex items-center gap-1.5">
-      <KeyHint>{keys}</KeyHint>
-      {children}
-    </span>
-  );
-}
+const allCommands = "Show all commands";
 
 const iconClass = "size-4 shrink-0 text-muted";
 
@@ -156,11 +158,11 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
       </>
     );
   }
-  if (item.kind === "more") {
+  if (item.kind === "more" || item.kind === "all-commands") {
     return (
       <>
         <ChevronDown aria-hidden className={iconClass} strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 truncate text-muted">Show all {item.count}</span>
+        <span className="min-w-0 flex-1 truncate text-muted">{itemText(item)}</span>
       </>
     );
   }
@@ -169,18 +171,23 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
   const machine = known && (several || summary?.tone !== "connected") ? known : undefined;
   const place =
     machine && summary?.tone !== "connected" ? machine.name + ", " + summary?.text : machine?.name;
-  const ago = item.at === undefined ? null : agoText(item.at, Date.now());
   return (
     <>
-      <AgentMark agent={item.session.agent} />
+      <ProjectIcon project={item.session.project} name={item.project} />
       <span className={cx("min-w-0 flex-1 truncate", !item.session.title && "text-muted")}>
         <TitleText title={item.session.title} />
       </span>
       {item.badge ? <Badge>{item.badge}</Badge> : null}
-      <Detail>
-        {[item.project, place, ago].filter(Boolean).join(" · ")}
-        {machine ? <span className="sr-only">, {machineDescription(machine)}</span> : null}
-      </Detail>
+      {machine && (
+        <Detail>
+          {place}
+          <span className="sr-only">, {machineDescription(machine)}</span>
+        </Detail>
+      )}
+      <AgentMark agent={item.session.agent} size="size-3.5" />
+      <span className="w-12 shrink-0 text-right text-meta text-muted">
+        {sinceText(item.session.lastActivity, Date.now())}
+      </span>
     </>
   );
 }
@@ -287,6 +294,7 @@ export function CommandPalette() {
   const known = commands.filter((command) => palette && command.available());
   const every = [...known, ...steps, ...filters];
   const several = useSeveralMachines();
+  const view = currentView(useHistory()).kind;
   const expandedGroups =
     expanded.key === `${step ?? ""}\n${query}` ? expanded.groups : new Set<string>();
   const groups: PaletteGroup[] = [];
@@ -317,36 +325,34 @@ export function CommandPalette() {
       if (shown.length) groups.push({ value, items: choiceItems(shown) });
     }
   } else if (!text && !commandsOnly) {
-    const here = current ? sessionGroup(every) : { commands: [], first: true };
-    const sessionGroupItems: PaletteGroup = {
-      value: "This session",
-      items: here.commands.map((command) => ({ kind: "command", command })),
-    };
-    if (here.commands.length && here.first) groups.push(sessionGroupItems);
-    const recent = recentSessions(state?.sessions ?? [], openedSessions(), current);
+    const listed = byLastActivity(
+      (state?.sessions ?? []).filter(({ archivedAt, parent }) => archivedAt === null && !parent),
+    );
+    const recent = recentSessions(listed, openedSessions(), current);
     if (recent.length)
       groups.push({
-        value: "Recent sessions",
-        items: recent.map(({ session, at }) => ({
+        value: "Sessions",
+        items: recent.map((session) => ({
           kind: "session",
           session,
-          at,
           project: projectName(state, session.project),
           badge: null,
         })),
       });
-    const rest = byUse(every.filter((command) => !here.commands.includes(command)));
-    if (rest.length)
-      groups.push({
-        value: "Commands",
-        items: rest.map((command) => ({ kind: "command", command })),
-      });
-    if (here.commands.length && !here.first) groups.push(sessionGroupItems);
+    groups.push({
+      value: "Commands",
+      items: [
+        ...commandsFor(view, every).map((command) => ({ kind: "command" as const, command })),
+        { kind: "all-commands" },
+      ],
+    });
   } else {
-    const matched = titleMatchesFirst(
-      every.filter((command) => commandMatches(command, text)),
-      text,
-    );
+    const matched = text
+      ? titleMatchesFirst(
+          every.filter((command) => commandMatches(command, text)),
+          text,
+        )
+      : byUse(every);
     const found: PaletteGroup[] = [];
     if (matched.length)
       found.push({
@@ -367,8 +373,9 @@ export function CommandPalette() {
       const settings = findSettings(text, platform).map(settingChoice);
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
+    const allShown = commandsOnly && !text ? new Set(["Commands"]) : expandedGroups;
     groups.push(
-      ...limitGroups<PaletteItem, PaletteItem>(found, expandedGroups, (group, count) => ({
+      ...limitGroups<PaletteItem, PaletteItem>(found, allShown, (group, count) => ({
         kind: "more",
         group,
         count,
@@ -380,6 +387,11 @@ export function CommandPalette() {
     if (item.kind === "file") {
       openFile(item.path);
       closePalette({ focus: viewerTarget });
+      return;
+    }
+    if (item.kind === "all-commands") {
+      setQuery(">");
+      input.current?.focus();
       return;
     }
     if (item.kind === "more") {
@@ -479,13 +491,12 @@ export function CommandPalette() {
           <Autocomplete.Input
             ref={takeInput}
             aria-label={
-              fileMode ? "Go to file" : step ? stepTitles[step] : "Search commands and sessions"
+              fileMode ? "Go to file" : step ? stepTitles[step] : "Search sessions and commands"
             }
-            placeholder={fileMode ? "Go to file" : step ? "Search" : "Search, or > for commands"}
+            placeholder={fileMode ? "Go to file" : step ? "Search" : "Search sessions and commands"}
             onKeyDown={back}
             className="h-full min-w-0 flex-1 bg-transparent text-ui text-primary outline-none placeholder:text-subtle"
           />
-          <KeyHint>Esc</KeyHint>
         </div>
         <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
           {searching && text && state?.filter !== undefined && (
@@ -545,11 +556,6 @@ export function CommandPalette() {
               {files.incomplete ? <p>Not every file was searched.</p> : null}
             </div>
           ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-4 border-t border-line bg-fill px-3.5 py-2 text-small text-muted">
-          <Hint keys="↑↓">Navigate</Hint>
-          <Hint keys="↵">{step ? "Choose" : "Run"}</Hint>
-          <Hint keys="Esc">{step ? "Back" : "Close"}</Hint>
         </div>
       </Autocomplete.Root>
     </DialogFrame>

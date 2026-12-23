@@ -222,7 +222,7 @@ describe("the send and stop buttons", () => {
       await user.keyboard("{Control>}k{/Control}");
       const dialog = await screen.findByRole("dialog", { name: "Command palette" });
       const search = within(dialog).getByRole("combobox", {
-        name: "Search commands and sessions",
+        name: "Search sessions and commands",
       });
       await waitFor(() => expect(document.activeElement).toBe(search));
       return dialog;

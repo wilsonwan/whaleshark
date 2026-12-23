@@ -139,7 +139,7 @@ test("the keyboard palette retains the offer that was displayed when opened", as
   const { user } = renderApp({ desktop });
   await screen.findByText("Version 1.0.1 is available.");
   await user.keyboard("{Control>}k{/Control}");
-  await screen.findByRole("option", { name: "Check for updates" });
+  await screen.findByRole("option", { name: "Show all commands" });
   await user.keyboard("download and restart");
   await screen.findByRole("option", { name: "Download and restart" });
   emit({ offerId: 2, version: "1.0.2" });

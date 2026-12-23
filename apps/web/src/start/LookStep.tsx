@@ -1,41 +1,48 @@
 import { useSavedSetting } from "../saved-settings";
-import { modeLabels, type Mode } from "../theme";
-import { ChoiceCard, ChoiceCards } from "../ui/ChoiceCard";
+import { PixelSetting, ZoomSetting } from "../settings";
+import type { Mode } from "../theme";
+import { ChoiceCards, PictureChoice } from "../ui/ChoiceCard";
 import { cx } from "../ui/classes";
 
-const looks: readonly { mode: Mode; schemes: readonly ("scheme-light" | "scheme-dark")[] }[] = [
-  { mode: "light", schemes: ["scheme-light"] },
-  { mode: "dark", schemes: ["scheme-dark"] },
-  { mode: "system", schemes: ["scheme-light", "scheme-dark"] },
+const looks: readonly {
+  mode: Mode;
+  name: string;
+  schemes: readonly ("scheme-light" | "scheme-dark")[];
+}[] = [
+  { mode: "light", name: "Light", schemes: ["scheme-light"] },
+  { mode: "dark", name: "Dark", schemes: ["scheme-dark"] },
+  { mode: "system", name: "Like the system", schemes: ["scheme-light", "scheme-dark"] },
 ];
 
 export function LookStep({ titleId }: { titleId: string }) {
   const [theme, setTheme] = useSavedSetting("theme");
   return (
-    <ChoiceCards
-      aria-labelledby={titleId}
-      value={theme}
-      onValueChange={setTheme}
-      className="grid gap-2.5 @min-[28rem]:grid-cols-3"
-    >
-      {looks.map(({ mode, schemes }) => (
-        <ChoiceCard
-          key={mode}
-          value={mode}
-          name={modeLabels[mode]}
-          picture={
-            <span
-              aria-hidden
-              className="relative flex h-24 overflow-hidden rounded-row border border-line-strong"
-            >
-              {schemes.map((scheme, index) => (
-                <Preview key={scheme} scheme={scheme} half={index > 0} />
-              ))}
-            </span>
-          }
-        />
-      ))}
-    </ChoiceCards>
+    <div className="flex flex-col gap-4">
+      <ChoiceCards
+        aria-labelledby={titleId}
+        value={theme}
+        onValueChange={setTheme}
+        className="grid grid-cols-3 gap-2.5"
+      >
+        {looks.map(({ mode, name, schemes }) => (
+          <PictureChoice key={mode} value={mode} name={name}>
+            {schemes.map((scheme, index) => (
+              <Preview key={scheme} scheme={scheme} half={index > 0} />
+            ))}
+          </PictureChoice>
+        ))}
+      </ChoiceCards>
+      <div className="-mx-3.5 flex flex-col gap-1">
+        <ZoomSetting description="Everything larger or smaller" />
+        <PixelSetting setting="messageTextSize" name="Message size" />
+      </div>
+      <p
+        aria-hidden
+        className="max-w-full self-end rounded-card bg-(--user-msg-bg) px-3.5 py-2 text-prose"
+      >
+        This is how messages look.
+      </p>
+    </div>
   );
 }
 
@@ -46,7 +53,7 @@ function Preview({ scheme, half }: { scheme: string; half: boolean }) {
       className={cx(
         scheme,
         "absolute inset-0 flex gap-1 bg-(--bg-window) p-1",
-        half && "[clip-path:inset(0_0_0_50%)]",
+        half && "[clip-path:polygon(58%_0,100%_0,100%_100%,42%_100%)]",
       )}
     >
       <span className="flex w-1/4 flex-col gap-1.5 p-1.5">

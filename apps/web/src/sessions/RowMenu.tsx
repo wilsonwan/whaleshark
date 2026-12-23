@@ -1,7 +1,7 @@
 import {
   Archive,
   ArchiveRestore,
-  AlarmClock,
+  Clock,
   Mail,
   MailOpen,
   Pencil,
@@ -9,11 +9,11 @@ import {
   PinOff,
   Sun,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { WorktreeItems } from "../worktrees/SessionWorktree";
-import { MenuItem, MenuSubmenu } from "../ui/Menu";
+import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
 import type { RowAction, SessionSource } from "./data";
 import type { Section, Session } from "./model";
-import { ContinueInItem } from "./SessionMenu";
 import type { Outcome } from "./project-actions";
 import { mondayAtNine, tomorrowAtNine } from "./time";
 
@@ -29,6 +29,7 @@ export const snoozeChoices: ReadonlyArray<{ label: string; until: (now: number) 
 
 export type RunAction = (action: RowAction, call: () => Promise<Outcome<void>>) => void;
 
+/** The one list of what a person can do with a session, for its row and for its page. */
 export function RowMenuItems({
   session,
   section,
@@ -38,6 +39,8 @@ export function RowMenuItems({
   snooze,
   onRename,
   invoker,
+  renameKey,
+  children,
 }: {
   session: Session;
   section: Section;
@@ -47,6 +50,9 @@ export function RowMenuItems({
   snooze: (until: number) => void;
   onRename: () => void;
   invoker: () => HTMLElement | null;
+  renameKey?: string;
+  /** The items of the page of the session. */
+  children?: ReactNode;
 }) {
   const { id } = session;
   const listed = section === "needs-you" || section === "sessions";
@@ -56,6 +62,9 @@ export function RowMenuItems({
   });
   return (
     <>
+      <MenuItem icon={<Pencil />} hint={renameKey} disabled={busy} onClick={onRename}>
+        Rename
+      </MenuItem>
       {listed ? (
         session.pinnedAt === null ? (
           <MenuItem icon={<Pin />} {...item("pin", () => source.pin(id))}>
@@ -67,22 +76,8 @@ export function RowMenuItems({
           </MenuItem>
         )
       ) : null}
-      <MenuItem icon={<Pencil />} hint="F2" disabled={busy} onClick={onRename}>
-        Rename
-      </MenuItem>
-      {session.unread ? (
-        <MenuItem icon={<MailOpen />} {...item("mark as read", () => source.markRead(id))}>
-          Mark as read
-        </MenuItem>
-      ) : (
-        <MenuItem icon={<Mail />} {...item("mark as unread", () => source.markUnread(id))}>
-          Mark as unread
-        </MenuItem>
-      )}
-      <WorktreeItems session={session} invoker={invoker} />
-      {section === "archived" ? null : <ContinueInItem disabled={busy} />}
       {section === "sessions" ? (
-        <MenuSubmenu label="Snooze" icon={<AlarmClock />} disabled={busy}>
+        <MenuSubmenu label="Snooze" icon={<Clock />} disabled={busy}>
           {snoozeChoices.map((choice) => (
             <MenuItem
               key={choice.label}
@@ -99,6 +94,18 @@ export function RowMenuItems({
           Wake now
         </MenuItem>
       ) : null}
+      {children}
+      {session.unread ? (
+        <MenuItem icon={<MailOpen />} {...item("mark as read", () => source.markRead(id))}>
+          Mark as read
+        </MenuItem>
+      ) : (
+        <MenuItem icon={<Mail />} {...item("mark as unread", () => source.markUnread(id))}>
+          Mark as unread
+        </MenuItem>
+      )}
+      <WorktreeItems session={session} invoker={invoker} />
+      {section === "needs-you" ? null : <MenuSeparator />}
       {section === "sessions" || section === "snoozed" ? (
         <MenuItem icon={<Archive />} {...item("archive", () => source.archive(id))}>
           Archive

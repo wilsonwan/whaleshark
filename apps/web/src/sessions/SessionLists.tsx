@@ -54,7 +54,8 @@ import { applicable, countSessions, rowsBetween, type SelectionAction } from "./
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
 import { forwarding, indentOf, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 import { asksFirst } from "../settings/confirmations";
-import { provideOpenSessionActions } from "./open-actions";
+import { provideGiveTitle } from "./header-rename";
+import { provideOpenSessionActions, showingFailure } from "./open-actions";
 import { useSavedSetting } from "../saved-settings";
 import { directorySummary } from "../connection";
 
@@ -437,6 +438,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   }, [openId, rowElement]);
 
   const rowHandlers = useRef<RowHandlers | null>(null);
+  const giveTitle = useRef<(id: string, text: string) => void>(() => {});
   const handlers = useMemo(() => forwarding(rowHandlers), []);
   useEffect(
     () =>
@@ -451,6 +453,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       }),
     [handlers],
   );
+
+  useEffect(() => provideGiveTitle((id, text) => giveTitle.current(id, text)), []);
 
   const focusTarget = useCallback(
     (id: string, index: number): HTMLElement | null => {
@@ -649,6 +653,17 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     else perform(target);
   };
 
+  giveTitle.current = (id, text) => {
+    const session = latest.current.sessions.get(id);
+    const title = text.trim();
+    if (session && title && title !== session.title)
+      void run(
+        session,
+        "rename",
+        showingFailure(() => source.rename(id, title)),
+      );
+  };
+
   const startRename = (id: string, section: Section) => {
     if (!busy.has(id)) setRename({ id, section });
   };
@@ -658,11 +673,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     if (!current || current.id !== id || listOf(sectionNow(id)) !== listOf(section)) return;
     setRename(null);
     pendingFocus.current = id;
-    const session = latest.current.sessions.get(id);
-    const title = text.trim();
-    if (session && title && title !== session.title) {
-      void run(session, "rename", () => source.rename(id, title));
-    }
+    giveTitle.current(id, text);
   };
 
   const cancelRename = (id: string) => {
@@ -1036,6 +1047,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             <RowMenuItems
               session={menuSession}
               section={menu.section}
+              renameKey="F2"
               source={menu.source}
               busy={busy.has(menuSession.id)}
               invoker={() => focusTarget(menu.id, menu.index)}
