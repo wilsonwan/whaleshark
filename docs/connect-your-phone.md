@@ -67,11 +67,13 @@ key by hand:
 
 ## 3. Put Whaleshark on the computer
 
-If Whaleshark is not on the computer yet, the phone can put it there, and update it later.
+If Whaleshark is not on the computer yet, the phone puts it there by itself when you add the
+connection. It shows each step and goes on when it is done. You can look around meanwhile, but keep the
+app open. **Cancel** stops it.
 
-1. In **Getting started**, press **Install**. Later, press **Set up** where the phone says **Whaleshark
-   is not installed**, then **Install the server**.
-2. Keep the app open. It shows each step and goes on by itself when it is done.
+If it did not work, the phone says why, and **Try again** starts it once more. If you closed the app in
+the middle, or removed Whaleshark from the computer later, press **Set up** where the phone says
+**Whaleshark is not installed**, then **Install the server**.
 
 If agents have to go on working after you log out of the computer, open **Settings**, then
 **Connections**, then the computer, then **Server**, and press **Keep it running** if it is there.
