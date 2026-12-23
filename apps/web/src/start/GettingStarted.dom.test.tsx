@@ -381,6 +381,24 @@ test("adding a project comes back to the step with the project listed", async ()
   expect(screen.getByRole("list", { name: "Projects" }).textContent).toContain("user");
 });
 
+test("the first project can be a new folder, which only needs a name", async () => {
+  writeSavedSetting("gettingStarted.step", "project");
+  const source = createMockSource({ projects: [], sessions: [] });
+  const { user } = renderApp({ source, fresh: true });
+  await act(async () => showView({ kind: "start" }));
+  await heading("Add a project");
+  expect(screen.getByText(/^No code yet\?/)).toBeTruthy();
+  await user.click(button("Make a new folder"));
+  const dialog = await screen.findByRole("dialog", { name: "Add project" });
+  const name = within(dialog).getByLabelText("Name of your project");
+  await waitFor(() => expect(document.activeElement).toBe(name));
+  await user.type(name, "My app{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
+  await sheet();
+  expect(screen.getByRole("list", { name: "Projects" }).textContent).toContain("My app");
+  expect(screen.queryByText(/^No code yet\?/)).toBeNull();
+});
+
 test("the new session screen shows the connection notice when the server is not running", async () => {
   renderApp({ source: createServerSource(notRunning().server) });
   await act(async () => {});

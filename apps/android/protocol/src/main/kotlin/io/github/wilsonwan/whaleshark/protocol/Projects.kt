@@ -106,6 +106,43 @@ fun addProject(path: String) =
         },
     )
 
+/** Feature of servers that make the folder of a new project. */
+const val NEW_FOLDER = "new-folder"
+
+/** Where a server makes a folder that names no parent. */
+const val NEW_PROJECTS_FOLDER = "~/projects"
+
+/** The folder name the server takes for [input], or null when it would refuse it. */
+fun folderName(input: String): String? {
+    val name = input.trimmed()
+    return name.takeIf {
+        it.isNotEmpty() &&
+            it.wellFormed() &&
+            it.encodeToByteArray().size <= MAX_FOLDER_NAME_BYTES &&
+            it.none { char -> char == '/' || char.isISOControl() } &&
+            it != "." &&
+            it != ".." &&
+            !it.startsWith('-')
+    }
+}
+
+private const val MAX_FOLDER_NAME_BYTES = 255
+
+private fun String.wellFormed() = codePoints().noneMatch { it in 0xD800..0xDFFF }
+
+/** Makes a folder and adds it as a project, in [NEW_PROJECTS_FOLDER] without a [parent]. */
+fun createProject(name: String, parent: String? = null) =
+    SessionCall(
+        SessionMethods.createProject,
+        buildJsonObject {
+            put("name", requireNotNull(folderName(name)))
+            if (parent != null) {
+                require(validClientPath(parent))
+                put("parent", parent)
+            }
+        },
+    )
+
 fun renameProject(id: String, name: String) =
     SessionCall(
         SessionMethods.renameProject,

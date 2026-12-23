@@ -1,14 +1,16 @@
 import { constants } from "node:fs";
-import { access, lstat, opendir, realpath, stat } from "node:fs/promises";
+import { access, lstat, mkdir, opendir, realpath, rmdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   entryPath,
   maxPathLength,
   controlCharacter,
   errorCode,
+  newProjectsFolder,
   type FolderEntry,
   type FoldersListResult,
 } from "@whaleshark/protocol";
+import { isStagingFolder } from "./clone-staging.ts";
 import { systemClock, type Clock } from "./connection.ts";
 import { MethodError } from "./method-error.ts";
 
@@ -264,39 +266,84 @@ export class Folders {
   }
 
   checkCloneParent(path: string, name: string, temporary: string) {
-    return this.#limited("Checking the clone destination", async (abandon) => {
-      const parent = await this.#checkProjectFolder(path, abandon);
-      const destination = entryPath(parent, name);
-      const template = entryPath(parent, temporary + "/template");
-      if (
-        controlCharacter.test(parent) ||
-        [destination, template].some(
-          (value) => Buffer.byteLength(value) >= 4096 || Array.from(value).length > maxPathLength,
-        )
-      )
-        throw new MethodError(
-          errorCode.notAllowed,
-          "The clone needs a shorter folder path without control characters.",
-        );
+    return this.#limited("Checking the clone destination", (abandon) =>
+      this.#checkParent(path, name, [temporary + "/template"], abandon),
+    );
+  }
+
+  /**
+   * Makes a folder and returns its real path, once it passed the checks of a project's folder.
+   * Without a parent it goes into the folder for new projects, which is made when it is missing.
+   */
+  make(name: string, parentPath?: string): Promise<string> {
+    return this.#limited("Making the folder", async (abandon) => {
+      if (parentPath === undefined) await this.#makeProjectsFolder(abandon);
+      const { parent } = await this.#checkParent(
+        parentPath ?? newProjectsFolder,
+        name,
+        [],
+        abandon,
+      );
+      const folder = entryPath(parent, name);
       try {
-        await call(abandon, () => access(parent, constants.W_OK));
-        const stats = await call(abandon, () => lstat(parent, { bigint: true }));
-        if (!stats.isDirectory()) throw notAFolder(parent);
-        const exists = await call(abandon, () => this.#reader.type(destination, false)).then(
-          () => true,
-          (error: unknown) => {
-            if (errorCodeOf(error) === "ENOENT") return false;
-            throw error;
-          },
-        );
-        if (exists) throw cloneExists(name);
-        return { parent, stats };
+        await call(abandon, () => mkdir(folder));
       } catch (error) {
-        if (errorCodeOf(error) === "EACCES" || errorCodeOf(error) === "EPERM")
-          throw new MethodError(errorCode.permissionDenied, "You cannot create a folder here.");
-        throw refusal(error, parent);
+        throw makingFailure(error, name);
+      }
+      try {
+        return await this.#checkProjectFolder(folder, abandon);
+      } catch (error) {
+        await rmdir(folder).catch(() => {});
+        throw error;
       }
     });
+  }
+
+  async #makeProjectsFolder(abandon: Abandon): Promise<void> {
+    const folder = expandHome(newProjectsFolder, this.#home);
+    try {
+      await call(abandon, () => mkdir(folder));
+    } catch (error) {
+      if (errorCodeOf(error) !== "EEXIST") throw makingFailure(error, folder);
+    }
+  }
+
+  async #checkParent(path: string, name: string, others: string[], abandon: Abandon) {
+    const parent = await this.#checkProjectFolder(path, abandon);
+    const destination = entryPath(parent, name);
+    if (
+      controlCharacter.test(parent) ||
+      [destination, ...others.map((other) => entryPath(parent, other))].some(
+        (value) => Buffer.byteLength(value) >= 4096 || Array.from(value).length > maxPathLength,
+      )
+    )
+      throw new MethodError(
+        errorCode.notAllowed,
+        "Choose a shorter folder path without control characters.",
+      );
+    if (destination.split("/").some(isStagingFolder))
+      throw new MethodError(
+        errorCode.notAllowed,
+        "Choose a destination outside temporary clone folders.",
+      );
+    try {
+      await call(abandon, () => access(parent, constants.W_OK));
+      const stats = await call(abandon, () => lstat(parent, { bigint: true }));
+      if (!stats.isDirectory()) throw notAFolder(parent);
+      const exists = await call(abandon, () => this.#reader.type(destination, false)).then(
+        () => true,
+        (error: unknown) => {
+          if (errorCodeOf(error) === "ENOENT") return false;
+          throw error;
+        },
+      );
+      if (exists) throw folderExists(name);
+      return { parent, stats };
+    } catch (error) {
+      if (errorCodeOf(error) === "EACCES" || errorCodeOf(error) === "EPERM")
+        throw cannotMakeFolder();
+      throw refusal(error, parent);
+    }
   }
 
   #limited<T>(what: string, work: (abandon: Abandon) => Promise<T>): Promise<T> {
@@ -472,6 +519,32 @@ function notAFolder(path: string): MethodError {
   return new MethodError(errorCode.notAFolder, `${path} is not a folder`);
 }
 
+function cannotMakeFolder(): MethodError {
+  return new MethodError(errorCode.permissionDenied, "You cannot create a folder here.");
+}
+
+function makingFailure(error: unknown, name: string): unknown {
+  switch (errorCodeOf(error)) {
+    case "EEXIST":
+      return folderExists(name);
+    case "EACCES":
+    case "EPERM":
+    case "EROFS":
+      return cannotMakeFolder();
+    case "ENOSPC":
+    case "EDQUOT":
+      return new MethodError(errorCode.noSpace, "The disk is full, so no folder was made.");
+    case "EINVAL":
+    case "ENAMETOOLONG":
+      return new MethodError(
+        errorCode.notAllowed,
+        "This name cannot be used here. Choose another.",
+      );
+    default:
+      return error;
+  }
+}
+
 function permissionDenied(path: string): MethodError {
   return new MethodError(errorCode.permissionDenied, `You cannot list the folder ${path}`);
 }
@@ -583,7 +656,7 @@ async function examine(
   }
 }
 
-export function cloneExists(name: string): MethodError {
+export function folderExists(name: string): MethodError {
   return new MethodError(
     errorCode.alreadyExists,
     `A file or folder named ${name} is already in that folder.`,

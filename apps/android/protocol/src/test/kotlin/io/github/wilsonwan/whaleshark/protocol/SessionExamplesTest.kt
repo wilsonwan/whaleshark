@@ -300,6 +300,7 @@ class SessionExamplesTest {
             "folders.list" ->
                 listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
             "projects.add" -> addProject(p.str("path"))
+            "projects.create" -> createProject(p.str("name"), p["parent"]?.jsonPrimitive?.content)
             "projects.rename" -> renameProject(p.str("id"), p.str("name"))
             "projects.setTrust" ->
                 setProjectTrust(
@@ -578,6 +579,7 @@ class SessionExamplesTest {
                 "schedules.runs",
                 "folders.list",
                 "projects.add",
+                "projects.create",
                 "projects.rename",
                 "pullRequests.get",
                 "pullRequests.watch",
@@ -909,6 +911,7 @@ class SessionExamplesTest {
                 "attachments.upload",
                 "folders.list",
                 "projects.add",
+                "projects.create",
                 "projects.rename",
                 "projects.removal",
                 "projects.remove",

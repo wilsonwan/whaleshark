@@ -351,11 +351,12 @@ internal fun GettingStarted(
                 "Add your first project",
                 AnnotatedString(
                     projects.firstOrNull()?.let { "${it.oneLine()} is added." }
-                        ?: "Choose a folder on ${machine?.name}. Agents work in it when you start a session."
+                        ?: "A project is a folder on ${machine?.name} that agents work in. Make a new one, or choose one that is there."
                 ),
                 {
                     if (projects.isEmpty())
                         MainAction("Add a project", "start-project", LineIcons.folder) {
+                            machine?.sessions?.projects?.browse()
                             open("projects", shown)
                         }
                     else MainAction("Continue", "start-next") { go(1) }

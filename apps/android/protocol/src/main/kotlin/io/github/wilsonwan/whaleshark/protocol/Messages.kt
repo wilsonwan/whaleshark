@@ -63,6 +63,7 @@ object ErrorCodes {
     const val PERMISSION_DENIED = "permission_denied"
     const val NOT_ALLOWED = "not_allowed"
     const val ALREADY_ADDED = "already_added"
+    const val ALREADY_EXISTS = "already_exists"
     const val TOO_MANY_PROJECTS = "too_many_projects"
     const val TIMED_OUT = "timed_out"
     const val UNKNOWN_AGENT = "unknown_agent"

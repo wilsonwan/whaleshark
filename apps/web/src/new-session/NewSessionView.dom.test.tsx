@@ -523,13 +523,22 @@ describe("choosing a worktree", () => {
     await user.click(await screen.findByRole("option", { name: "p2" }));
     await waitFor(() => expect(place().textContent).toBe("In the project folder"));
   });
-  test("a failure explains the disabled choice and can be retried", async () => {
+  test("a project without Git is said as it is, with nothing to try again", async () => {
     const source = setup();
-    vi.spyOn(source, "listBases").mockResolvedValueOnce(failed("No Git", "not_a_repository"));
+    vi.spyOn(source, "listBases").mockResolvedValue(failed("No Git", "not_a_repository"));
     const { user } = renderApp({ source });
     expect(
-      (await screen.findByText("This project's folder is not in a Git repository")).tabIndex,
-    ).toBe(0);
+      await screen.findByText("This project does not use Git. Sessions work in its folder."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Try again")).toBeNull();
+    await user.type(message(), "plain");
+    expect(send().disabled).toBe(false);
+  });
+  test("a failure explains the disabled choice and can be retried", async () => {
+    const source = setup();
+    vi.spyOn(source, "listBases").mockResolvedValueOnce(failed("Git is busy"));
+    const { user } = renderApp({ source });
+    expect((await screen.findByText("Git is busy")).tabIndex).toBe(0);
     expect(place().hasAttribute("data-disabled")).toBe(true);
     await user.type(message(), "plain");
     expect(send().disabled).toBe(false);

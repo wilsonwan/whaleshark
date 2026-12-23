@@ -1,11 +1,13 @@
 export { PageHeader } from "./PageHeader";
 export {
+  closeAddProject,
   closeOverlaysTo,
   closeSettings,
   getOverlays,
   openAddProject,
   openSettings,
   overlayOpen,
+  showAddedProject,
   subscribeOverlays,
   useOverlays,
 } from "./overlays";

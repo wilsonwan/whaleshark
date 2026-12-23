@@ -25,6 +25,7 @@ describe("compatibility", () => {
       "github-sign-in",
       "github-tool",
       "saved-settings",
+      "new-folder",
     ]);
   });
 
@@ -46,6 +47,7 @@ describe("compatibility", () => {
       "github-sign-in",
       "github-tool",
       "saved-settings",
+      "new-folder",
     ]);
   });
 
@@ -82,6 +84,7 @@ describe("compatibility", () => {
       "github-sign-in",
       "github-tool",
       "saved-settings",
+      "new-folder",
     ]);
   });
 

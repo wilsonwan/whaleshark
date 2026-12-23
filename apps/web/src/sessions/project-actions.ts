@@ -1,6 +1,7 @@
 import {
   clientPathSchema,
   errorCode,
+  folderNameSchema,
   isTitle,
   projectNameSchema,
   type FolderEntry,
@@ -79,6 +80,19 @@ export function checkPath(path: string): Failure | undefined {
   return clientPathSchema.safeParse(path).success
     ? undefined
     : { message: pathRule, code: errorCode.invalidParams };
+}
+
+export const folderNameRule =
+  "Choose another name. It cannot contain a slash or start with a dash, and it cannot be very long.";
+
+/** A new folder's name, trimmed. One of the two is null. */
+export function checkFolderName(
+  name: string,
+): { name: string; problem: null } | { name: null; problem: string } {
+  const parsed = folderNameSchema.safeParse(name.trim());
+  return parsed.success
+    ? { name: parsed.data, problem: null }
+    : { name: null, problem: folderNameRule };
 }
 
 /** A project's new name, trimmed, or the failure for a name the server would refuse. */

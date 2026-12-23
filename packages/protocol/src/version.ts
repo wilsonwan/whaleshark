@@ -9,6 +9,7 @@ import { savedSettingsFeature } from "./settings-sync.ts";
 export const protocolMajor = 1;
 
 export const phoneDoorFeature = "phoneDoor";
+export const newFolderFeature = "new-folder";
 
 /**
  * The feature flags this version supports and announces in its hello. A feature is used on a
@@ -29,6 +30,7 @@ export const supportedFeatures: readonly string[] = [
   forgeSignInFeature,
   forgeToolFeature,
   savedSettingsFeature,
+  newFolderFeature,
 ];
 
 /**
@@ -60,7 +62,8 @@ export const androidAppName = "whaleshark-android";
  * `phones.pair` takes `door`.
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
  * downloads GitHub's tool where it is missing, and says how far it is. `saved-settings`: it keeps a copy of
- * the settings that follow a person, with the `savedSettings.*` methods.
+ * the settings that follow a person, with the `savedSettings.*` methods. `new-folder`: it makes the
+ * folder of a new project with `projects.create`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -85,6 +88,7 @@ export const serverFeatures: readonly string[] = [
   forgeSignInFeature,
   forgeToolFeature,
   savedSettingsFeature,
+  newFolderFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

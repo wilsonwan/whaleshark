@@ -76,6 +76,7 @@ test("keys and focus keep both tabs' values and submit original text with no sil
   await act(async () => openAddProject());
   const field = () => form().getByLabelText<HTMLInputElement>("Folder");
   expect(form().queryByLabelText("Repository URL")).toBeNull();
+  shortcut("1");
   change(field(), "/keep");
   shortcut("2");
   expect(document.activeElement).toBe(url());

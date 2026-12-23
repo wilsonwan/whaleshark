@@ -1,0 +1,43 @@
+import { newFolderFeature } from "@whaleshark/protocol";
+import { useEffect, useState } from "react";
+import { useConnection, useSource, type ConnectionStatus, type FolderListing } from "../sessions";
+
+/** Null while the connection cannot tell. */
+function offers(connection: ConnectionStatus): boolean | null {
+  if (connection.source === "sample") return true;
+  const { state } = connection;
+  return state.state === "connected" ? state.features.includes(newFolderFeature) : null;
+}
+
+/** Whether the server can make a folder. A lost connection keeps the last answer. */
+export function useOffersNewFolder(): boolean {
+  const now = offers(useConnection());
+  const [known, setKnown] = useState(now ?? false);
+  if (now !== null && now !== known) setKnown(now);
+  return now ?? known;
+}
+
+export function holdsProjects(home: FolderListing): boolean {
+  return home.entries.some((entry) => entry.git || entry.project !== undefined);
+}
+
+/**
+  Whether a new folder is the main way to a first project: there is no project yet, and none of
+  the folders in the home folder is a Git repository.
+*/
+export function useStartsWithNewFolder(hasProjects: boolean): boolean {
+  const source = useSource();
+  const asks = useOffersNewFolder() && !hasProjects;
+  const [found, setFound] = useState(false);
+  useEffect(() => {
+    if (!asks) return;
+    let current = true;
+    void source.listFolder({ hidden: false }).then((home) => {
+      if (current) setFound(home.ok && holdsProjects(home.value));
+    });
+    return () => {
+      current = false;
+    };
+  }, [source, asks]);
+  return asks && !found;
+}

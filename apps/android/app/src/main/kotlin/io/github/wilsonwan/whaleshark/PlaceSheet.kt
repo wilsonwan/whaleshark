@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.Base
 import io.github.wilsonwan.whaleshark.protocol.Bases
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private const val PROJECT_FOLDER = "Project folder"
@@ -88,7 +90,7 @@ private fun PlaceSheet(choice: PlaceChoice, close: () -> Unit) {
         when {
             !choice.worktree -> FolderNote(bases)
             bases != null -> Branches(choice, bases, close)
-            failure != null -> PlaceFailure(failure.worktreeProblem(), choice::retry)
+            failure != null -> PlaceFailure(failure, choice::retry)
             else ->
                 LinearProgressIndicator(
                     Modifier.fillMaxWidth().padding(16.dp).testTag("loading-bases")
@@ -98,10 +100,11 @@ private fun PlaceSheet(choice: PlaceChoice, close: () -> Unit) {
 }
 
 @Composable
-private fun PlaceFailure(problem: String, retry: () -> Unit) {
+private fun PlaceFailure(failure: SessionResult.Failure, retry: () -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-        MessageLine(problem)
-        Chip("Try again", "place-retry", onClick = retry)
+        MessageLine(failure.worktreeProblem())
+        if (failure.code != ErrorCodes.NOT_A_REPOSITORY)
+            Chip("Try again", "place-retry", onClick = retry)
     }
 }
 

@@ -4,7 +4,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +16,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
 internal fun FolderScreen(
@@ -22,6 +25,23 @@ internal fun FolderScreen(
     connection: Connected?,
     directory: DirectorySnapshot,
 ) {
+    if (connection != null && NEW_FOLDER in connection.features) {
+        val makesNew = view.makesNew(connection, directory)
+        Segments(
+            listOf(
+                Segment("New folder", "project-new", LineIcons.plus),
+                Segment("Existing folder", "project-existing", LineIcons.folder),
+            ),
+            if (makesNew) 0 else 1,
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            if (!projects.adding) view.chooseNew(it == 0)
+        }
+        if (makesNew) {
+            NewFolder(view, projects, connection)
+            return
+        }
+    }
     val listing = view.listing(connection, directory)
     val enabled = connection != null && !projects.adding
     val parent = view.parent
@@ -132,5 +152,35 @@ internal fun FolderScreen(
             if (listing.truncated)
                 item { Text("Some folders are not shown. Type a path to open one.") }
         }
+    }
+}
+
+@Composable
+private fun NewFolder(view: FolderBrowser, projects: MachineProjects, connection: Connected) {
+    val name = folderName(view.newName.text)
+    Column(
+        Modifier.fillMaxWidth()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "Makes an empty folder: ${(name?.let { entryPath(NEW_PROJECTS_FOLDER, it) } ?: NEW_PROJECTS_FOLDER).marked()}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ProjectField(
+            view.newName,
+            "Name of your project",
+            "new-folder",
+            !projects.adding,
+            view::nameFolder,
+            "Make folder",
+            !projects.adding && name != null && view.newNameError == null,
+            view.newNameError,
+        ) {
+            projects.create(view, connection)
+        }
+        if (projects.adding) LinearProgressIndicator(Modifier.testTag("making-folder"))
     }
 }

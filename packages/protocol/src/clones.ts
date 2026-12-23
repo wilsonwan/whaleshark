@@ -2,26 +2,10 @@ import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
 import { boundedText, errorCode, safeCount } from "./messages.ts";
 import { clientPathSchema, realPathSchema } from "./paths.ts";
-import { controlCharacter } from "./projects.ts";
+import { controlCharacter, folderNameSchema } from "./projects.ts";
 
 export const maxRunningClones = 2;
 export const maxEndedClones = 8;
-const encoder = new TextEncoder();
-const name = z
-  .string()
-  .refine(
-    (value) =>
-      value.length > 0 &&
-      value.length <= 255 &&
-      !/\p{Cs}/u.test(value) &&
-      encoder.encode(value).length <= 255 &&
-      !controlCharacter.test(value) &&
-      !value.includes("/") &&
-      value !== "." &&
-      value !== ".." &&
-      !value.startsWith("-"),
-    "expected one folder name of 1 to 255 bytes without control characters or a leading dash",
-  );
 
 const ipv6 = z.ipv6();
 
@@ -104,7 +88,7 @@ const common = z.object({
   id: z.uuid(),
   url: z.string().refine((url) => "host" in cloneAddress(url)),
   parent: realPathSchema.refine((path) => path.startsWith("/") && !controlCharacter.test(path)),
-  name,
+  name: folderNameSchema,
   phase: z.enum([
     "connecting",
     "counting",
@@ -145,7 +129,7 @@ const id = z.object({ clone: z.uuid() });
 const empty = z.object({});
 export const cloneMethods = {
   "projects.clone": {
-    params: z.object({ url: z.string(), parent: clientPathSchema, name }),
+    params: z.object({ url: z.string(), parent: clientPathSchema, name: folderNameSchema }),
     result: id,
   },
   "clones.subscribe": { params: empty, result: snapshot },

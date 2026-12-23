@@ -228,6 +228,37 @@ internal class MachineProjects(private val machine: MachineSessions) {
         }
     }
 
+    fun create(view: FolderBrowser, connection: Connected) {
+        val epoch = directory.cursor?.epoch ?: return
+        val draft = view.newName
+        val name = folderName(draft.text) ?: return
+        fun eligible() =
+            view === browser &&
+                draft === view.newName &&
+                editor == null &&
+                connection === machine.connection &&
+                directory.cursor?.epoch == epoch
+        if (adding || !eligible()) return
+        adding = true
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val result =
+                    machine.actions.changeProject(connection, createProject(name), ::eligible)
+                if (view !== browser) return@launch
+                when (result) {
+                    is SessionResult.Success -> {
+                        closeBrowser()
+                        highlight = result.value.id
+                    }
+                    is SessionResult.Failure -> view.refusedNew(name, result)
+                    null -> Unit
+                }
+            } finally {
+                adding = false
+            }
+        }
+    }
+
     fun add(view: FolderBrowser, connection: Connected, path: String) {
         val epoch = directory.cursor?.epoch ?: return
         val lookup = view.lookup

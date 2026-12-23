@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,8 +112,12 @@ class GettingStartedShellTest : ShellFixture() {
         compose.waitForIdle()
     }
 
-    private suspend fun TestScope.connected(vararg entities: JsonObject): FakeMachine {
+    private suspend fun TestScope.connected(
+        vararg entities: JsonObject,
+        features: List<String> = emptyList(),
+    ): FakeMachine {
         val fake = FakeMachine(backgroundScope, entities.toList())
+        fake.features = features
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -291,6 +296,16 @@ class GettingStartedShellTest : ShellFixture() {
         compose.onNodeWithText("The disk is full.", substring = true).assertExists()
         tag("start-mode-full-access").assertIsSelected()
         tag("start-next").assertIsEnabled()
+    }
+
+    @Test
+    fun addingTheFirstProjectOpensOnTheNameOfANewFolder() = runTest {
+        connected(features = listOf(NEW_FOLDER))
+        compose.runOnIdle { app.start.step = StartStep.PROJECT }
+        settle()
+        tap("start-project")
+        settle()
+        tag("new-folder").assertExists()
     }
 
     @Test

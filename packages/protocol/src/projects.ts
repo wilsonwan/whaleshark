@@ -13,6 +13,25 @@ import { envNameSchema, mcpSecretSchema } from "./mcp.ts";
 
 export const controlCharacter = /\p{Cc}/u;
 
+const encoder = new TextEncoder();
+
+/** The name of a folder the server makes, by `projects.clone` or `projects.create`. */
+export const folderNameSchema = z
+  .string()
+  .refine(
+    (value) =>
+      value.length > 0 &&
+      value.length <= 255 &&
+      !/\p{Cs}/u.test(value) &&
+      encoder.encode(value).length <= 255 &&
+      !controlCharacter.test(value) &&
+      !value.includes("/") &&
+      value !== "." &&
+      value !== ".." &&
+      !value.startsWith("-"),
+    "expected one folder name of 1 to 255 bytes without control characters or a leading dash",
+  );
+
 const [, projectDataSchema] = entityKinds.project.data.options;
 
 /**
@@ -41,6 +60,21 @@ export const projectsAddParamsSchema = z.object({
 export const projectsAddResultSchema = z.object({
   project: projectSchema,
 });
+
+/** Where `projects.create` makes a folder when the client names no parent. */
+export const newProjectsFolder = "~/projects";
+
+export const projectCreationMethods = {
+  /**
+    Makes a new folder and adds it as a project, with an empty Git repository in it when the server
+    has a Git that works. Without `parent` the folder goes into `newProjectsFolder`, which is made
+    when it is missing. Fails with `already_exists` when the name is taken.
+  */
+  "projects.create": {
+    params: z.object({ name: folderNameSchema, parent: clientPathSchema.optional() }),
+    result: projectsAddResultSchema,
+  },
+};
 
 export const projectsRenameParamsSchema = z.object({
   id: entityIdSchema,

@@ -126,6 +126,7 @@ object SessionMethods {
     val scheduleRuns = SessionMethod("schedules.runs", ::readScheduleRuns)
     val folders = SessionMethod("folders.list", ::readFolders)
     val addProject = SessionMethod("projects.add", ::readProjectResult)
+    val createProject = SessionMethod("projects.create", ::readProjectResult)
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
     val titleApiState =
         SessionMethod("titleApi.state") {
@@ -272,6 +273,7 @@ object SessionMethods {
                 scheduleRuns,
                 folders,
                 addProject,
+                createProject,
                 renameProject,
                 setTrust,
                 setProjectSecret,

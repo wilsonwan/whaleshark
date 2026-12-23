@@ -35,6 +35,7 @@ import { createReadAloudHandlers, type ReadAloudHandlerOptions } from "./read-al
 import { Files } from "./files-methods.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
+import { createProject } from "./new-folder.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
@@ -826,6 +827,18 @@ function serverHandlers(
     ...directoryHandlers(parts.directory),
     ...notifications,
     ...handlers,
+    "projects.create": async (params) => ({
+      project: clientProject(
+        await createProject(params, {
+          home: parts.home,
+          folders,
+          projects,
+          runGit,
+          clock: sessionClock,
+          log: parts.log,
+        }),
+      ),
+    }),
     "projects.clone": (params) => clones.start(params),
     "clones.subscribe": (_params, call) => {
       call.subscribe(

@@ -579,6 +579,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   */
   listFolder: (...args: [...T, params: ListFolderParams]) => Promise<Outcome<FolderListing>>;
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
+  /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
+  createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
   setProjectVariables: (id: string, env: AgentVariable[]) => Promise<Outcome<void>>;

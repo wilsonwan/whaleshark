@@ -29,11 +29,13 @@ export type SettingsPage =
 /** Where the Add project dialog was opened from. After Getting started, it returns there. */
 export type AddProjectFrom = "projects" | "elsewhere" | "start";
 
+export type AddProjectTab = "existing" | "clone" | "new";
+
 export interface Overlays {
   cleanup: CleanupTarget | null;
   addMachine?: string;
-  /** The tab the Add project dialog opens on. */
-  addTab?: "existing" | "clone";
+  /** The tab the Add project dialog opens on. Without one the dialog chooses. */
+  addTab?: AddProjectTab;
   addOpening?: number;
   revealSource?: SessionSource;
   cloneReview?: { source: SessionSource; input: CloneInput };
@@ -187,7 +189,7 @@ export function closeSettings() {
 export function openAddProject(
   from: AddProjectFrom = "elsewhere",
   machine?: string,
-  tab?: "existing" | "clone",
+  tab?: AddProjectTab,
 ) {
   if (current.addProject !== null) return;
   if (!overlayOpen()) {

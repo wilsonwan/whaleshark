@@ -824,11 +824,14 @@ class FakeMachine(
                 return folders[params["path"]?.jsonPrimitive?.content]?.let { ok(it) }
                     ?: refused("not_found")
             "projects.add",
+            "projects.create",
             "projects.rename",
             "projects.setTrust" -> {
                 val entity =
-                    if (call.method == "projects.add") {
-                        val path = params.string("path")
+                    if (call.method == "projects.add" || call.method == "projects.create") {
+                        val path =
+                            params["path"]?.jsonPrimitive?.content
+                                ?: "/home/projects/${params.string("name")}"
                         project(
                             "added-${directorySeq+1}",
                             path.substringAfterLast('/').ifEmpty { "/" },

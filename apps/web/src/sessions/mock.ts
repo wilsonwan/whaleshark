@@ -31,6 +31,7 @@ import {
   type KeptWorktrees,
   type ProjectRemoval,
   type SessionLinks,
+  entryPath,
 } from "@whaleshark/protocol";
 import { agentRunning } from "./current";
 import {
@@ -84,7 +85,14 @@ import {
   type MockAgent,
   type ReplyContext,
 } from "./mock-agent";
-import { folder, maxProjects, mockFolders, projectNameFor, type FolderTree } from "./mock-folders";
+import {
+  folder,
+  maxProjects,
+  mockFolders,
+  projectNameFor,
+  repo,
+  type FolderTree,
+} from "./mock-folders";
 import { mockUploads, sampleCommands, sampleMatches } from "./mock-inputs";
 import type { ContextFigure, Project, Session, SessionState } from "./model";
 import {
@@ -99,6 +107,8 @@ import {
   type Outcome,
 } from "./project-actions";
 import { sessionMatches } from "./search";
+
+export { folder, repo, type TreeFolder } from "./mock-folders";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -1852,6 +1862,22 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       };
       publish({ projects: [project] });
       return Promise.resolve(ok(project));
+    },
+    createProject({ name, parent }) {
+      const home = folders.list({ hidden: false });
+      if (!home.ok) return Promise.resolve(home);
+      const place = parent ?? entryPath(home.value.home, "projects");
+      if (parent === undefined) folders.make(home.value.home, "projects", folder());
+      const checked = folders.checkProjectFolder(place);
+      if (!checked.ok) return Promise.resolve(checked);
+      if (!folders.make(checked.value, name, repo()))
+        return Promise.resolve(
+          failed(
+            `A file or folder named ${name} is already in that folder.`,
+            errorCode.alreadyExists,
+          ),
+        );
+      return this.addProject(entryPath(checked.value, name));
     },
     projectIcon: (project) => options.projectIcons?.[project] ?? null,
     watchProjectIcon: () => () => {},

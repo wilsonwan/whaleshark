@@ -133,7 +133,8 @@ private fun Base.checkedOut(current: Checkout) =
 
 internal fun SessionResult.Failure.worktreeProblem() =
     when (code) {
-        ErrorCodes.NOT_A_REPOSITORY -> "This project's folder is not in a Git repository."
+        ErrorCodes.NOT_A_REPOSITORY ->
+            "This project does not use Git, which a new worktree needs. Sessions work in its folder."
         ErrorCodes.UNKNOWN_METHOD -> "Update the server to use worktrees."
         else -> displayMessage()
     }
