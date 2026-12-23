@@ -232,7 +232,7 @@ describe("the model and thinking pickers of the New session view", () => {
       outcome: "started",
       session: "started",
     });
-    await waitFor(() => expect(pickerName()).toBe("Agent and model, one Large model, Full access"));
+    await waitFor(() => expect(pickerName()).toBe("Agent and model, one Large model"));
     const send = async () => {
       await closePicker(app.user);
       await app.user.type(screen.getByRole("textbox", { name: "Message" }), "Go{Enter}");

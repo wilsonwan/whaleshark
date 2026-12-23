@@ -24,7 +24,7 @@ import {
   toChoice,
   unsetLevel,
 } from "../agent-line/choices";
-import { ModeIcon, PermissionRow, modeName, type PermissionMode } from "../permissions";
+import { PermissionRow, type PermissionMode } from "../permissions";
 import { useSource, useSourceState, type Agent, type Model } from "../sessions";
 import {
   agentChoices,
@@ -234,7 +234,6 @@ export function ComposerPicker({
           : list.status === "loading"
             ? "Loading agents"
             : "No agent available");
-  const fullAccess = mode === "full-access";
   const writerName = writer && agent && model !== null ? agentName(agent) : null;
   const displayTitle = writerName ? `${writerName} · ${title}` : title;
   const providers = modelProviders(models);
@@ -428,8 +427,7 @@ export function ComposerPicker({
           effort?.name ?? "",
         ]
           .filter(Boolean)
-          .join(" ")
-          .concat(fullAccess ? `, ${modeName(mode)}` : "")}
+          .join(" ")}
         title={provider ? `${displayTitle} · ${provider}` : undefined}
         className={cx(
           "ml-auto flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden",
@@ -452,11 +450,6 @@ export function ComposerPicker({
         {effort && <span className="shrink-0 text-muted">{effort.name}</span>}
         {fast && (
           <Zap aria-label="Fast mode" className="size-3.5 fill-current text-highlight-icon" />
-        )}
-        {fullAccess && (
-          <span title={modeName(mode)} className="shrink-0 text-muted">
-            <ModeIcon mode={mode} role="img" aria-label={modeName(mode)} className="size-3.5" />
-          </span>
         )}
         {arrow && <ChevronDown aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}
       </Popover.Trigger>

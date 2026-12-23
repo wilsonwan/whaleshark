@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history/history";
 import { type Agent, ok, type Outcome, type Session } from "../sessions";
@@ -170,18 +170,6 @@ describe("the session's mode picker", () => {
     await open();
     expect(await modeIn(user)).toBe("Ask for everything");
     expect(screen.queryByRole("group", { name: "Permission mode" })).toBeNull();
-  });
-
-  test("the picker's button has a mark only while the agent has full access", async () => {
-    const { user } = start([session("a", { mode: "ask", agent: "sample-careful" })]);
-    await open();
-    await modeIn(user);
-    expect(picker().getAttribute("aria-label")).not.toMatch(/Ask for everything/);
-    expect(within(picker()).queryByRole("img")).toBeNull();
-    await chooseMode(user, "Full access");
-    await waitFor(() => expect(shownMode()).toBe("Full access"));
-    expect(picker().getAttribute("aria-label")).toMatch(/, Full access$/);
-    expect(within(picker()).getByRole("img", { name: "Full access" })).toBeTruthy();
   });
 
   test("works while the agent works and while it needs the user", async () => {
