@@ -673,7 +673,7 @@ describe("row actions", () => {
       expect(row("Fix the build").getAttribute("aria-current")).toBe("page");
       expect(row("Fix the build").getAttribute("aria-label")).not.toContain("unread");
       expect(newSessionView()).toBeNull();
-      expect(within(main()).getByText("api-gateway")).toBeTruthy();
+      expect(within(main()).getAllByText("api-gateway")).not.toHaveLength(0);
       expect(within(main()).getByText("Fix the build")).toBeTruthy();
       row("Other").focus();
       await user.keyboard("{Enter}");

@@ -1,8 +1,9 @@
 import { Popover } from "@base-ui/react/popover";
-import { ListTree } from "lucide-react";
+import { TableOfContents } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
+import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import type { HeldTimeline } from "./merge";
 import type { TimelineItem, UserMessage } from "./model";
@@ -37,12 +38,8 @@ export function MessageList(props: MessageListProps) {
   return (
     <Popover.Root open={open} onOpenChange={(next) => setOpen(next)}>
       <Popover.Trigger
-        title="Your messages"
-        aria-label="Your messages"
-        className="rounded-row bg-fill p-1.5 text-muted hover:bg-hover hover:text-primary"
-      >
-        <ListTree aria-hidden className="size-3.5" />
-      </Popover.Trigger>
+        render={<IconButton label="Your messages" icon={<TableOfContents />} className="order-1" />}
+      />
       <Popover.Portal>
         <Popover.Positioner sideOffset={6} align="end" className="z-50">
           <Popover.Popup

@@ -1,6 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
+import { IconButton } from "../ui/IconButton";
 import { modes, type Mode } from "./reader";
 
 interface Preferences {
@@ -39,12 +40,14 @@ export function ReaderControls({ mode, reasoning, update }: ReturnType<typeof us
   return (
     <Popover.Root>
       <Popover.Trigger
-        title="Conversation display"
-        aria-label="Conversation display"
-        className="rounded-row bg-fill p-1.5 text-muted hover:bg-hover hover:text-primary"
-      >
-        <SlidersHorizontal className="size-3.5" />
-      </Popover.Trigger>
+        render={
+          <IconButton
+            label="Conversation display"
+            icon={<SlidersHorizontal />}
+            className="order-1"
+          />
+        }
+      />
       <Popover.Portal>
         <Popover.Positioner sideOffset={6} align="end" className="z-50">
           <Popover.Popup

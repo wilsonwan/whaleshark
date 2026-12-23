@@ -401,21 +401,17 @@ test("the composer follows server actions and a cleared wait without sending or 
         ],
       }),
     );
-    const stop = screen.getByText(/A usage limit stopped this turn/);
-    if (action === "continue")
-      expect(stop.textContent).toContain(
-        "Continuation scheduled one minute after the reset. Sending a message cancels it.",
-      );
-    if (action === "snooze") expect(stop.textContent).toContain("Snoozed until the limit resets.");
-    if (action === "none")
-      expect(stop.textContent?.trim()).toBe(
-        "A usage limit stopped this turn. The reset time is not known.",
-      );
+    const continues = screen.queryByText(
+      "Continuation scheduled one minute after the reset. Sending a message cancels it.",
+    );
+    const snoozed = screen.queryByText("Snoozed until the limit resets.");
+    expect([!!continues, !!snoozed]).toEqual([action === "continue", action === "snooze"]);
+    expect(screen.queryByText(/A usage limit stopped/)).toBeNull();
   }
   act(() =>
     source.put({ sessions: [session("s", { state: "working", snoozedUntil: T0 + hour })] }),
   );
-  expect(screen.queryByText(/A usage limit stopped/)).toBeNull();
+  expect(screen.queryByText(/Continuation scheduled|Snoozed until the limit/)).toBeNull();
   expect(send).not.toHaveBeenCalled();
   expect(snooze).not.toHaveBeenCalled();
 });

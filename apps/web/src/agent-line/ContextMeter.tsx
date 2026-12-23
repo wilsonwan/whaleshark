@@ -1,45 +1,17 @@
-import { Button as BaseButton } from "@base-ui/react/button";
 import { useRef, useState } from "react";
 import { useCapabilities } from "../new-session/agents";
 import { useSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { count } from "../ui/count";
 import { cut } from "../ui/cut";
+import { MeterButton } from "../ui/Meter";
 import { Popover } from "../ui/Popover";
 import { Revealed } from "../ui/Revealed";
 import { descriptionLimit } from "./choices";
 import { canCompact } from "./compact";
-import { contextLevel, contextPercent, ringShare, type ContextLevel } from "./context";
+import { contextLevel, contextPercent, ringShare } from "./context";
 
-const arcColours: Record<ContextLevel, string> = {
-  normal: "stroke-accent",
-  warning: "stroke-appr-badge-fg",
-  danger: "stroke-error",
-};
-
-function Ring({ share, level }: { share: number; level: ContextLevel }) {
-  return (
-    <svg aria-hidden viewBox="0 0 20 20" className="size-5 fill-none">
-      <circle cx="10" cy="10" r="8" strokeWidth="2.5" className="stroke-line-strong" />
-      {share > 0 ? (
-        <circle
-          data-arc
-          data-level={level}
-          cx="10"
-          cy="10"
-          r="8"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          pathLength="100"
-          strokeDasharray={`${share * 100} 100`}
-          transform="rotate(-90 10 10)"
-          className={arcColours[level]}
-        />
-      ) : null}
-    </svg>
-  );
-}
-
+/** How full the context is. Press it for the figures and to compact. */
 export function ContextMeter({ session }: { session: Session }) {
   const source = useSource();
   const capabilities = useCapabilities(source, session.agent);
@@ -47,11 +19,9 @@ export function ContextMeter({ session }: { session: Session }) {
   const [compacting, setCompacting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const started = useRef(false);
-  if (!capabilities.contextUsage) return null;
-
   const { context } = session;
   const percent = contextPercent(context);
-  const level = context === null || percent === null ? "normal" : contextLevel(context);
+  if (!capabilities.contextUsage || context === null || percent === null) return null;
 
   const compact = () => {
     if (started.current) return;
@@ -69,30 +39,26 @@ export function ContextMeter({ session }: { session: Session }) {
   return (
     <Popover
       label="Context"
+      side="bottom"
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
         setFailure(null);
       }}
       trigger={
-        <BaseButton
-          aria-label={percent === null ? "Context: not known yet" : `Context: ${percent}% used`}
-          className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover data-popup-open:bg-hover"
-        >
-          <Ring share={ringShare(context)} level={level} />
-        </BaseButton>
+        <MeterButton
+          aria-label={`Context: ${percent}% used`}
+          name="Context"
+          share={ringShare(context)}
+          tone={contextLevel(context)}
+          figure={`${percent}%`}
+        />
       }
     >
-      <p className="text-ui">
-        {percent === null
-          ? "Shown after the agent's first reply"
-          : `${percent}% of the context used`}
+      <p className="text-ui">{percent}% of the context used</p>
+      <p className="text-small text-muted">
+        {count(context.used)} of {count(context.limit)} tokens
       </p>
-      {context ? (
-        <p className="text-small text-muted">
-          {count(context.used)} of {count(context.limit)} tokens
-        </p>
-      ) : null}
       {capabilities.compact ? (
         <>
           <Button onClick={compact} disabled={compacting || !canCompact(session, capabilities)}>

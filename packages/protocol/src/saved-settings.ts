@@ -132,11 +132,8 @@ export const savedSettings = {
   "tools.width": onDevice(pixels(320, 680)),
   "bottom.height": onDevice(pixels(120, 240)),
 
-  "details.plan": everywhere(yesNo(true)),
-  "details.context": everywhere(yesNo(true)),
-  "details.where": everywhere(yesNo(true)),
-  "details.started": everywhere(yesNo(true)),
-  "details.linked": everywhere(yesNo(true)),
+  /** Whether the summary of a session shows beside its conversation, where there is room. */
+  "session.summary": everywhere(yesNo(true)),
 
   "forge.pullRequests": everywhere(
     oneOf(["needs-review", "mine", "assigned", "everything"], "needs-review"),

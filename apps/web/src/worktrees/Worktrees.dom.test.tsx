@@ -258,7 +258,7 @@ describe("a session's worktree", () => {
     expect(description).toContain("pull request 12, open, checks passed");
     expect(description).toContain("Worktree · test[U+200F]branch");
     expect(row().getAttribute("aria-label")).not.toContain("branch");
-    expect(branchButton().textContent).toBe(branch);
+    expect(branchButton().textContent).toBe(branch + " worktree");
     expect(branchButton().querySelector('[data-hidden-character="U+200F"]')).toBeTruthy();
     await user.click(branchButton());
     const menu = await screen.findByRole("menu");

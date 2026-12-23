@@ -133,6 +133,7 @@ export function useSubagents(session: Session) {
   return {
     children,
     tasks,
+    items: timeline.items,
     feed: current?.shared.feed,
     reloads: view.reloads,
     hasOlder: timeline.hasOlder,

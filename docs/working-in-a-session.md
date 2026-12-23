@@ -40,6 +40,13 @@ You can write while the agent works.
 
 Some agents cannot be corrected while they work. The button then says **Send when done**. A message in the queue has **Edit**, **Send now** and **Remove**.
 
+## See where a session stands
+
+On the desktop, the session summary beside the conversation shows the agent's to-do list, the computer
+and the branch, the changes, the subagents, the pull requests and issues, how full the context is and
+what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
+or hides it. In a small window the same button opens it over the page.
+
 ## See what changed
 
 On the desktop, press **Tools pane** and open **Changes**. Choose what to see: **Last turn**, **This

@@ -27,7 +27,8 @@ export function resetTime(time: number | null, now: number, unknown = "Reset tim
     : `Resets at ${messageTime(time, now)} (in ${duration(time - now)})`;
 }
 
-function waitAction(action: NonNullable<Session["limitWait"]>["action"]) {
+/** What happens after the limit resets, or an empty text when nothing does by itself. */
+export function waitAction(action: NonNullable<Session["limitWait"]>["action"]) {
   switch (action) {
     case "continue":
       return "Continuation scheduled one minute after the reset. Sending a message cancels it.";
@@ -38,18 +39,11 @@ function waitAction(action: NonNullable<Session["limitWait"]>["action"]) {
   }
 }
 
-export function LimitStop({
-  resetsAt,
-  action,
-}: {
-  resetsAt: number | null;
-  action?: NonNullable<Session["limitWait"]>["action"];
-}) {
+export function LimitStop({ resetsAt }: { resetsAt: number | null }) {
   const now = useMinuteClock();
   return (
     <p className="text-small text-muted">
-      A usage limit stopped this turn. {resetTime(resetsAt, now, "The reset time is not known.")}{" "}
-      {action && waitAction(action)}
+      A usage limit stopped this turn. {resetTime(resetsAt, now, "The reset time is not known.")}
     </p>
   );
 }

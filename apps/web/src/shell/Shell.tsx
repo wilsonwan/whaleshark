@@ -7,7 +7,7 @@ import { Forge } from "../forge/Forge";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals";
-import { BranchMenu, WorktreeDialogs } from "../worktrees/SessionWorktree";
+import { WorktreeDialogs } from "../worktrees/SessionWorktree";
 import { PageProvider } from "../pages/PageProvider";
 import type { DesktopPages } from "../pages/desktop";
 import { Button } from "@base-ui/react/button";
@@ -567,7 +567,6 @@ export function Shell({
                       title={<TitleText title={shown.session.title} />}
                       belongsTo={shown.project}
                     />
-                    <BranchMenu session={shown.session} />
                   </>
                 ) : view.kind === "forge" && view.item ? (
                   <ForgeTitle view={view} />

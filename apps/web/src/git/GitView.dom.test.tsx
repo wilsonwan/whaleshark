@@ -49,7 +49,7 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
   const toolsPane = () => screen.getByRole("button", { name: "Tools pane" });
   await showGitTab();
   expect(screen.getByRole("tab", { name: "Git" }).getAttribute("aria-selected")).toBe("true");
-  expect(screen.getAllByRole("tab")).toHaveLength(7);
+  expect(screen.getAllByRole("tab")).toHaveLength(6);
   expect(text("Open a session to see its Git status")).toBeTruthy();
   expect(git.calls).toEqual([]);
 

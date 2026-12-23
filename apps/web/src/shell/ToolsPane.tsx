@@ -1,6 +1,5 @@
 import { Browser, BrowserLabel } from "../browser/Browser";
 import { ChangesView } from "../changes";
-import { DetailsView } from "../details/DetailsView";
 import { FilesView } from "../files";
 import { Maximize2, Minimize2, Plus, X } from "lucide-react";
 import { plainText } from "../git/paths";
@@ -101,16 +100,6 @@ const toolsTabs: readonly ToolsTabEntry[] = [
         />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its pull request</div>
-      ),
-  },
-  {
-    value: "details",
-    label: "Details",
-    panel: (session, branch) =>
-      session ? (
-        <DetailsView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
-      ) : (
-        <div className="m-auto p-4 text-muted">Open a session to see its details</div>
       ),
   },
   {

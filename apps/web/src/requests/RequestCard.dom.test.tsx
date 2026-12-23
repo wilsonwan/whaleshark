@@ -599,7 +599,7 @@ describe("other sessions waiting", () => {
 
 describe("announcements", () => {
   const liveText = () =>
-    [...document.querySelectorAll('[data-view="session"] > [aria-live="polite"]')]
+    [...document.querySelectorAll('[data-view="session"] > div > [aria-live="polite"]')]
       .map((region) => region.textContent)
       .join("");
 

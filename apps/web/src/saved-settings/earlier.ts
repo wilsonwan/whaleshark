@@ -48,7 +48,6 @@ const notifications = named({
 });
 
 const sidebarEntries = ["forge", "bots", "automations"] as const;
-const detailBlocks = ["plan", "context", "where", "started", "linked"] as const;
 
 function sidebar(text: string): EarlierSetting[] {
   const stored = parse(text);
@@ -63,15 +62,6 @@ function sidebar(text: string): EarlierSetting[] {
       return entry ? [{ name: `sidebar.${id}`, value: entry.shown !== false }] : [];
     }),
   ];
-}
-
-function details(text: string): EarlierSetting[] {
-  const hidden = parse(text);
-  if (!Array.isArray(hidden)) return [];
-  return detailBlocks.map((block) => ({
-    name: `details.${block}`,
-    value: !hidden.includes(block),
-  }));
 }
 
 function speech(text: string): EarlierSetting[] {
@@ -108,7 +98,6 @@ const earlierKeys: Readonly<Record<string, (text: string) => EarlierSetting[]>> 
   }),
   "whaleshark.sidebarEntries": sidebar,
   "whaleshark.sidebarGrouping": asText("sidebar.grouping"),
-  "whaleshark.detailsHidden": details,
   "whaleshark.forgeShow.pullRequests": asText("forge.pullRequests"),
   "whaleshark.forgeShow.issues": asText("forge.issues"),
   "whaleshark.confirm.archive": asYesNo("ask.archive", notOff),

@@ -51,7 +51,9 @@ test("collapsed rows count descendants across sections and expose only the reque
   expect(screen.queryByRole("button", { name: /^Session c,/ })).toBeNull();
   await openSession("c");
   expect(row("c").getAttribute("aria-current")).toBe("page");
-  expect(screen.getByText("Subagent of")).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Session summary" }).textContent).toContain(
+    "Subagent of Session b",
+  );
   await user.click(button("Open session Session b"));
   expect(row("b").getAttribute("aria-current")).toBe("page");
   expect(screen.queryByText("Started by")).toBeNull();
@@ -315,7 +317,7 @@ describe("stopping background work", () => {
     expect(within(waiting).getByTitle("Needs you: Secret")).toBeTruthy();
     expect(screen.getByRole("region", { name: /^Give .* a secret\?$/ })).toBeTruthy();
     expect(
-      document.querySelector('[data-view="session"] > [aria-live="polite"]')?.textContent,
+      document.querySelector('[data-view="session"] > div > [aria-live="polite"]')?.textContent,
     ).toContain("Secret requested");
     expect(conversation.textContent).toContain("In the background: Next step until 12:05");
     expect(conversation.textContent).not.toContain(hold.reason);

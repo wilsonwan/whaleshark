@@ -359,9 +359,7 @@ function agentReplyShown(root: ParentNode, text: string): boolean {
 }
 
 function contextMeter(root: ParentNode): HTMLButtonElement | null {
-  return root.querySelector<HTMLButtonElement>(
-    `${sessionViewSelector} button[aria-label^="Context: "]`,
-  );
+  return root.querySelector<HTMLButtonElement>('button[aria-label^="Context: "]');
 }
 
 /** The meter's whole percentage, such as "42%", or null while it says the figure is not known. */
@@ -1098,6 +1096,21 @@ async function checkQueue() {
   await untilDone("the queued `default` turn to end");
 }
 
+const summaryLabel = "Session summary";
+
+const summaryText = (root: ParentNode) =>
+  root.querySelector(`[aria-label="${summaryLabel}"]:is(aside, [role="dialog"])`)?.textContent ??
+  "";
+
+/** Shows the session's summary while it runs a check, also in a window with no room for the card. */
+async function withSummary(check: () => Promise<void>) {
+  const beside = document.querySelector(`aside[aria-label="${summaryLabel}"]`) !== null;
+  const button = () => document.querySelector<HTMLElement>(`button[aria-label="${summaryLabel}"]`);
+  if (!beside) await openPopup(button, summaryLabel);
+  await check();
+  if (popup(document, summaryLabel)) await closePopup(summaryLabel);
+}
+
 async function checkCompaction() {
   await until(
     () => contextPercentShown(document) !== null,
@@ -1278,10 +1291,16 @@ async function checkWorktree() {
   await until(
     () =>
       sessionRowCount(document) === 2 &&
-      !!document.querySelector('main button[aria-label="Branch ws/default"]') &&
+      document.querySelector(sessionViewSelector) !== null &&
       !!completedWorktreeRow(document),
-    "a second session on ws/default with its turn done",
+    "a second session with its turn done",
     turnTimeoutMs,
+  );
+  await withSummary(() =>
+    until(
+      () => !!document.querySelector('button[aria-label="Branch ws/default"]'),
+      "the summary to name the branch ws/default",
+    ),
   );
   await chooseFromRowMenu(completedWorktreeRow(document)!, "Remove worktree…");
   const confirm = () => {
@@ -1403,7 +1422,7 @@ async function checkSession(step: SmokeChannel["step"]) {
   step("Queue");
   await checkQueue();
   step("Compaction");
-  await checkCompaction();
+  await withSummary(checkCompaction);
   step("Agent tools");
   await checkAgentTools();
   step("Terminal");
@@ -1562,11 +1581,16 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
     await until(() => !!child(), "the nested fake child", turnTimeoutMs);
     child()!.click();
     await until(
-      () =>
-        !!child()?.hasAttribute("aria-current") &&
-        !!document.querySelector(sessionViewSelector)?.textContent?.includes("Subagent of"),
+      () => !!child()?.hasAttribute("aria-current"),
       "the child conversation",
       turnTimeoutMs,
+    );
+    await withSummary(() =>
+      until(
+        () => summaryText(document).includes("Subagent of"),
+        "the summary to name the parent",
+        turnTimeoutMs,
+      ),
     );
   }
   return instanceBadge();

@@ -373,6 +373,16 @@ const earlierAgents: Readonly<Record<string, Session["earlierAgents"]>> = {
 
 const modeCycle: readonly PermissionMode[] = ["ask", "accept-edits", "auto", "full-access"];
 
+const plans: Readonly<Record<string, Session["plan"]>> = {
+  s07: [
+    { text: "Measure the rows of a long diff", state: "done" },
+    { text: "Keep the scroll position when a file folds", state: "done" },
+    { text: "Draw only the lines in view", state: "doing" },
+    { text: "Test with a diff of 20,000 lines", state: "todo" },
+    { text: "Remove the old list", state: "todo" },
+  ],
+};
+
 function agentAndMode(index: number): { agent: string; mode: PermissionMode } {
   const mode = modeCycle[index % modeCycle.length]!;
   return index % 5 === 4
@@ -421,6 +431,7 @@ function build(
     worktree: draft.worktree ?? null,
     pullRequest: null,
     ...(lines[draft.id] && { line: lines[draft.id] }),
+    ...(plans[draft.id] && { plan: plans[draft.id] }),
     ...(earlierAgents[draft.id] && { earlierAgents: earlierAgents[draft.id] }),
   };
   if (draft.state === "needs-you") {

@@ -1,4 +1,5 @@
 export { ConversationProject, OriginLine, useOrigin } from "./Origin";
+export { agentRunning } from "./running";
 export { checkClone, type Clone, type CloneInput, unknownClone } from "./clones";
 export {
   actionState,
@@ -40,6 +41,7 @@ export {
   type WorktreeDetails,
 } from "./data";
 export { linkIssue, rememberIssue } from "./issue-link";
+export { type LinkedItem, linkedItemIcons, useLinkedItems } from "./linked-items";
 export type { ArchivePart } from "./merged-archive";
 export {
   byLastActivity,

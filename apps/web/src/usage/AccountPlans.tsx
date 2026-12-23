@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { duration, usable } from "./LimitStop";
 import { agentColor, agentName, planName, windowName, type Plan } from "./dashboard";
+import { isLow, leftOf } from "./tightest";
 const date = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
   month: "short",
@@ -334,8 +335,7 @@ export function AccountPlans({
                   <ChevronRight size={14} className="ml-auto" />
                 </span>
                 {limits.windows.map((w) => {
-                  const left =
-                    w.percentUsed === null ? null : Math.round((100 - w.percentUsed) * 10) / 10;
+                  const left = leftOf(w);
                   return (
                     <span key={w.id} className="mt-3 block">
                       <span className="flex flex-wrap items-center gap-2">
@@ -347,7 +347,9 @@ export function AccountPlans({
                         </small>
                         {left !== null && (
                           <span
-                            style={{ color: left < 15 ? "var(--status-appr-badge-fg)" : undefined }}
+                            style={{
+                              color: isLow(left) ? "var(--status-appr-badge-fg)" : undefined,
+                            }}
                           >
                             {left}% left
                           </span>

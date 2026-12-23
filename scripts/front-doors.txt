@@ -1,4 +1,3 @@
-agent-line/AgentLine.tsx <- shell/SessionView.tsx
 agent-line/AgentMark.tsx <- agents/Agents.tsx
 agent-line/AgentMark.tsx <- agents/SetupDialog.tsx
 agent-line/AgentMark.tsx <- new-session/ComposerPicker.tsx
@@ -15,7 +14,6 @@ agent-line/choices.ts <- schedules/Editor.tsx
 agent-line/choices.ts <- settings/NewSessionAgent.tsx
 agent-line/choices.ts <- timeline/AgentSwitchLine.tsx
 agent-line/compact.ts <- commands/registry.ts
-agent-line/context.ts <- details/DetailsView.tsx
 agent-line/picker.ts <- commands/registry.ts
 agent-line/picker.ts <- palette/CommandPalette.tsx
 agents/Agents.tsx <- settings/SettingsWindow.tsx
@@ -38,7 +36,6 @@ commands/groups.ts <- help/HelpMenu.tsx
 commands/keyboard.ts <- App.tsx
 commands/native.ts <- browser/Pane.tsx
 commands/native.ts <- pages/visuals.ts
-commands/registry.ts <- agent-line/AgentLine.dom.test.tsx
 commands/registry.ts <- browser/Browser.dom.test.tsx
 commands/registry.ts <- composer/Composer.tsx
 commands/registry.ts <- forge/Forge.dom.test.tsx
@@ -211,7 +208,6 @@ desktop/server.ts <- test/server.ts
 desktop/server.ts <- usage/report.test.ts
 desktop/server.ts <- usage/source.test.ts
 desktop/server.ts <- worktrees/Move.tsx
-details/DetailsView.tsx <- shell/ToolsPane.tsx
 dictation/choose.ts <- machines/workspace.ts
 dictation/cloud-actions.ts <- machines/workspace.ts
 dictation/cloud-actions.ts <- settings/Transcription.tsx
@@ -312,7 +308,6 @@ forge/source.ts <- sessions/routing.ts
 git/GitView.tsx <- shell/ToolsPane.tsx
 git/MainPullRequest.tsx <- links/LinkDetail.tsx
 git/MainPullRequest.tsx <- links/LinkedItems.tsx
-git/PathText.tsx <- agent-line/AgentLine.tsx
 git/PathText.tsx <- changes/ChangesView.tsx
 git/PathText.tsx <- files/Search.tsx
 git/PathText.tsx <- files/Tree.tsx
@@ -345,20 +340,16 @@ git/commands.ts <- commands/registry.ts
 git/diff-batch.ts <- changes/ChangesView.tsx
 git/drafts.ts <- App.tsx
 git/drafts.ts <- machines/workspace.dom.test.tsx
-git/holder.ts <- agent-line/AgentLine.tsx
 git/holder.ts <- changes/ChangesView.tsx
-git/holder.ts <- details/DetailsView.tsx
 git/holder.ts <- shell/ToolsPane.tsx
 git/line-diff.ts <- requests/model.ts
 git/mock-repository.ts <- test/git.tsx
 git/mock-source.ts <- changes/ChangesView.dom.test.tsx
-git/mock-source.ts <- details/DetailsView.dom.test.tsx
 git/mock-source.ts <- machines/workspace.ts
 git/mock-source.ts <- test/app.tsx
 git/mock-source.ts <- test/git.tsx
 git/mock-source.ts <- timeline/Timeline.dom.test.tsx
 git/mock-source.ts <- worktrees/Worktrees.dom.test.tsx
-git/model.ts <- agent-line/AgentLine.tsx
 git/model.ts <- changes/ChangesView.tsx
 git/model.ts <- files/Viewer.tsx
 git/model.ts <- forge/Files.tsx
@@ -405,7 +396,6 @@ git/paths.ts <- usage/PriceOverrides.tsx
 git/paths.ts <- worktrees/Bases.tsx
 git/paths.ts <- worktrees/CleanupReport.tsx
 git/paths.ts <- worktrees/Removal.tsx
-git/paths.ts <- worktrees/SessionWorktree.tsx
 git/paths.ts <- worktrees/WorktreeInput.tsx
 git/publish.ts <- forge/Item.tsx
 git/publish.ts <- forge/Run.tsx
@@ -416,9 +406,7 @@ git/sample-repositories.ts <- files/mock-source.ts
 git/sample-repositories.ts <- machines/workspace.ts
 git/server-source.ts <- machines/workspace.ts
 git/source.ts <- App.tsx
-git/source.ts <- agent-line/AgentLine.tsx
 git/source.ts <- changes/ChangesView.tsx
-git/source.ts <- details/DetailsView.tsx
 git/source.ts <- files/git-path.ts
 git/source.ts <- machines/workspace.ts
 git/source.ts <- sessions/mock.ts
@@ -447,8 +435,6 @@ history/history.ts <- browser/Browser.dom.test.tsx
 history/history.ts <- changes/reveal.ts
 history/history.ts <- commands/registry.ts
 history/history.ts <- conversation/VoiceConversation.dom.test.tsx
-history/history.ts <- details/DetailsView.dom.test.tsx
-history/history.ts <- details/DetailsView.tsx
 history/history.ts <- files/finder.ts
 history/history.ts <- forge/AllList.tsx
 history/history.ts <- forge/Detail.dom.test.tsx
@@ -536,12 +522,10 @@ layout/layout.ts <- test/git.tsx
 layout/layout.ts <- timeline/Timeline.dom.test.tsx
 licences/data.ts <- settings/AboutPage.dom.test.tsx
 links/LinkedItems.tsx <- git/PullRequestView.tsx
-links/words.ts <- details/DetailsView.tsx
 links/words.ts <- sessions/pull-request-look.ts
 machines/ConnectionDialog.tsx <- settings/ConnectionsPage.tsx
 machines/ConnectionDialog.tsx <- shell/Shell.tsx
 machines/ConnectionDialog.tsx <- start/GettingStarted.tsx
-machines/ConnectionIcon.tsx <- agent-line/AgentLine.tsx
 machines/ConnectionIcon.tsx <- palette/steps.tsx
 machines/ConnectionIcon.tsx <- settings/ConnectionsPage.tsx
 machines/ConnectionIcon.tsx <- settings/MachineCaption.tsx
@@ -589,7 +573,6 @@ machines/interface.ts <- sessions/merged-source.ts
 machines/interface.ts <- settings/ConnectionsPage.tsx
 machines/interface.ts <- test/machines.ts
 machines/memory.ts <- App.tsx
-machines/name.ts <- agent-line/AgentLine.tsx
 machines/name.ts <- agent-line/AgentPicker.tsx
 machines/name.ts <- agents/Agents.tsx
 machines/name.ts <- composer/Composer.tsx
@@ -598,7 +581,6 @@ machines/name.ts <- connection/NewerServerNotice.tsx
 machines/name.ts <- connection/ServerSetup.tsx
 machines/name.ts <- connection/check.ts
 machines/name.ts <- connection/status.ts
-machines/name.ts <- details/DetailsView.tsx
 machines/name.ts <- dictation/place.ts
 machines/name.ts <- forge/Problem.tsx
 machines/name.ts <- forge/Rows.tsx
@@ -668,7 +650,6 @@ new-session/ComposerPicker.tsx <- settings/NewSessionAgent.tsx
 new-session/ComposerPicker.tsx <- settings/TitleWriter.tsx
 new-session/NewSessionView.tsx <- shell/Shell.tsx
 new-session/WorktreeChoice.tsx <- schedules/Editor.tsx
-new-session/agents.ts <- agent-line/AgentLine.dom.test.tsx
 new-session/agents.ts <- agent-line/AgentPicker.tsx
 new-session/agents.ts <- agent-line/ContextMeter.tsx
 new-session/agents.ts <- agents/AgentDetail.tsx
@@ -679,7 +660,6 @@ new-session/agents.ts <- agents/runs.ts
 new-session/agents.ts <- browser/Pane.tsx
 new-session/agents.ts <- commands/registry.ts
 new-session/agents.ts <- composer/Composer.tsx
-new-session/agents.ts <- details/DetailsView.tsx
 new-session/agents.ts <- help/facts.tsx
 new-session/agents.ts <- mcp/McpPage.tsx
 new-session/agents.ts <- permissions/ModePicker.tsx
@@ -796,7 +776,6 @@ saved-settings/store.ts <- conversation/VoiceConversation.dom.test.tsx
 saved-settings/store.ts <- conversation/VoiceConversation.tsx
 saved-settings/store.ts <- conversation/ports.ts
 saved-settings/store.ts <- conversation/settings.ts
-saved-settings/store.ts <- details/DetailsView.tsx
 saved-settings/store.ts <- dictation/place.ts
 saved-settings/store.ts <- dictation/record.ts
 saved-settings/store.ts <- dictation/shortcut.ts
@@ -838,7 +817,6 @@ saved-settings/store.ts <- terminals/TerminalPane.dom.test.tsx
 saved-settings/store.ts <- theme/appearance.dom.test.ts
 saved-settings/store.ts <- theme/appearance.ts
 saved-settings/store.ts <- theme/scheme.ts
-schedules/Links.tsx <- shell/SessionView.tsx
 schedules/Links.tsx <- timeline/Items.tsx
 schedules/SchedulesView.tsx <- shell/Shell.tsx
 schedules/mock.ts <- sessions/mock.ts
@@ -851,7 +829,6 @@ sessions/SessionLists.tsx <- shell/Shell.tsx
 sessions/SessionMenu.tsx <- shell/Shell.tsx
 sessions/agent-switch.ts <- agent-line/AgentPicker.tsx
 sessions/current.ts <- App.tsx
-sessions/current.ts <- agent-line/AgentLine.tsx
 sessions/current.ts <- agent-line/compact.ts
 sessions/current.ts <- agent-line/picker.ts
 sessions/current.ts <- commands/registry.ts
@@ -893,7 +870,6 @@ sessions/mock.ts <- composer/Composer.dom.test.tsx
 sessions/mock.ts <- composer/Dictation.dom.test.tsx
 sessions/mock.ts <- connection/connection.dom.test.tsx
 sessions/mock.ts <- conversation/VoiceConversation.dom.test.tsx
-sessions/mock.ts <- details/DetailsView.dom.test.tsx
 sessions/mock.ts <- files/source.test.ts
 sessions/mock.ts <- forge/Detail.dom.test.tsx
 sessions/mock.ts <- forge/Forge.dom.test.tsx
@@ -1077,13 +1053,10 @@ shell/tools-tab.ts <- browser/Browser.dom.test.tsx
 shell/tools-tab.ts <- changes/ChangesView.dom.test.tsx
 shell/tools-tab.ts <- changes/reveal.ts
 shell/tools-tab.ts <- commands/registry.ts
-shell/tools-tab.ts <- details/DetailsView.dom.test.tsx
-shell/tools-tab.ts <- details/DetailsView.tsx
 shell/tools-tab.ts <- files/context.tsx
 shell/tools-tab.ts <- git/GitActions.dom.test.tsx
 shell/tools-tab.ts <- git/commands.ts
 shell/tools-tab.ts <- pages/visuals.ts
-shell/tools-tab.ts <- subagents/SubagentsSummary.tsx
 shell/tools-tab.ts <- test/git.tsx
 shell/tools-wide.ts <- test/dom-setup.ts
 terminals/mock-source.ts <- machines/workspace.ts
@@ -1099,8 +1072,6 @@ timeline/feed.ts <- sessions/subagent.test.ts
 timeline/feed.ts <- subagents/list.ts
 timeline/merge.ts <- subagents/list.ts
 timeline/model.ts <- changes/model.ts
-timeline/model.ts <- details/DetailsView.dom.test.tsx
-timeline/model.ts <- details/plan.ts
 timeline/model.ts <- pages/VisualItem.tsx
 timeline/model.ts <- pages/visuals.ts
 timeline/model.ts <- requests/model.test.ts
@@ -1123,7 +1094,6 @@ timeline/session-folder.tsx <- changes/ChangesView.tsx
 timeline/time.ts <- usage/LimitStop.tsx
 timeline/tools.ts <- subagents/activity.ts
 timeline/use-feed.ts <- changes/ChangesView.tsx
-timeline/use-feed.ts <- details/DetailsView.tsx
 timeline/use-feed.ts <- subagents/SubagentsView.tsx
 update/Updates.tsx <- settings/AboutPage.tsx
 update/Updates.tsx <- shell/Shell.tsx

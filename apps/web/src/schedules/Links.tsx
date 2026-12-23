@@ -122,6 +122,11 @@ export function useScheduleLabel(id?: string, verb = "Sent") {
     (value ? "the automation " + value.name : deleted ? "a deleted automation" : "an automation");
   return {
     label,
+    /** Undefined for an automation that is not known, or gone. */
+    open:
+      value && context
+        ? () => showView({ kind: "schedules", machine: context.machine, id })
+        : undefined,
     line:
       value && context ? (
         <Button onClick={() => showView({ kind: "schedules", machine: context.machine, id })}>
@@ -131,7 +136,4 @@ export function useScheduleLabel(id?: string, verb = "Sent") {
         label
       ),
   };
-}
-export function StartedBySchedule({ id }: { id: string }) {
-  return <div className="text-small text-muted">{useScheduleLabel(id, "Started").line}</div>;
 }

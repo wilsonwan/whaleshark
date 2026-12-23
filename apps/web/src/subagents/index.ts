@@ -1,2 +1,2 @@
-export { SubagentsSummary } from "./SubagentsSummary";
+export { subagentCounts, useSubagents } from "./list";
 export { SubagentsView } from "./SubagentsView";
