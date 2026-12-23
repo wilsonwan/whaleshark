@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
+import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -219,7 +220,7 @@ class MachineCallsTest {
     private fun FakePhone.collect(
         machine: MachineConnection,
         onEvent: suspend (String) -> Unit = {},
-    ): List<String> {
+    ): MutableList<String> {
         val seen = mutableListOf<String>()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             machine.events.collect {
@@ -228,6 +229,24 @@ class MachineCallsTest {
             }
         }
         return seen
+    }
+
+    @Test
+    fun whatTerminalsPrintArrivesInOrderWithTheEvents() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        val seen = phone.collect(machine)
+        phone.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            machine.terminalOutput.collect {
+                seen.add((it as TerminalOutput.Bytes).run { "$transfer ${bytes.decodeToString()}" })
+            }
+        }
+        phone.link.send(event("first"))
+        phone.link.print(7, "one")
+        phone.link.print(7, "two")
+        phone.link.send(event("last"))
+        phone.settle()
+        assertEquals(listOf("first", "7 one", "7 two", "last"), seen)
     }
 
     @Test

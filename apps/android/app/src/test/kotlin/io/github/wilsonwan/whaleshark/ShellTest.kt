@@ -287,6 +287,8 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         }
     }
 
+    internal val drawings = ScriptedDrawings()
+
     @Before
     fun loaded() {
         awaitTag("add")
@@ -437,7 +439,10 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
                     drafts = app.drafts,
                     clock = testScheduler.timeSource,
                 )
-                .also { it.fetchFirst = { phone.fetchBeforeWorktree } }
+                .also {
+                    it.fetchFirst = { phone.fetchBeforeWorktree }
+                    it.terminalDrawings = drawings
+                }
         }
     }
 

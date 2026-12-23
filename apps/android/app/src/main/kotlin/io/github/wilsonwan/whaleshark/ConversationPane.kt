@@ -94,7 +94,7 @@ internal fun ConversationPane(
     listToggle: (@Composable () -> Unit)? = null,
     several: Boolean = false,
     openSession: (String) -> Unit = {},
-    files: () -> Unit,
+    over: (String) -> Unit,
 ) {
     ConversationDetails(
         machine.shownDirectory(),
@@ -103,7 +103,7 @@ internal fun ConversationPane(
         machine.state() is MachineState.Connected,
         back,
         machine.sessions,
-        files,
+        over,
         nextRequest,
         listToggle,
         several,
@@ -119,7 +119,7 @@ internal fun ConversationDetails(
     connected: Boolean,
     back: (() -> Unit)?,
     sessions: MachineSessions? = null,
-    files: (() -> Unit)? = null,
+    over: ((String) -> Unit)? = null,
     nextRequest: NextRequest? = null,
     listToggle: (@Composable () -> Unit)? = null,
     several: Boolean = false,
@@ -151,7 +151,7 @@ internal fun ConversationDetails(
             connected,
             back,
             sessions,
-            files,
+            over,
             nextRequest,
             listToggle,
             several,
@@ -170,7 +170,7 @@ private fun ConversationBody(
     connected: Boolean,
     back: (() -> Unit)?,
     sessions: MachineSessions?,
-    files: (() -> Unit)?,
+    over: ((String) -> Unit)?,
     nextRequest: NextRequest?,
     listToggle: (@Composable () -> Unit)?,
     several: Boolean,
@@ -194,7 +194,7 @@ private fun ConversationBody(
     val selected = sessions == null || sessions.selected.collectAsState().value == id
     val controls = sessions?.composer?.takeIf { selected && it.id == id && it.epoch == epoch }
     val agent = target?.let { it.machine.agents.agent(it.connection, it.row.session.agent) }
-    val openFiles = files?.takeIf { sessions != null }
+    val openPage = over?.takeIf { sessions != null }
     val connection = linked?.takeIf { connected }
     val summary = row?.waitingRequest
     val request = controls?.request?.takeIf { it.summary == summary }
@@ -264,15 +264,20 @@ private fun ConversationBody(
         Modifier.testTag("conversation"),
         buildList {
             if (nextRequest != null) add(nextRequest.entry)
-            if (openFiles != null && sessions != null) {
+            if (openPage != null && sessions != null) {
                 fun open(changes: Boolean) {
                     sessions.filesShowChanges = changes
-                    openFiles()
+                    openPage(FILES)
                 }
                 add(MenuEntry("Files", LineIcons.folder, tag = "session-files") { open(false) })
                 add(
                     MenuEntry("Changes", LineIcons.squarePen, tag = "session-changes") {
                         open(true)
+                    }
+                )
+                add(
+                    MenuEntry("Terminal", LineIcons.terminal, tag = "session-terminal") {
+                        openPage(TERMINAL)
                     }
                 )
             }

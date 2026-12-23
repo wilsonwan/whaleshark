@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.connection.UploadQueue
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
+import io.github.wilsonwan.whaleshark.protocol.DATA_KIND
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.Event
@@ -21,9 +22,12 @@ import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
+import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
+import io.github.wilsonwan.whaleshark.protocol.encodeFrame
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
+import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
@@ -178,6 +182,8 @@ class FakeMachine(
     override val state = mutableState.asStateFlow()
     private val changes = MutableSharedFlow<Event>()
     override val events = changes.asSharedFlow()
+    private val printed = MutableSharedFlow<TerminalOutput>()
+    override val terminalOutput = printed.asSharedFlow()
     override val directory = DirectoryStore(scope)
     private val entries =
         entities.associateByTo(linkedMapOf()) { EntityKey(it.string("kind"), it.string("id")) }
@@ -199,6 +205,7 @@ class FakeMachine(
 
     private var peer: ClientConnection? = null
     private val delivered = mutableListOf<Event>()
+    private val received = mutableListOf<TerminalOutput>()
     private val subscriptions = mutableSetOf<String>()
     private val failures = mutableMapOf<String, ReplyError>()
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
@@ -243,6 +250,7 @@ class FakeMachine(
         put("known", false)
     }
     val files = ScriptedFiles()
+    val terminals = ScriptedTerminals(this)
     val usage = ScriptedUsage()
     val schedules = ScriptedSchedules()
     val forge by lazy { ScriptedForge() }
@@ -429,6 +437,7 @@ class FakeMachine(
                 features,
             )
         client.addEventMessageListener { delivered += it }
+        client.addOutputListener { received += it }
         peer = client
         directory.follow(client)
         client.open()
@@ -514,7 +523,25 @@ class FakeMachine(
         delivered.clear()
         client.receive(encodeMessage(event))
         if (client.state.value !is ConnectionState.Open) drop()
-        else delivered.toList().forEach { changes.emit(it) }
+        else {
+            delivered.toList().forEach { changes.emit(it) }
+            passOn()
+        }
+    }
+
+    private suspend fun passOn() {
+        val output = received.toList()
+        received.clear()
+        output.forEach { printed.emit(it) }
+    }
+
+    /** Sends [text] in a data frame of [transfer], as a terminal prints it. */
+    suspend fun print(transfer: Long, text: String) {
+        val client = peer ?: return
+        val body = ByteBuffer.allocate(4 + text.encodeToByteArray().size)
+        body.putInt(transfer.toInt()).put(text.encodeToByteArray())
+        client.receive(encodeFrame(DATA_KIND, body.array()))
+        passOn()
     }
 
     private fun items(session: String) = history.getOrPut(session) { linkedMapOf() }

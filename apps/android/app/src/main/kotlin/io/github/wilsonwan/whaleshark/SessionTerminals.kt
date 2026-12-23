@@ -1,0 +1,247 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
+import io.github.wilsonwan.whaleshark.protocol.TerminalChange
+import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
+import io.github.wilsonwan.whaleshark.protocol.TerminalSize
+import io.github.wilsonwan.whaleshark.protocol.TerminalState
+import io.github.wilsonwan.whaleshark.protocol.readTerminalChange
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.jsonPrimitive
+
+private val usualSize = TerminalSize(80, 24)
+private const val TOO_OLD = "This server cannot run terminals yet. Update the server."
+
+internal val TerminalRecord.end: String?
+    get() =
+        when (state) {
+            TerminalState.RUNNING -> null
+            TerminalState.LOST -> "Lost"
+            TerminalState.EXITED ->
+                exit?.signal?.let { "exited with signal ${it.marked()}" }
+                    ?: "exited with code ${exit?.code}"
+        }
+
+/** The terminals of a session, the oldest first, and the one that its page shows. */
+internal class SessionTerminals(
+    private val machine: MachineSessions,
+    private val session: String,
+) {
+    var records by mutableStateOf(emptyList<TerminalRecord>())
+        private set
+
+    var listed by mutableStateOf(false)
+        private set
+
+    var starting by mutableStateOf(false)
+        private set
+
+    /** Why there is no list, or no new terminal. */
+    var failure by mutableStateOf<String?>(null)
+        private set
+
+    var tooOld by mutableStateOf(false)
+        private set
+
+    /** What did not work with the shown terminal. */
+    var notice by mutableStateOf<String?>(null)
+        private set
+
+    /** The running terminal that closes with a yes. */
+    var closing by mutableStateOf<TerminalRecord?>(null)
+
+    var shown by mutableStateOf<ShownTerminal?>(null)
+        private set
+
+    private val calls = machine.actions.terminals
+    private var source: Connected? = null
+    private var visible = false
+    private var following: Job? = null
+    private var listing: Job? = null
+    private var startWhenEmpty = true
+
+    /** What events said while a reply was on its way, with null for a terminal that is gone. */
+    private val meanwhile = mutableMapOf<String, TerminalRecord?>()
+
+    fun observe(visible: Boolean, connection: Connected?) {
+        val appeared = visible && !this.visible
+        this.visible = visible
+        if (connection !== source) connect(connection)
+        if (connection != null && visible && !listed && listing == null) list()
+        if (listed) show()
+        if (appeared) shown?.take()
+    }
+
+    private fun connect(connection: Connected?) {
+        following?.cancel()
+        listing?.cancel()
+        listing = null
+        shown?.attach(null)
+        source = connection
+        listed = false
+        starting = false
+        failure = null
+        notice = null
+        closing = null
+        if (connection == null) return
+        following =
+            machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                machine.link.events.collect { if (source === connection) heard(it) }
+            }
+    }
+
+    private fun heard(event: Event) {
+        if (event.name == LEFT_OUT_EVENT) {
+            val name = event.data["name"]?.jsonPrimitive?.content.orEmpty()
+            if (name.startsWith("terminals.") && (listed || listing != null)) list()
+            return
+        }
+        when (val change = readTerminalChange(event)) {
+            null -> Unit
+            is TerminalChange.Changed ->
+                if (change.terminal.session == session) learn(change.terminal.id, change.terminal)
+            is TerminalChange.Removed -> learn(change.id, null)
+        }
+    }
+
+    private fun learn(id: String, record: TerminalRecord?) {
+        if (listing != null || starting) meanwhile[id] = record
+        if (listed) replace(records.with(id, record))
+    }
+
+    private fun List<TerminalRecord>.with(id: String, record: TerminalRecord?) =
+        when {
+            record == null -> filter { it.id != id }
+            any { it.id == id } -> map { if (it.id == id) record else it }
+            else -> this + record
+        }
+
+    private fun replace(next: List<TerminalRecord>) {
+        val before = records
+        records = next
+        if (closing?.let { asked -> next.none { it.sameAs(asked) && it.isRunning } } == true)
+            closing = null
+        val chosen = machine.shownTerminals[session]
+        if (next.none { it.id == chosen }) {
+            val place = before.indexOfFirst { it.id == chosen }.coerceAtLeast(0)
+            choose(next.getOrNull(minOf(place, next.lastIndex))?.id)
+        }
+        show()
+    }
+
+    private fun choose(id: String?) {
+        if (id == null) machine.shownTerminals.remove(session)
+        else machine.shownTerminals[session] = id
+    }
+
+    private fun show() {
+        val record = records.find { it.id == machine.shownTerminals[session] }
+        val before = shown
+        if (record == null || before?.record?.sameAs(record) != true) {
+            before?.close()
+            shown = record?.let { ShownTerminal(machine, it, ::reported) }
+        } else if (before.record != record) before.changed(record)
+        shown?.attach(source.takeIf { visible && record?.state != TerminalState.LOST })
+    }
+
+    private fun reported(problem: Failure) {
+        notice = problem.message
+        if (problem.code == "terminal_exited" || problem.code == ErrorCodes.NOT_FOUND) list()
+    }
+
+    fun select(record: TerminalRecord) {
+        notice = null
+        choose(record.id)
+        show()
+    }
+
+    fun list() {
+        val connection = source ?: return
+        listing?.cancel()
+        meanwhile.clear()
+        failure = null
+        listing =
+            machine.scope.launch {
+                val reply = calls.list(connection, session)
+                listing = null
+                when (reply) {
+                    is Failure -> {
+                        tooOld = reply.code == ErrorCodes.UNKNOWN_METHOD
+                        failure = if (tooOld) TOO_OLD else reply.message
+                    }
+                    is Success -> {
+                        listed = true
+                        val found = reply.value.filter { it.session == session }
+                        replace(
+                            meanwhile.entries.fold(found) { all, (id, record) ->
+                                all.with(id, record)
+                            }
+                        )
+                        if (records.isEmpty() && startWhenEmpty) start()
+                        startWhenEmpty = false
+                    }
+                }
+            }
+    }
+
+    fun start() {
+        val connection = source ?: return
+        if (starting) return
+        starting = true
+        failure = null
+        notice = null
+        meanwhile.clear()
+        machine.scope.launch {
+            val reply = calls.create(connection, session, shown?.record?.size ?: usualSize)
+            if (source !== connection) return@launch
+            starting = false
+            when (reply) {
+                is Failure -> failure = reply.message
+                is Success -> {
+                    val made = reply.value
+                    val latest = if (made.id in meanwhile) meanwhile[made.id] else made
+                    if (latest != null) {
+                        choose(latest.id)
+                        replace(records.with(latest.id, latest))
+                    }
+                }
+            }
+        }
+    }
+
+    /** Asks first when the terminal still runs. */
+    fun close(record: TerminalRecord, sure: Boolean = false) {
+        val connection = source ?: return
+        if (record.isRunning && !sure) {
+            closing = record
+            return
+        }
+        closing = null
+        notice = null
+        machine.scope.launch {
+            val reply = calls.close(connection, record.id)
+            if (source !== connection) return@launch
+            if (reply is Failure) reported(reply) else learn(record.id, null)
+        }
+    }
+
+    fun leave() {
+        connect(null)
+        shown?.close()
+        shown = null
+        records = emptyList()
+    }
+}
+
+private val TerminalRecord.isRunning
+    get() = state == TerminalState.RUNNING

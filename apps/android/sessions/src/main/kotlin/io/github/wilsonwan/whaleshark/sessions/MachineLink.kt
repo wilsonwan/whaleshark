@@ -16,9 +16,11 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionMethod
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -27,6 +29,8 @@ interface MachineLink {
     val state: StateFlow<MachineState>
     val directory: DirectoryStore
     val events: Flow<Event>
+    val terminalOutput: Flow<TerminalOutput>
+        get() = emptyFlow()
 
     suspend fun upload(connection: MachineState.Connected, upload: Upload): JsonObject
 
@@ -46,6 +50,7 @@ class ConnectionLink(private val machine: MachineConnection) : MachineLink {
     override val state = machine.state
     override val directory = machine.directory
     override val events = machine.events
+    override val terminalOutput = machine.terminalOutput
 
     override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
         machine.upload(connection, upload)

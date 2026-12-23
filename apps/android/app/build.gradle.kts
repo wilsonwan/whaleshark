@@ -150,6 +150,13 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            excludes += "lib/x86/**"
+        }
+    }
+
     if (appVersion.nightly) sourceSets.getByName("release").res.srcDir("src/nightly/res")
 
     compileOptions {
@@ -255,6 +262,11 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.zxing.core)
     implementation(libs.markdown)
+    implementation(libs.termlib) {
+        exclude("androidx.appcompat")
+        exclude("androidx.core", "core-ktx")
+        exclude("com.google.android.material")
+    }
     implementation(libs.tink)
 
     testImplementation(platform(libs.compose.bom))

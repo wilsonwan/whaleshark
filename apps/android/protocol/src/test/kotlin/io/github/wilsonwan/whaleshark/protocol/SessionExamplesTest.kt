@@ -248,6 +248,7 @@ class SessionExamplesTest {
     private fun params(name: String, p: JsonObject): SessionCall<*>? {
         if (name.startsWith("forge.")) return forgeParams(name, p)
         fun session() = p.str("session")
+        fun size() = TerminalSize(p.num("cols").toInt(), p.num("rows").toInt())
         fun target() =
             p.obj("target").let {
                 if ("session" in it) FileTarget.Session(it.str("session"))
@@ -451,6 +452,13 @@ class SessionExamplesTest {
             "agents.setupProviders" ->
                 if (p.str("action") == "list") setupProviders(p.str("agent")) else null
             "sessions.commands" -> listCommands(session())
+            "terminals.list" -> if ("target" in p && "watch" in p) listTerminals(target()) else null
+            "terminals.create" -> if ("job" in p) null else createTerminal(target(), size())
+            "terminals.attach" -> attachTerminal(p.str("terminal"), p.num("transfer"))
+            "terminals.detach" -> detachTerminal(p.num("transfer"))
+            "terminals.input" -> typeInTerminal(p.str("terminal"), p.str("data"))
+            "terminals.resize" -> resizeTerminal(p.str("terminal"), size())
+            "terminals.close" -> closeTerminal(p.str("terminal"))
             "files.list",
             "files.read",
             "files.search",
@@ -830,6 +838,13 @@ class SessionExamplesTest {
                 "timeline.subscribe",
                 "timeline.unsubscribe",
                 "timeline.fetch",
+                "terminals.list",
+                "terminals.create",
+                "terminals.attach",
+                "terminals.detach",
+                "terminals.input",
+                "terminals.resize",
+                "terminals.close",
             ) + McpMethods.all.map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
@@ -887,6 +902,11 @@ class SessionExamplesTest {
                         assertEquals(status == null, result.status == null)
                         if (status != null) compareFields(status, result.status)
                         assertEquals(raw["commit"]?.jsonPrimitive?.content, result.commit)
+                    }
+                    is TerminalRecord -> compareTerminal(raw.obj("terminal"), result)
+                    is AttachedTerminal -> {
+                        compareTerminal(raw.obj("terminal"), result.terminal)
+                        assertEquals(raw.num("snapshotBytes"), result.snapshotSize.toLong())
                     }
                     is GitBranchChanges -> {
                         assertEquals(raw["base"]?.jsonPrimitive?.contentOrNull, result.base)
@@ -1106,6 +1126,15 @@ class SessionExamplesTest {
                                         .with("from", from ?: JsonNull)
                                 }
                             compareFields(JsonArray(entries), result)
+                            continue
+                        }
+                        if (method == TerminalMethods.list) {
+                            val terminals =
+                                raw.getValue("terminals").jsonArray.map { it.jsonObject }
+                            assertEquals(terminals.size, result.size)
+                            result.forEachIndexed { i, read ->
+                                compareTerminal(terminals[i], read as TerminalRecord)
+                            }
                             continue
                         }
                         if (method == SessionMethods.pages) {

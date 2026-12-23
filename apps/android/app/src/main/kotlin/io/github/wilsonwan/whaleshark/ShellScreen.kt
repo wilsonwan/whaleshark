@@ -62,6 +62,10 @@ private const val STARTING = "starting"
 private const val NO_WAY_THERE =
     "This phone has no connection to that computer. Add one under Connections to open the session."
 
+/** The pages over a conversation that belong to it. */
+internal const val FILES = "files"
+internal const val TERMINAL = "terminal"
+
 internal fun replacementSession(
     route: String,
     stack: List<String>,
@@ -1339,7 +1343,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                     all.size > 1,
                                                                     { openSession(current, it) },
                                                                 ) {
-                                                                    over = "files"
+                                                                    over = it
                                                                 }
                                                         else ->
                                                             key(current.sessions) {
@@ -1350,9 +1354,21 @@ internal fun ShellScreen(shell: Shell) {
                                                                             current.sessions,
                                                                             back,
                                                                         )
-                                                                    route == "files" ->
+                                                                    route == FILES ->
                                                                         if (opened != null)
                                                                             FilesRoute(
+                                                                                current,
+                                                                                current.sessions,
+                                                                                opened,
+                                                                                over == route &&
+                                                                                    place ==
+                                                                                        Place
+                                                                                            .SESSIONS,
+                                                                                back,
+                                                                            )
+                                                                    route == TERMINAL ->
+                                                                        if (opened != null)
+                                                                            TerminalRoute(
                                                                                 current,
                                                                                 current.sessions,
                                                                                 opened,
@@ -1377,7 +1393,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                                 )
                                                                             },
                                                                         ) {
-                                                                            over = "files"
+                                                                            over = it
                                                                         }
                                                                 }
                                                             }

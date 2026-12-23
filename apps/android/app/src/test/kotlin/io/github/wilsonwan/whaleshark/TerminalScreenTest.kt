@@ -1,0 +1,306 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.TerminalSize
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.*
+import org.junit.Test
+
+private const val FORGET = "\u0018\u001b[?1049l\u001bc\u001b[3J"
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TerminalScreenTest : ShellFixture() {
+    private lateinit var fake: FakeMachine
+    private lateinit var terminals: ScriptedTerminals
+
+    private suspend fun TestScope.enter(prepare: ScriptedTerminals.() -> Unit = {}) {
+        fake = openList()
+        terminals = ScriptedTerminals(fake)
+        terminals.offer()
+        terminals.prepare()
+        visit()
+    }
+
+    private fun TestScope.visit() {
+        tap("session-s1")
+        loaded("menu-New session")
+        tap("menu-New session")
+        tap("session-terminal")
+        settle()
+    }
+
+    private fun TestScope.settle() {
+        repeat(3) {
+            testScheduler.advanceTimeBy(200)
+            flush()
+        }
+    }
+
+    private fun FakeMachine.sent(method: String, key: String) =
+        params(method).map { it.getValue(key).jsonPrimitive.content }
+
+    private val typed
+        get() = fake.sent("terminals.input", "data")
+
+    private val drawing
+        get() = drawings.made.last()
+
+    private suspend fun TestScope.print(id: String, text: String) {
+        fake.print(terminals.attached.getValue(id), text)
+        settle()
+    }
+
+    private fun copy(text: String) =
+        compose.activity
+            .getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("", text))
+
+    private fun choose(item: String) {
+        tap("menu-Terminal")
+        tap(item)
+    }
+
+    @Test
+    fun aSessionWithoutTerminalsGetsOneThatFitsThePhone() = runTest {
+        enter()
+        assertEquals(1, fake.params("terminals.create").size)
+        assertEquals(listOf("50"), fake.sent("terminals.resize", "cols"))
+        assertEquals(listOf("30"), fake.sent("terminals.resize", "rows"))
+        tag("terminal-screen").assertIsDisplayed()
+        tag("terminal-name").assertTextEquals("Terminal 1")
+        print("t1", "hello")
+        assertEquals(FORGET + "hello", drawing.printed.toString())
+        assertControls()
+    }
+
+    @Test
+    fun aRunningTerminalComesBackWithItsEarlierOutput() = runTest {
+        enter {
+            add("a", "Terminal 1", title = "vim")
+            snapshot = 7
+        }
+        assertTrue(fake.params("terminals.create").isEmpty())
+        tag("terminal-name").assertTextEquals("Terminal 1 · vim")
+        tag("key-Tab").assertIsNotEnabled()
+        print("a", "ear")
+        tag("key-Tab").assertIsNotEnabled()
+        print("a", "lier now")
+        tag("key-Tab").assertIsEnabled()
+        assertEquals(FORGET + "earlier now", drawing.printed.toString())
+        tap("back")
+        settle()
+        assertTrue(drawing.closed)
+        assertEquals(emptyMap<String, Long>(), terminals.attached)
+    }
+
+    @Test
+    fun ctrlAndAltHoldForTheNextKey() = runTest {
+        enter()
+        tap("key-Control")
+        tag("key-Control").assertIsOn()
+        tap("key-Left")
+        tag("key-Control").assertIsOff()
+        tap("key-Alt")
+        tag("key-Slash").performScrollTo().performClick()
+        tag("key-Pipe").performScrollTo().performClick()
+        settle()
+        assertEquals("ctrl+<LEFT>alt+/|", typed.joinToString(""))
+        for (key in listOf("Escape", "Minus", "Tilde", "Home", "End", "Page up", "Page down")) tag(
+                "key-$key"
+            )
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun aPasteOfSeveralLinesAsksFirst() = runTest {
+        enter()
+        copy("ls -a")
+        choose("terminal-paste")
+        settle()
+        assertEquals(listOf("ls -a"), typed)
+        copy("one\ntwo\u001b\n")
+        choose("terminal-paste")
+        settle()
+        tag("terminal-paste-dialog").assertExists()
+        compose.onNodeWithText("Paste 2 lines?").assertExists()
+        tap("terminal-paste-cancel")
+        settle()
+        assertEquals(1, typed.size)
+        choose("terminal-paste")
+        tap("terminal-paste-confirm")
+        settle()
+        assertEquals(listOf("ls -a", "one\rtwo\r"), typed)
+        tag("terminal-paste-dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun severalLinesFromThePhonesKeyboardAskFirstToo() = runTest {
+        enter()
+        compose.runOnIdle {
+            drawing.type("a")
+            drawing.type("\r")
+            drawing.type("\u001b\r")
+        }
+        settle()
+        assertEquals("a\r\u001b\r", typed.joinToString(""))
+        compose.runOnIdle { drawing.type("one\rtwo") }
+        settle()
+        compose.onNodeWithText("Paste 2 lines?").assertExists()
+        assertEquals("a\r\u001b\r", typed.joinToString(""))
+        tap("terminal-paste-confirm")
+        settle()
+        assertEquals("a\r\u001b\rone\rtwo", typed.joinToString(""))
+    }
+
+    @Test
+    fun aLostConnectionSaysSoAndTheTerminalGoesOnByItself() = runTest {
+        enter()
+        print("t1", "before")
+        val first = drawing
+        fake.drop()
+        settle()
+        tag("terminal-note").assertTextContains("Not connected to office.", substring = true)
+        tag("key-Tab").assertIsNotEnabled()
+        tag("terminal-new").assertIsNotEnabled()
+        compose.runOnIdle { first.fits(TerminalSize(50, 27)) }
+        fake.connect()
+        settle()
+        tag("terminal-note").assertDoesNotExist()
+        tag("key-Tab").assertIsEnabled()
+        assertSame(first, drawing)
+        assertNull(first.asked)
+        assertEquals(2, fake.params("terminals.attach").size)
+        print("t1", "after")
+        assertEquals(FORGET + "before" + FORGET + "after", first.printed.toString())
+    }
+
+    @Test
+    fun aTerminalThatAnotherDeviceSizedIsTakenBackWithATap() = runTest {
+        enter()
+        terminals.resized("t1", 120, 40)
+        settle()
+        assertEquals(TerminalSize(120, 40), drawing.asked)
+        val before = fake.params("terminals.resize").size
+        compose.runOnIdle { drawing.acts.tapped() }
+        settle()
+        assertNull(drawing.asked)
+        assertTrue(drawing.keyboard)
+        assertEquals(before + 1, fake.params("terminals.resize").size)
+        assertEquals("50", fake.sent("terminals.resize", "cols").last())
+    }
+
+    @Test
+    fun anotherWidthFetchesTheLinesWrappedToIt() = runTest {
+        enter()
+        fun attaches() = fake.params("terminals.attach").size
+        val before = attaches()
+        compose.runOnIdle { drawing.fits(TerminalSize(50, 12)) }
+        settle()
+        assertEquals(before, attaches())
+        compose.runOnIdle { drawing.fits(TerminalSize(40, 12)) }
+        settle()
+        assertEquals(before + 1, attaches())
+        assertEquals(1, terminals.attached.size)
+        tag("key-Tab").assertIsEnabled()
+        val resizes = fake.params("terminals.resize").size
+        terminals.resized("t1", 30, 12)
+        settle()
+        assertEquals(before + 2, attaches())
+        assertEquals(resizes, fake.params("terminals.resize").size)
+        compose.runOnIdle { drawing.type("a") }
+        settle()
+        assertEquals(listOf("a"), typed)
+    }
+
+    @Test
+    fun severalTerminalsAreChosenByNameAndClosingARunningOneAsks() = runTest {
+        enter {
+            add("a", "Terminal 1")
+            add("b", "Terminal 2", byAgent = true)
+        }
+        tag("terminal-a").assertIsSelected()
+        tag("terminal-b").assertContentDescriptionEquals("Terminal 2, agent")
+        tap("terminal-b")
+        settle()
+        assertEquals(setOf("b"), terminals.attached.keys)
+        tap("terminal-new")
+        settle()
+        tag("terminal-t1").performScrollTo().assertIsSelected()
+        choose("terminal-close")
+        tap("terminal-close-cancel")
+        settle()
+        assertTrue(fake.params("terminals.close").isEmpty())
+        choose("terminal-close")
+        tap("terminal-close-confirm")
+        settle()
+        tag("terminal-t1").assertDoesNotExist()
+        tag("terminal-b").assertIsSelected()
+        terminals.exited("b", 3)
+        settle()
+        tag("terminal-note").assertTextEquals("Process exited with code 3")
+        tag("terminal-keys").assertDoesNotExist()
+        choose("terminal-close")
+        settle()
+        tag("terminal-b").assertDoesNotExist()
+        assertEquals(listOf("t1", "b"), fake.sent("terminals.close", "terminal"))
+        terminals.removed("a")
+        settle()
+        tag("terminal-first").assertIsDisplayed()
+        assertEquals(1, fake.params("terminals.create").size)
+    }
+
+    @Test
+    fun whatAProgramPrintsOpensNothingWithoutAYes() = runTest {
+        enter { add("a", "Terminal 1", title = "safe\u202Eevil") }
+        copy("mine")
+        print("a", "\u001b]52;c;eW91cnM=\u0007")
+        assertEquals(
+            "mine",
+            compose.activity
+                .getSystemService(ClipboardManager::class.java)
+                .primaryClip!!
+                .getItemAt(0)
+                .text
+                .toString(),
+        )
+        val name = tag("terminal-name").fetchSemanticsNode().config.toString()
+        assertFalse('\u202E' in name)
+        compose.runOnIdle { drawing.acts.openLink("https://example.com/docs") }
+        compose.waitForIdle()
+        compose.onNodeWithText("https://example.com/docs").assertExists()
+        assertNull(org.robolectric.Shadows.shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun anOldServerAndAFailedStartSayWhatToDo() = runTest {
+        fake = openList()
+        fake.failNext("terminals.list", "unknown_method", "Unknown method")
+        visit()
+        compose
+            .onNodeWithText("This server cannot run terminals yet. Update the server.")
+            .assertIsDisplayed()
+        tag("terminal-start-again").assertDoesNotExist()
+        tag("terminal-new").assertIsNotEnabled()
+        tap("back")
+        settle()
+        terminals = ScriptedTerminals(fake)
+        terminals.offer()
+        fake.failNext("terminals.create", "limit_reached", "This session has too many terminals")
+        tap("menu-New session")
+        tap("session-terminal")
+        settle()
+        compose.onNodeWithText("This session has too many terminals").assertIsDisplayed()
+        tap("terminal-start-again")
+        settle()
+        tag("terminal-screen").assertIsDisplayed()
+    }
+}

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.connection
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Phones
+import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -157,6 +158,7 @@ internal constructor(
     private val commands = Channel<Command>(Channel.UNLIMITED)
     private val mutableState = MutableStateFlow<MachineState>(MachineState.Idle)
     private val mutableEvents = MutableSharedFlow<Event>()
+    private val mutableOutput = MutableSharedFlow<TerminalOutput>()
     private val backOff = BackOff(parts.random)
     private var nextConnection = 0L
     @Volatile private var lastGood: Address? = null
@@ -279,6 +281,9 @@ internal constructor(
      * replies included, so a collector must not wait for a [call].
      */
     val events: Flow<Event> = mutableEvents.asSharedFlow()
+
+    /** The output of attached terminals, in the order read and under the same rule as [events]. */
+    val terminalOutput: Flow<TerminalOutput> = mutableOutput.asSharedFlow()
 
     init {
         scope.launch { own() }
@@ -599,7 +604,7 @@ internal constructor(
                 launch { session.watchCarrier() }
                 launch {
                     reader?.join()
-                    reader = scope.launch { session.read(mutableEvents) }
+                    reader = scope.launch { session.read(mutableEvents, mutableOutput) }
                 }
                 val open = withTimeoutOrNull(attached.timeLeft) { session.start(directory) }
                 val outcome =

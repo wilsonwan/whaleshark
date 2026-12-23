@@ -9,6 +9,9 @@ val PREAMBLE: ByteArray
 /** The frame kind of a message: one JSON object as UTF-8 text. */
 const val MESSAGE_KIND = 0x01
 
+/** The frame kind of raw bytes: the number of their transfer in 4 bytes, then the bytes. */
+const val DATA_KIND = 0x02
+
 private const val HEADER_LENGTH = 4
 
 internal const val BODY_BLOCK_LENGTH = 64 * 1024
@@ -24,13 +27,17 @@ sealed interface DecodeResult {
     /** A frame of [MESSAGE_KIND]: its body, without the kind byte. */
     class Message(val body: ByteArray) : DecodeResult
 
+    /** A frame of [DATA_KIND]: its body, without the kind byte. */
+    class Data(val body: ByteArray) : DecodeResult
+
     data class Failure(val error: StreamError) : DecodeResult
 }
 
 /**
  * Decodes one side of a stream: the preamble, then frames. Frames of a kind other than
- * [MESSAGE_KIND] are skipped as their bytes arrive, without being held. Call [next] until it
- * returns null after every [push], so that at most one incomplete frame is held.
+ * [MESSAGE_KIND], and those of [DATA_KIND] unless [readsData], are skipped as their bytes arrive,
+ * without being held. Call [next] until it returns null after every [push], so that at most one
+ * incomplete frame is held.
  *
  * A frame length below 1 or above [limit] fails as soon as its 4 bytes are read. After a failure,
  * [next] returns it again and nothing more is read.
@@ -38,6 +45,8 @@ sealed interface DecodeResult {
 class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
     /** The longest frame accepted, in bytes, checked as each length is read. */
     var limit: Int = limit
+
+    var readsData = false
 
     private val pieces = ArrayDeque<ByteArray>()
     private var pieceOffset = 0
@@ -64,7 +73,7 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
         if (failure == null && bytes.isNotEmpty()) pieces.addLast(bytes)
     }
 
-    /** The next message frame, a failure, or null until more bytes arrive. */
+    /** The next frame that is read, a failure, or null until more bytes arrive. */
     fun next(): DecodeResult? {
         failure?.let {
             return it
@@ -99,7 +108,7 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
             }
             if (kind < 0) {
                 kind = piece[pieceOffset++].toInt() and 0xff
-            } else if (kind == MESSAGE_KIND) {
+            } else if (read(kind)) {
                 collectBody(piece)
             } else {
                 val take = minOf((piece.size - pieceOffset).toLong(), frameLength - 1 - bodyRead)
@@ -108,15 +117,18 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
             }
             if (bodyRead == frameLength - 1) {
                 val body = joinBody()
-                val isMessage = kind == MESSAGE_KIND
+                val ended = kind
                 headerRead = 0
                 kind = -1
                 bodyRead = 0
-                if (isMessage) return DecodeResult.Message(body)
+                if (ended == MESSAGE_KIND) return DecodeResult.Message(body)
+                if (read(ended)) return DecodeResult.Data(body)
             }
         }
         return null
     }
+
+    private fun read(kind: Int) = kind == MESSAGE_KIND || kind == DATA_KIND && readsData
 
     private fun collectBody(piece: ByteArray) {
         val current =

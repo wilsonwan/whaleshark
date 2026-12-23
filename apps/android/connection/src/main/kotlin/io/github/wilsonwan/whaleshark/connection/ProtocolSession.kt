@@ -27,6 +27,7 @@ import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
 import io.github.wilsonwan.whaleshark.protocol.readPage
@@ -68,6 +69,12 @@ internal sealed interface SessionEnd {
     data class Ended(override val message: String) : SessionEnd
 }
 
+private sealed interface Arrival {
+    class Told(val event: Event) : Arrival
+
+    class Printed(val output: TerminalOutput) : Arrival
+}
+
 internal class ProtocolSession(
     private val carrier: AttachCarrier,
     private val name: () -> String,
@@ -103,13 +110,14 @@ internal class ProtocolSession(
     private val checking = visuals?.let { VisualChecking(client, it, ::readPage) }
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)
-    private val undelivered = ArrayDeque<Event>()
+    private val undelivered = ArrayDeque<Arrival>()
     private val delivery = Mutex()
     private val freeCalls = Semaphore(MAX_CALLS)
     private val transfers = AtomicLong(lastTransfer)
 
     init {
-        client.addEventMessageListener { undelivered.add(it) }
+        client.addEventMessageListener { undelivered.add(Arrival.Told(it)) }
+        client.addOutputListener { undelivered.add(Arrival.Printed(it)) }
     }
 
     val isOpen: Boolean
@@ -134,12 +142,18 @@ internal class ProtocolSession(
         }
     }
 
-    suspend fun read(events: MutableSharedFlow<Event>) {
+    suspend fun read(
+        events: MutableSharedFlow<Event>,
+        output: MutableSharedFlow<TerminalOutput> = MutableSharedFlow(),
+    ) {
         while (true) {
             delivery.withLock {
                 client.receive(carrier.incoming.receiveCatching().getOrNull() ?: return)
             }
-            while (undelivered.isNotEmpty()) events.emit(undelivered.removeFirst())
+            while (undelivered.isNotEmpty()) when (val arrival = undelivered.removeFirst()) {
+                is Arrival.Told -> events.emit(arrival.event)
+                is Arrival.Printed -> output.emit(arrival.output)
+            }
         }
     }
 

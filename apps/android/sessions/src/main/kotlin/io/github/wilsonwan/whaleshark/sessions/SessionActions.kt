@@ -182,6 +182,7 @@ class SessionActions(
     private val owner = scope + dispatcher
     val dictation = DictationCalls(client, dispatcher)
     val readAloud = ReadAloudCalls(client, dispatcher)
+    val terminals = TerminalCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random, log)
     private val requests = RequestDetailsStore(client, owner, timelines)
     private val starting = AtomicBoolean()
