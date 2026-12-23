@@ -154,8 +154,9 @@ internal fun Fields.linkedPull() =
         count("checkedAt"),
     )
 
-private fun validBase(name: String) =
-    name != "HEAD" &&
+fun validBranchName(name: String) =
+    name.toByteArray().size <= ProtocolLimits.MAX_BASE_NAME_BYTES &&
+        name != "HEAD" &&
         !name.startsWith("-") &&
         !name.endsWith(".") &&
         ".." !in name &&
@@ -177,7 +178,7 @@ object PullWatching {
                     nullable("watch", ::fullWatch),
                     orNull("suggestedBase") { _, path ->
                         ref("suggestedBase").also {
-                            if (!validBase(it)) invalid(path, "invalid branch")
+                            if (!validBranchName(it)) invalid(path, "invalid branch")
                         }
                     },
                     boolean("upstream"),

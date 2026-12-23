@@ -7,17 +7,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,15 +30,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.rows
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
+import io.github.wilsonwan.whaleshark.protocol.GitRepository
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -50,7 +59,7 @@ private fun GitEntry.what() =
     }
 
 @Composable
-internal fun ColumnScope.ChangesList(changes: SessionChanges) {
+internal fun ColumnScope.ChangesList(machine: MachineSessions, changes: SessionChanges) {
     val status = changes.status
     val repository = status?.repository
     changes.failure?.let {
@@ -64,6 +73,8 @@ internal fun ColumnScope.ChangesList(changes: SessionChanges) {
             Refresh(changes)
         }
         repository.entries.isEmpty() && repository.counts.total == 0L -> {
+            BranchLines(repository, Modifier.padding(vertical = 8.dp))
+            AgentWorking(machine, changes.session)
             Quiet(LineIcons.circleCheck, "No changes")
             Refresh(changes)
         }
@@ -71,12 +82,14 @@ internal fun ColumnScope.ChangesList(changes: SessionChanges) {
             PullToRefreshBox(changes.loading, changes::load, Modifier.weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize().testTag("changes")) {
                     item {
-                        Text(
-                            repository.summary(),
-                            Modifier.padding(vertical = 8.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ChooseAll(changes.work)
+                            BranchLines(repository, Modifier.weight(1f))
+                        }
+                        AgentWorking(machine, changes.session)
                     }
                     itemsIndexed(repository.entries, key = { _, entry -> entry.path }) {
                         index,
@@ -97,6 +110,38 @@ internal fun ColumnScope.ChangesList(changes: SessionChanges) {
 }
 
 @Composable
+private fun BranchLines(repository: GitRepository, modifier: Modifier) =
+    Column(modifier) {
+        Caption(fileLabel(repository.summary()).text)
+        repository.upstreamLine()?.let {
+            Caption(
+                fileLabel(it).text,
+                Modifier.testTag("git-upstream").semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+        }
+    }
+
+@Composable
+private fun ChooseAll(work: GitWork) {
+    if (work.choosable.isEmpty()) return
+    val chosen = work.chosen.size
+    TriStateCheckbox(
+        when (chosen) {
+            0 -> ToggleableState.Off
+            work.choosable.size -> ToggleableState.On
+            else -> ToggleableState.Indeterminate
+        },
+        { work.chooseAll(!work.allChosen) },
+        Modifier.size(touchTarget).testTag("choose-all").semantics {
+            contentDescription = "Choose all files"
+        },
+        enabled = work.running == null,
+    )
+}
+
+@Composable
 private fun ColumnScope.Refresh(changes: SessionChanges) =
     Action(
         "Refresh",
@@ -109,7 +154,7 @@ private fun ColumnScope.Refresh(changes: SessionChanges) =
 private val io.github.wilsonwan.whaleshark.protocol.GitCounts.total
     get() = conflicted + staged + unstaged + untracked
 
-private fun io.github.wilsonwan.whaleshark.protocol.GitRepository.summary() = buildString {
+private fun GitRepository.summary() = buildString {
     append(branch ?: "Detached head")
     val changed = entries.count { it.kind == GitEntryKind.CHANGED && !it.isNew }
     val new = entries.count { it.isNew }
@@ -121,6 +166,23 @@ private fun io.github.wilsonwan.whaleshark.protocol.GitRepository.summary() = bu
 
 @Composable
 private fun ChangeRow(entry: GitEntry, index: Int, changes: SessionChanges) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (entry.kind == GitEntryKind.CONFLICTED) Spacer(Modifier.width(touchTarget))
+        else
+            Checkbox(
+                changes.work.chosen(entry),
+                { changes.work.choose(entry, it) },
+                Modifier.size(touchTarget).testTag("choose-$index").semantics {
+                    contentDescription = fileLabel(entry.path.substringAfterLast('/')).text
+                },
+                enabled = changes.work.running == null,
+            )
+        ChangeText(entry, index, changes)
+    }
+}
+
+@Composable
+private fun ChangeText(entry: GitEntry, index: Int, changes: SessionChanges) {
     val colors = LocalWhalesharkColors.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     LaunchedEffect(changes, entry, changes.reads) { changes.count(entry) }

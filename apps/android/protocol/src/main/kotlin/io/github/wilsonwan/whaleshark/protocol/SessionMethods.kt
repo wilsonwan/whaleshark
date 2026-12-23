@@ -177,6 +177,14 @@ object SessionMethods {
     val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
     val gitStatus = SessionMethod("git.status", ::readGitStatus)
     val gitDiff = SessionMethod("git.diff", ::readGitDiff)
+    val gitBaseFiles =
+        SessionMethod("git.baseFiles") { f ->
+            GitBranchChanges(
+                f.orNull("base") { _, _ -> f.bounded("base", Limits.MAX_PATH_LENGTH) },
+                f.list("files") { it.string("path") },
+                f.boolean("more"),
+            )
+        }
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
     val addFavorite = SessionMethod("favorites.add") { Unit }
@@ -228,6 +236,8 @@ object SessionMethods {
                 followSettings,
                 PullWatching.get,
                 PullWatching.watch,
+                PullPublishing.generate,
+                PullPublishing.publish,
                 PullWrites.lineComment,
                 PullWrites.reply,
                 PullWrites.review,
@@ -335,6 +345,13 @@ object SessionMethods {
                 switchAgent,
                 gitStatus,
                 gitDiff,
+                gitBaseFiles,
+                GitWrites.stage,
+                GitWrites.unstage,
+                GitWrites.commit,
+                GitWrites.fetch,
+                GitWrites.pull,
+                GitWrites.push,
                 usageReport,
                 usageLimits,
                 addFavorite,

@@ -22,11 +22,11 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
 /** What trusting a project's folder means, in the words of the server's question. */
-private const val TRUST_WHY =
+internal const val TRUST_WHY =
     "Trusting this folder lets an agent that starts here run the folder's own agent settings, hooks and MCP servers."
 
 @Composable
-private fun projectOf(machine: MachineSessions, project: String): EntityData.Project? {
+internal fun projectOf(machine: MachineSessions, project: String): EntityData.Project? {
     val directory by machine.link.directory.snapshot.collectAsState()
     return directory.entities[EntityKey("project", project)]?.data as? EntityData.Project
 }

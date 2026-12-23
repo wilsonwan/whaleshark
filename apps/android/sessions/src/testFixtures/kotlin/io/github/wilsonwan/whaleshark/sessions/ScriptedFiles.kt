@@ -28,6 +28,44 @@ class ScriptedFiles {
     /** The status of every session's folder; null when it is not in a repository. */
     var status: JsonObject? = status()
 
+    /** The status that a Git call, such as `git.commit`, leaves behind. */
+    val after = mutableMapOf<String, JsonObject>()
+
+    /** Whether the session's branch has commits of its own. */
+    var ahead = false
+
+    fun upstream(ahead: Int, behind: Int = 0, name: String = "origin/topic") = buildJsonObject {
+        put("name", name)
+        put("gone", false)
+        put("ahead", ahead)
+        put("behind", behind)
+    }
+
+    fun conflicted(path: String) = buildJsonObject {
+        put("kind", "conflicted")
+        put("path", path)
+        put("conflict", "both-modified")
+        put("submodule", false)
+    }
+
+    internal fun write(method: String) = buildJsonObject {
+        after[method]?.let { status = it }
+        put("status", status ?: JsonNull)
+        if (method == "git.commit") put("commit", "b".repeat(40))
+    }
+
+    internal fun branchChanges() = buildJsonObject {
+        put("base", "origin/main")
+        putJsonArray("files") {
+            if (ahead)
+                addJsonObject {
+                    put("path", "docs/note")
+                    put("change", "modified")
+                }
+        }
+        put("more", false)
+    }
+
     /** Diffs by side and path, such as `unstaged:src/a.ts`. */
     val diffs = mutableMapOf<String, JsonObject>()
 
@@ -35,14 +73,17 @@ class ScriptedFiles {
         vararg entries: JsonObject,
         folder: String = "/work/app",
         root: String = "/work/app",
+        branch: String = "main",
+        upstream: JsonObject? = null,
+        operation: String? = null,
     ) = buildJsonObject {
         put("folder", folder)
         putJsonObject("repository") {
             put("root", root)
-            put("branch", "main")
+            put("branch", branch)
             put("head", "a".repeat(40))
-            put("upstream", JsonNull)
-            put("operation", JsonNull)
+            put("upstream", upstream ?: JsonNull)
+            put("operation", operation)
             put("entries", JsonArray(entries.toList()))
             putJsonObject("counts") {
                 put(

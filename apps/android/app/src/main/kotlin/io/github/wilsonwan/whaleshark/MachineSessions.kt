@@ -119,6 +119,11 @@ internal class MachineSessions(
 
     private val composers = mutableStateMapOf<String, ComposerState>()
 
+    private val changeViews = mutableMapOf<String, SessionChanges>()
+
+    /** The changes of a session, with what was typed for its next commit. */
+    fun changes(id: String) = changeViews.getOrPut(id) { SessionChanges(this, id) }
+
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
     /** Which of the two lists the page with the files opens on. */

@@ -1,8 +1,10 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 enum class GitEntryKind {
     CHANGED,
@@ -54,6 +56,12 @@ data class GitRepository(
 
 /** The [repository] is null when the [folder] is not inside a Git working tree. */
 data class GitStatus(val folder: String, val repository: GitRepository?)
+
+/** The [status] is null when it could not be read after the change, which was made all the same. */
+data class GitWritten(val status: GitStatus?, val commit: String? = null)
+
+/** The [paths] that differ from the [base], committed or not. With [more] some are left out. */
+data class GitBranchChanges(val base: String?, val paths: List<String>, val more: Boolean)
 
 enum class GitSide(val wire: String) {
     STAGED("staged"),
@@ -178,4 +186,72 @@ fun gitDiff(target: FileTarget, path: String, side: GitSide, oldPath: String? = 
             if (oldPath != null) put("oldPath", oldPath)
             put("side", side.wire)
         },
+    )
+
+private fun Fields.statusAfter() = orNull("status") { _, _ -> readGitStatus(fields("status")) }
+
+object GitWrites {
+    private fun written(f: Fields) = GitWritten(f.statusAfter())
+
+    val stage = SessionMethod("git.stage", ::written)
+    val unstage = SessionMethod("git.unstage", ::written)
+    val commit =
+        SessionMethod("git.commit") { GitWritten(it.statusAfter(), it.match("commit", commitId)) }
+    val fetch = SessionMethod("git.fetch", ::written)
+    val pull = SessionMethod("git.pull", ::written)
+    val push = SessionMethod("git.push", ::written)
+}
+
+/** The most paths that one call stages or unstages. */
+const val MAX_STAGED_PATHS = 1000
+
+const val MAX_COMMIT_MESSAGE = 20_000
+
+/** Without [paths] it takes every change of the repository. */
+private fun staging(method: SessionMethod<GitWritten>, target: FileTarget, paths: List<String>?) =
+    SessionCall(
+        method,
+        buildJsonObject {
+            fileTarget(target)
+            if (paths == null) put("all", true)
+            else {
+                require(paths.size in 1..MAX_STAGED_PATHS && paths.all(::validFilePath))
+                putJsonArray("paths") { for (path in paths.distinct()) add(path) }
+            }
+        },
+    )
+
+fun gitStage(target: FileTarget, paths: List<String>? = null) =
+    staging(GitWrites.stage, target, paths)
+
+fun gitUnstage(target: FileTarget, paths: List<String>? = null) =
+    staging(GitWrites.unstage, target, paths)
+
+fun validCommitMessage(text: String) =
+    text.trim().let { it.codePointCount(0, it.length) in 1..MAX_COMMIT_MESSAGE }
+
+/** Commits what is staged. */
+fun gitCommit(target: FileTarget, message: String) =
+    SessionCall(
+        GitWrites.commit,
+        buildJsonObject {
+            require(validCommitMessage(message))
+            fileTarget(target)
+            put("message", message)
+        },
+    )
+
+private fun remote(method: SessionMethod<GitWritten>, target: FileTarget) =
+    SessionCall(method, buildJsonObject { fileTarget(target) })
+
+fun gitFetch(target: FileTarget) = remote(GitWrites.fetch, target)
+
+fun gitPull(target: FileTarget) = remote(GitWrites.pull, target)
+
+fun gitPush(target: FileTarget) = remote(GitWrites.push, target)
+
+fun gitBranchChanges(session: String) =
+    SessionCall(
+        SessionMethods.gitBaseFiles,
+        buildJsonObject { fileTarget(FileTarget.Session(session)) },
     )

@@ -59,10 +59,13 @@ internal fun FilesRoute(
     back: () -> Unit,
 ) {
     val directory = machine.directory()
-    val title =
-        directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)?.title ?: "Session"
+    val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
+    val title = row?.title ?: "Session"
     val files = retain(sessions, id, directory.cursor?.epoch) { SessionFiles(sessions, id) }
-    val changes = retain(sessions, id, directory.cursor?.epoch) { SessionChanges(sessions, id) }
+    val changes =
+        retain(sessions, id, directory.cursor?.epoch) {
+            sessions.changes(id).also { it.enter() }
+        }
     val connection = sessions.link.state.collectAsState().value as? Connected
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(files, active, lifecycle, connection) {
@@ -80,7 +83,27 @@ internal fun FilesRoute(
             changes.observe(false, connection)
         }
     }
-    key(files, changes) { FilesScreen(files, title, changes, back) }
+    val running = row?.session?.running == true
+    val worked = remember(changes) { mutableStateOf(running) }
+    LaunchedEffect(changes, running) {
+        if (worked.value && !running) changes.load()
+        worked.value = running
+    }
+    val links =
+        row?.linked?.let {
+            linkedAction(it) {
+                back()
+                sessions.links.open(id)
+            }
+        }
+    key(files, changes) {
+        if (changes.work.publishing) PullForm(sessions, changes, title)
+        else
+            FilesScreen(files, title, changes, sessions, links) { request ->
+                if (request != null) sessions.composer?.takeIf { it.id == id }?.suggest(request)
+                back()
+            }
+    }
 }
 
 @Composable
@@ -88,7 +111,9 @@ internal fun FilesScreen(
     files: SessionFiles,
     title: String,
     changes: SessionChanges? = null,
-    close: () -> Unit,
+    machine: MachineSessions? = null,
+    links: HeaderAction? = null,
+    close: (request: String?) -> Unit,
 ) {
     val book = files.book
     val browser = rememberLazyListState()
@@ -96,7 +121,7 @@ internal fun FilesScreen(
     val change = changes?.opening
     val tabs = changes != null && book == null && files.view == FileView.BROWSE && change == null
     val listingChanges = tabs && changes.showing
-    val back = { if (changes?.close() != true && !files.back()) close() }
+    val back = { if (changes?.close() != true && !files.back()) close(null) }
     BackHandler(change != null || book != null || files.view != FileView.BROWSE) { back() }
     val context = LocalContext.current
     Page(
@@ -109,15 +134,21 @@ internal fun FilesScreen(
         },
         back,
         Modifier.testTag("files"),
+        menu = if (listingChanges) gitMenu(changes) else emptyList(),
+        bottom =
+            if (listingChanges && machine != null)
+                ({ room -> GitPanel(machine, changes, room) { close(it) } })
+            else null,
         actions =
             listOfNotNull(
+                links?.takeIf { listingChanges },
                 book?.let {
                     HeaderAction(LineIcons.copy, "Copy path", "copy-path") {
                         context
                             .getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("Path", it.path))
                     }
-                }
+                },
             ),
         detail = {
             val path = change?.path ?: book?.path
@@ -147,7 +178,7 @@ internal fun FilesScreen(
                         changes.showing = it == 0
                     }
                 if (listingChanges) {
-                    ChangesList(changes)
+                    if (machine != null) ChangesList(machine, changes)
                     return@Column
                 }
                 if (book == null)

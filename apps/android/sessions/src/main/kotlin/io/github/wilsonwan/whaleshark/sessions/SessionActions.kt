@@ -36,6 +36,7 @@ import io.github.wilsonwan.whaleshark.protocol.enableMcpServer
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
+import io.github.wilsonwan.whaleshark.protocol.gitBranchChanges
 import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
 import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
 import io.github.wilsonwan.whaleshark.protocol.listAgents
@@ -325,6 +326,12 @@ class SessionActions(
             client.call(statusCall(FileTarget.Session(session)), writeOn = connection)
         }
 
+    /** Whether the session's branch has changes of its own. */
+    suspend fun branchChanges(connection: Connected, session: String) =
+        withContext(dispatcher) {
+            client.call(gitBranchChanges(session), writeOn = connection)
+        }
+
     suspend fun gitDiff(
         connection: Connected,
         session: String,
@@ -537,7 +544,7 @@ class SessionActions(
 
         suspend fun changeSettings(change: SettingsChange) = send(settingsCall(change))
 
-        suspend fun send(call: SessionCall<Unit>) = client.call(call, writeOn = connection)
+        suspend fun <T> send(call: SessionCall<T>) = client.call(call, writeOn = connection)
 
         suspend fun enableMcp(id: String, enabled: Boolean) =
             client.call(enableMcpServer(id, enabled), writeOn = connection)
