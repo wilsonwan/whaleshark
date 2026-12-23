@@ -125,7 +125,7 @@ export function SetUpLinux({
         </ul>
         <p>
           The Linux user has no password. Agents run as that user. They can change everything inside
-          Ubuntu, and they can reach your Windows files.
+          Ubuntu, reach your Windows files and start Windows programs.
         </p>
       </Dialog>
     </div>

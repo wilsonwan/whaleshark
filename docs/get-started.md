@@ -74,8 +74,7 @@ Whaleshark sets it up for you:
 
 This adds Ubuntu, a Linux system, with a user named after your Windows user. That user has no
 password, and Linux does not ask for one before a program changes the system. Agents run as that user,
-so they can change everything in that Linux. As in any Linux on Windows, programs in it can also reach
-your Windows files.
+so they can change everything in that Linux. As in any Linux on Windows, programs in it can also reach your Windows files and start Windows programs.
 
 **You already have Linux in WSL 2?** Whaleshark uses it and sets up nothing.
 
