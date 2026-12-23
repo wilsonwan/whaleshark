@@ -107,7 +107,10 @@ export const agentSchema = z.object({
    */
   signInUnknown: z.literal(true).optional(),
   version: agentText.nullable(),
-  /** For any state but `ready`, what is wrong and what the user can do. Otherwise `null`. */
+  /**
+   * For any state but `ready`, what is wrong and what the user can do. With `ready`, what the user
+   * should know of its sign-in, or `null`.
+   */
   message: agentText.nullable(),
   /** The modes it offers now, in ladder order. Absent from older servers. */
   permissionModes: offeredModesSchema.optional(),

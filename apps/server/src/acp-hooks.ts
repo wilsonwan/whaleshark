@@ -45,6 +45,13 @@ export interface AcpSignInCheck {
   readonly signedOut: readonly number[];
 }
 
+export interface AcpSignIn {
+  /** Whether the agent can use an account or a key, or undefined where the program cannot say. */
+  readonly known: boolean | undefined;
+  /** What a person should know of it, for an agent that is not signed out. */
+  readonly note?: string;
+}
+
 export type AcpCommand = (args: readonly string[], exchange?: LimitsExchange) => Promise<string>;
 
 export interface AcpHooks {
@@ -65,13 +72,10 @@ export interface AcpHooks {
   readonly readVersion?: (run: ProgramRunOptions) => Promise<Version | undefined>;
   /** Without any of the next three, the check reports `ready` once the version is good. */
   readonly signedIn?: AcpSignInCheck;
-  /** Whether the reply to `initialize` says that someone is signed in. */
-  readonly initializeSignedIn?: (reply: unknown) => boolean;
-  /** Whether someone is signed in, or undefined where the program cannot say. It may throw. */
-  readonly headlessSignedIn?: (
-    run: AcpCommand,
-    env: AgentEnvironment,
-  ) => Promise<boolean | undefined>;
+  /** What the reply to `initialize` says of the sign-in. */
+  readonly initializeSignedIn?: (reply: unknown) => AcpSignIn;
+  /** It may throw. */
+  readonly headlessSignedIn?: (run: AcpCommand, env: AgentEnvironment) => Promise<AcpSignIn>;
   /**
    * The authentication method to call `authenticate` with after `initialize`. It uses only the
    * stored sign-in, opens no browser and asks nothing. Absent: `authenticate` is never called.

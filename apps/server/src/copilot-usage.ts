@@ -102,11 +102,17 @@ const tokenVariables = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
 
 /** With a model provider of the person's own, Copilot needs no account on GitHub. */
 export const copilotSignedIn: NonNullable<AcpHooks["headlessSignedIn"]> = async (run, env) => {
-  if (env.COPILOT_PROVIDER_BASE_URL) return true;
+  if (env.COPILOT_PROVIDER_BASE_URL) return { known: true };
   const status = await copilotQuery(run, "auth.getStatus");
-  if (status?.isAuthenticated === true) return true;
-  if (status?.isAuthenticated !== false) return undefined;
-  return tokenVariables.some((name) => env[name]) ? undefined : false;
+  if (status?.isAuthenticated === true) return { known: true };
+  if (status?.isAuthenticated !== false) return { known: undefined };
+  const token = tokenVariables.find((name) => env[name]);
+  return token
+    ? {
+        known: undefined,
+        note: `There is a token in ${token}, which is not confirmed yet. Send a message to see whether it works.`,
+      }
+    : { known: false };
 };
 
 // GitHub's individual monthly AI credit allowances, December 2026.

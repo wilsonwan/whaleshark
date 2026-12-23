@@ -155,6 +155,17 @@ const init = {
   _meta: { defaultAuthMethodId: "cached_token" },
   agentCapabilities: { _meta: { "x.ai/hooks": {} } },
 };
+test("a session opens with an API key that Grok says it uses", () => {
+  const key = {
+    ...init,
+    authMethods: [{ id: "xai.api_key" }],
+    _meta: { defaultAuthMethodId: "xai.api_key" },
+  };
+  expect(judge()({ type: "initialize", result: key })).toBe("waiting");
+  expect(judge()({ type: "initialize", result: { ...key, authMethods: init.authMethods } })).toBe(
+    "signed-out",
+  );
+});
 test.each([null, { ...init, _meta: null }])(
   "missing initialization or authentication metadata %j means signed out",
   (result) => {
