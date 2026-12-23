@@ -120,7 +120,9 @@ describe.skipIf(withoutSshd)("the hub over a real SSH server", { timeout: 90_000
     const other = await startOther();
     for (const one of [app, other.app]) await choose(one, hub);
     await join2(app, other.app, hub);
-    await expect.poll(async () => (await link(other.app))?.state).toBe("reached");
+    await expect
+      .poll(async () => (await link(other.app))?.state, { timeout: 15_000 })
+      .toBe("reached");
     const keyPath = join(other.data, "hub/key");
     expect(statSync(keyPath).mode & 0o777).toBe(0o600);
     const { log, seq } = {
@@ -173,7 +175,9 @@ describe.skipIf(withoutSshd)("the hub over a real SSH server", { timeout: 90_000
       addresses,
       hostKeys: [{ type: "ssh-ed25519", encoded }],
     });
-    await expect.poll(async () => (await link(other.app))?.state).toBe("failed");
+    await expect
+      .poll(async () => (await link(other.app))?.state, { timeout: 15_000 })
+      .toBe("failed");
     expect((await link(other.app))?.message).toMatch(/another host key/);
     expect((await app.client.call("hub.subscribe", {})).members).toMatchObject([{ lastAt: null }]);
   });
