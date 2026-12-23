@@ -31,7 +31,7 @@ the newest work. No person has to try it first, so it can break.
 1. Open the [list of releases](https://github.com/wilsonwan/whaleshark/releases).
 2. Take the newest one that is called **Whaleshark**, then a version with **nightly** in it. Skip
    **Nightly feed**: there is nothing to install in it.
-3. Under **Assets**, download the file for your system:
+3. Scroll down past the list of changes, open **Assets**, and download the file for your system:
 
 | For                               | File                                       |
 | --------------------------------- | ------------------------------------------ |
@@ -64,13 +64,14 @@ yourself cannot install the server on another computer or in WSL, so
 
 **Android**
 
-1. Download the `.apk` file on your phone and open it.
-2. The app does not come from a store, so the phone first asks whether the app you opened the file
-   with, such as your browser, may install apps. Allow it, go back, and press **Install**. You can
-   take this permission away again afterwards.
-3. Google Play Protect may also stop at an app it does not know, and offer to scan it. That is normal
+1. Download the `.apk` file on your phone. The browser may warn that the file might be harmful,
+   because it is an app from outside the store. In Chrome, press **Download anyway**.
+2. Open the file. If the message about it is gone, look in **Downloads** in the browser's menu.
+3. The phone asks whether the browser may install apps. Press **Settings**, turn on **Allow from this
+   source**, and press **Install**. You can turn it off again afterwards.
+4. Google Play Protect may also stop at an app it does not know, and offer to scan it. That is normal
    for an app from outside the store.
-4. Open **Whaleshark Nightly**.
+5. Open **Whaleshark Nightly**.
 
 **A phone and a computer without a screen**
 
