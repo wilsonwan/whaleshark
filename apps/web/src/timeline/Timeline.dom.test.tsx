@@ -1406,8 +1406,7 @@ describe("a subagent line", () => {
       clean.push(view.unmount, merged.close, end);
       await act(async () => {
         fake.replyTo("agents.list", listing(1));
-        fake.replyTo("timeline.subscribe", result(page));
-        fake.replyTo("timeline.fetch", result({ items: [serverRun], older: false }));
+        fake.replyTo("timeline.subscribe", result({ ...page, reset: true, items: [serverRun] }));
       });
       expect(stop()).toBeTruthy();
       function reconnect() {

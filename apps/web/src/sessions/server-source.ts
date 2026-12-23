@@ -45,7 +45,7 @@ import type {
 } from "../desktop/server";
 import { receiveNotifications } from "../notifications";
 import { requestClosedText, type Request, type SummaryKind } from "../requests/model";
-import type { TimelineItem } from "../timeline/model";
+import type { TimelineItem, TimelinePage } from "../timeline/model";
 import {
   compareArchived,
   drawerSessions,
@@ -280,11 +280,18 @@ interface Follow {
   generation: number;
   state: "idle" | "subscribing" | "current";
   held: TimelineChanged[];
+  /** The newest page as the running subscribe brings it. Nothing when it brings none. */
+  newest: Promise<TimelinePage | undefined> | undefined;
   retryTimer: ReturnType<typeof setTimeout> | undefined;
   seen: Cursor | undefined;
   marked: Cursor | undefined;
   marking: Promise<Outcome<void>> | undefined;
 }
+
+const pageOf = ({ items, older }: Result<"timeline.fetch">): TimelinePage => ({
+  items: items.map(timelineItem),
+  hasOlder: older,
+});
 
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
@@ -659,6 +666,16 @@ export function createServerSource(
 
   const noChange = { projects: [], sessions: [], removedProjects: [], removedSessions: [] };
 
+  async function fetchPage(session: string, before: number | undefined) {
+    const outcome = await ask(
+      "timeline.fetch",
+      before === undefined ? { session } : { session, before },
+    );
+    if (outcome.outcome === "error") throw new Error(outcome.message);
+    if (outcome.outcome === "failure") throw new Error(appFailures[outcome.reason]);
+    return pageOf(outcome.result);
+  }
+
   function deliver(follow: Follow, item: TimelineItem) {
     follow.items.add(item);
     for (const listener of follow.listeners) listener.item(item);
@@ -676,7 +693,15 @@ export function createServerSource(
     const params = cursor ? { session, cursor } : { session };
     const reply = slots?.start(() => server.request("timeline.subscribe", params));
     follow.release = reply?.cancel;
-    void (reply ? reply.result : ask("timeline.subscribe", params)).then((outcome) => {
+    const answered = reply ? reply.result : ask("timeline.subscribe", params);
+    const newest = answered.then((outcome) =>
+      outcome.outcome === "result" && outcome.connection === on && outcome.result.reset
+        ? pageOf(outcome.result)
+        : undefined,
+    );
+    follow.newest = newest;
+    void Promise.all([answered, newest]).then(([outcome, page]) => {
+      if (follow.newest === newest) follow.newest = undefined;
       if (follows.get(session) !== follow || generation !== follow.generation) return;
       follow.state = "idle";
       const pending = follow.held;
@@ -685,14 +710,12 @@ export function createServerSource(
         const { result } = outcome;
         follow.state = "current";
         follow.cursor = { epoch: result.epoch, seq: result.seq };
-        const items = result.items.map(timelineItem);
-        if (result.reset) {
+        if (page) {
           follow.seen = undefined;
-          const page = { items, hasOlder: result.older };
           follow.items.start(page);
           for (const listener of follow.listeners) listener.reload(page);
         } else {
-          for (const item of items) deliver(follow, item);
+          for (const item of result.items.map(timelineItem)) deliver(follow, item);
         }
         for (const change of pending) {
           judgeTimeline(session, follow, change);
@@ -1724,13 +1747,8 @@ export function createServerSource(
     restorePage: (session, page, version) =>
       call("pages.restore", { session, page, version }, (result) => result.page),
     fetchTimeline: async (session, before) => {
-      const outcome = await ask(
-        "timeline.fetch",
-        before === undefined ? { session } : { session, before },
-      );
-      if (outcome.outcome === "error") throw new Error(outcome.message);
-      if (outcome.outcome === "failure") throw new Error(appFailures[outcome.reason]);
-      return { items: outcome.result.items.map(timelineItem), hasOlder: outcome.result.older };
+      const arriving = before === undefined && follows.get(session)?.newest;
+      return (arriving && (await arriving)) || fetchPage(session, before);
     },
     subscribeTimeline: (session, listener) => {
       let follow = follows.get(session);
@@ -1747,6 +1765,7 @@ export function createServerSource(
           generation: 0,
           state: "idle",
           held: [],
+          newest: undefined,
           retryTimer: undefined,
           seen: undefined,
           marked: undefined,

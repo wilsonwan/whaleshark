@@ -409,6 +409,32 @@ describe("timeline actions", () => {
     expect(await older).toMatchObject({ items: [{ id: "i39" }], hasOlder: false });
   });
 
+  test("the newest page is asked for once when a session opens", async () => {
+    const { fake, source } = await live();
+    const { received, listener } = recorder();
+    source.subscribeTimeline("s1", listener);
+    const newest = source.fetchTimeline("s1");
+    expect(timelineRequests(fake).map((request) => request.method)).toEqual(["timeline.subscribe"]);
+    subscribed(fake, { seq: 2, reset: true, items: [userItem(1), userItem(2)], older: true });
+    expect(await newest).toMatchObject({ items: [{ id: "i1" }, { id: "i2" }], hasOlder: true });
+    expect(received).toEqual([{ reload: ["i1", "i2"], hasOlder: true }]);
+    expect(timelineRequests(fake)).toEqual([]);
+  });
+
+  test("the newest page is asked for by itself when the subscribe brings none", async () => {
+    const { fake, source } = await live();
+    source.subscribeTimeline("s1", recorder().listener);
+    const newest = source.fetchTimeline("s1");
+    fake.replyTo("timeline.subscribe", { outcome: "failure", reason: "timeout" });
+    await flush();
+    fake.replyTo("timeline.fetch", {
+      outcome: "result",
+      connection: 1,
+      result: { items: [userItem(1)], older: false },
+    });
+    expect(await newest).toMatchObject({ items: [{ id: "i1" }], hasOlder: false });
+  });
+
   test("a failed fetch rejects with its message", async () => {
     const { fake, source } = await live();
     const fetched = source.fetchTimeline("s1");
