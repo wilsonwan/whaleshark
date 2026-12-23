@@ -69,18 +69,26 @@ function listing(
   version: string | null,
   message: string | null = null,
 ) {
+  const install = hooks.setup?.install;
   return {
     id: hooks.id,
     name: hooks.name,
     ...(hooks.setup && {
       setup: {
-        install: hooks.setup.install,
+        install: install && {
+          command:
+            state === "missing" || !install.update
+              ? install.command
+              : expect.stringContaining(" " + install.update.join(" ")),
+          docs: install.docs,
+          unattended: true,
+        },
         signIn:
           state === "missing" || !hooks.setup.signIn
             ? null
             : {
                 command: expect.stringContaining(" " + hooks.setup.signIn.args.join(" ")),
-                docs: hooks.setup.install?.docs,
+                docs: install?.docs,
                 provider: false,
               },
       },

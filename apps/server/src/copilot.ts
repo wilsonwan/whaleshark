@@ -66,6 +66,8 @@ export const copilot: AcpHooks = {
     install: {
       command: "curl -fsSL https://gh.io/copilot-install | bash",
       docs: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+      update: ["update"],
+      env: { PREFIX: "", VERSION: "" },
     },
     signIn: { args: ["login", "--device-code"] },
   },

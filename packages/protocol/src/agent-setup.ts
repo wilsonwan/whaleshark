@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agentStateSchema, httpsAddress } from "./agents.ts";
+import { agentStateSchema, httpsAddress, maxAgents } from "./agents.ts";
 import { agentIdSchema, modelIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
 
@@ -8,6 +8,8 @@ export const maxSetupOutputBytes = 64 * 1024;
 export const maxSetupLinkLength = 2048;
 export const maxActiveSetups = 4;
 export const maxEndedSetups = 8;
+export const maxSetupReasonLength = 400;
+export const maxSetupLogBytes = 32 * 1024;
 
 const action = z.enum(["install", "signIn"]);
 const run = z.uuid();
@@ -25,12 +27,18 @@ const summary = z.object({
   exitCode: z.int().nullable(),
   check: agentStateSchema.nullable(),
   apiKeyFailed: z.literal(true).optional(),
+  /** An install that starts when the one before it has ended. */
+  waiting: z.literal(true).optional(),
+  /** For an install that failed or timed out: what went wrong and what to do, for people. */
+  reason: boundedText(maxSetupReasonLength).optional(),
 });
 
 export type SetupRun = z.output<typeof summary>;
 
 function consistent(value: SetupRun) {
   if (value.apiKeyFailed && (value.action !== "signIn" || value.state !== "failed")) return false;
+  if (value.waiting && (value.action !== "install" || value.state !== "running")) return false;
+  if (value.reason && (value.action !== "install" || value.state === "running")) return false;
   return value.state === "running"
     ? value.ended === null && value.check === null && value.exitCode === null
     : value.ended !== null && value.check !== null;
@@ -38,11 +46,16 @@ function consistent(value: SetupRun) {
 
 const changed = z.object({ run: summary.refine(consistent) });
 const listed = summary
-  .extend({ text: bytes(maxSetupTextBytes).optional() })
+  .extend({
+    text: bytes(maxSetupTextBytes).optional(),
+    /** The end of the output of an install that failed or timed out. */
+    log: bytes(maxSetupLogBytes).optional(),
+  })
   .refine(
     (value) =>
       consistent(value) &&
-      (value.text === undefined || (value.action === "install" && value.state === "running")),
+      (value.text === undefined || (value.action === "install" && value.state === "running")) &&
+      (value.log === undefined || (value.action === "install" && value.state !== "running")),
   );
 const empty = z.object({});
 export const setupLinkSchema = httpsAddress(maxSetupLinkLength);
@@ -142,6 +155,8 @@ export const setupMethods = {
             active.filter((entry) => entry.action === "install").length <= 1
           );
         }),
+      /** Installs that wait for the one in `runs`, in their order. Absent from older servers. */
+      waiting: z.array(summary.refine(consistent)).max(maxAgents).optional(),
     }),
   },
 };

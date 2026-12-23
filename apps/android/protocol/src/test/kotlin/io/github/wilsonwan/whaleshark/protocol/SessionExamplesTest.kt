@@ -122,6 +122,16 @@ class SessionExamplesTest {
         assertEquals(raw.str("priced"), figures.priced.name.lowercase())
     }
 
+    private fun withWaiting(run: JsonObject) =
+        run.with("waiting", run["waiting"] ?: JsonPrimitive(false))
+
+    private fun withUnattended(agent: JsonObject): JsonObject {
+        val setup = agent["setup"] as? JsonObject ?: return agent
+        val install = setup["install"] as? JsonObject ?: return agent
+        val unattended = install["unattended"] ?: JsonPrimitive(false)
+        return agent.with("setup", setup.with("install", install.with("unattended", unattended)))
+    }
+
     private fun compareFields(raw: JsonElement?, value: Any?) {
         when (value) {
             null -> assertTrue("$raw", raw == null || raw == JsonNull)
@@ -755,7 +765,7 @@ class SessionExamplesTest {
                         )
                     }
                     null -> assertEquals(JsonNull, raw["icon"])
-                    is SetupRun -> compareFields(raw["run"], result)
+                    is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)
                     is String -> assertEquals(raw.str("run"), result)
                     is Attachment -> compareFields(raw["attachment"], result)
                     is FolderListing -> compareFields(raw, result)
@@ -819,7 +829,10 @@ class SessionExamplesTest {
                             continue
                         }
                         if (method == SessionMethods.setupRuns) {
-                            compareFields(raw["runs"], result)
+                            val waiting =
+                                if ("waiting" in raw) raw.objects("waiting") else emptyList()
+                            val runs = (raw.objects("runs") + waiting).map(::withWaiting)
+                            compareFields(JsonArray(runs), result)
                             continue
                         }
                         if (method == SessionMethods.queue) {
@@ -867,10 +880,11 @@ class SessionExamplesTest {
                                         )
                                     }
                             compareFields(
-                                fields.with(
-                                    "canWriteTitles",
-                                    agent["canWriteTitles"] ?: JsonPrimitive(false),
-                                ),
+                                withUnattended(fields)
+                                    .with(
+                                        "canWriteTitles",
+                                        agent["canWriteTitles"] ?: JsonPrimitive(false),
+                                    ),
                                 entry,
                             )
                         }

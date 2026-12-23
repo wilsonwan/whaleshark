@@ -1395,6 +1395,19 @@ const finishedSetup = {
   exitCode: 0,
   check: "signed-out",
 };
+const failedInstall = {
+  ...finishedSetup,
+  state: "failed",
+  exitCode: 1,
+  check: "missing",
+  reason: "Example needs unzip. Install it on this computer, then try again.",
+};
+const waitingInstall = {
+  ...setupRun,
+  id: "0f7c58a3-6f0e-4c57-9d0c-5a1c7c1e6f11",
+  agent: "another",
+  waiting: true,
+};
 const setupProviders = {
   params: [
     { agent: "pi", action: "list" },
@@ -1432,11 +1445,16 @@ const setupInput = {
 const setupStop = { params: [{ run: setupId }], result: [{}] };
 const setupRuns = {
   params: [{}],
-  result: [{ runs: [{ ...setupRun, text: "Installing…" }] }, { runs: [finishedSetup] }],
+  result: [
+    { runs: [{ ...setupRun, text: "Installing…" }], waiting: [waitingInstall] },
+    { runs: [finishedSetup, { ...failedInstall, log: "unzip: not found\n" }] },
+  ],
 };
 const setupChanged = [
   { run: setupRun },
   { run: { ...finishedSetup, action: "signIn", state: "failed", exitCode: 1, apiKeyFailed: true } },
+  { run: failedInstall },
+  { run: waitingInstall },
   { run: finishedSetup },
 ];
 const setupOutput = [
@@ -1480,6 +1498,7 @@ const agentsList = {
             install: {
               command: "curl -fsSL https://opencode.ai/v2/install | bash",
               docs: "https://opencode.ai/docs",
+              unattended: true,
             },
             signIn: {
               command: "opencode auth login <provider>",

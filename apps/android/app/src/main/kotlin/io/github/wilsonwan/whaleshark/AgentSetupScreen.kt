@@ -41,8 +41,13 @@ internal fun SetupFailure(setups: AgentSetups) {
 
 private val Agent.installLabel
     get() = if (state == AgentState.OUTDATED) "Update" else "Install"
-private val SetupAction.progress
-    get() = if (this == INSTALL) "Installing…" else "Signing in…"
+private val SetupRun.progress
+    get() =
+        when {
+            waiting -> "Waiting…"
+            action == INSTALL -> "Installing…"
+            else -> "Signing in…"
+        }
 
 @Composable
 internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetups) {
@@ -50,7 +55,7 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
     val run = setups.running(agent.id)
     if (run != null) {
         if (run.action == INSTALL || setups.owns(run.id))
-            Action(run.action.progress, "setup-watch-${agent.id}") { setups.watch(run) }
+            Action(run.progress, "setup-watch-${agent.id}") { setups.watch(run) }
         else Text("Signing in on another device.")
         return
     }
@@ -64,7 +69,10 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
             continue
         }
         val reason = setups.blocked(agent.id, action)
-        val review = { setups.review(connection, agent, action) }
+        val begin = {
+            if (action == INSTALL) setups.install(connection, agent)
+            else setups.review(connection, agent, action)
+        }
         if (action == SIGN_IN && agent.state == AgentState.READY) {
             var expanded by remember { mutableStateOf(false) }
             Box {
@@ -80,7 +88,7 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
                         text = { Text("Sign in again") },
                         onClick = {
                             expanded = false
-                            review()
+                            begin()
                         },
                         enabled = reason == null,
                         modifier =
@@ -95,7 +103,7 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
                     tag,
                     Modifier.semantics { contentDescription = "$label $name" },
                     enabled = reason == null,
-                    onClick = review,
+                    onClick = begin,
                 )
             }
         if (reason != null) Text(reason)
@@ -150,8 +158,8 @@ internal fun ProtectPrivateInput() {
 }
 
 @Composable
-private fun ProtectSetup(running: Boolean) {
-    ProtectPrivateInput()
+private fun ProtectSetup(running: Boolean, takesInput: Boolean) {
+    if (takesInput) ProtectPrivateInput()
     val view = LocalView.current
     if (running)
         DisposableEffect(view) {
@@ -176,7 +184,8 @@ internal fun AgentSetupScreen(
         if (target.action == SIGN_IN) "Sign in to $agent"
         else "${review?.agent?.installLabel ?: "Install"} $agent"
     ProtectSetup(
-        run?.running == true && connection != null && setups.running(target.agent)?.id == run.id
+        run?.running == true && connection != null && setups.running(target.agent)?.id == run.id,
+        takesInput = target.action == SIGN_IN || !setups.queues(target.agent),
     )
     BackHandler { setups.back() }
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
@@ -198,16 +207,36 @@ internal fun AgentSetupScreen(
                     target.unavailable -> Text("The setup result is unavailable.")
                     run != null -> RunDetails(machine, target, run, connection, agent, name)
                     target.starting -> Text("Starting…")
+                    target.action == INSTALL -> Unit
                     review != null && review.valid && connection === review.connection -> {
                         ReviewCommand(setups, target, review, agent, name)
                         return@Column
                     }
                     else -> Text("Setup changed. Review the action again.")
                 }
+                if (!target.starting && target.action == INSTALL && run.failed)
+                    TryAgain(machine, target.agent, connection)
                 if (!target.starting && run?.running != true)
                     Action("Done", "setup-done", look = Look.FILLED, onClick = setups::back)
             }
         }
+    }
+}
+
+private val SetupRun?.failed
+    get() = this == null || state == SetupState.FAILED || state == SetupState.TIMED_OUT
+
+@Composable
+private fun TryAgain(machine: MachineSessions, id: String, connection: Connected?) {
+    val agent = connection?.let { machine.agents.agent(it, id) } ?: return
+    if (!agent.offers(INSTALL)) return
+    Action(
+        "Try again",
+        "setup-install-again",
+        enabled = machine.setups.blocked(id, INSTALL) == null,
+        look = Look.FILLED,
+    ) {
+        machine.setups.install(connection, agent)
     }
 }
 
@@ -232,9 +261,9 @@ private fun RunDetails(
         setups.running(run.agent)?.id != run.id -> Text("Checking setup status…")
         !owned && run.action == SIGN_IN -> Text("Signing in on another device.")
         else -> {
-            Text(run.action.progress)
+            Text(if (run.waiting) "Waiting for another installation to finish." else run.progress)
             if (tail != null) SetupOutput(tail.text)
-            if (!owned) return
+            if (!setups.canStop(run.id)) return
             if (run.action == SIGN_IN)
                 tail?.link?.let { link ->
                     Text(
@@ -246,11 +275,12 @@ private fun RunDetails(
                             setups.tail(run.id)?.link == link
                     }
                 }
-            if (run.action == INSTALL)
+            val asks = owned && !(run.action == INSTALL && setups.queues(run.agent))
+            if (asks && run.action == INSTALL)
                 Text(
                     "Every device connected to $name sees the output, including anything the installer echoes back. Never enter a secret here."
                 )
-            SetupInput(setups, target, run.id, agent)
+            if (asks) SetupInput(setups, target, run.id, agent)
             Action(
                 if (setups.stopping(run.id)) "Stopping…" else "Stop",
                 "setup-stop",
@@ -305,10 +335,7 @@ private fun ReviewCommand(
             "Use 1 to 64 letters (A–Z, a–z), digits, dots, underscores or hyphens. Start with a letter or digit."
         )
     }
-    Text(
-        if (review.action == INSTALL) "Whaleshark will run this command on $name, as you:"
-        else "Whaleshark will run $agent’s own sign-in on $name, as you:"
-    )
+    Text("Whaleshark will run $agent’s own sign-in on $name, as you:")
     val command = review.command(provider).orEmpty()
     Text(
         revealHidden(command),
@@ -412,7 +439,8 @@ private fun SetupResult(machine: MachineSessions, run: SetupRun, connection: Con
             SetupState.STOPPED -> "Command stopped"
             else -> "Command outcome unknown"
         }
-    Text(outcome + (run.exitCode?.let { " (exit code $it)" } ?: ""))
+    run.reason?.let { MessageLine(it) }
+        ?: Text(outcome + (run.exitCode?.let { " (exit code $it)" } ?: ""))
     run.check?.let { Text("Agent state: ${it.status().words}") }
     if (run.action == SIGN_IN)
         Text("Ready alone does not confirm sign-in to a particular provider.")

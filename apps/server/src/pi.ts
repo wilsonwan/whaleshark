@@ -1,3 +1,4 @@
+import { nodeForPi } from "./agent-setup/pi-node.ts";
 import { piProviders } from "./agent-setup/pi-providers.ts";
 import { piBranchName, piTitle } from "./pi-title.ts";
 import { extensionExists, giveTools, piExtension } from "./pi-grant.ts";
@@ -22,6 +23,8 @@ export function piAdapter(
       install: {
         command: "curl -fsSL https://pi.dev/install.sh | sh",
         docs: "https://docs.pi.dev/latest/quickstart",
+        update: ["update"],
+        before: nodeForPi,
       },
       signIn: {
         program: locate,

@@ -86,7 +86,7 @@ export class AgentChecks {
           tools: adapter.tools !== undefined,
           canWriteTitles: adapter.title !== undefined,
           ...(adapter.setup && {
-            setup: setupOffer(adapter.setup, await this.#options.environment()),
+            setup: setupOffer(adapter.setup, await this.#options.environment(), check.state),
           }),
           permissionModes: this.#options.modes.offered(adapter.id),
           capabilities: adapter.capabilities,

@@ -1919,7 +1919,13 @@ export function createServerSource(
     setupStart: (params) => connectionCall("agents.setupStart", params, ({ run }) => run),
     setupInput: (params) => connectionCall("agents.setupInput", params, done),
     setupStop: (params) => connectionCall("agents.setupStop", params, done),
-    setupRuns: (receive) => connectionCall("agents.setupRuns", {}, ({ runs }) => runs, receive),
+    setupRuns: (receive) =>
+      connectionCall(
+        "agents.setupRuns",
+        {},
+        ({ runs, waiting = [] }) => [...runs, ...waiting],
+        receive,
+      ),
     subscribeSetup(listener) {
       setupListeners.add(listener);
       return () => setupListeners.delete(listener);

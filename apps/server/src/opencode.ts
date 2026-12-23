@@ -91,6 +91,8 @@ export function openCodeAdapter({
       install: {
         command: "curl -fsSL https://opencode.ai/v2/install | bash",
         docs: "https://opencode.ai/docs",
+        update: ["upgrade"],
+        env: { VERSION: "" },
       },
       signIn: { program: locate, args: ["auth", "login", "{provider}"] },
     },

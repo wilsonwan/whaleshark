@@ -17,6 +17,9 @@ internal fun Agent.offers(action: SetupAction): Boolean =
             setup?.signIn != null && state != AgentState.MISSING && state != AgentState.OUTDATED
     }
 
+internal val Agent.unattended
+    get() = setup?.install?.unattended == true
+
 internal class SetupReview(val connection: Connected, val agent: Agent, val action: SetupAction) {
     val provider = action == SIGN_IN && agent.setup?.signIn?.provider == true
     val docs = if (action == INSTALL) agent.setup?.install?.docs else agent.setup?.signIn?.docs
@@ -225,7 +228,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
         revision++
         val id = run.id
         if (run.running) {
-            if (id !in active && active.size >= Limits.MAX_ACTIVE_SETUPS) {
+            if (id !in active && !run.waiting && started() >= Limits.MAX_ACTIVE_SETUPS) {
                 refresh()
                 return
             }
@@ -283,12 +286,23 @@ internal class AgentSetups(private val machine: MachineSessions) {
         }
     }
 
+    private fun started() = active.values.count { !it.waiting }
+
+    fun queues(agent: String) =
+        connection?.let { machine.agents.agent(it, agent) }?.unattended == true
+
     fun running(agent: String) = active.values.find { it.agent == agent }
 
     fun tail(id: String) = tails[id]
 
     fun owns(id: String) =
         connection != null && connection === machine.connection && id in owned && id in active
+
+    /** Everyone may stop an install, except on an older server. */
+    fun canStop(id: String) =
+        owns(id) ||
+            connection === machine.connection &&
+                active[id]?.let { it.action == INSTALL && queues(it.agent) } == true
 
     fun sending(id: String) = id in sending
 
@@ -302,9 +316,11 @@ internal class AgentSetups(private val machine: MachineSessions) {
             running(agent) != null || pending?.agent == agent ->
                 "Setup is already running for this agent."
             action == INSTALL &&
+                !queues(agent) &&
                 (active.values.any { it.action == INSTALL } || pending?.action == INSTALL) ->
                 "Another installation is running."
-            active.size + (if (pending == null) 0 else 1) >= Limits.MAX_ACTIVE_SETUPS ->
+            action == INSTALL && active.values.any { it.action == INSTALL } -> null
+            started() + (if (pending == null) 0 else 1) >= Limits.MAX_ACTIVE_SETUPS ->
                 "Four setups are running."
             else -> null
         }
@@ -327,6 +343,11 @@ internal class AgentSetups(private val machine: MachineSessions) {
             return
         leave()
         view = SetupView(agent.id, action, SetupReview(source, agent, action))
+    }
+
+    fun install(source: Connected, agent: Agent) {
+        review(source, agent, INSTALL)
+        view?.takeIf { it.run == null && it.action == INSTALL }?.let { start(it, "") { true } }
     }
 
     fun watch(run: SetupRun) {
@@ -427,7 +448,10 @@ internal class AgentSetups(private val machine: MachineSessions) {
         pending: MutableSet<String>,
     ) {
         val source = connection ?: return
-        fun eligible() = view === target && target.run?.id == id && owns(id)
+        fun eligible() =
+            view === target &&
+                target.run?.id == id &&
+                (owns(id) || pending === stopping && canStop(id))
         if (!eligible() || !pending.add(id)) return
         errors.remove(id)
         target.error = null
@@ -435,7 +459,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
             val result = machine.actions.setup(source, call, ::eligible)
             if (source !== machine.connection || source !== connection) return@launch
             if (result !is Success || pending === sending) pending.remove(id)
-            if (result is Failure && owns(id)) {
+            if (result is Failure && (owns(id) || canStop(id))) {
                 val current = view?.takeIf { it.run?.id == id } ?: target
                 failed(current, result)
                 errors[id] = checkNotNull(current.error)

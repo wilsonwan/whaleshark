@@ -175,12 +175,11 @@ if(argv.slice(2).join(" ")==="own login studio --api-key"){
   }
 });
 
-test("install shares output and terminal echo, a later client gets its tail and the fresh state, shutdown ends a sign-in that ignores signals", async () => {
+test("everyone sees the output of an install, a later client gets its tail and the fresh state, shutdown ends a sign-in that ignores signals", async () => {
   script(
     "install",
     `printf 'https://example.org/install\\n'
-read -r line
-[[ "$line" == "answer" ]] || exit 8
+while [[ ! -e "$HOME/finish" ]]; do /bin/sleep 0.01; done
 printf '#!/bin/bash\\nexit 0\\n' > agent`,
   );
   const server = await launch();
@@ -199,7 +198,8 @@ printf '#!/bin/bash\\nexit 0\\n' > agent`,
   expect((await third.client.call("agents.setupRuns", {})).runs).toEqual([
     { ...run, text: "https://example.org/install\n" },
   ]);
-  await owner.client.call("agents.setupInput", { run: run.id, text: "answer" });
+  expect(await owner.client.call("agents.setupInput", { run: run.id, text: "answer" })).toEqual({});
+  writeFileSync(join(home, "finish"), "");
   expect(await finished(third, run.id)).toMatchObject({
     state: "succeeded",
     check: "ready",
@@ -211,7 +211,7 @@ printf '#!/bin/bash\\nexit 0\\n' > agent`,
       output(client)
         .map((e) => e.text)
         .join(""),
-    ).toBe("https://example.org/install\nanswer\n");
+    ).toBe("https://example.org/install\n");
     expect(output(client).every((e) => e.link === undefined)).toBe(true);
   }
   expect((await third.client.call("agents.setupRuns", {})).runs[0]).not.toHaveProperty("text");

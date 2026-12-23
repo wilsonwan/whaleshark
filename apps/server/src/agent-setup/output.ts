@@ -30,11 +30,12 @@ class Tail {
     return true;
   }
 
-  read() {
-    const start = (this.#end + this.#bytes.length - this.#size) % this.#bytes.length;
+  read(limit: number) {
+    const size = Math.min(limit, this.#size);
+    const start = (this.#end + this.#bytes.length - size) % this.#bytes.length;
     const bytes =
-      start + this.#size <= this.#bytes.length
-        ? this.#bytes.subarray(start, start + this.#size)
+      start + size <= this.#bytes.length
+        ? this.#bytes.subarray(start, start + size)
         : Buffer.concat([this.#bytes.subarray(start), this.#bytes.subarray(0, this.#end)]);
     let offset = 0;
     while ((bytes[offset] & 0xc0) === 0x80) offset++;
@@ -86,7 +87,11 @@ export class SetupOutput {
   }
 
   get text() {
-    return this.#tail.read();
+    return this.#tail.read(maxSetupTextBytes);
+  }
+
+  last(bytes: number) {
+    return this.#tail.read(bytes);
   }
 
   push(chunk: string) {

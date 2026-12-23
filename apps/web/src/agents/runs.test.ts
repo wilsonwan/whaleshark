@@ -85,6 +85,35 @@ test("all devices share four slots, one per agent and one installer, released on
   expect(fake.waiting()).toEqual(["agents.list"]);
 });
 
+test("a server that queues installs takes another one, which leaves the four slots free", async () => {
+  const waiting = { ...running("second", "install"), waiting: true as const };
+  const { store, changed } = await follow([
+    running("first", "install"),
+    running("a"),
+    running("b"),
+  ]);
+  expect(store.reason("second", "install", true)).toBeNull();
+  changed(waiting);
+  expect(store.reason("second", "install", true)).toContain("already");
+  expect(store.reason("third", "signIn")).toBeNull();
+  changed(running("c"));
+  expect(store.reason("third", "install", true)).toBeNull();
+});
+
+test("anyone may stop an install, but not a sign-in of another connection", async () => {
+  const install = running("first", "install");
+  const { store, fake, changed } = await follow([install]);
+  changed(running("second"));
+  const [first, second] = store.active();
+  void store.control(second!);
+  void store.control(first!, { text: "one" });
+  expect(fake.waiting()).toEqual([]);
+  void store.control(first!);
+  expect(fake.requests[0]?.params).toEqual({ run: install.id });
+  fake.setState(connectedState(2));
+  expect(first!.stopping).toBe(false);
+});
+
 test.each([
   ["session_busy", []],
   ["setup_busy", ["agents.setupRuns"]],

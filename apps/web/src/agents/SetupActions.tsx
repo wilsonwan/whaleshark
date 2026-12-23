@@ -3,7 +3,7 @@ import type { Agent, SessionSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Setups } from "./runs";
-import { offers, titleFor, type Action } from "./setup";
+import { offers, titleFor, unattended, type Action } from "./setup";
 import type { Selection } from "./SetupDialog";
 
 const stores = new WeakMap<SessionSource, Setups>();
@@ -39,20 +39,33 @@ export function SetupActions({
   const run = setups.active().find((item) => item.summary.agent === agent.id);
   if (run) {
     const { action } = run.summary;
-    const label = action === "install" ? "Installing…" : "Signing in…";
+    const label = run.summary.waiting
+      ? "Waiting…"
+      : action === "install"
+        ? "Installing…"
+        : "Signing in…";
     return <Button onClick={() => select({ agent, action, run })}>{label}</Button>;
   }
   const { install, signIn } = offers(agent);
   if (single && check) return check;
+  async function begin() {
+    const result = await setups.start({ agent: agent.id, action: "install" }, unattended(agent));
+    if (!result) return;
+    select({
+      agent,
+      action: "install",
+      ...(result.ok ? { run: result.value } : { error: result.failure.message }),
+    });
+  }
   function start(action: Action, label: string, needed: boolean) {
-    const reason = setups.reason(agent.id, action);
+    const reason = setups.reason(agent.id, action, unattended(agent));
     return (
       <div className="flex items-center" title={reason ?? undefined}>
         <Button
           variant={needed && !single ? "primary" : "default"}
           className={cx(look === "card" && "bg-transparent! text-accent!")}
           disabled={!!reason}
-          onClick={() => select({ agent, action })}
+          onClick={() => (action === "install" ? void begin() : select({ agent, action }))}
           aria-label={titleFor(agent, action)}
         >
           {label}

@@ -13,6 +13,7 @@ export const antigravity: AcpHooks = {
     install: {
       command: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
       docs: "https://antigravity.google/docs/cli/tutorial",
+      update: ["update"],
     },
   },
   program: { file: "agy" },

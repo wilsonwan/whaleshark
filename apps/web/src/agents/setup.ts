@@ -32,6 +32,10 @@ export function offers(agent: Agent) {
   };
 }
 
+export function unattended(agent: Agent) {
+  return agent.setup?.install?.unattended === true;
+}
+
 export function titleFor(agent: Agent, action: Action) {
   if (action === "signIn") return `Sign in to ${agent.name}`;
   return `${agent.state === "outdated" ? "Update" : "Install"} ${agent.name}`;
@@ -58,11 +62,13 @@ export function validLine(text: string) {
   return setupLineSchema.safeParse(text).success;
 }
 
-export function blocked(runs: readonly SetupRun[], agent: string, action: Action) {
+/** `queues` is whether the server makes an install wait for the one before it. */
+export function blocked(runs: readonly SetupRun[], agent: string, action: Action, queues: boolean) {
   if (runs.some((run) => run.agent === agent)) return "This agent already has a setup running.";
   if (action === "install" && runs.some((run) => run.action === "install"))
-    return "Wait for the other installation to finish.";
-  if (runs.length >= maxActiveSetups) return "Four setups are running. Wait for one to finish.";
+    return queues ? null : "Wait for the other installation to finish.";
+  if (runs.filter((run) => !run.waiting).length >= maxActiveSetups)
+    return "Four setups are running. Wait for one to finish.";
   return null;
 }
 

@@ -10,11 +10,18 @@ own list.
 
 | It says             | What to do                                                         |
 | ------------------- | ------------------------------------------------------------------ |
-| **Not installed**   | Press **Install**. You see the command first. Press **Start**.     |
+| **Not installed**   | Press **Install**.                                                 |
 | **Signed out**      | Press **Sign in**, then **Start**. Open the sign-in page it shows. |
 | **Needs an update** | Press **Update**.                                                  |
 | **Ready**           | Nothing. It can work.                                              |
 | **Unknown**         | Press **Check again**.                                             |
+
+An install asks nothing and needs no administrator password. You can leave the page: it goes on, and
+every app that is connected shows it. With more than one, the next waits for the one before it. Pi
+needs Node.js. If the computer has none, or one that is too old, Whaleshark gets one that only Pi
+uses.
+
+If an install fails, it says why. Press **Try again** when you have done what it says.
 
 Some sign-ins give you a code in the browser. Copy it into the field **Type into**, and press
 **Send**.

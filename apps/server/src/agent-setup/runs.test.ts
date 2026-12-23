@@ -41,7 +41,11 @@ beforeEach(() => {
     ...setupAdapter,
     id,
     name: id.toUpperCase(),
-    check: async () => ({ state, version: null, message: "check" }),
+    check: async () => ({
+      state,
+      version: state === "missing" ? null : "1",
+      message: "check",
+    }),
   }));
 });
 afterEach(() => {
@@ -161,15 +165,11 @@ test("action, readiness, provider and run refusals are ordered", async () => {
     "invalid_params",
     "Name the provider to sign in to.",
   );
+  program("exec /bin/sleep 90");
   await begin(peer, install);
   for (const provider of [undefined, "", "-x", "_x", ".x", "a".repeat(65), "a b", "a;", "a$", "Å"])
     await refusal({ ...signIn, provider }, "invalid_params", "Name the provider to sign in to.");
-  await refusal(install, "setup_busy", "A is already being set up.");
-  await refusal(
-    { ...install, agent: "d" },
-    "setup_busy",
-    "Another agent is being installed. Wait for it to finish.",
-  );
+  await refusal(signIn, "setup_busy", "A is already being set up.");
   expect(await runs(peer)).toHaveLength(1);
 });
 
@@ -371,38 +371,6 @@ test("a failed start reply frees the reservation before any program launches", a
   expect(await done(peer, await begin(peer, install))).toMatchObject({ state: "succeeded" });
 });
 
-test("the install slot lasts until the group of a leader that exited is ended", async () => {
-  program(`trap '' TERM HUP
-/bin/sleep 90 &
-echo "$$ $!"
-read -r finish
-exit 0`);
-  const adapter = adapters[0];
-  const check = vi.fn<AgentAdapter["check"]>((options) => adapter.check(options));
-  adapters[0] = { ...adapters[0], check };
-  const peer = connect();
-  const run = await begin(peer, install);
-  await waitFor(() => expect(output(peer)).toMatch(/^\d+ \d+\n/));
-  const [leader, worker] = output(peer).trim().split(" ").map(Number);
-  const signals = vi.spyOn(process, "kill");
-  try {
-    await call(peer, "Input", { run, text: "finish" });
-    await waitFor(() => expect(signals).toHaveBeenCalledWith(-leader, "SIGTERM"), 3000);
-    clock.advance(4999);
-    expect(check).toHaveBeenCalledTimes(1);
-    expect(isRunning(worker)).toBe(true);
-    expect((await call(peer, "Start", { ...install, agent: "b" })).error?.code).toBe("setup_busy");
-    clock.advance(1);
-    expect(signals).toHaveBeenCalledWith(-leader, "SIGKILL");
-    await waitUntilGone(worker);
-    expect(await done(peer, run)).toMatchObject({ state: "succeeded", exitCode: 0 });
-    expect(check).toHaveBeenCalledTimes(2);
-  } finally {
-    signals.mockRestore();
-    if (isRunning(worker)) process.kill(worker, "SIGKILL");
-  }
-});
-
 test("handlers add a provider, accept a private key and list models despite a signed-out default", async () => {
   const folder = join(home, "custom");
   mkdirSync(folder);
@@ -593,11 +561,11 @@ printf '\x90\x8b'`);
 });
 
 test("a live install replaces the same unfinished line as a reconnect sees", async () => {
-  program(String.raw`/usr/bin/stty -echo
+  program(String.raw`wait_for() { while [[ ! -e "$HOME/$1" ]]; do /bin/sleep 0.01; done; }
 printf 'begin\nold'
-read -r line
+wait_for continue
 printf '\rnew\n'
-read -r line`);
+wait_for finish`);
   const handlers = sharedHandlers();
   const owner = connect(handlers);
   const run = await begin(owner, install);
@@ -608,10 +576,10 @@ read -r line`);
       "",
     );
   await waitFor(() => expect(live()).toMatch(/old$/));
-  await call(owner, "Input", { run, text: "continue" });
+  writeFileSync(join(home, "continue"), "");
   await waitFor(() => expect(live()).toMatch(/new\n$/));
   expect((await runs(connect(handlers)))[0]!.text).toBe("begin\nnew\n");
   expect(live()).toBe("begin\nnew\n");
-  await call(owner, "Input", { run, text: "finish" });
+  writeFileSync(join(home, "finish"), "");
   await done(owner, run);
 });
