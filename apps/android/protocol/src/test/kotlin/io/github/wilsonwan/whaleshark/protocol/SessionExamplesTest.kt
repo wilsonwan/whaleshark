@@ -304,6 +304,7 @@ class SessionExamplesTest {
                 )
             "projects.removal" -> projectRemoval(p.str("id"))
             "phones.arrived" -> Phones.arrived(Base64.getDecoder().decode(p.str("oneTimeKey")))
+            "phones.introduce" -> Phones.introduce(p.str("name"))
             "projects.remove" -> removeProject(p.str("id"))
             "projects.icon" ->
                 if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
@@ -606,6 +607,7 @@ class SessionExamplesTest {
                 "forge.logSearch",
                 "forge.startText",
                 "phones.arrived",
+                "phones.introduce",
                 "notifications.subscribe",
                 "agents.list",
                 "agents.setupStart",

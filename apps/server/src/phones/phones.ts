@@ -30,6 +30,7 @@ import { PhoneNotes } from "./store.ts";
 /** How long a phone that was let in has to connect before the server stops waiting for it. */
 const connectWaitMs = 60_000;
 const maxPairings = 8;
+const unnamed = "Phone";
 
 type Peer = Pick<Call, "transfers" | "sendEvent">;
 
@@ -102,7 +103,7 @@ export class Phones {
         const note = this.#notes.get(id);
         return {
           id,
-          name: note?.name ?? "Phone",
+          name: note?.name ?? unnamed,
           addedAt: note?.addedAt ?? null,
           lastConnectedAt: note?.lastConnectedAt ?? null,
           connected: this.#open.has(id),
@@ -351,12 +352,17 @@ export class Phones {
 
   #connectedNow(id: string): void {
     const now = this.#options.clock.now();
-    const note = this.#notes.get(id);
-    this.#notes.set(id, {
-      name: note?.name ?? "Phone",
-      addedAt: note?.addedAt ?? null,
-      lastConnectedAt: now,
-    });
+    const note = this.#notes.get(id) ?? { name: unnamed, addedAt: now };
+    this.#notes.set(id, { ...note, lastConnectedAt: now });
+  }
+
+  introduce({ name: given }: ParsedParams<"phones.introduce">, { phone }: Pick<Call, "phone">) {
+    const note = phone === undefined ? undefined : this.#notes.get(phone);
+    if (phone === undefined || note?.name !== unnamed) return;
+    const name = phoneName(given);
+    if (name === unnamed) return;
+    this.#notes.set(phone, { ...note, name });
+    this.#changed();
   }
 
   #isLetIn(id: string): boolean {
@@ -454,7 +460,7 @@ export function phoneName(text: string): string {
     .replace(/[\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, "")
     .replace(/\s+/g, " ")
     .trim();
-  return Array.from(line).slice(0, maxPhoneNameLength).join("").trim() || "Phone";
+  return Array.from(line).slice(0, maxPhoneNameLength).join("").trim() || unnamed;
 }
 
 /**

@@ -69,6 +69,7 @@ class Machines(
                     log = androidLog,
                     appVersion = BuildConfig.VERSION_NAME,
                     visuals = visuals,
+                    phoneName = Build.MODEL,
                 ),
                 android.os.SystemClock::elapsedRealtime,
             )

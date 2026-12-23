@@ -6,7 +6,7 @@ import { createPartial, writeBytes } from "../stored-files.ts";
 
 const noteSchema = z.object({
   name: z.string(),
-  /** Null for a phone that another way than a code let in. */
+  /** Null when the server does not know it. */
   addedAt: z.number().nullable(),
   lastConnectedAt: z.number().nullable(),
 });
