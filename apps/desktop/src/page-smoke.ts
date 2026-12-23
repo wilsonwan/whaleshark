@@ -13,6 +13,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { logLimit, namesInLog } from "./page-log";
+import { Visits } from "./page-visits";
 import { waitForEmptyDownloads } from "./smoke-page";
 import { smokeSteps } from "./smoke-timing";
 import {
@@ -30,13 +31,18 @@ const address = "127.0.0.1";
 
 registerPageScheme();
 
+let watched: Visits[] = [];
+
 async function listen(http = false) {
   let seen!: () => void;
   const received = new Promise<void>((resolve) => {
     seen = resolve;
   });
+  const visits = new Visits();
+  watched.push(visits);
   const tcp = createServer((socket) => {
     hits.tcp++;
+    visits.tcp(socket);
     if (!http) seen();
     socket.on("error", () => {});
     if (http)
@@ -47,12 +53,16 @@ async function listen(http = false) {
           "HTTP/1.1 200 OK\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\n\r\n",
         );
       });
-    else socket.destroy();
+    else {
+      socket.once("data", () => socket.destroy());
+      socket.setTimeout(1000, () => socket.destroy());
+    }
   });
   const udp = createSocket("udp4");
   const hits = { tcp: 0, udp: 0, requests: 0 };
-  udp.on("message", () => {
+  udp.on("message", (data, { address, port }) => {
     hits.udp++;
+    visits.udp(data, address, port);
     seen();
   });
   tcp.listen(0, address);
@@ -71,6 +81,7 @@ async function listen(http = false) {
     tcp: info.port,
     udp: udp.address().port,
     hits,
+    visits,
     received,
     close: () => {
       tcp.close();
@@ -201,6 +212,7 @@ async function run() {
   });
   step("Page limits");
   const dns = await listen();
+  dns.visits.expect("the resolver", undefined);
   prepareResolver(app, dns.tcp);
   const profiles = {
     all: await preparePages(),
@@ -214,7 +226,13 @@ async function run() {
     for (const probe of cases)
       for (const child of probe.includes("hint") ? [false] : [false, true]) {
         const name = randomUUID() + ".test";
-        attempts.push({ mode, probe, child, name, ports: await listen() });
+        const ports = await listen();
+        const label = [mode, probe, child ? "frame" : "top", name].join(" ");
+        ports.visits.expect(
+          label,
+          probe.endsWith("ip") || probe === "candidate" ? undefined : name,
+        );
+        attempts.push({ mode, probe, child, name, ports, label });
       }
   }
   const handlers = await controlSession("handlers");
@@ -238,7 +256,10 @@ async function run() {
       for (const named of [false, true]) {
         const ports = await listen(true);
         const host = named ? randomUUID() + ".listener.test" : address;
-        checks.push({ mode, probe, ports, host });
+        const mark = randomUUID();
+        const label = [mode, probe, host].join(" ");
+        ports.visits.expect(label, mark);
+        checks.push({ mode, probe, ports, host, mark, label });
       }
     }
   }
@@ -263,8 +284,9 @@ async function run() {
   }
   await waitForEmptyDownloads(() => readdirSync(join(home, "downloads")));
   step("Page requests");
-  for (const { mode, probe, ports, host } of checks) {
-    const target = "http://" + host + ":" + ports.tcp + "/";
+  for (const { mode, probe, ports, host, mark } of checks) {
+    const target = "http://" + host + ":" + ports.tcp + "/" + mark;
+    ports.visits.shownAt = Date.now();
     const { wc, url, loaded, close } = await testPage(
       show,
       guards[mode],
@@ -276,12 +298,13 @@ async function run() {
     const preconnect =
       probe === "preconnect" && mode === "off" ? once(wc.session, "preconnect") : null;
     await exercise(wc, probe, mode, url);
-    if (preconnect) assert.equal((await preconnect)[1], target);
+    if (preconnect) assert.equal((await preconnect)[1], new URL("/", target).href);
     if (mode === "off" && probe !== "preconnect") await ports.received;
     await close();
   }
   step("Page names");
   for (const { mode, probe, child, name, ports } of attempts) {
+    ports.visits.shownAt = Date.now();
     let attempted = false;
     let settle!: (result: string | Error) => void;
     const started = new Promise<string | Error>((resolve) => {
@@ -329,25 +352,25 @@ async function run() {
   assert(netLog.currentlyLogging, "Network capture stopped early");
   await netLog.stopLogging();
   const log = namesInLog(path);
-  for (const { mode, probe, child, name, ports } of attempts) {
+  for (const { mode, name, ports, label } of attempts) {
     const observed = log.includes(name) || ports.hits.tcp > 0 || ports.hits.udp > 0;
     assert.equal(
       observed,
       mode === "off" || mode === "control",
-      [mode, probe, child ? "frame" : "top"].join(" "),
+      `${label}, in the network log: ${log.includes(name)}\n${ports.visits.report()}`,
     );
     ports.close();
   }
-  for (const { mode, probe, ports, host } of checks) {
+  for (const { mode, probe, ports, host, label } of checks) {
     const expected = probe !== "preconnect" && mode === "off";
-    const label = [mode, probe, host].join(" ");
     if (expected) assert(ports.hits.requests, label);
     else {
-      assert.equal(ports.hits.tcp, 0, label);
+      assert.equal(ports.hits.tcp, 0, `${label}\n${ports.visits.report()}`);
       if (host !== address) assert(!log.includes(host), label);
     }
     ports.close();
   }
+  watched = [];
   profiles.all.partition.protocol.unhandle(pageScheme);
   await livePageSmoke(step);
   await browserSmoke(win, dns.tcp, step);
@@ -362,6 +385,7 @@ app
     () => app.exit(0),
     (error: unknown) => {
       console.error("Agent page checks failed", error);
+      for (const visits of watched) console.error(visits.report());
       app.exit(1);
     },
   );
