@@ -6,7 +6,7 @@ import type { SessionHold } from "@whaleshark/protocol";
 import { useDesktop } from "../connection";
 import { Revealed } from "../ui/Revealed";
 import { VisualItem } from "../pages/VisualItem";
-import { SentFiles } from "../pictures";
+import { ReplyText, SentFiles } from "../pictures";
 import {
   CircleAlert,
   CirclePause,
@@ -167,7 +167,7 @@ function AgentMessageView({ item, now }: MessageProps<AgentMessage>) {
       className="group flex min-w-0 flex-col gap-1"
     >
       <div data-body data-quote-body className="conversation-text min-w-0">
-        <Markdown text={item.text} streaming={item.streaming} />
+        <ReplyText item={item.id} text={item.text} streaming={item.streaming} />
       </div>
       <MessageMeta item={item} now={now} />
     </article>
@@ -317,7 +317,7 @@ export const TimelineEntry = memo(function TimelineEntry({
           aria-label="Session notice"
           className="min-w-0 rounded-row border-l-2 border-line-strong bg-fill px-3 py-2"
         >
-          <Markdown text={item.text} reveal />
+          <ReplyText item={item.id} text={item.text} reveal />
         </div>
       );
       break;

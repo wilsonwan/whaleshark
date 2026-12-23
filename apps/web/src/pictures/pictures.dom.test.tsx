@@ -5,7 +5,7 @@ import { failed, ok, type Outcome, type SessionSource } from "../sessions";
 import { createAgentSource, deferred, openSession } from "../test/agents";
 import { renderApp } from "../test/app";
 import { session } from "../test/sessions";
-import { userItem } from "../test/timeline";
+import { agentItem, userItem } from "../test/timeline";
 import { savePicture } from "./save";
 import { maxKeptLength, Pictures } from "./store";
 
@@ -35,14 +35,14 @@ const viewer = () => screen.queryByRole("dialog");
 test("the pictures of a message open over the window, one after the other", async () => {
   const { user, readPicture } = await open(
     [file("one"), file("notes", "file"), file("two")],
-    async (_session, _item, id) => ok(url(id)),
+    async (_session, { id }) => ok(url(id)),
   );
   expect(screen.getByRole("group", { name: /^notes\.log/ })).toBeTruthy();
   const second = await pictureButton("two");
   expect(second.querySelector("img")!.getAttribute("src")).toBe(url("two"));
   expect(readPicture.mock.calls).toEqual([
-    ["a", "i1", "one"],
-    ["a", "i1", "two"],
+    ["a", { kind: "sent", item: "i1", id: "one" }],
+    ["a", { kind: "sent", item: "i1", id: "two" }],
   ]);
   await user.click(second);
   const shown = within(viewer()!);
@@ -62,6 +62,65 @@ test("the pictures of a message open over the window, one after the other", asyn
   expect(readPicture).toHaveBeenCalledTimes(2);
   await user.keyboard("{Escape}");
   await waitFor(() => expect(viewer()).toBeNull());
+});
+
+async function answer(text: string, read: SessionSource["readPicture"], streaming = false) {
+  const item = agentItem(1, text, { streaming });
+  const source = createAgentSource({ sessions: [session("a")], timelines: { a: [item] } });
+  const readPicture = vi.fn(read);
+  const app = renderApp({ source: Object.assign(source, { readPicture }) });
+  await openSession();
+  const reply = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(`[data-item="${item.id}"]`);
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  return { ...app, reply, item: item.id, readPicture };
+}
+
+test("the picture files of an answer show and open, by the address the answer gives", async () => {
+  const { user, reply, item, readPicture } = await answer(
+    "Before ![At dusk](<out/a b.png>) after\n\n- ![](night.webp)",
+    async (_session, { id }) => ok(url(id)),
+  );
+  const dusk = await within(reply).findByRole("button", { name: "Open picture, At dusk" });
+  expect(await within(reply).findByRole("button", { name: /night\.webp/ })).toBeTruthy();
+  expect(reply.textContent).toContain("Before");
+  expect(readPicture.mock.calls).toEqual([
+    ["a", { kind: "reply", item, id: "out/a b.png" }],
+    ["a", { kind: "reply", item, id: "night.webp" }],
+  ]);
+  await user.click(dusk);
+  const shown = within(viewer()!);
+  expect(shown.getByText("a b.png")).toBeTruthy();
+  expect(shown.getByText("1 of 2")).toBeTruthy();
+  await user.click(shown.getByRole("button", { name: "Next picture" }));
+  expect(shown.getByText("night.webp")).toBeTruthy();
+});
+
+test("a picture from the web, an SVG and a file outside are never read", async () => {
+  const { reply, readPicture } = await answer(
+    "![Web](https://example.org/a.png) ![Drawing](a.svg) ![Above](../a.png)",
+    async () => ok(url("x")),
+  );
+  expect(within(reply).getByRole("link", { name: "Web" })).toBeTruthy();
+  expect(reply.textContent).toContain("Drawing Above");
+  expect(reply.querySelector("img")).toBeNull();
+  expect(readPicture).not.toHaveBeenCalled();
+});
+
+test("a picture of an answer that cannot be read is its words", async () => {
+  const { reply } = await answer("See ![the map](gone.png) here", async () =>
+    failed("This session has no such picture.", "not_found"),
+  );
+  await waitFor(() => expect(reply.textContent).toContain("See the map here"));
+  expect(reply.querySelector("img, button[aria-label^='Open picture']")).toBeNull();
+});
+
+test("a picture waits until the answer is whole", async () => {
+  const { reply, readPicture } = await answer("![Map](map.png)", async () => ok(url("x")), true);
+  expect(within(reply).getByRole("img", { name: "Loading picture, Map" })).toBeTruthy();
+  expect(readPicture).not.toHaveBeenCalled();
 });
 
 test("a picture the server does not give stays the line it was", async () => {
@@ -85,10 +144,10 @@ test("a picture that a lost connection cut off is read again after it", async ()
 test("three pictures are read at once, one read serves all who ask, and old ones make room", async () => {
   const reads: { id: string; give: (url: string) => void }[] = [];
   const pictures = new Pictures({
-    readPicture: (_session, _item, id) =>
+    readPicture: (_session, { id }) =>
       new Promise((resolve) => reads.push({ id, give: (value) => resolve(ok(value)) })),
   });
-  const ref = (attachment: string) => ({ session: "s", item: "i", attachment });
+  const ref = (id: string) => ({ session: "s", kind: "sent" as const, item: "i", id });
   const all = ["a", "b", "c", "d"].map((id) => pictures.read(ref(id)));
   expect(pictures.read(ref("a"))).toBe(all[0]);
   expect(reads.map(({ id }) => id)).toEqual(["a", "b", "c"]);

@@ -14,29 +14,29 @@ const waiting: PictureState = { state: "waiting" };
 export function usePicture(picture: PictureRef, wanted = true): PictureState {
   const source = useSource();
   const connection = connectionId(useConnection());
-  const { session, item, attachment } = picture;
+  const { session, kind, item, id } = picture;
   const pictures = picturesOf(source);
   const [failure, setFailure] = useState<{ of: string; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const url = pictures.kept(picture);
   const [shown, setShown] = useState<{ of: string; url: string } | null>(null);
-  const known = url ?? (shown?.of === attachment ? shown.url : undefined);
+  const known = url ?? (shown?.of === id ? shown.url : undefined);
   const read = known !== undefined;
   useEffect(() => {
     if (!wanted || read || connection === null) return;
     let left = false;
-    void pictures.read({ session, item, attachment }).then((outcome) => {
+    void pictures.read({ session, kind, item, id }).then((outcome) => {
       if (left) return;
-      if (outcome.ok) setShown({ of: attachment, url: outcome.value });
+      if (outcome.ok) setShown({ of: id, url: outcome.value });
       else if (connectionId(source.getConnection()) === connection)
-        setFailure({ of: attachment, message: outcome.failure.message });
+        setFailure({ of: id, message: outcome.failure.message });
     });
     return () => {
       left = true;
     };
-  }, [pictures, source, connection, session, item, attachment, wanted, read, attempt]);
+  }, [pictures, source, connection, session, kind, item, id, wanted, read, attempt]);
   if (read) return { state: "shown", url: known };
-  if (failure?.of !== attachment) return waiting;
+  if (failure?.of !== id) return waiting;
   return {
     state: "missing",
     message: failure.message,
