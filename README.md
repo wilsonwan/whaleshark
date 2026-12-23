@@ -16,10 +16,10 @@ You need one computer for the server, and at least one of the two apps. The serv
 not need a screen.
 
 **A Windows computer alone is enough.** The server then runs in the Linux that Windows can have in
-it, called WSL 2, and the app can set that Linux up for you. This is new: it works on a test computer
-with Windows Server. It has not been tried on a person's own computer yet, and neither has the restart
-that Windows can need during the setup. A [phone can connect to it](docs/connect-your-phone.md#a-windows-computer)
-while the app runs, also with its window closed. That has not been tried with a real phone yet.
+it, called WSL 2, and the app can set that Linux up for you. A
+[phone can connect to it](docs/connect-your-phone.md#a-windows-computer) while the app runs, also with
+its window closed. This is new. The whole way was tried on Windows 11 Home in a virtual machine, with
+the phone app in an emulator, but not yet on a person's own computer or with a real phone.
 
 macOS and iOS are not supported. **If you only have a Mac, you cannot run the server yet.** You need
 a Linux or Windows computer.
@@ -59,10 +59,13 @@ yourself cannot install the server on another computer or in WSL, so
 
 1. Open `Whaleshark-Setup-<version>-x64.exe`. Windows may warn you, because the file is not signed
    for Windows.
-2. Open Whaleshark from the Start menu.
+2. Whaleshark opens by itself when it is installed. The first time, this can take half a minute.
+   Later, you find it in the Start menu.
 3. If Windows has Linux in it, press **Install the server** to run agents on this computer. If not,
-   [get Linux first](docs/get-started.md#linux-on-windows), or
+   press [**Set up Linux on this computer**](docs/get-started.md#linux-on-windows) first, or
    [connect to a Linux computer](docs/connect-a-computer.md).
+
+To remove it again, see [Remove Whaleshark from Windows](docs/remove-from-windows.md).
 
 **Android**
 

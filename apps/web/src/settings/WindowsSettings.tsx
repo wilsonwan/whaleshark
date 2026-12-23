@@ -7,6 +7,7 @@ import {
   type DesktopPhones,
   type OpenNetwork,
 } from "../desktop";
+import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
@@ -82,6 +83,22 @@ function AgreedNetworks() {
     : null;
 }
 
+const whatStays = [
+  "Linux stays, with your projects, sessions and agents, and so do the rules in the firewall of Windows. Nothing of them is deleted without you.",
+];
+
+function Removing() {
+  return (
+    <SettingsRow
+      name="Removing Whaleshark"
+      description="Uninstall it in the settings of Windows, under Apps, then Installed apps."
+      lines={whatStays}
+      note={<GuideLink page="docs/remove-from-windows.md">How to delete that too</GuideLink>}
+      control={() => null}
+    />
+  );
+}
+
 /** What the app does on a Windows computer whose server runs in Linux. */
 export function WindowsSettings() {
   if (!useDesktop().linux?.background) return null;
@@ -89,6 +106,7 @@ export function WindowsSettings() {
     <SettingsGroup title="On this Windows computer">
       <KeepRunningSetting />
       <AgreedNetworks />
+      <Removing />
     </SettingsGroup>
   );
 }

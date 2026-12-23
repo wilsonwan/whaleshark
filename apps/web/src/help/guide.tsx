@@ -4,7 +4,8 @@ export type GuidePage =
   | "docs/README.md"
   | "docs/get-started.md"
   | "docs/connect-a-computer.md"
-  | "docs/connect-your-phone.md";
+  | "docs/connect-your-phone.md"
+  | "docs/remove-from-windows.md";
 
 export const guideLink = (page: GuidePage) => `${repository}/blob/main/${page}`;
 
