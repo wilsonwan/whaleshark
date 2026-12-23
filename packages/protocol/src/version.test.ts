@@ -22,6 +22,7 @@ describe("compatibility", () => {
       "session-links",
       "phones",
       "timeline-edits",
+      "github-sign-in",
     ]);
   });
 
@@ -40,6 +41,7 @@ describe("compatibility", () => {
       "session-links",
       "phones",
       "timeline-edits",
+      "github-sign-in",
     ]);
   });
 
@@ -73,6 +75,7 @@ describe("compatibility", () => {
       "timeline-edits",
       "agent-fields",
       "phoneDoor",
+      "github-sign-in",
     ]);
   });
 

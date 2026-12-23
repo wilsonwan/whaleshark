@@ -86,6 +86,7 @@ describe("client connection", () => {
           "session-links",
           "phones",
           "timeline-edits",
+          "github-sign-in",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

@@ -71,7 +71,7 @@ again and compare the fingerprint.
 | **Start** cannot be pressed in **Getting started** | You need an agent that is ready and a project                                 |
 | **Not installed**, but you installed the agent     | Press **Check again**. If that does not help, use **Install** in Whaleshark   |
 | A session does nothing and shows a question        | The agent waits for [your answer](working-in-a-session.md#answer-the-agent)   |
-| **GitHub is not signed in on …**                   | Run `gh auth login` on that computer, then press **Check again**              |
+| **GitHub is not signed in on …**                   | Press **Sign in**, or run `gh auth login` on that computer                    |
 | **The microphone is blocked**                      | Allow the microphone in the privacy settings of your system                   |
 | **Notifications** come late or never on the phone  | Open **Settings**, then **Notifications**, and press **Allow background use** |
 

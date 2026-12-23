@@ -8,6 +8,8 @@ import { repositoryKey } from "../forge/navigation";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
+import { GitHubSignInButton, useGitHubSignIn } from "../github";
+import { inSentence, useMachineName } from "../machines";
 import { requestFocus } from "./focus";
 import { ActionButton } from "./ActionButton";
 import { pushAvailability, refreshAvailability, type Moment } from "./model";
@@ -278,6 +280,10 @@ export function PullRequestSection({
     reading?.repository && account && account.state !== "signed-in"
       ? diagnostic(account.message)
       : readError;
+  const offered = useGitHubSignIn();
+  const computer = inSentence(useMachineName() ?? "this computer");
+  const signIn = reading?.repository && account?.state === "signed-out" ? offered : null;
+  const retry = () => store.readPullRequest("retry");
   const availability = publishAvailability(repository, moment, snapshot);
   const publish = !form && offerPublish(snapshot) && (!inForge || availability.enabled);
   const gone = inForge && !!link && !error && !publish;
@@ -324,10 +330,15 @@ export function PullRequestSection({
       ) : null}
       {error ? (
         <div aria-live="polite">
-          <p className="whitespace-pre-wrap text-error">{error}</p>
-          <Button onClick={() => store.readPullRequest("retry")} disabled={!moment.connected}>
-            Try again
-          </Button>
+          <p className="whitespace-pre-wrap text-error">
+            {signIn ? `GitHub is not signed in on ${computer}.` : error}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {signIn && <GitHubSignInButton signIn={signIn} onSignedIn={retry} />}
+            <Button onClick={retry} disabled={!moment.connected}>
+              Try again
+            </Button>
+          </div>
         </div>
       ) : null}
       {publish ? (

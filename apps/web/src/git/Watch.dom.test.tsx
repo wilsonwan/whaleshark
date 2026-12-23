@@ -9,6 +9,7 @@ import { head, openSession, repositoryOf, startPullRequest } from "../test/git";
 import { createMockSource } from "../sessions/mock";
 import { connectedState, liveSource } from "../test/server";
 import { project, session } from "../test/sessions";
+import { fakeSignIn, signInFrom } from "../test/sign-in";
 import { userItem } from "../test/timeline";
 import { sampleLink, summaryOf } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
@@ -27,8 +28,9 @@ const click = async (el = control()) => {
     fireEvent.click(el);
   });
 };
-const start = (change: MockRepositoryInit = {}) =>
+const start = (change: MockRepositoryInit = {}, signIn?: ReturnType<typeof fakeSignIn>) =>
   startPullRequest({
+    signIn,
     repositories: {
       s1: repositoryOf({ pullRequest, linkedRepository: repository, ...change }),
       s2: repositoryOf({ pullRequest }),
@@ -229,6 +231,16 @@ test("all watch states update one persistent live line including changes made on
     await act(async () => sessions.setPullRequest("s1", pull));
     expect(screen.queryByRole("switch", { name })).toBeNull();
   }
+});
+
+test("a watch that waits for GitHub offers the sign-in, and reads the pull request afterwards", async () => {
+  const signIn = fakeSignIn();
+  const { sessions, git } = await start({}, signIn);
+  const refresh = vi.spyOn(git, "refreshPullRequest");
+  const watch = { state: "paused", wakes: 1, reason: "signed-out" };
+  await act(async () => sessions.setPullRequest("s1", { ...summary, watch }));
+  await signInFrom(() => document.body, signIn);
+  expect(refresh).toHaveBeenCalled();
 });
 
 test("a refused watch restores the switch and applies the matching recovery", async () => {

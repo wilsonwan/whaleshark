@@ -14,6 +14,7 @@ import { accumulate } from "./List";
 import { appendComments } from "./Comments";
 import type { Reply, ForgeSource } from "./source";
 import { showEverythingInForge, workOnThis, actionButton, forgeColumn } from "../test/forge";
+import { fakeSignIn, signInFrom } from "../test/sign-in";
 import { draftFor, newSessionKey } from "../composer/drafts";
 import { createMachinesStore } from "../machines/store";
 import { mergedSource } from "../sessions/merged-source";
@@ -228,6 +229,19 @@ describe("lists, search and items", () => {
     expect(region().textContent).toContain("Only GitHub is supported for now.");
     expect(within(region()).queryByRole("group", { name: "Forge lists" })).toBeNull();
     expect(within(region()).getByLabelText("Project")).toBeTruthy();
+  });
+  test("the sign-in opens where the server offers it, and the list loads afterwards", async () => {
+    const { forge, source } = setup();
+    const signIn = fakeSignIn();
+    source.forgeSignIn = () => signIn;
+    const list = vi
+      .spyOn(forge, "issues")
+      .mockResolvedValueOnce(failed("Sign in", "forge_signed_out"));
+    await command("issues");
+    expect(region().textContent).not.toContain("gh auth login");
+    await signInFrom(region, signIn);
+    await waitFor(() => expect(row(1)).toBeTruthy());
+    expect(list).toHaveBeenCalledTimes(2);
   });
   test("run details use the run id, reject unsafe links and bypass the cache on refresh", async () => {
     const { forge } = setup();

@@ -1,4 +1,4 @@
-import { timelineItemSchema } from "@whaleshark/protocol";
+import { forgeSignInFeature, timelineItemSchema } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { deferred } from "../test/agents";
 import { createMachinesStore } from "../machines/store";
@@ -514,6 +514,17 @@ test("a bound source stops only its own copy of the same session and item", asyn
   b.replyTo(method, { outcome: "error", code: "session_busy", message: "Busy" });
   expect(await localStop).toEqual(ok(undefined));
   expect(await remoteStop).toEqual(failed("Busy", "session_busy"));
+});
+
+test("each bound source offers the GitHub sign-in of its own server", async () => {
+  const { source, b } = await live();
+  b.setState(connectedState(2, "1", [forgeSignInFeature], forgeId));
+  directory(b, "restart", 2);
+  await tick();
+  expect(source.forMachine("local").forgeSignIn()).toBeNull();
+  const params = { forge: "github", git: true } as const;
+  void source.forMachine(forgeId).forgeSignIn()?.start(params);
+  expect(b.requests.at(-1)).toMatchObject({ method: "forge.signIn", params });
 });
 
 test("a press before the merged list publishes a reconnect cannot reach the new connection", async () => {

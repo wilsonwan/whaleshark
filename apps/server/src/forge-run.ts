@@ -136,6 +136,11 @@ function environment(base: AgentEnvironment) {
   });
 }
 
+/** The folders whose paths no message may show. */
+export function configFolders(env: AgentEnvironment) {
+  return [env.HOME, env.GH_CONFIG_DIR, env.XDG_CONFIG_HOME].filter(Boolean);
+}
+
 function timedOut() {
   return new MethodError(errorCode.timedOut, "GitHub did not answer within 30 seconds.");
 }
@@ -250,6 +255,14 @@ export class GhRunner {
     if (this.#options.clock.now() >= request.startedAt + timeLimitMs) throw timedOut();
   }
 
+  /** The `gh` the reads use, with its environment. Throws when it is missing or too old. */
+  program(request: ForgeRequest): Promise<Program> {
+    return this.withinDeadline(request, async (signal) => {
+      const env = environment(await untilAborted(this.#options.environment(), signal));
+      return { command: await this.#program(env, signal, configFolders(env)), env };
+    });
+  }
+
   stream(request: ForgeRequest, endpoint: string, sink: LogSink) {
     return this.api(request, "downloadLog", endpoint, () => {}, undefined, undefined, sink);
   }
@@ -281,12 +294,7 @@ export class GhRunner {
             if (ms <= 0) throw sink ? logTimeout() : timedOut();
           };
           checkReady();
-          const folders = [
-            ...(request.folders ?? []),
-            env.HOME,
-            env.GH_CONFIG_DIR,
-            env.XDG_CONFIG_HOME,
-          ].filter(Boolean);
+          const folders = [...(request.folders ?? []), ...configFolders(env)];
           const command = await this.#program(env, signal, folders);
           if (guard) {
             checkReady();
@@ -752,7 +760,7 @@ function diagnostic(text: string, folders: string[]) {
   );
 }
 
-function diagnosticText(text: string, folders: string[], fallback: string) {
+export function diagnosticText(text: string, folders: string[], fallback: string) {
   const cleaned = redact(text.replace(/\t/g, " ").replace(/(?!\n)\p{Cc}/gu, ""))
     .replace(/((?:proxy-)?authorization *[:=])[^\n]*(?:\n [^\n]*)*/gi, "$1 ***")
     .replace(/((?:basic|bearer|token|gh_token|github_token)[ :=]+)\S+/gi, "$1***");

@@ -1,3 +1,4 @@
+import { forgeSignInFeature } from "./forge-sign-in.ts";
 import type { Hello } from "./messages.ts";
 
 /**
@@ -24,6 +25,7 @@ export const supportedFeatures: readonly string[] = [
   "session-links",
   "phones",
   "timeline-edits",
+  forgeSignInFeature,
 ];
 
 /**
@@ -53,6 +55,7 @@ export const androidAppName = "whaleshark-android";
  * the variables of agents when a phone without the flag saves `agentPreferences`. `phoneDoor`: with
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
+ * `github-sign-in`: it signs in to GitHub with `forge.signIn`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -74,6 +77,7 @@ export const serverFeatures: readonly string[] = [
   "timeline-edits",
   agentFieldsFeature,
   phoneDoorFeature,
+  forgeSignInFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

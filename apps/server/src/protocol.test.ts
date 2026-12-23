@@ -123,6 +123,7 @@ describe("hello and ping", () => {
         "timeline-edits",
         "agent-fields",
         "phoneDoor",
+        "github-sign-in",
       ],
       app: { name: "whaleshark-server", version },
     };
