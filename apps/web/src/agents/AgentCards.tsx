@@ -8,10 +8,11 @@ import { cx } from "../ui/classes";
 import { cardLook, ChoiceCard, ChoiceCards } from "../ui/ChoiceCard";
 import { agentPreferences, isOff, withSetup } from "./preferences";
 import { states } from "./setup";
-import { SetupActions, setupsOf } from "./SetupActions";
+import { InstallNote, installWords } from "./InstallNote";
+import { InstallState, SetupActions, setupsOf } from "./SetupActions";
 import { SetupDialog, type Selection } from "./SetupDialog";
 
-function stateText(agent: Agent, off: boolean) {
+function stateText(agent: Agent, off: boolean): string {
   if (off) return "Turned off";
   if (agent.state === "unknown") return agent.message ?? states.unknown;
   return states[agent.state];
@@ -21,7 +22,7 @@ function Cards({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2">
       <h3 className="text-small font-semibold">{title}</h3>
-      <div className="grid gap-2.5 @min-[28rem]:grid-cols-2">{children}</div>
+      <div className="grid items-start gap-2.5 @min-[28rem]:grid-cols-2">{children}</div>
     </section>
   );
 }
@@ -61,6 +62,7 @@ export function AgentCards({
   const preferences = useSetting(agentPreferences, true);
   const card = (agent: Agent) => {
     const off = isOff(preferences.value?.agentPreferences, agent.id);
+    const words = installWords(setups, agent, agents);
     const icon = <AgentMark agent={agent.id} size="size-6" />;
     if (canRun(agent) && !off)
       return (
@@ -82,7 +84,11 @@ export function AgentCards({
         {icon}
         <div className="flex min-w-24 flex-1 flex-col">
           <span className="text-ui font-medium wrap-anywhere">{agent.name}</span>
-          <span className="text-small text-muted wrap-anywhere">{stateText(agent, off)}</span>
+          {words ? (
+            <InstallState words={words} />
+          ) : (
+            <span className="text-small text-muted wrap-anywhere">{stateText(agent, off)}</span>
+          )}
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2 empty:hidden">
           {off ? (
@@ -102,9 +108,16 @@ export function AgentCards({
               Turn on
             </Button>
           ) : (
-            <SetupActions agent={agent} setups={setups} select={open} look="single" />
+            <SetupActions
+              agent={agent}
+              agents={agents}
+              setups={setups}
+              select={open}
+              look="single"
+            />
           )}
         </div>
+        <InstallNote agent={agent} setups={setups} className="basis-full" />
       </div>
     );
   };

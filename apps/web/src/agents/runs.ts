@@ -5,7 +5,7 @@ import {
   type SetupKey,
   type SetupRun,
 } from "@whaleshark/protocol";
-import { listAgents } from "../new-session/agents";
+import { listAgents, relistAgents } from "../new-session/agents";
 import {
   type SessionSource,
   type SetupEvent,
@@ -28,6 +28,14 @@ export interface Run {
   sending?: boolean;
   stopping?: boolean;
   error?: string;
+}
+
+/** Why the last install of an agent did not work. An older server gives no reason. */
+export interface InstallFailure {
+  reason?: string;
+  log: string;
+  /** Whether it did not even start. */
+  refused?: boolean;
 }
 
 interface Read {
@@ -60,6 +68,9 @@ export class Setups {
   #version = 0;
   #runs = new Map<string, Run>();
   #starting?: PendingStart;
+  #failures = new Map<string, InstallFailure>();
+  /** Installs that ended, by agent, until the list of agents shows what they did. */
+  #settling = new Map<string, Run>();
   #early = new Map<string, Output>();
   status: "loading" | "ready" | "offline" | "unsupported" | "failed" = "offline";
   error?: string;
@@ -157,6 +168,39 @@ export class Setups {
     );
   }
 
+  /** The agent's install that runs, waits or has just ended. "starting" before the server knows it. */
+  installing(agent: string): Run | "starting" | undefined {
+    const run = this.active().find(
+      ({ summary }) => summary.agent === agent && summary.action === "install",
+    );
+    if (run) return run;
+    const starting = this.#starting?.agent === agent && this.#starting.action === "install";
+    return starting ? "starting" : this.#settling.get(agent);
+  }
+
+  /** The agent whose install the waiting ones wait for. */
+  first() {
+    return this.active().find(({ summary }) => summary.action === "install" && !summary.waiting)
+      ?.summary.agent;
+  }
+
+  installFailure(agent: string) {
+    return this.#failures.get(agent);
+  }
+
+  #installEnded(run: Run) {
+    const { agent, state, reason } = run.summary;
+    if (state === "failed" || state === "timed-out")
+      this.#failures.set(agent, { reason, log: run.text });
+    else this.#failures.delete(agent);
+    this.#settling.set(agent, run);
+    void relistAgents(this.source, true, true).then(() => {
+      if (this.#settling.get(agent) !== run) return;
+      this.#settling.delete(agent);
+      this.#notify();
+    });
+  }
+
   #track(summary: SetupRun) {
     let run = this.#runs.get(summary.id);
     if (!run) {
@@ -204,8 +248,9 @@ export class Setups {
         this.#read?.ended.add(run.id);
         if (this.#starting?.agent !== run.agent && (run.action === "install" || !tracked.owned))
           this.#runs.delete(run.id);
-        listAgents(this.source, true);
-      }
+        if (run.action === "install") this.#installEnded(tracked);
+        else listAgents(this.source, true);
+      } else if (run.action === "install") this.#failures.delete(run.agent);
     } else {
       const parsed = setupEvents["agents.setupOutput"].data.safeParse(event.data);
       if (!parsed.success) return;
@@ -265,8 +310,13 @@ export class Setups {
       this.#runs.delete(run.summary.id);
       reload = true;
     }
-    for (const { text, ...entry } of snapshot) {
+    for (const { text, log, ...entry } of snapshot) {
       if (read.ended.has(entry.id)) continue;
+      if (entry.action === "install" && !this.#failures.get(entry.agent)?.refused) {
+        this.#failures.delete(entry.agent);
+        if (entry.state === "failed" || entry.state === "timed-out")
+          this.#failures.set(entry.agent, { reason: entry.reason, log: log ?? "" });
+      }
       if (entry.state === "running") {
         const run = this.#track(entry);
         if (entry.action === "install") run.text = text ?? "";
@@ -282,7 +332,8 @@ export class Setups {
         }
       }
     }
-    if (reload) listAgents(this.source, true);
+    for (const run of this.active()) this.#failures.delete(run.summary.agent);
+    if (reload) listAgents(this.source, true, true);
   }
 
   #refused(failure: Failure, run?: Run) {
@@ -301,7 +352,7 @@ export class Setups {
       case errorCode.unknownAgent:
       case errorCode.unsupported:
       case errorCode.agentUnavailable:
-        listAgents(this.source, true);
+        listAgents(this.source, true, true);
     }
   }
 
@@ -314,19 +365,31 @@ export class Setups {
     });
     const pending: PendingStart = { agent: params.agent, action: params.action, lost: lose };
     this.#starting = pending;
+    if (params.action === "install") this.#failures.delete(params.agent);
     this.#notify();
     const result = await Promise.race([this.source.setupStart(params), lost]);
     if (!result || this.#starting !== pending)
       return pending.login?.interrupted ? ok(pending.login) : null;
     const known = result.ok && this.#runs.has(result.value.id);
     const run = result.ok ? this.#track(result.value) : undefined;
-    if (run && !known && run.summary.state !== "running") listAgents(this.source, true);
+    if (run && !known && run.summary.state !== "running") {
+      if (run.summary.action === "install") this.#installEnded(run);
+      else listAgents(this.source, true);
+    }
     this.#starting = undefined;
     if (run) {
       run.owned = true;
       run.apiKey = params.apiKey;
     }
-    if (!result.ok) this.#refused(result.failure);
+    if (!result.ok) {
+      if (params.action === "install")
+        this.#failures.set(params.agent, {
+          reason: result.failure.message,
+          log: "",
+          refused: true,
+        });
+      this.#refused(result.failure);
+    }
     this.#early.clear();
     for (const [id, item] of this.#runs) {
       if (item !== run && item.summary.state !== "running") this.#runs.delete(id);

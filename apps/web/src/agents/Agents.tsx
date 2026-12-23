@@ -27,6 +27,7 @@ import { Tabs } from "../ui/Tabs";
 import { SetupDialog, type Selection } from "./SetupDialog";
 import type { Setups } from "./runs";
 import { offers, states } from "./setup";
+import { InstallNote } from "./InstallNote";
 import { SetupActions, setupsOf } from "./SetupActions";
 
 /** The agents of one connection at a time. `inUse` is the connection the person works on. */
@@ -154,7 +155,14 @@ function AgentList({
       off={isOff(preferences.value?.agentPreferences, agent.id)}
       counted={counted}
       onOpen={() => open(agent)}
-      actions={<SetupActions agent={agent} setups={setups} select={select} />}
+      actions={<SetupActions agent={agent} agents={agents} setups={setups} select={select} />}
+      note={
+        <InstallNote
+          agent={agent}
+          setups={setups}
+          className="relative basis-full pl-8.5 empty:hidden"
+        />
+      }
     />
   );
   function content() {
@@ -184,8 +192,9 @@ function AgentList({
             preferences={preferences}
             setups={setups}
             select={select}
-            actions={<SetupActions agent={agent} setups={setups} select={select} />}
+            actions={<SetupActions agent={agent} agents={agents} setups={setups} select={select} />}
           />
+          <InstallNote agent={agent} setups={setups} />
           <AgentDetail agent={agent} preferences={preferences} />
         </div>
       );
@@ -207,7 +216,18 @@ function AgentList({
                 key={agent.id}
                 agent={agent}
                 onOpen={() => open(agent)}
-                actions={<SetupActions agent={agent} setups={setups} select={select} look="card" />}
+                actions={
+                  <SetupActions
+                    agent={agent}
+                    agents={agents}
+                    setups={setups}
+                    select={select}
+                    look="card"
+                  />
+                }
+                note={
+                  <InstallNote agent={agent} setups={setups} className="relative self-stretch" />
+                }
               />
             ))}
           </ul>
@@ -285,19 +305,21 @@ function AgentRow({
   counted,
   onOpen,
   actions,
+  note,
 }: {
   agent: Agent;
   off: boolean;
   counted: boolean;
   onOpen: () => void;
   actions: ReactNode;
+  note: ReactNode;
 }) {
   const missing = agent.state === "missing";
   return (
     <div
       role="group"
       aria-label={agent.name}
-      className="relative flex min-h-13 items-center gap-3 px-3.5 py-2"
+      className="relative flex min-h-13 flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2"
     >
       <AgentMark agent={agent.id} size="size-5.5" />
       <div className={cx("min-w-0 flex-1 wrap-anywhere", off && "text-muted")}>
@@ -319,6 +341,7 @@ function AgentRow({
       )}
       <div className="relative flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
       {!missing && <ChevronRight aria-hidden className="size-4 shrink-0 text-muted" />}
+      {note}
     </div>
   );
 }
@@ -327,10 +350,12 @@ function AgentCard({
   agent,
   onOpen,
   actions,
+  note,
 }: {
   agent: Agent;
   onOpen: () => void;
   actions: ReactNode;
+  note: ReactNode;
 }) {
   return (
     <li className="relative flex flex-col items-center gap-2 rounded-card bg-fill px-3 py-4 text-center">
@@ -339,6 +364,7 @@ function AgentCard({
         {agent.name}
       </AgentLink>
       <div className="relative empty:hidden">{actions}</div>
+      {note}
     </li>
   );
 }

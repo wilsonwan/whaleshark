@@ -11,14 +11,12 @@ import { Revealed } from "../ui/Revealed";
 import { ScrollArea } from "../ui/ScrollArea";
 import { Switch } from "../ui/Switch";
 import { type Run, type Setups } from "./runs";
-import { offers, preview, states, titleFor, unattended, validLine, type Action } from "./setup";
+import { offers, preview, states, titleFor, validLine, type Action } from "./setup";
 
 export interface Selection {
   agent: Agent;
   action: Action;
   run?: Run;
-  /** Why an install did not start. */
-  error?: string;
 }
 
 interface Props {
@@ -32,7 +30,7 @@ interface Props {
   finalFocus?: () => HTMLElement | true;
 }
 
-function Output({ text }: { text: string }) {
+export function Output({ text }: { text: string }) {
   const content = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   useLayoutEffect(() => {
@@ -160,15 +158,8 @@ function Progress({
         <p role="status">The setup result is unavailable.</p>
       ) : running && login && !owned ? (
         !run.interrupted && <p>Signing in on another window or device.</p>
-      ) : summary.waiting ? (
-        <p role="status">Waiting for another installation to finish.</p>
       ) : (
         <>
-          {summary.reason && (
-            <p role="alert" className="text-error wrap-anywhere">
-              {summary.reason}
-            </p>
-          )}
           {(!login || owned) && <Output text={run.text} />}
           {running && owned && login && run.link && (
             <a
@@ -184,17 +175,15 @@ function Progress({
               </span>
             </a>
           )}
-          {running && owned && (login || !unattended(agent)) && (
+          {running && owned && (
             <RunInput run={run} setups={setups} name={agent.name} machine={machine} />
           )}
           {summary.state !== "running" && (
             <div role="status" className="flex flex-col gap-1">
-              {!summary.reason && (
-                <p>
-                  Command: {results[summary.state]}
-                  {summary.exitCode !== null && ` (exit code ${summary.exitCode})`}
-                </p>
-              )}
+              <p>
+                Command: {results[summary.state]}
+                {summary.exitCode !== null && ` (exit code ${summary.exitCode})`}
+              </p>
               {summary.apiKeyFailed && (
                 <p>
                   API key sign-in failed. Check the provider and key, then try signing in again.
@@ -229,13 +218,12 @@ export function SetupDialog(props: Props) {
   const [apiKey, setApiKey] = useState(false);
   const [provider, setProvider] = useState("");
   const [starting, setStarting] = useState(false);
-  const [error, setError] = useState(selection.error);
+  const [error, setError] = useState<string>();
   const [confirm, setConfirm] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
   const current =
     list.status === "listed" ? list.agents.find((item) => item.id === agent.id) : undefined;
-  const before =
-    current && (!run || action === "install") ? preview(agent, action, provider) : null;
+  const before = !run && current ? preview(agent, action, provider) : null;
   const offer = !run && preview(agent, action, "");
   const latest = !run && current && preview(current, action, "");
   const changed =
@@ -245,12 +233,8 @@ export function SetupDialog(props: Props) {
       offer.command !== latest.command ||
       offer.docs !== latest.docs ||
       offer.required !== latest.required);
-  const install = action === "install";
-  const queues = install && unattended(agent);
-  const reason = setups.reason(agent.id, action, queues);
-  const running = run?.summary.state === "running";
-  const controls = running && (run.owned || queues);
-  const again = install && !!before && (!run || !!run.summary.reason);
+  const reason = setups.reason(agent.id, action);
+  const controls = run?.owned && run.summary.state === "running";
   const online = setups.status !== "offline";
   const canLogin =
     run &&
@@ -294,10 +278,7 @@ export function SetupDialog(props: Props) {
     if (!params || !current || starting || expired || reason) return;
     setStarting(true);
     setError(undefined);
-    const result = await setups.start(
-      { ...params, ...((apiKey || added) && { apiKey: true }) },
-      queues,
-    );
+    const result = await setups.start({ ...params, ...((apiKey || added) && { apiKey: true }) });
     if (!result) return select(null);
     setStarting(false);
     if (!methods || result.ok) setProvider("");
@@ -328,13 +309,13 @@ export function SetupDialog(props: Props) {
           <Button ref={cancel} disabled={starting} onClick={close}>
             {run ? "Close" : "Cancel"}
           </Button>
-          {(!run || again) && (
+          {!run && (
             <Button
               variant="primary"
               disabled={starting || expired || !!reason || !before?.params}
               onClick={() => void start()}
             >
-              {install ? "Try again" : "Start"}
+              Start
             </Button>
           )}
           {canLogin && (
@@ -351,7 +332,7 @@ export function SetupDialog(props: Props) {
     >
       {run ? (
         <Progress run={run} setups={setups} agent={agent} machine={machine} />
-      ) : install ? null : before ? (
+      ) : before ? (
         <>
           {!(before.required && methods) && (
             <>
@@ -421,7 +402,7 @@ export function SetupDialog(props: Props) {
           {setups.error} <Button onClick={setups.refresh}>Try again</Button>
         </div>
       )}
-      {error && (!run || install) && (
+      {error && !run && (
         <p role="alert" className="text-error wrap-anywhere">
           {error}
         </p>

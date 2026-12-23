@@ -21,7 +21,8 @@ every app that is connected shows it. With more than one, the next waits for the
 needs Node.js. If the computer has none, or one that is too old, Whaleshark gets one that only Pi
 uses.
 
-If an install fails, it says why. Press **Try again** when you have done what it says.
+If an install fails, it says why. Press **Try again** when you have done what it says. **Details**
+shows the command and what the installer wrote.
 
 Some sign-ins give you a code in the browser. Copy it into the field **Type into**, and press
 **Send**.
