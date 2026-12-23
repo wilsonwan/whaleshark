@@ -255,22 +255,17 @@ class BrowserScreenTest : ShellFixture() {
     }
 
     @Test
-    fun aServerWithoutStreamsAndAnOldWebViewSayWhatToDo() = runTest {
+    fun aServerWithoutStreamsSaysWhatToDo() = runTest {
         enter(features = emptyList())
         compose.onNodeWithText("Update the server.", substring = true).assertExists()
-        pages.usable = false
-        go("5173")
-        tag("browser-notice")
-            .assertTextEquals("Update Android System WebView on this phone to see pages.")
     }
 
     @Test
-    fun aPhoneWithAnOlderAndroidSaysWhichOneItNeeds() = runTest {
-        assertNull(browserNeeds(android = 37))
-        assertEquals("The browser needs Android 17.", browserNeeds(android = 36))
-        pages.needs = browserNeeds(android = 36)
+    fun aPhoneWithoutACurrentWebViewSaysWhatToUpdate() = runTest {
+        val words = "Update Android System WebView on this phone to see pages."
+        pages.needs = browserNeeds()
         enter()
-        compose.onNodeWithText("The browser needs Android 17.").assertExists()
+        compose.onNodeWithText(words).assertExists()
         tag("browser-address").assertDoesNotExist()
         assertTrue(fake.params("ports.list").isEmpty())
         assertControls()

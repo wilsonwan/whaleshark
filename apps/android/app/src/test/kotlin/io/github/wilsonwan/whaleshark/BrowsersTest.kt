@@ -32,7 +32,7 @@ class BrowsersTest {
         mayClose.complete(Unit)
         next.join()
         assertTrue(first.closed)
-        val last = checkNotNull(browsers.open(5000)) as ScriptedPage
+        val last = browsers.open(5000) as ScriptedPage
         assertFalse(last.closed)
         browsers.close(last)
         runCurrent()

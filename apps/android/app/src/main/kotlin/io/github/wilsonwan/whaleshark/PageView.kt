@@ -60,15 +60,15 @@ internal interface PageViews {
     val needs: String?
 
     /**
-     * Returns null when Android System WebView cannot keep a page apart. [stream] connects to the
-     * port of [origin], and [leaving] hears of another address that the page wants to open. Leaves
-     * nothing behind when it fails or is cancelled.
+     * Only for a phone that [needs] nothing. [stream] connects to the port of [origin], and
+     * [leaving] hears of another address that the page wants to open. Leaves nothing behind when it
+     * fails or is cancelled.
      */
     suspend fun open(
         origin: PageOrigin,
         stream: suspend () -> PortStream,
         leaving: (url: String) -> Unit,
-    ): PageView?
+    ): PageView
 }
 
 /** Keeps at most one page open in the whole app, since the way out of a page is set for the app. */
@@ -89,13 +89,13 @@ internal class Browsers(private val views: PageViews, private val scope: Corouti
         stream: suspend () -> PortStream,
         leaving: (url: String) -> Unit,
         taken: () -> Unit,
-    ): PageView? = turn.withLock {
+    ): PageView = turn.withLock {
         open?.let {
             open = null
             it.taken()
             withContext(NonCancellable) { it.view.close() }
         }
-        views.open(origin, stream, leaving)?.also { open = Open(it, taken) }
+        views.open(origin, stream, leaving).also { open = Open(it, taken) }
     }
 
     fun close(view: PageView) {

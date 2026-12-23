@@ -5,6 +5,7 @@ import java.io.InputStream
 import java.util.Properties
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -116,36 +117,66 @@ class ManifestTest {
     }
 
     @Test
-    fun cleartextTrafficIsNotAllowed() {
-        assertEquals(false, allowsCleartext(application, ::xmlResource))
+    fun cleartextTrafficIsAllowedForTwoNamesOnly() {
+        assertEquals(null, widerCleartext(application, ::xmlResource))
+        assertEquals(
+            listOf("src/main/res/xml/network_security.xml"),
+            File("src")
+                .walk()
+                .filter { it.extension == "xml" && "<network-security-config" in it.readText() }
+                .map { it.invariantSeparatorsPath }
+                .toList(),
+        )
     }
 
     @Test
-    fun allowedCleartextTrafficIsCaught() {
-        val permissive =
-            parse(
-                """<network-security-config><domain-config cleartextTrafficPermitted="true"/></network-security-config>"""
-            )
-        val strict =
-            parse(
-                """<network-security-config><base-config cleartextTrafficPermitted="false"/></network-security-config>"""
-            )
-        assertEquals(
-            true,
-            allowsCleartext(application("""android:usesCleartextTraffic="true""""), ::xmlResource),
-        )
-        assertEquals(
-            true,
-            allowsCleartext(
-                application("""android:networkSecurityConfig="@xml/n""""),
-                { permissive },
-            ),
-        )
-        assertEquals(
-            false,
-            allowsCleartext(application("""android:networkSecurityConfig="@xml/n""""), { strict }),
-        )
+    fun widerCleartextTrafficIsCaught() {
+        val here = domain("localhost")
+        val number = domain("127.0.0.1")
+        val both = permitted(here + number)
+        assertEquals(null, wider(both))
+        assertEquals(null, wider("""<base-config cleartextTrafficPermitted="false"/>$both"""))
+        for (config in
+            listOf(
+                """<base-config cleartextTrafficPermitted="true"/>""",
+                """<base-config cleartextTrafficPermitted="true"/>$both""",
+                """<debug-overrides cleartextTrafficPermitted="true"/>$both""",
+                """<domain-config cleartextTrafficPermitted="true"/>""",
+                permitted(here),
+                permitted(here + here),
+                permitted(here + number + domain("10.0.2.2")),
+                permitted(here + domain("127.0.0.2")),
+                permitted(here + domain("127.0.0.1", subdomains = "true")),
+                permitted("$here<domain>127.0.0.1</domain>"),
+                permitted(here + number + permitted(domain("example.com"))),
+                both + permitted(domain("example.com")),
+                "$both<domain-config>${permitted(domain("example.com"))}</domain-config>",
+                """<base-config cleartextTrafficPermitted="@bool/open"/>$both""",
+            )) {
+            assertNotEquals(config, null, wider(config))
+        }
+        for (value in listOf("true", "TRUE", "@bool/open")) {
+            val wide = application("""android:usesCleartextTraffic="$value"""")
+            assertNotEquals(value, null, widerCleartext(wide, ::xmlResource))
+        }
+        val named =
+            """android:networkSecurityConfig="@xml/n" android:usesCleartextTraffic="false""""
+        assertEquals(null, widerCleartext(application(named)) { config(both) })
     }
+
+    private fun domain(name: String, subdomains: String = "false") =
+        """<domain includeSubdomains="$subdomains">$name</domain>"""
+
+    private fun permitted(inside: String) =
+        """<domain-config cleartextTrafficPermitted="true">$inside</domain-config>"""
+
+    private fun config(inside: String) =
+        parse("<network-security-config>$inside</network-security-config>")
+
+    private fun wider(inside: String) =
+        widerCleartext(application("""android:networkSecurityConfig="@xml/n"""")) {
+            config(inside)
+        }
 
     @Test
     fun backupsAreOff() {
@@ -186,13 +217,29 @@ class ManifestTest {
     }
 }
 
-fun allowsCleartext(application: Element, xmlResource: (String) -> Element): Boolean {
-    if (application.getAttributeNS(ANDROID, "usesCleartextTraffic") == "true") return true
+private val namesWithCleartext = listOf("127.0.0.1", "localhost")
+
+/**
+ * What lets plain `http` through beyond exactly [namesWithCleartext], or null. The browser needs
+ * these two for the pages of the person's computer.
+ */
+private fun widerCleartext(application: Element, xmlResource: (String) -> Element): String? {
+    if (application.getAttributeNS(ANDROID, "usesCleartextTraffic") !in setOf("", "false"))
+        return "usesCleartextTraffic"
     val config = application.getAttributeNS(ANDROID, "networkSecurityConfig")
-    if (config.isEmpty()) return false
-    return xmlResource(config).elements().any {
-        it.getAttribute("cleartextTrafficPermitted") == "true"
-    }
+    if (config.isEmpty()) return null
+    val permitting =
+        xmlResource(config).elements().filter {
+            it.getAttribute("cleartextTrafficPermitted") !in setOf("", "false")
+        }
+    return permitting.firstOrNull { it !== permitting.first() || !it.hasOnlyTheTwoNames() }?.tagName
+}
+
+private fun Element.hasOnlyTheTwoNames(): Boolean {
+    val inside = elements().drop(1)
+    return tagName == "domain-config" &&
+        inside.all { it.tagName == "domain" && it.getAttribute("includeSubdomains") == "false" } &&
+        inside.map { it.textContent.trim() }.sorted() == namesWithCleartext
 }
 
 private fun xmlResource(reference: String) =

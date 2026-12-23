@@ -55,7 +55,8 @@ private const val FIND_REFUSED =
       .find((url) => /^http/.test(url.protocol) && url.origin !== location.origin)?.host ?? ""
     """
 
-private fun keepsPagesApart() =
+/** Whether the WebView of this phone can give a page a storage and a way out of its own. */
+internal fun keepsPagesApart() =
     supported() &&
         listOf(
                 WebViewFeature.PROXY_OVERRIDE,
@@ -120,7 +121,7 @@ internal class WebPages(
 ) : PageViews {
     private val turn = Mutex()
 
-    override val needs = browserNeeds()
+    override val needs by lazy(::browserNeeds)
 
     /** Deletes what a page left when the app ended while it was open. */
     suspend fun clean() = turn.withLock {
@@ -135,8 +136,7 @@ internal class WebPages(
         origin: PageOrigin,
         stream: suspend () -> PortStream,
         leaving: (url: String) -> Unit,
-    ): PageView? = turn.withLock {
-        if (!keepsPagesApart()) return null
+    ): PageView = turn.withLock {
         PageRoom.enter(AppWebViews, mark, { PageProxy(origin, scope, open = stream) }) { room ->
             WebPage(context, room.proxy, leaving) { turn.withLock { room.leave() } }
         }
