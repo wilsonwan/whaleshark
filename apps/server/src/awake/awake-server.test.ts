@@ -72,7 +72,7 @@ test("a background job of a session blocks sleep until it ends", async () => {
   const session = await startSession(client);
   await client.client.call("terminals.list", { watch: true });
   const size = { cols: 80, rows: 24 };
-  await client.client.call("terminals.create", { target: { session }, ...size });
+  const plain = await client.client.call("terminals.create", { target: { session }, ...size });
   expect(changes(server)).toEqual([]);
   const { terminal } = await client.client.call("terminals.create", {
     target: { session },
@@ -82,5 +82,6 @@ test("a background job of a session blocks sleep until it ends", async () => {
   await vi.waitFor(() => expect(changes(server)).toEqual(["Sleep blocked"]));
   await client.client.call("terminals.close", { terminal: terminal.id });
   await vi.waitFor(() => expect(changes(server)[1]).toBe("Sleep allowed"));
+  await client.client.call("terminals.close", { terminal: plain.terminal.id });
   await stop(server);
 });
