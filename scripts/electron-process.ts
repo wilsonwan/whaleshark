@@ -17,6 +17,16 @@ export function checkDisplay(
   return { virtual, args: x11 ? ["--ozone-platform=x11"] : [] };
 }
 
+/** The command and arguments that start a program on the display. A virtual one gets its own size. */
+export function onDisplay(
+  program: string,
+  args: string[],
+  display?: CheckDisplay,
+): [command: string, args: string[]] {
+  if (!display?.virtual) return [program, args];
+  return ["xvfb-run", ["-a", "-s", "-screen 0 1280x1024x24", program, ...args]];
+}
+
 export async function runElectron(
   args: string[],
   options: {
@@ -39,11 +49,8 @@ export async function runElectron(
   const group = options.timeoutMs !== undefined && process.platform !== "win32";
   const env = { ...(options.env ?? process.env) };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(
-    options.display?.virtual ? "xvfb-run" : electron,
-    options.display?.virtual ? ["-a", electron, ...electronArgs] : electronArgs,
-    { stdio: "inherit", detached: group, env },
-  );
+  const [command, commandArgs] = onDisplay(electron, electronArgs, options.display);
+  const child = spawn(command, commandArgs, { stdio: "inherit", detached: group, env });
   function stop() {
     if (!child.pid) return;
     try {
