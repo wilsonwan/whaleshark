@@ -1,5 +1,6 @@
+import { AwayBar } from "../composer";
 import { UsageWorkspace } from "../usage";
-import { overlayOpen } from "./overlays";
+import { overlayOpen, useOverlays } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge, type ForgeNavigation } from "../forge";
@@ -437,6 +438,7 @@ export function Shell({
   pages?: DesktopPages;
 }) {
   const { state, window } = useLayout();
+  const { settings } = useOverlays();
   const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
   const [grouping] = useSavedSetting("sidebar.grouping");
   const needsYouListed = needsYouFirst || grouping === "state";
@@ -536,6 +538,7 @@ export function Shell({
           !sidebar && "pl-2",
         )}
       >
+        {settings === null && <AwayBar className="sheet mb-2 bg-sheet" drags={desktop} />}
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"

@@ -18,6 +18,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import { AwayBar } from "../composer";
 import { McpPage } from "../mcp/McpPage";
 import { useSource } from "../sessions";
 import { Button } from "@base-ui/react/button";
@@ -183,6 +184,7 @@ export function SettingsWindow() {
     >
       <SettingsSidebar page={inner?.parent.id ?? page.id} />
       <div className="flex min-w-0 flex-1 flex-col">
+        <AwayBar className="border-b border-line" />
         <div className="relative flex h-11 shrink-0 items-center px-5.5">
           <div className={cx(pageColumn, "flex items-center gap-1.5 pr-8")}>
             {inner && (

@@ -2,6 +2,7 @@ import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
+  useCallback,
   useLayoutEffect,
   useMemo,
   useState,
@@ -17,10 +18,10 @@ import { inSentence } from "../machines/name";
 import { openAddProject } from "../shell/overlays";
 import { activeRecording, dictate, micBusy } from "../composer/dictate";
 import { DeafNotice } from "../composer/DeafNotice";
-import { recordClip, stopRecording, turnIntoText } from "../composer/recording";
+import { recordClip, stopRecording, turnIntoText, useEscapeToCancel } from "../composer/recording";
 import { DictationBar } from "../composer/DictationBar";
 import { useDictationSource } from "../dictation/source";
-import { registerDictation, toggleDictation, type HeldShortcut } from "../dictation/shortcut";
+import { registerDictation, toggleDictation } from "../dictation/shortcut";
 import {
   clearNewSessionAttachments,
   readyFiles,
@@ -31,7 +32,7 @@ import {
 } from "../composer/drafts";
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
-import { MicrophoneButton } from "../composer";
+import { MicrophoneButton, useBox } from "../composer";
 import { MessageField, SendButton } from "../composer/MessageField";
 import { modeName, startingMode } from "../permissions";
 import {
@@ -47,7 +48,7 @@ import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { useOfferedAgents, useListAgentsWhenShown } from "./agents";
 import { pickable, startingProject } from "./choose";
-import { newSessionKey, remember, useMemory } from "./memory";
+import { newMachine, newSessionKey, remember, selectTarget, useMemory } from "./memory";
 import { carriedText, pickedMode, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { chooseTarget, startNewSession } from "./start";
@@ -472,34 +473,31 @@ function NewDictation({
   const voice = useDictationSource();
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
-  const held = useRef<HeldShortcut | undefined>(undefined);
   useLayoutEffect(() => {
     if (disabled) return;
-    return registerDictation(
-      held,
-      () => {
+    return registerDictation({
+      rank: "page",
+      start: () => {
         if (!ready(source.getConnection())) return;
         if (readSavedSetting("dictation.sendRecordings") && hearing.current)
-          return recordClip(draft, voice, source);
+          return recordClip(draft, voice, source, newSessionKey);
         if (!field.current) return;
         field.current.focus();
         dictate(draft, speech(), voice, source, newSessionKey, field.current, { project, agent });
       },
-      () => {
+      listening: () => {
         const kind = draft.read().dictation?.kind;
         return kind === "listening" || kind === "recording";
       },
-      () => stopRecording(draft, "finish"),
-      () => stopRecording(draft, "cancel"),
-    );
+      finish: () => stopRecording(draft, "finish"),
+    });
   }, [draft, voice, speech, source, disabled, field, project, agent]);
-  useLayoutEffect(
-    () => () => {
-      held.current = undefined;
-      stopRecording(draft, "cancel");
-    },
-    [draft, disabled],
-  );
+  const { machineId } = source;
+  const openMachine = useCallback(() => {
+    if (machineId && machineId !== newMachine()) selectTarget(machineId);
+  }, [machineId]);
+  useBox(draft, field, openMachine);
+  useEscapeToCancel(draft);
   return (
     <MicrophoneButton
       bar={draft.read().dictation}

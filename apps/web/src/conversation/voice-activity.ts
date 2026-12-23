@@ -32,12 +32,6 @@ export function rms(samples: Int16Array): number {
   return Math.sqrt(sum / samples.length) / 32768;
 }
 
-/** A level for a meter, from 0 at -60 dBFS or below to 1 at full scale. */
-export function meterLevel(level: number): number {
-  if (level <= 0) return 0;
-  return Math.min(1, Math.max(0, (20 * Math.log10(level) + 60) / 60));
-}
-
 /**
   Finds where speech starts and ends in 16 kHz audio. Time is counted in samples, so the result
   depends only on the audio. In strict mode, used while the app's own voice may be heard, speech

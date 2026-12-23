@@ -1,18 +1,14 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { useConversationSession } from "../conversation";
-import {
-  registerDictation,
-  useDictationSource,
-  useSessionSpeechTarget,
-  type HeldShortcut,
-} from "../dictation";
+import { registerDictation, useDictationSource, useSessionSpeechTarget } from "../dictation";
 import { useSource } from "../sessions";
 import { cx, disabledLook, fieldLook } from "../ui/classes";
 import { activeRecording, dictate } from "./dictate";
 import { DictationBar } from "./DictationBar";
 import type { Draft } from "./drafts";
 import { MicrophoneButton } from "./MicrophoneButton";
-import { stopRecording } from "./recording";
+import { useBox } from "./ongoing";
+import { stopRecording, useEscapeToCancel } from "./recording";
 
 /**
   A field for a short text, with the message box's microphone in it. While the focus is in it,
@@ -26,6 +22,7 @@ export function DictatedField({
   placeholder,
   disabled,
   onEnter,
+  onOpen,
 }: {
   draft: Draft;
   session: string;
@@ -34,11 +31,12 @@ export function DictatedField({
   placeholder: string;
   disabled: boolean;
   onEnter: () => void;
+  /** Brings the field into view when it is folded away. */
+  onOpen: () => void;
 }) {
   const { text, dictation, insertion } = useSyncExternalStore(draft.subscribe, draft.read);
   const field = useRef<HTMLTextAreaElement>(null);
   const [focused, setFocused] = useState(false);
-  const held = useRef<HeldShortcut | undefined>(undefined);
   const source = useSource();
   const voice = useDictationSource();
   const speech = useSessionSpeechTarget();
@@ -56,16 +54,15 @@ export function DictatedField({
   });
   useLayoutEffect(() => {
     if (!focused) return;
-    return registerDictation(
-      held,
-      () => latest.current(),
-      () => draft.read().dictation?.kind === "listening",
-      () => stopRecording(draft, "finish"),
-      () => stopRecording(draft, "cancel"),
-      true,
-    );
+    return registerDictation({
+      rank: "focused",
+      start: () => latest.current(),
+      listening: () => draft.read().dictation?.kind === "listening",
+      finish: () => stopRecording(draft, "finish"),
+    });
   }, [draft, focused]);
-  useLayoutEffect(() => () => stopRecording(draft, "finish"), [draft]);
+  useBox(draft, field, onOpen);
+  useEscapeToCancel(draft, focused);
   useLayoutEffect(() => {
     if (insertion) field.current?.setSelectionRange(insertion.caret, insertion.caret);
   }, [insertion]);

@@ -6,7 +6,6 @@ import { AudioLines, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import {
-  type HeldShortcut,
   registerDictation,
   toggleDictation,
   useDictationSource,
@@ -14,9 +13,10 @@ import {
 } from "../dictation";
 import { useNoticeMachine } from "../machines/name";
 import { activeRecording, dictate, finishBeforeSend, micBusy } from "./dictate";
+import { useBox } from "./ongoing";
 import { useHearing } from "./hearing";
 import { DeafNotice } from "./DeafNotice";
-import { recordClip, stopRecording, turnIntoText } from "./recording";
+import { recordClip, stopRecording, turnIntoText, useEscapeToCancel } from "./recording";
 import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
 import { agentRunning, openedSession } from "../sessions/current";
@@ -97,7 +97,6 @@ export function Composer({
   const archived = session.archivedAt !== null;
   const active = activeRecording(draft);
   const sending = !!active?.send;
-  const held = useRef<HeldShortcut | undefined>(undefined);
   const agentCapabilities = useCapabilities(source, session.agent);
   const hearing = useHearing(source, session.agent, session.model, agentCapabilities);
   const capabilities = { ...agentCapabilities, audio: hearing.hears };
@@ -107,32 +106,26 @@ export function Composer({
   hears.current = hearing.hears;
   useLayoutEffect(() => {
     if (archived || offline) return;
-    return registerDictation(
-      held,
-      () => {
+    return registerDictation({
+      rank: "page",
+      start: () => {
         if (conversationSession() === id) return;
         if (readSavedSetting("dictation.sendRecordings") && hears.current)
-          return recordClip(draft, voice, source);
+          return recordClip(draft, voice, source, id);
         if (field.current) {
           field.current.focus();
           dictate(draft, speech(), voice, source, id, field.current);
         }
       },
-      () => {
+      listening: () => {
         const kind = draft.read().dictation?.kind;
         return kind === "listening" || kind === "recording";
       },
-      () => stopRecording(draft, "finish"),
-      () => stopRecording(draft, "cancel"),
-    );
+      finish: () => stopRecording(draft, "finish"),
+    });
   }, [draft, voice, speech, source, id, archived, offline]);
-  useLayoutEffect(
-    () => () => {
-      held.current = undefined;
-      stopRecording(draft, "finish");
-    },
-    [draft],
-  );
+  useBox(draft, field);
+  useEscapeToCancel(draft);
   const running = agentRunning(session);
   const conversing = useConversationSession() === id;
   const startConversation = useStartConversation(session);

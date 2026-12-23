@@ -172,6 +172,7 @@ export class Draft {
   #stored: string | null = null;
   #saved = "null";
   #project: string | undefined;
+  #dropped = false;
 
   constructor(place?: Place) {
     this.#place = place;
@@ -191,6 +192,12 @@ export class Draft {
   /** Saves nothing from here on. */
   detach() {
     this.#place = undefined;
+    this.#dropped = true;
+  }
+
+  /** Whether its session was deleted. */
+  get dropped() {
+    return this.#dropped;
   }
 
   get project() {

@@ -236,6 +236,7 @@ function QuestionView({
   disabled,
   onChoose,
   onEnter,
+  onOpen,
 }: {
   question: Question;
   chosen: readonly number[];
@@ -244,6 +245,7 @@ function QuestionView({
   disabled: boolean;
   onChoose: (options: readonly number[]) => void;
   onEnter: () => void;
+  onOpen: () => void;
 }) {
   const textId = useId();
   const options = question.options.map((option, index) => ({
@@ -298,6 +300,7 @@ function QuestionView({
           placeholder={options.length ? "Or write your own answer" : "Your answer"}
           disabled={disabled}
           onEnter={onEnter}
+          onOpen={onOpen}
         />
       ) : null}
     </div>
@@ -317,9 +320,8 @@ function QuestionAsk({
   fields: readonly Draft[];
 }) {
   const { chosen } = answering.read();
-  const recording = fields.find(activeRecording);
   const complete = questions.every(
-    (_, index) => isAnswered(chosen[index], fields[index]!) || fields[index] === recording,
+    (_, index) => isAnswered(chosen[index], fields[index]!) || activeRecording(fields[index]!),
   );
   const send = () => {
     if (!complete || reply.busy) return;
@@ -335,8 +337,12 @@ function QuestionAsk({
       });
       reply.send("send", { kind: "question", answers });
     };
-    if (recording) finishBeforeSend(recording, session.agent, deliver);
-    else deliver();
+    const deliverOnceWritten = () => {
+      const recording = fields.find(activeRecording);
+      if (recording) finishBeforeSend(recording, session.agent, deliverOnceWritten);
+      else deliver();
+    };
+    deliverOnceWritten();
   };
   return parts(
     <div className="flex min-w-0 flex-col gap-5">
@@ -350,6 +356,7 @@ function QuestionAsk({
           disabled={reply.busy}
           onChoose={(options) => answering.choose(question, index, options)}
           onEnter={send}
+          onOpen={() => answering.update({ open: true })}
         />
       ))}
     </div>,
