@@ -9,14 +9,7 @@ export {
   speedShown,
   steps,
 } from "./measures";
-export {
-  finishOngoing,
-  forgetOngoing,
-  meterLevel,
-  startOngoing,
-  usedHere,
-  useOngoingLevel,
-} from "./ongoing";
+export { finishOngoing, forgetOngoing, ongoingSound, startOngoing, usedHere } from "./ongoing";
 export { movedSpeech, recordingsTurnedOn } from "./moved";
 export {
   type SpeechTarget,
@@ -24,6 +17,7 @@ export {
   useSpeechMachines,
   useSpeechTarget,
 } from "./place";
+export { createSoundFeed, useUnheard } from "./sound";
 export { registerDictation, toggleDictation } from "./shortcut";
 export {
   type DictationSource,

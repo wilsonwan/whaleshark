@@ -297,7 +297,7 @@ describe("sending", () => {
     expect(newSessionView()).toBeNull();
     const added = source.getState()!.sessions[0]!;
     await waitFor(() => expect(document.activeElement).toBe(field()));
-    expect(field().placeholder).toBe("Send a message");
+    expect(field().placeholder).toBe("Message Agent a");
     expect(
       within(screen.getByRole("region", { name: "Conversation" })).getByRole("article", {
         name: "You",

@@ -18,14 +18,20 @@ import { Revealed } from "../ui/Revealed";
 import { AttachmentChips } from "./AttachmentChips";
 import { KeyDialog, type PastedKey } from "./KeyDialog";
 import { addFiles } from "./attachments";
+import { ongoingSound, useUnheard } from "../dictation";
+import { activeRecording, hearsMicrophone } from "./dictate";
 import type { Draft } from "./drafts";
+import { LiveWords, useLiveWords } from "./LiveWords";
 import { useSuggestions } from "./Suggestions";
 import { registerComposer } from "./focus";
 import { SavedPrompts } from "./SavedPrompts";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useAppearance } from "../theme";
+import { cx } from "../ui/classes";
 
 export const composerColumn = "conversation-column mx-auto w-full shrink-0 px-[16px]";
+
+const typeLook = "py-1 text-prose";
 
 export type SendLabel = "Send" | "Send now" | "Send when done";
 
@@ -68,7 +74,12 @@ export function SendButton({
         disabled={disabled || !!reason || finishing}
         aria-description={reason}
         focusableWhenDisabled={!!reason}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition-colors not-data-disabled:hover:bg-accent-hover disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
+        className={cx(
+          "flex size-8 shrink-0 items-center justify-center rounded-full transition-colors data-disabled:cursor-default [&_svg]:size-4 [&_svg]:stroke-[2]",
+          (disabled || reason) && !finishing
+            ? "bg-control text-subtle"
+            : "bg-accent text-accent-fg not-data-disabled:hover:bg-accent-hover data-disabled:opacity-45",
+        )}
       >
         {finishing ? <Clock aria-hidden /> : <ArrowUp aria-hidden />}
       </BaseButton>
@@ -138,7 +149,10 @@ export function MessageField({
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
   const source = useSource();
-  const { chips, taking, failure, insertion, quote } = draft.read();
+  const { chips, taking, failure, insertion, quote, dictation } = draft.read();
+  const preview = activeRecording(draft)?.preview;
+  const hears = hearsMicrophone(dictation);
+  const unheard = useUnheard(ongoingSound, hears);
   const restore = useRef<typeof insertion>(undefined);
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -204,7 +218,9 @@ export function MessageField({
       element.setSelectionRange(insertion.caret, insertion.caret);
       element.scrollTop = insertion.scroll;
     }
-  }, [field, value, insertion]);
+  }, [field, value, preview, insertion]);
+
+  const words = useLiveWords(field, { text: value, insertion, dictation });
 
   useLayoutEffect(() => {
     const at = caret.current;
@@ -268,7 +284,7 @@ export function MessageField({
     <div className="flex flex-col gap-1.5">
       {suggestions.list}
       <div
-        className={`focus-within:composer-surface flex flex-col gap-1 rounded-sheet border bg-fill p-1.5 ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
+        className={`focus-within:composer-surface @container flex flex-col gap-1 rounded-sheet border bg-fill p-1.5 ${dragging || hears ? "border-accent" : "border-line-strong focus-within:border-accent"}`}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
@@ -326,7 +342,8 @@ export function MessageField({
               predicted ? `Suggested: ${predicted.text}. Tab puts it here.` : undefined
             }
             rows={1}
-            value={value}
+            value={words.value}
+            onScroll={words.onScroll}
             readOnly={readOnly}
             maxLength={maxMessageLength * 2}
             {...suggestions.props}
@@ -350,8 +367,15 @@ export function MessageField({
               });
             }}
             onKeyDown={onKeyDown}
-            className="max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-prose text-primary outline-none placeholder:text-subtle"
+            className={`max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent outline-none placeholder:text-subtle ${typeLook} ${words.live ? "text-transparent" : "text-primary"}`}
           />
+          {words.live && (
+            <LiveWords
+              live={words.live}
+              mirror={words.mirror}
+              className={`mx-2 mt-1 ${typeLook}`}
+            />
+          )}
           {predicted && (
             <div
               data-testid="prediction"
@@ -374,6 +398,11 @@ export function MessageField({
             </div>
           )}
         </div>
+        {unheard && (
+          <p aria-hidden className="px-2 text-small text-muted @xl:hidden">
+            {unheard}
+          </p>
+        )}
         <div className="flex min-w-0 items-center gap-1">
           {canAttach && (
             <input
@@ -420,8 +449,19 @@ export function MessageField({
             stored={(name) => insertPasted("$" + name)}
             cancel={() => setPastedKey(null)}
           />
+          {unheard && (
+            <span
+              aria-hidden
+              className="hidden min-w-64 flex-1 truncate px-1 text-small text-muted @xl:block"
+            >
+              {unheard}
+            </span>
+          )}
           <div className="ml-auto flex min-w-0 items-center gap-1">{action}</div>
         </div>
+      </div>
+      <div aria-live="polite" className="sr-only">
+        {unheard}
       </div>
       <div aria-live="polite" aria-relevant="additions" className="sr-only">
         {chips.map(

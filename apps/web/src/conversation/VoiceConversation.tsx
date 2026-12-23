@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
-import { finishOngoing } from "../dictation";
+import { finishOngoing, useUnheard } from "../dictation";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictationSource, type DictationSource } from "../dictation/source";
 import { useReadAloud, useVoice, type VoiceRequest } from "../read-aloud";
@@ -19,7 +19,7 @@ import { worktreeBlock } from "../composer/worktree-block";
 import { getModelSetting } from "../settings/reveal";
 import { openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
-import { LevelMeter } from "../ui/LevelMeter";
+import { SoundBars, type SoundFeed } from "../ui/SoundBars";
 import { begin as beginActivity } from "../update/current";
 import {
   createConversation,
@@ -67,7 +67,6 @@ const endedState: ConversationState = {
   muted: false,
   paused: false,
   ended: true,
-  level: 0,
   note: null,
 };
 
@@ -359,6 +358,16 @@ export function ConversationPanel({
   );
 }
 
+function Hearing({ feed, noted }: { feed: SoundFeed; noted: boolean }) {
+  const unheard = useUnheard(feed, true);
+  return (
+    <>
+      <SoundBars feed={feed} />
+      {unheard && !noted && <span className="min-w-0 truncate text-muted">{unheard}</span>}
+    </>
+  );
+}
+
 function Panel({
   state,
   conversation,
@@ -379,9 +388,11 @@ function Panel({
     >
       <span aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2">
         <span className="shrink-0 font-medium">{label}</span>
-        {state.phase === "listening" && !state.paused && !state.muted && !state.ended && (
-          <LevelMeter level={state.level} />
-        )}
+        {conversation &&
+          state.phase === "listening" &&
+          !state.paused &&
+          !state.muted &&
+          !state.ended && <Hearing feed={conversation.sound} noted={!!state.note} />}
         {state.muted && !state.ended && <span className="text-muted">Muted</span>}
         {state.note && (
           <span

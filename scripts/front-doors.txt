@@ -245,7 +245,6 @@ dictation/server-source.ts <- machines/workspace.ts
 dictation/shortcut.ts <- commands/registry.ts
 dictation/shortcut.ts <- new-session/NewSessionView.tsx
 dictation/source.ts <- App.tsx
-dictation/source.ts <- composer/DictationBar.tsx
 dictation/source.ts <- composer/Suggestion.tsx
 dictation/source.ts <- composer/dictate.ts
 dictation/source.ts <- composer/learning.ts

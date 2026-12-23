@@ -16,7 +16,7 @@ import type { Draft, Insertion } from "./drafts";
 import { movedSpeech, usedHere } from "../dictation";
 import { startInBox } from "./ongoing";
 
-interface Active {
+export interface Active {
   kind: "listening" | "transcribing";
   recording: Recording;
   prepend: (text: string, spans: readonly Span[]) => Insertion | undefined;
@@ -30,6 +30,10 @@ interface Active {
   /** Where speech goes now, after another device changed it. */
   moved?: string;
   preview?: { committed: string; tentative: string };
+  /** The text it started in and the part of it that the words replace. */
+  selection: { text: string; start: number; end: number };
+  /** Whether words of it are in the text. */
+  written?: boolean;
   send?: { agent: string; run: () => void };
 }
 
@@ -63,6 +67,12 @@ export const micBusy = (bar: Bar | undefined) =>
   bar?.kind === "transcribing" ||
   bar?.kind === "recording" ||
   bar?.kind === "downloading";
+
+/** Whether the microphone is on for the draft, and not only a recording made before. */
+export const hearsMicrophone = (
+  bar: Bar | undefined,
+): bar is Extract<Bar, { kind: "listening" | "recording" }> =>
+  bar?.kind === "listening" || bar?.kind === "recording";
 
 export function activeRecording(draft: Draft) {
   const { dictation } = draft.read();
@@ -318,7 +328,7 @@ export function dictate(
       false,
     );
     draft.update({ text: expected, insertion, spans: [...moved, ...inserted].slice(-spanLimit) });
-    if (!revised) update({ preview: undefined });
+    update({ written: true, ...(!revised && { preview: undefined }) });
   };
 
   const projectId = project && (sessions.forMachine ? splitId(project)!.id : project);
@@ -413,6 +423,7 @@ export function dictate(
       source,
       model: label,
       since: Date.now(),
+      selection: { text, start: field.selectionStart, end: field.selectionEnd },
       ...(replay && { replay: true }),
       ...(moved && { moved }),
     },

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 import { chunks, hush, joined, voice } from "../test/sound";
-import { meterLevel } from "../dictation";
 import { createVoiceActivity, rms, type VoiceEvent } from "./voice-activity";
 
 const options = { pauseMs: 800, startMs: 160, strictStartMs: 400 };
@@ -59,11 +58,7 @@ describe("voice activity", () => {
     ).toEqual(["start", "end"]);
   });
 
-  test("levels", () => {
+  test("no samples have no loudness", () => {
     expect(rms(new Int16Array(0))).toBe(0);
-    expect(meterLevel(0)).toBe(0);
-    expect(meterLevel(0.001)).toBe(0);
-    expect(meterLevel(1)).toBe(1);
-    expect(meterLevel(0.1)).toBeCloseTo(2 / 3);
   });
 });

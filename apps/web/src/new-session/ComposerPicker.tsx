@@ -347,7 +347,7 @@ export function ComposerPicker({
           .concat(limitedMode ? `, ${modeName(limitedMode)}` : "")}
         title={provider ? `${displayTitle} · ${provider}` : undefined}
         className={cx(
-          "ml-auto flex min-w-0 max-w-full items-center gap-1.5",
+          "ml-auto flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden",
           filled
             ? "h-8.5 rounded-full bg-control px-3.5 text-ui hover:bg-control-hover data-popup-open:bg-control-hover"
             : "h-7 rounded-row px-2 text-small hover:bg-hover data-popup-open:bg-hover",

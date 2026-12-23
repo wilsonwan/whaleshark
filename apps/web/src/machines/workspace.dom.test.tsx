@@ -98,8 +98,8 @@ test("the palette limits the sidebar to one connection without leaving a convers
   expect(row(build + "/s02")).toBeTruthy();
   expect(getHistory()).toBe(history);
   expect(cancel).not.toHaveBeenCalled();
-  expect(button("Dictate").getAttribute("aria-pressed")).toBe("true");
-  await user.click(button("Dictate"));
+  expect(button("Stop dictation")).toBeTruthy();
+  await user.click(button("Stop dictation"));
   expect(await search(user, "show sessions from")).toEqual([
     "Show sessions from all connections",
     "Show sessions from build-linux",
@@ -199,7 +199,7 @@ test("a link loss keeps a conversation to write in that Enter leaves alone, and 
   });
   await screen.findByText("Forge is not connected");
   await waitFor(() => expect(row(key)?.textContent).toContain("reconnecting (last known state)"));
-  const field = screen.getByPlaceholderText<HTMLTextAreaElement>("Send a message");
+  const field = screen.getByPlaceholderText<HTMLTextAreaElement>(/^Message /);
   await user.type(field, "goes on");
   fireEvent.keyDown(field, { key: "Enter" });
   expect(button("Send").getAttribute("aria-description")).toBe("Forge is not connected");

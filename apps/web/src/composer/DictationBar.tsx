@@ -1,27 +1,15 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { downloadPercent, formatSize } from "../dictation/display";
-import { useDictationOf, useDictationSource } from "../dictation/source";
 import { openSettings } from "../shell/overlays";
-import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import type { Bar } from "./dictate";
+import type { Draft } from "./drafts";
+import { useModelLoading } from "./model-loading";
 
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const seconds = Math.floor((now - since) / 1000);
-  return (
-    <Badge>
-      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
-    </Badge>
-  );
-}
+const plain = (text: string) => text.replace(/\p{Cc}/gu, " ");
 
-function line(bar: Bar, loading: boolean) {
+function line(bar: Bar): string | undefined {
   switch (bar.kind) {
     case "downloading": {
       const { name, download, bytes } = bar.model;
@@ -31,82 +19,98 @@ function line(bar: Bar, loading: boolean) {
       return `Downloading ${name}: ${progress}% of ${formatSize(size)}`;
     }
     case "listening":
-      return loading ? `Loading ${bar.model}…` : `Listening · ${bar.model} · ${bar.machine}`;
     case "transcribing":
-      return `Transcribing… · ${bar.model}`;
+      return bar.notice;
     case "recording":
-      return "Recording to send as it is";
+      return undefined;
     default:
       return bar.message;
   }
 }
 
-export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void }) {
-  const active = bar?.kind === "listening" || bar?.kind === "transcribing" ? bar : undefined;
-  const own = useDictationSource();
-  const status = useDictationOf(active?.source ?? own);
-  const engine = status.status === "available" && status.state.engine.state;
-  const loading = engine === "starting" || engine === "loading";
-  const moved = active?.moved ?? (bar?.kind === "recording" ? bar.moved : undefined);
-  const preview = active?.preview;
-  const failure = bar?.kind === "downloading" ? bar.failure?.replace(/\p{Cc}/gu, " ") : undefined;
-  const message = bar ? line(bar, loading).replace(/\p{Cc}/gu, " ") : "";
+function spoken(bar: Bar, loading: boolean): string {
+  switch (bar.kind) {
+    case "listening":
+      if (bar.replay) return "Turning the recording into text";
+      return loading ? "Loading the model. Dictation listens." : "Dictation listens";
+    case "transcribing":
+      return "Dictation stopped listening and writes the last words";
+    case "recording":
+      return "Recording";
+    case "downloading":
+      return bar.failure ?? `Downloading ${bar.model.name}`;
+    default:
+      return bar.message;
+  }
+}
+
+const endings: Partial<Record<Bar["kind"], string>> = {
+  listening: "Dictation ended",
+  transcribing: "Dictation ended",
+  recording: "Recording ended",
+};
+
+/** What was said last of the draft, so that the end of a dictation can be said. */
+function useSpoken(draft: Draft, bar: Bar | undefined): string {
+  const loading = useModelLoading(bar);
+  const [last, setLast] = useState({ draft, kind: bar?.kind });
+  if (last.draft !== draft || (bar && last.kind !== bar.kind)) setLast({ draft, kind: bar?.kind });
+  if (bar) return plain(spoken(bar, loading));
+  return (last.draft === draft && last.kind && endings[last.kind]) || "";
+}
+
+/** The row over a box for what a person must read or decide about its dictation. */
+export function DictationBar({ draft, bar }: { draft: Draft; bar?: Bar }) {
+  const said = useSpoken(draft, bar);
+  const running =
+    bar?.kind === "listening" || bar?.kind === "transcribing" || bar?.kind === "recording";
+  const moved = running ? bar.moved : undefined;
+  const message = bar && line(bar);
+  const failure = bar?.kind === "downloading" ? bar.failure : undefined;
   return (
     <>
       <div aria-live="polite" className="sr-only">
-        {bar?.kind === "downloading" ? (failure ?? `Downloading ${bar.model.name}`) : message}
+        {said}
       </div>
-      {bar && (
+      {bar && (message || moved) && (
         <section aria-label="Dictation" className="box-row flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <span
-              className={
-                bar.kind === "error" ? "flex-1 wrap-anywhere text-error" : "flex-1 wrap-anywhere"
-              }
-            >
-              <Revealed text={message} />
-            </span>
-            {bar.kind === "error" && bar.connect && (
-              <Button variant="primary" onClick={bar.connect}>
-                Connect
-              </Button>
-            )}
-            {bar.kind === "missing" && (
-              <Button variant="primary" onClick={bar.download}>
-                Download
-              </Button>
-            )}
-            {(bar.kind === "error" || bar.kind === "missing") && bar.choose ? (
-              <Button onClick={() => openSettings("dictation")}>Choose another</Button>
-            ) : (
-              bar.kind === "error" &&
-              bar.code && (
-                <Button onClick={() => openSettings("dictation")}>Dictation settings</Button>
-              )
-            )}
-            {bar.kind === "listening" && !loading && <Elapsed since={bar.since} />}
-            {bar.kind === "recording" && (
-              <>
-                <Elapsed since={bar.since} />
-                <Button onClick={bar.stop}>Stop</Button>
-              </>
-            )}
-            {bar.kind === "listening" && (
-              <Button onClick={() => bar.recording.finish()}>Stop</Button>
-            )}
-            {active ? (
-              <Button onClick={active.recording.cancel}>Cancel</Button>
-            ) : bar.kind === "recording" ? (
-              <Button onClick={bar.cancel}>Cancel</Button>
-            ) : bar.kind === "downloading" ? (
-              <Button onClick={bar.cancel}>Cancel</Button>
-            ) : (
-              <Button onClick={dismiss}>Dismiss</Button>
-            )}
-          </div>
-          <div aria-live="polite" className="wrap-anywhere empty:hidden">
-            {active?.notice}
-          </div>
+          {message && (
+            <div className="flex items-center gap-2">
+              <span
+                aria-live={running ? "polite" : undefined}
+                className={
+                  bar.kind === "error" ? "flex-1 wrap-anywhere text-error" : "flex-1 wrap-anywhere"
+                }
+              >
+                <Revealed text={plain(message)} />
+              </span>
+              {bar.kind === "error" && bar.connect && (
+                <Button variant="primary" onClick={bar.connect}>
+                  Connect
+                </Button>
+              )}
+              {bar.kind === "missing" && (
+                <Button variant="primary" onClick={bar.download}>
+                  Download
+                </Button>
+              )}
+              {(bar.kind === "error" || bar.kind === "missing") && bar.choose ? (
+                <Button onClick={() => openSettings("dictation")}>Choose another</Button>
+              ) : (
+                bar.kind === "error" &&
+                bar.code && (
+                  <Button onClick={() => openSettings("dictation")}>Dictation settings</Button>
+                )
+              )}
+              {bar.kind === "downloading" ? (
+                <Button onClick={bar.cancel}>Cancel</Button>
+              ) : (
+                !running && (
+                  <Button onClick={() => draft.update({ dictation: undefined })}>Dismiss</Button>
+                )
+              )}
+            </div>
+          )}
           {moved && (
             <div role="status" className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 flex-1 wrap-anywhere">
@@ -122,16 +126,7 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
           )}
           {failure && (
             <div className="wrap-anywhere text-error">
-              <Revealed text={failure} />
-            </div>
-          )}
-          {preview && (
-            <div role="group" aria-label="Live text" className="wrap-anywhere">
-              <Badge>Live text</Badge>{" "}
-              <Revealed text={preview.committed.replace(/\p{Cc}/gu, " ")} />
-              <span className="text-subtle">
-                <Revealed text={preview.tentative.replace(/\p{Cc}/gu, " ")} />
-              </span>
+              <Revealed text={plain(failure)} />
             </div>
           )}
         </section>
