@@ -34,6 +34,47 @@ export function forcedOptions(
   ];
 }
 
+/** How a connection from the list is trusted and signed in to, instead of by the person's files. */
+export interface Trust {
+  /** A file with the pinned host keys, under the name `alias`. */
+  knownHosts: string;
+  alias: string;
+  /** The app's own private key. */
+  identity?: string;
+}
+
+/** A path as a value in an option of `ssh`, which reads quotes, backslashes and `%`. */
+export function optionPath(path: string, platform: Platform = linux): string {
+  const plain = platform.sshMultiplexing ? path : path.replaceAll("\\", "/");
+  return `"${plain.replace(/[\\"]/g, "\\$&").replaceAll("%", "%%")}"`;
+}
+
+/** `ssh` keeps the first value it gets for an option, so these come before every other. */
+function trustOptions({ knownHosts, alias, identity }: Trust, platform: Platform): string[] {
+  const settings = [
+    "StrictHostKeyChecking=yes",
+    `UserKnownHostsFile=${optionPath(knownHosts, platform)}`,
+    "GlobalKnownHostsFile=none",
+    "KnownHostsCommand=none",
+    `HostKeyAlias=${alias}`,
+    "CheckHostIP=no",
+    "NoHostAuthenticationForLocalhost=no",
+    "UpdateHostKeys=no",
+    "VerifyHostKeyDNS=no",
+    ...(identity === undefined
+      ? []
+      : [
+          `IdentityFile=${optionPath(identity, platform)}`,
+          "IdentitiesOnly=yes",
+          "IdentityAgent=none",
+        ]),
+  ];
+  return [
+    ...(identity === undefined ? [] : ["-F", "none"]),
+    ...settings.flatMap((setting) => ["-o", setting]),
+  ];
+}
+
 export type CommandResult = { ok: true; args: string[] } | { ok: false; message: string };
 
 export function sshArguments(
@@ -45,6 +86,9 @@ export function sshArguments(
     person?: boolean;
     home?: string;
     extraArgs?: readonly string[];
+    trust?: Trust;
+    /** What to run there, instead of attaching to the server. */
+    command?: string;
   } = {},
 ): CommandResult {
   const platform = options.platform ?? linux;
@@ -57,7 +101,8 @@ export function sshArguments(
   return {
     ok: true,
     args: [
-      ...(options.extraArgs ?? []),
+      ...(options.trust?.identity === undefined ? (options.extraArgs ?? []) : []),
+      ...(options.trust ? trustOptions(options.trust, platform) : []),
       ...forcedOptions(
         platform.sshMultiplexing ? controlPath : undefined,
         options.setup !== "client" && options.person,
@@ -75,7 +120,7 @@ export function sshArguments(
           ]),
       "--",
       sshHost(host),
-      options.setup ? "sh -s" : remoteCommand,
+      options.command ?? (options.setup ? "sh -s" : remoteCommand),
     ],
   };
 }

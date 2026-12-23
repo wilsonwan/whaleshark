@@ -1,5 +1,6 @@
 import {
   compareStamps,
+  computerOfSetting,
   isForEveryDevice,
   isLowest,
   isTooFarAhead,
@@ -219,7 +220,8 @@ export function createSync(kept: Kept, storage: () => Storage) {
         if (!isForEveryDevice(name, value)) continue;
         if (!isNewer({ name, value, stamp })) continue;
         const isOfServer = splitServerSettingName(name) !== undefined;
-        if (isJoining && !isOfServer) joined.takes(name, { value, stamp });
+        const isChoice = !isOfServer && computerOfSetting(name) === undefined;
+        if (isJoining && isChoice) joined.takes(name, { value, stamp });
         kept.write(name, value, isOfServer && isLowest(stamp) ? kept.firstMet() : stamp);
       }
       if (isJoining) joined.finish();

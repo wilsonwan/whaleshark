@@ -84,10 +84,12 @@ export function attemptResults(
                   `The host key of ${machine.name} is not known.`,
                   "Press Connect to check the host key and accept it.",
                 )
-              : failed(
-                  `The host key of ${machine.name} has changed.`,
-                  "If you know why it changed, remove the old key from your known_hosts file in a terminal, then try again.",
-                ),
+              : state.reason === "not-listed"
+                ? failed(state.message, "Remove this connection if you do not know why.")
+                : failed(
+                    `The host key of ${machine.name} has changed.`,
+                    "If you know why it changed, remove the old key from your known_hosts file in a terminal, then try again.",
+                  ),
       };
     case "not-installed":
       return {

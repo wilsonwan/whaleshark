@@ -247,6 +247,8 @@ describe("the machines bridge", () => {
       reached: vi.fn(async () => undefined),
       check: vi.fn(async () => ({ outcome: "passed" as const, detail: "ok" })),
       storeProblem: vi.fn(() => null),
+      device: vi.fn(() => ({ name: "studio", key: "key" })),
+      join: vi.fn(async () => ({ state: "no-access" as const })),
     } satisfies Machines;
     installMachinesBridge(ipc, window, machines);
     const send = (channel: string, event: unknown, ...args: unknown[]) =>
@@ -279,6 +281,11 @@ describe("the machines bridge", () => {
     });
     expect(machines.check).toHaveBeenCalledWith("x", "port");
     expect(send(machinesChannels.storeProblem, own)).toBeNull();
+    expect(send(machinesChannels.device, own)).toEqual({ name: "studio", key: "key" });
+    expect(await send(machinesChannels.join, own, { id: "x" }, "try")).toEqual({
+      state: "no-access",
+    });
+    expect(machines.join).toHaveBeenCalledWith({ id: "x" }, "try");
     send(machinesChannels.connect, own, "a");
     send(machinesChannels.disconnect, own, "b");
     send(machinesChannels.retry, own, "c");
@@ -309,6 +316,8 @@ describe("the machines bridge", () => {
       machinesChannels.reached,
       machinesChannels.check,
       machinesChannels.storeProblem,
+      machinesChannels.device,
+      machinesChannels.join,
       machinesChannels.connect,
       machinesChannels.disconnect,
       machinesChannels.retry,

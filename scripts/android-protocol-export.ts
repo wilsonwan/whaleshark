@@ -1,5 +1,6 @@
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import {
+  accessNumberExamples,
   agentPreferencesSaveExample,
   forgeCommentFooter,
   eventExamples,
@@ -346,6 +347,7 @@ export function exportText(source: ExportSource = packageSource): string {
       "https://sso_host.example/login",
       "https://example.test/?scope=a|b",
     ].map((address) => ({ address, valid: setupLinkSchema.safeParse(address).success })),
+    accessNumbers: accessNumberExamples,
     keyShapes: keyShapeExamples,
     hiddenKeys: hiddenKeyExamples,
     nextTimes: nextTimeExamples,

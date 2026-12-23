@@ -108,12 +108,28 @@ describe("the machines file", () => {
     expect(store().read()).toEqual({ data: { machines: [machine(1)] }, problem: false });
   });
 
-  test("a file over 64 KiB is set aside, and the app starts empty", () => {
+  test("keeps the pinned host keys of a connection and the servers that let the app in", () => {
+    const joined: MachineEntry = {
+      ...machine(1),
+      user: "ada@home.example",
+      hostKeys: [{ type: "ssh-ed25519", encoded: "AAAA" }],
+      ownKey: true,
+    };
+    const id = "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10";
+    const known = [
+      { id, letIn: true as const, hostKeys: [{ type: "ssh-ed25519", encoded: "AAAA" }] },
+      { id: id.replace("1", "2"), at: { host: "kiln.example.test", port: 2222 } },
+    ];
+    store().write({ machines: [joined], known });
+    expect(store().read()).toEqual({ data: { machines: [joined], known }, problem: false });
+  });
+
+  test("a file over 512 KiB is set aside, and the app starts empty", () => {
     const path = join(folder, storeFileName);
     const text = serializeStore({ machines: [machine(1)] });
-    writeFileSync(path, text.padEnd(64 * 1024));
+    writeFileSync(path, text.padEnd(512 * 1024));
     expect(store().read()).toMatchObject({ problem: false, data: { machines: [machine(1)] } });
-    writeFileSync(path, text + " ".repeat(64 * 1024 + 1 - Buffer.byteLength(text)));
+    writeFileSync(path, text + " ".repeat(512 * 1024 + 1 - Buffer.byteLength(text)));
     expect(store().read()).toEqual({ data: { machines: [] }, problem: true });
     expect(existsSync(path)).toBe(false);
     expect(bad()).toHaveLength(1);

@@ -16,6 +16,7 @@ Someone who only ever used one computer sees no difference.
 - Your starred models, and your personal word list for dictation.
 - The agent and model for new sessions, and which models each agent shows.
 - How branches are named, and when worktrees are cleaned up.
+- The list of [your computers](your-computers-everywhere.md).
 - Your own prices, the suggested next message, and what happens when a limit stops an agent.
 
 If you change the same setting on two devices, the later change counts. You can change settings
@@ -31,6 +32,7 @@ message box says where it goes now.
 - The code font of the phone, which has fonts of its own, and whether it shows **Usage**.
 - The microphone, the dictation shortcut and the voices that belong to the device.
 - Notifications.
+- Which computers it is connected to, and which of the others it hides.
 
 Passwords, keys and tokens are never copied from one computer to another.
 

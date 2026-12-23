@@ -85,6 +85,7 @@ async function fixture(
   fake = false,
   features = ["portForwardStreams"],
   initial = entities,
+  byServer = windows,
 ) {
   const { path, remove } = await temporaryFolder();
   cleanups.push(remove);
@@ -125,7 +126,7 @@ async function fixture(
     machine: entry.id,
     socket: "test",
     app: { name: "test", version: "1.0.0" },
-    portForwardStreams: windows,
+    portForwardStreams: byServer,
   });
   const registry = new MachineRegistry({
     store,
@@ -396,6 +397,21 @@ test("idle archive, gaps, stale snapshots and withdrawal invalidate outstanding 
   f.change(7, [session("s/1")]);
   await f.reply(8);
   expect((await f.list()).rows).toEqual([]);
+});
+
+test("on Linux the server connects to the port where the app's own key allows no forwarding", async () => {
+  const f = await fixture(false, false, undefined, undefined, true);
+  await f.request(create);
+  const socket = await f.client();
+  socket.write(bytes);
+  await vi.waitFor(() =>
+    expect(f.receive()).toEqual([{ type: "open", stream: 1, session: "s/1", port: 80 }]),
+  );
+  f.send({ type: "result", stream: 1, code: "ok" });
+  await vi.waitFor(() =>
+    expect(f.receive()).toContainEqual({ type: "data", stream: 1, data: Uint8Array.from(bytes) }),
+  );
+  expect(f.spawned).toHaveLength(1);
 });
 
 test("Windows credits, half-close, stale streams, refusal and cancellation use only attach", async () => {

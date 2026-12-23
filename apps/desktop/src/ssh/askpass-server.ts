@@ -15,8 +15,11 @@ import {
 import { connect, createServer, type Socket } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { questionExpired, questionTimeoutMs } from "./askpass-protocol";
+import type { FailureOutcome } from "../server-state";
 import type { Askpass } from "./command";
 import { maxEntries, type MachineEntry } from "./entry";
+import { notTheListedOne } from "./failure";
+import { hasFingerprint } from "./known-keys";
 import { ensurePrivateFolder, maxControlPathBytes } from "./private-folder";
 import { plainText } from "./text";
 
@@ -37,7 +40,8 @@ interface Attempt {
   page: PromptPage;
   count: number;
   pause(paused: boolean): void;
-  cancel(message: string): void;
+  /** `outcome` is for an end that the person cannot answer. */
+  cancel(message: string, outcome?: FailureOutcome): void;
 }
 
 interface Pending {
@@ -271,6 +275,16 @@ export class AskpassServer {
       if (!shape) {
         socket.destroy();
         return attempt.cancel("The host key question was incomplete or ambiguous.");
+      }
+      const { expected } = attempt.entry;
+      if (
+        shape.kind === "host-key" &&
+        expected &&
+        !expected.hostKeys.some((key) => hasFingerprint(key, shape.fingerprint))
+      ) {
+        socket.destroy();
+        const outcome = notTheListedOne(expected.name);
+        return attempt.cancel(outcome.message, outcome);
       }
       this.#enqueue(attempt, shape, plainText(data.text), socket);
     };

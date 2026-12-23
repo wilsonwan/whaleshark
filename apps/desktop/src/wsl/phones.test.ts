@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { ForwardEndpoint, ForwardHandle } from "@whaleshark/protocol";
+import type { ForwardEndpoint, ForwardHandle, Params } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { temporaryFolder } from "../ssh/test-support";
 import type { DoorAddress } from "./door-addresses";
@@ -54,6 +54,7 @@ async function fixture({ count = 0, port = 0 } = {}) {
   const did: string[] = [];
   const answers: Partial<Record<string, { exitCode: number; output?: string }>> = {};
   const logs: string[] = [];
+  const doors: Params<"computers.door">["door"][] = [];
   const opened: ForwardEndpoint[] = [];
   const world = {
     count,
@@ -95,11 +96,13 @@ async function fixture({ count = 0, port = 0 } = {}) {
       counted = listener;
       return () => {};
     },
-    request: async () =>
-      ({
+    request: async (method, params) => {
+      if (method === "computers.door") doors.push((params as Params<"computers.door">).door);
+      return {
         outcome: "result",
         result: { phones: Array.from({ length: world.count }) },
-      }) as unknown as Awaited<ReturnType<Options["connection"]["request"]>>,
+      } as unknown as Awaited<ReturnType<Options["connection"]["request"]>>;
+    },
   };
   const names = {
     [userNameScript]: "name",
@@ -156,6 +159,7 @@ async function fixture({ count = 0, port = 0 } = {}) {
     did,
     answers,
     logs,
+    doors,
     opened,
     steps,
     phones,
@@ -192,6 +196,20 @@ const listens = (port: number) =>
     });
     socket.once("error", () => resolve(false));
   });
+
+test("tells the server in Linux where other devices reach it, only while the door is in use", async () => {
+  const { phones, doors, letIn, port, shut } = await fixture();
+  await phones.prepare();
+  const door = { port, addresses: ["127.0.0.1"] };
+  expect(doors.at(-1)).toEqual(door);
+  letIn(1);
+  phones.done();
+  await vi.waitFor(() => expect(phones.state).toEqual({ open: true }));
+  expect(doors).toEqual([null, door]);
+  letIn(0);
+  await shut();
+  await vi.waitFor(() => expect(doors.at(-1)).toBeNull());
+});
 
 test("asks Windows, prepares Linux, and has the door open for a code and for phones", async () => {
   const { phones, did, letIn, port, steps, open, shut } = await fixture();

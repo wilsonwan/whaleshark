@@ -1,4 +1,9 @@
-import type { MachineIcon } from "@whaleshark/protocol";
+import {
+  listedComputerSchema,
+  type HostKey,
+  type ListedComputer,
+  type MachineIcon,
+} from "@whaleshark/protocol";
 import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import { localMachine, localName } from "../server-state";
@@ -7,15 +12,21 @@ import type { MachineView } from "./describe";
 import {
   checkEntry,
   endpointOf,
+  entryHost,
   connectionName,
+  newMachineId,
   sameRoute,
   type EntryField,
   type MachineEntry,
 } from "./entry";
+import { joinedEntry, type FindWay, type Way } from "./join";
+import { sameHostKey, type KnownKeys } from "./known-keys";
 import type { OpenSshGate } from "./openssh";
+import type { OwnSshFiles } from "./own-files";
 import type { Reached } from "./reached";
 import { settleServers } from "./server-ids";
-import { storeProblemMessage, type MachineStore } from "./store";
+import type { HostTarget } from "./tailnet";
+import { storeProblemMessage, type KnownComputer, type MachineStore } from "./store";
 
 export interface MachineSummary {
   id: string;
@@ -36,7 +47,22 @@ export interface MachineSummary {
   port?: number;
   identityFile?: string;
   connectAtStart?: boolean;
+  /** It came from the list of the person's computers, and accepts only the host keys it is pinned to. */
+  listed?: true;
 }
+
+export type JoinResult =
+  | { state: "joined"; id: string }
+  | Exclude<Way, { state: "access" | "no-access" }>
+  | { state: "no-access" }
+  | { state: "failed"; message: string };
+
+/**
+ * `try`: only where this app knows a host key of the computer. `let-in`: the person compared the
+ * number of a request, and the device that let the app's own key in confirmed the host keys.
+ */
+const joinWays = ["try", "let-in"] as const;
+type JoinWay = (typeof joinWays)[number];
 
 export type MachineResult =
   | { ok: true; id: string }
@@ -62,6 +88,10 @@ export interface Machines {
   /** One step of the check of an SSH connection. The local server has none to check. */
   check(id: unknown, step: unknown): Promise<StepResult>;
   storeProblem(): string | null;
+  /** What this app calls itself and the public key it asks for access with. */
+  device(): { name: string; key: string } | undefined;
+  /** Connects to a computer of the list, when this app gets in there. */
+  join(listed: unknown, way: unknown): Promise<JoinResult>;
 }
 
 export type MachineServers = MachineRegistry["server"];
@@ -79,6 +109,11 @@ export interface RegistryOptions {
   /** Another text whenever the computer joined another network. */
   network?: () => string;
   pollMs?: number;
+  findWay?: FindWay;
+  knownKeys?: KnownKeys;
+  files?: OwnSshFiles;
+  /** This computer's own name, for when no server here has one. */
+  deviceName?: () => string;
   log?: (line: string) => void;
 }
 
@@ -96,7 +131,7 @@ interface Link {
 /** What the server gave stays through an edit. A name taken from the host follows the host. */
 function identified(input: unknown, saved: MachineEntry | undefined): unknown {
   if (typeof input !== "object" || input === null) return input;
-  const { host } = input as { host?: unknown };
+  const { host, identityFile, expected } = input as Record<string, unknown>;
   const fromHost = typeof host === "string" ? connectionName(host) : "";
   const keeps = saved && saved.name !== connectionName(saved.host);
   return {
@@ -104,6 +139,9 @@ function identified(input: unknown, saved: MachineEntry | undefined): unknown {
     name: keeps ? saved.name : fromHost,
     icon: saved?.icon,
     serverId: saved?.serverId,
+    hostKeys: saved?.hostKeys,
+    ownKey: identityFile ? undefined : saved?.ownKey,
+    expected: saved ? saved.expected : expected,
   };
 }
 
@@ -122,12 +160,15 @@ export class MachineRegistry {
   #nextRoute = 1;
   #localServerId: string | undefined;
   #copies = new Set<string>();
+  #known: Map<string, KnownComputer>;
+  #joining = new Map<string, Promise<JoinResult>>();
 
   constructor(options: RegistryOptions) {
     this.#options = options;
     const read = options.store.read();
     this.#problem = read.problem;
     this.#localServerId = read.data.localServerId;
+    this.#known = new Map(read.data.known?.map((one) => [one.id, one]));
     if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
     for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
     this.#current = this.#links.get(read.data.chosen ?? "");
@@ -223,7 +264,12 @@ export class MachineRegistry {
 
   #persist(machines: MachineEntry[], chosen: string | undefined): boolean {
     try {
-      this.#options.store.write({ machines, chosen, localServerId: this.#localServerId });
+      this.#options.store.write({
+        machines,
+        chosen,
+        localServerId: this.#localServerId,
+        known: [...this.#known.values()],
+      });
       return true;
     } catch {
       this.#options.log?.("The saved connections could not be written");
@@ -261,8 +307,10 @@ export class MachineRegistry {
     if (!link.entry) return;
     const name = renamable && machineName ? connectionName(machineName) : link.entry.name;
     const icon = hasIcon ? machineIcon : link.entry.icon;
-    if (name === link.entry.name && icon === link.entry.icon) return;
-    const { icon: _before, ...entry } = link.entry;
+    const isMet = !!link.entry.expected && !!link.connection.directory.server;
+    if (name === link.entry.name && icon === link.entry.icon && !isMet) return;
+    const { icon: _before, expected, ...rest } = link.entry;
+    const entry = { ...rest, ...(expected && !isMet && { expected }) };
     link.entry = { ...entry, name, ...(icon && { icon }) };
     this.#persist(this.#entries(), this.#current?.id);
   }
@@ -319,6 +367,7 @@ export class MachineRegistry {
         if (entry.port !== undefined) summary.port = entry.port;
         if (entry.identityFile !== undefined) summary.identityFile = entry.identityFile;
         summary.connectAtStart = entry.connectAtStart;
+        if (entry.hostKeys) summary.listed = true;
       }
       return summary;
     });
@@ -359,6 +408,109 @@ export class MachineRegistry {
     return { ok: true, id: entry.id };
   }
 
+  device(): { name: string; key: string } | undefined {
+    const { files, deviceName } = this.#options;
+    if (!files) return undefined;
+    const here = this.#links.get(localMachine)?.connection.directory.machineName;
+    try {
+      return { name: here ?? deviceName?.() ?? localName, key: files.publicKey() };
+    } catch {
+      this.#options.log?.("The app's own key could not be read or made");
+      return undefined;
+    }
+  }
+
+  async join(input: unknown, how: unknown): Promise<JoinResult> {
+    const listed = listedComputerSchema.safeParse(input);
+    const way = joinWays.find((one) => one === how);
+    if (!listed.success || !way) return { state: "failed", message: saveFailedMessage };
+    const { id } = listed.data;
+    const running = this.#joining.get(id);
+    if (running) return running;
+    const joining = this.#join(listed.data, way).finally(() => this.#joining.delete(id));
+    this.#joining.set(id, joining);
+    return joining;
+  }
+
+  async #join(listed: ListedComputer, how: JoinWay): Promise<JoinResult> {
+    const there = () =>
+      [...this.#links.values()].find((link) => this.#serverId(link) === listed.id);
+    const before = there();
+    if (before) {
+      this.#activate(before);
+      return { state: "joined", id: before.id };
+    }
+    if (how === "let-in") {
+      this.#remember(listed.id, { letIn: true, hostKeys: listed.hostKeys });
+      this.#persist(this.#entries(), this.#current?.id);
+    }
+    const hostKeys = await this.#pins(listed);
+    if (!hostKeys.length) return { state: "no-access" };
+    const pinned = { ...listed, hostKeys };
+    const own = this.#known.get(listed.id)?.letIn;
+    const found = (await this.#options.findWay?.(
+      pinned,
+      how === "let-in" ? ["own"] : own ? ["person", "own"] : ["person"],
+    )) ?? { state: "unreachable" as const };
+    if (this.#closed) return { state: "unreachable" };
+    if (found.state === "no-access") return { state: "no-access" };
+    if (found.state !== "access") return found;
+    const { host, port, own: withOwnKey } = found;
+    const checked = checkEntry(
+      joinedEntry(newMachineId(), pinned, { host, port, own: withOwnKey }),
+      this.#entries(),
+      undefined,
+      this.#options.store.platform,
+    );
+    if (!checked.ok) return { state: "failed", message: checked.message };
+    const { entry } = checked;
+    if (!this.#persist([...this.#entries(), entry], this.#current?.id))
+      return { state: "failed", message: saveFailedMessage };
+    const link = this.#addEntry(entry, true);
+    link.connection.start("background");
+    this.#changed();
+    return { state: "joined", id: entry.id };
+  }
+
+  #remember(id: string, what: Omit<KnownComputer, "id">): void {
+    const letIn = what.letIn ?? this.#known.get(id)?.letIn;
+    this.#known.delete(id);
+    this.#known.set(id, { ...what, id, ...(letIn && { letIn }) });
+  }
+
+  /**
+   * The host keys to accept for a computer of the list. What the list says is only a claim, so these
+   * are keys that this app knows already for that computer or its addresses, and for no other
+   * computer. Empty when it knows none that the list names.
+   */
+  async #pins(listed: ListedComputer): Promise<HostKey[]> {
+    const { knownKeys = async () => [] } = this.#options;
+    const known = this.#known.get(listed.id);
+    const among = (keys: readonly HostKey[]) => (key: HostKey) =>
+      keys.some((one) => sameHostKey(one, key));
+    if (known?.hostKeys) return known.hostKeys.some(among(listed.hostKeys)) ? known.hostKeys : [];
+    const keysAt = async (places: readonly HostTarget[]) =>
+      (await Promise.all(places.map((place) => knownKeys(place)))).flat();
+    const mine = await keysAt([
+      ...(known?.at ? [known.at] : []),
+      ...listed.addresses.map(({ address, port }) => ({ host: entryHost(address), port })),
+    ]);
+    const claimed = listed.hostKeys.filter(among(mine));
+    if (!claimed.length) return [];
+    const others = [
+      ...this.#entries().filter(({ serverId }) => serverId !== listed.id),
+      ...[...this.#known.values()].flatMap(({ id, hostKeys, at }) =>
+        id === listed.id || !(hostKeys || at) ? [] : [{ hostKeys, ...(at ?? { host: "" }) }],
+      ),
+    ];
+    const theirs = [
+      ...others.flatMap(({ hostKeys }) => hostKeys ?? []),
+      ...(await keysAt(others.filter(({ hostKeys }) => !hostKeys))),
+    ];
+    const isTheirs = among(theirs);
+    return claimed.filter((key) => !isTheirs(key));
+  }
+
   #reroute(link: Link, socket: string): void {
     link.routeNumber = this.#nextRoute++;
     link.route.abort();
@@ -381,8 +533,15 @@ export class MachineRegistry {
     if (!link?.entry) return { ok: false, message: gone };
     const entries = this.#entries().filter((entry) => entry.id !== link.id);
     const next = this.#current === link ? undefined : this.#current;
+    const { serverId, hostKeys, host, port } = link.entry;
+    if (serverId)
+      this.#remember(
+        serverId,
+        hostKeys ? { hostKeys } : { at: { host, ...(port !== undefined && { port }) } },
+      );
     if (!this.#persist(entries, next?.id)) return { ok: false, message: saveFailedMessage };
     this.#links.delete(link.id);
+    this.#options.files?.forget(link.id);
     link.off();
     this.#select(next);
     link.route.abort();
@@ -585,6 +744,8 @@ export class MachineRegistry {
       reached: (id) => this.reached(id),
       check: (id, step) => this.check(id, step),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
+      device: () => this.device(),
+      join: (listed, way) => this.join(listed, way),
     };
   }
 }

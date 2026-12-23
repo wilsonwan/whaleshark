@@ -14,7 +14,8 @@ import { createMockGitSource } from "../git/mock-source";
 import { sampleGitRepositories } from "../git/sample-repositories";
 import { createGitServerSource } from "../git/server-source";
 import type { GitSource } from "../git/source";
-import { followSettings } from "../saved-settings";
+import { createComputerList, createOtherComputers } from "../other-computers";
+import { followSettings, ownKept, readSavedSetting } from "../saved-settings";
 import {
   ready,
   type ConnectionStatus,
@@ -245,11 +246,41 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
   };
 }
 
+function tellingByHand(machines: DesktopMachines, byHand: (id: string) => void): DesktopMachines {
+  return {
+    ...machines,
+    async save(entry) {
+      const saved = await machines.save(entry);
+      if (saved.ok && entry.id === undefined) byHand(saved.id);
+      return saved;
+    },
+    connect(id) {
+      byHand(id);
+      machines.connect(id);
+    },
+    retry(id) {
+      byHand(id);
+      machines.retry(id);
+    },
+  };
+}
+
 export function createWorkspace(desktop: Desktop) {
   const sample = !desktop.server && !desktop.machines;
+  const machines = desktop.machines;
   const store = createMachinesStore(
-    desktop.machines ?? sampleMachines(desktop.server, desktop.localServer === false),
+    machines
+      ? tellingByHand(machines, (id) => others?.connectedByHand(id))
+      : sampleMachines(desktop.server, desktop.localServer === false),
   );
+  const others = machines?.join
+    ? createOtherComputers({
+        list: createComputerList(ownKept, () => readSavedSetting("sameEverywhere")),
+        desktop: machines,
+        machines: () => store.get().machines,
+        onMachines: (listener) => store.subscribe(listener),
+      })
+    : undefined;
   store.sample = sample;
   const tools = new Map<string, Tools>();
   const merged = mergedSource(store, (row, slots) => {
@@ -267,6 +298,7 @@ export function createWorkspace(desktop: Desktop) {
     });
     const readAloud = createReadAloudServerSource(server);
     const stopSettings = followSettings(id, server);
+    const stopOthers = others?.follow(id, server);
     tools.set(
       id,
       bindTools(
@@ -288,6 +320,7 @@ export function createWorkspace(desktop: Desktop) {
       dictation.close?.();
       readAloud.close?.();
       stopSettings();
+      stopOthers?.();
       retireCloudRequests(dictation);
       tools.delete(id);
     };
@@ -304,10 +337,12 @@ export function createWorkspace(desktop: Desktop) {
   };
   return {
     store,
+    others,
     source: merged.root,
     tools,
     fallback,
     close() {
+      others?.close();
       merged.close();
       fallback.git.close();
       fallback.dictation.close();

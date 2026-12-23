@@ -1,8 +1,20 @@
-import { isMachineIcon, serverIdSchema, type MachineIcon } from "@whaleshark/protocol";
+import {
+  isMachineIcon,
+  listedComputerSchema,
+  listedUserSchema,
+  pinnedKeysSchema,
+  serverIdSchema,
+  type HostKey,
+  type ListedComputer,
+  type MachineIcon,
+} from "@whaleshark/protocol";
 import { windowsIdentityMessage } from "../../../../packages/ssh-identity/windows";
 import { randomBytes } from "node:crypto";
 import { linux, type Platform } from "../platform";
 import { isIPv6 } from "node:net";
+
+const expectedSchema = listedComputerSchema.pick({ name: true, hostKeys: true });
+export type ExpectedComputer = Pick<ListedComputer, "name" | "hostKeys">;
 
 export interface MachineEntry {
   id: string;
@@ -16,6 +28,15 @@ export interface MachineEntry {
   icon?: MachineIcon;
   /** The id its server told, unless another connection holds that id for another server. */
   serverId?: string;
+  /** The only host keys accepted there. Absent for a connection that known_hosts is for. */
+  hostKeys?: HostKey[];
+  /** Signs in with the app's own key, and without the person's SSH configuration. */
+  ownKey?: true;
+  /**
+   * What the list says about a computer the person signs in to by hand. Until it answered once, a
+   * computer that shows another key is refused.
+   */
+  expected?: ExpectedComputer;
 }
 
 export const maxEntries = 32;
@@ -85,7 +106,20 @@ export function checkEntry(
   const given = input as Record<string, unknown>;
   if (otherEntries.length >= maxEntries) return { ok: false, message: messages.tooMany };
 
-  const { name, host, user, port, identityFile, connectAtStart, id, icon, serverId } = given;
+  const {
+    name,
+    host,
+    user,
+    port,
+    identityFile,
+    connectAtStart,
+    id,
+    icon,
+    serverId,
+    hostKeys,
+    ownKey,
+    expected,
+  } = given;
   if (typeof host !== "string" || host === "") {
     return { ok: false, field: "host", message: messages.hostEmpty };
   }
@@ -102,7 +136,7 @@ export function checkEntry(
     return { ok: false, field: "name", message: messages.nameControl };
   }
 
-  if (!unset(user)) {
+  if (!unset(user) && !(hostKeys !== undefined && listedUserSchema.safeParse(user).success)) {
     if (
       typeof user !== "string" ||
       Buffer.byteLength(user) > maxUserBytes ||
@@ -137,6 +171,14 @@ export function checkEntry(
     return { ok: false, message: messages.notAnEntry };
   }
 
+  const pins = hostKeys === undefined ? undefined : pinnedKeysSchema.safeParse(hostKeys);
+  if (pins?.success === false || (ownKey !== undefined && ownKey !== true) || (ownKey && !pins)) {
+    return { ok: false, message: messages.notAnEntry };
+  }
+
+  const listed = expected === undefined ? undefined : expectedSchema.safeParse(expected);
+  if (listed?.success === false) return { ok: false, message: messages.notAnEntry };
+
   const entry: MachineEntry = {
     id: id === undefined ? makeId() : (id as string),
     name,
@@ -148,8 +190,14 @@ export function checkEntry(
   if (!unset(identityFile)) entry.identityFile = identityFile as string;
   if (isMachineIcon(icon)) entry.icon = icon;
   if (isServerId(serverId)) entry.serverId = serverId;
+  if (pins) entry.hostKeys = pins.data;
+  if (ownKey) entry.ownKey = true;
+  if (listed) entry.expected = listed.data;
   return { ok: true, entry };
 }
+
+/** An address as a connection has it, with an IPv6 address in brackets. */
+export const entryHost = (address: string) => (isIPv6(address) ? `[${address}]` : address);
 
 /** `ssh` cannot resolve an IPv6 address in brackets. */
 export function sshHost(host: string): string {

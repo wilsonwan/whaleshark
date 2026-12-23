@@ -310,6 +310,11 @@ export class ServerConnection {
   }
 
   /** Leads to the SSH server for phones on the server's computer. */
+  /** Whether this connection carries the streams of forwarded ports. */
+  get portForwardStreams(): boolean {
+    return this.#options.portForwardStreams === true;
+  }
+
   get openPhones(): ClientConnection["openPhones"] | undefined {
     const client = this.forwardClient;
     return client?.features.includes(phoneDoorFeature)

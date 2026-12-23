@@ -10,9 +10,9 @@ import {
   awakeProblemText,
   type Summary,
 } from "../connection";
-import { protocolMajor } from "@whaleshark/protocol";
-import { ChevronRight, Ellipsis } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { protocolMajor, type ListedComputer } from "@whaleshark/protocol";
+import { Ellipsis } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { appVersionLabel } from "../help";
@@ -26,22 +26,15 @@ import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
+import { useYourOtherComputers } from "../other-computers";
 import { Phones } from "../phones";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
+import { Detail, FoldButton } from "../ui/FoldedRow";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { InStepProblem, InStepText } from "./InStepLine";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
-
-function Detail({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <div className="flex gap-3">
-      <dt className="w-36 shrink-0 text-muted">{term}</dt>
-      <dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd>
-    </div>
-  );
-}
 
 const thisComputer = "This computer";
 
@@ -126,6 +119,7 @@ function MachineRow({
   const { app, carriedServer, linux } = useDesktop();
   const { entry, state, summary } = row;
   const way = wayTo(row);
+  const notListed = state.state === "needs-person" && state.reason === "not-listed";
   const goingOn = !!useLinux(row.local ? linux : undefined).setup;
   const server = serverOf(state);
   const message = messageOf(state);
@@ -133,32 +127,25 @@ function MachineRow({
   const [expanded, expand] = useState(false);
   const details = useId();
   const connected = state.state === "connected";
-  const connects = entry && (!row.active || state.state === "needs-person");
+  const connects = entry && !notListed && (!row.active || state.state === "needs-person");
   const triesAgain =
-    !connects && (entry ? row.active && tryAgainStates.has(state.state) : !connected && !goingOn);
+    !connects &&
+    !notListed &&
+    (entry ? row.active && tryAgainStates.has(state.state) : !connected && !goingOn);
   return (
     <div aria-label={row.name} role="group" className="flex flex-col">
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-3.5 py-1.5">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={details}
-          className="flex min-h-9 min-w-40 flex-1 items-center gap-2 text-left"
-          onClick={() => expand(!expanded)}
+        <FoldButton
+          expanded={expanded}
+          controls={details}
+          icon={
+            <ConnectionIcon machine={row.id} className="size-4 shrink-0 stroke-[1.75] text-muted" />
+          }
+          onToggle={() => expand(!expanded)}
         >
-          <ChevronRight
-            aria-hidden
-            className={cx(
-              "size-4 shrink-0 text-muted transition-transform",
-              expanded && "rotate-90",
-            )}
-          />
-          <ConnectionIcon machine={row.id} className="size-4 shrink-0 stroke-[1.75] text-muted" />
-          <span className="flex min-w-0 flex-col wrap-anywhere">
-            <span className="text-ui">{row.name}</span>
-            {way ? <span className="text-small text-muted">{way}</span> : null}
-          </span>
-        </button>
+          <span className="text-ui">{row.name}</span>
+          {way ? <span className="text-small text-muted">{way}</span> : null}
+        </FoldButton>
         <span className="flex items-center gap-2 text-small text-muted">
           <StateDot tone={summary.tone} />
           {summary.tone === "connected" ? "Connected" : summary.text}
@@ -226,7 +213,15 @@ function MachineRow({
       ) : null}
       <div className="flex flex-col gap-1 pr-3.5 pb-1.5 pl-9.5 not-has-[button,p]:hidden">
         {message && failed ? (
-          <p className="text-small whitespace-pre-line text-muted wrap-anywhere">{message}</p>
+          <p
+            role={notListed ? "alert" : undefined}
+            className={cx(
+              "text-small whitespace-pre-line wrap-anywhere",
+              notListed ? "text-error" : "text-muted",
+            )}
+          >
+            {message}
+          </p>
         ) : null}
         {expanded ? null : <InStepProblem computer={row.id} />}
         {row.awakeProblem && (
@@ -235,14 +230,16 @@ function MachineRow({
           </p>
         )}
         {connected ? null : <LinuxHere state={state} />}
-        <ServerSetup state={state} row brief={connected && !expanded} />
+        {notListed ? null : <ServerSetup state={state} row brief={connected && !expanded} />}
         <SetupMessage id={row.id} />
       </div>
     </div>
   );
 }
 
-type DialogState = { kind: "add" } | { kind: "edit" | "remove" | "identity" | "check"; id: string };
+type DialogState =
+  | { kind: "add"; listed?: ListedComputer }
+  | { kind: "edit" | "remove" | "identity" | "check"; id: string };
 
 export function ConnectionsPage() {
   const { localServer } = useDesktop();
@@ -253,6 +250,7 @@ export function ConnectionsPage() {
   const { machines, storeProblem } = useMachines();
   const name = useMachineName();
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const others = useYourOtherComputers((listed) => setDialog({ kind: "add", listed }));
   if (status.source === "sample" || store?.sample) {
     return (
       <SettingsPageBody>
@@ -340,6 +338,12 @@ export function ConnectionsPage() {
           />
         ))}
       </SettingsGroup>
+      {others.count ? (
+        <SettingsGroup title="Your other computers" actions={others.connectAll}>
+          {others.rows}
+        </SettingsGroup>
+      ) : null}
+      {others.dialogs}
       <Phones
         computers={rows
           .filter((row) => row.active)
@@ -353,7 +357,11 @@ export function ConnectionsPage() {
         <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
       ) : null}
       {dialog?.kind === "add" ? (
-        <ConnectionDialog others={entries.length} onClose={() => setDialog(null)} />
+        <ConnectionDialog
+          listed={dialog.listed}
+          others={entries.length}
+          onClose={() => setDialog(null)}
+        />
       ) : null}
       {dialog?.kind === "edit" && edited ? (
         <ConnectionDialog

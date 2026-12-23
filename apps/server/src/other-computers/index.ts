@@ -1,0 +1,109 @@
+import { readFileSync } from "node:fs";
+import { userInfo } from "node:os";
+import type { Transfers } from "../connection.ts";
+import type { Handlers } from "../methods.ts";
+import { systemSsh, type Ssh } from "../phones/ssh.ts";
+import type { SessionClock } from "../timeline.ts";
+import { runsInWsl } from "../wsl.ts";
+import { AccessRequests } from "./access.ts";
+import { ComputerDescription } from "./description.ts";
+import { OutsideAddresses } from "./outside-store.ts";
+
+type OtherComputersHandlers = Pick<
+  Handlers,
+  | "computers.subscribe"
+  | "computers.reached"
+  | "computers.door"
+  | "access.ask"
+  | "access.open"
+  | "access.cancel"
+  | "access.subscribe"
+  | "access.offer"
+  | "access.answer"
+  | "access.agree"
+>;
+
+export interface OtherComputersOptions {
+  id: string;
+  dataDir: string;
+  clock: SessionClock;
+  log: (line: string) => void;
+  shown: () => { name: string; icon?: string | undefined };
+  /** How this account's computer is reached. Without it the server says nothing about itself. */
+  account?: { ssh?: Ssh; user?: string } | undefined;
+}
+
+export function otherComputers(options: OtherComputersOptions): {
+  handlers: OtherComputersHandlers;
+  shownChanged(): void;
+  disconnected(transfers: Transfers): void;
+  stop(): void;
+} {
+  const { account, dataDir, clock, log } = options;
+  const access = new AccessRequests(clock);
+  const description =
+    account &&
+    new ComputerDescription({
+      id: options.id,
+      user: account.user ?? userInfo().username,
+      shown: options.shown,
+      ssh: account.ssh ?? systemSsh,
+      outside: new OutsideAddresses(dataDir, log),
+      inWindows: runsInWsl(),
+      clock,
+      log,
+      osRelease: () => {
+        try {
+          return readFileSync("/etc/os-release", "utf8");
+        } catch {
+          return "";
+        }
+      },
+    });
+  return {
+    shownChanged: () => description?.shownChanged(),
+    disconnected: (transfers) => access.disconnected(transfers),
+    stop() {
+      description?.stop();
+      access.stop();
+    },
+    handlers: {
+      "computers.subscribe": (_params, call) => {
+        if (!description) return { computer: null };
+        call.subscribe(
+          "computers",
+          description.follow((computer) => call.sendEvent("computers.changed", { computer })),
+        );
+        description.refresh();
+        return { computer: description.current };
+      },
+      "computers.reached": (params) => {
+        description?.reached(params);
+        return {};
+      },
+      "computers.door": ({ door }) => {
+        description?.door(door);
+        return {};
+      },
+      "access.ask": (params, call) => access.ask(params, call),
+      "access.open": (params, call) => {
+        access.open(params, call);
+        return {};
+      },
+      "access.cancel": (params, call) => {
+        access.cancel(params, call);
+        return {};
+      },
+      "access.subscribe": (_params, call) => access.subscribe(call),
+      "access.offer": (params, call) => {
+        access.offer(params, call);
+        return {};
+      },
+      "access.answer": (params, call) => {
+        access.answer(params, call);
+        return {};
+      },
+      "access.agree": (params) => access.agree(params),
+    },
+  };
+}

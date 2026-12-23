@@ -4,10 +4,11 @@ import { rmSync } from "node:fs";
 import type { AttemptKind, Carrier, CarrierEvents, OpenCarrier } from "../server-connection";
 import type { FailureOutcome } from "../server-state";
 import type { AskpassServer, SignIn } from "./askpass-server";
-import { sshArguments, sshSpawnOptions } from "./command";
+import { sshArguments, sshSpawnOptions, type Trust } from "./command";
 import type { ControlPathResult } from "./private-folder";
 import type { MachineEntry } from "./entry";
-import { classifyFailure, sshFailedExit, usageExit } from "./failure";
+import { classifyFailure, notTheListedOne, sshFailedExit, usageExit } from "./failure";
+import { sameHostKey, type KnownKeys } from "./known-keys";
 import { opensshMissingMessage, windowsMissingMessage, type OpenSshCheck } from "./openssh";
 import type { Spawn } from "./run-limited";
 import type { Transport } from "./transport";
@@ -136,6 +137,9 @@ export interface SshCarrierDeps extends Omit<CarrierDeps, "transport"> {
   env: NodeJS.ProcessEnv;
   extraArgs?: readonly string[];
   home?: string;
+  /** For an entry with its own host keys. */
+  trust?: (entry: MachineEntry) => Trust;
+  knownKeys?: KnownKeys;
 }
 
 export function controlFor(deps: SshCarrierDeps, id: string) {
@@ -150,6 +154,7 @@ export async function launcherFor(deps: SshCarrierDeps) {
 export function sshTransport(deps: SshCarrierDeps): Transport {
   const windows = deps.platform?.sshMultiplexing === false;
   const { prompts } = deps;
+  const pinned = ({ hostKeys, name }: MachineEntry) => (hostKeys ? name : undefined);
   const refuse = (classification: string, message: string) => ({
     ok: false as const,
     classification,
@@ -165,7 +170,29 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
       const control = controlFor(deps, entry.id);
       if (!control.ok) return refuse("control-path", control.message);
       const client = shared && !windows;
+      let trust: Trust | undefined;
+      try {
+        if (entry.hostKeys) trust = deps.trust?.(entry);
+      } catch {
+        trust = undefined;
+      }
+      if (entry.hostKeys && !trust)
+        return refuse("host-keys", "Whaleshark could not write its files for this connection.");
+      const { expected } = entry;
+      if (expected) {
+        const known = (await deps.knownKeys?.(entry)) ?? [];
+        if (
+          known.length &&
+          !known.some((key) => expected.hostKeys.some((one) => sameHostKey(one, key)))
+        )
+          return {
+            ok: false,
+            classification: "not-listed",
+            outcome: notTheListedOne(expected.name),
+          };
+      }
       const command = sshArguments(entry, control.path, {
+        trust,
         platform: deps.platform,
         person,
         ...(purpose === "setup" && { setup: client ? "client" : "direct" }),
@@ -201,6 +228,7 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
         stderr.toString("utf8"),
         code,
         entry.host,
+        pinned(entry),
       );
       if (unreachable && outcome.state === "unavailable") {
         const hint = await deps.hint(entry).catch(() => undefined);
@@ -218,6 +246,7 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
         stderr.toString("utf8"),
         code,
         deps.entry().host,
+        pinned(deps.entry()),
       );
       if (classification === "other") return "The connection closed.";
       if (outcome.state === "needs-person" && outcome.reason !== "host-key-changed")
@@ -317,7 +346,8 @@ class Run implements Carrier {
     if (kind === "person") {
       this.#signIn = transport.signIn?.(
         (paused) => this.#pause(paused),
-        (message) => this.#needsPerson(message),
+        (message, outcome) =>
+          outcome ? this.#fail("not-listed", outcome) : this.#needsPerson(message),
       );
     }
     void this.#start(previous, kind);

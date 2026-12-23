@@ -5,7 +5,15 @@ import { createServer } from "node:net";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { endsWithApp, forcedOptions, remoteCommand, sshArguments, sshEnvironment } from "./command";
+import {
+  endsWithApp,
+  forcedOptions,
+  optionPath,
+  remoteCommand,
+  sshArguments,
+  sshEnvironment,
+} from "./command";
+import { platformFor } from "../platform";
 import { entry, helper, temporaryFolder } from "./test-support";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -55,6 +63,52 @@ describe("the ssh arguments", () => {
       args: [...forced, "--", "build.example.test", issueCommand],
     });
     expect(forcedOptions(control)).toEqual(forced);
+  });
+
+  test("a connection from the list takes only its host keys, before any other option", () => {
+    const trust = { knownHosts: "/data/ssh/known-1", alias: "whaleshark-1" };
+    const pinned = sshArguments(entry, control, { trust, extraArgs: ["-F", "/test"] });
+    if (!pinned.ok) throw new Error(pinned.message);
+    expect(pinned.args.slice(0, 2)).toEqual(["-F", "/test"]);
+    const options = pinned.args.slice(2, pinned.args.indexOf("BatchMode=yes"));
+    expect(options.filter((one) => one !== "-o")).toEqual([
+      "StrictHostKeyChecking=yes",
+      'UserKnownHostsFile="/data/ssh/known-1"',
+      "GlobalKnownHostsFile=none",
+      "KnownHostsCommand=none",
+      "HostKeyAlias=whaleshark-1",
+      "CheckHostIP=no",
+      "NoHostAuthenticationForLocalhost=no",
+      "UpdateHostKeys=no",
+      "VerifyHostKeyDNS=no",
+    ]);
+  });
+
+  test("the app's own key is used alone, without the person's configuration", () => {
+    const trust = { knownHosts: "/k", alias: "a", identity: "/data/ssh/id_ed25519" };
+    const own = sshArguments(entry, control, {
+      trust,
+      extraArgs: ["-F", "/test"],
+      command: "true",
+    });
+    if (!own.ok) throw new Error(own.message);
+    expect(own.args.slice(0, 2)).toEqual(["-F", "none"]);
+    expect(own.args).not.toContain("/test");
+    expect(own.args).toEqual(
+      expect.arrayContaining([
+        'IdentityFile="/data/ssh/id_ed25519"',
+        "IdentitiesOnly=yes",
+        "IdentityAgent=none",
+      ]),
+    );
+    expect(own.args.at(-1)).toBe("true");
+  });
+
+  test("a path in an option is quoted, with slashes that ssh on Windows reads", () => {
+    expect(optionPath("/home/a b/100%/x")).toBe('"/home/a b/100%%/x"');
+    expect(optionPath("C:\\Users\\Ada L\\known", platformFor("win32"))).toBe(
+      '"C:/Users/Ada L/known"',
+    );
   });
 
   test("put -p, -l and -i after the forced options, with ~/ expanded", () => {

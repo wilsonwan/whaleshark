@@ -1,4 +1,4 @@
-export { ConnectionIcon } from "./ConnectionIcon";
+export { ConnectionIcon, iconChoices } from "./ConnectionIcon";
 export {
   chosenConnection,
   computerOf,
@@ -10,4 +10,5 @@ export {
 } from "./computer";
 export { useMachines, useMachinesStore } from "./context";
 export { sshAddress } from "./distinct";
+export type { DesktopMachines, JoinResult, JoinWay, MachineSummary } from "./interface";
 export { inSentence, localMachine, useMachineName, useSessionMachine } from "./name";

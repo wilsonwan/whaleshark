@@ -15,6 +15,7 @@ An **app** is where you talk to them: the desktop app, the phone app, or both.
 - [Get started](get-started.md): from nothing to a first session.
 - [Connect a computer](connect-a-computer.md): work on a Linux computer from another computer.
 - [Connect your phone](connect-your-phone.md): work from Android.
+- [Your computers on every device](your-computers-everywhere.md): add a computer once, and connect to it from everywhere.
 - [Agents](agents.md): install them, sign in, choose models and permission modes.
 - [Working in a session](working-in-a-session.md): ask, answer, steer, and see changes.
 - [The same settings everywhere](same-settings-everywhere.md): what your devices share, and how to stop it.

@@ -129,14 +129,19 @@ export class Forwards {
       return connection.state.state === "needs-person" ? "needs-person" : "offline";
     const membership = connection.directory.session(session);
     if (membership === "missing" || membership === "archived") return membership;
-    if (this.#windows && !connection.forwardClient) return "update";
+    const byServer = this.#byServer(connection);
+    if (byServer && !connection.forwardClient) return "update";
     if (membership === "unknown") return "syncing";
-    if (this.#windows) {
+    if (byServer) {
       const allowed = connection.directory.allowPortForwardStreams;
       if (allowed === false) return "forwarding_disabled";
       if (allowed === undefined) return "syncing";
     }
     return null;
+  }
+
+  #byServer({ portForwardStreams }: Pick<ServerConnection, "portForwardStreams">) {
+    return this.#windows || portForwardStreams;
   }
 
   #limit(target: Target) {
@@ -233,7 +238,7 @@ export class Forwards {
         ...scope,
         revision: this.#revision,
         name,
-        windows: this.#windows,
+        windows: this.#byServer(connection),
         reason,
         connection: connection.liveConnection ?? null,
         limit: this.#limit(scope),
@@ -323,7 +328,7 @@ export class Forwards {
     const interruption = connection.directory.interrupted(record.session);
     if (reason === "archived" || reason === "missing" || interruption === "retired")
       return this.#remove(record);
-    if (this.#windows && interruption === "disabled")
+    if (this.#byServer(connection) && interruption === "disabled")
       return this.#fail(record, "forwarding_disabled");
     if (reason === "update" || reason === "forwarding_disabled") return this.#fail(record, reason);
     if (
@@ -342,10 +347,11 @@ export class Forwards {
     connection: number,
     port = record.local ?? (record.remote >= 1024 ? record.remote : 0),
   ) {
+    const owner = this.#target(record)?.connection;
     const server = (this.#options.server ?? createServer)({
       pauseOnConnect: true,
       allowHalfOpen: true,
-      highWaterMark: this.#windows ? undefined : 0,
+      highWaterMark: owner && this.#byServer(owner) ? undefined : 0,
     });
     const bind = { port, server, connection, generation: this.#next++ };
     record.status = { state: "starting", bind };
@@ -410,7 +416,7 @@ export class Forwards {
     if (
       this.#streams.size >= maxForwardStreams ||
       [...this.#streams].filter((s) =>
-        this.#windows ? same(s.record, record) : s.record === record,
+        this.#byServer(connection) ? same(s.record, record) : s.record === record,
       ).length >= 16
     ) {
       report("limit_reached");
@@ -431,7 +437,7 @@ export class Forwards {
       report,
     };
     const setup = this.#options.commands.get(connection);
-    const run = this.#windows
+    const run = this.#byServer(connection)
       ? appStream(
           (endpoint) =>
             connection.forwardClient!.openPortForward(stream.session, stream.remote, endpoint),

@@ -104,8 +104,38 @@ const failureRows: readonly Row[] = [
   },
 ];
 
-export function classifyFailure(stderr: string, exitCode: number | null, host: string): Classified {
+const otherKey = (name: string): Classified => ({
+  classification: "host-key-changed",
+  unreachable: false,
+  outcome: {
+    state: "needs-person",
+    reason: "host-key-changed",
+    message: `Another computer than ${name} answered, or ${name} was set up anew. Whaleshark will not connect to it.\nIf you know why, remove this connection and connect to ${name} again.`,
+  },
+});
+
+/** The computer at an address the person signs in to by hand is not the one on their list. */
+export const notTheListedOne = (name: string) => ({
+  state: "needs-person" as const,
+  reason: "not-listed" as const,
+  message: `The key that this computer shows is not the one on your list for ${name}. It can be another computer, or ${name} was set up anew. Whaleshark will not connect to it.`,
+});
+
+/** `pinned` is the name of a computer whose host keys the connection came with. */
+export function classifyFailure(
+  stderr: string,
+  exitCode: number | null,
+  host: string,
+  pinned?: string,
+): Classified {
   if (exitCode === sshFailedExit) {
+    if (
+      pinned !== undefined &&
+      /REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|No .* host key is known/.test(
+        stderr,
+      )
+    )
+      return otherKey(pinned);
     for (const row of failureRows) {
       if (row.pattern.test(stderr))
         return { classification: row.classification, ...row.classify(host, stderr) };

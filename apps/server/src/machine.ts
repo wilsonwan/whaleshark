@@ -129,6 +129,7 @@ export class Machine {
   #archivedSessions: number | undefined;
   #awakeProblem: AwakeProblem | undefined;
   #serverId: string | undefined;
+  #follower: (() => void) | undefined;
 
   constructor(options: MachineOptions) {
     this.#options = options;
@@ -138,6 +139,19 @@ export class Machine {
   /** The name the directory holds, once started. */
   get name(): string | undefined {
     return this.#displayName || this.#hostName;
+  }
+
+  /** The name and icon that people see. */
+  get shown(): { name: string; icon: MachineIcon | undefined } {
+    return {
+      name: this.name ?? unknownMachineName,
+      icon: this.#icon || this.#detectedIcon,
+    };
+  }
+
+  /** Calls `changed` after anything about the machine changed. */
+  follow(changed: () => void): void {
+    this.#follower = changed;
   }
 
   /**
@@ -226,7 +240,7 @@ export class Machine {
   }
 
   #put(hostName: string): MachineEntity {
-    return this.#options.directory.put({
+    const entity = this.#options.directory.put({
       kind: "machine",
       id: this.id,
       data: {
@@ -239,5 +253,7 @@ export class Machine {
         ...(this.#serverId && { serverId: this.#serverId }),
       },
     }) as MachineEntity;
+    this.#follower?.();
+    return entity;
   }
 }

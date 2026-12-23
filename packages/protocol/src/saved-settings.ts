@@ -1,9 +1,11 @@
 import { cloudProviders } from "./dictation.ts";
+import { serverIdSchema } from "./directory.ts";
 import { maxReadAloudSpeed, minReadAloudSpeed, readAloudServices } from "./read-aloud.ts";
 
 const maxNames = 64;
 const maxNameLength = 64;
 const maxTextLength = 512;
+const maxComputers = 256;
 
 function oneOf<const Value extends string | number | null>(
   values: readonly Value[],
@@ -103,6 +105,20 @@ function orderOf(names: readonly string[]) {
   };
 }
 
+function computers() {
+  return {
+    kind: "computers" as const,
+    max: maxComputers,
+    initial: [] as readonly string[],
+    read: (value: unknown): readonly string[] | undefined =>
+      Array.isArray(value) &&
+      value.length <= maxComputers &&
+      value.every((id) => serverIdSchema.safeParse(id).success)
+        ? (value as string[])
+        : undefined,
+  };
+}
+
 const onDevice = <Values>(values: Values) => ({
   belongs: "device" as const,
   perComputer: false as const,
@@ -129,6 +145,9 @@ const alerts = ["sound", "quiet", "quiet-away", "off"] as const;
 export const savedSettings = {
   /** Whether this device shares its settings that belong everywhere with the person's others. */
   sameEverywhere: onDevice(yesNo(true)),
+
+  /** The computers of the person's list that this device does not show. */
+  "computers.hidden": onDevice(computers()),
 
   theme: everywhere(oneOf(["system", "light", "dark"], "system")),
   font: everywhere(oneOf(["geist", "inter", "system"], "geist")),

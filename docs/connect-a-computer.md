@@ -6,6 +6,9 @@ distance. You need a Linux computer that is on, and a user name and password for
 On a phone, read [Connect your phone](connect-your-phone.md). To run agents on the Windows computer in
 front of you, you do not need this page. [Get started](get-started.md#1-computer) is enough.
 
+Is one of your other devices connected to that computer already? Then you may not need this page either:
+see [Your computers on every device](your-computers-everywhere.md).
+
 ## 1. Prepare the Linux computer
 
 Turn on its SSH server. In a terminal **on the Linux computer**:

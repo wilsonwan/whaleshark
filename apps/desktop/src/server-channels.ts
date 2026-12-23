@@ -30,6 +30,8 @@ export const machinesChannels = {
   reached: "machines:reached",
   check: "machines:check",
   storeProblem: "machines:store-problem",
+  device: "machines:device",
+  join: "machines:join",
 } as const;
 
 export const microphoneDeniedChannel = "microphone:denied";

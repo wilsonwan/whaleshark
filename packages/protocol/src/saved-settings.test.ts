@@ -22,6 +22,7 @@ describe("a value that is not allowed", () => {
     ["conversation.pause", [901]],
     ["dictation.computer", ["", 7, "a".repeat(513)]],
     ["dictation.microphone", ["a".repeat(513), null]],
+    ["computers.hidden", ["1", ["not an id"], [7]]],
     ["sidebar.order", ["forge", [1], Array.from({ length: 65 }, String), ["a".repeat(65)]]],
   ])("of %s is not read", (name, values) => {
     for (const value of values) expect(savedSettings[name].read(value)).toBeUndefined();

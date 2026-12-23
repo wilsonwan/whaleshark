@@ -483,3 +483,19 @@ test("a door without our own SSH server behind it gives no code", async () => {
   expect(await world.phones.pair({ door }, app)).toMatchObject({ reason: "key-refused" });
   expect(world.keys()).toBe(mine);
 });
+
+test("a device that a person let in on another device is one of the phones", async () => {
+  const letIn = (byte: number, name: string) => world.phones.letIn({ key: phoneKey(byte), name });
+  const first = letIn(5, "Desk\u202etop");
+  expect(first).toMatchObject({ state: "let-in" });
+  expect(world.keys()).toContain(encodedKey(Buffer.alloc(32, 5)));
+  expect(world.phones.list().phones).toMatchObject([{ name: "Desktop", connected: false }]);
+  expect(letIn(5, "Other name")).toEqual(first);
+  expect(world.phones.list().phones).toMatchObject([{ name: "Desktop" }]);
+  for (let byte = 10; byte < 10 + maxPhones - 1; byte++) letIn(byte, "Pixel");
+  expect(letIn(99, "Pixel")).toMatchObject({
+    state: "failed",
+    message: expect.stringContaining("Remove one first"),
+  });
+  expect(world.phones.list().phones).toHaveLength(maxPhones);
+});

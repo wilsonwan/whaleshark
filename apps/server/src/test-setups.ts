@@ -30,7 +30,7 @@ import { testReadAloud } from "./read-aloud/test-voice.ts";
 import { titleAnswers, type TitleAnswer } from "./test-title.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
 import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
-import { loopbackPhones } from "./phones/test-sshd.ts";
+import { clockOfTest, loopbackPhones } from "./phones/test-sshd.ts";
 import { firstTools } from "./tools/first-tools.ts";
 import { badTools, testTools } from "./tools/test-catalogue.ts";
 import {
@@ -79,6 +79,7 @@ const phonesHandlers = (parts: ServerParts): Handlers =>
     dictation: fakeDictation,
     tools: firstTools(),
     phones: loopbackPhones(parts),
+    sessionClock: clockOfTest(),
   });
 
 export const standInPath = fileURLToPath(new URL("./claude-code-stand-in.ts", import.meta.url));
@@ -443,6 +444,17 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "phones.ask": noSessions,
     "phones.arrived": noSessions,
     "phones.introduce": noSessions,
+    "phones.letIn": noSessions,
+    "computers.subscribe": noSessions,
+    "computers.reached": noSessions,
+    "computers.door": noSessions,
+    "access.ask": noSessions,
+    "access.open": noSessions,
+    "access.cancel": noSessions,
+    "access.subscribe": noSessions,
+    "access.offer": noSessions,
+    "access.answer": noSessions,
+    "access.agree": noSessions,
     "forge.markSeen": noProjects,
   };
 };

@@ -395,3 +395,47 @@ test("equal names get their address, in the list and in a pushed change", async 
     expected,
   );
 });
+
+describe("joining a computer of the list", () => {
+  const listed = {
+    id: "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10",
+    name: "Kiln",
+    user: "ada",
+    addresses: [{ address: "192.0.2.7", port: 22 }],
+    hostKeys: [{ type: "ssh-ed25519", encoded: "AAAA" }],
+  };
+
+  test("is absent from an older app", () => {
+    const machines = readMachines(rawMachines().raw)!;
+    expect(machines.join).toBeUndefined();
+    expect(machines.device).toBeUndefined();
+  });
+
+  test("passes on each answer it can read", async () => {
+    const join = vi.fn(async (..._: unknown[]): Promise<unknown> => undefined);
+    const machines = readMachines({ ...rawMachines().raw, join, device: vi.fn() })!;
+    for (const answer of [
+      { state: "joined", id },
+      { state: "no-access" },
+      { state: "other-key" },
+      { state: "unreachable", message: "No answer." },
+    ]) {
+      join.mockResolvedValueOnce(answer);
+      expect(await machines.join!(listed, "try")).toEqual(answer);
+    }
+    expect(join).toHaveBeenLastCalledWith(listed, "try");
+    for (const answer of [undefined, { state: "joined", id: "../x" }, { state: "open" }]) {
+      join.mockResolvedValueOnce(answer);
+      expect(await machines.join!(listed, "try")).toMatchObject({ state: "failed" });
+    }
+  });
+
+  test("reads the name and the key of this app", async () => {
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const device = vi.fn(async (): Promise<unknown> => ({ name: "Bellows", key }));
+    const machines = readMachines({ ...rawMachines().raw, device, join: vi.fn() })!;
+    expect(await machines.device!()).toEqual({ name: "Bellows", key });
+    device.mockResolvedValueOnce({ name: "Bellows", key: "short" });
+    expect(await machines.device!()).toBeUndefined();
+  });
+});

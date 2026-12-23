@@ -14,6 +14,7 @@ const needsPersonText = {
   auth: "Sign-in needed",
   "host-key-unknown": "Host key not known",
   "host-key-changed": "Host key changed",
+  "not-listed": "Not the computer on your list",
 } as const;
 
 const notInstalledText = {
@@ -162,6 +163,10 @@ function needsPersonNotice(reason: NeedsPersonReason, name: string): NoticeText 
     case "host-key-changed":
       return {
         title: `The host key of ${name} has changed.`,
+      };
+    case "not-listed":
+      return {
+        title: `${name} is not the computer on your list.`,
       };
   }
 }

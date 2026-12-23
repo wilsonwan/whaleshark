@@ -1,7 +1,11 @@
 import type { MachineSummary } from "./interface";
 
 /** Where a saved connection leads, as `user@host:port`, with only the parts that were typed. */
-export function sshAddress({ host, user, port }: MachineSummary): string {
+export function sshAddress({
+  host,
+  user,
+  port,
+}: Pick<MachineSummary, "host" | "user" | "port">): string {
   return `${user ? `${user}@` : ""}${host}${port === undefined ? "" : `:${port}`}`;
 }
 

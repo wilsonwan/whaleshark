@@ -242,7 +242,7 @@ test("the phones are listed, follow the server, and Remove asks once", async () 
   const { user, fake, asked, list } = await connections();
   await list(phones);
   const rows = () =>
-    within(screen.getByRole("list", { name: /^Phones of / }))
+    within(screen.getByRole("list", { name: /^Devices that .* lets in$/ }))
       .getAllByRole("listitem")
       .map((row) => row.textContent);
   expect(rows()).toEqual([
@@ -251,9 +251,7 @@ test("the phones are listed, follow the server, and Remove asks once", async () 
   ]);
   await user.click(screen.getByRole("button", { name: "Remove Pixel 11" }));
   const question = dialog("Remove Pixel 11?");
-  expect(
-    question.getByText(/takes the phone's key away .* ends its open connections/),
-  ).toBeTruthy();
+  expect(question.getByText(/takes its key away .* ends its open connections/)).toBeTruthy();
   await user.click(question.getByRole("button", { name: "Remove" }));
   expect(asked("phones.remove")[0]?.params).toEqual({ id: phones[0]!.id });
   await act(async () => fake.replyTo("phones.remove", result({ keyElsewhere: false })));

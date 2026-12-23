@@ -26,6 +26,7 @@ describe("compatibility", () => {
       "github-tool",
       "saved-settings",
       "new-folder",
+      "other-computers",
     ]);
   });
 
@@ -48,6 +49,7 @@ describe("compatibility", () => {
       "github-tool",
       "saved-settings",
       "new-folder",
+      "other-computers",
     ]);
   });
 
@@ -85,6 +87,7 @@ describe("compatibility", () => {
       "github-tool",
       "saved-settings",
       "new-folder",
+      "other-computers",
     ]);
   });
 

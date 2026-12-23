@@ -162,3 +162,21 @@ test("a changed key gives its fingerprint before the retained message is shorten
   });
   expect(classifyFailure(warning, 1, host).classification).toBe("other");
 });
+
+test("a connection with pinned host keys says that another computer answered", () => {
+  for (const text of [
+    "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.",
+    "Host key verification failed.",
+    "No ED25519 host key is known for whaleshark-1 and you have requested strict checking.",
+  ])
+    expect(classifyFailure(text, 255, host, "Kiln")).toMatchObject({
+      classification: "host-key-changed",
+      outcome: {
+        reason: "host-key-changed",
+        message: expect.stringContaining("Another computer than Kiln answered"),
+      },
+    });
+  expect(
+    classifyFailure("ada@box: Permission denied (publickey).", 255, host, "Kiln"),
+  ).toMatchObject({ classification: "auth" });
+});

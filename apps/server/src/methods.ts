@@ -71,6 +71,7 @@ import { SavedSettings } from "./saved-settings/index.ts";
 import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
 import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
+import { otherComputers } from "./other-computers/index.ts";
 import { phoneHandlers } from "./phones/handlers.ts";
 import type { PhonesOptions } from "./phones/phones.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
@@ -158,7 +159,10 @@ export interface ServerParts {
   /** Must already be listening. */
   tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
   /** Not started: the handlers start it before they put anything else in the directory. */
-  machine: Pick<Machine, "start" | "setArchivedSessions" | "setDisplay" | "setAwakeProblem">;
+  machine: Pick<
+    Machine,
+    "start" | "setArchivedSessions" | "setDisplay" | "setAwakeProblem" | "shown" | "follow"
+  >;
 }
 
 export interface HandlerOptions {
@@ -820,6 +824,16 @@ function serverHandlers(
     },
   );
   parts.onStop(async () => phones.stop());
+  const others = otherComputers({
+    id: readServerId(parts.db),
+    dataDir: parts.dataDir,
+    clock: sessionClock,
+    log: parts.log,
+    shown: () => parts.machine.shown,
+    account: options.phones,
+  });
+  parts.machine.follow(() => others.shownChanged());
+  parts.onStop(async () => others.stop());
   const dictation = createDictationHandlers(
     { ...parts, saved },
     { clock: sessionClock, ...options.dictation },
@@ -852,6 +866,7 @@ function serverHandlers(
     "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,
     ...phones.handlers,
+    ...others.handlers,
     ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
     "titleApi.state": () => titleApi.state(),
@@ -872,6 +887,7 @@ function serverHandlers(
         }
         mcp.list.oauth.disconnect(peer.transfers);
         phones.disconnected(peer.transfers);
+        others.disconnected(peer.transfers);
         disconnect();
         leaveSignIn();
       };
