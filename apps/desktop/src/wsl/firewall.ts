@@ -4,6 +4,8 @@ export type NetworkKind = "private" | "public" | "organisation";
 /** A kind that is let in only when the person agrees. */
 export type OpenNetwork = Exclude<NetworkKind, "private">;
 
+export type RuleKind = NetworkKind | "tailnet";
+
 /** What the person agreed to, besides private networks and Tailscale. */
 export interface Agreed {
   networks: readonly OpenNetwork[];
@@ -15,9 +17,9 @@ export interface FirewallFacts {
   /** The kind that Windows gives the network of each adapter, by the adapter's name. */
   networks: Readonly<Record<string, NetworkKind>>;
   /** Which of the app's own rules are there. */
-  rules: Readonly<Record<NetworkKind | "tailnet", boolean>>;
-  /** The app's rules are there for a program in another folder. An update moves the program. */
-  moved: boolean;
+  rules: Readonly<Record<RuleKind, boolean>>;
+  /** Which rules this program has in another folder. An update moves the program. */
+  earlier: readonly RuleKind[];
   /** Another rule blocks this program. */
   blocked: boolean;
   /** Whether Windows heeds the rules of this computer. */
@@ -54,11 +56,12 @@ $policy = New-Object -ComObject HNetCfg.FwPolicy2
 /** Reads without a permission. Only numbers and names come from Windows, so no language matters. */
 export const readScript = (program: string, port: number) => `${start(program)}$found = @()
 $blocked = $false
-$moved = $false
+$earlier = @()
+$leaf = [IO.Path]::GetFileName($program)
 foreach ($rule in $policy.Rules) {
   if ($rule.Direction -ne 1 -or -not $rule.Enabled) { continue }
   if ($rule.ApplicationName -ne $program) {
-    if ($rule.Grouping -eq '${group}') { $moved = $true }
+    if ($rule.Grouping -eq '${group}' -and [IO.Path]::GetFileName("$($rule.ApplicationName)") -eq $leaf) { $earlier += "$($rule.Name)" }
     continue
   }
   if ($rule.Action -eq 0) { $blocked = $true }
@@ -67,7 +70,7 @@ foreach ($rule in $policy.Rules) {
 $networks = @(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetConnectionProfile | ForEach-Object { @{ name = "$($_.InterfaceAlias)"; category = [int]$_.NetworkCategory } })
 $others = @()
 try { $others = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct | ForEach-Object { "$($_.displayName)" }) } catch { }
-$facts = @{ rules = $found; moved = $moved; blocked = $blocked; heeds = [int]$policy.LocalPolicyModifyState; networks = $networks; others = $others }
+$facts = @{ rules = $found; earlier = $earlier; blocked = $blocked; heeds = [int]$policy.LocalPolicyModifyState; networks = $networks; others = $others }
 [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 4 $facts))))
 `;
 
@@ -103,6 +106,7 @@ exit 0
 `;
 }
 
+const ruleKinds = ["private", "tailnet", "public", "organisation"] as const;
 const kinds: readonly NetworkKind[] = ["public", "private", "organisation"];
 const heeds = ["yes", "organisation", "nothing-comes-in"] as const;
 
@@ -110,7 +114,7 @@ export function readFacts(output: string): FirewallFacts | undefined {
   try {
     const facts = JSON.parse(Buffer.from(output.trim(), "base64").toString("utf8")) as {
       rules: string[];
-      moved: boolean;
+      earlier: string[];
       blocked: boolean;
       heeds: number;
       networks: { name: string; category: number }[];
@@ -127,7 +131,7 @@ export function readFacts(output: string): FirewallFacts | undefined {
         public: has("public"),
         organisation: has("organisation"),
       },
-      moved: facts.moved,
+      earlier: ruleKinds.filter((kind) => facts.earlier.includes(names[kind])),
       blocked: facts.blocked,
       heeds: heeds[facts.heeds] ?? "organisation",
       others: facts.others.filter((name) => name.trim()),

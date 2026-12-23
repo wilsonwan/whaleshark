@@ -122,10 +122,11 @@ these:
 
 ### After an update of Whaleshark
 
-Windows lets in one version of the program. After you update Whaleshark on the computer, press **Add a
-phone** once, then **Continue**, and **Yes** when Windows asks. Then close the code. The phones that
-you let in connect again; you need not add them again. If you let phones in on a public network,
-choose that again too.
+Windows lets in one version of the program. After an update, Whaleshark asks once whether Windows may
+let phones in to the new version. Press **Allow**, then **Yes** when Windows asks. The phones that you
+let in connect again, and what you chose about public networks stays.
+
+If you pressed **Later**, the same button is in **Settings**, then **Connections**.
 
 ### What this changes, and how to undo it
 

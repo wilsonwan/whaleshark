@@ -454,22 +454,28 @@ test("only the main frame can open the way for phones, and it closes when the pa
     needs: vi.fn(async () => ({ permission: true })),
     prepare: vi.fn(async () => ({ message: "No" })),
     done: vi.fn(),
+    renew: vi.fn(async () => ({ ok: true as const })),
+    later: vi.fn(),
   };
   installLinuxPhonesBridge(ipc, window, phones);
-  const { state, changed, needs, prepare, done } = linuxPhonesChannels;
+  const { state, changed, needs, prepare, done, renew, later } = linuxPhonesChannels;
   const other = { ...own, senderFrame: {} };
-  for (const channel of [state, needs, done]) expect(send(channel, other)).toBeUndefined();
+  for (const channel of [state, needs, done, renew, later])
+    expect(send(channel, other)).toBeUndefined();
   expect(send(prepare, other, "public", true)).toBeUndefined();
   expect(send(prepare, own, "private", true)).toBeUndefined();
   expect(send(prepare, own, "public", "yes")).toBeUndefined();
   expect(phones.needs).not.toHaveBeenCalled();
   expect(phones.prepare).not.toHaveBeenCalled();
-  expect(phones.done).not.toHaveBeenCalled();
+  for (const run of [phones.done, phones.renew, phones.later]) expect(run).not.toHaveBeenCalled();
 
   expect(send(state, own)).toEqual({ open: false });
   expect(await send(needs, own)).toEqual({ permission: true });
   expect(await send(prepare, own, "public", false)).toEqual({ message: "No" });
   expect(phones.prepare).toHaveBeenCalledExactlyOnceWith({ network: "public", unblock: false });
+  expect(await send(renew, own)).toEqual({ ok: true });
+  send(later, own);
+  expect(phones.later).toHaveBeenCalledOnce();
   send(done, own);
   expect(phones.done).toHaveBeenCalledOnce();
   navigations.at(-1)!();

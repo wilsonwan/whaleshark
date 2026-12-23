@@ -36,7 +36,7 @@ test("the rules name this program and this port, and only the networks that were
 test("reads what Windows says in any language, and nothing else", () => {
   const facts = {
     rules: ["Whaleshark phones on private networks", "Whaleshark phones over Tailscale"],
-    moved: true,
+    earlier: ["Whaleshark phones on public networks", "Something else"],
     blocked: false,
     heeds: 0,
     networks: [
@@ -50,7 +50,7 @@ test("reads what Windows says in any language, and nothing else", () => {
   expect(readFacts(answer(facts))).toEqual({
     networks: { WLAN: "private", Połączenie: "public", 以太网: "organisation", x: "public" },
     rules: { private: true, tailnet: true, public: false, organisation: false },
-    moved: true,
+    earlier: ["public"],
     blocked: false,
     heeds: "yes",
     others: ["Mur de feu"],

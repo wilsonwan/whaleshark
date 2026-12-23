@@ -130,6 +130,8 @@ contextBridge.exposeInMainWorld("whaleshark", {
         prepare: (network: unknown, unblock: unknown) =>
           ipcRenderer.invoke(linuxPhonesChannels.prepare, network, unblock),
         done: () => ipcRenderer.send(linuxPhonesChannels.done),
+        renew: () => ipcRenderer.invoke(linuxPhonesChannels.renew),
+        later: () => ipcRenderer.send(linuxPhonesChannels.later),
       },
     },
   }),

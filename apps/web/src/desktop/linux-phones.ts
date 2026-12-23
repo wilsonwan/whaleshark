@@ -7,6 +7,8 @@ export interface PhonesDoor {
   step?: "permission" | "linux" | "check";
   /** Why the phones that are let in cannot connect. */
   problem?: string;
+  /** An update is all that keeps them out. `networks` is what the person agreed to before. */
+  renew?: { networks: OpenNetwork[]; later: boolean };
 }
 
 export type OpenNetwork = "public" | "organisation";
@@ -28,6 +30,8 @@ export interface DoorAgreement {
   unblock: boolean;
 }
 
+export type RenewReply = { ok: true } | { ok: false; message: string };
+
 export type DoorReply =
   | {
       door: { port: number; addresses: { address: string; tailnet: boolean }[] };
@@ -42,6 +46,10 @@ export interface DesktopPhones {
   /** Opens the way until `done`. Windows may ask for permission. */
   prepare(agreement: DoorAgreement): Promise<DoorReply>;
   done(): void;
+  /** Lets phones in again after an update. Windows asks for permission. */
+  renew(): Promise<RenewReply>;
+  /** Not to be asked again for this version. */
+  later(): void;
 }
 
 const closed: PhonesDoor = { open: false };
@@ -53,12 +61,19 @@ const text = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 4096;
 const failed = (value: unknown) => ({ message: text(value) ? value : unreadable });
 
+const isOpenNetwork = (value: unknown): value is OpenNetwork =>
+  value === "public" || value === "organisation";
+
 function readState(value: unknown): PhonesDoor {
-  const { open, step, problem } = record(value);
+  const { open, step, problem, renew } = record(value);
+  const { networks, later } = record(renew);
   return {
     open: open === true,
     ...((step === "permission" || step === "linux" || step === "check") && { step }),
     ...(text(problem) && { problem }),
+    ...(Array.isArray(networks) && {
+      renew: { networks: networks.filter(isOpenNetwork), later: later === true },
+    }),
   };
 }
 
@@ -68,7 +83,7 @@ function readNeeds(value: unknown): DoorNeeds {
   return {
     permission,
     ...(blocked === true && { blocked }),
-    ...((network === "public" || network === "organisation") && { network }),
+    ...(isOpenNetwork(network) && { network }),
   };
 }
 
@@ -84,13 +99,15 @@ function readReply(value: unknown): DoorReply {
 }
 
 export function readPhones(value: unknown): DesktopPhones | undefined {
-  const { state, onChange, needs, prepare, done } = record(value);
+  const { state, onChange, needs, prepare, done, renew, later } = record(value);
   if (
     !callable(state) ||
     !callable(onChange) ||
     !callable(needs) ||
     !callable(prepare) ||
-    !callable(done)
+    !callable(done) ||
+    !callable(renew) ||
+    !callable(later)
   )
     return;
   const answer = (ask: () => unknown) =>
@@ -109,6 +126,11 @@ export function readPhones(value: unknown): DesktopPhones | undefined {
     prepare: async ({ network, unblock }) =>
       readReply(await answer(() => prepare(network, unblock))),
     done: () => void done(),
+    renew: async () => {
+      const { ok, message } = record(await answer(() => renew()));
+      return ok === true ? { ok } : { ok: false, ...failed(message) };
+    },
+    later: () => void later(),
   };
 }
 

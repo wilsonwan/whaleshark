@@ -26,12 +26,24 @@ const lookMs = 60_000;
 /** Windows is asked about its rules this often, and at once when the network changes. */
 const looksPerRead = 5;
 
+/** The rules that the version before had, and `renew` makes again for this one. */
+export interface Renewal {
+  /** What the person agreed to besides private networks and Tailscale. */
+  networks: readonly OpenNetwork[];
+  /** The person was asked already and chose to wait. */
+  later: boolean;
+}
+
+export type RenewReply = { ok: true } | { ok: false; message: string };
+
 export interface PhonesState {
   open: boolean;
   /** What goes on before a code can be shown. */
   step?: "permission" | "linux" | "check";
   /** Why phones that are let in cannot connect. */
   problem?: string;
+  /** All that is wrong is that Windows lets in the app as it was before an update. */
+  renew?: Renewal;
 }
 
 /** What Windows needs from the person before phones can connect. */
@@ -67,6 +79,8 @@ export interface LinuxPhonesOptions {
     "openPhones" | "onPhones" | "onStateChange" | "request" | "state"
   >;
   firewall: Pick<Firewall, "read" | "allow">;
+  /** This program, whose folder an update changes. */
+  program: string;
   /** The app's own folder for what it keeps. */
   folder: string;
   log: (line: string) => void;
@@ -74,30 +88,44 @@ export interface LinuxPhonesOptions {
   addresses?: () => DoorAddress[];
 }
 
-/** The systems in which the app put the SSH server for phones. */
-class Systems {
+interface Kept {
+  /** The systems in which the app put the SSH server for phones. */
+  systems: string[];
+  /** The program that the person did not want to let in yet. */
+  later?: string;
+}
+
+class Store {
   #path: string;
   constructor(folder: string) {
     this.#path = join(folder, fileName);
   }
-  read(): string[] {
+  read(): Kept {
     try {
-      const { systems } = JSON.parse(readFileSync(this.#path, "utf8")) as { systems?: unknown };
-      return Array.isArray(systems)
-        ? systems.filter((id): id is string => typeof id === "string" && systemId.test(id))
-        : [];
+      const { systems, later } = JSON.parse(readFileSync(this.#path, "utf8")) as Partial<
+        Record<string, unknown>
+      >;
+      return {
+        systems: Array.isArray(systems)
+          ? systems.filter((id): id is string => typeof id === "string" && systemId.test(id))
+          : [],
+        ...(typeof later === "string" && { later }),
+      };
     } catch {
-      return [];
+      return { systems: [] };
     }
   }
-  write(systems: readonly string[]): void {
+  write(change: Partial<Kept>): void {
+    const next = { ...this.read(), ...change };
     const made = `${this.#path}.${process.pid}`;
-    writeFileSync(made, JSON.stringify({ systems: [...new Set(systems)] }) + "\n");
+    writeFileSync(made, JSON.stringify({ ...next, systems: [...new Set(next.systems)] }) + "\n");
     renameSync(made, this.#path);
   }
 }
 
 const again = "Press Add a phone to set this right.";
+const notAdded =
+  "Windows did not add the rule that lets phones through its firewall, so phones cannot connect. Try again. On a computer from work, ask the people who manage it.";
 const unread = "Windows did not say what its firewall lets through. Try again.";
 const portText = (port: number) =>
   `Another program on this computer uses port ${port}, which phones need. Close it, then try again.`;
@@ -114,9 +142,17 @@ const openNetworks: readonly OpenNetwork[] = ["public", "organisation"];
 
 const hasRules = ({ rules, blocked }: FirewallFacts) => rules.private && rules.tailnet && !blocked;
 
-const noLongerIn = ({ moved, blocked }: FirewallFacts) =>
-  moved && !blocked
-    ? `Whaleshark was updated, and Windows asks again before it lets phones in to the new version. ${again}`
+/** Whether the only thing wrong is that the rules name the program from before an update. */
+const isMoved = (facts: FirewallFacts) =>
+  !hasRules(facts) &&
+  !facts.blocked &&
+  !unheeded(facts) &&
+  facts.earlier.includes("private") &&
+  facts.earlier.includes("tailnet");
+
+const noLongerIn = (facts: FirewallFacts) =>
+  isMoved(facts)
+    ? "Phones cannot connect until Windows allows the new version of Whaleshark."
     : `The firewall of Windows no longer lets phones in, so Whaleshark closed the way in for them. ${again}`;
 
 const kindOf = ({ networks }: FirewallFacts, { adapter }: DoorAddress): NetworkKind =>
@@ -142,7 +178,7 @@ export class LinuxPhones {
   state: PhonesState = { open: false };
   #options: LinuxPhonesOptions;
   #port: number;
-  #systems: Systems;
+  #store: Store;
   #door: Door;
   #showing = false;
   #count?: number;
@@ -157,7 +193,7 @@ export class LinuxPhones {
   constructor(options: LinuxPhonesOptions) {
     this.#options = options;
     this.#port = options.port ?? doorPort;
-    this.#systems = new Systems(options.folder);
+    this.#store = new Store(options.folder);
     const { connection, log } = options;
     this.#door = new Door({
       through: () => connection.openPhones,
@@ -183,11 +219,12 @@ export class LinuxPhones {
   }
 
   #show(change: Partial<PhonesState>): void {
-    const { step, problem } = { ...this.state, ...change };
+    const { step, problem, renew } = { ...this.state, ...change };
     const next = {
       open: this.#door.state === "open",
       ...(step && { step }),
       ...(problem !== undefined && { problem }),
+      ...(renew && { renew }),
     };
     if (this.#closed || JSON.stringify(next) === JSON.stringify(this.state)) return;
     this.state = next;
@@ -217,7 +254,7 @@ export class LinuxPhones {
 
   #installed(): boolean {
     const { chosen } = this.#options.linux.state;
-    return chosen !== null && this.#systems.read().includes(chosen);
+    return chosen !== null && this.#store.read().systems.includes(chosen);
   }
 
   /** Whether the door should be open. */
@@ -243,7 +280,7 @@ export class LinuxPhones {
       clearInterval(this.#timer);
       this.#timer = undefined;
       this.#door.close();
-      this.#show({ problem: undefined });
+      this.#show({ problem: undefined, renew: undefined });
     }
     this.#queue(() => this.#apply()).catch((error: unknown) =>
       this.#options.log(`The door for phones could not be set right: ${String(error)}`),
@@ -265,7 +302,15 @@ export class LinuxPhones {
     }
     const facts = await this.#options.firewall.read();
     if (!this.#wanted() || (!facts && this.#door.state === "open")) return;
-    this.#show({ problem: await this.#openWith(facts) });
+    const problem = await this.#openWith(facts);
+    this.#show({ problem, renew: facts && isMoved(facts) ? this.#renewal(facts) : undefined });
+  }
+
+  #renewal({ earlier }: FirewallFacts): Renewal {
+    return {
+      networks: openNetworks.filter((kind) => earlier.includes(kind)),
+      later: this.#store.read().later === this.#options.program,
+    };
   }
 
   /** Opens the door when the rules are there, and closes it when they are not. Says what is wrong. */
@@ -299,7 +344,7 @@ export class LinuxPhones {
     const run = await linux.run(removePhoneSshScript, { root: true, timeoutMs: removeMs });
     if (run?.kind !== "done" || run.exitCode !== 0)
       return log("The SSH server for phones was not removed from Linux. The app tries again later");
-    this.#systems.write(this.#systems.read().filter((id) => id !== chosen));
+    this.#store.write({ systems: this.#store.read().systems.filter((id) => id !== chosen) });
     log("Removed the SSH server for phones from Linux");
   }
 
@@ -310,7 +355,7 @@ export class LinuxPhones {
     const user =
       asked?.kind === "done" ? /^WHALESHARK-USER (\S+)$/m.exec(asked.output)?.[1] : undefined;
     if (!user || !chosen) return "Whaleshark cannot reach Linux on this computer.";
-    this.#systems.write([...this.#systems.read(), chosen]);
+    this.#store.write({ systems: [...this.#store.read().systems, chosen] });
     const run = await linux.run(installPhoneSshScript, {
       root: true,
       input: `${user}\n`,
@@ -364,6 +409,33 @@ export class LinuxPhones {
     }
   }
 
+  /** Lets this version in as the version before it was, for the networks that `state.renew` names. */
+  renew(): Promise<RenewReply> {
+    return this.#queue(async () => {
+      const { firewall, log } = this.#options;
+      const { renew } = this.state;
+      if (!renew) return { ok: true };
+      const allowed = await firewall.allow({ networks: renew.networks, unblock: false });
+      log(`The rule of the firewall for phones, after an update: ${allowed}`);
+      if (allowed === "refused")
+        return {
+          ok: false,
+          message:
+            "Windows did not get permission, so phones still cannot connect. Try again and press Yes when Windows asks.",
+        };
+      await this.#apply();
+      return this.state.renew ? { ok: false, message: notAdded } : { ok: true };
+    });
+  }
+
+  /** The person does not want to be asked again for this version. */
+  later(): void {
+    const { renew } = this.state;
+    if (!renew) return;
+    this.#store.write({ later: this.#options.program });
+    this.#show({ renew: { ...renew, later: true } });
+  }
+
   async #allow({
     network,
     unblock = false,
@@ -393,8 +465,7 @@ export class LinuxPhones {
     const after = allowed === "done" ? await firewall.read() : undefined;
     if (!after || !hasRules(after))
       return {
-        message:
-          "Windows did not add the rule that lets phones through its firewall, so phones cannot connect. Try again. On a computer from work, ask the people who manage it.",
+        message: notAdded,
       };
     return after;
   }

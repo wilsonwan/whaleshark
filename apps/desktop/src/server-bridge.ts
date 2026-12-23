@@ -192,11 +192,14 @@ interface PhonesWindow extends BridgedWindow {
 export function installLinuxPhonesBridge(
   ipc: ServerIpc,
   window: PhonesWindow,
-  phones: Pick<LinuxPhones, "state" | "onChange" | "needs" | "prepare" | "done">,
+  phones: Pick<
+    LinuxPhones,
+    "state" | "onChange" | "needs" | "prepare" | "done" | "renew" | "later"
+  >,
 ) {
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     !window.isDestroyed() && fromOwnPage(window, event);
-  const { state, changed, needs, prepare, done } = linuxPhonesChannels;
+  const { state, changed, needs, prepare, done, renew, later } = linuxPhonesChannels;
   ipc.handle(state, (event) => (own(event) ? phones.state : undefined));
   ipc.handle(needs, (event) => (own(event) ? phones.needs() : undefined));
   ipc.handle(prepare, (event, network, unblock) =>
@@ -206,8 +209,12 @@ export function installLinuxPhonesBridge(
       ? phones.prepare({ network, unblock })
       : undefined,
   );
+  ipc.handle(renew, (event) => (own(event) ? phones.renew() : undefined));
   ipc.on(done, (event) => {
     if (own(event)) phones.done();
+  });
+  ipc.on(later, (event) => {
+    if (own(event)) phones.later();
   });
   for (const gone of ["did-navigate", "render-process-gone"] as const)
     window.webContents.on(gone, () => phones.done());
