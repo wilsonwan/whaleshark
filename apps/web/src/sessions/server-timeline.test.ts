@@ -437,6 +437,24 @@ test("the open session's list includes all 50 pages, newest first, including rem
   source.close();
 });
 
+test("going back to an earlier version of a page asks the server for it by number", async () => {
+  const { source, fake } = await live([sessionEntity("s1", 1)]);
+  const outcome = source.restorePage("s1", "p", 2);
+  expect(fake.requests.at(-1)).toMatchObject({
+    method: "pages.restore",
+    params: { session: "s1", page: "p", version: 2 },
+  });
+  const page = { id: "p", title: "t", size: 6, createdAt: 1, updatedAt: 2, removed: false };
+  const newest = { ...page, version: 4, versions: 4 };
+  fake.replyTo("pages.restore", {
+    outcome: "result",
+    connection: 1,
+    result: { page: newest },
+  });
+  expect(await outcome).toEqual({ ok: true, value: newest });
+  source.close();
+});
+
 test.each([true, false])(
   "a switch follows directory and timeline events independently of the reply (events first %s)",
   async (eventsFirst) => {

@@ -1,1 +1,3 @@
-export const count = (value: number) => value.toLocaleString("en-GB");
+const format = new Intl.NumberFormat("en-GB");
+
+export const count = (value: number) => format.format(value);

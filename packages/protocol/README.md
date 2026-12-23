@@ -1088,14 +1088,19 @@ A later version adds a tool by adding one entry to the server's catalogue, with 
 
 An agent calls `show_page` with a title and either inline HTML or a path to an HTML file in its working folder. The server stores a snapshot with the session and adds a `page` item to its timeline. It replaces given secrets in the title and HTML with `[secret]` at that point. A later change to the source file or a secret given later leaves the snapshot alone.
 
-| Method       | Params            | Result                                                            |
-| ------------ | ----------------- | ----------------------------------------------------------------- |
-| `pages.list` | `session`         | `pages`, up to 50 records, newest first, including removed pages. |
-| `pages.read` | `session`, `page` | `page`, the record, and `html`, the page's content.               |
+| Method          | Params                                   | Result                                                            |
+| --------------- | ---------------------------------------- | ----------------------------------------------------------------- |
+| `pages.list`    | `session`                                | `pages`, up to 50 records, newest first, including removed pages. |
+| `pages.read`    | `session`, `page` and optional `version` | `page`, the record, and `html`, the page's content.               |
+| `pages.restore` | `session`, `page` and `version`          | `page`, the record of the new version.                            |
 
 Each record has an `id` of 1 to 64 ASCII letters, digits and hyphens, a single-line `title` of 1 to 120 Unicode code points, the `size` in UTF-8 bytes, `createdAt` and `updatedAt` in milliseconds since the epoch, and a boolean `removed`. A missing session or a page outside that session gives `not_found`.
 
-Replacing a page keeps its id and gives its item a new `rev`. A client showing that page reads it again. To stay within 512 MiB the server may remove pages of archived sessions, oldest change first. It updates each item's `removed` to `true` and gives it a new `rev`. Reading that page gives `page_removed`. Older clients keep a page item as an unknown item.
+Replacing a page keeps its id and gives its item a new `rev`. A client showing the newest version of that page reads it again. The server keeps what the page was before as an earlier version, up to 10 versions with the newest. In the record and the item, `version` is the number of the newest version, starting at 1 and never used again, and `versions` is how many are kept: that one and those right before it, without a gap. Both are absent from an older server, which keeps only the newest. `pages.read` with a `version` gives that one, with its own `title`, `size` and `version`, and the time it was made as `updatedAt`. A version that is not kept gives `not_found`. Without `version` it gives the newest, which is all that an older client shows.
+
+`pages.restore` makes a copy of an earlier version the newest one, as a new version, so none is lost but the oldest of 10. For the newest it changes nothing. An archived session gives `session_archived`. The server tells the agent of it in front of the person's next message, which the timeline keeps as the person wrote it.
+
+All versions count towards 512 MiB. To stay within it the server removes first what archived sessions hold, oldest first, and a page's newest version after its earlier ones, then the oldest earlier versions of the other sessions. When a page of an archived session has no version left, it is removed. The server updates each item's `removed` to `true` and gives it a new `rev`. Reading that page gives `page_removed`. Older clients keep a page item as an unknown item.
 
 A page holds at most 4 MiB of UTF-8. The only control characters allowed are tab, line feed and carriage return. Even if every byte needs escaping, the HTML takes at most 8 MiB inside the JSON string, so the reply fits in one 16 MiB frame. Clients treat the HTML as untrusted and show it in a sandbox with no network access or navigation. Its scripts run in that sandbox, on the desktop and on Android.
 

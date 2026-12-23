@@ -17,7 +17,7 @@ import {
   type Guest,
 } from "./page-test-support";
 import { replyStyle } from "./page-view";
-import { installPages } from "./pages";
+import { installPages, type PageKey } from "./pages";
 import { shortcuts } from "./view-placement";
 
 vi.mock("electron", async () => (await import("./page-test-support")).electron);
@@ -34,7 +34,7 @@ beforeEach(forgetPages);
 
 const title = "🦈".repeat(119) + "\u202e";
 const remote = "abcdef123456";
-const key = { machine: "local", session: "s", page: "p", load: 1, rev: 1 };
+const key: PageKey = { machine: "local", session: "s", page: "p", load: 1, rev: 1 };
 function answer(id = "p", html = "hello", machine = "local"): RequestOutcome {
   return {
     machine,
@@ -190,6 +190,8 @@ test("machine, connection, page, revision, and load identify a read", async () =
     { page: "/" },
     { page: "p".repeat(65) },
     { rev: 0 },
+    { version: 0 },
+    { version: 1.5 },
     { rev: 1.5 },
     { rev: 2 ** 53 },
     { load: 0 },
@@ -242,6 +244,18 @@ test("no page can open without an active machine", () => {
   const { send, request } = setup(true);
   for (const machine of ["local", remote, null, "no-machine"]) send("open", { ...key, machine });
   expect(request).not.toHaveBeenCalled();
+});
+
+test("an earlier version is read by its number", async () => {
+  const { open, request } = setup();
+  await open({ ...key, version: 3 });
+  expect(request).toHaveBeenLastCalledWith(
+    "pages.read",
+    { session: "s", page: "p", version: 3 },
+    undefined,
+    "local",
+    1,
+  );
 });
 
 test("validates multibyte HTML at the byte limit, matching ids and errors before loading", async () => {

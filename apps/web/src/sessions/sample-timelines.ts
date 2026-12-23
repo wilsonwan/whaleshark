@@ -386,6 +386,8 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         title: "Tunnel backoff and recovery",
         size: 1420,
         removed: false,
+        version: 3,
+        versions: 3,
         time: ago(10 * minute + 50_000),
       },
       openRequestItem("s01", start),

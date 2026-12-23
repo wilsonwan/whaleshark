@@ -74,7 +74,7 @@ import { scrubbedError, type AgentVariableValues } from "./variables.ts";
 import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
-import { Pages, type PageStorage } from "./pages/pages.ts";
+import { goBackNote, Pages, type PageStorage, type GoBack } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
 import { TextCleaner } from "./clean-text.ts";
@@ -350,6 +350,8 @@ interface Turn {
   browserActions?: AbortController;
   move?: () => Promise<Result<"sessions.moveToWorktree">>;
   handover?: number;
+  /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
+  told: Map<string, GoBack[]>;
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
   firstChildTurn: boolean;
@@ -3045,12 +3047,13 @@ export class Sessions implements ToolSessions {
       if (turn.stop) outcome = { kind: "stopped" };
       else if (input.kind === "compact") await opened.compact();
       else {
-        let prompt = input.text;
+        const person = !input.automatic && !input.origin && input.report === undefined;
+        let prompt = person ? this.#withNote(live, turn, "start", input.text) : input.text;
         const { pendingHandover, id, agent } = live.record;
         if (pendingHandover !== undefined) {
           const handover = this.#store.handover(id, pendingHandover, agent);
           if (!handover) throw new Error("Whaleshark could not read the handover for this agent.");
-          prompt = handover + "\n\n" + input.text;
+          prompt = handover + "\n\n" + prompt;
           turn.handover = pendingHandover;
         }
         await opened.startTurn(prompt, this.#handed(input.attachments));
@@ -3677,6 +3680,7 @@ export class Sessions implements ToolSessions {
         this.#store.consumeHandover(next.id, turn.handover);
         next.pendingHandover = undefined;
       }
+      if (outcome.kind === "done") this.pages.told(turn.told.get("start"));
       if (parent) {
         const message = this.#store.lastAgentMessage(next.id);
         const report =
@@ -3980,6 +3984,7 @@ export class Sessions implements ToolSessions {
       firstChildTurn: !!starting,
       requests: new Map(),
       requestKeys: new Set(),
+      told: new Map(),
       step: new StepText(input.kind === "compact" ? compactingText : startedText, (text, options) =>
         live.secrets.scrub(text, options),
       ),
@@ -4131,7 +4136,8 @@ export class Sessions implements ToolSessions {
     live.hops = Math.max(live.hops, entry.origin?.hops ?? 0);
     this.#options.attachments.hold(turn, ids(attachments));
     try {
-      turn.startedIn.steer(id, text, this.#handed(attachments));
+      const prompt = entry.origin ? text : this.#withNote(live, turn, id, text);
+      turn.startedIn.steer(id, prompt, this.#handed(attachments));
       this.#options.log(
         `Handed the queued message ${id} of session ${live.record.id} to its agent`,
       );
@@ -4140,6 +4146,23 @@ export class Sessions implements ToolSessions {
         `Cannot hand the queued message ${id} of session ${live.record.id} to its agent: ${errorKind(error)}`,
       );
     }
+  }
+
+  /**
+   * The person's message, after what the agent has to know first. A command goes without, since it
+   * has to start the message, and so does a message that leaves no room. The next one tells it then.
+   */
+  #withNote(live: Live, turn: Turn, id: string, message: string): string {
+    if (message.startsWith("/")) return message;
+    const known = [...turn.told.values()].flat();
+    const goBacks = this.pages
+      .untold(live.record.id)
+      .filter(({ page, as }) => !known.some((told) => told.page === page && told.as === as));
+    if (!goBacks.length) return message;
+    const text = goBackNote(goBacks) + "\n\n" + message;
+    if (characters(text) > maxMessageLength) return message;
+    turn.told.set(id, goBacks);
+    return text;
   }
 
   #taken(live: Live, key: unknown): void {
@@ -4156,6 +4179,7 @@ export class Sessions implements ToolSessions {
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
       this.#store.removeEntry(live.record.id, entry.id);
+      this.pages.told(live.turn?.told.get(entry.id));
       this.#options.attachments.send(ids(attachments), now);
       live.timeline.addNow(
         randomUUID(),
@@ -4810,6 +4834,10 @@ export class Sessions implements ToolSessions {
 
   findPage(session: string, page: string): Page {
     return this.pages.find(session, page);
+  }
+
+  readPage(session: string, page: string, version?: number): Result<"pages.read"> {
+    return this.pages.read({ session, page, version });
   }
 
   showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome> {

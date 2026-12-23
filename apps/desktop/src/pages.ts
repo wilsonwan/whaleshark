@@ -25,11 +25,12 @@ import type { MachineServers, Machines } from "./ssh/machines";
 import { claimed, shortcuts } from "./view-placement";
 import { fromOwnPage } from "./window-controls";
 
-interface PageKey {
+export interface PageKey {
   machine: string;
   session: string;
   page: string;
   rev?: number;
+  version?: number;
   load: number;
 }
 
@@ -57,7 +58,9 @@ function valid(key: unknown): key is PageKey {
   if (!key || typeof key !== "object") return false;
   const { machine, load, rev } = key as PageKey;
   return (
-    Object.keys(key).every((k) => ["machine", "session", "page", "rev", "load"].includes(k)) &&
+    Object.keys(key).every((k) =>
+      ["machine", "session", "page", "rev", "version", "load"].includes(k),
+    ) &&
     typeof machine === "string" &&
     /^(local|[a-f0-9]{12})$/.test(machine) &&
     Number.isSafeInteger(load) &&
@@ -195,13 +198,13 @@ export function installPages(
     );
   }
   async function load(row: Live) {
-    const { machine, session, page } = row.key;
+    const { machine, session, page, version } = row.key;
     const state = server.getState(row.key.machine);
     if (state?.machine !== machine || state.state !== "connected") return end(row, "offline");
     row.connection = state.connection;
     const reply = await server.request(
       "pages.read",
-      { session, page },
+      version === undefined ? { session, page } : { session, page, version },
       undefined,
       machine,
       row.connection,

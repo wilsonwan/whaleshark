@@ -76,7 +76,7 @@ describe("the catalogue check", () => {
       "show_page",
       "check_page",
     ]);
-    expect(catalogue.entries.size).toBe(62);
+    expect(catalogue.entries.size).toBe(63);
   });
 
   test("a name is 1 to 40 lowercase ASCII letters, digits and underscores, starting with a letter", () => {

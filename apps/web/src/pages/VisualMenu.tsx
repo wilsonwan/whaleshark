@@ -1,5 +1,5 @@
 import type { Page } from "@whaleshark/protocol";
-import { Ellipsis, Images, PanelRight, RotateCw } from "lucide-react";
+import { Ellipsis, History, Images, PanelRight, RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { plainText } from "../git/paths";
 import { useSource, type Outcome } from "../sessions";
@@ -31,7 +31,10 @@ function OtherVisuals({ visuals, visual }: { visuals: Visuals; visual: Visual })
           key={page.id}
           disabled={page.removed}
           aria-label={plainText(page.title)}
-          onClick={() => visuals.show({ page: page.id, title: page.title, removed: page.removed })}
+          onClick={() => {
+            const { id, title, removed, version, versions } = page;
+            visuals.show({ page: id, title, removed, version, versions });
+          }}
         >
           <Revealed text={page.title} />
         </MenuItem>
@@ -46,6 +49,11 @@ export function VisualMenu({ visuals, visual }: { visuals: Visuals; visual: Visu
       {!visual.beside && (
         <MenuItem icon={<PanelRight />} onClick={() => visuals.openBeside(visual)}>
           Open beside
+        </MenuItem>
+      )}
+      {visual.earlier !== undefined && (
+        <MenuItem icon={<History />} onClick={() => void visuals.goBack(visual)}>
+          Go back to this one
         </MenuItem>
       )}
       <MenuItem icon={<RotateCw />} onClick={() => visuals.load(visual)}>

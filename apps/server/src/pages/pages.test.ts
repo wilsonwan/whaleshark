@@ -241,12 +241,20 @@ test("concurrent shows stop at 50, with room to replace the first in place", asy
     title,
     size,
     replaced: true,
+    version: 2,
   });
   expect(await h.show(input)).toEqual(limited);
   expect(h.list()).toHaveLength(50);
-  expect(h.files()).toHaveLength(50);
+  expect(h.files()).toHaveLength(51);
   expect(h.pageItems()).toHaveLength(50);
-  expect(h.pageItems()[0]).toMatchObject({ ...first, title, size, rev: expect.any(Number) });
+  expect(h.pageItems()[0]).toMatchObject({
+    ...first,
+    title,
+    size,
+    rev: expect.any(Number),
+    version: 2,
+    versions: 2,
+  });
   expect(h.pageItems()[0]!.rev).toBeGreaterThan(first!.rev);
   expect(h.read(page)).toEqual({
     page: {
@@ -512,7 +520,7 @@ test("a reader gets one whole revision while two replacements are in flight", as
   pending.resolve("last");
   await later;
   expect(h.read(page)).toMatchObject({ page: { title: "Later", size: 4 }, html: "last" });
-  expect(h.files()).toHaveLength(1);
+  expect(h.files()).toHaveLength(3);
   expect(h.pageItems()).toHaveLength(1);
 });
 

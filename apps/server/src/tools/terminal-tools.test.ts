@@ -70,6 +70,7 @@ async function setup(clock = systemSessionClock) {
     sessions: () => ({
       turnRunning: unused,
       findPage: unused,
+      readPage: unused,
       showPage: unused,
       addNotice: unused,
       setHold: unused,

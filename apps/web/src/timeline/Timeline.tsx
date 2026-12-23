@@ -7,10 +7,9 @@ import { sessionDraft } from "../composer/drafts";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderItems, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
-import { FileActivity, EditCards } from "./EditCards";
+import { EditCards } from "./EditCards";
 import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
-import { Revealed } from "../ui/Revealed";
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import {
   Fragment,
@@ -30,18 +29,12 @@ import { useConnection, useSource, type Session } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
-import { TimelineEntry, WorkingIndicator } from "./Items";
+import { WorkingIndicator } from "./Items";
+import { createRowKeeper, rowKey } from "./keep-rows";
 import { MessageList, MessageListItem } from "./MessageList";
 import { RequestButton } from "./RequestButton";
-import { WorkLine } from "./WorkLine";
-import {
-  activityOf,
-  failedSteps,
-  groupWork,
-  itemsOf,
-  type StepRow,
-  type TimelineRow,
-} from "./work";
+import { StepView, WorkView } from "./Rows";
+import { groupWork, itemsOf, type StepRow, type TimelineRow } from "./work";
 import { useFeed, useSubagentStop } from "./use-feed";
 
 const intentWindow = 250;
@@ -68,6 +61,35 @@ function useToday() {
 const pointerOnVisual = (scroller: HTMLElement) => scroller.querySelector("webview:hover") !== null;
 
 const bodyOf = (entry: HTMLElement) => entry.querySelector<HTMLElement>("[data-body]") ?? entry;
+
+const isEntry = (child: Element | null | undefined): child is HTMLElement =>
+  child instanceof HTMLElement && child.hasAttribute("data-seq");
+
+/** The entry at `child`, or else the first one after it. */
+function entryFrom(child: Element | null | undefined) {
+  while (child && !isEntry(child)) child = child.nextElementSibling;
+  return child;
+}
+
+function entryAt(column: HTMLElement | null, seq: number) {
+  let child = column?.lastElementChild;
+  while (child && child.getAttribute("data-seq") !== String(seq))
+    child = child.previousElementSibling;
+  return isEntry(child) ? child : null;
+}
+
+/** The first entry that ends below `top`, a place on the screen. */
+function entryBelow(column: HTMLElement | null, top: number) {
+  const children = column?.children ?? [];
+  let low = 0;
+  let high = children.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (children[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1;
+    else high = middle;
+  }
+  return entryFrom(children[low]);
+}
 
 const writingIn = (target: EventTarget | null) =>
   target instanceof Element && target.closest("input, textarea, [role=radio]") !== null;
@@ -148,24 +170,10 @@ export function Timeline({
     [items, reader.mode, active, names, requestSeq],
   );
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const toggleWork = (steps: readonly StepRow[], open: boolean) =>
-    keepInPlace(() =>
-      setToggled((map) => {
-        const next = new Map(map);
-        for (const { id } of steps.flatMap(itemsOf)) next.set(id, open);
-        return next;
-      }),
-    );
-  const opensWork = (steps: readonly StepRow[]) => {
-    const items = steps.flatMap(itemsOf);
-    const chosen = items.find((item) => toggled.has(item.id));
-    return chosen
-      ? toggled.get(chosen.id)!
-      : reader.reasoning && items.some((item) => item.kind === "thinking" && item.text !== "");
-  };
+  const [keepRows] = useState(createRowKeeper);
   const shown = useMemo(
-    () => (reader.mode === "Balanced" ? groupWork(rows) : rows),
-    [reader.mode, rows],
+    () => keepRows(reader.mode === "Balanced" ? groupWork(rows) : rows),
+    [keepRows, reader.mode, rows],
   );
   const asking = rows.find((row) => row.kind === "request")?.item;
   const known =
@@ -198,13 +206,17 @@ export function Timeline({
   const [endInView, setEndInView] = useState(true);
   const endShown = useRef(true);
   const [requestWay, setRequestWay] = useState<"up" | "down" | null>(null);
-  const noteView = useCallback((element: HTMLElement) => {
-    setRequestWay(wayToRequest(element));
-    const inView = distanceFromEnd(element) < 1;
-    if (inView === endShown.current) return;
-    endShown.current = inView;
-    setEndInView(inView);
-  }, []);
+  const asks = requestSeq !== undefined;
+  const noteView = useCallback(
+    (element: HTMLElement) => {
+      setRequestWay(asks ? wayToRequest(element) : null);
+      const inView = distanceFromEnd(element) < 1;
+      if (inView === endShown.current) return;
+      endShown.current = inView;
+      setEndInView(inView);
+    },
+    [asks],
+  );
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newest = items.at(-1)?.seq ?? 0;
   const newestRef = useRef(newest);
@@ -223,22 +235,12 @@ export function Timeline({
 
   const leaveEnd = useCallback(() => follow({ kind: "user-away" }), [follow]);
 
-  const entries = () => content.current?.querySelectorAll<HTMLElement>(":scope > [data-seq]") ?? [];
-
   const recordAnchor = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
     const top = element.getBoundingClientRect().top;
-    const list = entries();
-    let low = 0;
-    let high = list.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (list[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1;
-      else high = middle;
-    }
-    const cut = list[low];
-    const next = list[low + 1];
+    const cut = entryBelow(content.current, top);
+    const next = entryFrom(cut?.nextElementSibling);
     // A visual that starts above the view may change its height, so what comes after it is kept.
     const first =
       cut &&
@@ -256,7 +258,7 @@ export function Timeline({
 
   const loadIfNearTop = useCallback(() => {
     const element = scroller.current;
-    const oldest = entries()[0];
+    const oldest = entryFrom(content.current?.firstElementChild);
     if (!element) return;
     if (!oldest) {
       if (items.length) loadOlder();
@@ -269,7 +271,7 @@ export function Timeline({
   const restoreAnchor = useCallback((element: HTMLElement) => {
     if (!anchor.current) return;
     const { seq, offset } = anchor.current;
-    const entry = content.current?.querySelector<HTMLElement>(`:scope > [data-seq="${seq}"]`);
+    const entry = entryAt(content.current, seq);
     if (!entry) return;
     const moved =
       bodyOf(entry).getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
@@ -312,6 +314,18 @@ export function Timeline({
       recordAnchor();
     },
     [recordAnchor, restoreAnchor, follow, noteView],
+  );
+
+  const toggleWork = useCallback(
+    (steps: readonly StepRow[], open: boolean) =>
+      keepInPlace(() =>
+        setToggled((map) => {
+          const next = new Map(map);
+          for (const { id } of steps.flatMap(itemsOf)) next.set(id, open);
+          return next;
+        }),
+      ),
+    [keepInPlace],
   );
 
   useLayoutEffect(() => {
@@ -422,7 +436,7 @@ export function Timeline({
   }, [target]);
   const scrollTo = (seq: number, margin: number) => {
     const element = scroller.current;
-    const entry = content.current?.querySelector<HTMLElement>(`:scope > [data-seq="${seq}"]`);
+    const entry = entryAt(content.current, seq);
     if (!element || !entry) return;
     follow({ kind: "user-away" });
     element.scrollTop +=
@@ -500,76 +514,7 @@ export function Timeline({
     ) : null;
   const dot = newestAtStop !== null && newest > newestAtStop;
 
-  function showStep(row: StepRow, { alone = false, quiet = false } = {}) {
-    const full = reader.mode === "Full" || alone;
-    if (row.kind === "files") {
-      const first = row.calls[0]!;
-      return (
-        <div
-          key={"files:" + first.id}
-          data-seq={first.seq}
-          className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
-        >
-          <FileActivity key={reader.mode} calls={row.calls} full={full} quiet={quiet} />
-        </div>
-      );
-    }
-    const { item, tight, divider } = row;
-    return (
-      <Fragment key={"entry:" + item.id}>
-        {divider && (
-          <p className="truncate text-center text-meta text-muted">
-            <Revealed text={divider} />
-          </p>
-        )}
-        <TimelineEntry
-          key={
-            item.kind === "thinking"
-              ? String(reader.reasoning)
-              : item.kind === "tool"
-                ? reader.mode
-                : item.id
-          }
-          item={item}
-          tight={tight}
-          now={now}
-          full={full}
-          quiet={quiet}
-          reasoning={reader.reasoning}
-          target={item.seq === target}
-          last={item.seq === last}
-        />
-        {item.id === lastWritten && (
-          <Suggestion
-            key={JSON.stringify([machine, session.id])}
-            session={session.id}
-            machine={machine}
-          />
-        )}
-      </Fragment>
-    );
-  }
-
-  function showWork(steps: readonly StepRow[], lastRow: boolean) {
-    const open = opensWork(steps);
-    const kept = open ? steps : failedSteps(steps);
-    return (
-      <Fragment key={"work:" + itemsOf(steps[0]!)[0]!.id}>
-        <WorkLine
-          steps={steps}
-          live={
-            session.state === "working" && !session.hold && (lastRow || activityOf(steps) !== null)
-          }
-          since={since}
-          open={open}
-          onToggle={() => toggleWork(steps, !open)}
-        />
-        {kept.map((step) =>
-          showStep({ ...step, tight: true }, { alone: open && steps.length === 1, quiet: !open }),
-        )}
-      </Fragment>
-    );
-  }
+  const look = { mode: reader.mode, reasoning: reader.reasoning, now };
 
   function showRow(row: TimelineRow, index: number) {
     switch (row.kind) {
@@ -584,15 +529,44 @@ export function Timeline({
       case "changes":
         return (
           <EditCards
-            key={`changes:${row.edits[0]!.id}:${reader.mode}`}
+            key={rowKey(row) + ":" + reader.mode}
             edits={row.edits}
             full={reader.mode === "Full"}
           />
         );
       case "work":
-        return showWork(row.steps, index === shown.length - 1);
-      default:
-        return showStep(row);
+        return (
+          <WorkView
+            key={rowKey(row)}
+            row={row}
+            {...look}
+            working={session.state === "working" && !session.hold}
+            newest={index === shown.length - 1}
+            since={since}
+            toggled={toggled}
+            onToggle={toggleWork}
+          />
+        );
+      case "files":
+        return <StepView key={rowKey(row)} row={row} {...look} />;
+      case "entry":
+        return (
+          <Fragment key={rowKey(row)}>
+            <StepView
+              row={row}
+              {...look}
+              target={row.item.seq === target}
+              last={row.item.seq === last}
+            />
+            {row.item.id === lastWritten && (
+              <Suggestion
+                key={JSON.stringify([machine, session.id])}
+                session={session.id}
+                machine={machine}
+              />
+            )}
+          </Fragment>
+        );
     }
   }
 

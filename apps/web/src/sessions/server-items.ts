@@ -88,6 +88,8 @@ export function timelineItem(item: ServerItem): TimelineItem {
         title: item.title,
         size: item.size,
         removed: item.removed,
+        version: item.version,
+        versions: item.versions,
       };
     case "notice":
       return { ...fields, kind: "notice", text: item.text };

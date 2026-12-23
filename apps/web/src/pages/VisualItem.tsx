@@ -11,6 +11,7 @@ import { useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
 import { useVisuals } from "./context";
 import { isCut } from "./reply-height";
+import { VersionProblem, Versions } from "./Versions";
 import { elsewhereMessage, QuietLine, removedMessage, VisualBody } from "./VisualBody";
 import { VisualMenu } from "./VisualMenu";
 import { visualName, type Visual, type Visuals } from "./visuals";
@@ -107,6 +108,7 @@ function Reply({ visuals, visual }: ReplyProps) {
         <span className="min-w-0 flex-1 truncate">
           <Revealed text={visual.title} />
         </span>
+        <Versions visuals={visuals} visual={visual} />
         <span data-visual-controls="" className="flex shrink-0">
           <IconButton
             label="Full screen"
@@ -116,6 +118,7 @@ function Reply({ visuals, visual }: ReplyProps) {
           <VisualMenu visuals={visuals} visual={visual} />
         </span>
       </figcaption>
+      <VersionProblem visual={visual} />
     </div>
   );
 }
@@ -131,14 +134,16 @@ export function VisualItem({ item }: { item: PageItem }) {
       : visuals
         ? null
         : `Not connected to ${plainText(inSentence(machine.name))}.`;
+  const visual = unavailable === null && visuals?.hold(item);
+  const title = visual && visual.earlier !== undefined ? visual.title : item.title;
   return (
-    <figure data-visual={item.page} aria-label={visualName(item.title)} className="min-w-0">
-      {unavailable !== null || !visuals ? (
+    <figure data-visual={item.page} aria-label={visualName(title)} className="min-w-0">
+      {!visual || !visuals ? (
         <QuietLine>
           <Revealed text={item.title} /> · {unavailable}
         </QuietLine>
       ) : (
-        <Reply visuals={visuals} visual={visuals.hold(item)} />
+        <Reply visuals={visuals} visual={visual} />
       )}
     </figure>
   );

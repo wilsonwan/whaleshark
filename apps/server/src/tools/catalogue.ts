@@ -1,4 +1,4 @@
-import type { errorCode, Page, RequestDetails, SessionHold } from "@whaleshark/protocol";
+import type { errorCode, Page, RequestDetails, Result, SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
@@ -25,6 +25,8 @@ const maxAreaLength = 30;
 export interface ToolSessions {
   /** Throws a `MethodError` when the session has no such page or it was removed. */
   findPage(session: string, page: string): Page;
+  /** Throws a `MethodError` when the session has no such page or version, or it was removed. */
+  readPage(session: string, page: string, version?: number): Result<"pages.read">;
   showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome>;
   /** Adds a `notice` item to the session's timeline, committed before it returns. */
   addNotice(session: string, text: string): void;
