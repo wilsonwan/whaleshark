@@ -1633,6 +1633,23 @@ export function createServerSource(
       call("attachments.read", { id }, ({ data }) =>
         Uint8Array.from(atob(data), (char) => char.charCodeAt(0)),
       ),
+    readPicture: async (session, item, attachment) => {
+      const source = { kind: "sent", session, item, attachment } as const;
+      let bytes = "";
+      let after: Params<"images.read">["after"];
+      for (;;) {
+        const page = await call(
+          "images.read",
+          { source, ...(after && { after }) },
+          (result) => result,
+        );
+        if (!page.ok) return page;
+        const { mediaType, version, data, next } = page.value;
+        bytes += atob(data);
+        if (next === null) return ok(`data:${mediaType};base64,${btoa(bytes)}`);
+        after = { version, offset: next };
+      }
+    },
     send,
     queue: (session) =>
       call("sessions.queue", { session }, ({ entries }) =>

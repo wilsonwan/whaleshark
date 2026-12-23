@@ -525,6 +525,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Attachment>>;
   /** The bytes of a stored recording. */
   readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
+  /** A picture that the person sent with the message `item`, as a `data:` URL. */
+  readPicture: (session: string, item: string, attachment: string) => Promise<Outcome<string>>;
   send: (
     session: string,
     text: string,

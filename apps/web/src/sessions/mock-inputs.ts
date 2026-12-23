@@ -130,7 +130,17 @@ export function mockUploads(limit: number) {
       size,
     };
     mark([attachment], "pending");
+    if (mediaType) {
+      const text = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+      pictures.set(id, `data:${mediaType};base64,${btoa(text)}`);
+    }
     return ok(attachment);
+  };
+
+  const pictures = new Map<string, string>();
+  const readPicture: SessionSource["readPicture"] = async (_session, _item, id) => {
+    const url = pictures.get(id);
+    return url ? ok(url) : failed("This session has no such picture.", errorCode.notFound);
   };
 
   const recordings = new Map<string, Uint8Array>();
@@ -195,5 +205,5 @@ export function mockUploads(limit: number) {
     return ok(files);
   }
 
-  return { upload, uploadRecording, readRecording, check, mark };
+  return { upload, uploadRecording, readRecording, readPicture, check, mark };
 }

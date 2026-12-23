@@ -1,9 +1,10 @@
+export { AttachmentChips } from "./AttachmentChips";
 export { sizeText } from "./attachments";
 export { Composer } from "./Composer";
 export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";
 export { DictatedField } from "./DictatedField";
-export { Draft, machineOf } from "./drafts";
+export { Draft, machineOf, uploaded } from "./drafts";
 export { composerOf, focusComposer } from "./focus";
 export { composerColumn } from "./MessageField";
 export { DictationControls } from "./DictationControls";

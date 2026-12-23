@@ -6,8 +6,7 @@ import type { SessionHold } from "@whaleshark/protocol";
 import { useDesktop } from "../connection";
 import { Revealed } from "../ui/Revealed";
 import { VisualItem } from "../pages/VisualItem";
-import { AttachmentChips } from "../composer/AttachmentChips";
-import { uploaded } from "../composer/drafts";
+import { SentFiles } from "../pictures";
 import {
   CircleAlert,
   CirclePause,
@@ -86,7 +85,7 @@ function UserMessageView({ item, now }: MessageProps<UserMessage>) {
             item.text && <Markdown text={item.text} breaks />
           )}
         </div>
-        <AttachmentChips chips={uploaded(item.attachments)} />
+        {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
       </div>
       <MessageMeta item={item} now={now} />
     </article>

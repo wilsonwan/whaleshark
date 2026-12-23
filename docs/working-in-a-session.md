@@ -97,7 +97,10 @@ If you do not like a change, say so in the session, or undo it with Git.
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.
 
-## Look at pictures on the phone
+## Look at pictures
+
+On the desktop, press a picture you sent to see it over the whole window. There you can zoom, go to the
+next one of the same message with the arrow keys, and save it.
 
 The phone shows the pictures you sent, the pictures of your project that the agent puts in an answer,
 and picture files in **Files** and in the changes. PNG, JPEG, GIF and WebP pictures of up to 10 MB

@@ -1,5 +1,6 @@
 import type { SessionLinks } from "@whaleshark/protocol";
 import { PageHeader } from "../shell";
+import { PicturesSession } from "../pictures";
 import { QuoteContext, selectedMessage } from "../composer/quote";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useModelList } from "../new-session/models";
@@ -691,13 +692,15 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                   <ScrollRootContext.Provider value={scrollRoot}>
                     <QuoteContext.Provider value={canQuote ? quote : null}>
                       <ReadingSession.Provider value={reading}>
-                        <SubagentStopContext.Provider value={stop}>
-                          <SendAgainProvider value={again}>
-                            <WaitingStepsProvider value={waiting}>
-                              {placed.map(showRow)}
-                            </WaitingStepsProvider>
-                          </SendAgainProvider>
-                        </SubagentStopContext.Provider>
+                        <PicturesSession.Provider value={session.id}>
+                          <SubagentStopContext.Provider value={stop}>
+                            <SendAgainProvider value={again}>
+                              <WaitingStepsProvider value={waiting}>
+                                {placed.map(showRow)}
+                              </WaitingStepsProvider>
+                            </SendAgainProvider>
+                          </SubagentStopContext.Provider>
+                        </PicturesSession.Provider>
                       </ReadingSession.Provider>
                     </QuoteContext.Provider>
                   </ScrollRootContext.Provider>
