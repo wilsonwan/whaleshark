@@ -146,7 +146,8 @@ export function splitRows(rows: readonly Pick<Row, "kind">[]) {
   return pairs;
 }
 
-function useSeen<T extends Element>() {
+/** Whether the element has been in view of the scroll root, or close to it. */
+export function useSeen<T extends Element>() {
   const root = useScrollRoot();
   const element = useRef<T>(null);
   const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
