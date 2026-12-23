@@ -2,9 +2,11 @@ import { readOpenCodeLimits } from "./opencode-limits.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { plainText } from "./clean-text.ts";
 import { commandFor, openCodeCommands, openCodeInput } from "./opencode-input.ts";
 import {
   listOpenCodeModels,
+  listOpenCodeProviders,
   ModelRefused,
   ModelUnlisted,
   OpenCodeModels,
@@ -97,6 +99,15 @@ export function openCodeAdapter({
       },
       signIn: {
         program: locate,
+        providers: {
+          canAdd: false,
+          async manage(_, program, env) {
+            const { signal } = new AbortController();
+            const options = { env, signal, clean: plainText };
+            return { providers: await listOpenCodeProviders(program, options, clock) };
+          },
+        },
+        apiKeyArgs: ["auth", "login", "{provider}", "--method", "key"],
         args: ["auth", "login", "{provider}"],
         commonProviders: [
           { id: "opencode", name: "OpenCode" },

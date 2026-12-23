@@ -215,6 +215,18 @@ async function serve() {
       }
       return json({ data: pathname.endsWith("default") ? (listed[0] ?? null) : listed });
     }
+    if (pathname === "/api/integration") {
+      if (scenario === "providers-fail") return json({}, 503);
+      return json({
+        data: [
+          { id: "acme", name: "Acme Cloud", methods: [{ type: "key" }, { type: "env" }] },
+          { id: "both", name: "Both", methods: [{ type: "key" }, { type: "oauth", id: "web" }] },
+          { id: "local", name: "Local", methods: [{ type: "external", id: "local" }] },
+          { id: "variable", name: "Variable", methods: [{ type: "env" }] },
+          { id: "not valid", name: "Not valid", methods: [{ type: "key" }] },
+        ],
+      });
+    }
     if (pathname === "/api/provider") return json({ data: [{ id: "test", name: "Test Cloud" }] });
     if (pathname === "/api/command") return json({ data: commands });
     if (pathname === `/api/experimental/session/${session?.id}/context/usage`)

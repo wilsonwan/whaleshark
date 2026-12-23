@@ -73,8 +73,9 @@ interface Ended {
   timer: unknown;
 }
 
-/** With its proper name, where the server knows one. */
-function named<Row extends { id: string }>(row: Row) {
+/** With its proper name, where the agent gave none and the server knows one. */
+function named<Row extends { id: string; name?: string }>(row: Row) {
+  if (row.name) return row;
   const name = providerName(row.id);
   return name === row.id ? row : { ...row, name };
 }

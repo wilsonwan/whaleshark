@@ -355,6 +355,33 @@ test("refusal of a stored mode fails creation before any prompt", async () => {
   }
 });
 
+function listProviders({ adapter, options, clock }: ReturnType<typeof setup>) {
+  const signIn = adapter.setup!.signIn!;
+  const list = { agent: "opencode", action: "list" } as const;
+  return pass(
+    clock,
+    signIn.providers!.manage(list, signIn.program(options.env)!, options.env, home),
+  );
+}
+
+test("the providers to sign in to are OpenCode's own, each with the ways in that it has", async () => {
+  expect(await listProviders(setup())).toEqual({
+    providers: [
+      { id: "acme", name: "Acme Cloud", account: false, apiKey: true, removable: false },
+      { id: "both", name: "Both", account: true, apiKey: true, removable: false },
+      { id: "local", name: "Local", account: true, apiKey: false, removable: false },
+    ],
+  });
+  const [asked] = readFileSync(join(home, "listing"), "utf8").split("\n");
+  const record = JSON.parse(asked!) as { folder: string; pid: number };
+  await waitUntilGone(record.pid);
+  expect(existsSync(record.folder)).toBe(false);
+});
+
+test("a listing of providers that OpenCode refuses fails", async () => {
+  await expect(listProviders(setup("providers-fail"))).rejects.toThrow();
+});
+
 test("a hung listing times out and leaves no process or folder", async () => {
   const { adapter, clock, options } = setup("models-hang");
   const listing = new AgentModels({

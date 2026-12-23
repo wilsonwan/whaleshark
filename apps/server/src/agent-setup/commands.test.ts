@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { agentSetupSchema } from "@whaleshark/protocol";
 import type { AgentAdapter } from "../adapter.ts";
+import { openCodeAdapter } from "../opencode.ts";
 import { piAdapter } from "../pi.ts";
 import { agents } from "../agents.ts";
 import { hookSets } from "../acp-server-support.ts";
@@ -240,18 +241,24 @@ test("each installer and its documentation match the vendor page", () => {
   ]);
 });
 
-test("only Pi declares the alternative login command, with no credential argument", () => {
-  const pi = piAdapter(() => ({ command: "/bin/pi", args: [] }));
-  const params = { agent: "pi", action: "signIn", provider: "studio", apiKey: true } as const;
-  expect(setupProgram(pi, params, {}, "ready").args).toEqual([
-    "auth",
-    "login",
-    "studio",
-    "--api-key",
-  ]);
-  expect(() => setupProgram(pi, { ...params, action: "install" }, {}, "ready")).toThrow();
+test("only Pi and OpenCode declare the alternative login command, with no credential argument", () => {
+  const program = () => ({ command: "/bin/agent", args: [] });
+  const params = { action: "signIn", provider: "studio", apiKey: true } as const;
+  for (const [adapter, last] of [
+    [piAdapter(program), ["--api-key"]],
+    [openCodeAdapter({ locate: program }), ["--method", "key"]],
+  ] as const) {
+    const start = { ...params, agent: adapter.id };
+    expect(setupProgram(adapter, start, {}, "ready").args).toEqual([
+      "auth",
+      "login",
+      "studio",
+      ...last,
+    ]);
+    expect(() => setupProgram(adapter, { ...start, action: "install" }, {}, "ready")).toThrow();
+  }
   for (const adapter of agents)
-    if (adapter.id !== "pi") {
+    if (adapter.id !== "pi" && adapter.id !== "opencode") {
       expect(adapter.setup?.signIn?.apiKeyArgs).toBeUndefined();
       expect(() => setupProgram(adapter, { ...params, agent: adapter.id }, {}, "ready")).toThrow(
         "cannot sign in",
