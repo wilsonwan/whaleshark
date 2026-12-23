@@ -49,6 +49,7 @@ class ProtocolSessionTest {
                     "automation-notifications",
                     "agent-fields",
                     "github-sign-in",
+                    "github-tool",
                 ),
                 (server.received.first() as Hello).features,
             )

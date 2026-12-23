@@ -40,6 +40,8 @@ your own computers.
 - Once a day, the app asks GitHub if there is a new version. GitHub sees your internet address. You
   can turn this off in **Settings**, then **About**.
 - Speech models, voices, agents and the server are downloaded when you ask for them.
+- GitHub's tool is downloaded from GitHub when you sign in there and the computer has none. A newer one
+  comes with an update of Whaleshark.
 
 ## What agents can do
 

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.activity.ComponentDialog
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -30,6 +31,20 @@ internal suspend fun FakeMachine.signInChange(
             buildJsonObject {
                 put("run", run)
                 putJsonObject("change") { for ((key, value) in fields) put(key, value) }
+            },
+        )
+    )
+
+private suspend fun FakeMachine.gettingTool(percent: Int) =
+    emit(
+        Event(
+            SIGN_IN_CHANGED,
+            buildJsonObject {
+                put("run", signInRun())
+                putJsonObject("change") {
+                    put("state", "getting-tool")
+                    put("percent", percent)
+                }
             },
         )
     )
@@ -108,6 +123,29 @@ class GitHubSignInTest {
         assertNull(signIn.step)
         testScheduler.runCurrent()
         assertTrue(fake.params("forge.signInStop").isEmpty())
+    }
+
+    @Test
+    fun theMissingToolIsDownloadedBeforeTheCodeAndCanBeStopped() = runTest {
+        prepare()
+        begin()
+        fake.gettingTool(40)
+        testScheduler.runCurrent()
+        assertEquals(changed(SignInChange.GettingTool(40)), signIn.step)
+        assertTrue(signIn.running)
+        assertEquals(1, held)
+        fake.code()
+        testScheduler.runCurrent()
+        assertEquals(changed(SignInChange.Waiting(CODE, PAGE)), signIn.step)
+        signIn.leave()
+        testScheduler.runCurrent()
+        begin()
+        fake.gettingTool(0)
+        testScheduler.runCurrent()
+        signIn.back()
+        assertNull(signIn.step)
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("forge.signInStop").size)
     }
 
     @Test
@@ -242,6 +280,24 @@ class GitHubSignInScreenTest : ShellFixture() {
     }
 
     @Test
+    fun theDownloadOfTheToolIsShownUntilTheCodeComes() = runTest {
+        val fake = open()
+        gitHubStep(fake)
+        press("start-github")
+        press("github-start")
+        fake.gettingTool(40)
+        flush()
+        compose.onNodeWithText("Getting GitHub's tool. This is needed only once.").assertExists()
+        tag("github-tool-progress").assertRangeInfoEquals(ProgressBarRangeInfo(0.4f, 0f..1f))
+        tag("github-start").assertDoesNotExist()
+        tag("github-cancel").assertExists()
+        fake.code()
+        flush()
+        tag("github-tool-progress").assertDoesNotExist()
+        tag("github-code").assertTextEquals(CODE)
+    }
+
+    @Test
     fun anOlderServerKeepsTheCommandAndTheStepCanBeSkipped() = runTest {
         val fake = open(flags = emptyArray())
         gitHubStep(fake)
@@ -271,7 +327,10 @@ class GitHubSignInScreenTest : ShellFixture() {
         compose.onNodeWithText("Install gh.").assertExists()
         tag("start-github").assertDoesNotExist()
         press("start-gh")
-        assertEquals("https://cli.github.com", shadowOf(app).nextStartedActivity.dataString)
+        assertEquals(
+            "https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
+            shadowOf(app).nextStartedActivity.dataString,
+        )
     }
 
     @Test

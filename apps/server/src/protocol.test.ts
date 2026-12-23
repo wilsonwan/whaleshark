@@ -124,6 +124,7 @@ describe("hello and ping", () => {
         "agent-fields",
         "phoneDoor",
         "github-sign-in",
+        "github-tool",
         "saved-settings",
       ],
       app: { name: "whaleshark-server", version },

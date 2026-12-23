@@ -65,12 +65,21 @@ internal fun GitHubSignInDialog(signIn: GitHubSignIn, computer: String) {
                     step == SignInStep.Starting -> Text("Asking GitHub for a code…")
                     step == SignInStep.Lost ->
                         Text("The connection was lost, and that stopped the sign-in.")
+                    change is SignInChange.GettingTool -> {
+                        Text("Getting GitHub's tool. This is needed only once.")
+                        LinearProgressIndicator(
+                            { change.percent / 100f },
+                            Modifier.fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .testTag("github-tool-progress"),
+                        )
+                    }
                     change is SignInChange.Waiting -> Code(change)
                     change is SignInChange.SignedIn -> {
                         Text("Signed in as ${change.login.marked()}")
                         if (change.git == GitSetUp.FAILED)
                             Text(
-                                "Git could not be set up. Run gh auth setup-git in a terminal on $name."
+                                "Git could not be set up. Run gh auth setup-git in a Whaleshark terminal on $name."
                             )
                     }
                     change is SignInChange.Failed ->

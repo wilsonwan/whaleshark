@@ -4234,12 +4234,12 @@ const forgeAccount = {
     {
       state: "signed-out",
       message:
-        "GitHub is not signed in on this connection. Run gh auth login in a terminal on it, then try again.",
+        "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark, or run gh auth login in a terminal there.",
     },
     {
       state: "unavailable",
       message:
-        "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this connection.",
+        "GitHub's tool, gh, is version 2.44.0 on the computer with the server. Whaleshark needs 2.45.0 or later. Update it there.",
     },
   ],
 };
@@ -4256,6 +4256,8 @@ const forgeSignInExamples = {
   "forge.signInStop": { params: [{ run: forgeSignInRun }], result: [{}] },
 };
 const forgeSignInChanges = [
+  { state: "getting-tool", percent: 0 },
+  { state: "getting-tool", percent: 100 },
   { state: "waiting", code: "1A2B-3C4D", link: "https://github.com/login/device" },
   { state: "signed-in", login: "octocat", git: "set-up" },
   { state: "signed-in", login: "octocat", git: "left-alone" },

@@ -26,6 +26,7 @@ if (command === "attach") {
     { firstTools },
     { systemSleepBlock },
     { accountPhones },
+    { gitHubToolFor },
   ] = await Promise.all([
     import("./agent-checks.ts"),
     import("./agent-environment.ts"),
@@ -40,6 +41,7 @@ if (command === "attach") {
     import("./tools/first-tools.ts"),
     import("./awake/sleep-block.ts"),
     import("./phones/account.ts"),
+    import("./forge-github-tool-release.ts"),
   ]);
   await runCli(argv.slice(2), {
     migrations,
@@ -51,6 +53,7 @@ if (command === "attach") {
         checkCacheMs,
         adapters: agents,
         environment: loginShellReader,
+        gitHubTool: { release: gitHubToolFor(process.platform, process.arch) },
         dictation: { list: modelList, program: () => ({ backend: "real" }) },
         serviceManager: true,
         tools: firstTools(),

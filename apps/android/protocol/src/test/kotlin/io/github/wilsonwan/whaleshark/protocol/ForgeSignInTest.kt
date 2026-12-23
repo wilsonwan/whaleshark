@@ -28,6 +28,8 @@ class ForgeSignInTest {
         for ((raw, read) in events.map { it.obj("change") }.zip(changes.map { it.change })) {
             val expected =
                 when (raw.str("state")) {
+                    "getting-tool" ->
+                        SignInChange.GettingTool(raw.getValue("percent").jsonPrimitive.int)
                     "waiting" -> SignInChange.Waiting(raw.str("code"), raw.str("link"))
                     "signed-in" ->
                         SignInChange.SignedIn(
@@ -62,6 +64,17 @@ class ForgeSignInTest {
             JsonReadException::class.java,
         ) {
             readSignInEvent(waiting(code = code))
+        }
+    }
+
+    @Test
+    fun aDownloadIsNeverMoreThanWhole() {
+        val change = buildJsonObject {
+            put("state", "getting-tool")
+            put("percent", 101)
+        }
+        assertThrows(JsonReadException::class.java) {
+            readSignInEvent(events.first().with("change", change))
         }
     }
 }

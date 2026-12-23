@@ -190,11 +190,12 @@ describe("serverEnvironmentReader", () => {
 });
 
 describe("AgentEnvironments", () => {
-  function setup(reads: Array<AgentEnvironment | Error>) {
+  function setup(reads: Array<AgentEnvironment | Error>, programs?: string) {
     const clock = new TestClock();
     const logs: string[] = [];
     let calls = 0;
     const environments = new AgentEnvironments({
+      programs,
       read: () => {
         const next = reads[Math.min(calls++, reads.length - 1)] as AgentEnvironment | Error;
         return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
@@ -223,6 +224,15 @@ describe("AgentEnvironments", () => {
     });
     return { environments, clock, logs, calls: () => calls };
   }
+
+  test("the server's own programs come after every folder of the person", async () => {
+    const { environments } = setup([{ PATH: "/usr/bin:/bin" }], "/data/bin");
+    expect(await environments.get()).toEqual({ PATH: "/usr/bin:/bin:/data/bin" });
+    const known = setup([{ PATH: "/data/bin:/bin" }], "/data/bin").environments;
+    expect(await known.get()).toEqual({ PATH: "/data/bin:/bin" });
+    const bare = setup([{ A: "1" }], "/data/bin").environments;
+    expect(await bare.get()).toEqual({ A: "1" });
+  });
 
   test("a success is kept: later calls read nothing", async () => {
     const { environments, calls } = setup([{ A: "1" }, { A: "2" }]);

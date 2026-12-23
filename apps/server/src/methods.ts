@@ -44,6 +44,7 @@ import { ForgeLogs } from "./forge-log.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
 import { GitHubSignIn } from "./forge-github-sign-in.ts";
+import { GitHubTool, type GitHubToolOptions } from "./forge-github-tool.ts";
 import { SessionMoves } from "./git-move.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
@@ -175,6 +176,8 @@ export interface HandlerOptions {
   idleCloseMs: number;
   checkCacheMs: number;
   environment: EnvironmentReader;
+  /** Where GitHub's tool comes from. Without it the server uses only a `gh` that is there. */
+  gitHubTool?: Pick<GitHubToolOptions, "release" | "source">;
   dictation: DictationHandlerOptions;
   readAloud?: ReadAloudHandlerOptions;
   /**
@@ -357,7 +360,17 @@ function serverHandlers(
   const notifications = notificationHandlers(parts.directory, sessionClock, parts.log);
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
+  const gitHubTool =
+    options.gitHubTool &&
+    new GitHubTool({
+      ...options.gitHubTool,
+      dataDir: parts.dataDir,
+      clock: sessionClock,
+      log: parts.log,
+    });
+  if (gitHubTool) parts.onStop(async () => gitHubTool.shutdown());
   const environments = new AgentEnvironments({
+    programs: gitHubTool?.folder,
     read: options.environment,
     fallback: () => process.env,
     clock: sessionClock,
@@ -517,6 +530,7 @@ function serverHandlers(
     removal: (session) => sessions.whenRemoved(session),
   });
   const gitHub = new GitHub({
+    tool: gitHubTool,
     environment: () => environments.get(),
     clock: sessionClock,
     log: parts.log,
@@ -773,6 +787,7 @@ function serverHandlers(
   parts.onStop(async () => setups.shutdown());
   const gitHubSignIn = new GitHubSignIn({
     gitHub,
+    tool: gitHubTool,
     request: () => forges.request(),
     clock: sessionClock,
     home: parts.home,

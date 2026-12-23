@@ -14,6 +14,7 @@ import {
   maxStdout,
   outputOverflow,
 } from "./forge-log-stream.ts";
+import { GitHubToolNeeded, type GitHubTool } from "./forge-github-tool.ts";
 import type { ForgeRequest, LogSink } from "./forge.ts";
 import { gitMessage } from "./git-run.ts";
 import { decodeLine } from "./git-target.ts";
@@ -22,9 +23,10 @@ import type { SessionClock } from "./timeline.ts";
 
 const minimum: Version = [2, 45, 0];
 const missing =
-  "The GitHub CLI (gh) is not installed on this connection, or is not on the PATH the server gives agents. Install it and run gh auth login.";
+  "GitHub's tool, gh, is not installed on the computer with the server, and Whaleshark has none for its processor. Install it there, then sign in.";
+const doesNotStart = "GitHub's tool, gh, does not start on the computer with the server.";
 const signedOut =
-  "GitHub is not signed in on this connection. Run gh auth login in a terminal on it, then try again.";
+  "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark, or run gh auth login in a terminal there.";
 const timeLimitMs = 30_000;
 const maxStderr = 16 * 1024;
 
@@ -104,6 +106,8 @@ type Operation =
 export interface GhOptions {
   environment: EnvironmentReader;
   clock: SessionClock;
+  /** Used when the environment has no `gh` of its own. */
+  tool?: Pick<GitHubTool, "folder" | "path" | "available" | "renew">;
   log: (line: string) => void;
   onSignedOut?: (reason: MethodError) => void;
   onRateLimit?: (reason: MethodError) => void;
@@ -255,7 +259,15 @@ export class GhRunner {
     if (this.#options.clock.now() >= request.startedAt + timeLimitMs) throw timedOut();
   }
 
-  /** The `gh` the reads use, with its environment. Throws when it is missing or too old. */
+  /** Looks for `gh` again at the next use. */
+  forgetProgram() {
+    this.#version.clear();
+  }
+
+  /**
+   * The `gh` the reads use, with its environment. Throws when it is missing or too old: a
+   * `GitHubToolNeeded` where the server can get one.
+   */
   program(request: ForgeRequest): Promise<Program> {
     return this.withinDeadline(request, async (signal) => {
       const env = environment(await untilAborted(this.#options.environment(), signal));
@@ -375,10 +387,14 @@ export class GhRunner {
   }
 
   async #program(env: AgentEnvironment, signal: AbortSignal, folders: string[]) {
-    const { clock } = this.#options;
+    const { clock, tool } = this.#options;
     const result = await this.#version.get(clock, signal, async (shared) => {
-      const command = findProgram("gh", pathFolders(env.PATH));
-      if (!command) return new MethodError(errorCode.forgeUnavailable, missing);
+      const command = findProgram("gh", [...pathFolders(env.PATH), ...(tool ? [tool.folder] : [])]);
+      if (!command)
+        return tool?.available
+          ? new GitHubToolNeeded()
+          : new MethodError(errorCode.forgeUnavailable, missing);
+      const ours = command === tool?.path;
       const probe = { startedAt: clock.now(), signal: shared };
       try {
         return await this.#logged("version", async () => {
@@ -386,10 +402,13 @@ export class GhRunner {
             execute({ command, env }, ["--version"], signal),
           );
           checkVersion(output, folders);
+          if (ours) tool.renew();
           return command;
         });
       } catch (error) {
-        if (error instanceof MethodError && error.code === errorCode.forgeUnavailable) return error;
+        if (!(error instanceof MethodError) || error.code === errorCode.timedOut) throw error;
+        if (ours && tool.available) return new GitHubToolNeeded();
+        if (error.code === errorCode.forgeUnavailable) return error;
         throw error;
       }
     });
@@ -423,11 +442,14 @@ function checkVersion(output: Output, folders: string[]) {
   if (output.code !== 0) throw diagnostic(output.stderr, folders);
   const version = parseVersion(decodeLine(output.stdout) ?? "");
   if (!version)
-    throw new MethodError(errorCode.forgeFailed, "The server cannot read the GitHub CLI version.");
+    throw new MethodError(
+      errorCode.forgeFailed,
+      "The server cannot read the version of GitHub's tool.",
+    );
   if (compareVersions(version, minimum) < 0) {
     throw new MethodError(
       errorCode.forgeUnavailable,
-      `gh ${formatVersion(version)} is older than ${formatVersion(minimum)}, the oldest Whaleshark works with. Update gh on this connection.`,
+      `GitHub's tool, gh, is version ${formatVersion(version)} on the computer with the server. Whaleshark needs ${formatVersion(minimum)} or later. Update it there.`,
     );
   }
 }
@@ -442,7 +464,7 @@ function execute(
 ): Promise<Output> {
   return new Promise((resolve, reject) => {
     const child = spawn(program.command, args, { cwd: "/", env: program.env, detached: true });
-    child.once("error", () => reject(new MethodError(errorCode.forgeUnavailable, missing)));
+    child.once("error", () => reject(new MethodError(errorCode.forgeUnavailable, doesNotStart)));
     if (child.pid === undefined) return;
     onSpawn?.();
     const pid = child.pid;
