@@ -130,6 +130,30 @@ export function agentColor(id: string) {
   return providers.has(id) ? "var(--usage-" + id + ")" : "var(--text-muted)";
 }
 
+const dashes = new Map([
+  ["claudecode", undefined],
+  ["codex", "5 3"],
+  ["opencode", "2 5"],
+  ["grok", "9 3 3 3"],
+  ["antigravity", "10 4"],
+  ["copilot", "2 2"],
+  ["pi", "7 3 2 3 2 3"],
+]);
+/** The dash pattern of an agent's line, in pixels, so that a line is known without its colour. */
+export const agentDash = (id: string) => dashes.get(id);
+
+/** The agents a report names although they used no tokens and cost nothing. */
+export function idleAgents(reports: Pick<Report, "trend">[]) {
+  const used = new Map<string, boolean>();
+  for (const report of reports)
+    for (const { agent, values } of report.trend ?? [])
+      used.set(
+        agent,
+        used.get(agent) || values.some(([count, cost]) => Number(count) > 0 || Number(cost) > 0),
+      );
+  return new Set([...used].filter(([, any]) => !any).map(([agent]) => agent));
+}
+
 export function agentShares(reports: Pick<Report, "trend">[]) {
   const totals = new Map<string, number>();
   for (const report of reports) {

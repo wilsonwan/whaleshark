@@ -4,11 +4,14 @@ import { RotateCw } from "lucide-react";
 import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions";
 import { useMachineName } from "../machines/name";
 import { useMinuteClock } from "../sessions";
+import { cx } from "../ui/classes";
+import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/SearchSelect";
-import { AccountPlans } from "./AccountPlans";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import { AccountPlans, AccountPlansPending } from "./AccountPlans";
 import { PriceDialog } from "./PriceDialog";
 import { machineSettings } from "./PriceOverrides";
-import { UsageCharts } from "./UsageCharts";
+import { UsageCharts, UsageChartsPending } from "./UsageCharts";
 import {
   accounts,
   agentName,
@@ -21,7 +24,15 @@ import {
 import { connectionId } from "./usage";
 import { append, request, type Page } from "./report-requests";
 import type { Query, Report } from "./report";
-import "./workspace.css";
+
+const metrics = (["Cost", "Tokens", "Limits"] as const).map((value) => ({ value, label: value }));
+const periods = [
+  { value: "1", label: "24h" },
+  { value: "7", label: "7d" },
+  { value: "30", label: "30d" },
+  { value: "90", label: "90d" },
+] as const;
+type Days = (typeof periods)[number]["value"];
 
 interface Machine {
   id: string;
@@ -36,6 +47,7 @@ interface Snapshot {
   pending: boolean;
   dates: number[];
   by: Query["by"];
+  period: string;
 }
 const empty: Snapshot = {
   reports: [],
@@ -44,7 +56,10 @@ const empty: Snapshot = {
   pending: true,
   dates: [],
   by: "model",
+  period: "",
 };
+const periodOf = (days: number, agent: string) => JSON.stringify([days, agent]);
+
 function useDashboard(
   machines: Machine[],
   limits: boolean,
@@ -69,6 +84,7 @@ function useDashboard(
         errors: [],
         dates: query.buckets!,
         by,
+        period: periodOf(days, agent),
         pending: false,
       };
       let outstanding = machines.length;
@@ -165,54 +181,78 @@ function Panel({
     data.readings.some((r) => r.entry.state === "waiting" && (!agent || agent === r.entry.agent));
   const scanning = data.reports.some((r) => r.scanning);
   const populated = data.reports.some((r) => r.totals.turns);
+  const limits = metric === "Limits";
+  const filled = limits ? plans.length > 0 : populated && !scanning;
+  const stale = !limits && !data.pending && data.period !== periodOf(days, agent);
   return (
     <>
       {data.errors.map((error, i) => (
-        <small role="alert" key={i}>
+        <p role="alert" key={i} className="text-small text-error">
           {error}
-        </small>
+        </p>
       ))}
-      {metric === "Limits" ? (
-        plans.length ? (
-          <AccountPlans
-            plans={plans}
-            now={now}
-            onSpend={async (plan, handle) => {
-              const machine = machines.find((m) => m.id === plan.reading.machine);
-              const accountKey = plan.limits.account?.key;
-              if (!machine || !plan.current || !plan.reading.entry.spendReset || !accountKey)
-                throw new Error("Refresh usage to verify this account.");
-              const result = await machine.source.spendReset({
-                agent: plan.agent,
-                accountKey,
-                ...(handle && { handle }),
-              });
-              refreshAfterReset((n) => n + 1);
-              if (!result.ok) throw new Error(result.failure.message);
-              return result.value.state === "ok"
-                ? "Reset used."
-                : "Reset used. Refresh usage to check the new balance.";
-            }}
-          />
-        ) : (
-          <small role="status">
-            {waiting ? "Reading plan limits…" : "No plan limits reported"}
-          </small>
-        )
-      ) : scanning ? (
-        <small role="status">Reading history…</small>
-      ) : populated ? (
-        <UsageCharts
-          reports={data.reports}
-          dates={data.dates}
-          showTokens={metric === "Tokens"}
-          by={data.by}
-          group={group}
-        />
-      ) : (
-        <small role="status">{waiting ? "Reading usage…" : "No usage in this period"}</small>
+      {!filled && (
+        <Status quiet={waiting || scanning}>
+          {scanning
+            ? "Reading history…"
+            : waiting
+              ? limits
+                ? "Reading plan limits…"
+                : "Reading usage…"
+              : limits
+                ? "No plan limits reported"
+                : "No usage in this period"}
+        </Status>
+      )}
+      {!filled &&
+        (waiting || scanning) &&
+        (limits ? <AccountPlansPending /> : <UsageChartsPending />)}
+      {filled && (
+        <div
+          aria-busy={stale || undefined}
+          className={cx("transition-opacity", stale && "opacity-60 delay-300")}
+        >
+          {limits ? (
+            <AccountPlans
+              plans={plans}
+              now={now}
+              onSpend={async (plan, handle) => {
+                const machine = machines.find((m) => m.id === plan.reading.machine);
+                const accountKey = plan.limits.account?.key;
+                if (!machine || !plan.current || !plan.reading.entry.spendReset || !accountKey)
+                  throw new Error("Refresh usage to verify this account.");
+                const result = await machine.source.spendReset({
+                  agent: plan.agent,
+                  accountKey,
+                  ...(handle && { handle }),
+                });
+                refreshAfterReset((n) => n + 1);
+                if (!result.ok) throw new Error(result.failure.message);
+                return result.value.state === "ok"
+                  ? "Reset used."
+                  : "Reset used. Refresh usage to check the new balance.";
+              }}
+            />
+          ) : (
+            <UsageCharts
+              reports={data.reports}
+              dates={data.dates}
+              showTokens={metric === "Tokens"}
+              by={data.by}
+              group={group}
+            />
+          )}
+        </div>
       )}
     </>
+  );
+}
+
+function Status({ quiet, children }: { quiet: boolean; children: string }) {
+  return (
+    <p role="status" className={quiet ? "sr-only" : "py-16 text-center text-muted"}>
+      {children}
+    </p>
   );
 }
 export function UsageWorkspace() {
@@ -221,7 +261,7 @@ export function UsageWorkspace() {
     connection = useConnection(),
     name = useMachineName();
   const [metric, setMetric] = useState<Metric>("Limits"),
-    [days, setDays] = useState(7),
+    [days, setDays] = useState<Days>("7"),
     [machine, choose] = useState(""),
     [agent, filter] = useState(""),
     [refresh, reload] = useState(0);
@@ -248,78 +288,66 @@ export function UsageWorkspace() {
     [key, source],
   );
   return (
-    <div className="usage-workspace">
-      <div className="usage-body">
-        <div className="usage-header">
-          <div className="flex items-center gap-1">
-            {(["Cost", "Tokens", "Limits"] as const).map((item) => (
-              <button
-                className="usage-action"
-                key={item}
-                aria-pressed={metric === item}
-                onClick={() => setMetric(item)}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+    <div className="@container min-h-0 flex-1 overflow-auto">
+      <div className="mx-auto flex w-full max-w-320 flex-col gap-6 px-4 pt-3 pb-12 @xl:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SegmentedControl
+            aria-label="Usage figures"
+            options={metrics}
+            value={metric}
+            onValueChange={setMetric}
+          />
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {metric !== "Limits" && (
-              <div className="flex">
-                {[1, 7, 30, 90].map((d) => (
-                  <button
-                    key={d}
-                    className="usage-action"
-                    aria-pressed={days === d}
-                    onClick={() => setDays(d)}
-                  >
-                    {d === 1 ? "24h" : d + "d"}
-                  </button>
-                ))}
-              </div>
-            )}
-            {state?.filter !== undefined && (
-              <Select
-                aria-label="Usage connection"
-                className="w-auto"
-                items={[
-                  { value: "", label: "All connections" },
-                  ...machines.map((row) => ({
-                    value: row.id,
-                    label: row.name,
-                    icon: <ConnectionIcon machine={row.id} />,
-                    disabled: !row.active,
-                  })),
-                ]}
-                value={machine}
-                onValueChange={choose}
+              <SegmentedControl
+                aria-label="Usage period"
+                options={periods}
+                value={days}
+                onValueChange={setDays}
               />
             )}
-            <Select
-              aria-label="Usage agent"
-              className="w-auto"
-              items={[
-                { value: "", label: "All agents" },
-                ...options.sort((a, b) => a.label.localeCompare(b.label)),
-              ]}
-              value={agent}
-              onValueChange={filter}
-            />
+            {state?.filter !== undefined && (
+              <div className="max-w-48 min-w-0">
+                <Select
+                  aria-label="Usage connection"
+                  items={[
+                    { value: "", label: "All connections" },
+                    ...machines.map((row) => ({
+                      value: row.id,
+                      label: row.name,
+                      icon: <ConnectionIcon machine={row.id} />,
+                      disabled: !row.active,
+                    })),
+                  ]}
+                  value={machine}
+                  onValueChange={choose}
+                />
+              </div>
+            )}
+            <div className="max-w-48 min-w-0">
+              <Select
+                aria-label="Usage agent"
+                items={[
+                  { value: "", label: "All agents" },
+                  ...options.sort((a, b) => a.label.localeCompare(b.label)),
+                ]}
+                value={agent}
+                onValueChange={filter}
+              />
+            </div>
             <PriceDialog machines={active} />
-            <button
-              aria-label="Refresh usage"
-              className="usage-action"
+            <IconButton
+              label="Refresh usage"
+              icon={<RotateCw />}
               onClick={() => reload((r) => r + 1)}
-            >
-              <RotateCw size={15} />
-            </button>
+            />
           </div>
         </div>
         <Panel
           key={key + (metric === "Limits" ? "limits" : "reports")}
           machines={active}
           metric={metric}
-          days={days}
+          days={Number(days)}
           agent={agent}
           refresh={refresh}
           prices={JSON.stringify(
