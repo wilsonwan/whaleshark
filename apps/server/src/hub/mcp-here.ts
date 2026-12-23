@@ -173,8 +173,7 @@ export class McpHere implements HubServersForAgents {
 
   leaveOut({ server, scope, id = "", out }: ParsedParams<"hub.mcpLeaveOut">): void {
     const { db } = this.#options;
-    if (!this.#known.some((known) => known.id === server))
-      throw new MethodError(errorCode.notFound, "The hub has no such MCP server.");
+    const hub = this.#joinedHub();
     if (!out)
       db.prepare("DELETE FROM hub_mcp_out WHERE server = ? AND scope = ? AND id = ?").run(
         server,
@@ -186,7 +185,7 @@ export class McpHere implements HubServersForAgents {
         throw new MethodError(errorCode.limitReached, "Too many choices for the MCP servers.");
       db.prepare(
         "INSERT OR IGNORE INTO hub_mcp_out (hub, server, scope, id) VALUES (?, ?, ?, ?)",
-      ).run(this.#hub!, server, scope, id);
+      ).run(hub, server, scope, id);
     }
     this.#follower();
   }
@@ -194,16 +193,21 @@ export class McpHere implements HubServersForAgents {
   /** Switches a server of this computer off once the one on the hub in its place works. */
   move({ server, to }: ParsedParams<"hub.mcpMove">): void {
     const { db, list } = this.#options;
-    if (this.#hub === undefined)
-      throw new MethodError(errorCode.notAllowed, "This computer has not joined a hub.");
+    const hub = this.#joinedHub();
     if (!list.get(server)) throw new MethodError(errorCode.notFound, "No MCP server has this id.");
     if (to === null) db.prepare("DELETE FROM hub_mcp_moved WHERE server = ?").run(server);
     else {
       db.prepare(
         "INSERT OR REPLACE INTO hub_mcp_moved (server, hub, target, done) VALUES (?, ?, ?, 0)",
-      ).run(server, this.#hub, to);
+      ).run(server, hub, to);
       void this.#line.connect().then(() => this.#finishMoves());
     }
+  }
+
+  #joinedHub(): string {
+    if (this.#hub === undefined)
+      throw new MethodError(errorCode.notAllowed, "This computer has not joined a hub.");
+    return this.#hub;
   }
 
   #nextSession(): number {

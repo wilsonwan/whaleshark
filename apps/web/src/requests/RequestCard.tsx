@@ -33,6 +33,7 @@ import {
   type Draft,
 } from "../composer";
 import { DiffView, lineCounts, type FileChange } from "../diff";
+import { RunsOnHub } from "../hub";
 import { ready, useConnection, useSource, type Failure, type Session } from "../sessions";
 import { Button, type ButtonVariant } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
@@ -181,6 +182,7 @@ function ApprovalAsked({ subject }: { subject: ApprovalDetails["subject"] }) {
           <p className="font-medium wrap-anywhere">
             <Revealed text={subject.name} />
           </p>
+          <RunsOnHub tool={subject.name} />
           {subject.input === null ? null : <ToolInput input={subject.input} />}
         </>
       );

@@ -134,6 +134,12 @@ export function testComputer(index: number, name: string, isLocal = false) {
       isLocal
         ? localSummary(undefined, { name, serverId: id })
         : sshSummary(connection, name, state, { serverId: id }),
+    emit(event: Omit<ServerEventMessage, "connection" | "kind">) {
+      const on = connected();
+      if (on === undefined) return;
+      for (const listener of events)
+        listener({ ...event, kind: "event", connection: on } as ServerEventMessage);
+    },
     connect: (features = [hubFeature, otherComputersFeature]) =>
       setState(connectedState(++count, "1.0.0", features, connection)),
     disconnect: () => setState({ state: "connecting", socket: "", machine: connection }),

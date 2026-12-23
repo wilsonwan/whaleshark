@@ -30,6 +30,7 @@ describe("compatibility", () => {
       "git-folders",
       "github-repositories",
       "hub",
+      "hub-mcp",
     ]);
   });
 
@@ -56,6 +57,7 @@ describe("compatibility", () => {
       "git-folders",
       "github-repositories",
       "hub",
+      "hub-mcp",
     ]);
   });
 

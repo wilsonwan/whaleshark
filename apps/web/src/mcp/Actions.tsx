@@ -9,6 +9,7 @@ import { Editor } from "./Editor";
 import type { Offer } from "./Offers";
 import { Review, Text } from "./Review";
 import { definition } from "./definition";
+import type { HubAdd, HubPlace } from "./place";
 import { stale, type Action, type Change, type SignIn, type Progress } from "./source";
 
 export type Selection =
@@ -27,6 +28,7 @@ const stages: Record<Progress, string> = {
 export function Actions({
   selection,
   machine,
+  place,
   conflict,
   close,
   run,
@@ -34,9 +36,10 @@ export function Actions({
 }: {
   selection: Selection;
   machine: string;
+  place?: HubPlace;
   conflict: boolean;
   close: () => void;
-  run: (action: Action, signal: AbortSignal) => Promise<string | undefined>;
+  run: (action: Action | HubAdd, signal: AbortSignal) => Promise<string | undefined>;
   opener: HTMLElement | null;
 }) {
   const { row, kind } = selection;
@@ -64,7 +67,7 @@ export function Actions({
       invalidate(true);
     }
   }, [conflict, kind, busy]);
-  function send(action: Change | Omit<SignIn, "signal">) {
+  function send(action: Change | HubAdd | Omit<SignIn, "signal">) {
     if (active.current || invalid || conflict) return;
     const controller = new AbortController();
     active.current = controller;
@@ -121,7 +124,13 @@ export function Actions({
       ) : (
         <>
           {kind === "edit" ? (
-            <Editor initial={selection.initial} old={row} busy={busy} send={send} />
+            <Editor
+              initial={selection.initial}
+              old={row}
+              place={row || selection.initial ? undefined : place}
+              busy={busy}
+              send={send}
+            />
           ) : (
             <>
               <Review value={definition(selection.row)} />

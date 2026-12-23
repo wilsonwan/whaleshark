@@ -1,38 +1,12 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { ownKept, writeSavedSetting } from "../saved-settings";
-import { createWorkspace, openSettings, renderApp } from "../test/app";
-import { fakeMachines } from "../test/machines";
-import { flush } from "../test/server";
-import { idOf, testComputer, wayTo } from "./test-hub";
+import { openPage } from "./test-app";
+import { idOf } from "./test-hub";
+
+const openHub = (names: readonly string[]) => openPage("hub", "Hub", names);
 
 beforeEach(() => localStorage.clear());
-
-/** The app with its connections, on the page Hub. */
-async function openHub(names: readonly string[], isLocal = false) {
-  const computers = names.map((name, index) => testComputer(index + 1, name, isLocal && !index));
-  const machines = fakeMachines(computers.map((one) => one.summary()));
-  const list = () => machines.set(computers.map((one) => one.summary()));
-  const part = {
-    ...machines.part,
-    server: (id: string) => computers.find(({ connection }) => connection === id)!.server,
-    trustedWay: async (id: string) =>
-      wayTo(computers.findIndex(({ connection }) => connection === id) + 1),
-  };
-  const stop = ownKept.onChange(() => {
-    const hub = (ownKept.get("hub.computer")?.value ?? null) as string | null;
-    for (const one of computers) one.hears(hub);
-  });
-  const workspace = createWorkspace({
-    server: part.server(computers[0]!.connection),
-    machines: part,
-  });
-  const { user } = renderApp({ workspace, desktop: { machines: part } });
-  await act(async () => openSettings("hub"));
-  const page = within(await screen.findByRole("dialog", { name: "Hub" }));
-  await act(flush);
-  return { user, page, computers, stop, list };
-}
 
 const row = (name: string) => within(screen.getByRole("group", { name }));
 
@@ -133,4 +107,16 @@ test("offers only the switch while this app shares no settings", async () => {
   expect(page.queryByRole("heading", { name: "Choose the hub" })).toBeNull();
   await user.click(page.getByRole("switch", { name: "Same settings on all my devices" }));
   expect(await page.findByRole("heading", { name: "Choose the hub" })).toBeTruthy();
+});
+
+test("says what a hub with MCP servers sees, and names an earlier one that ran some", async () => {
+  const { user, page, computers } = await openHub(["Shelf", "Desk"]);
+  expect(page.getByText(/^When MCP servers run on it: also what the agents/)).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  await row("Desk").findByText("Reaches the hub");
+  await act(async () => computers[1]!.tell({ mcpBefore: ["n1", "n2"] }));
+  const before = within(page.getByRole("region", { name: "MCP servers on Desk" }));
+  expect(before.getByText(/^2 MCP servers ran there for your other computers/)).toBeTruthy();
+  await user.click(before.getByRole("button", { name: "Show them" }));
+  expect(await screen.findByRole("dialog", { name: "MCP servers" })).toBeTruthy();
 });

@@ -1,10 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import type { McpServer } from "@whaleshark/protocol";
+import { hubMcpPrefix, maxHubMcpName, type McpServer } from "@whaleshark/protocol";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { definition, origin } from "./definition";
+import { HubSees, WhoMayUse } from "./OnHub";
+import type { HubAdd, HubPlace } from "./place";
 import { check, draft, type Draft } from "./draft";
 import { Review, headerRules } from "./Review";
 import type { Change } from "./source";
@@ -12,12 +14,15 @@ import type { Change } from "./source";
 export function Editor({
   initial,
   old,
+  place,
   send,
   busy,
 }: {
   initial?: Draft;
   old?: McpServer;
-  send: (action: Change) => void;
+  /** Given when a new server can also run on the hub. */
+  place?: HubPlace;
+  send: (action: Change | HubAdd) => void;
   busy: boolean;
 }) {
   const [d, set] = useState(() => initial ?? draft(old));
@@ -29,6 +34,10 @@ export function Editor({
   }, [review]);
   const prefix = useId();
   const http = d.kind === "http";
+  const [chosenPlace, choosePlace] = useState<"hub" | "here">();
+  const [computers, chooseComputers] = useState<string[] | null>(null);
+  const hub = (chosenPlace ?? (http ? "hub" : "here")) === "hub" ? place?.hub : undefined;
+  const given = hub ? { ...d, enabled: true } : d;
   function edit(patch: Partial<Draft>) {
     set({ ...d, ...patch });
     show({});
@@ -93,7 +102,17 @@ export function Editor({
           </>
         )}
         <strong>{before ? "After saving" : "New server"}</strong>
-        <Review value={review.next} />
+        <Review value={review.next} hub={hub?.name} />
+        {hub && place && (
+          <>
+            <HubSees hub={hub.name} isProgram={!http} />
+            <p>
+              {computers === null
+                ? "Every computer that uses the hub can use it."
+                : `Can use it: ${computers.map(place.nameOf).join(", ") || "no other computer"}.`}
+            </p>
+          </>
+        )}
         <p>
           Everything shown here can be read by others who use this connection, so it must hold no
           keys. Saving does not run anything.
@@ -114,7 +133,17 @@ export function Editor({
           <Button ref={back} disabled={busy} onClick={() => preview(undefined)}>
             Back to edit
           </Button>
-          <Button disabled={busy} variant="primary" onClick={() => send(review.action)}>
+          <Button
+            disabled={busy}
+            variant="primary"
+            onClick={() =>
+              send(
+                hub
+                  ? { method: "hub.mcpAdd", params: { ...review.next, computers } }
+                  : review.action,
+              )
+            }
+          >
             Confirm and save
           </Button>
         </div>
@@ -128,7 +157,7 @@ export function Editor({
         and enter its value after saving.
       </p>
       {field("name", "Server name", d.name, (name) => ({ name }))}
-      {!initial && (
+      {!initial && !hub && (
         <Switch
           label="Offer to every session"
           checked={d.enabled}
@@ -146,6 +175,28 @@ export function Editor({
           if (kind !== d.kind) edit({ ...draft(), kind, name: d.name, enabled: d.enabled });
         }}
       />
+      {place && (
+        <div className="flex flex-col gap-2">
+          <strong>Where it runs</strong>
+          <SegmentedControl
+            className="self-start"
+            aria-label="Where it runs"
+            options={[
+              { value: "hub", label: "On the hub, for your computers" },
+              { value: "here", label: `Only on ${place.computer.name}` },
+            ]}
+            value={hub ? "hub" : "here"}
+            onValueChange={choosePlace}
+          />
+          {hub && (
+            <>
+              <HubSees hub={hub.name} isProgram={!http} />
+              <p>Agents see it with {hubMcpPrefix} in front of its name.</p>
+              <WhoMayUse members={place.members} value={computers} onChange={chooseComputers} />
+            </>
+          )}
+        </div>
+      )}
       {field("address", http ? "URL" : "Command", d.address, (address) => ({ address }))}
       {http ? (
         <>
@@ -243,9 +294,11 @@ export function Editor({
       <Button
         variant="primary"
         onClick={() => {
-          const result = check(d, old);
-          show(result.errors);
-          preview(result.review);
+          const { errors, review } = check(given, old);
+          if (hub && d.name.length > maxHubMcpName)
+            errors.name = `Use at most ${maxHubMcpName} characters on the hub.`;
+          show(errors);
+          preview(errors.name === undefined ? review : undefined);
         }}
       >
         Review
