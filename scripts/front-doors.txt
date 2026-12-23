@@ -660,7 +660,6 @@ new-session/choose.ts <- schedules/Editor.tsx
 new-session/choose.ts <- sessions/mock.ts
 new-session/choose.ts <- settings/TitleWriter.tsx
 new-session/choose.ts <- start/GettingStarted.tsx
-new-session/favorites.ts <- agents/AgentDetail.tsx
 new-session/favorites.ts <- sessions/data.ts
 new-session/favorites.ts <- sessions/server-source.ts
 new-session/memory.ts <- App.tsx
@@ -680,7 +679,6 @@ new-session/memory.ts <- shell/SessionView.tsx
 new-session/memory.ts <- start/GettingStarted.tsx
 new-session/memory.ts <- test/app.tsx
 new-session/memory.ts <- worktrees/SessionWorktree.tsx
-new-session/model-sections.ts <- agents/AgentDetail.tsx
 new-session/models.ts <- agent-line/AgentPicker.tsx
 new-session/models.ts <- agent-line/ModelPickers.tsx
 new-session/models.ts <- agent-line/choices.test.ts

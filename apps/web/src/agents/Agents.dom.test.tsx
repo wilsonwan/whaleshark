@@ -625,6 +625,18 @@ describe("an agent's settings and models", () => {
     );
   }
 
+  test("the list says how many models an agent has, and how many are shown once one is hidden", async () => {
+    const { user } = app();
+    act(() => openSettings("agents"));
+    const page = within(await screen.findByRole("dialog", { name: "Agents" }));
+    const codex = within(await page.findByRole("group", { name: "Codex" }));
+    await codex.findByText(/\b2 models$/);
+    await codexDetail(user);
+    await user.click(page.getByRole("switch", { name: "Show Small in the picker" }));
+    await user.click(page.getByRole("button", { name: /^Agents on / }));
+    await page.findByText(/1 of 2 models shown/);
+  });
+
   test("a turned-off agent leaves the picker until turned on, a hidden model leaves it and comes back in its saved place, the default agent cannot be turned off, and an added model shows as added and starts a session", async () => {
     const { user, update, source, start } = app({
       agent: "claudecode",
@@ -634,8 +646,7 @@ describe("an agent's settings and models", () => {
     });
     const page = await codexDetail(user);
     const large = page.getByText("Large").closest("li")!;
-    expect(within(large as HTMLElement).getByText("Agent's default")).toBeTruthy();
-    expect(page.queryByText("Default", { exact: true })).toBeNull();
+    expect(within(large as HTMLElement).getByText("Default")).toBeTruthy();
     await turnOff(user, page);
     await page.findByText(/Turned off/);
     let picker = await pickerOutsideSettings(user);
@@ -644,10 +655,10 @@ describe("an agent's settings and models", () => {
     await closePicker(user);
     const models = await codexDetail(user);
     await user.click(models.getByRole("button", { name: "Turn on" }));
-    expect(models.getByText("2 models, 2 shown, 0 favorites")).toBeTruthy();
+    expect(models.getByText("2 models")).toBeTruthy();
     await user.click(models.getByRole("switch", { name: "Show Small in the picker" }));
     expect(update).toHaveBeenLastCalledWith({ agentPreferences: { codex: { hidden: ["small"] } } });
-    await models.findByText("2 models, 1 shown, 0 favorites");
+    await models.findByText("1 of 2 shown");
     await user.click(models.getByRole("button", { name: "Actions for Small" }));
     await user.click(await screen.findByRole("menuitem", { name: "Move up" }));
     await waitFor(() =>
@@ -655,7 +666,7 @@ describe("an agent's settings and models", () => {
         codex: { hidden: ["small"], order: ["small", "large"] },
       }),
     );
-    await user.click(models.getByRole("button", { name: "Show all" }));
+    await user.click(models.getByRole("button", { name: "Show all, Models" }));
     picker = await pickerOutsideSettings(user);
     await user.click(picker.getByRole("button", { name: "Codex" }));
     const rows = picker
@@ -741,6 +752,102 @@ describe("an agent's settings and models", () => {
         source.getState()?.settings?.agentPreferences?.codex?.env?.map(({ name }) => name),
       ).toEqual(["SERVICE_TOKEN"]),
     );
+  });
+});
+
+describe("the models of an agent", () => {
+  const model = (id: string, name: string, provider?: string, isDefault = false): Model => ({
+    id,
+    name,
+    description: null,
+    isDefault,
+    levels: [],
+    ...(provider && { provider }),
+  });
+  const some = [
+    model("anthropic/opus", "Claude Opus", "Anthropic", true),
+    model("anthropic/haiku", "Claude Haiku", "Anthropic"),
+    model("openai/large", "GPT Large", "OpenAI"),
+    model("openai/small", "GPT Small", "OpenAI"),
+    model("openrouter/kimi", "Kimi", "OpenRouter"),
+    model("openrouter/glm", "GLM", "OpenRouter"),
+  ];
+  const agent: Agent = {
+    id: "opencode",
+    name: "OpenCode",
+    state: "ready",
+    version: "1.4.2",
+    message: null,
+    modes: null,
+    capabilities: { ...noCapabilities, models: true },
+  };
+
+  async function start(models: Model[] = some) {
+    const source = createMockSource(
+      { projects: [], sessions: [], settings: { ...sampleSettings, newSessionAgent: null } },
+      { agents: [agent], models: { opencode: models } },
+    );
+    const { user } = renderApp({ source });
+    act(() => openAgentSettings("opencode", undefined));
+    await screen.findByRole("switch", { name: `Show ${models[0]!.name} in the picker` });
+    const shown = () =>
+      screen
+        .queryAllByRole("switch", { name: /in the picker$/ })
+        .map((each) => each.getAttribute("aria-label")!.replace(/^Show | in the picker$/g, ""));
+    const hidden = () => source.getState()?.settings?.agentPreferences?.opencode?.hidden ?? [];
+    return { user, source, shown, hidden };
+  }
+
+  test("are found by a word, by provider, and by being shown or starred, and stay in place when that changes", async () => {
+    const { user, shown } = await start();
+    const search = screen.getByRole("searchbox", { name: "Search the models of OpenCode" });
+    await user.type(search, "claude");
+    expect(shown()).toEqual(["Claude Opus", "Claude Haiku"]);
+    await user.type(search, " nothing");
+    expect(screen.getByText("No model matches.")).toBeTruthy();
+    await user.clear(search);
+    await user.click(screen.getByRole("combobox", { name: "Provider" }));
+    await user.click(await screen.findByRole("option", { name: "OpenAI" }));
+    expect(shown()).toEqual(["GPT Large", "GPT Small"]);
+    await user.click(screen.getByRole("button", { name: "Favorite GPT Small" }));
+    await user.click(screen.getByRole("button", { name: "Starred" }));
+    expect(shown()).toEqual(["GPT Small"]);
+    await user.click(screen.getByRole("button", { name: "Shown" }));
+    await user.click(screen.getByRole("switch", { name: "Show GPT Large in the picker" }));
+    await screen.findByText("1 of 2 shown");
+    expect(shown()).toEqual(["GPT Large", "GPT Small"]);
+    await user.click(screen.getByRole("button", { name: "All" }));
+    await user.click(screen.getByRole("button", { name: "Shown" }));
+    expect(shown()).toEqual(["GPT Small"]);
+  });
+
+  test("Hide all takes what the search leaves, keeps the one new sessions start with and says so, and can be undone", async () => {
+    const { user, hidden } = await start();
+    await user.click(screen.getByRole("button", { name: "Hide all, Anthropic" }));
+    expect(
+      await screen.findByText("1 hidden. Claude Opus stays: new sessions start with it."),
+    ).toBeTruthy();
+    expect(hidden()).toEqual(["anthropic/haiku"]);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(hidden()).toEqual([]));
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await user.type(screen.getByRole("searchbox", { name: /^Search the models/ }), "kimi");
+    await user.click(screen.getByRole("button", { name: "Hide all, OpenRouter" }));
+    await screen.findByText("1 hidden.");
+    expect(hidden()).toEqual(["openrouter/kimi"]);
+  });
+
+  test("a long list shows the first of each provider until the rest is asked for, and a search looks through all", async () => {
+    const many = Array.from({ length: 60 }, (_, i) =>
+      model("p/m" + i, "Model " + i, i % 2 ? "Odd" : "Even"),
+    );
+    const { user, shown } = await start(many);
+    expect(shown()).toHaveLength(20);
+    await user.click(screen.getByRole("button", { name: "20 more from Odd" }));
+    expect(shown()).toHaveLength(40);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Favorite Model 21" }));
+    await user.type(screen.getByRole("searchbox", { name: /^Search the models/ }), "58");
+    expect(shown()).toEqual(["Model 58"]);
   });
 });
 

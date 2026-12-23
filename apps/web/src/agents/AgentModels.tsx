@@ -1,0 +1,456 @@
+import { maxPreferredModels, type AgentPreference } from "@whaleshark/protocol";
+import { Search } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
+import { canRun, useModelFavorites, useModelList } from "../new-session";
+import { agentRunning, useSource, useSourceState, type Agent, type Model } from "../sessions";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { AnchoredMenu, MenuItem } from "../ui/Menu";
+import { Select } from "../ui/SearchSelect";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import { AddModel } from "./AddModel";
+import { ModelRow, modelMark, type ModelAction } from "./ModelRow";
+import { hiding, hidingText, inGroups, matching, searchable, type ModelGroup } from "./model-view";
+import { added, groupOf, orderedModels, placed, removed, renamed, shown } from "./preferences";
+import { StartWith } from "./StartWith";
+
+type Edit = (preference: AgentPreference) => AgentPreference;
+type Tab = "all" | "shown" | "starred";
+
+const everyProvider = "";
+const noModels: readonly Model[] = [];
+
+/** With fewer models than this, all are seen at a glance and there is nothing to search. */
+const searchFrom = 6;
+/** With more models than this, a provider shows its first few until the rest is asked for. */
+const foldFrom = 50;
+const foldedRows = 10;
+
+function addedOnly(preference: AgentPreference | undefined): Model[] {
+  return (preference?.added ?? []).map((model) => ({
+    id: model.id,
+    name: model.name ?? model.id,
+    description: null,
+    isDefault: false,
+    added: true,
+    levels: [],
+  }));
+}
+
+/** The models that new sessions and running ones use, each with the reason in words. */
+function useModelsInUse(
+  agent: Agent,
+  models: readonly Model[],
+  preference: AgentPreference | undefined,
+) {
+  const state = useSourceState();
+  const start = state?.settings?.newSessionAgent;
+  const sessions = state?.sessions;
+  const startWith = preference?.startWith;
+  return useMemo(() => {
+    const standard = models.find((model) => model.isDefault)?.id;
+    const reasons = new Map<string, string>();
+    for (const session of sessions ?? []) {
+      const model = session.model ?? standard;
+      if (session.agent === agent.id && model && agentRunning(session))
+        reasons.set(model, "a running session uses it");
+    }
+    const first = (start?.agent === agent.id ? start.model : startWith) ?? standard;
+    if (first) reasons.set(first, "new sessions start with it");
+    return reasons;
+  }, [agent.id, models, sessions, start, startWith]);
+}
+
+export function AgentModels({
+  agent,
+  preference,
+  locked,
+  change,
+}: {
+  agent: Agent;
+  preference: AgentPreference | undefined;
+  locked: boolean;
+  change: (edit: Edit) => Promise<boolean>;
+}) {
+  const source = useSource();
+  const runs = canRun(agent);
+  const { list, reload } = useModelList(source, agent.id, runs);
+  const { favorites, toggleFavorite, refused } = useModelFavorites(source);
+  const [query, setQuery] = useState("");
+  const [provider, setProvider] = useState(everyProvider);
+  const [tab, setTab] = useState<{ value: Tab; ids: ReadonlySet<string> }>({
+    value: "all",
+    ids: new Set(),
+  });
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ model: Model; button: HTMLElement } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; undo?: Edit } | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const groupsRef = useRef<HTMLDivElement>(null);
+  const headingId = useId();
+
+  const listed = list.status === "listed";
+  const usable = runs && listed;
+  const answered = listed ? list.models : noModels;
+  const models = useMemo(
+    () => orderedModels(listed ? answered : addedOnly(preference), preference?.order),
+    [listed, answered, preference],
+  );
+  const entries = useMemo(() => searchable(models), [models]);
+  const hidden = useMemo(() => new Set(preference?.hidden), [preference?.hidden]);
+  const starred = useMemo(
+    () => new Set(favorites.filter((row) => row.agent === agent.id).map((row) => row.model)),
+    [favorites, agent.id],
+  );
+  const inUse = useModelsInUse(agent, models, preference);
+  const providers = [...new Set(entries.flatMap(({ group }) => group ?? []))];
+  const searches = models.length >= searchFrom;
+  const chosenProvider = searches && providers.includes(provider) ? provider : undefined;
+  const found = matching(entries, searches ? query : "", chosenProvider);
+  const inTab = (id: string, value: Tab) =>
+    value === "all" || (value === "shown" ? !hidden.has(id) : starred.has(id));
+  const visible = searches
+    ? found.filter(({ model }) => tab.ids.has(model.id) || inTab(model.id, tab.value))
+    : found;
+  const groups = inGroups(visible);
+  const sizes = new Map(inGroups(entries).map((group) => [group.title, group.models.length]));
+  const folds = models.length > foldFrom;
+
+  useEffect(() => {
+    if (focus === null) return;
+    setFocus(null);
+    groupsRef.current
+      ?.querySelector<HTMLElement>(`[${modelMark}="${CSS.escape(focus)}"] button`)
+      ?.focus();
+  }, [focus]);
+
+  async function edit(next: Edit) {
+    setNotice(null);
+    return change(next);
+  }
+  async function editThenList(next: Edit) {
+    if (await edit(next)) reload();
+  }
+  function place(id: string, to: number) {
+    const next = placed(preference ?? {}, models, id, to);
+    if (next) void edit((current) => placed(current, models, id, to) ?? current);
+    else
+      setNotice({
+        text: `It did not move. An agent keeps the places of ${maxPreferredModels} models.`,
+      });
+  }
+  function act(model: Model, action: ModelAction) {
+    switch (action.kind) {
+      case "star":
+        return void toggleFavorite({
+          agent: agent.id,
+          model: model.id,
+          name: model.name,
+          ...(model.provider && { provider: model.provider }),
+        });
+      case "show":
+        if (!action.show && hidden.size >= maxPreferredModels)
+          return setNotice({
+            text: `${model.name} stays, because an agent can have ${maxPreferredModels} hidden models.`,
+          });
+        return void edit((current) => shown(current, [model.id], action.show));
+      case "menu":
+        return setMenu({ model, button: action.button });
+      case "rename":
+        setRenaming(null);
+        return void editThenList((current) => renamed(current, model.id, action.name));
+      case "stop-renaming":
+        return setRenaming(null);
+    }
+  }
+  const latest = useRef(act);
+  useLayoutEffect(() => {
+    latest.current = act;
+  });
+  const stableAct = useCallback(
+    (model: Model, action: ModelAction) => latest.current(model, action),
+    [],
+  );
+
+  async function showAll(group: ModelGroup) {
+    const ids = group.models.filter((model) => hidden.has(model.id)).map((model) => model.id);
+    if (await edit((current) => shown(current, ids, true)))
+      setNotice({
+        text: `${ids.length} shown.`,
+        undo: (current) => shown(current, ids, false),
+      });
+  }
+  async function hideAll(group: ModelGroup) {
+    const result = hiding(preference ?? {}, group.models, inUse);
+    const text = hidingText(result, inUse);
+    if (result.hidden.length === 0) return setNotice({ text });
+    if (await edit((current) => shown(current, result.hidden, false)))
+      setNotice({ text, undo: (current) => shown(current, result.hidden, true) });
+  }
+
+  const modelAt = (event: DragEvent) => {
+    const row = (event.target as Element).closest(`[${modelMark}]`);
+    const id = row?.getAttribute(modelMark);
+    return models.find((model) => model.id === id);
+  };
+  const dropOn = (event: DragEvent) => {
+    const from = models.find((model) => model.id === dragged);
+    const over = modelAt(event);
+    return from && over && groupOf(from) === groupOf(over) ? over : undefined;
+  };
+  const placeOf = (model: Model) =>
+    models.filter((other) => groupOf(other) === groupOf(model)).indexOf(model);
+
+  const menuPlace = menu ? placeOf(menu.model) : 0;
+  const menuLast = menu ? (sizes.get(groupOf(menu.model)) ?? 1) - 1 : 0;
+  const problem = usable ? null : runs ? "Not listed now" : "Sign in to use";
+
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-2">
+      <div>
+        <h4 id={headingId} className="text-ui font-semibold">
+          Models
+        </h4>
+        {!runs ? (
+          <p className="text-small text-muted">
+            {agent.state === "signed-out"
+              ? `Sign in to ${agent.name} to list and use its models.`
+              : `${agent.name} lists its models once it can run.`}
+          </p>
+        ) : list.status === "loading" ? (
+          <p role="status" className="text-small text-muted">
+            Loading models…
+          </p>
+        ) : list.status === "failed" ? (
+          <p role="alert" className="flex flex-wrap items-center gap-2 text-small">
+            This agent did not list its models.
+            <Button onClick={reload}>Check again</Button>
+          </p>
+        ) : (
+          <p className="text-small text-muted">
+            The model picker lists those switched on. A star puts one in its favorites.
+          </p>
+        )}
+      </div>
+      {searches && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-0 flex-1 basis-48">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-subtle"
+            />
+            <Input
+              type="search"
+              className="pl-8.5"
+              aria-label={`Search the models of ${agent.name}`}
+              placeholder="Search models"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          {providers.length > 1 && (
+            <div className="w-44 max-w-full">
+              <Select
+                aria-label="Provider"
+                value={chosenProvider ?? everyProvider}
+                items={[
+                  { value: everyProvider, label: "All providers" },
+                  ...providers.map((name) => ({ value: name, label: name })),
+                ]}
+                onValueChange={setProvider}
+              />
+            </div>
+          )}
+          <SegmentedControl<Tab>
+            aria-label="Which models"
+            value={tab.value}
+            options={[
+              { value: "all", label: "All" },
+              { value: "shown", label: "Shown" },
+              { value: "starred", label: "Starred" },
+            ]}
+            onValueChange={(value) =>
+              setTab({
+                value,
+                ids: new Set(
+                  models.filter((model) => inTab(model.id, value)).map((model) => model.id),
+                ),
+              })
+            }
+          />
+        </div>
+      )}
+      {refused && (
+        <p role="alert" className="text-small text-error">
+          {refused}
+        </p>
+      )}
+      <div role="status" className="sticky -top-2 z-10 -mt-2 bg-sheet pt-2 empty:pt-0">
+        {notice && (
+          <div className="flex items-center gap-3 rounded-card bg-fill px-3.5 py-1.5 text-small">
+            <p className="min-w-0 flex-1 wrap-anywhere">{notice.text}</p>
+            {notice.undo && (
+              <Button disabled={locked} onClick={() => void edit(notice.undo!)}>
+                Undo
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      {models.length > 0 && visible.length === 0 && (
+        <p className="py-2 text-small text-muted">
+          {found.length === 0
+            ? "No model matches."
+            : tab.value === "starred"
+              ? "No starred model here."
+              : "No shown model here."}
+        </p>
+      )}
+      <div
+        ref={groupsRef}
+        className="flex flex-col gap-3"
+        onDragStart={(event) => {
+          const model = modelAt(event);
+          if (!model || locked) return;
+          event.dataTransfer.effectAllowed = "move";
+          setDragged(model.id);
+        }}
+        onDragEnd={() => setDragged(null)}
+        onDragOver={(event) => {
+          if (dropOn(event)) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          const over = dropOn(event);
+          if (dragged && over && over.id !== dragged) place(dragged, placeOf(over));
+          setDragged(null);
+        }}
+      >
+        {groups.map((group) => {
+          const { title } = group;
+          const name = title ?? "Models";
+          const on = group.models.filter((model) => !hidden.has(model.id)).length;
+          const allOn = on === group.models.length;
+          const folded = folds && !unfolded.has(name) && group.models.length > foldedRows;
+          const rows = folded ? group.models.slice(0, foldedRows) : group.models;
+          const rest = group.models.length - rows.length;
+          return (
+            <div key={name} role="group" aria-label={name}>
+              <div className="flex min-h-8 items-center gap-2 text-small">
+                {title && <h5 className="min-w-0 truncate font-medium">{title}</h5>}
+                <span className="shrink-0 text-muted">
+                  {allOn
+                    ? `${on} ${on === 1 ? "model" : "models"}`
+                    : `${on} of ${group.models.length} shown`}
+                </span>
+                <button
+                  type="button"
+                  className="-mr-2 ml-auto shrink-0 rounded-row px-2 py-1 font-medium text-accent hover:bg-hover disabled:opacity-50"
+                  disabled={locked}
+                  aria-label={`${allOn ? "Hide" : "Show"} all, ${name}`}
+                  onClick={() => void (allOn ? hideAll(group) : showAll(group))}
+                >
+                  {allOn ? "Hide all" : "Show all"}
+                </button>
+              </div>
+              <ul className="-mx-3.5 flex flex-col">
+                {rows.map((model) => (
+                  <ModelRow
+                    key={model.id}
+                    model={model}
+                    shown={!hidden.has(model.id)}
+                    starred={starred.has(model.id)}
+                    locked={locked}
+                    movable={!locked && sizes.get(title)! > 1}
+                    dragged={dragged === model.id}
+                    renaming={renaming === model.id}
+                    problem={problem}
+                    menuOpen={menu?.model.id === model.id}
+                    act={stableAct}
+                  />
+                ))}
+              </ul>
+              {rest > 0 && (
+                <Button
+                  onClick={() => {
+                    setUnfolded(new Set([...unfolded, name]));
+                    setFocus(group.models[foldedRows]!.id);
+                  }}
+                >
+                  {rest} more from {name}
+                </Button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <AnchoredMenu
+        open={menu !== null}
+        onClose={() => setMenu(null)}
+        anchor={menu?.button ?? null}
+        finalFocus={() => (renaming === null && menu?.button.isConnected ? menu.button : false)}
+      >
+        {menu && (
+          <>
+            <MenuItem disabled={menuPlace === 0} onClick={() => place(menu.model.id, 0)}>
+              Move to the top
+            </MenuItem>
+            <MenuItem
+              disabled={menuPlace === 0}
+              onClick={() => place(menu.model.id, menuPlace - 1)}
+            >
+              Move up
+            </MenuItem>
+            <MenuItem
+              disabled={menuPlace === menuLast}
+              onClick={() => place(menu.model.id, menuPlace + 1)}
+            >
+              Move down
+            </MenuItem>
+            {menu.model.added && (
+              <>
+                <MenuItem onClick={() => setRenaming(menu.model.id)}>Rename</MenuItem>
+                <MenuItem
+                  onClick={() => void editThenList((current) => removed(current, menu.model.id))}
+                >
+                  Remove
+                </MenuItem>
+              </>
+            )}
+          </>
+        )}
+      </AnchoredMenu>
+      <AddModel
+        agent={agent}
+        models={models}
+        locked={locked}
+        add={(id, name) => {
+          const result = added(preference ?? {}, answered, id, name);
+          if ("error" in result) return result.error;
+          void editThenList(() => result.preference);
+          return null;
+        }}
+      />
+      <div className="-mx-3.5">
+        <StartWith
+          agent={agent}
+          models={usable ? models : []}
+          preference={preference}
+          locked={locked || !usable}
+          change={change}
+        />
+      </div>
+    </section>
+  );
+}

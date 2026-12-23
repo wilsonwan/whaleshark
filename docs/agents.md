@@ -29,8 +29,11 @@ Press the name of the agent and model at the message box. You can choose:
   expensive.
 - the **effort**: how long the model thinks before it answers. Not every model has this choice.
 
-Open an agent in **Settings**, then **Agents** to hide models you do not use. To turn the agent off,
-or to sign in with another account, press **…** beside its name.
+Open an agent in **Settings**, then **Agents** to choose which models you can pick. Switch off the
+ones you do not use, or press **Hide all** for a whole provider. A star puts a model in the
+favorites. An agent can have 100 hidden models.
+
+To turn the agent off, or to sign in with another account, press **…** beside its name.
 What a new session starts with is in **Settings**, then **Sessions**, as **Agent and model**.
 
 ## Permission modes

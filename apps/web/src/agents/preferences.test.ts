@@ -3,11 +3,10 @@ import { noCapabilities, type Agent, type Model } from "../sessions";
 import {
   added,
   groupOf,
-  moved,
-  movedTo,
   offeredAgents,
   orderedModels,
   pickerModels,
+  placed,
   removed,
   shown,
   withPreference,
@@ -32,12 +31,21 @@ describe("the order of models", () => {
   });
 
   test("moves a model within its group only", () => {
-    const up = moved({}, listed, "a2", -1);
-    expect(ids(orderedModels(listed, up.order))).toEqual(["a2", "a1", "b1", "b2"]);
-    expect(moved({}, listed, "a2", 1)).toEqual({});
-    const dragged = movedTo({}, listed, "b2", "b1");
-    expect(ids(orderedModels(listed, dragged.order))).toEqual(["a1", "a2", "b2", "b1"]);
-    expect(movedTo({}, listed, "b2", "a1")).toEqual({});
+    const order = (id: string, place: number, before = {}) =>
+      ids(orderedModels(listed, placed(before, listed, id, place)?.order));
+    expect(order("a2", 0)).toEqual(["a2", "a1", "b1", "b2"]);
+    expect(order("b2", 0)).toEqual(["a1", "a2", "b2", "b1"]);
+    expect(order("b2", 0, { order: ["a2", "a1"] })).toEqual(["a2", "a1", "b2", "b1"]);
+    expect(placed({}, listed, "a2", 2)).toBeNull();
+    expect(placed({}, listed, "a2", 1)).toBeNull();
+  });
+
+  test("names no more models than it must, and refuses what a server would not keep", () => {
+    const many = Array.from({ length: 300 }, (_, i) => model("m" + i));
+    const top = placed({}, many, "m2", 0)!;
+    expect(top.order).toEqual(["m2", "m0", "m1"]);
+    expect(placed(top, many, "m99", 3)!.order).toHaveLength(100);
+    expect(placed({}, many, "m250", 0)).toBeNull();
   });
 
   test("puts an added model without a provider under Added by you", () => {
