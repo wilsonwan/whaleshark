@@ -25,6 +25,7 @@ import io.github.wilsonwan.whaleshark.connection.PhonePairing
 import io.github.wilsonwan.whaleshark.connection.SocketProbe
 import io.github.wilsonwan.whaleshark.connection.SshClient
 import io.github.wilsonwan.whaleshark.connection.SshlibClient
+import io.github.wilsonwan.whaleshark.connection.VisualDrawing
 import io.github.wilsonwan.whaleshark.connection.check
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,7 @@ class Machines(
     sealer: KeySealer = AndroidKeystoreSealer(),
     private val client: SshClient = SshlibClient(),
     private val probe: AddressProbe = SocketProbe,
+    visuals: VisualDrawing? = null,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connectivity = application.getSystemService(ConnectivityManager::class.java)
@@ -66,6 +68,7 @@ class Machines(
                     vpn = vpn,
                     log = androidLog,
                     appVersion = BuildConfig.VERSION_NAME,
+                    visuals = visuals,
                 ),
                 android.os.SystemClock::elapsedRealtime,
             )

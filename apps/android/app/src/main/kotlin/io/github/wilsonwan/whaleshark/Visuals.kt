@@ -28,7 +28,7 @@ private val hangTime = 8.seconds
 /** How long a page may stay without any height, before it gets one. */
 private val emptyTime = 500.milliseconds
 /** For a page that has none of its own because it only fills its window, in dp. */
-private const val FILLED_HEIGHT = 320
+internal const val FILLED_HEIGHT = 320
 private val firstHeight = 200.dp
 
 internal enum class VisualState {
@@ -260,10 +260,11 @@ internal class Visuals(private val machine: MachineSessions, val store: Timeline
             visual,
             when {
                 reason == PageStop.UPDATE -> VisualState.OLD_WEBVIEW
-                reason == PageStop.GONE && !awake -> VisualState.IDLE
+                reason == PageStop.GONE && (!awake || machine.drawing()) -> VisualState.IDLE
                 else -> VisualState.FAILED
             },
         )
+        rankSoon()
     }
 
     /** One process draws many pages, so while one of them hangs none of them answers. */

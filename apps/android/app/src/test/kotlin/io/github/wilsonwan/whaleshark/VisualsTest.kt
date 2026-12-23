@@ -233,6 +233,18 @@ class VisualsTest : ConversationFixture() {
     }
 
     @Test
+    fun aPageStartsAgainWhenOneDrawnOutOfSightMayHaveEndedIt() = runTest {
+        start()
+        val view = views().single()
+        sessions.drawing = { true }
+        compose.runOnIdle { shadowOf(view).webViewClient.onRenderProcessGone(view, null) }
+        rest()
+        text(FAILED).assertDoesNotExist()
+        shows()
+        assertNotSame(view, views().single())
+    }
+
+    @Test
     fun aPageThatHangsIsEndedAlongWithAllThatShareItsProcess() = runTest {
         open(0) {
             showPage("s", "one", "One", "one")

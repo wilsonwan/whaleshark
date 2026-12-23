@@ -42,7 +42,7 @@ export function ProjectGroupHeading({
   const [removing, setRemoving] = useState(false);
   return (
     <GroupHeading
-      icon={<ProjectIcon project={project.id} name={project.name} quiet awake />}
+      icon={<ProjectIcon project={project.id} name={project.name} />}
       end={
         <>
           <Menu

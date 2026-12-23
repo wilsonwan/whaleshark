@@ -24,6 +24,8 @@ internal data class SetupFlags(
     val hidden: Boolean = false,
     val acknowledged: Long = 0,
     val acknowledgedSequence: Long = 0,
+    /** Whether a notification shows what is asked and how a turn ended. */
+    val asks: Boolean = true,
 )
 
 internal class WatchFiles(folder: File, private val boot: Int) {
@@ -32,7 +34,7 @@ internal class WatchFiles(folder: File, private val boot: Int) {
     fun setup() =
         read(setup, 32, SetupFlags()) {
             val version = readUnsignedByte()
-            require(version in 1..2)
+            require(version in 1..3)
             fun flag() = readUnsignedByte().also { require(it <= 1) } == 1
             SetupFlags(
                 flag(),
@@ -40,17 +42,19 @@ internal class WatchFiles(folder: File, private val boot: Int) {
                 flag(),
                 readLong().also { require(it >= 0) },
                 if (version == 1) 0 else readLong().also { require(it >= 0) },
+                version < 3 || flag(),
             )
         }
 
     fun save(flags: SetupFlags) =
         write(setup, 32) {
-            writeByte(2)
+            writeByte(3)
             writeBoolean(flags.shown)
             writeBoolean(flags.samsung)
             writeBoolean(flags.hidden)
             writeLong(flags.acknowledged)
             writeLong(flags.acknowledgedSequence)
+            writeBoolean(flags.asks)
         }
 
     private val links = AtomicFile(File(folder, "watch-links"))

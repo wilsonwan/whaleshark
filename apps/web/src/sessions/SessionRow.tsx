@@ -191,12 +191,7 @@ function SentenceLine({
   return (
     <span className="flex h-4.5 w-full items-center gap-1.75 text-small">
       {!grouped && (
-        <ProjectIcon
-          project={session.project}
-          name={project}
-          quiet
-          awake={current || tone === "asks"}
-        />
+        <ProjectIcon project={session.project} name={project} quiet={!current && tone !== "asks"} />
       )}
       <span data-sentence className={cx("min-w-0 flex-1 truncate", sentenceTones[tone])}>
         <bdi>

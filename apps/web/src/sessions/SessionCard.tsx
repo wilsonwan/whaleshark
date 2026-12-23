@@ -90,9 +90,7 @@ function CardContent({
           <Revealed text={text} />
         </bdi>
       </span>
-      <HoverFact
-        icon={<ProjectIcon project={session.project} name={project} size="size-3.5" quiet awake />}
-      >
+      <HoverFact icon={<ProjectIcon project={session.project} name={project} size="size-3.5" />}>
         <Revealed text={project} />
       </HoverFact>
       {machine && (

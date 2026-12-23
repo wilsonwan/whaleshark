@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -161,12 +162,14 @@ internal fun ShowVisuals(visuals: Visuals?) {
         }
 }
 
+/** The size of a visual's text in percent, so that it grows with the text around it. */
+internal fun visualZoom(density: Density) =
+    with(density) { VISUAL_TEXT_SIZE.sp.toPx() / VISUAL_TEXT_SIZE.dp.toPx() * 100 }.roundToInt()
+
 /** Shows the running page. The view moves here from where it was before. */
 @Composable
 internal fun LiveFrame(frame: PageFrame?, modifier: Modifier) {
-    val density = LocalDensity.current
-    val zoom =
-        with(density) { VISUAL_TEXT_SIZE.sp.toPx() / VISUAL_TEXT_SIZE.dp.toPx() * 100 }.roundToInt()
+    val zoom = visualZoom(LocalDensity.current)
     AndroidView(
         factory = { FrameLayout(it) },
         modifier = modifier.testTag("visual-content"),

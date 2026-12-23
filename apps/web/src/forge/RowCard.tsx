@@ -62,9 +62,7 @@ export function RowCard({
           {capital(words)}
         </HoverFact>
       ))}
-      <HoverFact
-        icon={<ProjectIcon project={project.id} name={project.name} size="size-3.5" quiet awake />}
-      >
+      <HoverFact icon={<ProjectIcon project={project.id} name={project.name} size="size-3.5" />}>
         <Revealed controls text={project.name} />
       </HoverFact>
       {run && (

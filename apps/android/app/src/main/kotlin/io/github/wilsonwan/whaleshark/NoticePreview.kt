@@ -5,6 +5,7 @@ import java.text.Normalizer
 
 private const val PREVIEW = 1000
 private const val LABEL = 30
+private const val SHORT = 140
 
 internal enum class NoticeAction {
     ALLOW,
@@ -64,6 +65,33 @@ private fun ApprovalChoice.contradictsEffect(): Boolean {
     return if (allows) negative else !negative && approval.containsMatchIn(text)
 }
 
+/** One line of at most 140 characters. What follows [text], as " and 2 more", is never cut. */
+private fun short(text: String, others: Long = 0): String {
+    val more = if (others > 0) " and $others more" else ""
+    return noticeText(hideKeys(text), SHORT - more.length) + more
+}
+
+private fun RequestDetails.Approval.wanted() =
+    when (val subject = subject) {
+        is ApprovalSubject.Command -> short("Run: " + subject.command.trim())
+        is ApprovalSubject.ToolCall ->
+            short(if (subject.name in title) title else "$title (${subject.name})")
+        is Tool.Edit -> {
+            val deletes =
+                subject.changesOmitted == 0L &&
+                    subject.changes.all { it.change == ChangeKind.DELETED }
+            val paths = subject.changes.map { it.path }.distinct()
+            short(
+                (if (deletes) "Delete: " else "Edit: ") + paths.first(),
+                paths.size - 1 + subject.changesOmitted,
+            )
+        }
+    }
+
+/** How the session's last turn ended, or null from a server that does not say. */
+internal fun EntityData.Session.ending(words: String) =
+    line?.takeIf { it.kind == SessionLineKind.ANSWER }?.let { short("$words: ${it.text}") }
+
 private fun RequestDetails.Approval.preview(): NoticePreview {
     val parts =
         when (val subject = subject) {
@@ -79,7 +107,7 @@ private fun RequestDetails.Approval.preview(): NoticePreview {
         }
     val complete =
         subject !is Tool.Edit &&
-            parts.all { it.complete(PREVIEW) } &&
+            parts.all { it.complete(PREVIEW) && hideKeys(it) == it } &&
             parts.sumOf { it.points() } + parts.size - 1 <= PREVIEW
     val buttons = buildList {
         val allow = choices.first { it.allows }
@@ -99,29 +127,29 @@ private fun RequestDetails.Approval.preview(): NoticePreview {
         val deny = choices.first { !it.allows }
         add(NoticeButton(NoticeAction.DENY, "Deny " + noticeText(deny.label, LABEL), deny.id))
     }
-    return NoticePreview(
-        noticeText(title, ProtocolLimits.MAX_REQUEST_TITLE_LENGTH),
-        lines(parts),
-        buttons,
-    )
+    return NoticePreview(wanted(), lines(parts.map(::hideKeys)), buttons)
 }
 
 internal fun RequestDetails.noticePreview(): NoticePreview =
     when (this) {
         is RequestDetails.Approval -> preview()
         is RequestDetails.Secret ->
-            NoticePreview("Needs you: Secret", "Needs you: Secret", emptyList())
+            short("Needs a secret: $label").let { NoticePreview(it, it, emptyList()) }
         is RequestDetails.Trust ->
-            NoticePreview("Trust this folder?", noticeText(folder, PREVIEW), emptyList())
+            NoticePreview(
+                short("Trust this folder: $folder"),
+                noticeText(hideKeys(folder), PREVIEW),
+                emptyList(),
+            )
         is RequestDetails.Questions -> {
             val first = questions.first()
-            val suffix =
-                if (questions.size == 1) "" else "\nand ${questions.size - 1} more questions"
-            val text = noticeText(first.text, PREVIEW - suffix.length) + suffix
+            val others = questions.size - 1
+            val suffix = if (others == 0) "" else "\nand $others more"
+            val text = noticeText(hideKeys(first.text), PREVIEW - suffix.length) + suffix
             val buttons =
                 if (questions.size == 1 && first.written && first.options.isEmpty())
                     listOf(NoticeButton(NoticeAction.REPLY, "Reply"))
                 else emptyList()
-            NoticePreview(text, text, buttons)
+            NoticePreview(short(first.text, others.toLong()), text, buttons)
         }
     }

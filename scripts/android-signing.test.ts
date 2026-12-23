@@ -21,6 +21,7 @@ import {
 } from "./android-signing.ts";
 import { appVersion } from "./release-version.ts";
 import { writeServerRelease } from "./server-release.ts";
+import type { StepResult } from "./step-failure.ts";
 
 let root: string;
 let env: NodeJS.ProcessEnv;
@@ -84,7 +85,7 @@ test("the Gradle build receives the path and credentials only in its environment
     expect(args).toContain("--no-daemon");
     expect(args).toContain("--max-workers=4");
     expect(options.cwd).toBe("apps/android");
-    expect(options.stdio).toBe("ignore");
+    expect(options.stdio).toEqual(["ignore", "ignore", "pipe"]);
     const child = options.env;
     expect(child.WHALESHARK_SIGNING_KEYSTORE === join(root, "whaleshark-release.jks")).toBe(true);
     for (const key of ["STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"]) {
@@ -126,7 +127,7 @@ test("signing cannot leave credentials in daemon logs, project history or diagno
     buildSignedApk(env, (_command, args, options) => {
       invoked = true;
       expect(containsSecret(args.join(" "))).toBe(false);
-      expect(options.stdio).toBe("ignore");
+      expect(options.stdio).toEqual(["ignore", "ignore", "pipe"]);
       const prefix = "-Dorg.gradle.daemon.registry.base=";
       const base =
         args.find((arg) => arg.startsWith(prefix))?.slice(prefix.length) ??
@@ -272,7 +273,7 @@ function signingCheckFixture() {
         _command: string,
         args: string[],
         options: { env: NodeJS.ProcessEnv },
-      ): { status: number | null; stderr?: string } => {
+      ): StepResult => {
         gradleCalls.push({
           args,
           hasKeystore: Boolean(options.env.WHALESHARK_SIGNING_KEYSTORE),
@@ -285,9 +286,9 @@ function signingCheckFixture() {
       },
       keytool: (args: string[]) => {
         if (args[0] === "-exportcert") {
-          return args.includes("different") ? certB : certA;
+          return { status: 0, stdout: args.includes("different") ? certB : certA };
         }
-        return Buffer.alloc(0);
+        return { status: 0, stdout: Buffer.alloc(0) };
       },
       verifySchemes: (path: string) => {
         schemeApks.push(path);
@@ -391,3 +392,86 @@ test.each([
     ).rejects.toThrow("Gradle did not reject incomplete signing settings as expected.");
   },
 );
+
+const failedGradleDownload =
+  "Could not GET 'https://example.org/a.jar'. Received status code 503 from server";
+
+test("a real signed build says that a download failed, but repeats none of Gradle's output", () => {
+  const values = Object.values(env).join("\n");
+  expect(() =>
+    buildSignedApk(env, () => ({ status: 1, stderr: `${failedGradleDownload}\n${values}` })),
+  ).toThrow(
+    new Error("The signed Android release build failed. A download failed. Run the job again."),
+  );
+});
+
+test.each([
+  { call: 0, summary: "The debug build failed with incomplete or unusable signing settings." },
+  { call: 1, summary: "The debug build failed with incomplete or unusable signing settings." },
+  { call: 2, summary: "The signed Android release build failed." },
+  { call: 3, summary: "Gradle did not reject incomplete signing settings as expected." },
+])("Gradle run $call of checkSigning shows why it failed", async ({ call, summary }) => {
+  const check = (stderr: string) => {
+    const fixture = signingCheckFixture();
+    return checkSigning(
+      { RUNNER_TEMP: root },
+      {
+        ...fixture.deps,
+        runGradle: (command, args, options) => {
+          const result = fixture.deps.runGradle(command, args, options);
+          return fixture.gradleCalls.length === call + 1 ? { status: 1, stderr } : result;
+        },
+      },
+    );
+  };
+  await expect(check("a broken build file")).rejects.toThrow(
+    new Error(`The end of the output:\na broken build file\n\n${summary}`),
+  );
+  await expect(check(failedGradleDownload)).rejects.toThrow(
+    new Error(
+      `The end of the output:\n${failedGradleDownload}\n\n${summary} A download failed. Run the job again.`,
+    ),
+  );
+});
+
+test("checkSigning shows what keytool wrote to either stream", async () => {
+  const fixture = signingCheckFixture();
+  const keytool = () => ({
+    status: 1,
+    stdout: Buffer.from("keytool error: no space\n"),
+    stderr: Buffer.from("a warning\n"),
+  });
+  await expect(checkSigning({ RUNNER_TEMP: root }, { ...fixture.deps, keytool })).rejects.toThrow(
+    new Error(
+      "The end of the output:\nkeytool error: no space\na warning\n\nCould not prepare the throwaway signing certificate.",
+    ),
+  );
+});
+
+test("checkSigning gives no real signing value to a program whose output it may show", async () => {
+  const real: NodeJS.ProcessEnv = {
+    ...env,
+    WHALESHARK_SIGNING_STORE_PASSWORD: randomBytes(16).toString("hex"),
+  };
+  const { RUNNER_TEMP: _, ...signing } = real;
+  const fixture = signingCheckFixture();
+  const given: NodeJS.ProcessEnv[] = [];
+  await checkSigning(real, {
+    ...fixture.deps,
+    runGradle: (command, args, options) => {
+      given.push(options.env);
+      return fixture.deps.runGradle(command, args, options);
+    },
+    keytool: (args, _cwd, keytoolEnv) => {
+      given.push(keytoolEnv);
+      return fixture.deps.keytool(args);
+    },
+    verifyApk: (apk, expected, verifyEnv) => {
+      given.push(verifyEnv);
+      return fixture.deps.verifyApk(apk, expected);
+    },
+  });
+  expect(given).toHaveLength(10);
+  const secrets = new Set<string | undefined>(Object.values(signing));
+  expect(given.flatMap(Object.values).some((value) => secrets.has(value))).toBe(false);
+});

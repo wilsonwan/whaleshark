@@ -155,3 +155,22 @@ test("the session row, the project picker and the projects page show each projec
   expect(rows.map(iconIn)).toEqual([picture, "O"]);
   expect(within(page).getByText("orchard")).toBeTruthy();
 });
+
+test("every letter looks the same, and only a quiet project's own icon is grey", () => {
+  const { container } = render(
+    <SourceProvider
+      source={createMockSource({ projects: [], sessions: [] }, { projectIcons: { p1: picture } })}
+    >
+      <ProjectIcon project="p1" name="lantern" />
+      <ProjectIcon project="p1" name="lantern" quiet />
+      <ProjectIcon project="p2" name="orchard" />
+      <ProjectIcon project="p3" name="whaleshark" quiet />
+    </SourceProvider>,
+  );
+  const [own, quietOwn, letter, quietLetter] = container.querySelectorAll("[data-project-icon]");
+  expect(own!.className).not.toContain("grayscale");
+  expect(quietOwn!.className).toContain("grayscale");
+  expect(letter!.className).toContain("text-muted");
+  expect(letter!.getAttribute("style")).toBeNull();
+  expect(quietLetter!.className).toBe(letter!.className);
+});

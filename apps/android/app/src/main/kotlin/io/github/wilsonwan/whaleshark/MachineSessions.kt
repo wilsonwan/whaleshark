@@ -47,6 +47,9 @@ internal class MachineSessions(
     /** Whether the app may close at any moment, so that no dictation or upload should start. */
     var closing: () -> Boolean = { false }
 
+    /** Whether a visual is drawn out of sight, in the process that draws the shown ones too. */
+    var drawing: () -> Boolean = { false }
+
     var uploads by mutableIntStateOf(0)
 
     /** Whether the end of the app would lose what the person is saying or attaching. */
