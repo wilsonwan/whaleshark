@@ -303,6 +303,7 @@ internal fun ConnectionPage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                ConnectedPhones(machine)
                 if (state is MachineState.Incompatible) {
                     Text(
                         "The server on ${machine.name} speaks protocol ${state.protocol}, and this app speaks protocol 1."

@@ -3,8 +3,12 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.annotation.Config
@@ -106,6 +110,52 @@ class ConnectionsPageTest : ShellFixture() {
         awaitWithoutBeta(hasTestTag("connections"))
         compose.onNodeWithText("Connection help").assertDoesNotExist()
         tag("open-b").assertIsDisplayed()
+    }
+
+    private fun phones(vararg names: String) = buildJsonObject {
+        putJsonArray("phones") {
+            for (name in names) addJsonObject {
+                put("id", "0".repeat(32))
+                put("name", name)
+                put("addedAt", JsonNull)
+                put("lastConnectedAt", JsonNull)
+                put("connected", true)
+            }
+        }
+    }
+
+    @Test
+    fun aConnectionNamesThePhonesThatAreConnectedToItsComputer() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.features = listOf("phones")
+        fake.answers("phones.subscribe") { phones("Pixel 11", "Sam's phone") }
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        openConnection()
+        flush()
+        tag("connected-phones")
+            .assertContentDescriptionEquals("Phones connected now")
+            .assertTextEquals("Pixel 11, Sam's phone")
+        backgroundScope.launch { fake.emit(Event("phones.changed", phones("Pixel 11"))) }
+        flush()
+        tag("connected-phones").assertTextEquals("Pixel 11")
+        backgroundScope.launch { fake.emit(Event("phones.changed", phones())) }
+        flush()
+        tag("connected-phones").assertDoesNotExist()
+    }
+
+    @Test
+    fun anEarlierServerIsNotAskedForItsPhones() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        openConnection()
+        flush()
+        tag("connection").assertIsDisplayed()
+        tag("connected-phones").assertDoesNotExist()
+        assertTrue(fake.calls.none { it.method == "phones.subscribe" })
     }
 
     @Test

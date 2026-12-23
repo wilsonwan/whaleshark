@@ -1,10 +1,11 @@
 import type { CloudProvider } from "@whaleshark/protocol";
+import type { ReactNode } from "react";
 import { localMachine } from "../desktop/server";
 import { providerNames, unavailableLines } from "../dictation/display";
 import {
   canDictate,
   chooseSpeech,
-  cloudReady,
+  missingForCloud,
   differsBySession,
   shownProvider,
   speechMachine,
@@ -18,6 +19,7 @@ import type { DictationStatus } from "../dictation/source";
 import { computerOf, inSentence, oncePerComputer, sessionComputer } from "../machines";
 import { useSource } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { MissingLine } from "./CloudRows";
 import { ComputerRow, notConnectedHere } from "./ComputerRow";
 import { SettingsRow } from "./SettingsGroup";
 
@@ -95,7 +97,7 @@ function keyLine(status: DictationStatus, provider: CloudProvider | undefined) {
   return entry && entry.keySet ? `Has a key for ${providerNames[entry.id]}` : undefined;
 }
 
-function whereSoundGoes({ choice, model, cloud }: SpeechPlaces): string {
+function whereSoundGoes({ choice, model, cloud }: SpeechPlaces): ReactNode {
   if ((choice.cloud ? cloud : model).value === null) return notConnectedHere;
   const own = `Sound goes to ${model.inSentence} and no further.`;
   if (!choice.cloud) return own;
@@ -104,9 +106,17 @@ function whereSoundGoes({ choice, model, cloud }: SpeechPlaces): string {
   if (!settings) return `Sound goes to ${cloud.inSentence}, and from there to the service.`;
   const provider = shownProvider(choice, settings);
   const name = providerNames[provider];
-  return cloudReady(settings, provider)
-    ? `Sound goes to ${cloud.inSentence}, and from there to ${name}.`
-    : `Until ${name} has a key and is allowed, the model on ${model.inSentence} is used.`;
+  const missing = missingForCloud(settings, provider);
+  if (!missing) return `Sound goes to ${cloud.inSentence}, and from there to ${name}.`;
+  return (
+    <MissingLine
+      missing={missing}
+      name={name}
+      machine={cloud.inSentence}
+      sends="what you dictate"
+      until={`the model on ${model.inSentence} is used`}
+    />
+  );
 }
 
 const kinds = [
@@ -149,10 +159,10 @@ export function SpeechRows({ places }: { places: SpeechPlaces }) {
           change(choice.cloud ? { cloudComputer: computer } : { modelComputer: computer });
         }}
       />
-      <p className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
+      <div className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
         {whereSoundGoes(places)}
         {differs && " Until you choose, each computer keeps what was chosen for it before."}
-      </p>
+      </div>
     </>
   );
 }

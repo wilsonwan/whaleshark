@@ -5,6 +5,7 @@ export {
   deviceVoice,
   readingMachine,
   serviceNames,
+  missingForService,
   serviceReady,
   shownService,
   speeds,

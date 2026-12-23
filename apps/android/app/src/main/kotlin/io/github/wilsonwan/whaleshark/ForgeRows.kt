@@ -96,9 +96,13 @@ internal fun ForgePull.forgeState(asked: Boolean = false): ForgeState =
 
 internal fun ForgeRun.forgeState(): ForgeState = taskState(status, result)
 
-private fun openOrClosed(state: String) =
-    if (state == "open") ForgeState(LineIcons.circleDot, "Open", ColorTokens.githubOpen)
-    else ForgeState(LineIcons.circleCheck, "Closed", ColorTokens.githubMerged)
+private fun issueState(state: String, reason: String?) =
+    when {
+        state == "open" -> ForgeState(LineIcons.circleDot, "Open", ColorTokens.githubOpen)
+        reason == "not-planned" ->
+            ForgeState(LineIcons.circleSlash, "Closed as not planned", ColorTokens.githubMerged)
+        else -> ForgeState(LineIcons.circleCheck, "Closed", ColorTokens.githubMerged)
+    }
 
 /** What the state of a row asks for or tells, or null for one that is over or only open. */
 private fun ForgeRow.news(asked: Boolean): ForgeState? =
@@ -110,17 +114,11 @@ private fun ForgeRow.news(asked: Boolean): ForgeState? =
         is ForgeDetail -> null
     }
 
-/** The icon of a row in the list. Issues have no colour there. */
-private fun ForgeRow.mark(asked: Boolean) =
-    kind(asked).let {
-        if (this is ForgeIssue || this is ForgeDetail) it.copy(color = null) else it
-    }
-
-private fun ForgeRow.kind(asked: Boolean = false): ForgeState =
+internal fun ForgeRow.kind(asked: Boolean = false): ForgeState =
     when (this) {
         is ForgePull -> pullState(asked)
-        is ForgeIssue -> openOrClosed(state)
-        is ForgeDetail -> openOrClosed(state)
+        is ForgeIssue -> issueState(state, stateReason)
+        is ForgeDetail -> issueState(state, stateReason)
         is ForgeRun -> forgeState()
     }
 
@@ -175,7 +173,8 @@ internal fun ForgeItem(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val mark = row.mark(asked)
+    val mark = row.kind(asked)
+    val isIssue = row is ForgeIssue || row is ForgeDetail
     Row(
         modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         Arrangement.spacedBy(16.dp),
@@ -183,7 +182,7 @@ internal fun ForgeItem(
     ) {
         Icon(
             mark.icon,
-            contentDescription = null,
+            contentDescription = mark.words.takeIf { isIssue },
             Modifier.padding(start = 4.dp).size(20.dp),
             tint = mark.tint(),
         )
@@ -250,8 +249,8 @@ private fun ForgePull.badges(): List<ForgeState> = buildList {
 private fun ForgeRow.badges(): List<ForgeState> =
     when (this) {
         is ForgePull -> badges()
-        is ForgeIssue -> listOf(openOrClosed(state))
-        is ForgeDetail -> listOf(openOrClosed(state))
+        is ForgeIssue -> listOf(issueState(state, stateReason))
+        is ForgeDetail -> listOf(issueState(state, stateReason))
         is ForgeRun -> listOf(forgeState())
     }
 

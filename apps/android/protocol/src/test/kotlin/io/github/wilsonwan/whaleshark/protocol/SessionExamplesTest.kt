@@ -360,6 +360,7 @@ class SessionExamplesTest {
                 )
             "projects.removal" -> projectRemoval(p.str("id"))
             "phones.arrived" -> Phones.arrived(Base64.getDecoder().decode(p.str("oneTimeKey")))
+            "phones.subscribe" -> Phones.subscribe()
             "phones.introduce" ->
                 Phones.introduce(
                     p.str("name"),
@@ -724,6 +725,7 @@ class SessionExamplesTest {
                 "forge.signInStop",
                 "phones.arrived",
                 "phones.introduce",
+                "phones.subscribe",
                 "notifications.subscribe",
                 "agents.list",
                 "agents.setupStart",
@@ -818,6 +820,11 @@ class SessionExamplesTest {
                                     )
                                 )
                             },
+                        )
+                    is Phones.Lists ->
+                        assertEquals(
+                            Phones.readChanged(Event("phones.changed", raw))!!.connected,
+                            result.connected,
                         )
                     is PullReading,
                     is WatchResult,
