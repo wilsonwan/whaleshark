@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.*
@@ -14,7 +13,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
-import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** Which provider to sign in to, for an agent that works with several. */
 @Composable
@@ -184,23 +182,7 @@ private fun LineField(
 @Composable
 private fun Details(setups: AgentSetups, target: SetupView, id: String, agent: String) {
     var open by remember { mutableStateOf(false) }
-    Row(
-        Modifier.heightIn(min = touchTarget)
-            .clickable(role = Role.Button) { open = !open }
-            .testTag("setup-details")
-            .semantics { stateDescription = if (open) "Open" else "Closed" },
-        Arrangement.spacedBy(4.dp),
-        Alignment.CenterVertically,
-    ) {
-        val muted = MaterialTheme.colorScheme.onSurfaceVariant
-        Icon(
-            if (open) LineIcons.chevronDown else LineIcons.chevronRight,
-            contentDescription = null,
-            Modifier.size(18.dp),
-            tint = muted,
-        )
-        Text("Show details", color = muted, style = MaterialTheme.typography.bodyMedium)
-    }
+    DetailsToggle("Show details", "setup-details", open) { open = !open }
     if (!open) return
     setups.tail(id)?.let { SetupOutput(it.text) }
     SetupInput(setups, target, id, agent, guided = true)

@@ -18,12 +18,15 @@ internal fun setupAgents(
     sign: Boolean = true,
     unattended: Boolean = false,
     steps: Boolean = false,
+    id: String = "future7",
+    signInUnknown: Boolean = false,
 ) = buildJsonObject {
     putJsonArray("agents") {
         addJsonObject {
-            put("id", "future7")
+            put("id", id)
             put("name", "Fixture")
             put("state", state)
+            if (signInUnknown) put("signInUnknown", true)
             put("version", JsonNull)
             put("message", "Check this agent")
             putJsonObject("setup") {

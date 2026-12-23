@@ -47,6 +47,7 @@ internal fun EntityData.Session.sendAction(agent: Agent?) =
 internal enum class Operation {
     UNQUEUE,
     SEND,
+    AGAIN,
     STOP,
     MODE,
     MODEL,
@@ -172,6 +173,13 @@ internal class ComposerState(
         }
         write(connection, Operation.SEND, ::eligible, sent, agent, action) {
             send(id, sent.text, action.delivery, sent.attachments)
+        }
+    }
+
+    /** Sends an earlier [message] again as it was, and leaves the draft alone. */
+    fun sendAgain(connection: Connected, message: ItemContent.User) {
+        write(connection, Operation.AGAIN, { !it.running && it.archivedAt == null }) {
+            send(id, message.text, attachments = message.attachments, again = true)
         }
     }
 

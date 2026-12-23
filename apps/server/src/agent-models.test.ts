@@ -24,6 +24,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 function setup(capabilities = {}, added: AddedModel[] = []) {
   const clock = new TestClock();
   const logs: string[] = [];
+  const none: string[] = [];
   const agent = testAdapter("test", undefined, capabilities);
   const health: { state: AgentState } = { state: "ready" };
   const models = new AgentModels({
@@ -35,8 +36,9 @@ function setup(capabilities = {}, added: AddedModel[] = []) {
     clock,
     log: (line) => logs.push(line),
     added: () => added,
+    noModels: (id) => none.push(id),
   });
-  return { clock, logs, health, models, ...agent };
+  return { clock, logs, none, health, models, ...agent };
 }
 
 async function refusal(promise: Promise<unknown>): Promise<{ code: string; message: string }> {
@@ -83,6 +85,21 @@ describe("listing an agent's models", () => {
     const { models, adapter, listings } = setup();
     expect(await models.list(adapter)).toEqual(testModels);
     expect(listings).toHaveLength(1);
+  });
+
+  test("an empty list is told once per listing, unless a model was added by id", async () => {
+    const { models, adapter, listing, none } = setup();
+    await models.list(adapter);
+    expect(none).toEqual([]);
+    listing.models = [];
+    models.forget(adapter.id);
+    await models.list(adapter);
+    await models.list(adapter);
+    expect(none).toEqual(["test"]);
+    const added = setup({}, [{ id: "mine", name: "Mine" }]);
+    added.listing.models = [];
+    await added.models.list(added.adapter);
+    expect(added.none).toEqual([]);
   });
 
   test("an agent that offers no choice of model is unsupported, and is never listed", async () => {

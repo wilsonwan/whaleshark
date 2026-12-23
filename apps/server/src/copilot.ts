@@ -1,5 +1,5 @@
 import { catalog } from "./acp-catalog.ts";
-import { copilotQuery, copilotUsage, copilotLimits } from "./copilot-usage.ts";
+import { copilotLimits, copilotQuery, copilotSignedIn, copilotUsage } from "./copilot-usage.ts";
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
@@ -48,6 +48,7 @@ export const copilot: AcpHooks = {
   id: "copilot",
   models: true,
   sessionModelDefaults: true,
+  headlessSignedIn: copilotSignedIn,
   async headlessModels(run, clean) {
     const result = await copilotQuery(run, "models.list");
     return catalog(result?.models, undefined, clean, (row) => {

@@ -66,7 +66,7 @@ if (
 
 if (hookArgs[0] === "--headless") {
   const { playQuota } = await import("./acp-stand-in-quota.ts");
-  await playQuota(hookArgs);
+  await playQuota(hookArgs, signIn !== "1");
   process.exit(process.exitCode ?? 0);
 }
 

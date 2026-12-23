@@ -18,6 +18,8 @@ import { renderApp } from "./app";
 import { connectedState } from "./server";
 import { project, T0 } from "./sessions";
 
+export const sampleSetup = sampleAgents[0]!.setup!;
+
 export const allCapabilities: AgentCapabilities = {
   relayedServers: true,
   steer: true,

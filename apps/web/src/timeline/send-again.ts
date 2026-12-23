@@ -1,0 +1,44 @@
+import { createContext, useContext } from "react";
+import type { Session, SessionSource } from "../sessions";
+import type { TimelineItem } from "./model";
+
+export interface SendAgain {
+  /** The turn end that the conversation ends with. */
+  end: string;
+  /** Sends the turn's message again. Gives why it could not, or null. */
+  send: () => Promise<string | null>;
+}
+
+const SendAgainContext = createContext<SendAgain | null>(null);
+
+export const SendAgainProvider = SendAgainContext.Provider;
+
+export function useSendAgain() {
+  return useContext(SendAgainContext);
+}
+
+/** Null unless the conversation ends with a turn that failed because no one is signed in. */
+export function sendAgain(
+  source: Pick<SessionSource, "send">,
+  session: Pick<Session, "id" | "archivedAt">,
+  items: readonly TimelineItem[],
+): SendAgain | null {
+  const end = items.at(-1);
+  if (session.archivedAt !== null || end?.kind !== "turn-end") return null;
+  if (end.outcome !== "failed" || !end.signedOut) return null;
+  const message = items.findLast((item) => item.kind === "user");
+  if (!message) return null;
+  return {
+    end: end.id,
+    async send() {
+      const sent = await source.send(
+        session.id,
+        message.text,
+        "start",
+        message.attachments?.map(({ id }) => id),
+        true,
+      );
+      return sent.ok ? null : sent.failure.message;
+    },
+  };
+}

@@ -508,6 +508,57 @@ class AgentSetupScreenTest : ShellFixture() {
     }
 
     @Test
+    fun anInstalledAgentIsSignedInFromItsRow() = runTest {
+        val fake = open {
+            agents = setupAgents("ready", steps = true, signInUnknown = true)
+            setupStart = setupRun()
+        }
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Installed")
+        tap("agent-future7")
+        compose.onNodeWithText("Installed").assertExists()
+        compose.onAllNodesWithTag("setup-signIn-future7").assertCountEquals(1)
+        tap("back")
+        tag("setup-signIn-future7").assertTextEquals("Sign in").performClick()
+        testScheduler.runCurrent()
+        tag("agent-setup").assertExists()
+        fake.agents = setupAgents("ready", steps = true)
+        fake.setupChange(
+            setupRun(state = "succeeded").changed {
+                put("exitCode", 0)
+                put("check", "ready")
+            }
+        )
+        testScheduler.runCurrent()
+        tag("agent-setup").assertDoesNotExist()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Ready")
+        tag("setup-signIn-future7").assertDoesNotExist()
+    }
+
+    @Test
+    fun anInstallThatLeavesTheSignInUnknownOffersIt() = runTest {
+        val fake = open {
+            agents = setupAgents("missing")
+            setupStart = setupRun(action = INSTALL)
+        }
+        tap("setup-install-future7")
+        testScheduler.runCurrent()
+        val gate = fake.hold("agents.list")
+        fake.agents = setupAgents("ready", signInUnknown = true)
+        fake.setupChange(
+            setupRun(action = INSTALL, state = "succeeded").changed { put("check", "ready") }
+        )
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Agent state: Ready").assertDoesNotExist()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Agent state: Installed").assertExists()
+        tag("setup-again").assertTextEquals("Sign in")
+        tap("setup-done")
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Installed")
+        tag("setup-signIn-future7").assertExists()
+    }
+
+    @Test
     fun documentationOnly() = runTest {
         val fake = open { agents = setupAgents("missing", command = null, sign = false) }
         tag("setup-install-future7").assertTextEquals("How to install").performClick()

@@ -142,6 +142,20 @@ class NewSessionTest {
     }
 
     @Test
+    fun anInstalledAgentStaysOfferedForANewSession() = runTest {
+        val installed =
+            agentEntry("one", modes = listOf("ask")).changed { put("signInUnknown", true) }
+        val list = catalogue(installed)
+        val fake = FakeMachine(backgroundScope, agents = list)
+        fake.connect()
+        val machine = owner(fake)
+        assertEquals("one", machine.choices().agent?.id)
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.start").size)
+    }
+
+    @Test
     fun theTypedTextMovesToAnotherConnectionAndNothingIsLost() = runTest {
         val fake = FakeMachine(backgroundScope)
         fake.connect()

@@ -7,15 +7,16 @@ import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cardLook, ChoiceCard, ChoiceCards } from "../ui/ChoiceCard";
 import { agentPreferences, isOff, withSetup } from "./preferences";
-import { states } from "./setup";
+import { states, stateWords } from "./setup";
 import { InstallNote, installWords } from "./InstallNote";
-import { InstallState, SetupActions, setupsOf } from "./SetupActions";
+import { InstallState, SetupActions } from "./SetupActions";
+import { setupsOf } from "./setups";
 import { SetupDialog, type Selection } from "./SetupDialog";
 
 function stateText(agent: Agent, off: boolean): string {
   if (off) return "Turned off";
   if (agent.state === "unknown") return agent.message ?? states.unknown;
-  return states[agent.state];
+  return stateWords(agent);
 }
 
 function Cards({ title, children }: { title: string; children: ReactNode }) {
@@ -64,7 +65,7 @@ export function AgentCards({
     const off = isOff(preferences.value?.agentPreferences, agent.id);
     const words = installWords(setups, agent, agents);
     const icon = <AgentMark agent={agent.id} size="size-6" />;
-    if (canRun(agent) && !off)
+    if (canRun(agent) && !agent.signInUnknown && !off)
       return (
         <ChoiceCard
           key={agent.id}

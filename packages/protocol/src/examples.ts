@@ -2703,6 +2703,13 @@ export const itemExamples: readonly unknown[] = [
     limit: { resetsAt: 1765522800000 },
   },
   {
+    ...envelope(781),
+    kind: "turn-end",
+    outcome: "failed",
+    error: "You are not signed in to Pi. Sign in to Pi, then send the message again.",
+    signedOut: { words: "No API key found for the selected model." },
+  },
+  {
     ...envelope(79),
     kind: "notice",
     text: "Whaleshark continued this session because the usage limit reset.",
@@ -4278,7 +4285,7 @@ const forgeAccount = {
     {
       state: "signed-out",
       message:
-        "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark, or run gh auth login in a terminal there.",
+        "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.",
     },
     {
       state: "unavailable",

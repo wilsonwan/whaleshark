@@ -23,6 +23,16 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
+/** The word for an agent that runs while the server cannot learn whether anyone is signed in. */
+internal const val INSTALLED = "Installed"
+
+/** Whether it runs and someone is known to be signed in to it. */
+internal val Agent.isReady
+    get() = state == AgentState.READY && !signInUnknown
+
+internal fun Agent.status() =
+    if (signInUnknown) Status(INSTALLED, ColorTokens.textMuted) else state.status()
+
 internal fun AgentState.status(): Status {
     val words =
         when (this) {

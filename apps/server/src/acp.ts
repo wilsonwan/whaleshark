@@ -27,7 +27,7 @@ import { AcpTools } from "./acp-tools.ts";
 import { titleOperation } from "./acp-title.ts";
 import { AcpSteering } from "./acp-steering.ts";
 import { AcpModels } from "./acp-models.ts";
-import { listAcpModels, sessionlessFailure } from "./acp-listing.ts";
+import { isolatedAcp, listAcpModels, sessionlessFailure } from "./acp-listing.ts";
 import { AcpOpening, advertised, authentication, launchSession } from "./acp-opening.ts";
 import { AcpModes, currentMode, offeredModes } from "./acp-modes.ts";
 import { AcpRequests } from "./acp-requests.ts";
@@ -84,6 +84,7 @@ export const initializeMs = 10_000;
 export const requestMs = 30_000;
 export const closeMs = 2_000;
 export const turnGapMs = 1_000;
+export const signInCheckMs = 6_000;
 const maxErrorLength = 2000;
 
 /** ACP keeps method names that begin with an underscore for extensions, so an agent refuses it. */
@@ -167,6 +168,35 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     const env = { ...options.env, ...hooks.limitsEnv };
     return { program: await auxiliary({ ...options, env }, homeOf(env)), env };
   }
+  /** Undefined where the program did not say in time, which leaves the check time to answer. */
+  async function askSignedIn(program: AcpProgram, options: CheckOptions) {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    options.signal.addEventListener("abort", stop, { once: true });
+    const timer = clock.setTimeout(stop, signInCheckMs);
+    const asked = { ...options, signal: controller.signal };
+    try {
+      if (hooks.headlessSignedIn) {
+        const env = { ...options.env, ...hooks.limitsEnv };
+        const run = await headlessCommand(asked, async () => ({ program, env }));
+        return await hooks.headlessSignedIn(run, options.env);
+      }
+      return await isolatedAcp(
+        hooks,
+        asked,
+        clock,
+        async () => program,
+        initializeParams(hooks),
+        learn,
+        { initialized: async (reply) => hooks.initializeSignedIn?.(reply) },
+      );
+    } catch {
+      return undefined;
+    } finally {
+      clock.clearTimeout(timer);
+      options.signal.removeEventListener("abort", stop);
+    }
+  }
   const title = titleOperation(
     hooks,
     clock,
@@ -243,7 +273,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         new AcpSession(options, program, hooks, clock, heard);
       return hooks.opening ? launchSession(open, create) : create(open);
     },
-    async check({ env, signal }) {
+    async check({ env, clean, signal }) {
       const program = locate(env);
       if (program === undefined) {
         return { state: "missing", version: null, message: acpTexts.missing(name) };
@@ -259,7 +289,15 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         return { state: "outdated", version: found, message };
       }
       const { signedIn } = hooks;
-      if (signedIn === undefined) return { state: "ready", version: found };
+      if (signedIn === undefined) {
+        if (!hooks.initializeSignedIn && !hooks.headlessSignedIn)
+          return { state: "ready", version: found };
+        const known = await askSignedIn(program, { env, clean, signal });
+        if (known === undefined) return { state: "ready", version: found, signInUnknown: true };
+        return known
+          ? { state: "ready", version: found }
+          : { state: "signed-out", version: found, message: acpTexts.signedOut(name) };
+      }
       const code = await readExitCode({ ...run, args: [...program.args, ...signedIn.args] });
       if (code !== undefined && signedIn.signedIn.includes(code)) {
         return { state: "ready", version: found };

@@ -65,6 +65,7 @@ import {
 } from "./sessions.ts";
 import { manyChanges } from "./test-adapters.ts";
 import { memoryDatabase } from "./test-connection.ts";
+import { signedOutError } from "./signed-out.ts";
 import { batchMs, largeItemIntervalMs } from "./timeline.ts";
 import {
   MemoryProcesses,
@@ -93,6 +94,7 @@ function setup(
     defaultMode?: PermissionMode;
     reopenMode?: (mode: PermissionMode) => { mode: PermissionMode; text: string } | undefined;
     turnEnded?: (session: string) => void;
+    signInSeen?: SessionsOptions["signInSeen"];
     onEnvironment?: () => void;
     variables?: SessionsOptions["variables"];
     attachments?: Partial<AttachmentsOptions>;
@@ -123,6 +125,7 @@ function setup(
   const attachments = testAttachments(db, clock, options.attachments);
   const sessions = new Sessions({
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
+    ...(options.signInSeen && { signInSeen: options.signInSeen }),
     ...(options.variables ? { variables: options.variables } : {}),
     db,
     directory,
@@ -390,6 +393,38 @@ describe("settling", () => {
     expect(list.at(-1)).toEqual(
       expect.objectContaining({ kind: "turn-end", outcome: "failed", error: "The model refused" }),
     );
+  });
+
+  test("a turn that fails because no one is signed in says so in our words and keeps the agent's", async () => {
+    const seen: string[] = [];
+    const { running, report, items } = setup({ signInSeen: (...now) => seen.push(now.join(" ")) });
+    const id = await running();
+    const words = "No API key found for the selected model.";
+    report({ type: "turn-ended", outcome: "failed", error: words });
+    expect(items(id).at(-1)).toMatchObject({
+      outcome: "failed",
+      error: signedOutError("Test agent"),
+      signedOut: { words },
+    });
+    expect(seen).toEqual(["test signed-out"]);
+  });
+
+  test("a plan limit, another failure and a stop show nothing about the sign-in, and a worked turn does", async () => {
+    const seen: string[] = [];
+    const { running, report, items } = setup({
+      capabilities: { limitStop: true },
+      signInSeen: (...now) => seen.push(now.join(" ")),
+    });
+    const limit = { resetsAt: null };
+    const id = await running();
+    report({ type: "turn-ended", outcome: "failed", error: "Not logged in", limit });
+    expect(items(id).at(-1)).not.toHaveProperty("signedOut");
+    await running();
+    report({ type: "turn-ended", outcome: "failed", error: "The model refused" });
+    expect(seen).toEqual([]);
+    await running();
+    report({ type: "turn-ended", outcome: "done" });
+    expect(seen).toEqual(["test signed-in"]);
   });
 
   test("a stop asks the adapter to interrupt, and the end it reports settles the turn as stopped", async () => {

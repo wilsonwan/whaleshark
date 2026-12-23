@@ -162,7 +162,7 @@ export async function checkPi(
   const { version, program: pi } = checked;
   const provider = setting(env, "defaultProvider");
   if (!provider || provider.startsWith("-") || !/^[a-zA-Z0-9_.-]{1,64}$/.test(provider))
-    return { state: "ready", version };
+    return { state: "ready", version, signInUnknown: true };
   const result = await readExitCode({
     command: pi.command,
     args: [...pi.args, "auth", "check", "--provider", provider],

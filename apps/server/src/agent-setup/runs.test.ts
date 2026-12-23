@@ -322,6 +322,28 @@ test("an update rechecks working turns after waiting for readiness", async () =>
   }
 });
 
+test.each([
+  ["a sign-in that worked", signIn, "exit 0", undefined],
+  ["a sign-in that failed", signIn, "exit 1", true],
+  ["an install", install, "exit 0", true],
+])("an unknown sign-in after %s", async (_, params, body, signInUnknown) => {
+  program(body);
+  const check = vi.fn(async (): Promise<AgentCheck> => {
+    if (params === install && !check.mock.calls[1])
+      return { state: "missing", version: null, message: "missing" };
+    return { state: "ready", version: "1", signInUnknown: true };
+  });
+  adapters[0] = { ...adapters[0], check };
+  const peer = connect();
+  await done(peer, await begin(peer, params));
+  peer.request(0, "agents.list", {});
+  await waitFor(() => {
+    const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === 0);
+    const [agent] = reply!.result!.agents as { state: string; signInUnknown?: true }[];
+    expect([agent!.state, agent!.signInUnknown]).toEqual(["ready", signInUnknown]);
+  });
+});
+
 test("an unavailable executable gives a fixed failure", async () => {
   chmodSync(join(home, "agent"), 0o600);
   const peer = connect();

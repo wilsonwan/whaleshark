@@ -505,11 +505,15 @@ class SessionActions(
             text: String,
             delivery: Delivery? = null,
             attachments: List<Attachment> = emptyList(),
+            again: Boolean = false,
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
             val ids = attachments.takeIf { it.isNotEmpty() }?.map { it.id }
-            return client.call(sendMessage(session, text, delivery, ids), writeOn = connection)
+            return client.call(
+                sendMessage(session, text, delivery, ids, again),
+                writeOn = connection,
+            )
         }
 
         suspend fun unqueue(session: String, entry: String) =

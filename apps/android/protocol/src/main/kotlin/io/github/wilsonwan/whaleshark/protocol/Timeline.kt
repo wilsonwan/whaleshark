@@ -61,7 +61,16 @@ sealed interface ItemContent {
         val error: String?,
     ) : ItemContent
 
-    data class TurnEnd(val outcome: TurnOutcome, val error: String?) : ItemContent
+    data class TurnEnd(
+        val outcome: TurnOutcome,
+        val error: String?,
+        val signedOut: SignedOut? = null,
+    ) : ItemContent
+
+    /**
+     * A turn that failed because no one is signed in to the agent, with the agent's own [words].
+     */
+    data class SignedOut(val words: String?)
 
     data class Request(
         val request: String,
@@ -314,7 +323,14 @@ private fun readContent(kind: String, f: Fields): ItemContent =
         "turn-end" -> {
             val outcome = f.enum<TurnOutcome>("outcome")
             f.presentIf("error", outcome == TurnOutcome.FAILED)
-            ItemContent.TurnEnd(outcome, f.optional("error", ::readString))
+            ItemContent.TurnEnd(
+                outcome,
+                f.optional("error", ::readString),
+                f.optional("signedOut") { _, path ->
+                    if (outcome != TurnOutcome.FAILED) invalid(path, "expected a failed turn end")
+                    ItemContent.SignedOut(f.fields("signedOut").orNull("words", ::readString))
+                },
+            )
         }
         "request" -> readRequestItem(f)
         else -> ItemContent.Unknown

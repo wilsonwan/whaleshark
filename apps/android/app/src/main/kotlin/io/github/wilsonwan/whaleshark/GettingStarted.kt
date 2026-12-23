@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.protocol.Agent
-import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ForgeAccount
@@ -141,7 +140,7 @@ internal enum class StartStep {
 internal val LocalStart = staticCompositionLocalOf { StartSetting() }
 
 /** Agents that are ready first, then the others, each group in the server's order. */
-internal fun readyFirst(agents: List<Agent>) = agents.sortedBy { it.state != AgentState.READY }
+internal fun readyFirst(agents: List<Agent>) = agents.sortedBy { !it.isReady }
 
 @Composable
 private fun Machine.projectNames(): List<String> =
@@ -212,7 +211,7 @@ internal fun GettingStarted(
     }
     val listed = connection?.let { agents?.listed(it) }?.let(::readyFirst)
     val projects = machine?.let { key(it.entry.id) { it.projectNames() } }.orEmpty()
-    val ready = listed.orEmpty().any { it.state == AgentState.READY }
+    val ready = listed.orEmpty().any { it.isReady }
     val step = if (machine == null) StartStep.CONNECT else setting.step ?: StartStep.AGENTS
     LaunchedEffect(machine == null) { if (machine == null) setting.step = null }
     var missing by rememberSaveable { mutableStateOf(false) }
@@ -355,7 +354,7 @@ internal fun GettingStarted(
                 },
             ) {
                 if (connection != null)
-                    GitHubAccount(machine.name.marked(), reading, signedOut && gitHub.offered)
+                    GitHubAccount(machine.name.marked(), reading, gitHub?.offered == true)
             }
         }
         StartStep.PROJECT ->
@@ -632,7 +631,7 @@ private fun PermissionChoice(sessions: MachineSessions, agents: List<Agent>, scr
         return
     }
     val preferences = sessions.agentPreferences.current
-    val ready = agents.filter { it.state == AgentState.READY && !preferences.off(it.id) }
+    val ready = agents.filter { it.isReady && !preferences.off(it.id) }
     val agent = ready.find { it.id == settings.newSessionAgent?.agent } ?: ready.firstOrNull()
     if (agent == null) {
         Text("Get an agent ready first.")

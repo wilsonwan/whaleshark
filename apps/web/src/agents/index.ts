@@ -1,3 +1,5 @@
 export { AgentCards } from "./AgentCards";
 export { Agents, AgentsPage } from "./Agents";
-export { leaveAgent } from "./open";
+export { leaveAgent, openAgentSettings } from "./open";
+export { offers } from "./setup";
+export { SignInButton } from "./SignInButton";

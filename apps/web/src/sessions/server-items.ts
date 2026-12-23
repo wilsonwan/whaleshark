@@ -49,6 +49,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
             outcome: "failed",
             error: item.error ?? "",
             ...(item.limit && { limit: item.limit }),
+            ...(item.signedOut && { signedOut: item.signedOut }),
           }
         : { ...fields, kind: "turn-end", outcome: item.outcome };
     case "request": {

@@ -54,7 +54,13 @@ export type TurnOutcome = (typeof turnOutcomes)[number];
 
 /** Added only when a turn ends early. */
 export type TurnEnd = ItemFields & { kind: "turn-end" } & (
-    | { outcome: "failed"; error: string; limit?: { resetsAt: number | null } }
+    | {
+        outcome: "failed";
+        error: string;
+        limit?: { resetsAt: number | null };
+        /** No one is signed in to the agent, and what it said itself. */
+        signedOut?: { words: string | null };
+      }
     | { outcome: Exclude<TurnOutcome, "failed">; error?: never }
   );
 

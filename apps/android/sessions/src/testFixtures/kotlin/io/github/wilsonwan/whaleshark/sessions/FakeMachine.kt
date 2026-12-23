@@ -1224,7 +1224,16 @@ class FakeMachine(
                 if (restore && full()) return refused("too_many_sessions")
                 val ids =
                     params["attachments"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
-                val files = ids.map { pendingFiles[it] ?: return refused("not_found") }
+                val sentFiles =
+                    if (params["again"] != JsonPrimitive(true)) emptyMap()
+                    else
+                        items(id)
+                            .values
+                            .flatMap { it["attachments"]?.jsonArray.orEmpty() }
+                            .associate { it.jsonObject.string("id") to it.jsonObject }
+                val files = ids.map {
+                    pendingFiles[it] ?: sentFiles[it] ?: return refused("not_found")
+                }
                 fun JsonObjectBuilder.message() {
                     put("text", params.string("text"))
                     if (files.isNotEmpty()) put("attachments", JsonArray(files))

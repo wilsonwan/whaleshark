@@ -23,7 +23,9 @@ export function useStartAgent(machine: string) {
     setListed({ source, agents: list.agents, known: true });
   const { agents, known } = listed;
   const preferences = useSourceState()?.settings?.agentPreferences;
-  const ready = agents.filter((agent) => canRun(agent) && !preferences?.[agent.id]?.off);
+  const ready = agents.filter(
+    (agent) => canRun(agent) && !agent.signInUnknown && !preferences?.[agent.id]?.off,
+  );
   const setting = useChoice(newSessionAgent);
   const [first, setFirst] = useState<string | null>(null);
   const isReady = (id: string | null | undefined) => ready.some((agent) => agent.id === id);

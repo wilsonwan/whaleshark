@@ -7,7 +7,7 @@ function frame(message: object) {
   return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
 }
 
-export async function playQuota(args: string[]) {
+export async function playQuota(args: string[], signedIn: boolean) {
   const folder = process.cwd();
   if (
     args.join(" ") !== "--headless --stdio" ||
@@ -42,6 +42,7 @@ export async function playQuota(args: string[]) {
     'Content-Length: 102\r\n\r\n{"jsonrpc":"2.0","id":1,"method":"connect","params":{"supportedTaskKinds":["agent","client","shell"]}}';
   const list = frame({ id: 2, method: "models.list", params: {} });
   const quota = frame({ id: 2, method: "account.getQuota", params: {} });
+  const status = frame({ id: 2, method: "auth.getStatus", params: {} });
   const modelScript = readScript(true);
   const connect = frame({
     id: 1,
@@ -65,6 +66,15 @@ export async function playQuota(args: string[]) {
       process.stdout.write(connect);
       continue;
     }
+    if (!script && received === status) {
+      const reported = signedIn
+        ? { isAuthenticated: true }
+        : { isAuthenticated: false, statusMessage: "Not authenticated" };
+      const answered = frame({ id: 2, result: reported });
+      process.stdout.write(answered + frame({ method: "account.authChanged", params: {} }));
+      process.exit(0);
+    }
+    if (!script && status.startsWith(received)) continue;
     if (script || (!list.startsWith(received) && !quota.startsWith(received))) process.exit(3);
     if (received !== list && received !== quota) continue;
     const models = received === list;

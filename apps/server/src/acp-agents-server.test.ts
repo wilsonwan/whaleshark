@@ -208,12 +208,12 @@ describe("agents.list", () => {
     expect(agents[0]?.message).toMatch(/0\.9\.0.*1\.5\.29.*Update Antigravity/u);
   });
 
-  test("a signed-out stand-in is signed-out for a hook set with a sign-in check, and ready for one without, and a session with it is refused", async () => {
+  test("a signed-out stand-in is signed-out for a hook set with a sign-in check, ready for one without, and a session with it is refused", async () => {
     const { server, client, agents } = await listed("acp-signed-out");
     expect(agents).toEqual([
       listing(antigravity, "signed-out", acpStandInVersion, acpTexts.signedOut(antigravity.name)),
       listing(acpTest, "ready", acpStandInVersion),
-      listing(copilot, "ready", copilotStandInVersion),
+      listing(copilot, "signed-out", copilotStandInVersion, acpTexts.signedOut(copilot.name)),
     ]);
     expect(agents[0]?.message).toMatch(/signed in to Antigravity/iu);
     for (const secret of secrets) {
@@ -221,7 +221,7 @@ describe("agents.list", () => {
       expect(server.stderr()).not.toContain(secret);
       expect(server.stdout()).not.toContain(secret);
     }
-    await expectRefused(client, [antigravity], acpTexts.signedOut);
+    await expectRefused(client, [antigravity, copilot], acpTexts.signedOut);
   });
 });
 

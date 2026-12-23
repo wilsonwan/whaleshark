@@ -506,8 +506,14 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       limit: z.object({ resetsAt: safeCount().nullable() }).optional(),
       /** Present only when the outcome is `failed`. */
       error: z.string().optional(),
+      /**
+       * The turn failed because no one is signed in to the agent, and `error` says so. `words` is
+       * what the agent itself said, or null.
+       */
+      signedOut: z.object({ words: z.string().nullable() }).optional(),
     })
     .refine((end) => end.limit === undefined || end.outcome === "failed")
+    .refine((end) => end.signedOut === undefined || end.outcome === "failed")
     .refine((end) => (end.outcome === "failed") === (end.error !== undefined), {
       path: ["error"],
       message: "expected an error on a failed turn end, and only on one",

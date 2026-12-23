@@ -270,6 +270,10 @@ internal fun Conversation(
     if (state.current && rows.isEmpty() && !works)
         Quiet(LineIcons.messagesSquare, "No messages yet.")
     val open = remember { { key: String -> opened = key } }
+    val signedOut =
+        remember(state, session.archivedAt) {
+            if (session.archivedAt == null) state.signedOutEnd() else null
+        }
     fun keep(key: String, grown: Float) {
         val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
         if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
@@ -304,6 +308,16 @@ internal fun Conversation(
                             open,
                             book?.own,
                             { machine.links.visit(store.session, it) },
+                            {
+                                if (signedOut != null && signedOut.id == row.item.id)
+                                    SignedOutActions(
+                                        machine,
+                                        session.agent,
+                                        store.session,
+                                        signedOut.message,
+                                        connected,
+                                    )
+                            },
                         ) {
                             if (near && !page.snapshot.detached)
                                 list.requestScrollToItem(counted(page))

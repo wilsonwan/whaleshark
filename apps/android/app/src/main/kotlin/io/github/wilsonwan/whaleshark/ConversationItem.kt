@@ -43,6 +43,7 @@ internal fun ConversationItem(
     open: (String) -> Unit = {},
     own: ForgeRepository? = null,
     openPull: (PullLink) -> Unit = {},
+    actions: @Composable () -> Unit = {},
     onParsed: () -> Unit = {},
 ) {
     val item = row.item
@@ -92,6 +93,8 @@ internal fun ConversationItem(
                     if (failed) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                actions()
+                content.signedOut?.words?.let { OwnWords(it) }
             }
             is ItemContent.Request -> RequestRecord(content) { open(row.key) }
             is ItemContent.AgentSwitch -> Mark(LineIcons.refreshCw, content.words())

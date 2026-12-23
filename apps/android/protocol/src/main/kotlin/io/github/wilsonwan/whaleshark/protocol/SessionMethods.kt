@@ -48,6 +48,8 @@ data class Agent(
     val canWriteTitles: Boolean = false,
     /** Whether it is given Whaleshark's tools, or null when an older server does not say. */
     val tools: Boolean? = null,
+    /** Only with [AgentState.READY]: the server cannot learn whether anyone is signed in. */
+    val signInUnknown: Boolean = false,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -95,6 +97,7 @@ private fun readAgent(f: Fields): Agent {
         f.optional("setup", ::readAgentSetup),
         f.json["canWriteTitles"] == JsonPrimitive(true),
         f.optional("tools") { _, _ -> f.boolean("tools") },
+        state == AgentState.READY.wire && f.json["signInUnknown"] == JsonPrimitive(true),
     )
 }
 
@@ -467,6 +470,7 @@ fun sendMessage(
     text: String,
     delivery: Delivery? = null,
     attachments: List<String>? = null,
+    again: Boolean = false,
 ) =
     SessionCall(
         SessionMethods.send,
@@ -477,6 +481,7 @@ fun sendMessage(
                 require(validAttachmentIds(attachments))
                 put("attachments", JsonArray(attachments.map(::JsonPrimitive)))
             }
+            if (again) put("again", true)
             put("session", entityId(session))
             put("text", text)
         },

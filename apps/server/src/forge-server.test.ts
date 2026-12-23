@@ -32,7 +32,7 @@ test("two clients share the reading and can refresh it after signing out", async
   expect(after).toEqual({
     state: "signed-out",
     message:
-      "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark, or run gh auth login in a terminal there.",
+      "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.",
   });
   expect(await read()).toEqual(after);
   gh.answer({ code: 1, stderr: "error: token <token> offline" });

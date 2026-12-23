@@ -92,6 +92,7 @@ class SessionExamplesTest {
             is ItemContent.TurnEnd -> {
                 assertEquals(raw.str("outcome"), c.outcome.name.lowercase())
                 assertEquals(raw["error"]?.jsonPrimitive?.content, c.error)
+                compareFields(raw["signedOut"], c.signedOut)
             }
             is ItemContent.ToolRun -> {
                 assertEquals(raw.str("status"), c.status.name.lowercase())
@@ -188,6 +189,8 @@ class SessionExamplesTest {
                                     fields["steps"] ?: JsonPrimitive(false)
                                 value is CommonProvider && it.name == "apiKey" ->
                                     fields["apiKey"] ?: JsonPrimitive(false)
+                                value is Agent && it.name == "signInUnknown" ->
+                                    fields["signInUnknown"] ?: JsonPrimitive(false)
                                 value is AgentModel && it.name == "added" ->
                                     fields["added"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "ultracode" ->
@@ -511,6 +514,7 @@ class SessionExamplesTest {
                         Delivery.entries.single { it.wire == d.jsonPrimitive.content }
                     },
                     p["attachments"]?.jsonArray?.map { it.jsonPrimitive.content },
+                    p["again"] == JsonPrimitive(true),
                 )
             "sessions.queue" -> readQueue(session())
             "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))

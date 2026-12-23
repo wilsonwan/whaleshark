@@ -14,7 +14,11 @@ own list.
 | **Signed out**      | Press **Sign in**, then **Open the sign-in page**. |
 | **Needs an update** | Press **Update**.                                  |
 | **Ready**           | Nothing. It can work.                              |
+| **Installed**       | Press **Sign in** if you have not signed in yet.   |
 | **Unknown**         | Press **Check again**.                             |
+
+**Installed** means that Whaleshark cannot tell whether you are signed in. It becomes **Ready** after
+a sign-in in the app, or after the agent's first answer.
 
 An install asks nothing and needs no administrator password. You can leave the page: it goes on, and
 every app that is connected shows it. With more than one, the next waits for the one before it. Pi
@@ -27,6 +31,9 @@ shows the command and what the installer wrote.
 A sign-in shows only what you have to do: open a page, **Copy** a code that the page asks for, paste
 a code or key that you got, or choose from a few buttons. It closes when the agent is ready. If the
 agent asks something that Whaleshark does not know, open **Show details** and answer it there.
+
+If a message fails because you are not signed in, the conversation has **Sign in** and **Send
+again**. You do not have to type the message again.
 
 On the phone, the sign-in goes on while you are in the browser. Come back to Whaleshark when you are
 done there.

@@ -17,6 +17,10 @@ export const states: Record<AgentState, string> = {
   unknown: "Unknown",
 };
 
+export function stateWords(agent: Pick<Agent, "state" | "signInUnknown">): string {
+  return agent.state === "ready" && agent.signInUnknown ? "Installed" : states[agent.state];
+}
+
 export type Action = SetupRun["action"];
 export type Output = EventData<"agents.setupOutput">;
 

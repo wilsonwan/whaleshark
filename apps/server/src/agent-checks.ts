@@ -29,6 +29,8 @@ interface Held {
   forgotten?: boolean;
   result: Promise<AgentCheck>;
   settled: number | undefined;
+  /** Whether the program itself said that someone is signed in. */
+  signedIn?: boolean;
 }
 
 /**
@@ -40,12 +42,25 @@ export class AgentChecks {
   #options: AgentChecksOptions;
   #running = new Set<AbortController>();
   #held = new Map<string, Held>();
+  #seen = new Map<string, "signed-in" | "signed-out">();
 
   constructor(options: AgentChecksOptions) {
     this.#options = options;
   }
 
   forget(id: string): void {
+    this.#seen.delete(id);
+    this.#forgetCheck(id);
+  }
+
+  /** What a sign-in or a turn has shown. It holds until the agent is forgotten or shows otherwise. */
+  saw(id: string, seen: "signed-in" | "signed-out"): void {
+    if (this.#seen.get(id) === seen) return;
+    this.#seen.set(id, seen);
+    if (seen === "signed-out" || !this.#held.get(id)?.signedIn) this.#forgetCheck(id);
+  }
+
+  #forgetCheck(id: string) {
     const held = this.#held.get(id);
     if (held) held.forgotten = true;
   }
@@ -62,12 +77,13 @@ export class AgentChecks {
     }
     const result =
       held && held.settled === undefined
-        ? held.result.then(() => this.#run(adapter))
-        : this.#run(adapter);
+        ? held.result.then(() => this.#look(adapter))
+        : this.#look(adapter);
     const next: Held = { result, settled: undefined };
     this.#held.set(adapter.id, next);
-    void next.result.then(() => {
+    void next.result.then((check) => {
       next.settled = this.#options.clock.now();
+      next.signedIn = check.state === "ready" && !check.signInUnknown;
     });
     return next.result;
   }
@@ -81,6 +97,7 @@ export class AgentChecks {
           id: adapter.id,
           name: cutString(adapter.name, maxAgentTextLength),
           state: check.state,
+          ...(check.state === "ready" && check.signInUnknown && { signInUnknown: true as const }),
           version: check.version,
           message: "message" in check ? check.message : null,
           tools: adapter.tools !== undefined,
@@ -101,6 +118,19 @@ export class AgentChecks {
 
   #fresh(settled: number): boolean {
     return this.#options.clock.now() - settled < this.#options.cacheMs;
+  }
+
+  async #look(adapter: AgentAdapter): Promise<AgentCheck> {
+    const check = await this.#run(adapter);
+    if (check.state === "signed-out") this.#seen.delete(adapter.id);
+    if (check.state !== "ready") return check;
+    const seen = this.#seen.get(adapter.id);
+    const { signInUnknown, ...ready } = check;
+    if (seen === "signed-out")
+      return signInUnknown
+        ? { state: "signed-out", version: check.version, message: signedOutText(adapter.name) }
+        : { ...ready, signInUnknown: true };
+    return seen === "signed-in" ? ready : check;
   }
 
   async #run(adapter: AgentAdapter): Promise<AgentCheck> {
@@ -148,9 +178,13 @@ export class AgentChecks {
   }
 }
 
+function signedOutText(name: string) {
+  return cutString(`You are not signed in to ${name}.`, maxAgentTextLength);
+}
+
 function limit(check: AgentCheck): AgentCheck {
   const version = check.version === null ? null : cutString(check.version, maxAgentTextLength);
   return check.state === "ready"
-    ? { state: "ready", version }
+    ? { state: "ready", version, ...(check.signInUnknown && { signInUnknown: true }) }
     : { state: check.state, version, message: cutString(check.message, maxAgentTextLength) };
 }

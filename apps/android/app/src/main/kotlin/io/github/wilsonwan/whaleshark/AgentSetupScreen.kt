@@ -387,7 +387,7 @@ private fun SetupResult(
     connection: Connected?,
     guided: Boolean = false,
 ) {
-    if (!guided) SetupOutcome(run)
+    if (!guided) SetupOutcome(run, machine.agents, connection)
     if (connection == null) return
     when (val result = machine.agents.current(connection)) {
         is SessionResult.Failure -> {
@@ -404,6 +404,7 @@ private fun SetupResult(
             if (
                 (guided ||
                     run.check == AgentState.SIGNED_OUT ||
+                    agent.signInUnknown ||
                     machine.setups.view?.interrupted == true) &&
                     agent.offers(SIGN_IN) &&
                     !machine.setups.unsupported
@@ -424,7 +425,7 @@ private fun SetupResult(
 }
 
 @Composable
-private fun SetupOutcome(run: SetupRun) {
+private fun SetupOutcome(run: SetupRun, agents: AgentList, connection: Connected?) {
     val outcome =
         when (run.state) {
             SetupState.SUCCEEDED -> "Command succeeded"
@@ -434,7 +435,14 @@ private fun SetupOutcome(run: SetupRun) {
             else -> "Command outcome unknown"
         }
     Text(outcome + (run.exitCode?.let { " (exit code $it)" } ?: ""))
-    run.check?.let { Text("Agent state: ${it.status().words}") }
+    val reading = connection != null && agents.current(connection) == null
+    val check = run.check?.takeUnless { it == AgentState.READY && reading }
+    if (check != null) {
+        val installed =
+            check == AgentState.READY &&
+                connection?.let { agents.agent(it, run.agent) }?.signInUnknown == true
+        Text("Agent state: ${if (installed) INSTALLED else check.status().words}")
+    }
     if (run.action == SIGN_IN)
         Text("Ready alone does not confirm sign-in to a particular provider.")
 }
