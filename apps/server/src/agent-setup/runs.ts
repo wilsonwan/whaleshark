@@ -35,7 +35,7 @@ type Peer = Pick<Call, "transfers" | "sendEvent">;
 type Start = ParsedParams<"agents.setupStart">;
 interface Options {
   sessions: Pick<Sessions, "adapter" | "hasRunningTurn">;
-  checks: Pick<AgentChecks, "get" | "forget">;
+  checks: Pick<AgentChecks, "get" | "forget" | "saw">;
   environments: Pick<AgentEnvironments, "get">;
   log: (line: string) => void;
   home: string;
@@ -339,7 +339,8 @@ export class AgentSetups {
     active.install = active.process = undefined;
     output?.end();
     await active.steps?.end(exitCode !== 0 && !outcome && !active.muted);
-    const check = await this.#checkAgain(adapter, install && !outcome && !refusal);
+    const signedIn = !install && exitCode === 0 && !outcome;
+    const check = await this.#checkAgain(adapter, install && !outcome && !refusal, signedIn);
     if (adapter.setup?.signIn?.providers) this.#options.models.forget(adapter.id);
     if (this.#closed) return;
     const stopped = install && (outcome === "stopped" || !output);
@@ -395,9 +396,14 @@ export class AgentSetups {
   }
 
   /** The first start of a program that was just written can take longer than a check waits. */
-  async #checkAgain(adapter: AgentAdapter, patient: boolean): Promise<AgentCheck> {
+  async #checkAgain(
+    adapter: AgentAdapter,
+    patient: boolean,
+    signedIn: boolean,
+  ): Promise<AgentCheck> {
     const { checks } = this.#options;
     checks.forget(adapter.id);
+    if (signedIn) checks.saw(adapter.id, "signed-in");
     const check = await checks.get(adapter);
     if (!patient || check.state !== "unknown" || check.version !== null) return check;
     checks.forget(adapter.id);

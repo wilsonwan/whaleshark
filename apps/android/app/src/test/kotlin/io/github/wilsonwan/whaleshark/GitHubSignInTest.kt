@@ -325,6 +325,7 @@ class GitHubSignInScreenTest : ShellFixture() {
         compose.runOnIdle { shell.machines.value!!.single().sessions!!.gitHub.readAccount() }
         flush()
         compose.onNodeWithText("Install gh.").assertExists()
+        compose.onNodeWithText("gh auth login").assertDoesNotExist()
         tag("start-github").assertDoesNotExist()
         press("start-gh")
         assertEquals(

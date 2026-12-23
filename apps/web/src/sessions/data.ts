@@ -313,6 +313,8 @@ export interface Agent {
   id: string;
   name: string;
   state: AgentState;
+  /** Only for `ready`: whether anyone is signed in is not known. */
+  signInUnknown?: boolean;
   version: string | null;
   /** For any state but `ready`, what is wrong and what the user can do. */
   message: string | null;
@@ -519,6 +521,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     text: string,
     delivery: Delivery,
     attachments?: string[],
+    /** Whether it is an earlier message, whose attachments go along again. */
+    again?: boolean,
   ) => Promise<Outcome<void>>;
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;

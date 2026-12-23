@@ -127,6 +127,12 @@ describe("unknown items", () => {
     expect(result.items.map((item) => item.kind)).toEqual(["user", "unknown"]);
   });
 
+  test("only a failed turn end can say that no one is signed in", () => {
+    const end = { ...envelope, kind: "turn-end", signedOut: { words: null } };
+    expect(read({ ...end, outcome: "failed", error: "Sign in." })).toMatchObject(end);
+    expect(read({ ...end, outcome: "stopped" })).toEqual({ ...envelope, kind: "unknown" });
+  });
+
   test("an item whose id, seq, rev or time is wrong fails", () => {
     for (const broken of [
       { ...envelope, id: "", kind: "user", text: "a" },

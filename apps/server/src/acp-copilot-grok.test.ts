@@ -2,7 +2,7 @@ import { plainText } from "./clean-text.ts";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { acpAdapter, requestMs, type AcpProgram } from "./acp.ts";
+import { acpAdapter, requestMs, signInCheckMs, type AcpProgram } from "./acp.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { agentMode, copilot } from "./copilot.ts";
 import { AgentModels, listModelsMs } from "./agent-models.ts";
@@ -566,6 +566,68 @@ describe("Grok Build", () => {
       expect(sent(run), script).toEqual(["initialize", "session/resume"]);
       expect(run.events.some((e) => e.type === "conversation-gone")).toBe(false);
     }
+  });
+});
+
+describe("whether anyone is signed in", () => {
+  const check = (hooks: typeof grok, located: AcpProgram, clock = new TestClock()) =>
+    acpAdapter(hooks, { locate: () => located, clock }).check({
+      clean: plainText,
+      env: env(),
+      signal: new AbortController().signal,
+    });
+  const grokSaying = (reply: object | null) => ({
+    command: process.execPath,
+    args: [
+      "-e",
+      `if (process.argv.includes("--version")) console.log(${JSON.stringify(minimumOf(grok))});
+       else process.stdin.on("data", (data) => {
+         const { id } = JSON.parse(String(data).split("\\n")[0]);
+         const result = ${JSON.stringify(reply)};
+         if (result) console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+       });`,
+      "--",
+    ],
+  });
+  const initialized = (method: string | null) => ({
+    protocolVersion: 1,
+    agentCapabilities: {},
+    authMethods: [{ id: "cached_token", name: "Stored" }],
+    _meta: { defaultAuthMethodId: method },
+  });
+
+  test("Copilot is asked for its status", async () => {
+    const version = minimumOf(copilot);
+    expect(await check(copilot, acpStandIn({ version }))).toEqual({ state: "ready", version });
+    expect(await check(copilot, acpStandIn({ version, signInExit: 1 }))).toEqual({
+      state: "signed-out",
+      version,
+      message: acpTexts.signedOut(copilot.name),
+    });
+  });
+
+  test("Grok says it when it starts", async () => {
+    const version = minimumOf(grok);
+    expect(await check(grok, grokSaying(initialized("cached_token")))).toEqual({
+      state: "ready",
+      version,
+    });
+    expect(await check(grok, grokSaying(initialized(null)))).toMatchObject({
+      state: "signed-out",
+      message: acpTexts.signedOut(grok.name),
+    });
+  });
+
+  test("a program that does not say it in time is ready, with the sign-in unknown", async () => {
+    const clock = new TestClock();
+    const result = check(grok, grokSaying(null), clock);
+    await vi.waitFor(() => expect(clock.pending).toBeGreaterThan(1), wait);
+    clock.advance(signInCheckMs);
+    expect(await result).toEqual({
+      state: "ready",
+      version: minimumOf(grok),
+      signInUnknown: true,
+    });
   });
 });
 

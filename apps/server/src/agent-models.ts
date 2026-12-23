@@ -37,6 +37,8 @@ export interface AgentModelsOptions {
   log: (line: string) => void;
   /** The models a person added to an agent by id on this connection. */
   added?: (agent: string) => readonly AddedModel[];
+  /** Told when an agent listed no model and none is added to it. */
+  noModels?: (agent: string) => void;
 }
 
 interface Held {
@@ -125,8 +127,10 @@ export class AgentModels {
     const next: Held = { result: this.#run(adapter), listed: undefined };
     this.#held.set(adapter.id, next);
     next.result.then(
-      () => {
+      (models) => {
         next.listed = clock.now();
+        const { added, noModels } = this.#options;
+        if (!models.length && !added?.(adapter.id).length) noModels?.(adapter.id);
       },
       () => {
         if (this.#held.get(adapter.id) === next) this.#held.delete(adapter.id);

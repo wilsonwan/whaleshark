@@ -131,7 +131,8 @@ export interface CheckOptions {
 }
 
 export type AgentCheck =
-  | { state: "ready"; version: string | null }
+  /** With `signInUnknown`, it could not learn whether anyone is signed in. */
+  | { state: "ready"; version: string | null; signInUnknown?: true }
   | { state: Exclude<AgentState, "ready">; version: string | null; message: string };
 
 export interface Usage<T, Cost = T> {

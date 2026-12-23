@@ -8,6 +8,7 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -122,6 +123,23 @@ internal fun ConversationDetails(
     several: Boolean = false,
 ) {
     val holder = rememberSaveableStateHolder()
+    val setups = sessions?.setups
+    RetainedEffect(setups, id) {
+        onRetire { if (setups?.view?.session == id) setups.leave() }
+    }
+    val signIn = setups?.view?.takeIf { it.session == id }
+    if (signIn != null) {
+        val state by sessions.link.state.collectAsState()
+        key(signIn) {
+            AgentSetupScreen(
+                sessions,
+                signIn,
+                state as? MachineState.Connected,
+                machine.marked(),
+            )
+        }
+        return
+    }
     holder.SaveableStateProvider(id) {
         ConversationBody(
             directory,

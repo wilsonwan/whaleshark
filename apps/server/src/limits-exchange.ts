@@ -7,6 +7,8 @@ export interface LimitsExchange {
   accepts: (result: unknown) => boolean;
   notification: string;
   acceptsNotification?: (params: unknown) => boolean;
+  /** The notification may also come before the first reply or after the last one. */
+  anyTime?: boolean;
 }
 
 function frame(id: number, request: LimitsExchange["start"]) {
@@ -28,6 +30,7 @@ export function limitsExchange(exchange: LimitsExchange, input: Writable, maximu
   input.write(start);
   return {
     receive(chunk: Buffer) {
+      if (reply !== undefined && exchange.anyTime) return;
       if (reply !== undefined || end + chunk.length > maximum) throw failed;
       chunk.copy(buffer, end);
       end += chunk.length;
@@ -50,7 +53,7 @@ export function limitsExchange(exchange: LimitsExchange, input: Writable, maximu
         if (!isObject(message) || message.jsonrpc !== "2.0" || "error" in message) throw failed;
         if ("method" in message) {
           if (
-            expected !== 2 ||
+            (expected !== 2 && !exchange.anyTime) ||
             "id" in message ||
             "result" in message ||
             message.method !== exchange.notification ||
@@ -59,7 +62,9 @@ export function limitsExchange(exchange: LimitsExchange, input: Writable, maximu
             throw failed;
           continue;
         }
-        if (message.id !== expected || !("result" in message) || offset !== end) throw failed;
+        const more = offset !== end;
+        if (message.id !== expected || !("result" in message) || (more && !exchange.anyTime))
+          throw failed;
         if (expected === 1) {
           if (!exchange.accepts(message.result)) throw failed;
           expected = 2;
@@ -67,6 +72,7 @@ export function limitsExchange(exchange: LimitsExchange, input: Writable, maximu
         } else {
           reply = body;
           input.end();
+          return;
         }
       }
     },

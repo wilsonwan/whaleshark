@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { settingsEntityId, type Entity } from "@whaleshark/protocol";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import type { DesktopLinux, LinuxState } from "../desktop";
+import { sampleSetup } from "../agents/mock";
 import { guideLink } from "../help";
 import { currentView, getHistory, showView } from "../history";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
@@ -229,6 +230,18 @@ test("Continue waits for an agent, and the first that gets ready is chosen", asy
   await answerAgents(fake);
   await waitFor(() => expect(card("Fake").getAttribute("aria-checked")).toBe("true"));
   expect(isOff("Continue")).toBe(false);
+});
+
+test("an installed agent whose sign-in is unknown is not enough, and has Sign in", async () => {
+  const { fake, source } = await liveSource({ entities: [settingsEntity()] });
+  renderApp({ source, fresh: true });
+  await answerAgents(fake, [
+    { ...readyAgent("fake", "Fake"), setup: sampleSetup, signInUnknown: true },
+  ]);
+  await heading("Pick your agent");
+  expect(screen.getByRole("group", { name: "Fake" }).textContent).toContain("Installed");
+  expect(button("Sign in to Fake")).toBeTruthy();
+  expect(isOff("Continue")).toBe(true);
 });
 
 test("the permission step starts at today's default, offers what the agent has, and saves the choice", async () => {

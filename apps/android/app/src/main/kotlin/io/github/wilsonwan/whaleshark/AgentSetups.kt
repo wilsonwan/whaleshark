@@ -86,6 +86,8 @@ internal class SetupView(
     val agent: String,
     val action: SetupAction,
     val review: SetupReview? = null,
+    /** The session whose conversation it stands in for, or null on the pages about agents. */
+    val session: String? = null,
 ) {
     var run by mutableStateOf<SetupRun?>(null)
     var error by mutableStateOf<String?>(null)
@@ -439,7 +441,12 @@ internal class AgentSetups(private val machine: MachineSessions) {
         view?.review?.valid = false
     }
 
-    fun review(source: Connected, agent: Agent, action: SetupAction) {
+    fun review(
+        source: Connected,
+        agent: Agent,
+        action: SetupAction,
+        session: String? = view?.session,
+    ) {
         if (
             view?.starting == true ||
                 view?.run?.running == true ||
@@ -452,7 +459,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
             return
         leave()
         val review = SetupReview(source, agent, action)
-        val opened = SetupView(agent.id, action, review)
+        val opened = SetupView(agent.id, action, review, session)
         view = opened
         if (review.guided && !review.provider) start(opened, "") { true }
     }

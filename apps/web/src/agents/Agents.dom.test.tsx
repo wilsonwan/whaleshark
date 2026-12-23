@@ -401,6 +401,18 @@ test("one press installs in the row, with the output only in the closed details,
   expect(screen.queryByText("Details")).toBeNull();
 });
 
+test("an installed agent whose sign-in is unknown offers Sign in in its row until it is ready", async () => {
+  const installed = { ...target, state: "ready", message: null, signInUnknown: true } as const;
+  const { fake, source } = await pageWith(installed);
+  expect(screen.getByText("Installed")).toBeTruthy();
+  expect(button("Sign in to Future")).toBeTruthy();
+  act(() => listAgents(source, true));
+  const { signInUnknown: _, ...ready } = installed;
+  await act(async () => fake.replyTo("agents.list", result({ agents: [ready] })));
+  expect(screen.getByText("Ready")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sign in to Future" })).toBeNull();
+});
+
 test("Cancel stops an install, also one that another connection started", async () => {
   const { user, fake, run } = await pageWith(missing);
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [run] })));

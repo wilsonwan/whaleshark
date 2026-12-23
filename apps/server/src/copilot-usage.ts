@@ -71,6 +71,7 @@ export async function copilotQuery(
     start: { method: "connect", params: { supportedTaskKinds: ["agent", "client", "shell"] } },
     query: { method, params: {} },
     notification: "account.authChanged",
+    anyTime: method === "auth.getStatus",
     acceptsNotification: (params) =>
       method !== "models.list" || !isObject(params) || params.authInfo !== null,
     accepts(result) {
@@ -95,6 +96,18 @@ export async function copilotQuery(
   const reply: unknown = JSON.parse(raw);
   return isObject(reply) && isObject(reply.result) ? reply.result : undefined;
 }
+
+// The order of `copilot help environment` in 1.0.129.
+const tokenVariables = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
+
+/** With a model provider of the person's own, Copilot needs no account on GitHub. */
+export const copilotSignedIn: NonNullable<AcpHooks["headlessSignedIn"]> = async (run, env) => {
+  if (env.COPILOT_PROVIDER_BASE_URL) return true;
+  const status = await copilotQuery(run, "auth.getStatus");
+  if (status?.isAuthenticated === true) return true;
+  if (status?.isAuthenticated !== false) return undefined;
+  return tokenVariables.some((name) => env[name]) ? undefined : false;
+};
 
 // GitHub's individual monthly AI credit allowances, December 2026.
 export function copilotPlan(quota: unknown) {

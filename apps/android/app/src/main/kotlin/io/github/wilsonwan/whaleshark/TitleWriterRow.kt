@@ -17,7 +17,7 @@ internal fun titleAgentProblem(agent: Agent?): String? =
         !agent.canWriteTitles -> "${agent.displayName} cannot write titles."
         agent.state != AgentState.READY ->
             listOfNotNull(
-                    "${agent.displayName} cannot run: ${agent.state.status().words}.",
+                    "${agent.displayName} cannot run: ${agent.status().words}.",
                     agent.message?.oneLine()?.takeIf { it.isNotBlank() },
                 )
                 .joinToString(" ")

@@ -26,9 +26,10 @@ import { Menu, MenuItem } from "../ui/Menu";
 import { Tabs } from "../ui/Tabs";
 import { SetupDialog, type Selection } from "./SetupDialog";
 import type { Setups } from "./runs";
-import { explanation, offers, states } from "./setup";
+import { explanation, offers, stateWords } from "./setup";
 import { InstallNote } from "./InstallNote";
-import { SetupActions, setupsOf } from "./SetupActions";
+import { SetupActions } from "./SetupActions";
+import { setupsOf } from "./setups";
 
 /** The agents of one connection at a time. `inUse` is the connection the person works on. */
 export function AgentsPage({ inUse }: { inUse?: string }) {
@@ -337,7 +338,7 @@ function AgentRow({
       </div>
       {!missing && (
         <span className="shrink-0 text-small text-muted">
-          {off ? "Turned off" : states[agent.state]}
+          {off ? "Turned off" : stateWords(agent)}
         </span>
       )}
       <div className="relative flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
@@ -391,6 +392,7 @@ function AgentHeader({
   const again =
     setups.status !== "unsupported" &&
     agent.state === "ready" &&
+    !agent.signInUnknown &&
     offers(agent).signIn &&
     !setups.active().some((item) => item.summary.agent === agent.id);
   const turn = (on: boolean) =>
@@ -409,7 +411,7 @@ function AgentHeader({
           <p className="text-small text-muted">
             {[
               agent.version,
-              states[agent.state],
+              stateWords(agent),
               off && "Turned off",
               providers > 1 && `${providers} providers`,
             ]

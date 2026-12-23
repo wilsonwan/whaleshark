@@ -26,7 +26,7 @@ const missing =
   "GitHub's tool, gh, is not installed on the computer with the server, and Whaleshark has none for its processor. Install it there, then sign in.";
 const doesNotStart = "GitHub's tool, gh, does not start on the computer with the server.";
 const signedOut =
-  "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark, or run gh auth login in a terminal there.";
+  "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.";
 const timeLimitMs = 30_000;
 const maxStderr = 16 * 1024;
 

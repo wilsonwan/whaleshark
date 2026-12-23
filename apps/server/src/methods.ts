@@ -402,6 +402,7 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
     added: (agent) => settings.values.agentPreferences?.[agent]?.added ?? [],
+    noModels: (agent) => checks.saw(agent, "signed-out"),
   });
   function recheck(agent: string) {
     checks.forget(agent);
@@ -464,6 +465,7 @@ function serverHandlers(
     subagentSettings: () => settings.values,
     promptSuggestions: () => settings.values.promptSuggestions ?? true,
     turnEnded: (session) => pullRequests.after(session, "turn"),
+    signInSeen: (agent, seen) => checks.saw(agent, seen),
     tools: sessionTools,
     db: parts.db,
     directory: parts.directory,

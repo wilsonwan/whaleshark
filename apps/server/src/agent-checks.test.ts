@@ -376,3 +376,62 @@ test("forget waits for a pending check and shares a fresh check with its own dea
   clock.advance(10000);
   expect((await again).state).toBe("unknown");
 });
+
+const installed: AgentCheck = { ...ready, signInUnknown: true };
+const signedOut: AgentCheck = { state: "signed-out", version: "1.2.3", message: "sign in" };
+const said: AgentCheck = {
+  state: "signed-out",
+  version: "1.2.3",
+  message: "You are not signed in to Agent one.",
+};
+
+test.each<[string, AgentCheck, "signed-in" | "signed-out", AgentCheck]>([
+  ["an unknown sign-in is ready after one that worked", installed, "signed-in", ready],
+  ["an unknown sign-in is signed out after a turn said so", installed, "signed-out", said],
+  ["a program that claims a sign-in stays usable after a turn", ready, "signed-out", installed],
+  ["a program that says signed out is believed", signedOut, "signed-in", signedOut],
+])("%s", async (_, found, seen, shown) => {
+  const { adapter, pending } = adapterWith("one");
+  const { checks } = setup([adapter]);
+  const look = async () => {
+    const result = checks.get(adapter);
+    await settled();
+    pending.at(-1)?.resolve(found);
+    return result;
+  };
+  expect(await look()).toEqual(found);
+  checks.saw("one", seen);
+  expect(await look()).toEqual(shown);
+  checks.forget("one");
+  expect(await look()).toEqual(found);
+});
+
+test("a sign-out that the program reports ends what an earlier turn showed", async () => {
+  const { adapter, pending } = adapterWith("one");
+  const { checks, clock } = setup([adapter]);
+  checks.saw("one", "signed-in");
+  for (const [found, shown] of [
+    [installed, ready],
+    [signedOut, signedOut],
+    [installed, installed],
+  ]) {
+    clock.advance(checkCacheMs);
+    const result = checks.get(adapter);
+    await settled();
+    pending.at(-1)?.resolve(found);
+    expect(await result).toEqual(shown);
+  }
+});
+
+test("the list says that a sign-in is unknown, and only then", async () => {
+  const one = adapterWith("one");
+  const two = adapterWith("two");
+  const { checks } = setup([one.adapter, two.adapter]);
+  const list = checks.list();
+  await settled();
+  one.pending[0]?.resolve(installed);
+  two.pending[0]?.resolve(ready);
+  const agents = await list;
+  expect(agents[0]).toMatchObject({ state: "ready", signInUnknown: true, message: null });
+  expect(agents[1]).not.toHaveProperty("signInUnknown");
+});

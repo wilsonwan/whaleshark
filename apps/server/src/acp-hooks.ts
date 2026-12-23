@@ -1,5 +1,6 @@
 import type { AgentModel, FileChange, Limits, PermissionMode, Tool } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentInstall, Usage } from "./adapter.ts";
+import type { AgentEnvironment } from "./agent-environment.ts";
 import type { LimitsExchange } from "./limits-exchange.ts";
 import type { TextCleaner } from "./clean-text.ts";
 import type { OpeningHooks } from "./acp-opening.ts";
@@ -62,8 +63,15 @@ export interface AcpHooks {
   readonly minimumVersion: string;
   /** Absent: `--version`, and the first `X.Y.Z` it prints. */
   readonly readVersion?: (run: ProgramRunOptions) => Promise<Version | undefined>;
-  /** Absent: the check reports `ready` once the version is good. */
+  /** Without any of the next three, the check reports `ready` once the version is good. */
   readonly signedIn?: AcpSignInCheck;
+  /** Whether the reply to `initialize` says that someone is signed in. */
+  readonly initializeSignedIn?: (reply: unknown) => boolean;
+  /** Whether someone is signed in, or undefined where the program cannot say. It may throw. */
+  readonly headlessSignedIn?: (
+    run: AcpCommand,
+    env: AgentEnvironment,
+  ) => Promise<boolean | undefined>;
   /**
    * The authentication method to call `authenticate` with after `initialize`. It uses only the
    * stored sign-in, opens no browser and asks nothing. Absent: `authenticate` is never called.

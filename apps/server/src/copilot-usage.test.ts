@@ -8,7 +8,7 @@ import { AcpUsage } from "./acp-usage.ts";
 import { begin, chooseStartScript, standInSessions } from "./acp-server-support.ts";
 import type { UsageEvent, UsageSoFar } from "./adapter.ts";
 import { copilot } from "./copilot.ts";
-import { copilotUsage, copilotLimits } from "./copilot-usage.ts";
+import { copilotUsage, copilotLimits, copilotSignedIn } from "./copilot-usage.ts";
 import { acpStandIn, copilotStandInVersion } from "./test-setups.ts";
 import {
   connect,
@@ -69,6 +69,21 @@ function tracker(reference?: string, usageSoFar?: UsageSoFar) {
     return events.at(-1)!;
   };
 }
+
+test.each([
+  ["a sign-in", {}, { isAuthenticated: true }, true],
+  ["none", {}, { isAuthenticated: false }, false],
+  ["none, with an empty token", { GH_TOKEN: "" }, { isAuthenticated: false }, false],
+  ["a token that GitHub did not confirm", { GH_TOKEN: "x" }, { isAuthenticated: false }, undefined],
+  ["an answer that says nothing", {}, {}, undefined],
+  ["a model provider of one's own", { COPILOT_PROVIDER_BASE_URL: "http://x" }, {}, true],
+])(
+  "Copilot's own status decides whether anyone is signed in: %s",
+  async (_, env, result, known) => {
+    const run = async () => JSON.stringify({ jsonrpc: "2.0", id: 2, result });
+    expect(await copilotSignedIn(run, env)).toBe(known);
+  },
+);
 
 test("a cost update cannot attribute token counts across a model change", () => {
   expect(tracker()(first, "one", "two")).toMatchObject({ input: 3, model: null, cost: null });

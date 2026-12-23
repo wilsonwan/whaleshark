@@ -373,6 +373,10 @@ test.each(["grok", "copilot"])(
     expect(await list()).toEqual({ models });
     expect(standInSessions()).toEqual(sessions);
     const reads = readFileSync(join(home, "model-reads"), "utf8");
-    expect(JSON.parse(reads)).toMatchObject({ method: grok ? "initialize" : "models.list" });
+    const methods = reads
+      .trim()
+      .split("\n")
+      .map((line) => (JSON.parse(line) as { method: string }).method);
+    expect(new Set(methods)).toEqual(new Set([grok ? "initialize" : "models.list"]));
   },
 );

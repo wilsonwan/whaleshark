@@ -212,6 +212,7 @@ function agentOf({
   id,
   name,
   state,
+  signInUnknown,
   version,
   message,
   permissionModes,
@@ -224,6 +225,7 @@ function agentOf({
     id,
     name,
     state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
+    ...(signInUnknown && { signInUnknown }),
     version,
     message,
     ...(setup && { setup }),
@@ -1398,7 +1400,7 @@ export function createServerSource(
     return entry.result;
   }
 
-  const send: SessionSource["send"] = async (session, text, delivery, attachments) => {
+  const send: SessionSource["send"] = async (session, text, delivery, attachments, again) => {
     const outcome = await call(
       "sessions.send",
       {
@@ -1406,6 +1408,7 @@ export function createServerSource(
         text,
         ...(delivery !== "start" && { delivery }),
         ...(attachments?.length && { attachments }),
+        ...(again && { again }),
       },
       done,
     );

@@ -62,6 +62,7 @@ import type {
 } from "./adapter.ts";
 import { takenKinds } from "./adapter.ts";
 import type { AgentChecks } from "./agent-checks.ts";
+import { isOurOwn, saysSignedOut, signedOutError } from "./signed-out.ts";
 import { buildHandover, handoverOpening } from "./handover.ts";
 import { isStorageError } from "./database.ts";
 import type { AgentModels } from "./agent-models.ts";
@@ -189,7 +190,12 @@ export const stopTimeoutMs = 5000;
 export type TurnOutcome =
   | { kind: "done" }
   /** It failed, as the adapter reported, or the agent could not start or ended during it. */
-  | { kind: "failed"; error: string; limit?: { resetsAt: number | null } }
+  | {
+      kind: "failed";
+      error: string;
+      limit?: { resetsAt: number | null };
+      signedOut?: { words: string | null };
+    }
   /** The user stopped it. */
   | { kind: "stopped" }
   /** The agent ended it after an interrupt the user did not ask for. */
@@ -206,6 +212,7 @@ function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: Sessi
           outcome: "failed",
           error: outcome.error,
           ...(outcome.limit && { limit: outcome.limit }),
+          ...(outcome.signedOut && { signedOut: outcome.signedOut }),
         },
         state: "error",
       };
@@ -295,6 +302,8 @@ export interface SessionsOptions {
   models: Pick<AgentModels, "checkChoice">;
   clock?: SessionClock;
   turnEnded?: (session: string) => void;
+  /** Told what a turn that ended shows about the sign-in of its agent. */
+  signInSeen?: (agent: string, seen: "signed-in" | "signed-out") => void;
   tools?: SessionTools;
   attachments: SessionAttachments;
   pages: PageStorage;
@@ -354,6 +363,7 @@ interface Turn {
   told: Map<string, GoBack[]>;
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
+  compact: boolean;
   firstChildTurn: boolean;
   firstTitle?: { title: string; message?: string };
   stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
@@ -1383,6 +1393,7 @@ export class Sessions implements ToolSessions {
       params.attachments ?? [],
       adapter.id,
       takenKinds(adapter),
+      params.again,
     );
     const now = this.#clock.now();
     const archived = live.record.archivedAt !== null;
@@ -3660,10 +3671,26 @@ export class Sessions implements ToolSessions {
     this.#guard(() => live.timeline.forgetSubagents(this.#clock.now()));
   }
 
+  #recognised(live: Live, outcome: Extract<TurnOutcome, { kind: "failed" }>): TurnOutcome {
+    if (outcome.limit || !saysSignedOut(outcome.error)) return outcome;
+    const { agent } = live.record;
+    this.#options.signInSeen?.(agent, "signed-out");
+    const { name } = this.adapter(agent);
+    const error = signedOutError(name);
+    return {
+      ...outcome,
+      error,
+      signedOut: { words: isOurOwn(outcome.error, name) ? null : outcome.error },
+    };
+  }
+
   #settle(live: Live, outcome: TurnOutcome): void {
     const turn = live.turn;
     if (turn === undefined) return;
-    if (outcome.kind === "failed") outcome = { ...outcome, error: diagnostic(outcome.error) };
+    if (outcome.kind === "failed")
+      outcome = this.#recognised(live, { ...outcome, error: diagnostic(outcome.error) });
+    if (outcome.kind === "done" && !turn.compact)
+      this.#options.signInSeen?.(live.record.agent, "signed-in");
     const now = this.#clock.now();
     const limit =
       outcome.kind === "failed" && outcome.limit
@@ -4002,6 +4029,7 @@ export class Sessions implements ToolSessions {
     const turn: Turn = {
       run,
       firstSeq,
+      compact: input.kind === "compact",
       firstChildTurn: !!starting,
       requests: new Map(),
       requestKeys: new Set(),

@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { noCapabilities, type Agent } from "../sessions";
 import { sampleSetup } from "./mock";
-import { append, explanation, offers, preview, validLine } from "./setup";
+import { append, explanation, offers, preview, stateWords, validLine } from "./setup";
 
 const agent: Agent = {
   id: "new-agent",
@@ -33,6 +33,12 @@ test.each([
     expect(actions.install ?? null).toEqual(canInstall ? (setup?.install ?? null) : null);
     expect(actions.signIn ?? null).toEqual(canLogin ? (setup?.signIn ?? null) : null);
   }
+});
+
+test("a ready agent whose sign-in is unknown is only installed", () => {
+  expect(stateWords({ state: "ready" })).toBe("Ready");
+  expect(stateWords({ state: "ready", signInUnknown: true })).toBe("Installed");
+  expect(stateWords({ state: "signed-out" })).toBe("Signed out");
 });
 
 test("a signed-out agent explains itself only where no sign-in is offered", () => {

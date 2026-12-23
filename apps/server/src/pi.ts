@@ -76,14 +76,17 @@ export function piAdapter(
     async check(options) {
       const program = locate(options.env);
       const checked = await checkPi(program, options, clock);
-      if (!program || checked.state !== "signed-out") return checked;
+      if (!program || (checked.state !== "ready" && checked.state !== "signed-out")) return checked;
+      const { version } = checked;
       try {
         const models = await listPiModels(program, options, clock);
-        if (models.length) return { state: "ready", version: checked.version };
+        if (models.length) return { state: "ready", version };
       } catch {
         return checked;
       }
-      return checked;
+      return checked.state === "signed-out"
+        ? checked
+        : { state: "signed-out", version, message: "You are not signed in to Pi." };
     },
     async open(open) {
       const checked = await piVersion(locate(open.env), open.env, clock);

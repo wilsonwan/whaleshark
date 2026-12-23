@@ -34,6 +34,7 @@ import {
 import { openAgentSettings } from "../agents/open";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { useSessionAgent } from "./session-agent";
+import { SignedOutEnd } from "./SignedOutEnd";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { CompactionLine } from "./CompactionLine";
 import { FileActivity } from "./EditCards";
@@ -203,6 +204,7 @@ function TurnEndView({ item }: { item: TurnEnd }) {
   const agent = useSessionAgent();
   const source = useSource();
   const limit = item.outcome === "failed" ? item.limit : undefined;
+  const signedOut = item.outcome === "failed" && !limit ? item.signedOut : undefined;
   return (
     <article aria-label={outcomeLabels[item.outcome]} className="flex flex-col gap-1">
       {item.outcome === "failed" && limit ? (
@@ -215,10 +217,11 @@ function TurnEndView({ item }: { item: TurnEnd }) {
           {outcomeLabels[item.outcome]}
         </p>
       )}
-      {item.outcome === "failed" && !limit ? (
+      {signedOut && <SignedOutEnd id={item.id} error={item.error ?? ""} {...signedOut} />}
+      {item.outcome === "failed" && !limit && !signedOut ? (
         <p className="text-small whitespace-pre-wrap text-muted wrap-anywhere">{item.error}</p>
       ) : null}
-      {item.outcome === "failed" && !limit && agent ? (
+      {item.outcome === "failed" && !limit && !signedOut && agent ? (
         <button
           type="button"
           className="self-start text-small text-muted underline hover:text-primary"

@@ -101,6 +101,11 @@ export const agentSchema = z.object({
   id: agentIdSchema,
   name: agentText,
   state: agentStateSchema,
+  /**
+   * Only with `ready`: the server could not learn whether anyone is signed in. The agent may still
+   * start a session. Absent from older servers.
+   */
+  signInUnknown: z.literal(true).optional(),
   version: agentText.nullable(),
   /** For any state but `ready`, what is wrong and what the user can do. Otherwise `null`. */
   message: agentText.nullable(),

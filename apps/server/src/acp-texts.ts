@@ -1,4 +1,5 @@
 import type { AcpSignInCheck } from "./acp-hooks.ts";
+import { signedOutError } from "./signed-out.ts";
 
 export const acpTexts = {
   notInstalled: (name: string) =>
@@ -14,8 +15,7 @@ export const acpTexts = {
   didNotStart: (name: string) => `${name} did not start.`,
   noResume: (name: string) =>
     `${name} cannot continue a conversation, so Whaleshark cannot run it.`,
-  signedOutTurn: (name: string) =>
-    `You are not signed in to ${name}. Sign in to ${name}, then send the message again.`,
+  signedOutTurn: signedOutError,
   unreadableAnswer: (name: string) => `${name} gave an answer that Whaleshark cannot read.`,
   unconfirmed: (name: string, mode: string, policy: string) =>
     `${name} could not confirm ${mode}. It reported ${policy}.`,

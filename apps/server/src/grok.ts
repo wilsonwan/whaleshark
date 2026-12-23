@@ -31,19 +31,23 @@ function grokArgs(mode: string, model?: string) {
   ];
 }
 
+function signedIn(reply: unknown): boolean {
+  return (
+    isObject(reply) &&
+    isObject(reply._meta) &&
+    reply._meta.defaultAuthMethodId === "cached_token" &&
+    advertised(reply, "cached_token")
+  );
+}
+
 export const grok: AcpHooks = {
   id: "grok",
+  initializeSignedIn: signedIn,
   readLimits: grokPlan,
   models: true,
   sessionModelDefaults: true,
   initializeModels(reply, clean) {
-    if (
-      !isObject(reply) ||
-      !isObject(reply._meta) ||
-      reply._meta.defaultAuthMethodId !== "cached_token" ||
-      !advertised(reply, "cached_token")
-    )
-      return [];
+    if (!signedIn(reply) || !isObject(reply) || !isObject(reply._meta)) return [];
     const state = reply._meta.modelState;
     if (!isObject(state)) return [];
     return catalog(state.availableModels, state.currentModelId, clean, (row) => ({
@@ -114,13 +118,7 @@ export const grok: AcpHooks = {
       return (input) => {
         if (input.type === "initialize") {
           const result = input.result;
-          if (
-            !isObject(result) ||
-            !isObject(result._meta) ||
-            result._meta.defaultAuthMethodId !== "cached_token" ||
-            !advertised(result, "cached_token")
-          )
-            return "signed-out";
+          if (!signedIn(result) || !isObject(result)) return "signed-out";
           const caps = result.agentCapabilities;
           return isObject(caps) && isObject(caps._meta) && isObject(caps._meta["x.ai/hooks"])
             ? "waiting"

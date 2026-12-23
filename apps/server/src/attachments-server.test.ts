@@ -242,6 +242,24 @@ describe("on one server", () => {
     expect(statesOf(ids)).toEqual(Object.fromEntries(ids.map((id) => [id, "sent"])));
   });
 
+  test("an attachment goes along again only with a message that is sent again", async () => {
+    const session = await open();
+    const picture = await upload(client, "again.png", png(40));
+    await send(client, session, "attachments", [picture.id]);
+    await waitForEmptyQueue(client, session);
+    const message = { session, text: "attachments", attachments: [picture.id] };
+    await expect(client.client.call("sessions.send", message)).rejects.toMatchObject({
+      failure: { code: "already_sent" },
+    });
+    await client.client.call("sessions.send", { ...message, again: true });
+    await waitForEmptyQueue(client, session);
+    expect(users(await items(client, session)).map((item) => item.attachments)).toEqual([
+      [picture],
+      [picture],
+    ]);
+    expect(statesOf([picture.id])).toEqual({ [picture.id]: "sent" });
+  });
+
   test("two attachments queued during slow and then unqueued are pending again and can be sent", async () => {
     const session = await open();
     const first = await upload(client, "one.txt", text(10));

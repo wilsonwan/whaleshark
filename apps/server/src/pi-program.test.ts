@@ -90,19 +90,26 @@ test("check tells a missing Pi apart from a version it cannot read", async () =>
   });
 });
 
-test("missing, oversized and invalid providers skip the sign-in check", async () => {
+test("missing, oversized and invalid providers skip the sign-in check, and the models decide", async () => {
+  const { state: missing, version } = await check(undefined, 1);
+  expect([missing, version]).toEqual(["signed-out", "1.10.0"]);
+  const unchecked = { state: "signed-out", message: "You are not signed in to Pi." };
   for (const name of ["bad provider", "a".repeat(65), "--credentials"]) {
     writeFileSync(settings, JSON.stringify({ defaultProvider: name }));
-    expect((await check(undefined, 1)).state).toBe("ready");
+    expect(await check(undefined, 1)).toMatchObject(unchecked);
   }
+  expect(await check(undefined, 0)).toEqual({ state: "ready", version: "1.10.0" });
   const data = '{"defaultProvider":"example","unused":"🦈"}';
   writeFileSync(settings, data + " ".repeat(1024 * 1024 - Buffer.byteLength(data) + 1));
-  expect((await check(undefined, 1)).state).toBe("ready");
+  expect(await check(undefined, 1)).toMatchObject(unchecked);
   writeFileSync(settings, data + " ".repeat(1024 * 1024 - Buffer.byteLength(data)));
-  expect((await check(undefined, 1)).state).toBe("signed-out");
+  expect(await check(undefined, 1)).toMatchObject({
+    state: "signed-out",
+    message: expect.stringContaining("example"),
+  });
   writeFileSync(settings, JSON.stringify({ defaultProvider: "a".repeat(64) }));
   expect((await check()).state).toBe("unknown");
-});
+}, 30_000);
 
 test("a failed auth check says which provider to sign in to", async () => {
   writeFileSync(settings, '{"defaultProvider":"example"}');

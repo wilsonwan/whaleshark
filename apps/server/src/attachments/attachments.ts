@@ -101,10 +101,16 @@ export interface AttachmentsOptions {
 export interface SessionAttachments {
   /**
    * Checks a message's attachments before anything changes, in this order: each names a stored
-   * attachment, else `not_found`; each is pending, else `already_sent`; the limit on their total
-   * size holds, else `invalid_params`; the agent takes each kind, else `unsupported`.
+   * attachment, else `not_found`; each is pending, or sent with `again`, else `already_sent`; the
+   * limit on their total size holds, else `invalid_params`; the agent takes each kind, else
+   * `unsupported`.
    */
-  check(ids: readonly string[], agent: string, takes: AgentCapabilities): StoredAttachment[];
+  check(
+    ids: readonly string[],
+    agent: string,
+    takes: AgentCapabilities,
+    again?: boolean,
+  ): StoredAttachment[];
   /** Links pending attachments to a queue entry. Run it in the caller's transaction. */
   queue(ids: readonly string[], sessionId: string, entryId: string, now: number): void;
   /** Marks attachments sent. Run it in the caller's transaction. */
@@ -358,7 +364,12 @@ export class Attachments implements SessionAttachments {
     return result;
   }
 
-  check(ids: readonly string[], agent: string, takes: AgentCapabilities): StoredAttachment[] {
+  check(
+    ids: readonly string[],
+    agent: string,
+    takes: AgentCapabilities,
+    again = false,
+  ): StoredAttachment[] {
     const seen = new Set<string>();
     const found = ids.map((id) => {
       if (seen.has(id)) {
@@ -374,7 +385,7 @@ export class Attachments implements SessionAttachments {
       }
       return attachment;
     });
-    const sent = found.find((attachment) => attachment.state !== "pending");
+    const sent = found.find(({ state }) => state !== "pending" && !(again && state === "sent"));
     if (sent !== undefined) {
       throw new MethodError(
         errorCode.alreadySent,

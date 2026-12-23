@@ -1,26 +1,14 @@
 import { LoaderCircle, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { listAgents } from "../new-session";
-import type { Agent, SessionSource } from "../sessions";
+import type { Agent } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { installWords } from "./InstallNote";
-import { Setups } from "./runs";
+import type { Setups } from "./runs";
 import { offers, titleFor, unattended, type Action } from "./setup";
 import type { Selection } from "./SetupDialog";
-
-const stores = new WeakMap<SessionSource, Setups>();
-
-/** The setup runs of the source's machine, the same for each caller. */
-export function setupsOf(source: SessionSource, machine: string): Setups {
-  let setups = stores.get(source);
-  if (!setups || setups.machine !== machine) {
-    setups = new Setups(source, machine);
-    stores.set(source, setups);
-  }
-  return setups;
-}
 
 export function InstallState({ words }: { words: string }) {
   return (
@@ -125,7 +113,7 @@ export function SetupActions({
           </a>
         ))}
       {signIn &&
-        agent.state !== "ready" &&
+        (agent.state !== "ready" || agent.signInUnknown) &&
         start("signIn", "Sign in", agent.state === "signed-out")}
     </>
   );

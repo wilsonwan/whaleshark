@@ -8,6 +8,7 @@ import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderItems, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
 import { EditCards } from "./EditCards";
+import { SendAgainProvider, sendAgain } from "./send-again";
 import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
 import { ArrowDown, LoaderCircle } from "lucide-react";
@@ -161,6 +162,10 @@ export function Timeline({
     const selected = selectedMessage(root);
     if (selected && canQuote) quote(selected.text, false);
   }
+  const again = useMemo(
+    () => sendAgain(source, { id: session.id, archivedAt: session.archivedAt }, items),
+    [source, session.id, session.archivedAt, items],
+  );
   const active = session.state === "working" || session.state === "needs-you";
   const { list: models } = useModelList(source, session.agent, false);
   const names = useMemo(() => turnNames(models), [models]);
@@ -656,7 +661,7 @@ export function Timeline({
                     <QuoteContext.Provider value={canQuote ? quote : null}>
                       <ReadingSession.Provider value={reading}>
                         <SubagentStopContext.Provider value={stop}>
-                          {shown.map(showRow)}
+                          <SendAgainProvider value={again}>{shown.map(showRow)}</SendAgainProvider>
                         </SubagentStopContext.Provider>
                       </ReadingSession.Provider>
                     </QuoteContext.Provider>

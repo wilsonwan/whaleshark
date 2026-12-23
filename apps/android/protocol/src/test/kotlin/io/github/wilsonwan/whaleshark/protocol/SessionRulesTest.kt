@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -59,6 +60,27 @@ class SessionRulesTest {
         for (end in itemExamples.filter { it.str("kind") == "turn-end" }) {
             unknown(if ("error" in end) end.without("error") else end.with("error", "x"))
         }
+    }
+
+    @Test
+    fun aTurnEndMaySayThatNoOneIsSignedIn() {
+        val end = itemExamples.first { "signedOut" in it }
+        fun read(item: JsonObject) = (item.item().content as ItemContent.TurnEnd).signedOut
+        fun words(value: JsonElement) = buildJsonObject { put("words", value) }
+        assertEquals(
+            ItemContent.SignedOut("x"),
+            read(end.with("signedOut", words(JsonPrimitive("x")))),
+        )
+        assertEquals(ItemContent.SignedOut(null), read(end.with("signedOut", words(JsonNull))))
+        assertNull(read(end.without("signedOut")))
+        unknown(end.with("signedOut", JsonObject(emptyMap())))
+        unknown(end.with("outcome", "stopped").without("error"))
+    }
+
+    @Test
+    fun aMessageSentAgainSaysSo() {
+        assertEquals(JsonPrimitive(true), sendMessage("s", "x", again = true).params["again"])
+        assertFalse("again" in sendMessage("s", "x").params)
     }
 
     @Test
@@ -237,6 +259,10 @@ class SessionRulesTest {
                 )
         assertEquals(AgentState.UNKNOWN, read(unknown).state)
         assertFalse(read(unknown).steer)
+        val signIn = agent.with("signInUnknown", JsonPrimitive(true))
+        assertTrue(read(signIn.with("state", "ready")).signInUnknown)
+        assertFalse(read(signIn.with("state", "signed-out")).signInUnknown)
+        assertFalse(read(agent.with("state", "ready")).signInUnknown)
         assertFalse(read(agent).steer)
         assertTrue(read(agent).permissionModes.isEmpty())
         assertEquals(

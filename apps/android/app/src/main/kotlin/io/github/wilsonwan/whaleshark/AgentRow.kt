@@ -28,11 +28,11 @@ private fun AgentSetups.busyWords(agent: Agent): String? {
 }
 
 /** The state of [agent] in words, or what its install or sign-in is doing. */
-internal fun AgentSetups.words(agent: Agent) = busyWords(agent) ?: agent.state.status().words
+internal fun AgentSetups.words(agent: Agent) = busyWords(agent) ?: agent.status().words
 
 @Composable
 internal fun AgentStatus(agent: Agent, setups: AgentSetups) {
-    val status = agent.state.status()
+    val status = agent.status()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val busy = setups.busyWords(agent)
     Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -57,7 +57,7 @@ private val Agent.nextAction
             AgentState.MISSING,
             AgentState.OUTDATED -> INSTALL
             AgentState.SIGNED_OUT -> SIGN_IN
-            AgentState.READY,
+            AgentState.READY -> SIGN_IN.takeIf { signInUnknown }
             AgentState.UNKNOWN -> null
         }?.takeIf(::offers)
 
@@ -105,7 +105,7 @@ internal fun AgentAction(sessions: MachineSessions, agent: Agent, connection: Co
 /** What else [agent] offers, for the page that is all about it. */
 @Composable
 internal fun OtherAgentActions(setups: AgentSetups, agent: Agent, connection: Connected) {
-    if (setups.unsupported || setups.words(agent) != agent.state.status().words) return
+    if (setups.unsupported || setups.words(agent) != agent.status().words) return
     val others =
         SetupAction.entries.filter {
             agent.offers(it) &&
@@ -131,7 +131,7 @@ private fun SetupButton(
     val label =
         when {
             byHand -> "How to install"
-            action == SIGN_IN && agent.state == AgentState.READY -> "Sign in again"
+            action == SIGN_IN && agent.isReady -> "Sign in again"
             action == SIGN_IN -> "Sign in"
             setups.installFailure(agent) != null -> "Try again"
             agent.state == AgentState.OUTDATED -> "Update"
@@ -181,15 +181,11 @@ internal fun AgentNote(setups: AgentSetups, agent: Agent) {
 }
 
 @Composable
-private fun InstallDetails(agent: Agent, log: String) {
-    val context = LocalContext.current
-    var open by rememberSaveable(agent.id) { mutableStateOf(false) }
-    val install = agent.setup?.install
-    val command = install?.command
+internal fun DetailsToggle(label: String, tag: String, open: Boolean, toggle: () -> Unit) {
     Row(
         Modifier.heightIn(min = touchTarget)
-            .clickable(role = Role.Button) { open = !open }
-            .testTag("install-details-${agent.id}")
+            .clickable(role = Role.Button, onClick = toggle)
+            .testTag(tag)
             .semantics { stateDescription = if (open) "Open" else "Closed" },
         Arrangement.spacedBy(4.dp),
         Alignment.CenterVertically,
@@ -201,8 +197,17 @@ private fun InstallDetails(agent: Agent, log: String) {
             Modifier.size(18.dp),
             tint = muted,
         )
-        Text("Details", color = muted, style = MaterialTheme.typography.bodyMedium)
+        Text(label, color = muted, style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+@Composable
+private fun InstallDetails(agent: Agent, log: String) {
+    val context = LocalContext.current
+    var open by rememberSaveable(agent.id) { mutableStateOf(false) }
+    val install = agent.setup?.install
+    val command = install?.command
+    DetailsToggle("Details", "install-details-${agent.id}", open) { open = !open }
     if (!open) return
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
         ProvideTextStyle(MaterialTheme.typography.bodySmall) {

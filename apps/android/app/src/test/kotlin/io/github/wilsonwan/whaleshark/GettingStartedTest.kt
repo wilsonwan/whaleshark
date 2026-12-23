@@ -41,6 +41,11 @@ class ReadyFirstTest {
                 agent("d", AgentState.READY),
             )
         assertEquals(listOf("b", "d", "a", "c"), readyFirst(agents).map { it.id })
+        val installed = agent("e", AgentState.READY).copy(signInUnknown = true)
+        assertEquals(
+            listOf("b", "d", "e", "a", "c"),
+            readyFirst(listOf(installed) + agents).map { it.id },
+        )
     }
 }
 
@@ -195,6 +200,30 @@ class GettingStartedShellTest : ShellFixture() {
         fake.agents = setupAgents("ready", unattended = true)
         fake.setupChange(setupRun(2, state = "succeeded"))
         settle()
+        tag("start-next").assertIsEnabled()
+    }
+
+    @Test
+    fun anInstalledAgentStillNeedsASignInInTheStep() = runTest {
+        val fake = connected(FakeMachine.settings("defaultPermissionMode" to JsonPrimitive("ask")))
+        fake.agents = setupAgents("ready", signInUnknown = true)
+        checkNotNull(shell.machines.value).single().sessions!!.let {
+            it.agents.refresh(checkNotNull(it.connection))
+        }
+        tap("start-next")
+        settle()
+        compose.onNodeWithText("Installed").assertExists()
+        compose.onNodeWithText("Set up one of these on office to start.").assertExists()
+        tag("start-next").assertIsNotEnabled()
+        tag("setup-signIn-future7").performScrollTo().assertTextEquals("Sign in")
+        compose.runOnIdle { app.start.step = StartStep.PERMISSIONS }
+        settle()
+        compose.onNodeWithText("Get an agent ready first.").assertExists()
+        compose.runOnIdle { app.start.step = StartStep.AGENTS }
+        fake.agents = setupAgents("ready")
+        fake.setupChange(setupRun(state = "succeeded"))
+        settle()
+        tag("setup-signIn-future7").assertDoesNotExist()
         tag("start-next").assertIsEnabled()
     }
 

@@ -166,6 +166,8 @@ export const sessionsSendParamsSchema = z
     delivery: z.enum(deliveries).optional(),
     /** Pending attachments, by their ids, in the order the message carries them. */
     attachments: z.array(attachmentIdSchema).max(maxMessageAttachments).optional(),
+    /** Sends an earlier message again: its attachments may be those already on that message. */
+    again: z.literal(true).optional(),
   })
   .refine(textOrAttachments, noText);
 

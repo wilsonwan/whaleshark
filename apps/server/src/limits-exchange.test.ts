@@ -1,6 +1,6 @@
 import { PassThrough } from "node:stream";
 import { expect, test } from "vite-plus/test";
-import { copilotLimits } from "./copilot-usage.ts";
+import { copilotLimits, copilotSignedIn } from "./copilot-usage.ts";
 import { limitsExchange, type LimitsExchange } from "./limits-exchange.ts";
 
 function frame(message: object) {
@@ -55,6 +55,24 @@ test("rejects account notifications before the connect reply", async () => {
   input.read();
   expect(() => conversation.receive(notice)).toThrow();
   expect(input.read()).toBeNull();
+});
+
+test("a sign-in status may have account notifications before the first reply and after the last", async () => {
+  let exchange!: LimitsExchange;
+  await copilotSignedIn(async (_, steps) => {
+    exchange = steps!;
+    return "{}";
+  }, {});
+  const input = new PassThrough();
+  const conversation = limitsExchange(exchange, input, 262144);
+  input.read();
+  const status = frame({ id: 2, result: { isAuthenticated: false } });
+  conversation.receive(Buffer.concat([notice, connect]));
+  expect(String(input.read())).toContain('"method":"auth.getStatus"');
+  conversation.receive(Buffer.concat([status, notice]));
+  conversation.receive(notice);
+  expect(input.writableEnded).toBe(true);
+  expect(conversation.finish()).toBe('{"jsonrpc":"2.0","id":2,"result":{"isAuthenticated":false}}');
 });
 
 test("rejects invalid startup replies without writing the query", async () => {
