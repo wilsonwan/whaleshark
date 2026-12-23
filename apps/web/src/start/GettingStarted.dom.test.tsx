@@ -353,8 +353,9 @@ test("one switch turns every notification off, and back to what it was", async (
   await heading("Know when an agent needs you");
   const everything = screen.getByRole("switch", { name: "Notifications" });
   await user.click(everything);
-  expect(readSavedSetting("notify.question")).toBe("off");
+  expect(readSavedSetting("notify.on")).toBe(false);
   await user.click(everything);
+  expect(readSavedSetting("notify.on")).toBe(true);
   expect(readSavedSetting("notify.question")).toBe(before);
   expect(readSavedSetting("notify.finished")).toBe("off");
   await user.click(button("Send a test"));

@@ -15,7 +15,14 @@ import { openAddProject } from "../shell";
 import { finishGettingStarted } from "../start";
 import { renderApp } from "../test/app";
 import { openConnections } from "../test/connection-notice";
-import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import {
+  fakeMachines,
+  forgeId,
+  localSummary,
+  sshState,
+  sshSummary,
+  unfoldComputer,
+} from "../test/machines";
 import { connectedState, fakeServer, flush, onLocal, result, sourceOf } from "../test/server";
 
 beforeEach(() => localStorage.clear());
@@ -222,9 +229,11 @@ test("Connections says what happens when the app closes, and offers to add a pho
   await flush();
   openConnections();
   const row = within(await screen.findByRole("group", { name: "This computer" }));
-  expect(await row.findByRole("button", { name: "Add a phone" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Add a phone" })).toBeTruthy();
+  expect(row.queryByRole("combobox")).toBeNull();
+  unfoldComputer("This computer");
   expect(row.getByText(/agents that are working finish first/)).toBeTruthy();
-  expect(row.getByRole("combobox", { name: "Linux system" })).toBeTruthy();
+  expect(await row.findByRole("combobox", { name: "Linux system" })).toBeTruthy();
   expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
   expect(screen.queryByText(/port forwarding/i)).toBeNull();
 });

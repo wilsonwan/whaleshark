@@ -17,6 +17,7 @@ import {
   localSummary,
   sshState,
   sshSummary,
+  unfoldComputer,
 } from "../test/machines";
 import { fakeServer, result } from "../test/server";
 import { type MachineSummary, type MachineView } from "./interface";
@@ -86,7 +87,7 @@ describe("the Connections page with machines", () => {
     ]);
     const page = await openPage(user);
     expect(page.getAllByRole("heading", { name: "Connections" })).toHaveLength(1);
-    const list = within(page.getByRole("region", { name: "Connections" }));
+    const list = within(page.getByRole("region", { name: "Computers" }));
     expect(list.getByRole("button", { name: "Add a connection…" })).toBeTruthy();
     expect(
       page
@@ -95,7 +96,11 @@ describe("the Connections page with machines", () => {
         .filter((name) => name !== null),
     ).toEqual(["This computer", "Forge", "Anvil"]);
     expect(page.queryByRole("status")).toBeNull();
-    const forge = row(page, "Forge");
+    expect(row(page, "Forge").getByText("Connected")).toBeTruthy();
+    expect(row(page, "Forge").queryAllByRole("term")).toEqual([]);
+    expect(row(page, "Anvil").getByText("Not connected")).toBeTruthy();
+    const forge = unfoldComputer("Forge");
+    await flush();
     expect(forge.getAllByRole("term").map((term) => term.textContent)).toEqual([
       "Connects as",
       "Server version",
@@ -108,7 +113,7 @@ describe("the Connections page with machines", () => {
     expect(machines.mocks.describe).toHaveBeenCalledWith(forgeId);
     expect(forge.queryByRole("button", { name: "Connect" })).toBeNull();
     expect(forge.queryByRole("button", { name: "Try again" })).toBeNull();
-    await user.click(forge.getByRole("button", { name: "Disconnect" }));
+    await chooseAction(user, "Forge", "Disconnect");
     expect(machines.mocks.disconnect).toHaveBeenCalledExactlyOnceWith(forgeId);
   });
 
@@ -118,7 +123,7 @@ describe("the Connections page with machines", () => {
       storeProblem: "The saved connections could not be read.",
     });
     const page = await openPage(user);
-    expect(row(page, "Forge").getByText("ssh -G failed")).toBeTruthy();
+    expect(await unfoldComputer("Forge").findByText("ssh -G failed")).toBeTruthy();
     expect(page.getByText("The saved connections could not be read.")).toBeTruthy();
   });
 });
@@ -181,10 +186,8 @@ describe("a connection's actions", () => {
       ),
     ]);
     const page = await openPage(user);
-    for (const name of ["Dial", "Ember", "Flint"]) {
+    for (const name of ["Dial", "Ember", "Flint"])
       expect(row(page, name).queryByRole("button", { name: "Try again" })).toBeNull();
-      expect(row(page, name).getByRole("button", { name: "Disconnect" })).toBeTruthy();
-    }
     const forge = row(page, "Forge");
     expect(forge.getByText("Sign-in needed")).toBeTruthy();
     expect(forge.getByText("ada@forge: Permission denied (publickey).")).toBeTruthy();
@@ -202,10 +205,9 @@ describe("a connection's actions", () => {
     act(() => fake.setState(forgeConnected));
     const page = await openPage(user);
     const local = row(page, "This computer");
-    expect(row(page, "Forge").getByText("0.7.0")).toBeTruthy();
+    expect(unfoldComputer("Forge").getByText("0.7.0")).toBeTruthy();
     expect(local.queryByText("Host name")).toBeNull();
     expect(local.queryByRole("button", { name: "Connect" })).toBeNull();
-    expect(local.queryByRole("button", { name: "Disconnect" })).toBeNull();
     await user.click(local.getByRole("button", { name: "Actions for This computer" }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
       "Name and icon…",
@@ -848,7 +850,8 @@ describe("a machine's name and icon", () => {
   const updates = (fake: ReturnType<typeof fakeServer>) =>
     fake.requests.filter((request) => request.method === "settings.update").map((r) => r.params);
 
-  const iconOf = (root: Element | null) => root?.querySelector("svg")?.getAttribute("class");
+  const iconOf = (root: Element | null) =>
+    root?.querySelector("svg:not(.lucide-chevron-right)")?.getAttribute("class");
   const rowIcon = async (name: string) => {
     act(() => openSettings("connections"));
     const page = within(await screen.findByRole("dialog", { name: "Connections" }));
@@ -1001,8 +1004,12 @@ describe("a machine's name and icon", () => {
       expect(scope()).toBe("desk");
       expect(projects.textContent).not.toContain("this computer");
       const connections = within(await page("connections"));
-      expect(connections.getByRole("group", { name: "desk" }).textContent).toContain("Local");
-      expect(connections.getByRole("group", { name: "Forge" }).textContent).not.toContain("Local");
+      expect(connections.getByRole("group", { name: "desk" }).textContent).toContain(
+        "This computer",
+      );
+      expect(connections.getByRole("group", { name: "Forge" }).textContent).not.toContain(
+        "This computer",
+      );
     });
   });
 });

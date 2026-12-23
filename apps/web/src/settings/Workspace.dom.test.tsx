@@ -75,7 +75,7 @@ describe("Projects page", () => {
       expect(within(group).getByRole("button", { name: "Add project…" })).toBeTruthy();
       expect(
         within(group).getByText(
-          "A trusted project's own agent settings, hooks and MCP servers run when an agent starts there.",
+          "Agents run what a trusted project brings along: its own settings, hooks and MCP servers.",
         ),
       ).toBeTruthy();
       act(() => source.put({ projects: [project("c", "Gamma", "/code/gamma")] }));
@@ -83,7 +83,6 @@ describe("Projects page", () => {
       expect(within(dialog).getByText("/code/gamma")).toBeTruthy();
 
       const fresh = within(dialog).getByRole("region", { name: "New projects" });
-      expect(within(fresh).getByText("What a newly added project starts with.")).toBeTruthy();
       expect(defaultTrust(fresh).textContent).toBe("Trusted");
       await user.click(defaultTrust(fresh));
       await screen.findByRole("listbox");
@@ -155,7 +154,7 @@ describe("Projects page", () => {
       vi.spyOn(source, "getState").mockReturnValue({ ...source.getState()!, mcp: undefined });
       const { user } = renderApp({ source });
       const dialog = await showProjects();
-      const note = () => within(dialog).queryByText(/^MCP preview unavailable on /);
+      const note = () => within(dialog).queryByText(/^MCP files cannot be read on /);
       expect(note()).toBeNull();
       for (const shown of [true, false]) {
         await user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
@@ -385,9 +384,8 @@ describe("Worktrees", () => {
 
   describe("the Worktrees page", () => {
     const days = () =>
-      screen.getByRole<HTMLInputElement>("textbox", { name: "Propose worktrees not used for" });
-    const sweep = () =>
-      screen.getByRole("switch", { name: "Remove merged worktrees automatically" });
+      screen.getByRole<HTMLInputElement>("textbox", { name: "Suggest worktrees not used for" });
+    const sweep = () => screen.getByRole("switch", { name: "Remove merged ones by itself" });
 
     test("Worktrees uses the folder browser without adding a project, and keeps refused paths and prefixes", async () => {
       const source = createMockSource({
@@ -440,12 +438,12 @@ describe("Worktrees", () => {
       };
       const field = (name: string) => screen.queryByRole<HTMLInputElement>("textbox", { name });
       const fields = () => [field("Branch name prefix"), field("Branch name instructions")];
-      expect(naming().textContent).toBe("Static prefix");
+      expect(naming().textContent).toBe("Prefix");
       expect(fields().map((each) => each?.value)).toEqual(["ws/", undefined]);
-      await choose("Semantic prefix");
+      await choose("Kind of work");
       expect(fields()).toEqual([null, null]);
-      expect(screen.getByText(/such as feat\/add-search or fix\/login-timeout/)).toBeTruthy();
-      await choose("Custom instructions");
+      expect(screen.getByText(/like feat\/add-search/)).toBeTruthy();
+      await choose("Your own rules");
       expect(fields().map((each) => each?.value)).toEqual([undefined, ""]);
       const text = "Start with the issue number.\nThen a description.";
       await user.click(field("Branch name instructions")!);
@@ -459,9 +457,9 @@ describe("Worktrees", () => {
       expect(save).toHaveBeenCalledTimes(saves);
       fireEvent.change(field("Branch name instructions")!, { target: { value: text } });
       fireEvent.blur(field("Branch name instructions")!);
-      await choose("Static prefix");
+      await choose("Prefix");
       expect(field("Branch name prefix")!.value).toBe("ws/");
-      await choose("Custom instructions");
+      await choose("Your own rules");
       expect(field("Branch name instructions")!.value).toBe(text);
     });
 
@@ -475,7 +473,7 @@ describe("Worktrees", () => {
       });
       await open("worktrees");
       expect(screen.getAllByText(/Update the server on .* to change this setting/)).toHaveLength(4);
-      expect(screen.queryByRole("textbox", { name: "Propose worktrees not used for" })).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Suggest worktrees not used for" })).toBeNull();
       expect(sweep().hasAttribute("data-disabled")).toBe(true);
       expect(input("Branch name prefix").disabled).toBe(true);
     });
@@ -486,7 +484,7 @@ describe("Worktrees", () => {
       await open("worktrees");
       const field = days();
       expect(field.value).toBe("14");
-      expect(screen.getByText(/Inactivity alone never/)).toBeTruthy();
+      expect(screen.getByText(/never removed for this alone/)).toBeTruthy();
       await user.clear(field);
       await user.type(field, "1234");
       expect(field.value.length).toBeLessThanOrEqual(3);
@@ -510,14 +508,8 @@ describe("Worktrees", () => {
 
       const control = sweep();
       expect(control.getAttribute("aria-checked")).toBe("false");
-      const description = screen.getByText(/a minute after/);
-      for (const phrase of [
-        "daily",
-        "app closed",
-        "merged worktrees and their branches",
-        "uncommitted or unpushed",
-        "in its session",
-      ])
+      const description = screen.getByText(/^Once a day/);
+      for (const phrase of ["with their branches", "only when everything is committed and pushed"])
         expect(description.textContent?.replace(/\s+/g, " ")).toContain(phrase);
       control.focus();
       await user.keyboard(" ");

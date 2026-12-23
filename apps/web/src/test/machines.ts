@@ -1,3 +1,4 @@
+import { fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vite-plus/test";
 import {
   unavailableServer,
@@ -130,3 +131,10 @@ export function fakeMachines(
 }
 
 export type FakeMachines = ReturnType<typeof fakeMachines>;
+
+/** Opens what the row of a computer on the Connections page folds away. */
+export function unfoldComputer(name: string) {
+  const row = screen.getByRole("group", { name });
+  fireEvent.click(row.querySelector("[aria-expanded]")!);
+  return within(row);
+}

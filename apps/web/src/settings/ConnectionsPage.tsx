@@ -11,8 +11,8 @@ import {
   type Summary,
 } from "../connection";
 import { protocolMajor } from "@whaleshark/protocol";
-import { Ellipsis } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { ChevronRight, Ellipsis } from "lucide-react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { appVersionLabel } from "../help";
@@ -26,8 +26,9 @@ import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
 import { Phones } from "../phones";
-import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
+import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { InStepProblem, InStepText } from "./InStepLine";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
@@ -40,6 +41,8 @@ function Detail({ term, children }: { term: string; children: ReactNode }) {
     </div>
   );
 }
+
+const thisComputer = "This computer";
 
 const tryAgainStates: ReadonlySet<ServerState["state"]> = new Set([
   "unavailable",
@@ -58,16 +61,6 @@ function serverOf(state: ServerState): { version: string; protocol: number } | n
 
 const messageOf = (state: ServerState) =>
   state.state === "unavailable" || state.state === "needs-person" ? state.message : null;
-
-function State({ summary }: { summary: Summary }) {
-  return (
-    <span className="flex items-center gap-2">
-      <StateDot tone={summary.tone} />
-      <span>{summary.tone === "connected" ? "Connected" : summary.text}</span>
-      <span>· Details</span>
-    </span>
-  );
-}
 
 function ConnectsAs({ machine }: { machine: MachineSummary }) {
   const store = useMachinesStore();
@@ -128,103 +121,117 @@ function MachineRow({
   const goingOn = !!useLinux(row.local ? linux : undefined).setup;
   const server = serverOf(state);
   const message = messageOf(state);
+  const failed = summary.tone === "failed";
+  const [expanded, expand] = useState(false);
+  const details = useId();
+  const connected = state.state === "connected";
+  const connects = entry && (!row.active || state.state === "needs-person");
+  const triesAgain =
+    !connects && (entry ? row.active && tryAgainStates.has(state.state) : !connected && !goingOn);
   return (
-    <div
-      aria-label={row.name}
-      role="group"
-      className="action-row flex flex-col gap-1 px-3.5 py-1.5"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <ConnectionIcon machine={row.id} className="size-4 shrink-0 stroke-[1.75] text-muted" />
-        <span className="min-w-0 flex-1 text-ui font-medium [overflow-wrap:anywhere]">
-          {row.name}
-          {row.local && <Badge className="ml-1.5 font-normal">Local</Badge>}
+    <div aria-label={row.name} role="group" className="flex flex-col">
+      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-3.5 py-1.5">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={details}
+          className="flex min-h-9 min-w-40 flex-1 items-center gap-2 text-left"
+          onClick={() => expand(!expanded)}
+        >
+          <ChevronRight
+            aria-hidden
+            className={cx(
+              "size-4 shrink-0 text-muted transition-transform",
+              expanded && "rotate-90",
+            )}
+          />
+          <ConnectionIcon machine={row.id} className="size-4 shrink-0 stroke-[1.75] text-muted" />
+          <span className="flex min-w-0 flex-col wrap-anywhere">
+            <span className="text-ui">{row.name}</span>
+            {row.local && row.name !== thisComputer ? (
+              <span className="text-small text-muted">{thisComputer}</span>
+            ) : null}
+          </span>
+        </button>
+        <span className="flex items-center gap-2 text-small text-muted">
+          <StateDot tone={summary.tone} />
+          {summary.tone === "connected" ? "Connected" : summary.text}
         </span>
-        {entry ? (
-          row.active ? (
-            <Button onClick={onDisconnect}>Disconnect</Button>
-          ) : (
-            <Button onClick={onConnect}>Connect</Button>
-          )
+        {connects ? (
+          <Button
+            variant={row.active ? "primary" : "default"}
+            onClick={row.active ? onTryAgain : onConnect}
+          >
+            Connect
+          </Button>
         ) : null}
-        {(
-          entry
-            ? row.active && tryAgainStates.has(state.state)
-            : state.state !== "connected" && !goingOn
-        ) ? (
-          state.state === "needs-person" ? (
-            <Button variant="primary" onClick={onTryAgain}>
-              Connect
-            </Button>
-          ) : (
-            <Button onClick={onTryAgain}>Try again</Button>
-          )
-        ) : null}
+        {triesAgain ? <Button onClick={onTryAgain}>Try again</Button> : null}
         <Menu
           align="end"
-          trigger={
-            <Button aria-label={`Actions for ${row.name}`}>
-              <Ellipsis className="size-4" />
-            </Button>
-          }
+          trigger={<IconButton label={`Actions for ${row.name}`} icon={<Ellipsis />} />}
         >
           <MenuItem onClick={onIdentity}>Name and icon…</MenuItem>
           {onCheck ? <MenuItem onClick={onCheck}>Check the connection…</MenuItem> : null}
           {entry ? (
             <>
               <MenuItem onClick={onEdit}>Edit…</MenuItem>
+              {row.active ? <MenuItem onClick={onDisconnect}>Disconnect</MenuItem> : null}
               <MenuSeparator />
               <MenuItem onClick={onRemove}>Remove…</MenuItem>
             </>
           ) : null}
         </Menu>
       </div>
-      <details className="text-small text-muted">
-        <summary className="flex items-center gap-2">
-          <State summary={summary} />
-        </summary>
-        <dl className="mt-1 flex flex-col gap-1 text-small">
-          {entry ? <ConnectsAs machine={entry} /> : null}
-          {row.hostName ? <Detail term="Host name">{row.hostName}</Detail> : null}
-          {!entry && state.socket && !linux ? (
-            <Detail term="Socket">
-              <span className="font-code text-code">{state.socket}</span>
+      {expanded ? (
+        <div id={details} className="flex flex-col gap-2 pr-3.5 pb-3 pl-9.5 text-small">
+          <dl className="flex flex-col gap-1">
+            {message && !failed ? (
+              <Detail term="Message">
+                <span className="whitespace-pre-line">{message}</span>
+              </Detail>
+            ) : null}
+            {entry ? <ConnectsAs machine={entry} /> : null}
+            {row.hostName ? <Detail term="Host name">{row.hostName}</Detail> : null}
+            {!entry && state.socket && !linux ? (
+              <Detail term="Socket">
+                <span className="font-code text-code">{state.socket}</span>
+              </Detail>
+            ) : null}
+            {server ? (
+              <>
+                <Detail term="Server version">{server.version}</Detail>
+                <Detail term="Server protocol">{server.protocol}</Detail>
+              </>
+            ) : null}
+            {!entry && app ? (
+              <Detail term="App version">{appVersionLabel(app.version)}</Detail>
+            ) : null}
+            {!entry && carriedServer ? (
+              <Detail term="Server in this app">{carriedServer.version}</Detail>
+            ) : null}
+            {!entry ? <Detail term="App protocol">{protocolMajor}</Detail> : null}
+            <Detail term="Settings">
+              <InStepText computer={row.id} />
             </Detail>
-          ) : null}
-          {server ? (
-            <>
-              <Detail term="Server version">{server.version}</Detail>
-              <Detail term="Server protocol">{server.protocol}</Detail>
-            </>
-          ) : null}
-          {!entry && app ? (
-            <Detail term="App version">{appVersionLabel(app.version)}</Detail>
-          ) : null}
-          {!entry && carriedServer ? (
-            <Detail term="Server in this app">{carriedServer.version}</Detail>
-          ) : null}
-          {!entry ? <Detail term="App protocol">{protocolMajor}</Detail> : null}
-          <Detail term="Settings">
-            <InStepText computer={row.id} />
-          </Detail>
-          {message ? (
-            <Detail term="Message">
-              <span className="whitespace-pre-line">{message}</span>
-            </Detail>
-          ) : null}
-        </dl>
-      </details>
-      <InStepProblem computer={row.id} />
-      {row.awakeProblem && (
-        <p role="status" className="text-small text-muted">
-          {awakeProblemText(row.awakeProblem)}
-        </p>
-      )}
-      <LinuxHere state={state} />
-      <ServerSetup state={state} row />
-      {entry ? null : <LinuxLifetime />}
-      <SetupMessage id={row.id} />
-      {row.active ? <Phones machine={row.id} name={row.name} /> : null}
+          </dl>
+          {connected ? <LinuxHere state={state} /> : null}
+          {entry ? null : <LinuxLifetime />}
+        </div>
+      ) : null}
+      <div className="flex flex-col gap-1 pr-3.5 pb-1.5 pl-9.5 not-has-[button,p]:hidden">
+        {message && failed ? (
+          <p className="text-small whitespace-pre-line text-muted wrap-anywhere">{message}</p>
+        ) : null}
+        <InStepProblem computer={row.id} />
+        {row.awakeProblem && (
+          <p role="status" className="text-small text-muted">
+            {awakeProblemText(row.awakeProblem)}
+          </p>
+        )}
+        {connected ? null : <LinuxHere state={state} />}
+        <ServerSetup state={state} row brief={connected && !expanded} />
+        <SetupMessage id={row.id} />
+      </div>
     </div>
   );
 }
@@ -246,11 +253,7 @@ export function ConnectionsPage() {
         <p className="text-muted">
           This window shows sample data. It is not connected to a server.
         </p>
-        <SettingsGroup title="Phones">
-          <div className="px-3.5 py-1.5">
-            <Phones machine={localMachine} name="studio" sample />
-          </div>
-        </SettingsGroup>
+        <Phones computers={[{ id: localMachine, name: "studio", connected: true }]} sample />
       </SettingsPageBody>
     );
   }
@@ -307,10 +310,12 @@ export function ConnectionsPage() {
         </p>
       ) : null}
       <SettingsGroup
-        label="Connections"
+        title="Computers"
         actions={
           store ? (
-            <Button onClick={() => setDialog({ kind: "add" })}>Add a connection…</Button>
+            <Button variant="primary" onClick={() => setDialog({ kind: "add" })}>
+              Add a connection…
+            </Button>
           ) : null
         }
       >
@@ -329,6 +334,15 @@ export function ConnectionsPage() {
           />
         ))}
       </SettingsGroup>
+      <Phones
+        computers={rows
+          .filter((row) => row.active)
+          .map((row) => ({
+            id: row.id,
+            name: row.name,
+            connected: row.state.state === "connected",
+          }))}
+      />
       {dialog?.kind === "check" ? (
         <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
       ) : null}

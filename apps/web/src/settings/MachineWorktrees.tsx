@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
-import { PathText } from "../git/PathText";
-import { plainText } from "../git/paths";
+import { PathText, plainText } from "../git";
 import { FolderDialog } from "../projects/AddProjectDialog";
 import { useConnection, useSource } from "../sessions";
 import { machineSettingsError } from "../sessions/worktree-actions";
