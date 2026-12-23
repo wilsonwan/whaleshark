@@ -1,3 +1,4 @@
+import type { SessionLinks } from "@whaleshark/protocol";
 import { PageHeader } from "../shell";
 import { QuoteContext, selectedMessage } from "../composer/quote";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
@@ -34,6 +35,8 @@ import { WorkingIndicator } from "./Items";
 import { createRowKeeper, rowKey } from "./keep-rows";
 import { MessageList, MessageListItem } from "./MessageList";
 import { RequestButton } from "./RequestButton";
+import { openedPulls, withPulls } from "./opened-pulls";
+import { OpenedPulls, PullsReader } from "./OpenedPulls";
 import { StepView, WorkView } from "./Rows";
 import { groupWork, itemsOf, type StepRow, type TimelineRow } from "./work";
 import { useFeed, useSubagentStop } from "./use-feed";
@@ -181,6 +184,9 @@ export function Timeline({
     () => keepRows(reader.mode === "Balanced" ? groupWork(rows) : rows),
     [keepRows, reader.mode, rows],
   );
+  const pulls = useMemo(() => (session.links ? openedPulls(items) : []), [session.links, items]);
+  const [links, setLinks] = useState<SessionLinks | null>(null);
+  const placed = useMemo(() => withPulls(shown, pulls), [shown, pulls]);
   const asking = rows.find((row) => row.kind === "request")?.item;
   const known =
     asking?.kind === "request" && asking.request === request?.id ? asking.details : undefined;
@@ -504,7 +510,6 @@ export function Timeline({
     [follow],
   );
 
-  const last = items.findLast((item) => item.kind === "user" || item.kind === "agent")?.seq;
   const machine = machineOf(connection);
   const lastWritten = items.findLast(
     (item) => item.kind === "user" && !item.from && !item.automatic,
@@ -526,7 +531,7 @@ export function Timeline({
 
   const look = { mode: reader.mode, reasoning: reader.reasoning, now };
 
-  function showRow(row: TimelineRow, index: number) {
+  function showRow(row: TimelineRow) {
     switch (row.kind) {
       case "request":
         return (
@@ -551,23 +556,20 @@ export function Timeline({
             row={row}
             {...look}
             working={session.state === "working" && !session.hold}
-            newest={index === shown.length - 1}
+            newest={row === shown.at(-1)}
             since={since}
             toggled={toggled}
             onToggle={toggleWork}
           />
         );
+      case "pulls":
+        return <OpenedPulls key={rowKey(row)} session={session} row={row} links={links} />;
       case "files":
         return <StepView key={rowKey(row)} row={row} {...look} />;
       case "entry":
         return (
           <Fragment key={rowKey(row)}>
-            <StepView
-              row={row}
-              {...look}
-              target={row.item.seq === target}
-              last={row.item.seq === last}
-            />
+            <StepView row={row} {...look} target={row.item.seq === target} />
             {row.item.id === lastWritten && (
               <Suggestion
                 key={JSON.stringify([machine, session.id])}
@@ -601,6 +603,7 @@ export function Timeline({
           onOpen={goTo}
         />
       </PageHeader>
+      {pulls.length > 0 && <PullsReader session={session} onRead={setLinks} />}
       {followingShown || endInView ? null : (
         <button
           type="button"
@@ -661,7 +664,7 @@ export function Timeline({
                     <QuoteContext.Provider value={canQuote ? quote : null}>
                       <ReadingSession.Provider value={reading}>
                         <SubagentStopContext.Provider value={stop}>
-                          <SendAgainProvider value={again}>{shown.map(showRow)}</SendAgainProvider>
+                          <SendAgainProvider value={again}>{placed.map(showRow)}</SendAgainProvider>
                         </SubagentStopContext.Provider>
                       </ReadingSession.Provider>
                     </QuoteContext.Provider>

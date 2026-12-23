@@ -170,15 +170,19 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
         );
       case "table":
         return (
-          <div key={index} data-table="" className="max-w-full overflow-x-auto">
-            <table className="border-collapse wrap-normal">
-              <thead className="bg-fill">
+          <div
+            key={index}
+            data-table=""
+            className="max-w-full overflow-x-auto rounded-card border border-line"
+          >
+            <table className="w-full border-collapse text-ui wrap-normal">
+              <thead className="bg-fill text-small text-muted">
                 <tr data-leaf>
                   {node.head.map((cell, column) => (
                     <th
                       key={column}
                       className={cx(
-                        "border border-line px-2.5 py-1 text-left font-semibold whitespace-nowrap",
+                        "px-3.5 py-2 text-left font-normal whitespace-nowrap",
                         node.align[column] && alignClass[node.align[column]],
                       )}
                     >
@@ -194,7 +198,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
                       <td
                         key={column}
                         className={cx(
-                          "border border-line px-2.5 py-1 align-top whitespace-nowrap",
+                          "border-t border-line px-3.5 py-2 align-top whitespace-nowrap",
                           node.align[column] && alignClass[node.align[column]],
                         )}
                       >

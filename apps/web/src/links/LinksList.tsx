@@ -24,12 +24,12 @@ import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import type { LinksState } from "./use-links";
 import {
-  attentionColor,
   linkInput,
   linkKey,
   pullFacts,
   repositoryName,
   sameRepository,
+  tones,
   type Fact,
   type LinkItem,
 } from "./words";
@@ -44,14 +44,6 @@ interface Removed {
   item: LinkItem;
   watched: boolean;
 }
-
-const tones: Record<Fact["tone"], string> = {
-  failed: linkColors.closed,
-  attention: attentionColor,
-  running: "text-working",
-  passed: linkColors.open,
-  quiet: "text-muted",
-};
 
 type Home = { forge: string; owner: string; name: string } | null;
 const inForge = (item: LinkItem, home: Home) => !home || sameRepository(item.repository, home);

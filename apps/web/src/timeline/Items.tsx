@@ -52,7 +52,7 @@ function watchLabel(id?: string) {
     : "From watching a pull request";
 }
 
-function UserMessageView({ item, now, last }: MessageProps<UserMessage>) {
+function UserMessageView({ item, now }: MessageProps<UserMessage>) {
   const sender = useOrigin(item.from?.session);
   const scheduled = item.automatic === "schedule";
   const schedule = useScheduleLabel(scheduled ? item.automaticId : undefined);
@@ -87,7 +87,7 @@ function UserMessageView({ item, now, last }: MessageProps<UserMessage>) {
         </div>
         <AttachmentChips chips={uploaded(item.attachments)} />
       </div>
-      <MessageMeta item={item} now={now} last={last} />
+      <MessageMeta item={item} now={now} />
     </article>
   );
 }
@@ -95,11 +95,9 @@ function UserMessageView({ item, now, last }: MessageProps<UserMessage>) {
 interface MessageProps<Item> {
   item: Item;
   now: number;
-  /** Whether it is the newest message, whose time and buttons always show. */
-  last: boolean;
 }
 
-function MessageMeta({ item, now, last }: MessageProps<UserMessage | AgentMessage>) {
+function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
   const quote = useContext(QuoteContext);
   const [status, setStatus] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
@@ -119,9 +117,8 @@ function MessageMeta({ item, now, last }: MessageProps<UserMessage | AgentMessag
     <div
       data-meta=""
       className={cx(
-        "-mb-2 flex min-h-6 items-center gap-1.5 text-meta text-muted transition-opacity duration-(--motion-fast)",
-        !last &&
-          "group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 [@media(hover:hover)]:opacity-0",
+        "-mb-2 flex min-h-6 [@media(hover:hover)]:-mb-5 items-center gap-1.5 text-meta text-muted transition-opacity duration-(--motion-fast)",
+        "group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 [@media(hover:hover)]:opacity-0",
       )}
     >
       <time dateTime={new Date(item.time).toISOString()} title={fullTime(item.time)}>
@@ -162,7 +159,7 @@ function MessageMeta({ item, now, last }: MessageProps<UserMessage | AgentMessag
   );
 }
 
-function AgentMessageView({ item, now, last }: MessageProps<AgentMessage>) {
+function AgentMessageView({ item, now }: MessageProps<AgentMessage>) {
   return (
     <article
       aria-label={item.author}
@@ -172,7 +169,7 @@ function AgentMessageView({ item, now, last }: MessageProps<AgentMessage>) {
       <div data-body data-quote-body className="conversation-text min-w-0">
         <Markdown text={item.text} streaming={item.streaming} />
       </div>
-      <MessageMeta item={item} now={now} last={last} />
+      <MessageMeta item={item} now={now} />
     </article>
   );
 }
@@ -257,8 +254,8 @@ export const TimelineEntry = memo(function TimelineEntry({
   full = false,
   reasoning = false,
   tight = false,
+  inWork = false,
   target = false,
-  last = false,
   quiet = false,
   now,
 }: {
@@ -268,10 +265,10 @@ export const TimelineEntry = memo(function TimelineEntry({
   reasoning?: boolean;
   /** Whether it follows a line closely, as a line after another does. */
   tight?: boolean;
+  /** Whether it is one of the steps under a work line. */
+  inWork?: boolean;
   /** Marked as the place the person asked to go to. */
   target?: boolean;
-  /** Whether it is the newest message. */
-  last?: boolean;
   /** Whether a failed step starts closed. */
   quiet?: boolean;
   /** The time the view opened, which decides how times read. */
@@ -280,10 +277,10 @@ export const TimelineEntry = memo(function TimelineEntry({
   let content: ReactNode;
   switch (item.kind) {
     case "user":
-      content = <UserMessageView item={item} now={now} last={last} />;
+      content = <UserMessageView item={item} now={now} />;
       break;
     case "agent":
-      content = <AgentMessageView item={item} now={now} last={last} />;
+      content = <AgentMessageView item={item} now={now} />;
       break;
     case "turn-end":
       content = <TurnEndView item={item} />;
@@ -336,6 +333,7 @@ export const TimelineEntry = memo(function TimelineEntry({
       className={cx(
         "min-w-0 rounded-card outline-2 outline-offset-4 outline-transparent transition-[outline-color] duration-(--motion-panel)",
         tight && "-mt-[12px]",
+        inWork && "work-step",
         target && "outline-accent-border",
       )}
     >

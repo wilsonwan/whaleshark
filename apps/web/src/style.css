@@ -322,6 +322,20 @@
   }
 }
 
+.work-step {
+  position: relative;
+  padding-inline-start: calc(var(--spacing) * 4);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset-block: calc(var(--spacing) * -0.5);
+    inset-inline-start: calc(var(--spacing) * 1);
+    width: 1px;
+    background-color: var(--border-subtle);
+  }
+}
+
 @utility conversation-column {
   max-width: calc(700px + 32px);
 

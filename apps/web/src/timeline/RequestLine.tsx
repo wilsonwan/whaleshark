@@ -73,7 +73,12 @@ export function RequestLine({ item }: { item: RequestItem }) {
   return (
     <article className="flex min-w-0 flex-col">
       <div className="-mx-1.5 flex min-w-0 items-center gap-1">
-        <DisclosureButton {...trigger} aria-label={words} className={cx(lineClass, "px-1.5")}>
+        <DisclosureButton
+          {...trigger}
+          arrow={false}
+          aria-label={words}
+          className={cx(lineClass, "px-1.5")}
+        >
           {row}
         </DisclosureButton>
         {handler && <OriginLine label="by" origin={handler} />}

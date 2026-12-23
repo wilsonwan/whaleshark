@@ -57,6 +57,14 @@ export interface Fact {
   tone: "failed" | "attention" | "running" | "passed" | "quiet";
 }
 
+export const tones: Record<Fact["tone"], string> = {
+  failed: linkColors.closed,
+  attention: attentionColor,
+  running: "text-working",
+  passed: linkColors.open,
+  quiet: "text-muted",
+};
+
 const watchWords: Readonly<Record<string, string>> = {
   on: "Watching",
   paused: "Watch paused",
@@ -91,6 +99,21 @@ export function pullFacts(pull: SessionPullLink): Fact[] {
   const watched = watch && Object.hasOwn(watchWords, watch.state) && watchWords[watch.state];
   if (watched) facts.push({ text: watched, tone: "quiet" });
   return facts.filter((fact): fact is Fact => !!fact);
+}
+
+/** How a pull request stands, in the few words that matter most. */
+export function pullState(pull: SessionPullLink): Fact {
+  const { state, checks, conflict, review, reviewRequested, ready } = pull;
+  if (state === "merged") return { text: "Merged", tone: "quiet" };
+  if (state === "closed") return { text: "Closed", tone: "quiet" };
+  if (checks.summary === "failed") return { text: "Checks failed", tone: "failed" };
+  if (conflict) return { text: "Conflicts", tone: "failed" };
+  if (review === "changes-requested") return { text: "Changes asked for", tone: "attention" };
+  if (reviewRequested) return { text: "Waits for your review", tone: "attention" };
+  if (checks.summary === "pending") return { text: "Checks running", tone: "running" };
+  if (state === "draft") return { text: "Draft", tone: "quiet" };
+  if (ready) return { text: "Ready to merge", tone: "passed" };
+  return { text: "Open", tone: "quiet" };
 }
 
 /** Reads `#12`, `12` or an address. */

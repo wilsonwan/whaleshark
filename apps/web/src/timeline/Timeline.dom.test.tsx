@@ -541,10 +541,8 @@ describe("edit cards", () => {
         />,
       );
       const line = screen.getByRole("button", { name: /^Edit/ });
-      expect(line.textContent).toBe("Edittunnel.ts" + (word ?? ""));
-      expect(line.querySelector("[data-status]")?.getAttribute("data-status")).toBe(
-        word ? status : undefined,
-      );
+      expect(line.textContent).toBe("Edittunnel.ts" + (word ?? "+48−12"));
+      expect(line.querySelector("[data-status]")?.getAttribute("data-status")).toBe(status);
       expect(line.getAttribute("aria-expanded")).toBe(String(status === "failed"));
       if (status !== "failed") await userEvent.click(line);
       expect(article().textContent).toContain("packages/ssh/src/tunnel.ts+48−12");
@@ -862,7 +860,7 @@ describe("thinking", () => {
     const { rerender } = draw(thinking({ streaming: true }));
     const button = screen.getByRole("button", { name: "Thinking" });
     expect(button.textContent).toBe("Thinking");
-    expect(button.querySelector("svg.lucide-chevron-right[aria-hidden]")).not.toBeNull();
+    expect(button.querySelector("svg.lucide-chevron-right")).toBeNull();
     expect(button.querySelector('[data-status="running"]')).not.toBeNull();
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector("[data-thinking]")).toBeNull();
@@ -2194,8 +2192,8 @@ describe("the timeline in the app", () => {
       act(() => work.click());
       expect(articles(region).map(itemName)).toEqual([
         "You",
-        "Reada.ts",
-        "Edita.ts",
+        "Read",
+        "Edit",
         "Claude Code",
         "1 file changed+1",
       ]);
@@ -2234,13 +2232,13 @@ describe("the timeline in the app", () => {
       expect(toolLine(region, "Ran step 0, done, 0.4s")).toBeTruthy();
     });
 
-    test("only the newest message always shows its time and buttons", async () => {
+    test("every message shows its time and buttons only on hover and on keyboard focus", async () => {
       setUp({ items: [userDraft("u1"), agentDraft("a1", "One"), agentDraft("a2", "Two")] });
       const region = await open();
       const hides = [...region.querySelectorAll("[data-meta]")].map((meta) =>
         meta.className.includes("opacity-0"),
       );
-      expect(hides).toEqual([true, true, false]);
+      expect(hides).toEqual([true, true, true]);
     });
 
     test("a limit that stopped a turn is one line that opens what the agent said", async () => {
@@ -2311,7 +2309,7 @@ describe("the timeline in the app", () => {
       const editing = within(region).getByRole("button", { name: /^Edit ?a.ts/ });
       expect(editing.querySelector("[data-status]")!.getAttribute("data-status")).toBe("running");
       await act(() => vi.advanceTimersByTimeAsync(500));
-      expect(editing.textContent).toBe("Edita.ts");
+      expect(editing.textContent).toBe("Edita.ts+1");
     });
 
     test('the live region says "Command failed" once when a command fails while the session is open', async () => {

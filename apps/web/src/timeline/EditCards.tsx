@@ -12,7 +12,7 @@ import type { EditTool, ToolCall } from "./model";
 import type { FileCall } from "./reader";
 import { changeSubject, statusWords } from "./tools";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
-import { StatusIcon } from "./ToolLine";
+import { StepIcon, stepPanel, stepRow } from "./Step";
 import { useShownPath } from "./session-folder";
 
 export type EditCall = ToolCall & { tool: EditTool };
@@ -84,31 +84,45 @@ export function FileActivity({
   );
   const named = unique.slice(0, read ? 2 : 1);
   const label = named.map((path) => path.split(/[\\/]/).at(-1)).join(", ");
+  const lines = calls.reduce(
+    (sum, { tool }) =>
+      tool.kind === "read" && tool.lines ? sum + tool.lines.last - tool.lines.first + 1 : sum,
+    0,
+  );
   const shown = useShownPath();
   return (
     <article className="-mx-1.5 min-w-0 text-small">
-      <DisclosureButton
-        {...trigger}
-        className="flex h-7 w-full items-center gap-1.5 rounded-row px-1.5"
-      >
-        <span className="font-medium">{read ? "Read" : "Edit"}</span>
-        <span className="truncate font-code text-meta text-muted">
+      <DisclosureButton {...trigger} arrow={false} className={stepRow}>
+        <StepIcon kind={read ? "read" : "edit"} status={first.status} />
+        <span className="sr-only">{read ? "Read" : "Edit"}</span>
+        <span className="truncate font-code text-meta">
           <Revealed text={label} />
         </span>
         {unique.length > named.length && (
           <span className="text-meta text-muted">+{unique.length - named.length}</span>
         )}
-        {first.status !== "done" && (
-          <span className="ml-auto flex items-center gap-1 text-meta text-muted">
-            <StatusIcon status={first.status} />
+        {first.status !== "done" ? (
+          <span
+            className={cx(
+              "ml-auto shrink-0 first-letter:uppercase",
+              first.status === "failed" ? "text-error" : "text-muted",
+            )}
+          >
             {statusWords[first.status]}
           </span>
+        ) : read ? (
+          lines > 0 && (
+            <span className="ml-auto shrink-0 text-muted">
+              {count(lines)} {lines === 1 ? "line" : "lines"}
+            </span>
+          )
+        ) : (
+          <Counts
+            changes={calls.flatMap(({ tool }) => (tool.kind === "edit" ? tool.changes : []))}
+          />
         )}
       </DisclosureButton>
-      <div
-        {...panel}
-        className="my-1 ml-3 border-l border-line pl-3 font-code text-meta text-muted"
-      >
+      <div {...panel} className={cx("my-1 font-code text-meta text-muted", stepPanel)}>
         {open &&
           calls.map(({ id, tool }) =>
             tool.kind === "read" ? (

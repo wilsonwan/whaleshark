@@ -1,6 +1,6 @@
-import { Lightbulb, Clock } from "lucide-react";
 import { Markdown } from "../markdown";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
+import { StepIcon, stepPanel, stepRow } from "./Step";
 import type { Thinking } from "./model";
 
 export function ThinkingLine({ item, expanded = false }: { item: Thinking; expanded?: boolean }) {
@@ -9,41 +9,30 @@ export function ThinkingLine({ item, expanded = false }: { item: Thinking; expan
 
   const row = (
     <>
-      <span
-        aria-hidden
-        className="inline-flex shrink-0 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[2]"
-      >
-        {item.streaming ? (
-          <Clock data-status="running" className="text-muted" />
-        ) : (
-          <Lightbulb className="text-muted" />
-        )}
-      </span>
+      <StepIcon kind="thinking" status={item.streaming ? "running" : "done"} />
       <span className="text-muted">{name}</span>
     </>
   );
-  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-1.5 text-ui";
 
   return (
     <article className="-mx-1.5 min-w-0">
       {item.text ? (
         <>
-          <DisclosureButton {...trigger} aria-label={name} className={rowClass}>
+          <DisclosureButton {...trigger} arrow={false} aria-label={name} className={stepRow}>
             {row}
           </DisclosureButton>
-          <div {...panel} className="px-1.5">
+          <div {...panel} className={stepPanel}>
             {open ? (
-              <div data-thinking className="mt-1 border-l-2 border-line pl-3 text-muted">
+              <div data-thinking className="my-1 text-muted">
                 <Markdown text={item.text} streaming={item.streaming} />
               </div>
             ) : null}
           </div>
         </>
       ) : (
-        <div className={rowClass}>
+        <div className={stepRow}>
           <span className="sr-only">{name}</span>
           <span aria-hidden className="contents">
-            <span className="size-3 shrink-0" />
             {row}
           </span>
         </div>

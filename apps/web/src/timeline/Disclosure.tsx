@@ -27,21 +27,28 @@ export function useDisclosure(defaultOpen = false) {
 export function DisclosureButton({
   className,
   children,
+  arrow = true,
   ...props
-}: ComponentProps<"button"> & { "aria-expanded": boolean }) {
+}: ComponentProps<"button"> & {
+  "aria-expanded": boolean;
+  /** Whether an arrow says that it opens. */
+  arrow?: boolean;
+}) {
   return (
     <button
       {...props}
       type="button"
       className={cx("text-left transition-colors hover:bg-hover active:bg-accent-soft", className)}
     >
-      <ChevronRight
-        aria-hidden
-        className={cx(
-          "size-3 shrink-0 transition-[rotate,color]",
-          props["aria-expanded"] ? "rotate-90 text-primary" : "text-muted",
-        )}
-      />
+      {arrow && (
+        <ChevronRight
+          aria-hidden
+          className={cx(
+            "size-3 shrink-0 transition-[rotate,color]",
+            props["aria-expanded"] ? "rotate-90 text-primary" : "text-muted",
+          )}
+        />
+      )}
       {children}
     </button>
   );

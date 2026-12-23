@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { linkedPullColor, pullRequestLook } from "../sessions";
 import { sampleLinks } from "../sessions/sample-links";
 import { linkColors } from "../ui/github";
-import { attentionColor, linkInput, linkKey, pullFacts, type LinkCounts } from "./words";
+import { attentionColor, linkInput, linkKey, pullFacts, pullState, type LinkCounts } from "./words";
 
 const pullRequest = { number: 9, state: "open", checks: "passed", failed: 0, pending: 0 } as const;
 const look = (links?: Partial<LinkCounts>) =>
@@ -81,6 +81,20 @@ test("a pull request says what stands in its way first, and a merged one only th
   ]);
   expect(words({ state: "merged", conflict: true })).toEqual(["Merged"]);
   expect(words({ checks: { ...pull!.checks, summary: "none" }, review: "from-later" })).toEqual([]);
+});
+
+test("a pull request's state in a few words is what matters most about it", () => {
+  const [pull] = sampleLinks(0).pulls;
+  const passed = { ...pull!.checks, summary: "passed" as const };
+  const words = (fields: object) =>
+    pullState({ ...pull!, checks: passed, review: null, ...fields }).text;
+  expect(words({ state: "merged", conflict: true })).toBe("Merged");
+  expect(words({ checks: { ...passed, summary: "failed" }, conflict: true })).toBe("Checks failed");
+  expect(words({ conflict: true, ready: true })).toBe("Conflicts");
+  expect(words({ ready: true, reviewRequested: true })).toBe("Waits for your review");
+  expect(words({ ready: true })).toBe("Ready to merge");
+  expect(words({ state: "draft" })).toBe("Draft");
+  expect(words({})).toBe("Open");
 });
 
 test("a linked pull request is green only when it is ready to merge", () => {

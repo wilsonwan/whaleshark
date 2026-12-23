@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { FileActivity } from "./EditCards";
 import { TimelineEntry } from "./Items";
@@ -22,25 +23,28 @@ export const StepView = memo(function StepView({
   now,
   tight = row.tight,
   alone = false,
+  inWork = false,
   quiet = false,
   target = false,
-  last = false,
 }: RowLook & {
   row: StepRow;
   tight?: boolean;
   /** Whether it is all that its work line opens to. */
   alone?: boolean;
+  /** Whether it is one of the steps under a work line. */
+  inWork?: boolean;
   /** Whether a failed step starts closed. */
   quiet?: boolean;
   /** Marked as the place the person asked to go to. */
   target?: boolean;
-  /** Whether it is the newest message. */
-  last?: boolean;
 }) {
   const full = mode === "Full" || alone;
   if (row.kind === "files") {
     return (
-      <div data-seq={row.calls[0]!.seq} className={tight ? "-mt-3 min-w-0" : "min-w-0"}>
+      <div
+        data-seq={row.calls[0]!.seq}
+        className={cx("min-w-0", tight && "-mt-3", inWork && "work-step")}
+      >
         <FileActivity key={mode} calls={row.calls} full={full} quiet={quiet} />
       </div>
     );
@@ -57,12 +61,12 @@ export const StepView = memo(function StepView({
         key={item.kind === "thinking" ? String(reasoning) : item.kind === "tool" ? mode : item.id}
         item={item}
         tight={tight}
+        inWork={inWork}
         now={now}
         full={full}
         quiet={quiet}
         reasoning={reasoning}
         target={target}
-        last={last}
       />
     </>
   );
@@ -108,6 +112,7 @@ export const WorkView = memo(function WorkView({
           row={step}
           {...look}
           tight
+          inWork
           alone={open && steps.length === 1}
           quiet={!open}
         />

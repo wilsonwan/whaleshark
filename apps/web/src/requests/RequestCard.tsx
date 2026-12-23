@@ -255,15 +255,10 @@ function QuestionView({
   }));
   return (
     <div className="flex min-w-0 flex-col gap-2.5">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        {question.header ? (
-          <p className="text-small text-muted wrap-anywhere">{question.header}</p>
-        ) : null}
-        <p className="font-medium wrap-anywhere">
-          <span id={textId}>{question.text}</span>
-          {question.multiple ? <span className="font-normal text-muted"> Choose any</span> : null}
-        </p>
-      </div>
+      <p className="font-medium wrap-anywhere" title={question.header || undefined}>
+        <span id={textId}>{question.text}</span>
+        {question.multiple ? <span className="font-normal text-muted"> Choose any</span> : null}
+      </p>
       {options.length === 0 ? null : question.multiple ? (
         <CheckboxGroup
           aria-labelledby={textId}
@@ -345,7 +340,7 @@ function QuestionAsk({
     deliverOnceWritten();
   };
   return parts(
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-5 [--control:light-dark(var(--bg-sheet),var(--bg-fill-strong))]">
       {questions.map((question, index) => (
         <QuestionView
           key={index}
