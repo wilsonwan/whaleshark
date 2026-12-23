@@ -131,7 +131,7 @@ interface Link {
 /** What the server gave stays through an edit. A name taken from the host follows the host. */
 function identified(input: unknown, saved: MachineEntry | undefined): unknown {
   if (typeof input !== "object" || input === null) return input;
-  const { host, identityFile, expectedKeys } = input as Record<string, unknown>;
+  const { host, identityFile, expected } = input as Record<string, unknown>;
   const fromHost = typeof host === "string" ? connectionName(host) : "";
   const keeps = saved && saved.name !== connectionName(saved.host);
   return {
@@ -141,7 +141,7 @@ function identified(input: unknown, saved: MachineEntry | undefined): unknown {
     serverId: saved?.serverId,
     hostKeys: saved?.hostKeys,
     ownKey: identityFile ? undefined : saved?.ownKey,
-    expectedKeys: saved ? saved.expectedKeys : expectedKeys,
+    expected: saved ? saved.expected : expected,
   };
 }
 
@@ -307,10 +307,10 @@ export class MachineRegistry {
     if (!link.entry) return;
     const name = renamable && machineName ? connectionName(machineName) : link.entry.name;
     const icon = hasIcon ? machineIcon : link.entry.icon;
-    const isMet = !!link.entry.expectedKeys && !!link.connection.directory.server;
+    const isMet = !!link.entry.expected && !!link.connection.directory.server;
     if (name === link.entry.name && icon === link.entry.icon && !isMet) return;
-    const { icon: _before, expectedKeys, ...rest } = link.entry;
-    const entry = { ...rest, ...(expectedKeys && !isMet && { expectedKeys }) };
+    const { icon: _before, expected, ...rest } = link.entry;
+    const entry = { ...rest, ...(expected && !isMet && { expected }) };
     link.entry = { ...entry, name, ...(icon && { icon }) };
     this.#persist(this.#entries(), this.#current?.id);
   }

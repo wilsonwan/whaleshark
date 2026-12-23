@@ -1,15 +1,20 @@
 import {
   isMachineIcon,
+  listedComputerSchema,
   listedUserSchema,
   pinnedKeysSchema,
   serverIdSchema,
   type HostKey,
+  type ListedComputer,
   type MachineIcon,
 } from "@whaleshark/protocol";
 import { windowsIdentityMessage } from "../../../../packages/ssh-identity/windows";
 import { randomBytes } from "node:crypto";
 import { linux, type Platform } from "../platform";
 import { isIPv6 } from "node:net";
+
+const expectedSchema = listedComputerSchema.pick({ name: true, hostKeys: true });
+export type ExpectedComputer = Pick<ListedComputer, "name" | "hostKeys">;
 
 export interface MachineEntry {
   id: string;
@@ -28,10 +33,10 @@ export interface MachineEntry {
   /** Signs in with the app's own key, and without the person's SSH configuration. */
   ownKey?: true;
   /**
-   * The host keys the list gave for a computer the person signs in to by hand. Until it answered
-   * once, a computer that shows another key is refused.
+   * What the list says about a computer the person signs in to by hand. Until it answered once, a
+   * computer that shows another key is refused.
    */
-  expectedKeys?: HostKey[];
+  expected?: ExpectedComputer;
 }
 
 export const maxEntries = 32;
@@ -113,7 +118,7 @@ export function checkEntry(
     serverId,
     hostKeys,
     ownKey,
-    expectedKeys,
+    expected,
   } = given;
   if (typeof host !== "string" || host === "") {
     return { ok: false, field: "host", message: messages.hostEmpty };
@@ -171,9 +176,8 @@ export function checkEntry(
     return { ok: false, message: messages.notAnEntry };
   }
 
-  const expected =
-    expectedKeys === undefined ? undefined : pinnedKeysSchema.safeParse(expectedKeys);
-  if (expected?.success === false) return { ok: false, message: messages.notAnEntry };
+  const listed = expected === undefined ? undefined : expectedSchema.safeParse(expected);
+  if (listed?.success === false) return { ok: false, message: messages.notAnEntry };
 
   const entry: MachineEntry = {
     id: id === undefined ? makeId() : (id as string),
@@ -188,7 +192,7 @@ export function checkEntry(
   if (isServerId(serverId)) entry.serverId = serverId;
   if (pins) entry.hostKeys = pins.data;
   if (ownKey) entry.ownKey = true;
-  if (expected) entry.expectedKeys = expected.data;
+  if (listed) entry.expected = listed.data;
   return { ok: true, entry };
 }
 

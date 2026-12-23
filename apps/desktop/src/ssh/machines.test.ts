@@ -1400,14 +1400,15 @@ describe("joining a computer of the list", () => {
 
   test("by hand it keeps the keys to expect until the computer answered", async () => {
     const t = joining(access(false), {});
-    const saved = t.registry.save({ ...at, connectAtStart: true, expectedKeys: kiln.hostKeys });
+    const expected = { name: kiln.name, hostKeys: kiln.hostKeys };
+    const saved = t.registry.save({ ...at, connectAtStart: true, expected });
     if (!saved.ok) throw new Error(saved.message);
     const entry = () => t.store.read().data.machines[0];
-    expect(entry()).toMatchObject({ expectedKeys: kiln.hostKeys });
+    expect(entry()).toMatchObject({ expected });
     expect(entry()).not.toHaveProperty("hostKeys");
     expect(t.attempts).toEqual(["person"]);
     t.registry.save({ id: saved.id, ...at, connectAtStart: false });
-    expect(entry()).toMatchObject({ expectedKeys: kiln.hostKeys });
+    expect(entry()).toMatchObject({ expected });
     await connected(t, saved.id);
     const data = { name: "Kiln", serverId: kiln.id };
     const entities = [{ kind: "machine" as const, id: "m", seq: 1, data }];
@@ -1417,7 +1418,7 @@ describe("joining a computer of the list", () => {
       data: { epoch: "e1", previous: 0, seq: 1, entities },
     });
     expect(entry()).toMatchObject({ serverId: kiln.id });
-    expect(entry()).not.toHaveProperty("expectedKeys");
+    expect(entry()).not.toHaveProperty("expected");
   });
 
   test.each<Way>([{ state: "other-key" }, { state: "unreachable", message: "No answer." }])(

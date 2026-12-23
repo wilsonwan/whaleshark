@@ -101,7 +101,8 @@ test("Connect with access asks nothing", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
 });
 
-test("without access it says where to go, then shows the number, and ends with the answer", async () => {
+/** Asks for Kiln, until the server says that this device was let in. */
+async function letIn() {
   const { user, local, join } = await openConnections(
     [kiln],
     [{ state: "no-access" }, { state: "joined", id: "00000000000a" }],
@@ -135,6 +136,27 @@ test("without access it says where to go, then shows the number, and ends with t
       data: { request, letIn: true, done: [kiln.id], problems: [] },
     }),
   );
+  return { user, join, dialog };
+}
+
+test("No, stop connects to nothing and says what to undo", async () => {
+  const { user, join, dialog } = await letIn();
+  await user.click(await within(dialog).findByRole("button", { name: "No, stop" }));
+  await within(dialog).findByText(/remove this device under Kiln/);
+  expect(join).toHaveBeenCalledTimes(1);
+});
+
+test("without access it says where to go, then shows the number, asks for it, and connects", async () => {
+  const { user, join, dialog } = await letIn();
+  await within(dialog).findByText(/^Does the other device show \d{3} \d{3} too\?$/);
+  const yes = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Yes, connect" });
+  expect(document.activeElement?.closest("button")).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(join).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(yes.disabled).toBe(false), { timeout: 2000 });
+  await user.keyboard("{Enter}");
+  expect(join).toHaveBeenCalledTimes(1);
+  await user.click(yes);
   await within(dialog).findByText("Kiln is connected.");
   expect(join).toHaveBeenLastCalledWith(kiln, "let-in");
   await user.click(within(dialog).getByRole("button", { name: "Done" }));
@@ -164,7 +186,7 @@ test("the password goes the way of a connection made by hand, with the keys to e
     port,
     user: kiln.user,
     connectAtStart: true,
-    expectedKeys: kiln.hostKeys,
+    expected: { name: "Kiln", hostKeys: kiln.hostKeys },
   });
   expect(join.mock.calls.map(([, way]) => way)).toEqual(["try"]);
 });

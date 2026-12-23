@@ -23,7 +23,7 @@ export interface ServerApp {
   version: string;
 }
 
-export type NeedsPersonReason = "auth" | "host-key-unknown" | "host-key-changed";
+export type NeedsPersonReason = "auth" | "host-key-unknown" | "host-key-changed" | "not-listed";
 
 export const noMachine = { state: "no-machine", machine: null, socket: "" } as const;
 
@@ -143,7 +143,12 @@ function machineOf(value: unknown): string | undefined {
   return validMachine(message.machine) ? message.machine : undefined;
 }
 
-const needsPersonReasons: readonly unknown[] = ["auth", "host-key-unknown", "host-key-changed"];
+const needsPersonReasons: readonly unknown[] = [
+  "auth",
+  "host-key-unknown",
+  "host-key-changed",
+  "not-listed",
+];
 
 /** Reads a state from the bridge. Undefined when it is malformed. */
 export function readState(value: unknown): MachineState | undefined {

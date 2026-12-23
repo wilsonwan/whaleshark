@@ -1,5 +1,6 @@
 import {
   accessCommitment,
+  accessLifetimeMs,
   accessNumber,
   accessRandom,
   type AccessOpening,
@@ -52,6 +53,72 @@ const ended = (connecting: ReturnType<typeof connectTo>) =>
     return state;
   });
 
+const numbered = (connecting: ReturnType<typeof connectTo>) =>
+  vi.waitFor(() => expect(connecting.state()).toHaveProperty("number"));
+
+/** A request whose carrying server says by itself that this device was let in. */
+async function letInByServer(done = [kiln.id]) {
+  const t = setup();
+  const link = t.add(lathe, t.carrying);
+  const connecting = t.connect();
+  await t.asked();
+  t.offer(link);
+  await numbered(connecting);
+  t.end(link, { letIn: true, done });
+  return { ...t, link, connecting, onlyTried: () => t.join.mock.calls.map(([, way]) => way) };
+}
+
+test("a server that says let in by itself connects to nothing while the person says no", async () => {
+  const { connecting, onlyTried } = await letInByServer();
+  expect(connecting.state()).toMatchObject({ step: "comparing" });
+  connecting.compared(false);
+  connecting.compared(true);
+  expect(await ended(connecting)).toMatchObject({ end: "not-same", waiting: ["Kiln"] });
+  expect(onlyTried()).toEqual(["try"]);
+});
+
+test("let in before a number was shown is ignored", async () => {
+  const { connect, add, carrying, asked, end, join } = setup();
+  const link = add(lathe, carrying);
+  const connecting = connect();
+  await asked();
+  end(link, { letIn: true, done: [kiln.id] });
+  connecting.compared(true);
+  expect(connecting.state()).toMatchObject({ step: "asking" });
+  expect(join).toHaveBeenCalledTimes(1);
+});
+
+test("let in at a computer that was not asked for asks nothing and connects to nothing", async () => {
+  const { connecting, onlyTried } = await letInByServer([press.id]);
+  connecting.compared(true);
+  expect(await ended(connecting)).toMatchObject({
+    end: "problems",
+    connected: [],
+    problems: [{ name: "Kiln", problem: "not-connected" }],
+  });
+  expect(onlyTried()).toEqual(["try"]);
+});
+
+test("closing, a lost connection and five minutes without an answer connect to nothing", async () => {
+  const lost = await letInByServer();
+  lost.drop(lost.link);
+  expect(await ended(lost.connecting)).toMatchObject({ end: "lost" });
+  const closed = await letInByServer();
+  closed.connecting.close();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const late = await letInByServer();
+    await vi.advanceTimersByTimeAsync(accessLifetimeMs);
+    expect(late.connecting.state()).toMatchObject({ step: "ended", end: "expired" });
+    for (const { connecting, onlyTried } of [lost, closed, late]) {
+      connecting.compared(true);
+      expect(onlyTried()).toEqual(["try"]);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("connects without a question where this device has access", async () => {
   const { connect, joined, add, carrying, of } = setup({
     Kiln: [{ state: "joined", id: "m1" }],
@@ -84,6 +151,10 @@ test("opens only after another device gave its value, and keeps to the first one
   });
   expect(connecting.state()).toMatchObject({ number: await accessNumber(opened.opening, value) });
   end(link, { letIn: true, done: [kiln.id] });
+  const number = await accessNumber(opened.opening, value);
+  expect(connecting.state()).toMatchObject({ step: "comparing", number, waiting: ["Kiln"] });
+  expect(join).toHaveBeenCalledTimes(1);
+  connecting.compared(true);
   expect(await ended(connecting)).toMatchObject({ end: "connected", connected: ["Kiln"] });
   expect(join.mock.calls.map(([, way]) => way)).toEqual(["try", "let-in"]);
 });
@@ -102,23 +173,27 @@ test("hears another device that answers before the server's reply to the request
 });
 
 test("says by name what the other device could not do", async () => {
-  const { connect, add, carrying, asked, offer, end } = setup({
+  const { connect, add, carrying, asked, offer, end, join } = setup({
     Kiln: [noAccess, { state: "joined", id: "m1" }],
   });
   const link = add(lathe, carrying);
   const connecting = connect([kiln, press]);
   await asked();
   offer(link);
+  await numbered(connecting);
   end(link, {
     letIn: true,
-    done: [kiln.id],
+    done: [kiln.id, lathe.id],
     problems: [{ id: press.id, reason: "failed" }],
   });
+  expect(connecting.state()).toMatchObject({ step: "comparing", waiting: ["Kiln"] });
+  connecting.compared(true);
   expect(await ended(connecting)).toMatchObject({
     end: "problems",
     connected: ["Kiln"],
     problems: [{ name: "Press", problem: "not-let-in" }],
   });
+  expect(join.mock.calls.slice(2)).toEqual([[kiln, "let-in"]]);
 });
 
 test("another host key, and a computer that does not answer, are said and not asked for", async () => {

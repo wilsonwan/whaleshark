@@ -75,7 +75,7 @@ export function ConnectionDialog({
     if (!store || !entry || saving) return;
     setSaving(true);
     const result = await store.desktop.save(
-      listed ? { ...entry, expectedKeys: listed.hostKeys } : entry,
+      listed ? { ...entry, expected: { name: listed.name, hostKeys: listed.hostKeys } } : entry,
     );
     setSaving(false);
     if (result.ok) {

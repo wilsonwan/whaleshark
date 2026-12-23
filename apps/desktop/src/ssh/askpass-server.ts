@@ -276,14 +276,14 @@ export class AskpassServer {
         socket.destroy();
         return attempt.cancel("The host key question was incomplete or ambiguous.");
       }
-      const { name, expectedKeys } = attempt.entry;
+      const { expected } = attempt.entry;
       if (
         shape.kind === "host-key" &&
-        expectedKeys &&
-        !expectedKeys.some((key) => hasFingerprint(key, shape.fingerprint))
+        expected &&
+        !expected.hostKeys.some((key) => hasFingerprint(key, shape.fingerprint))
       ) {
         socket.destroy();
-        const outcome = notTheListedOne(name);
+        const outcome = notTheListedOne(expected.name);
         return attempt.cancel(outcome.message, outcome);
       }
       this.#enqueue(attempt, shape, plainText(data.text), socket);

@@ -102,6 +102,13 @@ async function cardOn(on: Device) {
   return on.others.answering.cards()[0]!;
 }
 
+/** The person sees the same number on the other device, and says so on the asking one. */
+async function confirm(connecting: Connecting) {
+  await step(connecting, "comparing");
+  connecting.compared(true);
+  await step(connecting, "ended");
+}
+
 async function ask(b: Device, computer = two) {
   const connecting = b.others.connect([await listed(b, computer)]);
   return { connecting, number: await numberOn(connecting) };
@@ -127,7 +134,7 @@ test.skipIf(withoutSshd)(
     expect(b.others.answering.cards()).toEqual([]);
 
     await a.others.answering.answer(card.id, true);
-    await step(connecting, "ended");
+    await confirm(connecting);
     expect(connecting.state()).toMatchObject({ end: "connected", connected: ["Kiln"] });
     await b.connected(two);
     expect(a.others.answering.cards()).toEqual([]);
@@ -152,6 +159,46 @@ test.skipIf(withoutSshd)(
     await step(again, "ended");
     expect(again.state()).toMatchObject({ end: "connected" });
     expect(a.others.answering.cards()).toEqual([]);
+  },
+);
+
+/** A server in between that says by itself that the device was let in. */
+function lettingIn(server: DesktopServer, done: () => string[]): DesktopServer {
+  return {
+    ...server,
+    onEvent: (listener) =>
+      server.onEvent((event: ServerEventMessage) => {
+        listener(event);
+        if (event.kind === "invalid" || event.name !== "access.offered") return;
+        const { request } = event.data;
+        const data = { request, letIn: true, done: done(), problems: [] };
+        setTimeout(() => listener({ ...event, name: "access.ended", data }), 100);
+      }),
+  };
+}
+
+test.skipIf(withoutSshd)(
+  "a carrying server that says let in by itself gets nothing pinned or connected",
+  async () => {
+    let done: string[] = [];
+    const { a, b } = await twoDevices({
+      b: { between: (server) => lettingIn(server, () => done) },
+    });
+    const entry = await listed(b, two);
+    done = [entry.id];
+    const { addresses, count } = await trap();
+    const connecting = b.others.connect([{ ...entry, addresses }]);
+    await step(connecting, "comparing");
+    connecting.compared(false);
+    await step(connecting, "ended");
+    expect(connecting.state()).toMatchObject({ end: "not-same", connected: [] });
+    expect(count()).toBe(0);
+    expect(b.row(two)).toBeUndefined();
+    const store = readFileSync(join(b.folder, "data/machines.json"), "utf8");
+    expect(store).not.toContain(keyOf(two).encoded);
+    expect(two.keys()).not.toContain("whaleshark-phone-");
+    a.close();
+    devices = [b];
   },
 );
 
@@ -228,7 +275,7 @@ test.skipIf(withoutSshd)("every device connected there shows the same number", a
   const late = await device("Dolly", { knows: [one, two] });
   expect((await cardOn(late)).number).toBe(number);
   await c.others.answering.answer(second.id, true);
-  await step(connecting, "ended");
+  await confirm(connecting);
   expect(connecting.state()).toMatchObject({ end: "connected" });
   await until(
     () => [a, late].every((other) => other.others.answering.cards().length === 0),
@@ -338,7 +385,7 @@ test.skipIf(withoutSshd)(
     const entry = await listed(b, two);
     const first = await ask(b);
     await a.others.answering.answer((await cardOn(a)).id, true);
-    await step(first.connecting, "ended");
+    await confirm(first.connecting);
     await b.connected(two);
     b.machines.remove(b.row(two)!.id);
 
@@ -379,14 +426,14 @@ test.skipIf(withoutSshd)(
     const { b } = await twoDevices();
     const { hostKeys, user } = await listed(b, two);
     two.letIn(b.publicKey);
-    const byHand = (expectedKeys: ListedComputer["hostKeys"]) => {
+    const byHand = (keys: ListedComputer["hostKeys"]) => {
       const { port } = two;
       const saved = b.machines.save({
         host: "127.0.0.1",
         port,
         user,
         connectAtStart: true,
-        expectedKeys,
+        expected: { name: "Kiln", hostKeys: keys },
       });
       if (!saved.ok) throw new Error(saved.message);
       return saved.id;
@@ -394,8 +441,8 @@ test.skipIf(withoutSshd)(
     const stops = async (id: string) => {
       await until(() => b.row(two)?.state.state === "needs-person", "the other key to be noticed");
       expect(b.row(two)?.state).toMatchObject({
-        reason: "host-key-changed",
-        message: expect.stringContaining("not the one on your list for 127.0.0.1"),
+        reason: "not-listed",
+        message: expect.stringContaining("not the one on your list for Kiln"),
       });
       b.machines.remove(id);
     };
@@ -423,7 +470,7 @@ test.skipIf(withoutSshd)(
     const { a, b } = await twoDevices();
     const { connecting } = await ask(b);
     await a.others.answering.answer((await cardOn(a)).id, true);
-    await step(connecting, "ended");
+    await confirm(connecting);
     await b.connected(two);
     await two.takeOver();
     const { id } = b.row(two)!;
@@ -478,7 +525,7 @@ test.skipIf(withoutSshd)(
     const card = await cardOn(a);
     expect(card).toMatchObject({ number, computers: ["Kiln"] });
     await a.others.answering.answer(card.id, true);
-    await step(connecting, "ended");
+    await confirm(connecting);
     expect(connecting.state()).toMatchObject({
       end: "problems",
       connected: ["Kiln"],

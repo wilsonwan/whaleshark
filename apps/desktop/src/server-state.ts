@@ -36,7 +36,8 @@ export type StateBody =
   /** No attempt is made until the person asks for one. */
   | {
       state: "needs-person";
-      reason: "auth" | "host-key-unknown" | "host-key-changed";
+      /** `not-listed`: it is another computer than the one on the person's list. */
+      reason: "auth" | "host-key-unknown" | "host-key-changed" | "not-listed";
       message: string;
     }
   /**

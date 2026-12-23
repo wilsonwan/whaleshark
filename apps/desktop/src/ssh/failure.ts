@@ -117,7 +117,7 @@ const otherKey = (name: string): Classified => ({
 /** The computer at an address the person signs in to by hand is not the one on their list. */
 export const notTheListedOne = (name: string) => ({
   state: "needs-person" as const,
-  reason: "host-key-changed" as const,
+  reason: "not-listed" as const,
   message: `The key that this computer shows is not the one on your list for ${name}. It can be another computer, or ${name} was set up anew. Whaleshark will not connect to it.`,
 });
 

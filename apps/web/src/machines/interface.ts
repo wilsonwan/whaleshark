@@ -3,7 +3,6 @@ import {
   isMachineIcon,
   methods as protocol,
   serverIdSchema,
-  type HostKey,
   type ListedComputer,
   type MachineIcon,
   type Params,
@@ -52,7 +51,7 @@ export interface MachineEntryInput {
   identityFile?: string;
   connectAtStart: boolean;
   /** For a computer of the list. One that shows another host key is refused. Older apps ignore it. */
-  expectedKeys?: HostKey[];
+  expected?: Pick<ListedComputer, "name" | "hostKeys">;
 }
 
 export const entryFields = ["host", "user", "port", "identityFile"] as const;

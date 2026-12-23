@@ -1,5 +1,6 @@
 import {
   accessCommitment,
+  accessLifetimeMs,
   accessNumber,
   accessRandom,
   type AccessOpening,
@@ -28,6 +29,11 @@ export type ConnectStep =
   | { step: "trying" | "connecting" }
   /** The number is there once another device answers the exchange. */
   | { step: "asking"; number?: string }
+  /**
+   * A server says that this device was let in. Only the person can tell whether that came from the
+   * device they pressed it on, so nothing is trusted before they compared the number here too.
+   */
+  | { step: "comparing"; number: string }
   | {
       step: "ended";
       end:
@@ -35,6 +41,8 @@ export type ConnectStep =
         /** Nothing is left to ask for. The problems say why. */
         | "problems"
         | "refused"
+        /** The person saw another number on the other device, or none. */
+        | "not-same"
         | "expired"
         /** The connections that carried the request are gone. */
         | "lost"
@@ -54,6 +62,8 @@ export type ConnectState = ConnectStep & {
 export interface Connecting {
   state(this: void): ConnectState;
   subscribe(this: void, listener: () => void): () => void;
+  /** The person's answer while `comparing`. */
+  compared(this: void, isSame: boolean): void;
   close(this: void): void;
 }
 
@@ -65,7 +75,7 @@ export interface AskingOptions {
 
 /**
  * Connects to computers of the list: at once to one that this device knows and gets in at, and to any
- * other by asking the devices that are connected there, so that the person compares a number first.
+ * other by asking the devices that are connected there, so that the person compares a number on both first.
  */
 export function connectTo(
   computers: readonly ListedComputer[],
@@ -145,9 +155,12 @@ export function connectTo(
     const fullServers = new Set<Link>();
     let value: string | undefined;
     let isOver = false;
+    let compared: ((isSame: boolean) => void) | undefined;
+    let stopComparing = () => {};
     const stops = [links.onChange(look), links.onAsked(hear)];
 
     function stop(except?: Link) {
+      stopComparing();
       isOver = true;
       for (const one of stops) one();
       for (const [link, id] of carriers)
@@ -215,6 +228,8 @@ export function connectTo(
         return;
       }
       const { letIn, done, problems } = event.data;
+      const number = state.step === "asking" ? state.number : undefined;
+      if (letIn && number === undefined) return;
       if (letIn === undefined) {
         carriers.delete(link);
         if (carriers.size) return;
@@ -239,12 +254,38 @@ export function connectTo(
         );
       const opened = asked.filter(({ id }) => done.includes(id));
       left = opened;
-      show({ step: "connecting" }, { problems: [...state.problems, ...named] });
-      void join(opened, "let-in").then(end);
+      const more = { problems: [...state.problems, ...named] };
+      if (!opened.length || number === undefined) return end(more);
+      compare(link, (isSame) => {
+        if (!isSame) return show({ step: "ended", end: "not-same" });
+        show({ step: "connecting" });
+        void join(opened, "let-in").then(end);
+      });
+      show({ step: "comparing", number }, more);
+    }
+
+    function compare(link: Link, then: (isSame: boolean) => void) {
+      const giveUp = (end: "expired" | "lost") => {
+        stopComparing();
+        show({ step: "ended", end });
+      };
+      const timer = setTimeout(() => giveUp("expired"), accessLifetimeMs);
+      const stopLinks = links.onChange(() => {
+        if (!links.all().includes(link)) giveUp("lost");
+      });
+      stopComparing = () => {
+        compared = undefined;
+        clearTimeout(timer);
+        stopLinks();
+      };
+      compared = (isSame) => {
+        stopComparing();
+        then(isSame);
+      };
     }
 
     look();
-    return { stop };
+    return { stop, compared: (isSame: boolean) => compared?.(isSame) };
   }
 
   void begin();
@@ -257,6 +298,7 @@ export function connectTo(
         listeners.delete(listener);
       };
     },
+    compared: (isSame) => request?.compared(isSame),
     close() {
       if (isClosed) return;
       isClosed = true;

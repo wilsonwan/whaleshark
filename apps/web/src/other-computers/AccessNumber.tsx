@@ -1,4 +1,5 @@
-const grouped = (number: string) => `${number.slice(0, 3)} ${number.slice(3)}`;
+/** The number as a person reads it, in two halves. */
+export const grouped = (number: string) => `${number.slice(0, 3)} ${number.slice(3)}`;
 
 /** The number that a person compares on two devices. */
 export function AccessNumber({ number, className }: { number: string; className: string }) {

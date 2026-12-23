@@ -1,14 +1,12 @@
 import { MonitorSmartphone } from "lucide-react";
-import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
 import { NeedsYouCard } from "../ui/NeedsYouCard";
 import { AccessNumber } from "./AccessNumber";
 import type { AccessCard } from "./answering";
 import { useAccessCards, useOtherComputers } from "./context";
+import { usePastStrayPress } from "./stray-press";
 import { namesText } from "./words";
-
-const strayPressMs = 1000;
 
 /** The devices that ask to be let in, over whatever the window shows. */
 export function AccessCards() {
@@ -26,11 +24,7 @@ export function AccessCards() {
 
 function Card({ card: { id, name, number, computers, step, problems } }: { card: AccessCard }) {
   const answering = useOtherComputers()?.answering;
-  const [isReady, setReady] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(true), strayPressMs);
-    return () => clearTimeout(timer);
-  }, []);
+  const isReady = usePastStrayPress();
   const there = namesText(computers);
   const isWaiting = step === "letting-in" || !isReady;
   return (

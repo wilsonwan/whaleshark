@@ -178,14 +178,17 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
       }
       if (entry.hostKeys && !trust)
         return refuse("host-keys", "Whaleshark could not write its files for this connection.");
-      const { expectedKeys } = entry;
-      if (expectedKeys) {
+      const { expected } = entry;
+      if (expected) {
         const known = (await deps.knownKeys?.(entry)) ?? [];
-        if (known.length && !known.some((key) => expectedKeys.some((one) => sameHostKey(one, key))))
+        if (
+          known.length &&
+          !known.some((key) => expected.hostKeys.some((one) => sameHostKey(one, key)))
+        )
           return {
             ok: false,
-            classification: "host-key-changed",
-            outcome: notTheListedOne(entry.name),
+            classification: "not-listed",
+            outcome: notTheListedOne(expected.name),
           };
       }
       const command = sshArguments(entry, control.path, {
@@ -344,7 +347,7 @@ class Run implements Carrier {
       this.#signIn = transport.signIn?.(
         (paused) => this.#pause(paused),
         (message, outcome) =>
-          outcome ? this.#fail("host-key-changed", outcome) : this.#needsPerson(message),
+          outcome ? this.#fail("not-listed", outcome) : this.#needsPerson(message),
       );
     }
     void this.#start(previous, kind);

@@ -3,14 +3,15 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
-import { AccessNumber } from "./AccessNumber";
+import { AccessNumber, grouped } from "./AccessNumber";
 import type { Connecting, ConnectState } from "./asking";
 import { useOtherComputers } from "./context";
-import { namesText, problemText } from "./words";
+import { usePastStrayPress } from "./stray-press";
+import { namesText, notSameText, problemText } from "./words";
 
 type Ending = Extract<ConnectState, { step: "ended" }>["end"];
 
-const endings: Record<Exclude<Ending, "connected" | "problems">, string> = {
+const endings: Record<Exclude<Ending, "connected" | "problems" | "not-same">, string> = {
   refused: "The other device did not let this one in.",
   expired: "Nobody answered. A request ends after five minutes.",
   lost: "The request could not be passed on. Ask again in a moment.",
@@ -107,8 +108,12 @@ function Steps({
                 {hasAsked.current ? "Ask again" : "Try again"}
               </Button>
             </>
+          ) : state.step === "comparing" ? (
+            <SameNumber key="same" onAnswer={connecting.compared} />
           ) : (
-            <Button onClick={onClose}>Cancel</Button>
+            <Button key="cancel" onClick={onClose}>
+              Cancel
+            </Button>
           )}
         </>
       }
@@ -132,6 +137,31 @@ function Steps({
   );
 }
 
+function SameNumber({ onAnswer }: { onAnswer: (isSame: boolean) => void }) {
+  const isReady = usePastStrayPress();
+  return (
+    <>
+      <Button onClick={() => onAnswer(false)}>No, stop</Button>
+      <Button variant="primary" disabled={!isReady} onClick={() => onAnswer(true)}>
+        Yes, connect
+      </Button>
+    </>
+  );
+}
+
+/** It takes the focus itself, so that Enter alone answers nothing. */
+function Question({ number, there }: { number: string; there: string }) {
+  const question = useRef<HTMLDivElement>(null);
+  useEffect(() => question.current?.focus(), []);
+  return (
+    <div ref={question} tabIndex={-1} role="status" className="flex flex-col gap-3 outline-none">
+      <AccessNumber number={number} className="" />
+      <p className="font-medium">Does the other device show {grouped(number)} too?</p>
+      <p>If it does, this device connects to {there}.</p>
+    </div>
+  );
+}
+
 function Step({ state }: { state: ConnectState }): ReactNode {
   const waiting = namesText(state.waiting);
   const connected = state.connected.length
@@ -139,9 +169,10 @@ function Step({ state }: { state: ConnectState }): ReactNode {
     : "";
   switch (state.step) {
     case "trying":
-      return <p role="status">Connecting to {waiting}…</p>;
     case "connecting":
-      return <p role="status">This device was let in. Connecting to {waiting}…</p>;
+      return <p role="status">Connecting to {waiting}…</p>;
+    case "comparing":
+      return <Question number={state.number} there={waiting} />;
     case "asking":
       return (
         <>
@@ -160,7 +191,12 @@ function Step({ state }: { state: ConnectState }): ReactNode {
         </>
       );
     case "ended": {
-      const text = state.end === "connected" || state.end === "problems" ? "" : endings[state.end];
+      const text =
+        state.end === "connected" || state.end === "problems"
+          ? ""
+          : state.end === "not-same"
+            ? notSameText(state.waiting)
+            : endings[state.end];
       return (
         <>
           {connected ? <p role="status">{connected}</p> : null}

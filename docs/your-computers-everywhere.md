@@ -18,13 +18,19 @@ not use yet. Nothing connects before you ask for it.
 2. If not, the app asks you to open Whaleshark on a device that is connected to that computer.
 3. That device shows a card with the name of the one that asks, and a number. Both show the same
    number.
-4. Press **Let in** there. The first device connects by itself.
+4. Press **Let in** there if the numbers are the same.
+5. The first device asks too: does the other device show the same number? Press **Yes, connect** if it
+   does.
 
 **Connect all** does this for all of them with one number and one card. If the device that lets you in
 is not connected to one of them, the app says which one is left.
 
 Press **Let in** only if you asked for it yourself and the number is the same. A device that is let in
 can do everything on that computer that you can.
+
+If the numbers differ, or the other device shows none, press **No, stop**. Nothing connects. If you
+pressed **Let in** already, open **Connections** on that device and remove the first one under the
+computer.
 
 A request ends after five minutes. Then press **Ask again**.
 
@@ -61,7 +67,7 @@ server on one of them.
 ## When another computer answers
 
 Each computer has host keys, which prove that it is the right one. This device trusts a computer's keys
-after you compared the number, or when it knew them already. A change on the list does not change what
+after you compared the number on both devices, or when it knew them already. A change on the list does not change what
 this device trusts.
 
 If a computer shows another key, the app says so and does not connect. If you set the computer up anew,

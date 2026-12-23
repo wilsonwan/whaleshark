@@ -286,6 +286,16 @@ describe("a connection's actions", () => {
   });
 });
 
+test("another computer than the one on the list is said in its row, without a way on", async () => {
+  const message = "The key that this computer shows is not the one on your list for Kiln.";
+  const state = sshState(forgeId, { state: "needs-person", reason: "not-listed", message });
+  const { user } = await renderDesktop([localSummary(), sshSummary(forgeId, "Forge", state)]);
+  const forge = row(await openPage(user), "Forge");
+  expect(forge.getByRole("alert").textContent).toBe(message);
+  expect(forge.queryByRole("button", { name: "Connect" })).toBeNull();
+  expect(forge.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
 describe("SSH questions", () => {
   const id = "a".repeat(32);
   const base = { id, machine: forgeId, text: "<b>Untrusted</b>" };

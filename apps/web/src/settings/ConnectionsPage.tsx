@@ -127,6 +127,7 @@ function MachineRow({
   const { app, carriedServer, linux } = useDesktop();
   const { entry, state, summary } = row;
   const way = wayTo(row);
+  const notListed = state.state === "needs-person" && state.reason === "not-listed";
   const goingOn = !!useLinux(row.local ? linux : undefined).setup;
   const server = serverOf(state);
   const message = messageOf(state);
@@ -134,9 +135,11 @@ function MachineRow({
   const [expanded, expand] = useState(false);
   const details = useId();
   const connected = state.state === "connected";
-  const connects = entry && (!row.active || state.state === "needs-person");
+  const connects = entry && !notListed && (!row.active || state.state === "needs-person");
   const triesAgain =
-    !connects && (entry ? row.active && tryAgainStates.has(state.state) : !connected && !goingOn);
+    !connects &&
+    !notListed &&
+    (entry ? row.active && tryAgainStates.has(state.state) : !connected && !goingOn);
   return (
     <div aria-label={row.name} role="group" className="flex flex-col">
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-3.5 py-1.5">
@@ -227,7 +230,15 @@ function MachineRow({
       ) : null}
       <div className="flex flex-col gap-1 pr-3.5 pb-1.5 pl-9.5 not-has-[button,p]:hidden">
         {message && failed ? (
-          <p className="text-small whitespace-pre-line text-muted wrap-anywhere">{message}</p>
+          <p
+            role={notListed ? "alert" : undefined}
+            className={cx(
+              "text-small whitespace-pre-line wrap-anywhere",
+              notListed ? "text-error" : "text-muted",
+            )}
+          >
+            {message}
+          </p>
         ) : null}
         {expanded ? null : <InStepProblem computer={row.id} />}
         {row.awakeProblem && (
@@ -236,7 +247,7 @@ function MachineRow({
           </p>
         )}
         {connected ? null : <LinuxHere state={state} />}
-        <ServerSetup state={state} row brief={connected && !expanded} />
+        {notListed ? null : <ServerSetup state={state} row brief={connected && !expanded} />}
         <SetupMessage id={row.id} />
       </div>
     </div>

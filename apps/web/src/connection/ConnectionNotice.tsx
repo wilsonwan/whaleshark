@@ -131,7 +131,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
       (text &&
         !inLinux &&
         (state.state === "not-installed" ||
-          state.state === "needs-person" ||
+          (state.state === "needs-person" && state.reason !== "not-listed") ||
           state.state === "unavailable" ||
           state.state === "connecting")) ? (
         <ServerSetup state={state} />
@@ -228,7 +228,7 @@ function ConnectionDetails({
         <>
           <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
           {text.advice ? <p className="text-muted">{text.advice}</p> : null}
-          <Retry id={state.machine} needsPerson />
+          {state.reason === "not-listed" ? null : <Retry id={state.machine} needsPerson />}
         </>
       );
     case "not-installed":
