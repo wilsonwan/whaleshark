@@ -78,7 +78,8 @@ password of the Linux computer. Nothing shows while you type.
 2. Type the address under **Host** and the user name under **User**. Leave **Port** and
    **Identity file** empty.
 3. Press **Save**.
-4. If the app shows **New host key**, compare the fingerprint, then press **Trust and connect**.
+4. If the app shows **First connection**, open **How to check** and compare the fingerprint, then press
+   **Trust and connect**.
 5. If the server is not there yet, press **Install the server** and confirm.
 
 If it says **This build of the app carries no server release**,

@@ -589,6 +589,16 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     val latestStarter = rememberUpdatedState(starter)
                     val gettingStarted by rememberUpdatedState(showsGettingStarted(all))
+                    val added = about?.let { key(it.entry.id) { it.projectNames() } }.orEmpty()
+                    LaunchedEffect(gettingStarted, start?.step, pages, added.isEmpty()) {
+                        if (
+                            gettingStarted &&
+                                start?.step == StartStep.PROJECT &&
+                                pages.lastOrNull() == "projects" &&
+                                added.isNotEmpty()
+                        )
+                            pages = emptyList()
+                    }
                     val refreshAll =
                         Refresh(homeRefresh.going) {
                             homeRefresh.start(all) { connect(it.entry) }
@@ -672,6 +682,9 @@ internal fun ShellScreen(shell: Shell) {
                                 opening = pending != null,
                                 notice = {
                                     MeetingNotices(all)
+                                    for (added in all) key(added.entry.id) {
+                                        InstallNotice(added, dialogs)
+                                    }
                                     if (activity != null)
                                         SharedLine((activity.application as WhalesharkApp).sharing)
                                     if (activity != null)

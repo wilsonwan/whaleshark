@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
@@ -143,7 +142,7 @@ internal val LocalStart = staticCompositionLocalOf { StartSetting() }
 internal fun readyFirst(agents: List<Agent>) = agents.sortedBy { !it.isReady }
 
 @Composable
-private fun Machine.projectNames(): List<String> =
+internal fun Machine.projectNames(): List<String> =
     directory().entities.values.mapNotNull { (it.data as? EntityData.Project)?.name }
 
 /**
@@ -197,6 +196,7 @@ internal fun GettingStarted(
     val connection = state as? MachineState.Connected
     val agents = machine?.sessions?.agents
     LaunchedEffect(connection, agents) { if (connection != null) agents?.refresh(connection) }
+    val computer = machine?.server?.let { key(it) { it.view() } }
     val setups = machine?.sessions?.setups
     RetainedEffect(setups) {
         setups?.open()
@@ -262,40 +262,42 @@ internal fun GettingStarted(
                 PhoneGuideLink()
             }
         StartStep.AGENTS ->
-            StepPage(
-                step,
-                "Check your agents",
-                AnnotatedString(
-                    when {
-                        (state as? MachineState.NotInstalled)?.reason ==
-                            NotInstalledReason.Missing ->
-                            "First, Whaleshark has to be installed on ${machine.name}. Open the connection and press Install the server."
-                        connection == null -> notConnected(machine?.name.orEmpty(), state)
-                        listed == null -> "Checking…"
-                        listed.isEmpty() -> "No agents on ${machine.name}."
-                        ready ->
-                            "These are on ${machine.name}. One that is ready is enough to start."
-                        else -> "Set up one of these on ${machine.name} to start."
-                    }
-                ),
-                {
-                    if (connection == null)
-                        MainAction("Open the connection", "start-connection") {
-                            open("connection", shown)
+            if (machine?.server != null && computer != null && computer.installsNext(state))
+                InstallPage(step, machine.name, machine.server, computer) {
+                    open("connection", shown)
+                }
+            else
+                StepPage(
+                    step,
+                    "Check your agents",
+                    AnnotatedString(
+                        when {
+                            connection == null -> notConnected(machine?.name.orEmpty(), state)
+                            listed == null -> "Checking…"
+                            listed.isEmpty() -> "No agents on ${machine.name}."
+                            ready ->
+                                "These are on ${machine.name}. One that is ready is enough to start."
+                            else -> "Set up one of these on ${machine.name} to start."
                         }
-                    else MainAction("Continue", "start-next", enabled = ready) { go(1) }
-                },
-            ) {
-                val sessions = machine?.sessions
-                if (sessions != null && connection != null)
-                    for (agent in listed.orEmpty()) key(agent.id) {
-                        AgentLine(sessions, agent, connection)
-                    }
-                if (connection != null)
-                    Action("Default for new sessions", "start-default", look = Look.TONAL) {
-                        open("new-sessions", shown)
-                    }
-            }
+                    ),
+                    {
+                        if (connection == null)
+                            MainAction("Open the connection", "start-connection") {
+                                open("connection", shown)
+                            }
+                        else MainAction("Continue", "start-next", enabled = ready) { go(1) }
+                    },
+                ) {
+                    val sessions = machine?.sessions
+                    if (sessions != null && connection != null)
+                        for (agent in listed.orEmpty()) key(agent.id) {
+                            AgentLine(sessions, agent, connection)
+                        }
+                    if (connection != null)
+                        Action("Default for new sessions", "start-default", look = Look.TONAL) {
+                            open("new-sessions", shown)
+                        }
+                }
         StartStep.PERMISSIONS -> {
             val scroll = rememberScrollState()
             StepPage(
@@ -352,6 +354,7 @@ internal fun GettingStarted(
                     if (connection == null || reading != null && !signedIn)
                         QuietAction("Skip", "start-skip") { go(1) }
                 },
+                later = connection != null && (reading == null || signedIn),
             ) {
                 if (connection != null)
                     GitHubAccount(machine.name.marked(), reading, gitHub?.offered == true)
@@ -418,7 +421,7 @@ internal fun GettingStarted(
 }
 
 @Composable
-private fun MainAction(
+internal fun MainAction(
     text: String,
     tag: String,
     icon: ImageVector? = null,
@@ -436,7 +439,7 @@ private fun MainAction(
     )
 
 @Composable
-private fun QuietAction(text: String, tag: String, onClick: () -> Unit) =
+internal fun QuietAction(text: String, tag: String, onClick: () -> Unit) =
     TextButton(
         onClick,
         Modifier.heightIn(min = touchTarget).testTag(tag),
@@ -449,7 +452,7 @@ private fun QuietAction(text: String, tag: String, onClick: () -> Unit) =
     }
 
 @Composable
-private fun StepPage(
+internal fun StepPage(
     step: StartStep,
     title: String,
     text: AnnotatedString,

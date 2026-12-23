@@ -72,8 +72,9 @@ sealed interface SetupState {
         val canRollback
             get() = attempt?.state is MachineState.Connected
 
-        val warning
-            get() = if (canInstall) "Installing can replace an existing service." else null
+        /** True when an install takes the place of a Whaleshark server that is set up there. */
+        val replaces
+            get() = canInstall && (facts.service || attempt?.state is MachineState.Connected)
     }
 }
 

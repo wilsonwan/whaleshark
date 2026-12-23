@@ -1572,7 +1572,14 @@ const setupProviders = {
     },
     { agent: "pi", action: "remove", id: "studio" },
   ],
-  result: [{ providers: [{ id: "studio", account: false, apiKey: true, removable: true }] }],
+  result: [
+    {
+      providers: [
+        { id: "studio", account: false, apiKey: true, removable: true },
+        { id: "mistral", name: "Mistral", account: false, apiKey: true, removable: false },
+      ],
+    },
+  ],
 };
 const setupStart = {
   params: [

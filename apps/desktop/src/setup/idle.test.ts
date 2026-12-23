@@ -364,7 +364,7 @@ async function remoteSetup(windows = false) {
     return advance();
   }
   const facts =
-    "os=Linux\narch=x86_64\nlibc=glibc 2.28\nsystemd=yes\nlinger=yes\nfetch=curl\npackages=apt\ntools=sha256sum tar gzip\nfree=900000\ncurrent=1.0.0\n";
+    "os=Linux\narch=x86_64\nlibc=glibc 2.28\nsystemd=yes\nlinger=yes\nfetch=curl\npackages=apt\ntools=sha256sum tar gzip\nfree=900000\ncurrent=1.0.0\nservice=yes\n";
   const probe = setup.invoke("probe", entry.id, "background");
   await advance();
   await reply();

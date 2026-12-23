@@ -159,7 +159,7 @@ class MachineSetupTest : SetupFixture() {
         setup.finished(Action.PROBE)
         val state = setup.ready()
         assertTrue(state.canInstall)
-        assertNotNull(state.warning)
+        assertTrue(state.replaces)
         assertEquals(fixtureRelease.arm64.size, state.facts.size)
         server.behaviour = peer.behind()
         assertEquals(Outcome.Installed("1.2.3"), setup.install())
@@ -481,6 +481,33 @@ class MachineSetupTest : SetupFixture() {
         assertEquals(SetupState.Unknown, replacement.setupState.value)
         replacement.cancelUpdate().refusal()
         assertFalse("install" in scripts.calls)
+    }
+
+    @Test
+    fun anInstallCanBeCancelledUntilItChangesTheComputer() = loopback {
+        scripts.probe = facts("none")
+        assertTrue(setup.probe() is Outcome.Checked)
+        setup.cancelInstall().refusal()
+        val staged = CompletableDeferred<RemoteCommand>()
+        scripts.before = { command, remote ->
+            if (command == "stage") {
+                staged.complete(remote)
+                remote.awaitExit()
+            }
+        }
+        val first = async { setup.install(setup.ready()) }
+        val command = staged.await()
+        assertEquals(Outcome.Cancelled, setup.cancelInstall())
+        command.exit(0)
+        assertEquals(Outcome.Cancelled, first.await())
+        assertFalse(setup.progress.value.canCancel)
+        assertFalse(scripts.calls.any { it == "install" || it == "stopped" })
+        val changing = CompletableDeferred<Outcome>()
+        scripts.before = { name, _ ->
+            if (name == "stopped") changing.complete(runBlocking { setup.cancelInstall() })
+        }
+        assertTrue(setup.install(setup.ready()) is Outcome.Installed)
+        changing.await().refusal()
     }
 
     @Test

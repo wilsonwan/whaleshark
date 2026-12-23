@@ -15,6 +15,7 @@ packages=apt
 tools=sha256sum tar gzip
 free=716800
 current=1.2.3
+service=yes
 """
 
 class ProbeTest {
@@ -63,6 +64,7 @@ class ProbeTest {
                 "packages=other",
                 "linger=1",
                 "systemd=true",
+                "service=1",
                 "os=foo\u0000",
                 "arch=x\u0080",
                 "libc=\ufffd",

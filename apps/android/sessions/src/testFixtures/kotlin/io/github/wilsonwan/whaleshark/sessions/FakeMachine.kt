@@ -263,6 +263,7 @@ class FakeMachine(
     val dictation = FakeDictation()
     var setupRuns = emptyList<JsonObject>()
     var setupStart: JsonObject? = null
+    var setupProviders = emptyList<JsonObject>()
     var commands = buildJsonObject {
         put("commands", JsonArray(emptyList()))
         put("known", false)
@@ -988,6 +989,8 @@ class FakeMachine(
                 return ok()
             }
             "agents.setupRuns" -> return ok(buildJsonObject { put("runs", JsonArray(setupRuns)) })
+            "agents.setupProviders" ->
+                return ok(buildJsonObject { put("providers", JsonArray(setupProviders)) })
             "agents.setupStart" ->
                 return setupStart?.let { run -> ok(buildJsonObject { put("run", run) }) }
                     ?: refused("unsupported")

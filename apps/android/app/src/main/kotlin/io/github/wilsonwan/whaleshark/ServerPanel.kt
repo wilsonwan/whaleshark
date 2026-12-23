@@ -2,11 +2,13 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.setup.*
 import io.github.wilsonwan.whaleshark.setup.Action as Operation
 import io.github.wilsonwan.whaleshark.setup.Status as ServerStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 internal enum class ServerCommand {
@@ -34,6 +36,8 @@ internal data class ServerOffer(
     val canRollback: Boolean,
     val plan: Preview?,
     val source: SetupState.Ready?,
+    /** True when installing puts this server in the place of one that is set up there. */
+    val replaces: Boolean = source?.replaces == true,
 )
 
 internal data class ServerFailure(
@@ -65,9 +69,14 @@ internal data class ServerView(
     val progress: Progress = Progress(),
     val failure: ServerFailure? = (progress.result as? Outcome.Failure)?.details(),
     val refreshFailure: ServerFailure? = progress.refreshFailure?.details(),
+    /** True for a connection that was added just now, until its install starts or it connects. */
+    val adding: Boolean = false,
 ) {
     val running = progress.action != null && progress.result == null && failure == null
     val busy = running || checking
+    val installing = running && progress.action == Operation.INSTALL
+    val installFailed = failure != null && progress.action == Operation.INSTALL
+    val updateWaits = progress.canCancel && progress.action == Operation.UPDATE
     val signIn =
         progress.action == Operation.UPDATE && failure?.reason == NeedsPersonReason.SignInNeeded
     val asksSignIn =
@@ -100,9 +109,25 @@ internal class MachineServerPanel(
     private val connection: MachineConnection,
     private val setup: MachineSetup,
     private val scope: CoroutineScope,
+    private val added: AddedConnections = AddedConnections(),
 ) : ServerPanel {
+    private val id = connection.entry.id
     private var lastChange by mutableStateOf<Progress?>(null)
+    private var connected by mutableStateOf<Outcome?>(null)
     private var refused by mutableStateOf<Pair<Progress, Outcome.Failure>?>(null)
+
+    private val ending = scope.launch {
+        combine(setup.progress, connection.attaches) { progress, attempt ->
+                progress.result.takeIf {
+                    progress.action == Operation.INSTALL &&
+                        it is Outcome.Installed &&
+                        attempt?.state is MachineState.Connected
+                }
+            }
+            .collect { if (it != null) connected = it }
+    }
+
+    private val installation = scope.launch { installAdded(id, connection, setup, added) }
 
     private val observation = scope.launch {
         setup.progress.collect { progress ->
@@ -116,7 +141,11 @@ internal class MachineServerPanel(
         }
     }
 
-    override fun close() = observation.cancel()
+    override fun close() {
+        observation.cancel()
+        ending.cancel()
+        installation.cancel()
+    }
 
     @Composable
     override fun view(): ServerView {
@@ -137,6 +166,13 @@ internal class MachineServerPanel(
                 changedHostKeys = progress.changedHostKeys,
                 refreshFailure = progress.result as? Outcome.Failure,
             ) ?: progress
+        val shown =
+            if (report.succeeded())
+                Progress(
+                    changedHostKeys = report.changedHostKeys,
+                    refreshFailure = report.refreshFailure,
+                )
+            else report
         return ServerView(
             ready?.carried ?: CarriedServerRelease.release?.version,
             attempt,
@@ -157,12 +193,23 @@ internal class MachineServerPanel(
             },
             state == SetupState.Probing ||
                 (progress.action == Operation.PROBE && progress.result == null),
-            report,
+            shown,
             refreshFailure =
-                (refused?.takeIf { it.first === progress }?.second ?: report.refreshFailure)
+                (refused?.takeIf { it.first === progress }?.second ?: shown.refreshFailure)
                     ?.details(),
+            adding = added.holds(id),
         )
     }
+
+    /** True once nothing is left to tell about it. An install counts when the computer answers. */
+    private fun Progress.succeeded() =
+        when (result) {
+            is Outcome.Installed -> action == Operation.UPDATE || result === connected
+            is Outcome.RolledBack,
+            Outcome.Enabled,
+            Outcome.Cancelled -> true
+            else -> false
+        }
 
     override fun send(command: ServerCommand, shown: ServerView) {
         val offer = shown.offer?.source
@@ -178,7 +225,8 @@ internal class MachineServerPanel(
                     ServerCommand.ANYWAY ->
                         setup.update(now = true, confirmedAnyway = true, offer = offer)
                     ServerCommand.WAIT -> setup.update(now = false, offer = offer)
-                    ServerCommand.CANCEL -> setup.cancelUpdate(offer)
+                    ServerCommand.CANCEL ->
+                        if (shown.installing) setup.cancelInstall() else setup.cancelUpdate(offer)
                     ServerCommand.PREVIEW -> setup.rollbackPreview()
                     ServerCommand.ROLLBACK -> setup.rollback(offer)
                     ServerCommand.LINGER -> setup.enableLinger()

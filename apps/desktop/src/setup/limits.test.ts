@@ -28,6 +28,7 @@ packages=apt
 tools=sha256sum tar gzip
 free=716800
 current=1.2.3
+service=yes
 `;
 const run = (action: Run["action"]) => ({
   action,
@@ -63,6 +64,7 @@ test.each([
   "",
   "current=bad",
   "current= none",
+  "service=1",
   "tools=other",
   "current=../server",
   "free=-1",

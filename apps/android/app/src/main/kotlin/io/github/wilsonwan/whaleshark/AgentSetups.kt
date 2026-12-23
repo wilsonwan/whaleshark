@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import io.github.wilsonwan.whaleshark.protocol.SetupAction.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
 import kotlinx.coroutines.*
 
@@ -41,6 +42,9 @@ internal class SetupReview(val connection: Connected, val agent: Agent, val acti
             command(value)?.let(::validSetupCommand) == true
 
     var valid by mutableStateOf(true)
+
+    /** Null until they are read, and while they are. */
+    var providers by mutableStateOf<SessionResult<List<SetupProvider>>?>(null)
 }
 
 internal class SetupTail(text: String = "") {
@@ -462,6 +466,16 @@ internal class AgentSetups(private val machine: MachineSessions) {
         val opened = SetupView(agent.id, action, review, session)
         view = opened
         if (review.guided && !review.provider) start(opened, "") { true }
+    }
+
+    fun readProviders(review: SetupReview) {
+        review.providers = null
+        machine.scope.launch {
+            review.providers =
+                machine.actions.setup(review.connection, setupProviders(review.agent.id)) {
+                    view?.review === review
+                }
+        }
     }
 
     /** On an older server the installer may ask, so there its page opens. */

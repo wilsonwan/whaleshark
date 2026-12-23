@@ -490,7 +490,12 @@ test("a failed key command reports a safe next step without echoing terminal out
 });
 
 test("provider setup follows the declaration and excludes mutations on list-only adapters", async () => {
-  const manage = vi.fn(async () => ({ providers: [] }));
+  const method = { account: false, apiKey: true, removable: false };
+  const listed = [
+    { id: "mistral", ...method },
+    { id: "studio", ...method },
+  ];
+  const manage = vi.fn(async () => ({ providers: listed }));
   const adapter = adapters[0]!;
   adapters[0] = {
     ...adapter,
@@ -510,7 +515,12 @@ test("provider setup follows the declaration and excludes mutations on list-only
       return reply;
     });
   }
-  expect((await providers("a", "list")).result).toEqual({ providers: [] });
+  expect((await providers("a", "list")).result).toEqual({
+    providers: [
+      { id: "mistral", name: "Mistral", ...method },
+      { id: "studio", ...method },
+    ],
+  });
   expect((await providers("a", "remove")).error?.code).toBe("unsupported");
   expect((await providers("b", "list")).error?.code).toBe("unsupported");
   const run = await begin(peer);

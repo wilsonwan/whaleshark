@@ -18,6 +18,8 @@ data class Probe(
     val size: Int?,
     val unsupported: String?,
     val missing: String?,
+    /** Whether a Whaleshark server is set up to run there, by whatever means. */
+    val service: Boolean,
 ) {
     val previous = current?.let { installed ->
         versions.filter { it < installed }.sorted().lastOrNull()
@@ -36,6 +38,7 @@ private val required =
         "tools",
         "free",
         "current",
+        "service",
     )
 private val tools = listOf("sha256sum", "tar", "gzip")
 private val installCommands =
@@ -107,6 +110,7 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
     val libc = fields.getValue("libc")
     val manager = fields.getValue("systemd")
     val linger = fields.getValue("linger")
+    val service = fields.getValue("service")
     val fetch = fields.getValue("fetch")
     val packages = fields.getValue("packages")
     val found = fields.getValue("tools").split(" ").filter(String::isNotEmpty)
@@ -117,6 +121,7 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
     val current = if (link == "none") null else ServerVersion.parse(link) ?: return null
     if (
         manager !in listOf("yes", "no") ||
+            service !in listOf("yes", "no") ||
             linger !in listOf("yes", "no", "unknown") ||
             fetch !in listOf("curl", "wget", "none") ||
             (packages != "none" && packages !in installCommands) ||
@@ -157,5 +162,6 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
         cpu?.let { release?.get(it)?.size },
         unsupported?.let(::display),
         missingTools(name, fetch, found, packages)?.let(::display),
+        service == "yes",
     )
 }

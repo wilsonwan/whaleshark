@@ -105,6 +105,7 @@ export function parseProbe({ output, code }: Result): Facts {
         "tools",
         "free",
         "current",
+        "service",
       ].includes(key) ||
       fields.has(key) ||
       Buffer.byteLength(value) > 256 ||
@@ -126,11 +127,13 @@ export function parseProbe({ output, code }: Result): Facts {
     fetch = read("fetch"),
     packages = read("packages"),
     current = read("current"),
+    service = read("service"),
     free = read("free");
   const tools = fields.get("tools")?.split(" ").filter(Boolean);
   if (
     (current !== "none" && !version(current)) ||
     (systemd !== "yes" && systemd !== "no") ||
+    (service !== "yes" && service !== "no") ||
     (linger !== "yes" && linger !== "no" && linger !== "unknown") ||
     (fetch !== "curl" && fetch !== "wget" && fetch !== "none") ||
     (packages !== "none" && !isPackageManager(packages)) ||

@@ -11,6 +11,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKey
@@ -59,13 +61,50 @@ private fun Field(
     )
 }
 
+@Composable
+private fun PortField(
+    index: Int,
+    endpoint: Endpoint,
+    error: FieldError?,
+    edit: (Endpoint) -> Unit,
+) = Field("Port", "port$index", endpoint.port, error) { edit(endpoint.copy(port = it)) }
+
+@Composable
+private fun Heading(text: String) =
+    Text(
+        text,
+        Modifier.padding(top = 12.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+    )
+
+@Composable
+private fun CodeEntry(first: Boolean, start: Boolean, text: String, paste: (String) -> Unit) {
+    Text(
+        "The code is in Whaleshark on your computer: Settings, then Connections, then Add a phone.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Scanner(start, if (first) Look.FILLED else Look.TONAL, paste)
+    OutlinedTextField(
+        text,
+        paste,
+        Modifier.fillMaxWidth().testTag("paste"),
+        label = { Text("Paste a code") },
+        maxLines = 4,
+    )
+}
+
 private fun warning(address: Address) =
     "Forget the host key of ${address.host}? Only do this if you know the key of the computer changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
 
 private fun removalText(machine: Machine?) =
-    if (machine?.serverId == null) "Remove ${machine?.name} and its saved host keys?"
-    else
-        "Remove ${machine.name} from this phone? This phone still remembers its host key, so that you can connect again."
+    "Remove ${machine?.name} from this phone?" +
+        (if (machine?.serverId == null) "" else " You can connect it again later.") +
+        "\n\nThe key of this phone stays on the computer. To take it away as well, open " +
+        "Whaleshark on the computer, go to Settings, then Connections, and remove " +
+        "this phone there.\n\n" +
+        "Without Whaleshark on it, delete the line of this phone from the file " +
+        "~/.ssh/authorized_keys."
 
 private sealed interface PastedCode {
     class Rejected(val message: String) : PastedCode
@@ -148,6 +187,7 @@ internal fun MachineForm(
             }
     }
     var scanning by rememberSaveable { mutableStateOf(scan) }
+    val codeFirst = rememberSaveable { scan }
     val request by shell.lettingIn.request.collectAsState()
     val asking = request
     if (adding && asking != null) {
@@ -160,7 +200,8 @@ internal fun MachineForm(
     val parsed = remember(text) { if (text.isEmpty()) null else runCatching { readCode(text) } }
     val code = parsed?.getOrNull()
     val duplicate = if (code != null) form.duplicate(all.map { it.entry }) else null
-    val invalid = form.error()
+    val entered = if (adding && code == null) form.apart() else form
+    val invalid = entered.error()
     val canSave =
         !full &&
             !busy &&
@@ -200,7 +241,7 @@ internal fun MachineForm(
     }
     fun save(remove: Boolean = false, confirmed: Map<Address, HostKey> = emptyMap()) {
         if (old == null) {
-            shell.add(form, code?.pins.orEmpty(), listed = listed)
+            shell.add(entered, code?.pins.orEmpty(), listed = listed)
             return
         }
         val edited = if (remove) null else form
@@ -226,17 +267,10 @@ internal fun MachineForm(
             if (full) Text(FULL)
             if (listed != null)
                 Text(
-                    "The address of ${listed.name} comes from your list. Next, compare the fingerprint that it shows with the one on ${listed.name} itself."
+                    "The address of ${listed.name} comes from your list. Next, the app asks whether it is the right computer. \"How to check\" there shows the fingerprint to compare with the one on ${listed.name} itself."
                 )
-            if (adding && listed == null) {
-                Scanner(scanning, ::paste)
-                OutlinedTextField(
-                    text,
-                    ::paste,
-                    Modifier.fillMaxWidth().testTag("paste"),
-                    label = { Text("Paste a code") },
-                    maxLines = 4,
-                )
+            val codeEntry: @Composable () -> Unit = {
+                CodeEntry(codeFirst, scanning, text, ::paste)
                 rejected?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 parsed?.exceptionOrNull()?.message?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
@@ -250,8 +284,10 @@ internal fun MachineForm(
                     Action("Open connection", "open-saved") { open(duplicate) }
                 }
             }
-            Field("User", "user", form.user, invalid, "The name you log in with on the computer") {
-                form = form.copy(user = it)
+            val codeOnTop = codeFirst || code != null
+            if (adding && codeOnTop) {
+                codeEntry()
+                if (code == null) Heading("Or type its address")
             }
             if (code != null) {
                 for ((address, pin) in code.pins) Text("$address\n${pin.type} ${pin.fingerprint}")
@@ -265,18 +301,18 @@ internal fun MachineForm(
                             )
                     }
                     Field(
-                        "Host",
+                        "Computer's address",
                         "host$index",
                         endpoint.host,
                         invalid,
-                        "Its address, such as 192.168.1.20",
+                        "Such as 192.168.1.20, or its name on your network",
                     ) {
+                        val pasted = it.length > endpoint.host.length + 1
                         edit(endpoint.copy(host = it))
-                    }
-                    Field("Port", "port$index", endpoint.port, invalid) {
-                        edit(endpoint.copy(port = it))
+                        if (adding && pasted) form = form.apart()
                     }
                     if (old != null) {
+                        PortField(index, endpoint, invalid, ::edit)
                         val pair =
                             known.orEmpty().entries.find {
                                 endpoint.validHost &&
@@ -314,6 +350,22 @@ internal fun MachineForm(
                         form = form.copy(endpoints = form.endpoints + Endpoint())
                     }
             }
+            Field(
+                "User name",
+                "user",
+                form.user,
+                invalid,
+                "The name you log in with on the computer",
+            ) {
+                form = form.copy(user = it)
+            }
+            if (adding && code == null) {
+                val first = form.endpoints.first()
+                var more by rememberSaveable { mutableStateOf(false) }
+                val open = more || first.port != Endpoint().port
+                DetailsToggle("More", "form-more", open) { more = !more }
+                if (open) PortField(0, first, invalid) { form = form.copy(endpoints = listOf(it)) }
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
                 onClick = { save() },
@@ -328,16 +380,17 @@ internal fun MachineForm(
                 val next =
                     listOfNotNull(
                         LAN_ASKED.takeIf { shell.needsPermission(addresses) },
-                        "If the computer needs a password, you type it next."
-                            .takeIf {
-                                code == null
-                            },
+                        "Next, you type your password for the computer.".takeIf { code == null },
                     )
                 for (line in next) Text(
                     line,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (!codeOnTop && listed == null) {
+                    Heading("Or use a code")
+                    codeEntry()
+                }
             }
             if (old != null)
                 Action("Remove connection", "remove", enabled = !busy, look = Look.DANGER) {

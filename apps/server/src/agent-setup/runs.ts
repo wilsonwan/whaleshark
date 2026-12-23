@@ -15,6 +15,7 @@ import type { AgentEnvironments } from "../agent-environment.ts";
 import { findProgram, pathFolders } from "../agent-program.ts";
 import type { Transfers } from "../connection.ts";
 import { MethodError } from "../method-error.ts";
+import { providerName } from "../provider-names.ts";
 import type { Call } from "../methods.ts";
 import type { Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -70,6 +71,12 @@ interface Ended {
   log?: string;
   owner?: WeakRef<Transfers>;
   timer: unknown;
+}
+
+/** With its proper name, where the server knows one. */
+function named<Row extends { id: string }>(row: Row) {
+  const name = providerName(row.id);
+  return name === row.id ? row : { ...row, name };
 }
 
 function busy(message: string) {
@@ -136,7 +143,8 @@ export class AgentSetups {
       throw busy("This agent is being set up.");
     this.#managing.add(agent);
     try {
-      return await providers.manage(params, program, env, dataDir);
+      const { providers: rows } = await providers.manage(params, program, env, dataDir);
+      return { providers: rows.map(named) };
     } finally {
       this.#managing.delete(agent);
       if (action !== "list") {

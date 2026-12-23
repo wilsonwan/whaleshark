@@ -30,6 +30,14 @@ data class SignInOffer(
 /** With [apiKey] it has no account to sign in to. */
 data class CommonProvider(val id: String, val name: String, val apiKey: Boolean = false)
 
+/** A provider an agent can use. [name] is its id where the server knows no better one. */
+data class SetupProvider(
+    val id: String,
+    val name: String,
+    val account: Boolean,
+    val apiKey: Boolean,
+)
+
 enum class SetupAction(val wire: String) {
     INSTALL("install"),
     SIGN_IN("signIn"),
@@ -223,6 +231,17 @@ internal fun readAgentSetup(value: JsonElement, path: String): AgentSetup {
     )
 }
 
+internal fun readSetupProviders(f: Fields): List<SetupProvider> =
+    f.list("providers", max = 512) {
+        val id = it.string("id")
+        SetupProvider(
+            id,
+            if ("name" in it.json) it.text("name", 64) else id,
+            it.boolean("account"),
+            it.boolean("apiKey"),
+        )
+    }
+
 private fun Fields.flag(key: String) = key in json && boolean(key)
 
 internal fun Fields.runId(key: String) =
@@ -359,6 +378,15 @@ fun readSetupStep(data: JsonObject): SetupStepEvent {
         ),
     )
 }
+
+fun setupProviders(agent: String) =
+    SessionCall(
+        SessionMethods.setupProviders,
+        buildJsonObject {
+            put("agent", agent)
+            put("action", "list")
+        },
+    )
 
 fun setupRuns() = SessionCall(SessionMethods.setupRuns, buildJsonObject {})
 

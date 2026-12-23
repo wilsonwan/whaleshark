@@ -287,7 +287,8 @@ internal fun ConnectionPage(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 Arrangement.spacedBy(6.dp),
             ) {
-                ConnectionStatus(state, !connected && directory.cursor != null)
+                val installs = machine.installs()
+                if (!installs) ConnectionStatus(state, !connected && directory.cursor != null)
                 InStepLine(machine.entry.id)
                 directory.machine?.awakeProblem?.let {
                     Text(
@@ -308,7 +309,7 @@ internal fun ConnectionPage(
                     )
                     Text("Server version ${state.server.version.oneLine()}")
                 }
-                if (!connected && state !is MachineState.Connecting)
+                if (!connected && !installs && state !is MachineState.Connecting)
                     Action(
                         "Connect",
                         "connect",
