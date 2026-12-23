@@ -82,6 +82,12 @@ export function memoryFor(machine: string) {
   return machine === newMachine() ? memory : (saved.get(machine) ?? freshFor(machine));
 }
 
+/** Whether a new session is being written or started. */
+export function writingNewSession() {
+  const machine = newMachine();
+  return memory.starting || memory.draft !== "" || draftFor(newSessionKey, machine).occupied;
+}
+
 export function selectTarget(machine: string, project?: string, explicit = true) {
   const previous = newMachine();
   const next = memoryFor(machine);

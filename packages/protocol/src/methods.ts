@@ -1,6 +1,7 @@
 import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { forgeSignInEvents, forgeSignInMethods } from "./forge-sign-in.ts";
+import { gitHubRepositoryMethods } from "./github-repositories.ts";
 import { linkMethods } from "./links.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
@@ -364,6 +365,7 @@ export const methods = {
   ...linkMethods,
   ...forgeMethods,
   ...forgeSignInMethods,
+  ...gitHubRepositoryMethods,
   "forge.account": {
     params: z.object({ forge: z.literal("github"), refresh: z.boolean().optional() }),
     result: z.discriminatedUnion("state", [

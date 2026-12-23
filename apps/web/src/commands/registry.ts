@@ -181,6 +181,13 @@ export const commands: readonly Command[] = [
     run: () => openAddProject(),
   },
   {
+    id: "project.github",
+    title: "Add project from GitHub",
+    words: ["clone", "repository", "repo", "git", "url", "download", "new"],
+    available: always,
+    run: () => openAddProject("elsewhere", undefined, "github"),
+  },
+  {
     id: "schedules.open",
     title: "Open automations",
     words: ["schedule", "schedules", "scheduled", "timer", "repeat"],

@@ -7,6 +7,7 @@ import { mockUsage } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
+import { mockRepositories, type MockRepositories } from "./mock-repositories";
 import { mockLinks } from "./mock-links";
 import { mockWorktrees } from "./mock-worktrees";
 import { machineSettingsError } from "./worktree-actions";
@@ -213,6 +214,8 @@ export interface MockOptions {
   models?: Readonly<Record<string, readonly Model[]>>;
   /** Absent, the source cannot sign in to GitHub. */
   forgeSignIn?: ForgeSignInSource;
+  /** What GitHub answers about the repositories of the signed-in person. */
+  repositories?: MockRepositories;
   /**
     Runs before each row action, Mark seen and each load or search of archived sessions, with
     the session's id, or null for a load or a search. A failure makes the action fail with it,
@@ -1833,6 +1836,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     listFolder: (params) => Promise.resolve(folders.list(params)),
     findGitFolders: (place) => Promise.resolve(folders.repositories(Date.now(), place)),
+    ...mockRepositories(options.repositories, () => clones.getClones().clones),
     addProject(path) {
       const checked = folders.checkProjectFolder(path);
       if (!checked.ok) return Promise.resolve(checked);
@@ -1865,11 +1869,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return Promise.resolve(ok(project));
     },
     createProject({ name, parent }) {
-      const home = folders.list({ hidden: false });
-      if (!home.ok) return Promise.resolve(home);
-      const place = parent ?? entryPath(home.value.home, "projects");
-      if (parent === undefined) folders.make(home.value.home, "projects", folder());
-      const checked = folders.checkProjectFolder(place);
+      const checked = folders.checkParent(parent);
       if (!checked.ok) return Promise.resolve(checked);
       if (!folders.make(checked.value, name, repo()))
         return Promise.resolve(

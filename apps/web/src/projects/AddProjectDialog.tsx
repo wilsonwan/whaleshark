@@ -15,9 +15,9 @@ import { useDesktop } from "../connection";
 import { localMachine } from "../desktop";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
-import { CloneForm } from "./CloneForm";
 import { useGitFolderSearch } from "./git-folder-search";
 import { gitFolderRowClass, GitFolderRows, inWindowsNote, inWindowsTitle } from "./GitFolderRows";
+import { GitHubForm } from "./GitHubForm";
 import { holdsProjects, useOffersNewFolder } from "./new-folder";
 import { NewFolderForm } from "./NewFolderForm";
 import { newMachine, selectTarget } from "../new-session";
@@ -35,7 +35,6 @@ import {
 import { MachineChoice } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
 import {
-  clearCloneReview,
   closeAddProject,
   focusAfterClose,
   getOverlays,
@@ -123,29 +122,19 @@ export function AddProjectDialog() {
 function AddTarget({ open }: { open: boolean }) {
   const root = useSource();
   const state = useSourceState();
-  const { addMachine, addTab, cloneReview } = useOverlays();
+  const { addMachine, addTab } = useOverlays();
   const [machine, select] = useState(addMachine ?? state?.filter ?? "local");
-  const [tab, setTab] = useState<AddProjectTab | undefined>(cloneReview ? "clone" : addTab);
+  const [tab, setTab] = useState<AddProjectTab | undefined>(addTab);
   const missing = machine !== "local" && !state?.machines.some((m) => m.id === machine);
   if (missing) select("local");
   const source = root.forMachine?.(missing ? "local" : machine) ?? root;
-  useLayoutEffect(() => {
-    if (cloneReview && cloneReview.source !== source) clearCloneReview();
-  }, [cloneReview, source]);
   return (
     <SourceProvider source={source}>
       <FolderDialog
         key={source.routeKey}
         open={open}
         onClose={closeAddProject}
-        choice={{
-          tab,
-          setTab,
-          select: (id) => {
-            clearCloneReview();
-            select(id);
-          },
-        }}
+        choice={{ tab, setTab, select }}
       />
     </SourceProvider>
   );
@@ -153,7 +142,7 @@ function AddTarget({ open }: { open: boolean }) {
 
 const noSubscription = () => () => {};
 
-const tabKeys: Record<string, AddProjectTab> = { "1": "existing", "2": "clone", "3": "new" };
+const tabKeys: Record<string, AddProjectTab> = { "1": "existing", "2": "github", "3": "new" };
 
 export function FolderDialog({
   open,
@@ -200,10 +189,8 @@ export function FolderDialog({
   const [owner, setOwner] = useState({ source, target });
   if (choice && owner.source !== source && owner.source.routeKey === source.routeKey)
     setOwner({ source, target });
-  const retry = addProject ? getOverlays().cloneReview : undefined;
   const abandoned = source !== owner.source || target !== owner.target;
-  const review = retry?.source === source ? retry.input : undefined;
-  const [ownTab, setOwnTab] = useState<AddProjectTab | undefined>(review && "clone");
+  const [ownTab, setOwnTab] = useState<AddProjectTab | undefined>();
   const offersNew = useOffersNewFolder() && addProject;
   const projects = useSourceState()?.projects.filter(
     (project) => !source.forMachine || project.machine === source.machineId,
@@ -217,7 +204,7 @@ export function FolderDialog({
   const setTab = choice?.setTab ?? setOwnTab;
   const [locked, setLocked] = useState(false);
   const [home, setHome] = useState<string | null>(null);
-  const url = useRef<HTMLInputElement>(null);
+  const address = useRef<HTMLInputElement>(null);
   const newName = useRef<HTMLInputElement>(null);
   const listId = useId();
   const fieldId = useId();
@@ -662,7 +649,7 @@ export function FolderDialog({
       onOpenChange={(next) => {
         if (!next && !adding) onClose();
       }}
-      initialFocus={{ existing: list, clone: url, new: newName }[tab]}
+      initialFocus={{ existing: list, github: address, new: newName }[tab]}
       finalFocus={picker ? picker.focus : worktree ? undefined : focusAfterClose}
       footer={
         tab !== "existing" ? null : (
@@ -703,8 +690,8 @@ export function FolderDialog({
           tabs={[
             { value: "existing", label: "Existing folder", disabled: locked },
             {
-              value: "clone",
-              label: "Clone by URL",
+              value: "github",
+              label: "From GitHub",
               disabled: adding || (locked && tab === "new"),
             },
             ...(offersNew
@@ -714,19 +701,12 @@ export function FolderDialog({
         />
       )}
       {addProject && open && (
-        <CloneForm
-          active={tab === "clone"}
-          review={review}
+        <GitHubForm
+          active={tab === "github"}
           home={home}
           homeFailure={failure}
-          field={url}
+          field={address}
           lock={setLocked}
-          existing={() => {
-            changeField("");
-            setSelected(null);
-            setTab("existing");
-            void browse(undefined);
-          }}
           browser={(parent, choose, focus) => (
             <FolderDialog
               open

@@ -21,8 +21,10 @@ import { z } from "zod";
 import {
   cloneAddress,
   cloneFailureSchema,
+  cloneFolderName,
   controlCharacter,
   errorCode,
+  folderNameSchema,
   maxEndedClones,
   maxRunningClones,
   realPathSchema,
@@ -31,9 +33,17 @@ import {
 } from "@whaleshark/protocol";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { temporaryName } from "./clone-staging.ts";
+import {
+  isRefusal,
+  mayGoAnotherWay,
+  plainWays,
+  type CloneWay,
+  type CloneWays,
+} from "./clone-ways.ts";
 import { readFreeSpace } from "./dictation/downloads.ts";
 import { isSystemError } from "./exit.ts";
 import { folderExists, type Folders } from "./folders.ts";
+import { untilAborted } from "./forge-run.ts";
 import { gitMessage, type RunGit } from "./git-run.ts";
 import { authenticationMessage, withoutRemotes } from "./git-write.ts";
 import { MethodError } from "./method-error.ts";
@@ -41,6 +51,8 @@ import type { Projects } from "./projects.ts";
 import type { SessionClock } from "./timeline.ts";
 
 const maxRecordBytes = 64 * 1024;
+/** How many names are tried after the repository's own is taken. */
+const maxNames = 99;
 const limitMs = 60 * 60 * 1000;
 const folderFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const identitySchema = z.strictObject({
@@ -362,6 +374,8 @@ function deadline() {
   );
 }
 
+const takenCodes: ReadonlySet<string> = new Set([errorCode.alreadyExists, errorCode.alreadyAdded]);
+
 const cancelled = Symbol("cancelled");
 type Running = Extract<Clone, { state: "running" }>;
 interface Job {
@@ -380,6 +394,7 @@ interface CloneOptions {
   clock: SessionClock;
   processes: AgentProcessRecorder;
   freeSpace?: typeof readFreeSpace;
+  ways?: CloneWays;
 }
 
 export class Clones {
@@ -424,18 +439,46 @@ export class Clones {
     await Promise.all(Array.from(this.#running.keys(), (id) => this.cancel(id)));
   }
 
-  async start({ url, name, parent: path }: ParsedParams<"projects.clone">) {
-    const { clock, folders, projects, log } = this.#options;
+  /** The names a clone may get: the one asked for, or the repository's and what follows it. */
+  #names(asked: string | undefined, path: string): string[] {
+    if (asked !== undefined) return [asked];
+    const own = folderNameSchema.safeParse(cloneFolderName(path));
+    if (!own.success)
+      throw new MethodError(
+        errorCode.notAllowed,
+        "This address gives no name for the folder. Choose one.",
+      );
+    return Array.from({ length: maxNames }, (_, at) => (at ? `${own.data}-${at + 1}` : own.data));
+  }
+
+  /** The first name that is free, reserved by no clone and the folder of no project. */
+  async #destination(names: readonly string[], path: string | undefined, id: string) {
+    const { folders, projects } = this.#options;
+    let taken: unknown;
+    for (const name of names) {
+      try {
+        const { parent, stats } = await folders.checkCloneParent(path, name, temporaryName(id));
+        for (const { state } of this.#running.values()) {
+          if (state.parent === parent && state.name === name) throw folderExists(name);
+        }
+        projects.checkAdd(join(parent, name));
+        return { name, parent, stats };
+      } catch (error) {
+        if (!(error instanceof MethodError) || !takenCodes.has(error.code)) throw error;
+        taken = error;
+      }
+    }
+    throw taken;
+  }
+
+  async start({ url, name: asked, parent: path }: ParsedParams<"projects.clone">) {
+    const { clock, log } = this.#options;
     const startedAt = clock.now();
     const address = cloneAddress(url);
     if ("error" in address) throw new MethodError(errorCode.invalidUrl, address.error);
     const id = randomUUID();
-    const { parent, stats } = await folders.checkCloneParent(path, name, temporaryName(id));
-    const destination = join(parent, name);
-    for (const { state } of this.#running.values()) {
-      if (state.parent === parent && state.name === name) throw folderExists(name);
-    }
-    projects.checkAdd(destination);
+    const names = this.#names(asked, address.path);
+    const { name, parent, stats } = await this.#destination(names, path, id);
     if (this.#running.size >= maxRunningClones)
       throw new MethodError(
         errorCode.tooManyClones,
@@ -460,7 +503,7 @@ export class Clones {
     const job: Job = { state, controller: new AbortController(), finished: Promise.resolve() };
     this.#running.set(id, job);
     log(`Started clone ${id} from ${address.host}`);
-    job.finished = this.#run(job, identity(stats), address);
+    job.finished = this.#run(job, identity(stats));
     this.#send();
     return { clone: id };
   }
@@ -474,11 +517,7 @@ export class Clones {
     return update;
   }
 
-  async #checkout(
-    job: Job,
-    directory: RecordEntry["directory"],
-    address: { host: string; path: string },
-  ) {
+  async #checkout(job: Job, directory: RecordEntry["directory"]) {
     const { clock } = this.#options;
     const { id, name, parent, startedAt } = job.state;
     const { signal } = job.controller;
@@ -507,7 +546,7 @@ export class Clones {
         await mkdir(join(descriptor(temporary), "template"), { mode: 0o700 });
       });
       signal.throwIfAborted();
-      await this.#git(job, address);
+      await this.#clone(job);
       return await withTemporary(record, (folder, temporary) =>
         publish(folder, temporary, name, signal),
       );
@@ -521,18 +560,14 @@ export class Clones {
     }
   }
 
-  async #run(
-    job: Job,
-    directory: RecordEntry["directory"],
-    address: { host: string; path: string },
-  ) {
+  async #run(job: Job, directory: RecordEntry["directory"]) {
     const { clock, folders, projects, log } = this.#options;
     const { id, parent, name } = job.state;
     const destination = join(parent, name);
     let checkedOut: Awaited<ReturnType<typeof publish>> | undefined;
     let end: Clone;
     try {
-      checkedOut = await this.#checkout(job, directory, address);
+      checkedOut = await this.#checkout(job, directory);
       const path = await folders.checkProjectFolder(destination);
       if (path !== destination || !same(await lstat(path, { bigint: true }), checkedOut.original))
         throw changed();
@@ -568,9 +603,29 @@ export class Clones {
     this.#send();
   }
 
-  async #git(job: Job, address: { host: string; path: string }) {
+  /** Goes the ways to the repository in order, until one works or none is left. */
+  async #clone(job: Job) {
+    const { ways = plainWays } = this.#options;
+    const { url } = job.state;
+    const { signal } = job.controller;
+    const waiting = await untilAborted(ways.of(url), signal);
+    for (let way = waiting.shift(); way; way = waiting.shift()) {
+      try {
+        return await this.#git(job, way);
+      } catch (error) {
+        if (signal.aborted || !(error instanceof MethodError)) throw error;
+        if (waiting.length && mayGoAnotherWay(error)) continue;
+        throw (isRefusal(error) && (await untilAborted(ways.refusal(url), signal))) || error;
+      }
+    }
+    throw new Error("There is no way to clone");
+  }
+
+  async #git(job: Job, { url, options }: CloneWay) {
     const { clock, runGit, processes, freeSpace = readFreeSpace } = this.#options;
-    const { parent, id, url, startedAt } = job.state;
+    const { parent, id, startedAt } = job.state;
+    const address = cloneAddress(url);
+    if ("error" in address) throw new MethodError(errorCode.invalidUrl, address.error);
     const temp = join(parent, temporaryName(id));
     const { controller } = job;
     const { signal } = controller;
@@ -631,6 +686,7 @@ export class Clones {
           "credential.interactive=false",
           "-c",
           "fetch.fsckObjects=true",
+          ...options,
           "clone",
           "--progress",
           "--origin=origin",

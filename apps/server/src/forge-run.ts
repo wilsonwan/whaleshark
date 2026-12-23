@@ -27,6 +27,7 @@ const missing =
 const doesNotStart = "GitHub's tool, gh, does not start on the computer with the server.";
 const signedOut =
   "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.";
+const gitProtocolArgs = ["config", "get", "git_protocol", "--host", "github.com"];
 const timeLimitMs = 30_000;
 const maxStderr = 16 * 1024;
 
@@ -100,6 +101,8 @@ type Operation =
   | "readPullRequest"
   | "createPullRequest"
   | "defaultBranch"
+  | "listRepositories"
+  | "gitProtocol"
   | "checks"
   | "statuses";
 
@@ -273,6 +276,28 @@ export class GhRunner {
       const env = environment(await untilAborted(this.#options.environment(), signal));
       return { command: await this.#program(env, signal, configFolders(env)), env };
     });
+  }
+
+  /**
+   * The `gh` Git may ask for the sign-in, and how the person set it to reach repositories.
+   * Undefined when no `gh` can be used.
+   */
+  async cloneTool(
+    request: ForgeRequest,
+  ): Promise<{ command: string; protocol: "https" | "ssh" } | undefined> {
+    try {
+      const program = await this.program(request);
+      const { stdout } = await this.withinDeadline(request, (signal) =>
+        this.#logged("gitProtocol", () => execute(program, gitProtocolArgs, signal)),
+      );
+      return {
+        command: program.command,
+        protocol: decodeLine(stdout)?.trim() === "ssh" ? "ssh" : "https",
+      };
+    } catch (error) {
+      if (error instanceof MethodError) return undefined;
+      throw error;
+    }
   }
 
   stream(request: ForgeRequest, endpoint: string, sink: LogSink) {

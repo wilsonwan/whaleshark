@@ -1,8 +1,10 @@
 import { Check } from "lucide-react";
-import { GitHubSignInButton, useGitHubSignIn } from "../github";
 import { useCopy } from "../help";
 import { Button } from "../ui/Button";
-import type { GitHubReading } from "./github";
+import type { Account } from "../git";
+import { GitHubSignInButton, useGitHubSignIn } from "./Host";
+
+export type GitHubReading = Account | { state: "checking" } | { state: "failed"; message: string };
 
 const command = "gh auth login";
 const installGuide = "https://github.com/cli/cli/blob/trunk/docs/install_linux.md";

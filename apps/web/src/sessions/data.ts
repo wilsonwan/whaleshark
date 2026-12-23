@@ -28,6 +28,7 @@ import type {
   SessionsCommandsResult,
   KeptWorktrees,
   ProjectRemoval,
+  ProjectRepository,
 } from "@whaleshark/protocol";
 import {
   createContext,
@@ -597,6 +598,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     that it can. Those that are projects are left out.
   */
   findGitFolders: (...args: [...T, place?: "windows"]) => Promise<Outcome<GitFolders>>;
+  /** The repositories the GitHub account of the computer owns or works on, last pushed to first. */
+  listRepositories: (
+    ...args: [...T, params: Omit<Params<"forge.repositories">, "forge">]
+  ) => Promise<Outcome<Result<"forge.repositories">>>;
+  /** The projects that are clones of a repository on GitHub. */
+  projectRepositories: (...args: T) => Promise<Outcome<readonly ProjectRepository[]>>;
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
   createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;

@@ -1,35 +1,23 @@
 import type { SessionSource } from "./data";
-import { cloneAddress, entryPath, methods, type Clone, type Params } from "@whaleshark/protocol";
+import { cloneAddress, methods, type Clone, type Params } from "@whaleshark/protocol";
 import { failed, ok, type Failure, type Outcome } from "./project-actions";
 
 export type { Clone };
 export type CloneInput = Params<"projects.clone">;
 export const unknownClone = "The clone outcome is unknown. Check Projects for recent clones.";
 
-export function checkClone({
-  url,
-  parent,
-  name: edited,
-}: Omit<CloneInput, "name"> & { name?: string }) {
-  url = url.trim();
+/** A clone as the server takes it, or what is wrong with it. Without a parent or a name the server chooses. */
+export function checkClone({ url: given, parent, name }: CloneInput) {
+  const url = given.trim();
   const address = cloneAddress(url);
-  const suggested =
-    "path" in address
-      ? address.path
-          .replace(/\/+$/, "")
-          .split("/")
-          .at(-1)!
-          .replace(/\.git$/, "")
-      : "";
-  const name = edited ?? suggested;
-  const parsed = methods["projects.clone"].params.safeParse({ url, parent, name });
+  const parsed = methods["projects.clone"].params.safeParse({
+    url,
+    ...(parent !== undefined && { parent }),
+    ...(name !== undefined && { name }),
+  });
   const invalid = (field: string) =>
     !parsed.success && parsed.error.issues.some((issue) => issue.path[0] === field);
-  const destination = entryPath(parent, name);
   return {
-    name,
-    suggested,
-    destination,
     input: parsed.success && "path" in address ? parsed.data : null,
     urlError: "error" in address ? address.error : null,
     nameError: invalid("name")

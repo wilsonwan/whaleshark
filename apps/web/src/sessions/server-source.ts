@@ -1850,6 +1850,9 @@ export function createServerSource(
     },
     findGitFolders: (place) =>
       call("folders.repositories", place ? { place } : {}, (result) => result),
+    listRepositories: (params) =>
+      call("forge.repositories", { forge: "github", ...params }, (result) => result, 60_000),
+    projectRepositories: () => call("projects.repositories", {}, ({ projects }) => projects),
     addProject: (path) => {
       const invalid = checkPath(path);
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });

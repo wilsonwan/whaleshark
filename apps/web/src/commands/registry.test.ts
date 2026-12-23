@@ -15,6 +15,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Check for updates", undefined],
   ["Download and restart", undefined],
   ["Add project", undefined],
+  ["Add project from GitHub", undefined],
   ["Open automations", undefined],
   ["Open bots", undefined],
   ["New session", "Ctrl+N"],

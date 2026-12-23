@@ -1,4 +1,8 @@
-import { gitFoldersFeature, newFolderFeature } from "@whaleshark/protocol";
+import {
+  gitFoldersFeature,
+  gitHubRepositoriesFeature,
+  newFolderFeature,
+} from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
 import { useConnection, useSource, type ConnectionStatus, type FolderListing } from "../sessions";
 
@@ -14,6 +18,9 @@ export const useOffersNewFolder = () => useOffers(newFolderFeature);
 
 /** Whether the server can look for Git folders. A lost connection keeps the last answer. */
 export const useOffersGitFolders = () => useOffers(gitFoldersFeature);
+
+/** Whether the server can list repositories, and choose where a clone goes. */
+export const useOffersRepositories = () => useOffers(gitHubRepositoriesFeature);
 
 function useOffers(feature: string): boolean {
   const now = offers(useConnection(), feature);

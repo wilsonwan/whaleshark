@@ -28,17 +28,15 @@ async function desktop() {
 
 const directory = { epoch: "e", seq: 1, reset: true, entities: [] };
 
-test("the same parser suggests a name for all address forms and keeps a person's edit", () => {
+test("a clone goes to the server with trimmed addresses of every form and what a person chose", () => {
   for (const url of [
     "https://host/a/one.git///",
     "ssh://git@[::1]:65535/one.git",
     "git@host:a/one",
     "host:one.git.git",
   ]) {
-    const checked = checkClone({ url: "  " + url + " ", parent: "/" });
-    const name = url.endsWith(".git.git") ? "one.git" : "one";
-    expect(checked.input).toEqual({ url, name, parent: "/" });
-    expect(checked.destination).toBe("/" + name);
+    expect(checkClone({ url: "  " + url + " " }).input).toEqual({ url });
+    expect(checkClone({ url, parent: "/" }).input).toEqual({ url, parent: "/" });
   }
   for (const url of [
     "",

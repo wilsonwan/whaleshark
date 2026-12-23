@@ -45,6 +45,7 @@ import { Watches } from "./watches.ts";
 import { ForgeLogs } from "./forge-log.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
+import { gitHubCloneWays } from "./forge-github-clone.ts";
 import { GitHubSignIn } from "./forge-github-sign-in.ts";
 import { GitHubTool, type GitHubToolOptions } from "./forge-github-tool.ts";
 import { SessionMoves } from "./git-move.ts";
@@ -56,6 +57,7 @@ import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
+import { projectRepositories } from "./project-repositories.ts";
 import { ProjectIcons } from "./project-icons.ts";
 import { clientProject, Projects } from "./projects.ts";
 import { ProjectRemovals } from "./project-removal.ts";
@@ -531,7 +533,14 @@ function serverHandlers(
     fail: parts.fail,
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
+  const gitHub = new GitHub({
+    tool: gitHubTool,
+    environment: () => environments.get(),
+    clock: sessionClock,
+    log: parts.log,
+  });
   const clones = new Clones({
+    ways: gitHubCloneWays(gitHub, () => forges.request()),
     projects,
     folders,
     runGit,
@@ -545,12 +554,6 @@ function serverHandlers(
     db: parts.db,
     projects,
     removal: (session) => sessions.whenRemoved(session),
-  });
-  const gitHub = new GitHub({
-    tool: gitHubTool,
-    environment: () => environments.get(),
-    clock: sessionClock,
-    log: parts.log,
   });
   const forges = new Forges({
     forges: [gitHub],
@@ -1045,6 +1048,14 @@ function serverHandlers(
       return {};
     },
     "forge.account": (params) => forges.account(params),
+    "forge.repositories": (params) => gitHub.listRepositories(params, forges.request()),
+    "projects.repositories": () =>
+      projectRepositories({
+        projects,
+        repositoryOf: (remote) => gitHub.repositoryOf(remote),
+        runGit,
+        clock: sessionClock,
+      }),
     "forge.signIn": (params, call) => gitHubSignIn.start(params, call),
     "forge.signInStop": ({ run }, call) => gitHubSignIn.stop(run, call),
     ...reads,

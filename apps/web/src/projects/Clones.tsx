@@ -1,45 +1,62 @@
-import { useEffect, useRef, useState } from "react";
+import { repositoryAddress } from "@whaleshark/protocol";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { sizeText } from "../composer";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
+import { useGitHubSignIn } from "../github";
 import { inSentence, useMachineName } from "../machines/name";
-import { ready, type Clone, useClones, useConnection, useSource, entryPath } from "../sessions";
+import {
+  entryPath,
+  ready,
+  SourceProvider,
+  type Clone,
+  type Failure,
+  type SessionSource,
+  useClones,
+  useConnection,
+  useSource,
+  useSourceState,
+} from "../sessions";
 import { SettingsGroup } from "../settings/SettingsGroup";
-import { openAddProject, reviewClone } from "../shell/overlays";
+import { openAddProject } from "../shell";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { Progress } from "../ui/Progress";
+import {
+  beginClone,
+  finishClone,
+  noteRunning,
+  sameClone,
+  useFollowedClones,
+} from "./followed-clones";
+import { useOffersRepositories } from "./new-folder";
 
 const phases = {
   connecting: "Connecting",
-  counting: "Counting objects",
-  compressing: "Compressing objects",
-  receiving: "Receiving objects",
-  resolving: "Resolving deltas",
-  "checking-out": "Checking out files",
+  counting: "Preparing",
+  compressing: "Preparing",
+  receiving: "Downloading",
+  resolving: "Unpacking",
+  "checking-out": "Writing the files",
 };
 
-function stateText(job: Clone) {
-  switch (job.state) {
-    case "running":
-      return "Running";
-    case "failed":
-      return "Failed";
-    case "cancelled":
-      return "The clone was stopped.";
-    case "done":
-      return "Done";
-  }
+/** The repository as a person reads it. */
+function cloneLabel(url: string) {
+  const address = repositoryAddress(url);
+  return address && "label" in address ? address.label : url;
 }
 
-function CloneProgress({ job }: { job: Clone }) {
-  const { phase, percent, received, state } = job;
+function onGitHub(url: string) {
+  const address = repositoryAddress(url);
+  return address !== null && "gitHub" in address && address.gitHub !== null;
+}
+
+function CloneProgress({ job }: { job: Extract<Clone, { state: "running" }> }) {
+  const { phase, percent, received } = job;
   const [shown, setShown] = useState({ phase, percent, received });
   const last = useRef(Date.now());
   useEffect(() => {
-    if (
-      state !== "running" ||
-      (shown.phase === phase && shown.percent === percent && shown.received === received)
-    )
-      return;
+    if (shown.phase === phase && shown.percent === percent && shown.received === received) return;
     const update = () => {
       last.current = Date.now();
       setShown({ phase, percent, received });
@@ -48,19 +65,21 @@ function CloneProgress({ job }: { job: Clone }) {
     if (remaining <= 0) return update();
     const timer = setTimeout(update, remaining);
     return () => clearTimeout(timer);
-  }, [phase, percent, received, state, shown]);
-  const progress = state === "running" ? shown : job;
+  }, [phase, percent, received, shown]);
   return (
-    <div role="status" aria-live="polite">
-      {stateText(job)} · {phases[progress.phase]}
-      {progress.percent !== null && ` · ${progress.percent}%`}
-      {progress.received !== null && ` · ${progress.received} bytes`}
-      {state === "running" && <Progress aria-label="Clone progress" value={progress.percent} />}
-      {state === "failed" && (
-        <p className="text-error">
-          <PathText text={job.message} />
-        </p>
-      )}
+    <div className="flex flex-col gap-1.5">
+      <p className="flex flex-wrap gap-x-2 text-muted">
+        <span role="status">{phases[shown.phase]}</span>
+        <span>
+          {[
+            shown.percent !== null && `${shown.percent}%`,
+            shown.received !== null && sizeText(shown.received),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </p>
+      <Progress aria-label="Clone progress" value={shown.percent} />
     </div>
   );
 }
@@ -88,83 +107,201 @@ export function CloneNotice() {
   return null;
 }
 
-export function CloneRow({
+/** One clone that runs or failed: how far it is or why it stopped, and what a person can do. */
+export function CloneItem({
   job,
-  following,
-  onAdd,
+  className,
+  onAgain,
+  children,
 }: {
   job: Clone;
-  following?: boolean;
-  onAdd: () => void;
+  className?: string;
+  /** Called with the clone that "Try again" began. The failed one is dismissed. */
+  onAgain?: (id: string) => void;
+  /** More to do about a failed clone. */
+  children?: ReactNode;
 }) {
   const source = useSource();
   const snapshot = useClones();
   const machine = useMachineName() ?? "this connection";
   const live = ready(useConnection()) && snapshot.current;
-  const destination = entryPath(job.parent, job.name);
+  const serverChooses = useOffersRepositories();
+  const signIn = useGitHubSignIn();
+  const [starting, setStarting] = useState(false);
+  const [refusal, setRefusal] = useState<Failure | null>(null);
   const stop = snapshot.stops.get(job.id);
+  const label = cloneLabel(job.url);
+  const problem = refusal ?? (stop && stop !== "waiting" ? stop : null);
+  const signsIn =
+    job.state === "failed" && job.code === "authentication_failed" && onGitHub(job.url) && signIn;
+
+  async function again() {
+    setStarting(true);
+    setRefusal(null);
+    const begun = await beginClone(source, sameClone(job, serverChooses));
+    setStarting(false);
+    if (!begun.ok) return setRefusal(begun.failure);
+    source.dismissClone(job.id);
+    onAgain?.(begun.value);
+  }
+
   return (
     <section
-      aria-label={`Clone into ${plainText(destination)} on ${plainText(machine)}`}
-      className="flex flex-col gap-2 p-3 text-small wrap-anywhere"
+      aria-label={`Clone of ${plainText(label)}`}
+      className={cx("flex flex-col gap-2 text-small wrap-anywhere", className)}
     >
-      <p>
-        <PathText text={machine} /> · <PathText text={job.url} />
-      </p>
-      <p className="font-code whitespace-pre-wrap">
-        <PathText text={destination} />
-      </p>
-      <CloneProgress job={job} />
-      {stop && stop !== "waiting" && (
-        <p role="alert">
-          <PathText text={stop.message} />
+      <div className="flex flex-col">
+        <p className="font-medium">
+          <PathText text={label} />
+        </p>
+        <p className="text-muted">
+          {source.forMachine && (
+            <>
+              <PathText text={machine} /> ·{" "}
+            </>
+          )}
+          <span className="font-code whitespace-pre-wrap">
+            <PathText text={entryPath(job.parent, job.name)} />
+          </span>
+        </p>
+      </div>
+      {job.state === "running" && <CloneProgress job={job} />}
+      {job.state === "failed" && (
+        <p role="alert" className="text-error">
+          <PathText text={job.message} />
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
+      {problem && (
+        <p role="alert" className="text-error">
+          <PathText text={problem.message} />
+        </p>
+      )}
+      <div className="flex flex-wrap gap-1.5 empty:hidden">
         {job.state === "running" && (
           <Button
+            size="small"
             disabled={!live || stop === "waiting"}
             onClick={() => void source.cancelClone(job.id)}
           >
-            Stop clone
+            Cancel
           </Button>
         )}
         {job.state === "failed" && (
           <>
-            {!following && (
-              <Button disabled={!live} onClick={() => reviewClone(job, source)}>
-                Try again
+            {signsIn && (
+              <Button
+                size="small"
+                variant="primary"
+                disabled={!live || starting}
+                onClick={() => signsIn(() => void again())}
+              >
+                Sign in to GitHub
               </Button>
             )}
-            <Button disabled={!live} onClick={onAdd}>
-              Add existing folder…
+            <Button size="small" disabled={!live || starting} onClick={() => void again()}>
+              Try again
             </Button>
+            {children}
           </>
-        )}
-        {!following && job.state !== "running" && (
-          <Button onClick={() => source.dismissClone(job.id)}>Dismiss</Button>
         )}
       </div>
     </section>
   );
 }
 
+/** What of the clones of the source's computer a person still has to know. */
+function useOpenClones() {
+  const { clones, dismissed } = useClones();
+  return clones.filter(
+    (job) => job.state === "running" || (job.state === "failed" && !dismissed.has(job.id)),
+  );
+}
+
+function DismissClone({ job }: { job: Clone }) {
+  const source = useSource();
+  return (
+    <Button size="small" onClick={() => source.dismissClone(job.id)}>
+      Dismiss
+    </Button>
+  );
+}
+
+/** The clones in the settings, also those that failed before the app was opened. */
 export function Clones() {
-  const { clones, dismissed, current } = useClones();
+  const { current } = useClones();
   const source = useSource();
   const machine = inSentence(useMachineName() ?? "this connection");
-  const visible = clones.filter((job) => !dismissed.has(job.id));
-  if (current && !visible.length) return null;
+  const open = useOpenClones();
+  if (current && !open.length) return null;
   return (
     <SettingsGroup title={source.forMachine ? "Clones on " + machine : "Clones"}>
       <CloneNotice />
-      {visible.map((job) => (
-        <CloneRow
-          key={job.id}
-          job={job}
-          onAdd={() => openAddProject("projects", source.machineId)}
-        />
+      {open.map((job) => (
+        <CloneItem key={job.id} job={job} className="p-3">
+          <Button
+            size="small"
+            onClick={() => openAddProject("projects", source.machineId, "existing")}
+          >
+            Add existing folder…
+          </Button>
+          <DismissClone job={job} />
+        </CloneItem>
       ))}
     </SettingsGroup>
   );
+}
+
+/** The clones that run, and those that failed while the app was open, on the source's computer. */
+export function CloneNotices({ className }: { className?: string }) {
+  const { seen } = useFollowedClones();
+  const open = useOpenClones().filter((job) => job.state === "running" || seen.has(job.id));
+  return open.map((job) => (
+    <CloneItem key={job.id} job={job} className={cx("rounded-card bg-fill p-3", className)}>
+      <DismissClone job={job} />
+    </CloneItem>
+  ));
+}
+
+function useEachComputer(): readonly SessionSource[] {
+  const source = useSource();
+  const state = useSourceState();
+  return source.forMachine
+    ? (state?.machines.map((machine) => source.forMachine!(machine.id)) ?? [])
+    : [source];
+}
+
+export function AllCloneNotices({ className }: { className?: string }) {
+  return useEachComputer().map((source) => (
+    <SourceProvider key={source.routeKey ?? source.machineId ?? "only"} source={source}>
+      <CloneNotices className={className} />
+    </SourceProvider>
+  ));
+}
+
+function FollowClones() {
+  const source = useSource();
+  const { clones, current } = useClones();
+  const { started } = useFollowedClones();
+  const projects = useSourceState()?.projects;
+  useEffect(() => {
+    noteRunning(clones);
+    if (!current) return;
+    for (const job of clones)
+      if (
+        job.state === "done" &&
+        started.has(job.id) &&
+        projects?.some(({ id }) => id === job.project)
+      )
+        finishClone(job.id, job.project, source);
+  }, [source, clones, current, started, projects]);
+  return null;
+}
+
+/** Chooses the project of a clone asked for here once it is there, wherever the person is. */
+export function CloneFollower() {
+  return useEachComputer().map((source) => (
+    <SourceProvider key={source.routeKey ?? source.machineId ?? "only"} source={source}>
+      <FollowClones />
+    </SourceProvider>
+  ));
 }

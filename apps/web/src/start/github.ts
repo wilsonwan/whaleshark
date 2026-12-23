@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import type { Account, GitSource } from "../git";
-
-export type GitHubReading = Account | { state: "checking" } | { state: "failed"; message: string };
+import type { GitSource } from "../git";
+import type { GitHubReading } from "../github";
 
 const checking: GitHubReading = { state: "checking" };
 
