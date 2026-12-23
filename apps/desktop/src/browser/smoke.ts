@@ -94,7 +94,12 @@ async function dnsControl(
   }
 }
 
-export async function browserSmoke(win: BrowserWindow, resolver: number) {
+export async function browserSmoke(
+  win: BrowserWindow,
+  resolver: number,
+  step: (name: string) => void,
+) {
+  step("Browser hints");
   const proxy = await sink();
   const tls = fixture();
   const fingerprint = new X509Certificate(tls.cert).fingerprint256;
@@ -201,6 +206,7 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
       hits = 0;
     }
   }
+  step("Browser reading");
   const source = createServer((req, res) => {
     if (req.url?.startsWith("/silent?")) return req.socket.destroy();
 
@@ -319,7 +325,9 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
   await Promise.all([navigating, assert.rejects(readPage(wc, 0), /Document changed/)]);
   await wc.loadURL(origin + "/");
   placed.place({ x: 0, y: 0, width: 100, height: 100 });
+  step("Browser actions");
   await drive(wc);
+  step("Browser limits");
   await wc.loadURL(origin + "/");
   placed.focus();
   assert.equal(
@@ -428,6 +436,7 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
   }
   header.webContents.close({ waitForBeforeUnload: false });
   assert.equal(hits, 0);
+  step("End of the browser");
   const destroyed = once(wc, "destroyed");
   placed.end();
   await destroyed;

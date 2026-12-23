@@ -32,6 +32,8 @@ type Fault = Exclude<VisualCheckResult["state"], "drawn">;
 const drawMs = 6000;
 /** How long a page gets after it loaded, for what it draws or moves at its start. */
 const settleMs = 1000;
+/** How long to wait before asking again whether a page has its size, in milliseconds. */
+const sizeEveryMs = 10;
 /** In CSS pixels. */
 const maxPagePixels = 1_000_000;
 /** JPEG qualities, tried until the picture is small enough. */
@@ -92,6 +94,7 @@ export class PageDrawing {
     let moreErrors = 0;
     let height = 0;
     let measured: { height: number; contentWidth: number } | undefined;
+    let started = false;
     let prepare!: () => void;
     const prepared = new Promise<void>((resolve) => {
       prepare = resolve;
@@ -117,7 +120,10 @@ export class PageDrawing {
         abort = () => reject(new Error("The check of a visual ended."));
         signal.addEventListener("abort", abort, { once: true });
         this.#drawn = { unseen, stop: abort };
-        timer = setTimeout(() => resolve("unresponsive"), drawMs);
+        timer = setTimeout(() => {
+          if (started) resolve("unresponsive");
+          else reject(new Error("The page did not get its size in time."));
+        }, drawMs);
         unwatch = this.#health.watch(contents, resolve);
         contents.on("will-frame-navigate", () => resolve("blocked"));
         contents.on("render-process-gone", () => resolve("stopped"));
@@ -127,10 +133,13 @@ export class PageDrawing {
         });
         contents.on("did-navigate", (_event, address) => {
           if (address !== served.url) return resolve("blocked");
-          void Promise.allSettled([
+          void Promise.all([
             showScheme(contents, style.scheme),
-            resize(contents, width, replyCut.desktop.height),
-          ]).then(prepare);
+            startAt(contents, width, replyCut.desktop.height),
+          ]).then(() => {
+            started = true;
+            prepare();
+          }, reject);
         });
       });
       const picture = (async () => {
@@ -183,6 +192,21 @@ async function resize(contents: WebContents, width: number, height: number) {
     deviceScaleFactor: 1,
     mobile: false,
   });
+}
+
+/**
+  Settles once the still empty page has the size. Chromium answers the resize before the page has
+  it, and until then the page has the size of its window, which the screen can make smaller.
+*/
+async function startAt(contents: WebContents, width: number, height: number) {
+  await resize(contents, width, height);
+  for (;;) {
+    const { cssLayoutViewport: size } = (await contents.debugger.sendCommand(
+      "Page.getLayoutMetrics",
+    )) as { cssLayoutViewport: { clientWidth: number; clientHeight: number } };
+    if (size.clientWidth === width && size.clientHeight === height) return;
+    await wait(sizeEveryMs);
+  }
 }
 
 /** The page as it looks on the app's own background, which it lets through. */

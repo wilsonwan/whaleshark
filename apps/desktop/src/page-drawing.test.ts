@@ -26,6 +26,9 @@ const style: VisualStyle = {
   faces: [],
 };
 const wanted = { width: 360, pictureHeight: 0 };
+const metrics = (clientWidth: number, clientHeight = 460) => ({
+  cssLayoutViewport: { clientWidth, clientHeight },
+});
 
 function setup() {
   let pages: ReturnType<typeof preparePages> | undefined;
@@ -45,6 +48,7 @@ function setup() {
     for (let turn = 0; turn < 20 && !views[count - 1]?.url; turn++) await setImmediate();
     const contents = views[count - 1]!;
     contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(420);
+    contents.debugger.sendCommand.mockResolvedValue(metrics(360));
     return contents;
   };
   const load = async (contents: Guest) => {
@@ -70,6 +74,7 @@ test("a page is drawn at the width asked for, in the app's style, and is gone af
       "Emulation.setDeviceMetricsOverride",
       { width: 360, height: 460, deviceScaleFactor: 1, mobile: false },
     ],
+    ["Page.getLayoutMetrics"],
   ]);
   await vi.advanceTimersByTimeAsync(1000);
   expect(await result).toEqual({
@@ -84,6 +89,44 @@ test("a page is drawn at the width asked for, in the app's style, and is gone af
   expect(contents.close).toHaveBeenCalledOnce();
   expect(unwatch).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a page starts only once it has its size", async () => {
+  const { draw, next, controller } = setup();
+  const result = draw("<b>ok</b>");
+  const contents = await next();
+  const sizes = [metrics(340), metrics(360, 400), metrics(360)];
+  contents.debugger.sendCommand.mockImplementation(async (command) =>
+    command === "Page.getLayoutMetrics" ? sizes.shift() : undefined,
+  );
+  let started = false;
+  const answer = served(contents.url)
+    .text()
+    .then(() => (started = true));
+  contents.emit("did-navigate", {}, contents.url);
+  for (const left of [2, 1]) {
+    await setImmediate();
+    expect([sizes.length, started]).toEqual([left, false]);
+    await vi.advanceTimersByTimeAsync(10);
+  }
+  await answer;
+  controller.abort();
+  await expect(result).rejects.toThrow();
+});
+
+test("a page that cannot get its size is not drawn, and is not called unresponsive", async () => {
+  const { draw, next } = setup();
+  const slow = draw();
+  const first = await next();
+  first.debugger.sendCommand.mockResolvedValue(metrics(340));
+  first.emit("did-navigate", {}, first.url);
+  await Promise.all([expect(slow).rejects.toThrow("size"), vi.advanceTimersByTimeAsync(6000)]);
+  expect(first.closed).toBe(true);
+  const result = draw();
+  const contents = await next(2);
+  contents.debugger.sendCommand.mockRejectedValue(new Error("gone"));
+  contents.emit("did-navigate", {}, contents.url);
+  await expect(result).rejects.toThrow("gone");
 });
 
 test("only errors are kept, a few of them, with lines of the page's own HTML", async () => {
@@ -150,6 +193,7 @@ test("a page that never finishes is stopped in time, and one that takes too much
   const { draw, next, watch } = setup();
   const slow = draw();
   const first = await next();
+  first.emit("did-navigate", {}, first.url);
   await vi.advanceTimersByTimeAsync(5999);
   expect(first.closed).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
