@@ -13,6 +13,7 @@ export function windowOptions(
   workArea: { width: number; height: number },
   startup?: Startup,
   icon?: string,
+  hidden = false,
 ): BrowserWindowConstructorOptions {
   return {
     width: Math.min(defaultSize.width, workArea.width),
@@ -22,7 +23,7 @@ export function windowOptions(
     title:
       startup?.instance.kind === "other" ? `Whaleshark (${startup.instance.label})` : "Whaleshark",
     frame: false,
-    show: !smoke,
+    show: !smoke && !hidden,
     ...(icon && { icon }),
     webPreferences: {
       preload,

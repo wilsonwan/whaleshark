@@ -35,6 +35,9 @@ describe("window options", () => {
     const options = windowOptions("/p.cjs", false, largeScreen);
     expect(options).toMatchObject({ frame: false, show: true });
     expect(windowOptions("/p.cjs", true, largeScreen).show).toBe(false);
+    expect(windowOptions("/p.cjs", false, largeScreen, undefined, undefined, true).show).toBe(
+      false,
+    );
     expect([options.width, options.height]).toEqual([1920, 1080]);
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });

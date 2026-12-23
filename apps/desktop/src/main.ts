@@ -340,8 +340,8 @@ function fail(reason: unknown) {
 async function openWindow() {
   await prepared;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
-  const window = new BrowserWindow({
-    ...windowOptions(
+  const window = new BrowserWindow(
+    windowOptions(
       join(__dirname, "preload.cjs"),
       smoke,
       workArea,
@@ -359,9 +359,9 @@ async function openWindow() {
         sshMultiplexing: platform.sshMultiplexing,
       },
       linuxIcon,
+      startsHidden,
     ),
-    ...(startsHidden && { show: false }),
-  });
+  );
   background?.attach(window);
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
