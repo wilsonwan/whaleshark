@@ -81,12 +81,24 @@ function usable(options: unknown[]) {
 }
 
 const remembered = " (the agent will remember this)";
-const kindLabels: Record<string, string> = {
-  allow_once: "Allow once",
-  allow_always: "Allow",
-  reject_once: "Deny",
-  reject_always: "Deny",
+const plainWords = {
+  allow:
+    /^(?:(?:yes|ok|okay|allow|approve|accept)(?: once)?|once|yes, (?:allow|approve|accept)(?: once)?)?[.!]?$/iu,
+  allowAlways: /^(?:always|always (?:allow|approve|accept)|(?:allow|approve|accept) always)$/iu,
+  deny: /^(?:(?:no|deny|reject|decline)(?: once)?|no, (?:deny|reject|decline))?[.!]?$/iu,
+  denyAlways: /^(?:never|always (?:deny|reject|decline)|(?:deny|reject|decline) always)$/iu,
 };
+
+/** The words of a button. The agent's own stand on it when they say more than yes or no. */
+function buttonWords(name: string, allows: boolean, always: boolean) {
+  const effect = allows ? "Allow" : "Deny";
+  const plain =
+    plainWords[allows ? "allow" : "deny"].test(name) ||
+    (always && plainWords[allows ? "allowAlways" : "denyAlways"].test(name));
+  if (!plain) return { short: `${effect} — ${name}`, long: `${effect} — ${name}` };
+  const short = allows && !always ? "Allow once" : effect;
+  return { short, long: name ? `${short} — ${name}` : short };
+}
 
 function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
   const first = (allows: boolean) =>
@@ -100,18 +112,21 @@ function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
     if (kept.size === maxChoices) break;
     if (!option.always) kept.add(option);
   }
-  const offered = options.filter((option) => kept.has(option));
+  const offered = options
+    .filter((option) => kept.has(option))
+    .map((option) => {
+      const words = markedText(clean.whole(option.name)).trim();
+      return { ...option, ...buttonWords(words, option.allows, option.always) };
+    });
   const labels = new Set<string>();
   const choices = offered.map((option, index) => {
-    const own = kindLabels[option.kind]!;
     const warning = option.always ? remembered : "";
-    const alone = offered.every((other) => other === option || other.kind !== option.kind);
-    const words = alone ? "" : markedText(clean.whole(option.name));
+    const alone = offered.every((other) => other === option || other.short !== option.short);
+    const words = alone ? option.short : option.long;
     let label = "";
     for (let n = 1; ; n++) {
       const suffix = (n === 1 ? "" : ` (${n})`) + warning;
-      label =
-        clean.cut(words ? `${own} — ${words}` : own, maxChoiceLabelLength - suffix.length) + suffix;
+      label = clean.cut(words, maxChoiceLabelLength - suffix.length) + suffix;
       if (!labels.has(label)) break;
     }
     labels.add(label);

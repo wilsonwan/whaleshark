@@ -142,10 +142,8 @@ describe("approvals", () => {
       const { title, choices: shown } = approval();
       expect(title).toHaveLength(200);
       expect(shown).toHaveLength(2);
-      expect(shown.map((choice) => choice.label)).toEqual([
-        "Allow (the agent will remember this)",
-        "Deny (the agent will remember this)",
-      ]);
+      expect(shown[i]!.label).toHaveLength(100);
+      expect(shown[i]!.label).toMatch(/ \(the agent will remember this\)$/u);
       requests.answer(events.findLast((e) => e.type === "request")!.key, {
         kind: "approval",
         choice: shown[i]!.id,
@@ -467,6 +465,40 @@ test("a button says what it does, and the agent's words only where two would rea
     "Allow once — Yes (2)",
     "Deny",
   ]);
+  for (const [yes, no] of [
+    ["Yes", "No"],
+    ["Allow", "Reject"],
+    ["Once", "Decline."],
+    ["Yes, allow once", "Reject once"],
+    ["", ""],
+  ] as const)
+    expect(labels(["allow_once", yes], ["reject_once", no])).toEqual(["Allow once", "Deny"]);
+  requests.end();
+});
+
+test("a button keeps the agent's words when they say more than yes or no", () => {
+  const { requests, approval } = harness();
+  const labels = (yes: [kind: string, name: string], no: string) => {
+    const options = [
+      { kind: yes[0], name: yes[1], optionId: "yes" },
+      { kind: "reject_once", name: no, optionId: "no" },
+    ];
+    void requests.permission(0, ask({ title: "Edit" }, options), false, false, false);
+    return approval().choices.map((choice) => choice.label);
+  };
+  expect(
+    labels(["allow_once", "Yes, and accept all edits from now on"], "No, and stop the session"),
+  ).toEqual(["Allow — Yes, and accept all edits from now on", "Deny — No, and stop the session"]);
+  expect(labels(["allow_once", "Always allow"], "Allow")).toEqual([
+    "Allow — Always allow",
+    "Deny — Allow",
+  ]);
+  expect(labels(["allow_always", "Always allow"], "No")[0]).toBe(
+    "Allow (the agent will remember this)",
+  );
+  expect(labels(["allow_always", "Allow this folder"], "No")[0]).toBe(
+    "Allow — Allow this folder (the agent will remember this)",
+  );
   requests.end();
 });
 
@@ -487,9 +519,9 @@ test("choice effects, whitespace and hidden characters stay visible", () => {
   );
   expect(approval().title).toBe("  Save[U+202E] here\r\n ");
   expect(approval().choices.map((c) => c.label)).toEqual([
-    "Allow once — Deny[U+202E]",
-    "Allow once — Now",
-    "Deny",
+    "Allow — Deny[U+202E]",
+    "Allow — Now",
+    "Deny — Allow[U+200B]",
   ]);
   requests.end();
 });

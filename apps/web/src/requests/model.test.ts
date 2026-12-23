@@ -111,6 +111,8 @@ test("a button does not say the same twice, unless two would read the same", () 
     "Allow once",
     "Deny",
   ]);
+  const more = "Allow — Yes, and accept all edits from now on";
+  expect(labels([more, true], ["Deny", false])).toEqual([more, "Deny"]);
   const twice = ["Allow — Yes", "Allow — Once", "Allow — Yes, and tests"];
   expect(labels(...twice.map((label): [string, boolean] => [label, true]))).toEqual(twice);
   expect(labels(["Allow — Deny", true], ["Deny — Allow", false])).toEqual([

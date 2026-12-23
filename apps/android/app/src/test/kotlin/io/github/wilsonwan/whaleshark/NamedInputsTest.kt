@@ -62,6 +62,8 @@ class NamedInputsTest {
             listOf("Allow once", "Deny"),
             labels("Allow — Allow once" to true, "Deny — Deny" to false),
         )
+        val more = "Allow — Yes, and accept all edits from now on"
+        assertEquals(listOf(more, "Deny"), labels(more to true, "Deny" to false))
         val twice = listOf("Allow — Yes", "Allow — Once", "Allow — Yes, and tests")
         assertEquals(twice, labels(*twice.map { it to true }.toTypedArray()))
         assertEquals(
