@@ -2,6 +2,7 @@ import { bestEffort } from "../best-effort.ts";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants,
   lstatSync,
   openSync,
   readFileSync,
@@ -10,6 +11,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -117,6 +119,11 @@ export interface SessionAttachments {
   send(ids: readonly string[], now: number): void;
   /** The bytes of a stored recording, in base64. Fails with `not_found` for any other id. */
   read(id: string): Result<"attachments.read">;
+  /**
+   * At most `maxBytes` of an image from `offset` on, and the size of the whole. It fails with
+   * `not_found` for anything else, and for one whose file is gone.
+   */
+  readImage(id: string, offset: number, maxBytes: number): Promise<{ size: number; bytes: Buffer }>;
   /** The attachments of a queue entry, in its order. */
   ofEntry(sessionId: string, entryId: string): StoredAttachment[];
   /** The attachments of a session's queue entries, by entry. */
@@ -412,6 +419,27 @@ export class Attachments implements SessionAttachments {
       }
     }
     return found.map((attachment) => this.#described(attachment));
+  }
+
+  async readImage(
+    id: string,
+    offset: number,
+    maxBytes: number,
+  ): Promise<{ size: number; bytes: Buffer }> {
+    const attachment = this.#store.get(id);
+    const missing = () => new MethodError(errorCode.notFound, "This picture is no longer stored.");
+    if (attachment?.kind !== "image") throw missing();
+    const path = join(this.#folder, attachment.id, attachment.file);
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => {
+      throw missing();
+    });
+    try {
+      const { size } = await file.stat();
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(maxBytes), 0, maxBytes, offset);
+      return { size, bytes: buffer.subarray(0, bytesRead) };
+    } finally {
+      await file.close();
+    }
   }
 
   read(id: string): Result<"attachments.read"> {

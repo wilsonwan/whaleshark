@@ -118,6 +118,8 @@ test("the export holds the major, the limits, the states and every example of ev
     maxFilesListed: 5000,
     maxFilesListedBytes: 8 * 1024 * 1024,
     maxFilePageBytes: 1024 * 1024,
+    maxImagePageBytes: 256 * 1024,
+    maxReadImageBytes: 10 * 1024 * 1024,
     maxFileVersionLength: 200,
     maxSearchQueryLength: 1000,
     maxSearchLines: 2000,

@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeChange
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.GitSide
+import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
@@ -53,6 +54,7 @@ import io.github.wilsonwan.whaleshark.protocol.pinSession
 import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
 import io.github.wilsonwan.whaleshark.protocol.readFile
+import io.github.wilsonwan.whaleshark.protocol.readImage
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
 import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
@@ -352,6 +354,16 @@ class SessionActions(
     suspend fun projectIcon(connection: Connected, project: String, version: String?) =
         withContext(dispatcher) {
             client.call(projectIconCall(project, version), writeOn = connection)
+        }
+
+    suspend fun image(
+        connection: Connected,
+        source: ImageSource,
+        version: String? = null,
+        offset: Int = 0,
+    ) =
+        withContext(dispatcher) {
+            client.call(readImage(source, version, offset), writeOn = connection)
         }
 
     suspend fun projectRemoval(connection: Connected, project: String) =

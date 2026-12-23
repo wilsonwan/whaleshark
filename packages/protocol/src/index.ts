@@ -35,6 +35,7 @@ export * from "./permissions.ts";
 export * from "./phones.ts";
 export * from "./projects.ts";
 export * from "./clones.ts";
+export * from "./images.ts";
 export * from "./links.ts";
 export * from "./pull-requests.ts";
 export * from "./ready-to-merge.ts";

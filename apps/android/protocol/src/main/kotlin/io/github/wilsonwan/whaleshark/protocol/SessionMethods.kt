@@ -185,6 +185,7 @@ object SessionMethods {
                 f.boolean("more"),
             )
         }
+    val readImage = SessionMethod("images.read", ::readImagePage)
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
     val addFavorite = SessionMethod("favorites.add") { Unit }
@@ -352,6 +353,7 @@ object SessionMethods {
                 GitWrites.fetch,
                 GitWrites.pull,
                 GitWrites.push,
+                readImage,
                 usageReport,
                 usageLimits,
                 addFavorite,

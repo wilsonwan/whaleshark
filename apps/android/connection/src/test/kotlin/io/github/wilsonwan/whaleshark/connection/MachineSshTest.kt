@@ -184,6 +184,7 @@ class MachineSshTest {
                     "other-computers",
                     "project-icons",
                     "session-links",
+                    "image-read",
                     "schedule-checks",
                     "automation-notifications",
                     "agent-fields",

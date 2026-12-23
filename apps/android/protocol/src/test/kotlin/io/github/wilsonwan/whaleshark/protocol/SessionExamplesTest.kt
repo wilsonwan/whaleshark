@@ -443,6 +443,26 @@ class SessionExamplesTest {
                     else -> findFiles(target, p.str("query"))
                 }
             }
+            "images.read" -> {
+                val source = p.obj("source")
+                val of = source.str("session")
+                readImage(
+                    when (source.str("kind")) {
+                        "sent" -> ImageSource.Sent(of, source.str("item"), source.str("attachment"))
+                        "reply" -> ImageSource.Reply(of, source.str("item"), source.str("address"))
+                        "file" -> ImageSource.File(of, source.str("path"), source.str("version"))
+                        else ->
+                            ImageSource.Change(
+                                of,
+                                source.str("path"),
+                                GitSide.entries.single { it.wire == source.str("side") },
+                                ChangeEnd.entries.single { it.wire == source.str("end") },
+                            )
+                    },
+                    p["after"]?.jsonObject?.str("version"),
+                    p["after"]?.jsonObject?.getValue("offset")?.jsonPrimitive?.int ?: 0,
+                )
+            }
             "pages.list" -> listPages(session())
             "pages.read" -> readPage(session(), p.str("page"), p["version"]?.jsonPrimitive?.long)
             "pages.restore" ->
@@ -700,6 +720,7 @@ class SessionExamplesTest {
                 "files.read",
                 "files.search",
                 "files.find",
+                "images.read",
                 "agents.models",
                 "projects.setTrust",
                 "projects.setSecret",
@@ -865,6 +886,16 @@ class SessionExamplesTest {
                             icon["data"]?.jsonPrimitive?.content,
                             result.data?.let(Base64.getEncoder()::encodeToString),
                         )
+                    }
+                    is ImagePage -> {
+                        assertEquals(raw.str("mediaType"), result.mediaType)
+                        assertEquals(raw.str("version"), result.version)
+                        assertEquals(raw.num("size"), result.size.toLong())
+                        assertEquals(
+                            raw.str("data"),
+                            Base64.getEncoder().encodeToString(result.data),
+                        )
+                        assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next?.toLong())
                     }
                     null -> assertEquals(JsonNull, raw["icon"])
                     is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)

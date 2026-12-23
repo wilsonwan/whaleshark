@@ -2,6 +2,7 @@ import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
 import { hubFeature } from "./hub.ts";
+import { imageReadFeature } from "./images.ts";
 import type { Hello } from "./messages.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 
@@ -76,6 +77,7 @@ export const androidAppName = "whaleshark-android";
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
+ * `image-read`: it gives images of messages, files and changes with `images.read`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -105,6 +107,7 @@ export const serverFeatures: readonly string[] = [
   gitFoldersFeature,
   gitHubRepositoriesFeature,
   hubFeature,
+  imageReadFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

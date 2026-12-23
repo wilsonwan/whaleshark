@@ -16,7 +16,7 @@ class CaptureProvider : FileProvider()
 internal fun prepareCaptures(cache: File): File =
     cache.resolve("captures").apply {
         mkdirs()
-        listFiles()?.forEach { it.delete() }
+        listFiles()?.forEach { it.deleteRecursively() }
     }
 
 internal class PickedFile(

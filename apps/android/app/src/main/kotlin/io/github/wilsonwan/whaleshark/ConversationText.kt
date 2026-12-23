@@ -183,7 +183,24 @@ internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: ()
     val present = remember(source.id) { IntArray(1) { blocks.size } }
     val open = remember { { url: String -> address = url } }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MarkdownBlocks(blocks, source.reveal, if (source.streaming) present[0] else null, open)
+        val pictures = LocalSessionPictures.current
+        val all =
+            remember(blocks, pictures, source.id) {
+                if (pictures == null) emptyMap()
+                else blocks.pictures().associateWith { pictures.of(source, it) }
+            }
+        MarkdownBlocks(
+            blocks,
+            source.reveal,
+            if (source.streaming) present[0] else null,
+            { block ->
+                val picture = all[block]
+                val text = @Composable { RichText(block.text, false, source.reveal, open) }
+                if (pictures == null || picture == null) text()
+                else ReplyPicture(pictures, all.values.toList(), picture, block.alt, text)
+            },
+            open,
+        )
     }
     SideEffect { if (present[0] == 0) present[0] = blocks.size }
     address?.let { url -> LinkDialog(url) { address = null } }
@@ -218,6 +235,7 @@ private fun MarkdownBlocks(
     blocks: List<MarkdownBlock>,
     reveal: Boolean,
     present: Int? = null,
+    picture: @Composable (MarkdownBlock.Picture) -> Unit,
     open: (String) -> Unit,
 ) {
     for ((index, block) in blocks.withIndex()) when (block) {
@@ -242,10 +260,11 @@ private fun MarkdownBlocks(
                     style = conversationText,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MarkdownBlocks(block.body, reveal, open = open)
+                    MarkdownBlocks(block.body, reveal, picture = picture, open = open)
                 }
             }
         MarkdownBlock.Rule -> HorizontalDivider()
+        is MarkdownBlock.Picture -> picture(block)
         is MarkdownBlock.Code -> {
             val context = LocalContext.current
             Surface(

@@ -49,6 +49,7 @@ import { gitHubCloneWays } from "./forge-github-clone.ts";
 import { GitHubSignIn } from "./forge-github-sign-in.ts";
 import { GitHubTool, type GitHubToolOptions } from "./forge-github-tool.ts";
 import { SessionMoves } from "./git-move.ts";
+import { Images } from "./images.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -649,6 +650,7 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const images = new Images({ attachments, files, git, items: new SessionStore(parts.db) });
   const moves = new SessionMoves({
     db: parts.db,
     sessions,
@@ -1105,6 +1107,7 @@ function serverHandlers(
     "pullRequests.publish": (params) => pullRequests.publish(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "images.read": (params) => images.read(params),
     "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),

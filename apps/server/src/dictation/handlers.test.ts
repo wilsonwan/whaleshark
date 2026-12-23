@@ -52,6 +52,7 @@ describe("the dictation methods", () => {
         "git-folders",
         "github-repositories",
         "hub",
+        "image-read",
       ],
     });
   });
