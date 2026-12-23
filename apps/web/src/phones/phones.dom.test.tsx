@@ -74,7 +74,7 @@ async function withCode() {
 }
 
 test("a code is shown, the phone asks, and Let in connects it", async () => {
-  const { user, fake, asked, change, code } = await withCode();
+  const { user, fake, asked, change, changed, code } = await withCode();
   const first = dialog("Add a phone");
   expect(
     first.getByText("Open Whaleshark on the phone, choose Add a connection and scan this code."),
@@ -97,10 +97,10 @@ test("a code is shown, the phone asks, and Let in connects it", async () => {
   await act(async () => fake.replyTo("phones.answer", result({})));
   expect(dialog("Add a phone").getByRole("status").textContent).toMatch(/Pixel 11 is let in/);
   await change({ state: "connected", name: "Pixel 11" });
-  expect(dialog("Add a phone").getByRole("status").textContent).toBe("Pixel 11 is connected.");
-  await user.click(dialog("Add a phone").getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("dialog", { name: "Add a phone" })).toBeNull();
   expect(asked("phones.cancel")).toEqual([]);
+  await changed({ phones: [phones[0]!] });
+  expect(rowTexts()).toEqual(["Pixel 11Connected to this computer"]);
 });
 
 test("Refuse tells the server, and a new code can be made", async () => {
@@ -138,7 +138,6 @@ test("closing the window ends the code", async () => {
 test.each<[PairingChange, RegExp, string]>([
   [{ state: "expired" }, /The code ran out/, "New code"],
   [{ state: "left" }, /stopped waiting/, "New code"],
-  [{ state: "already" }, /could already reach/, "Done"],
   [{ state: "failed", message: "The file is read-only." }, /The file is read-only/, "Try again"],
 ])("says what happened: $state", async (change, text, button) => {
   const page = await withCode();
@@ -147,6 +146,28 @@ test.each<[PairingChange, RegExp, string]>([
   expect(shown.getByText(text)).toBeTruthy();
   expect(shown.queryByRole("img")).toBeNull();
   expect(shown.getByRole("button", { name: button })).toBeTruthy();
+});
+
+test("the window closes for a phone that could already get in, also over the steps by hand", async () => {
+  const { user, asked, change } = await withCode();
+  await user.click(screen.getByRole("button", { name: "Add by hand" }));
+  await change({ state: "already" });
+  expect(screen.queryByRole("dialog", { name: "Add by hand" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Add a phone" })).toBeNull();
+  expect(asked("phones.cancel")).toEqual([]);
+});
+
+test("a phone that is let in and does not connect says what to check, until it is in", async () => {
+  const { change } = await withCode();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await change({ state: "let-in", name: "Pixel 11" });
+  const text = () => dialog("Add a phone").getByRole("status").textContent;
+  await act(async () => vi.advanceTimersByTime(19_999));
+  expect(text()).toBe("Pixel 11 is let in. It connects in a moment.");
+  await act(async () => vi.advanceTimersByTime(1));
+  expect(text()).toMatch(/not connected yet. Check that Whaleshark is open .* same network/);
+  await change({ state: "connected", name: "Pixel 11" });
+  expect(screen.queryByRole("dialog", { name: "Add a phone" })).toBeNull();
 });
 
 test("changes of another code or connection do nothing", async () => {

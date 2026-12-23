@@ -10,7 +10,6 @@ import {
   maxRequestIdLength,
   maxRequestTitleLength,
   type Answer,
-  type Approval,
   type RequestDetails,
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
@@ -81,6 +80,26 @@ function usable(options: unknown[]) {
   });
 }
 
+const remembered = " (the agent will remember this)";
+const plainWords = {
+  allow:
+    /^(?:(?:yes|ok|okay|allow|approve|accept)(?: once)?|once|yes, (?:allow|approve|accept)(?: once)?)?[.!]?$/iu,
+  allowAlways: /^(?:always|always (?:allow|approve|accept)|(?:allow|approve|accept) always)$/iu,
+  deny: /^(?:(?:no|deny|reject|decline)(?: once)?|no, (?:deny|reject|decline))?[.!]?$/iu,
+  denyAlways: /^(?:never|always (?:deny|reject|decline)|(?:deny|reject|decline) always)$/iu,
+};
+
+/** The words of a button. The agent's own stand on it when they say more than yes or no. */
+function buttonWords(name: string, allows: boolean, always: boolean) {
+  const effect = allows ? "Allow" : "Deny";
+  const plain =
+    plainWords[allows ? "allow" : "deny"].test(name) ||
+    (always && plainWords[allows ? "allowAlways" : "denyAlways"].test(name));
+  if (!plain) return { short: `${effect} — ${name}`, long: `${effect} — ${name}` };
+  const short = allows && !always ? "Allow once" : effect;
+  return { short, long: name ? `${short} — ${name}` : short };
+}
+
 function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
   const first = (allows: boolean) =>
     options.find((o) => o.allows === allows && !o.always) ??
@@ -93,28 +112,27 @@ function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
     if (kept.size === maxChoices) break;
     if (!option.always) kept.add(option);
   }
+  const offered = options
+    .filter((option) => kept.has(option))
+    .map((option) => {
+      const words = markedText(clean.whole(option.name)).trim();
+      return { ...option, ...buttonWords(words, option.allows, option.always) };
+    });
   const labels = new Set<string>();
-  const choices: Approval["choices"] = [];
-  const ids: string[] = [];
-  for (const option of options) {
-    if (!kept.has(option)) continue;
-    const { name, allows, always, optionId } = option;
-    const warning = always ? " (the agent will remember this)" : "";
-    const effect = allows ? "Allow" : "Deny";
-    const text = markedText(clean.whole(name));
+  const choices = offered.map((option, index) => {
+    const warning = option.always ? remembered : "";
+    const alone = offered.every((other) => other === option || other.short !== option.short);
+    const words = alone ? option.short : option.long;
     let label = "";
     for (let n = 1; ; n++) {
       const suffix = (n === 1 ? "" : ` (${n})`) + warning;
-      label =
-        clean.cut(text ? `${effect} — ${text}` : effect, maxChoiceLabelLength - suffix.length) +
-        suffix;
+      label = clean.cut(words, maxChoiceLabelLength - suffix.length) + suffix;
       if (!labels.has(label)) break;
     }
     labels.add(label);
-    choices.push({ id: String(ids.length), label, allows });
-    ids.push(optionId);
-  }
-  return { choices, ids };
+    return { id: String(index), label, allows: option.allows };
+  });
+  return { choices, ids: offered.map((option) => option.optionId) };
 }
 
 type Pending = { key: string } & (

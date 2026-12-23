@@ -1,11 +1,11 @@
 import type { ReadAloudService } from "@whaleshark/protocol";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { CloudAccess } from "../dictation/cloud-access.ts";
+import { openCloudKeys } from "../cloud-keys.ts";
 import { ReadAloud } from "./read-aloud.ts";
 import { speak, startVoices, type Asked } from "./test-cloud-voice.ts";
 import { testVoiceFiles as files, testVoiceSource as source } from "./test-voice.ts";
@@ -24,8 +24,10 @@ async function setup(
   const server = await startVoices(answer);
   const logs: string[] = [];
   const open = () => {
+    const keys = openCloudKeys(dataDir, (line) => logs.push(line));
     const made = new ReadAloud({
       dataDir,
+      keys: keys.readAloud,
       files,
       program: () => ({ backend: "fake", script: { samplesPerCharacter: 2 } }),
       source,
@@ -33,10 +35,10 @@ async function setup(
       cloudOrigin: server.origin,
     });
     cleanUp.push(() => made.close());
-    return made;
+    return { readAloud: made, dictation: keys.dictation };
   };
   cleanUp.push(() => rmSync(dataDir, { recursive: true, force: true }), server.close);
-  return { readAloud: open(), open, dataDir, logs, asked: server.asked, origin: server.origin };
+  return { ...open(), open, dataDir, logs, asked: server.asked, origin: server.origin };
 }
 
 const eve = { service: "xai", model: null, voice: "eve" } as const;
@@ -156,17 +158,57 @@ test("a failure is told and ends the reading, and nothing else reads instead", a
   expect(logs.join("\n")).not.toContain("One");
 });
 
-test("the key of dictation is used only once it is asked for", async () => {
-  const { readAloud, dataDir } = await setup();
-  const dictation = new CloudAccess(join(dataDir, "dictation"), "dictation", () => {});
+test("dictation's key reads aloud once that is allowed, and no copy of it is made", async () => {
+  const { readAloud, dictation, dataDir, asked } = await setup();
   const key = randomUUID();
-  dictation.setKey("groq", key);
-  expect(serviceOf(readAloud, "groq").keySet).toBe(false);
+  dictation.set("xai", key);
+  dictation.access.consent("xai", null, true, "2026-01-01T00:00:00.000Z");
+  expect(serviceOf(readAloud, "xai")).toMatchObject({
+    keySet: true,
+    keySharing: "borrowed",
+    consented: false,
+  });
+  const read = () => readAloud.start(owner, { text: "Hi.", cloud: eve, speed: 1 }, () => {});
+  expect(read).toThrow(expect.objectContaining({ code: "cloud_consent_needed" }));
+  readAloud.consent({ service: "xai", given: true });
+  await readAloud.next(owner, read().reading, undefined);
+  const next = randomUUID();
+  dictation.set("xai", next);
+  await readAloud.next(owner, read().reading, undefined);
+  expect(asked.map(({ headers }) => headers.authorization)).toEqual([
+    `Bearer ${key}`,
+    `Bearer ${next}`,
+  ]);
+  expect(existsSync(join(dataDir, "read-aloud", "cloud", "keys", "xai"))).toBe(false);
+  expect(JSON.stringify(readAloud.state()).includes(next)).toBe(false);
+});
+
+test("removing dictation's key ends the readings that use it and tells the apps", async () => {
+  const { readAloud, dictation, asked } = await setup(() => {});
+  dictation.set("xai", randomUUID());
+  readAloud.consent({ service: "xai", given: true });
+  const states: boolean[] = [];
+  readAloud.subscribe(() => states.push(serviceOf(readAloud, "xai").keySet));
+  const { reading } = readAloud.start(owner, { text: "One.", cloud: eve, speed: 1 }, () => {});
+  const next = readAloud.next(owner, reading, undefined);
+  await expect.poll(() => asked.length).toBe(1);
+  dictation.remove("xai");
+  await expect(next).rejects.toMatchObject({ code: "not_found" });
+  expect(states).toEqual([false]);
+});
+
+test("an older app that asks for dictation's key goes on working", async () => {
+  const { readAloud, dictation } = await setup();
+  const key = randomUUID();
+  dictation.set("groq", key);
   readAloud.useDictationKey("groq");
   expect(serviceOf(readAloud, "groq")).toMatchObject({ keySet: true, consented: false });
-  const copied = readFileSync(join(dataDir, "read-aloud", "cloud", "keys", "groq"), "utf8");
-  expect(copied === key).toBe(true);
+  readAloud.setKey("groq", randomUUID());
+  readAloud.useDictationKey("groq");
+  expect(serviceOf(readAloud, "groq").keySharing).toBe("borrowed");
+  readAloud.setKey("xai", randomUUID());
   expect(() => readAloud.useDictationKey("xai")).toThrow("Dictation has no key for xAI");
+  expect(serviceOf(readAloud, "xai").keySet).toBe(true);
   for (const service of ["elevenlabs", "custom"] as const)
     expect(() => readAloud.useDictationKey(service)).toThrow("Dictation has no key for");
 });
@@ -183,7 +225,7 @@ test("an own address is kept, and a new one has to be allowed again", async () =
     "Consent must name the current custom address.",
   );
   readAloud.consent({ service: "custom", address, given: true });
-  const again = open();
+  const again = open().readAloud;
   expect(again.state().cloud).toMatchObject({ customAddress: address });
   expect(serviceOf(again, "custom")).toMatchObject({ keySet: true, consented: true });
   const cloud = { service: "custom", model: "own", voice: "one" } as const;

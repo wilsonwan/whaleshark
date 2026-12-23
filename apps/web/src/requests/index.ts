@@ -4,6 +4,7 @@ export {
   type ApprovalChoice,
   approvalChoices,
   type ApprovalDetails,
+  type ApprovalSubject,
   arrivalWords,
   endedWords,
   questionAsked,

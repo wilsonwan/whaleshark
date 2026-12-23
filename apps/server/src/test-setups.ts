@@ -23,6 +23,7 @@ import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { codexAdapter, type CodexProgram } from "./codex.ts";
 import { openCodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
+import { openCloudKeys } from "./cloud-keys.ts";
 import { SavedSettings } from "./saved-settings/index.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, placeTestModels, testDictation } from "./dictation/test-dictation.ts";
@@ -260,7 +261,11 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     ...directoryHandlers(parts.directory),
     "notifications.subscribe": noSessions,
     ...createDictationHandlers(
-      { ...parts, saved: new SavedSettings(parts.db, () => Date.now()) },
+      {
+        ...parts,
+        saved: new SavedSettings(parts.db, () => Date.now()),
+        keys: openCloudKeys(parts.dataDir, parts.log).dictation,
+      },
       fakeDictation,
     ).handlers,
     "folders.list": noProjects,

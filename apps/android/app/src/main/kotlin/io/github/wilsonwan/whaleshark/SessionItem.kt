@@ -55,6 +55,8 @@ internal data class HomeSource(
     val directory: DirectorySnapshot,
     val sessions: MachineSessions? = null,
     val trouble: Trouble? = null,
+    /** Whether the server is put on the computer now, which the page says by itself. */
+    val installs: Boolean = false,
 ) {
     val connected
         get() = state as? MachineState.Connected

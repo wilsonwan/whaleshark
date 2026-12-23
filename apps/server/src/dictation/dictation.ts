@@ -10,6 +10,7 @@ import {
   type ParsedParams,
 } from "@whaleshark/protocol";
 import { join } from "node:path";
+import type { FeatureKeys } from "../cloud-keys.ts";
 import { MethodError } from "../method-error.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import { ChildEngine, type EngineProgram } from "./child-engine.ts";
@@ -46,6 +47,7 @@ const voiceId = "cloud.voice";
 
 export interface DictationOptions {
   dataDir: string;
+  keys: FeatureKeys;
   list: ModelList;
   program: () => EngineProgram;
   source?: DownloadSource;
@@ -112,7 +114,8 @@ export class Dictation {
     this.#clock = options.clock ?? systemSessionClock;
     this.#log = options.log;
     const folder = join(options.dataDir, "dictation");
-    this.#cloud = new Cloud(folder, this.#log, this.#clock);
+    this.#cloud = new Cloud(options.keys, this.#clock);
+    options.keys.onOtherChange(() => this.#emit());
     this.#settingsPath = join(folder, "settings.json");
     this.#gpuPath = join(folder, "gpu.json");
     this.#settings = readSettings(this.#settingsPath, options.list, options.log);
@@ -215,12 +218,12 @@ export class Dictation {
   }
 
   setKey(provider: CloudProvider, key: string): void {
-    this.#cloud.access.setKey(provider, key);
+    this.#options.keys.set(provider, key);
     this.#emit();
   }
 
   removeKey(provider: CloudProvider): void {
-    this.#cloud.access.removeKey(provider);
+    this.#options.keys.remove(provider);
     this.#emit();
   }
 

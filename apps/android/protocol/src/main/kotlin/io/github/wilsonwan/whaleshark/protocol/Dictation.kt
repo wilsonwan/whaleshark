@@ -19,12 +19,16 @@ data class DictationState(
     val cloud: List<CloudProvider> = emptyList(),
 )
 
-/** [model] is null until the person sets one, which only the custom provider needs. */
+/**
+ * [model] is null until the person sets one, which only the custom provider needs. [keyBorrowed]
+ * says that the key is the one from reading aloud.
+ */
 data class CloudProvider(
     val id: String,
     val model: String?,
     val keySet: Boolean,
     val consented: Boolean,
+    val keyBorrowed: Boolean = false,
 )
 
 /** The cloud providers in the order the protocol lists them. */
@@ -147,7 +151,8 @@ private fun readProvider(f: Fields): Pair<String, List<CloudProvider>> {
                         if (!cloudModel.matches(it)) invalid(path, "invalid cloud model")
                     }
                 }
-            CloudProvider(id, model, keySet, consented)
+            val sharing = entry.optional("keySharing", ::readString)
+            CloudProvider(id, model, keySet, consented, sharing == "borrowed")
         }
     val provider =
         f.string("provider").also {

@@ -45,6 +45,9 @@ describe("verbs and subjects", () => {
     }
     expect(toolVerb(command, "cancelled")).toBe("Cancelled");
     expect(toolVerb(command, "declined")).toBe("Declined");
+    expect(toolVerb(command, "waiting")).toBe("Wants to run");
+    const edit: Tool = { kind: "edit", changes: [] };
+    expect(toolVerb(edit, "declined")).toBe("Declined");
     const other: Tool = {
       kind: "other",
       name: "update_plan",
@@ -54,6 +57,7 @@ describe("verbs and subjects", () => {
     };
     expect(toolVerb(other, "running")).toBe("update_plan");
     expect(toolVerb(other, "done")).toBe("update_plan");
+    expect(toolVerb(other, "waiting")).toBe("Wants to use update_plan");
     expect(changeVerb("renamed", "running")).toBe("Renaming");
     expect(changeVerb("deleted", "failed")).toBe("Deleted");
   });

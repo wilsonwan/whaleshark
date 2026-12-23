@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, vi } from "vite-plus/test";
+import { openCloudKeys } from "../cloud-keys.ts";
 import type { Handlers } from "../methods.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "../test-connection.ts";
 import type { Dictation } from "./dictation.ts";
@@ -80,11 +81,13 @@ export function setup(options: SetupOptions = {}) {
   const logs: string[] = [];
   const stops: (() => Promise<void>)[] = [];
   const db = memoryDatabase();
+  const keys = openCloudKeys(dataDir, (line) => logs.push(line));
   const made = createDictationHandlers(
     {
       db,
       dataDir,
       saved: new SavedSettings(db, () => clock.now()),
+      keys: keys.dictation,
       log: (line) => logs.push(line),
       onStop: (close) => stops.push(close),
     },
@@ -100,6 +103,7 @@ export function setup(options: SetupOptions = {}) {
   const handlers: Handlers = { ...setupHandlers({ db, dataDir }), ...made.handlers };
   return {
     ...made,
+    keys,
     db,
     dataDir,
     clock,

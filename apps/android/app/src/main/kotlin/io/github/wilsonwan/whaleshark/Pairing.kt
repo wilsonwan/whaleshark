@@ -112,16 +112,19 @@ internal data class Form(
         val written = endpoints.firstOrNull() ?: return this
         val text = written.host.trim()
         val place = text.substringAfterLast('@')
-        val port =
+        val colon =
             when {
-                place.startsWith('[') -> place.substringAfter("]:", "")
-                place.count { it == ':' } == 1 -> place.substringAfter(':')
-                else -> ""
+                place.startsWith('[') -> place.indexOf("]:") + 1
+                place.count { it == ':' } == 1 -> place.indexOf(':')
+                else -> 0
             }
-        val host = place.removeSuffix(":$port").removeSurrounding("[", "]")
+        val host = if (colon > 0) place.take(colon) else place
+        val port = if (colon > 0) place.drop(colon + 1) else ""
         return copy(
             user = text.substringBeforeLast('@', "").ifEmpty { user },
-            endpoints = listOf(Endpoint(host, port.ifEmpty { written.port })) + endpoints.drop(1),
+            endpoints =
+                listOf(Endpoint(host.removeSurrounding("[", "]"), port.ifEmpty { written.port })) +
+                    endpoints.drop(1),
         )
     }
 

@@ -1,3 +1,4 @@
+import type { FeatureKeys } from "../cloud-keys.ts";
 import type { Handlers, ServerParts } from "../methods.ts";
 import type { DownloadSource } from "../dictation/download-source.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -34,11 +35,12 @@ export type ReadAloudHandlers = Pick<
 const streamOf = (reading: string) => `readAloud:${reading}`;
 
 export function createReadAloudHandlers(
-  parts: Pick<ServerParts, "dataDir" | "log" | "onStop">,
+  parts: Pick<ServerParts, "dataDir" | "log" | "onStop"> & { keys: FeatureKeys },
   options: ReadAloudHandlerOptions = {},
 ): { readAloud: ReadAloud; handlers: ReadAloudHandlers } {
   const readAloud = new ReadAloud({
     dataDir: parts.dataDir,
+    keys: parts.keys,
     log: parts.log,
     files: options.files ?? kokoroFiles,
     program: options.program ?? (() => ({ backend: "real" })),

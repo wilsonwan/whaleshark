@@ -339,6 +339,7 @@ describe.each<[string, AcpHooks]>([
     collected((sink) => {
       const options = [
         { kind: "allow_once", optionId: "yes", name },
+        { kind: "allow_once", optionId: "now", name: "Now" },
         { kind: "reject_once", optionId: "no", name: "No" },
       ];
       void start(sink).requests.permission(

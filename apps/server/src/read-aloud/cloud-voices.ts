@@ -8,7 +8,7 @@ import {
 } from "@whaleshark/protocol";
 import { join } from "node:path";
 import { z } from "zod";
-import { CloudAccess } from "../dictation/cloud-access.ts";
+import type { FeatureKeys } from "../cloud-keys.ts";
 import { checkAddress, parseAddress } from "../dictation/cloud-address.ts";
 import { readJsonFile, writeJsonFile } from "../dictation/json-file.ts";
 import { readMachineName } from "../machine.ts";
@@ -25,6 +25,7 @@ import {
 
 export interface CloudVoicesOptions {
   dataDir: string;
+  keys: FeatureKeys;
   clock: SessionClock;
   log: (line: string) => void;
   /** Takes the place of each service's own origin, for tests. */
@@ -33,21 +34,17 @@ export interface CloudVoicesOptions {
 
 const settingsSchema = z.object({ customAddress: z.string().nullable() });
 
-/** The services that dictation may hold a key for too. */
-const dictationHas = (service: ReadAloudService) =>
-  service === "xai" || service === "groq" || service === "openrouter" ? service : undefined;
-
 /** The services that read aloud: their keys, what the person allowed, and requests to them. */
 export class CloudVoices {
   readonly #options: CloudVoicesOptions;
-  readonly #access: CloudAccess;
+  readonly #keys: FeatureKeys;
   readonly #settingsPath: string;
   #customAddress: string | null;
 
   constructor(options: CloudVoicesOptions) {
     this.#options = options;
     const folder = join(options.dataDir, "read-aloud", "cloud");
-    this.#access = new CloudAccess(folder, "reading aloud", options.log);
+    this.#keys = options.keys;
     this.#settingsPath = join(folder, "settings.json");
     this.#customAddress = this.#savedAddress();
   }
@@ -57,9 +54,11 @@ export class CloudVoices {
       customAddress: this.#customAddress,
       services: readAloudServices.map((id) => {
         const { hasModels, model, voice } = services[id];
+        const keySharing = this.#keys.sharing(id);
         return {
           id,
-          keySet: this.#access.readKey(id) !== undefined,
+          keySet: this.#keys.read(id) !== undefined,
+          ...(keySharing && { keySharing }),
           consented: this.#consented(id),
           hasModels,
           model,
@@ -72,29 +71,25 @@ export class CloudVoices {
   async configure({ customAddress }: ParsedParams<"readAloud.configure">): Promise<void> {
     if (customAddress !== null) await checkAddress(customAddress);
     if (customAddress === this.#customAddress) return;
-    this.#access.consent("custom", null, false, this.#now());
+    this.#keys.access.consent("custom", null, false, this.#now());
     writeJsonFile(this.#settingsPath, { customAddress });
     this.#customAddress = customAddress;
   }
 
   setKey(service: ReadAloudService, key: string): void {
-    this.#access.setKey(service, key);
+    this.#keys.set(service, key);
   }
 
   useDictationKey(service: ReadAloudService): void {
-    const same = dictationHas(service);
-    const folder = join(this.#options.dataDir, "dictation");
-    const key = same && new CloudAccess(folder, "dictation", this.#options.log).readKey(same);
-    if (!key)
+    if (!this.#keys.useOther(service))
       throw new MethodError(
         errorCode.notFound,
         `Dictation has no key for ${services[service].name} on this computer.`,
       );
-    this.#access.setKey(service, key);
   }
 
   removeKey(service: ReadAloudService): void {
-    this.#access.removeKey(service);
+    this.#keys.remove(service);
   }
 
   consent({ service, address, given }: ParsedParams<"readAloud.consent">): void {
@@ -103,7 +98,7 @@ export class CloudVoices {
         errorCode.invalidParams,
         "Consent must name the current custom address.",
       );
-    this.#access.consent(service, address ?? null, given, this.#now());
+    this.#keys.access.consent(service, address ?? null, given, this.#now());
   }
 
   /** Throws unless text may go to the service now. */
@@ -147,7 +142,7 @@ export class CloudVoices {
         errorCode.cloudConsentNeeded,
         `Allow ${name} in Read aloud settings on ${readMachineName()} before reading with it.`,
       );
-    const key = this.#access.readKey(service);
+    const key = this.#keys.read(service);
     if (!key)
       throw new MethodError(
         errorCode.cloudKeyMissing,
@@ -159,7 +154,7 @@ export class CloudVoices {
   #consented(service: ReadAloudService) {
     return (
       (service !== "custom" || this.#customAddress !== null) &&
-      this.#access.consented(service, this.#customAddress)
+      this.#keys.access.consented(service, this.#customAddress)
     );
   }
 

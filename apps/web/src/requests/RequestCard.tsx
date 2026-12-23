@@ -44,11 +44,13 @@ import { useKeepInPlace } from "../ui/keep-in-place";
 import { CardActions, NeedsYouCard } from "../ui/NeedsYouCard";
 import { RadioGroup } from "../ui/RadioGroup";
 import { Revealed } from "../ui/Revealed";
+import { namedInputs } from "./inputs";
 import { answeringOf, type Answering } from "./answering";
 import {
   agentWords,
   arrivalWords,
   carefulFirst,
+  choiceLabel,
   requestGist,
   requestTitle,
   shownHunks,
@@ -179,14 +181,42 @@ function ApprovalAsked({ subject }: { subject: ApprovalDetails["subject"] }) {
           <p className="font-medium wrap-anywhere">
             <Revealed text={subject.name} />
           </p>
-          {subject.input === null ? null : (
-            <pre className={codeBox}>
-              <Revealed text={subject.input} />
-            </pre>
-          )}
+          {subject.input === null ? null : <ToolInput input={subject.input} />}
         </>
       );
   }
+}
+
+const inputSays = (input: string) => (
+  <pre className={codeBox}>
+    <Revealed text={input} />
+  </pre>
+);
+
+function ToolInput({ input }: { input: string }) {
+  const inputs = useMemo(() => namedInputs(input), [input]);
+  if (inputs === null) return inputSays(input);
+  if (inputs.length === 0) return null;
+  return (
+    <>
+      <dl className="flex min-w-0 flex-col gap-2">
+        {inputs.map(({ name, value, main }, index) => (
+          <div key={index} className="min-w-0">
+            <dt className="text-small text-muted wrap-anywhere">
+              <Revealed text={name} />
+            </dt>
+            <dd className={main ? "mt-1" : "whitespace-pre-wrap wrap-anywhere"}>
+              {main ? inputSays(value) : <Revealed text={value} />}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <details>
+        <summary className="w-fit cursor-pointer text-small text-muted">Details</summary>
+        <div className="mt-1">{inputSays(input)}</div>
+      </details>
+    </>
+  );
 }
 
 function ApprovalAsk({ details, reply, parts }: AskedProps<ApprovalDetails>) {
@@ -206,7 +236,7 @@ function ApprovalAsk({ details, reply, parts }: AskedProps<ApprovalDetails>) {
       variant={variant}
       onClick={() => reply.send(`choice:${choice.id}`, { kind: "approval", choice: choice.id })}
     >
-      {choice.label}
+      {choiceLabel(choice, details.choices)}
     </AnswerButton>
   );
   return parts(

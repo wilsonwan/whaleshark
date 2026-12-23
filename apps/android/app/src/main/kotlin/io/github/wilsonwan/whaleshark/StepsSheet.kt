@@ -21,7 +21,7 @@ import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 internal fun StepsSheet(row: ConversationRow, close: () -> Unit) {
     val list = rememberLazyListState()
     val steps by rememberUpdatedState(row.steps)
-    val title = remember(row) { stepsLine(row.steps).title }
+    val title = remember(row) { stepsLine(row.steps, row.waiting).title }
     Sheet(title, close) {
         LazyColumn(
             Modifier.weight(1f, fill = false).testTag("steps-list"),
@@ -30,7 +30,7 @@ internal fun StepsSheet(row: ConversationRow, close: () -> Unit) {
         ) {
             itemsIndexed(row.steps, { _, step -> step.id }) { index, step ->
                 Box(if (index < row.steps.lastIndex) Modifier.joined() else Modifier) {
-                    StepRecord(step) {
+                    StepRecord(step, step.id in row.waiting) {
                         if (!list.canScrollForward) list.requestScrollToItem(steps.size)
                     }
                 }

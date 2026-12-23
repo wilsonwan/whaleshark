@@ -4,6 +4,7 @@ import {
   cloudModelSchema,
   customAddressSchema,
   engineStateSchema,
+  keySharingSchema,
   modelDownloadSchema,
 } from "./dictation.ts";
 import { boundedText, safeCount } from "./messages.ts";
@@ -70,7 +71,9 @@ export const readAloudCloudSchema = z.object({
     .array(
       z.object({
         id: readAloudServiceSchema,
+        /** Whether there is a key to use, also a borrowed one. */
         keySet: z.boolean(),
+        keySharing: keySharingSchema.optional(),
         /** For `custom`, consent to the address it has now. */
         consented: z.boolean(),
         /** Whether a model is named with each request. */
@@ -178,8 +181,12 @@ export const readAloudMethods = {
     params: serviceParams.extend({ key: cloudKeySchema }),
     result: z.object({}),
   },
-  /** Copies the key dictation has for the same company. `not_found` when it has none. */
+  /**
+   * Uses dictation's key for the same company in place of an own one. `not_found` when dictation has
+   * none. Only an older app calls it: without an own key, dictation's is used anyway.
+   */
   "readAloud.useDictationKey": { params: serviceParams, result: z.object({}) },
+  /** Removes the own key. `conflict` when dictation's is used. */
   "readAloud.removeKey": { params: serviceParams, result: z.object({}) },
   /** Allows sending text to a service, or withdraws that and ends its readings. */
   "readAloud.consent": {

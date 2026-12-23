@@ -100,12 +100,13 @@ internal class Starter(
 @Composable
 internal fun Machine.source(): HomeSource {
     val state = state()
+    val installs = installs()
     var last by remember(sessions) { mutableStateOf<Trouble?>(null) }
     val trouble =
         if (state is MachineState.Connecting && !state.starting) last
-        else trouble(name, state).takeUnless { installs() }
+        else trouble(name, state).takeUnless { installs }
     SideEffect { if (state != MachineState.Idle) last = trouble }
-    return HomeSource(entry.id, name, icon, state, shownDirectory(), sessions, trouble)
+    return HomeSource(entry.id, name, icon, state, shownDirectory(), sessions, trouble, installs)
 }
 
 @Composable
@@ -420,6 +421,7 @@ private fun HomeEmpty(
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             project != null -> Quiet(LineIcons.messagesSquare, "No sessions in $project.")
+            known.isEmpty() && sources.any { it.installs } -> Unit
             known.isEmpty() ->
                 if (sources.none { it.trouble != null || it.state is MachineState.NotInstalled })
                     Quiet(LineIcons.refreshCw, "Connecting…")

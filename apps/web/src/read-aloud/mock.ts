@@ -17,6 +17,8 @@ const service = (
   hasModels = true,
 ) => ({ id, keySet: false, consented: false, hasModels, model, voice });
 
+type ServiceState = ReadAloudCloud["services"][number];
+
 const sampleCloud: ReadAloudCloud = {
   customAddress: null,
   services: [
@@ -94,7 +96,7 @@ export function createMockReadAloud(): ReadAloudSource {
     return Promise.resolve(ok(undefined));
   };
   const cloud = () => state.cloud ?? sampleCloud;
-  const change = (id: ReadAloudService, next: { keySet?: boolean; consented?: boolean }) =>
+  const change = (id: ReadAloudService, next: Partial<ServiceState>) =>
     publish({
       cloud: {
         ...cloud(),
@@ -119,9 +121,8 @@ export function createMockReadAloud(): ReadAloudSource {
       if (customAddress !== cloud().customAddress) await change("custom", { consented: false });
       return publish({ cloud: { ...cloud(), customAddress } });
     },
-    setKey: ({ service }) => change(service, { keySet: true }),
-    useDictationKey: ({ service }) => change(service, { keySet: true }),
-    removeKey: ({ service }) => change(service, { keySet: false }),
+    setKey: ({ service }) => change(service, { keySet: true, keySharing: undefined }),
+    removeKey: ({ service }) => change(service, { keySet: false, keySharing: undefined }),
     consent: ({ service, given }) => change(service, { consented: given }),
     cloudModels: ({ service }) => Promise.resolve(ok({ models: sampleModels[service] ?? [] })),
     cloudVoices: ({ service }) => Promise.resolve(ok({ voices: sampleVoices[service] ?? [] })),

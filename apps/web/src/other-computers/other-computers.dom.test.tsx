@@ -172,10 +172,8 @@ test("without access it says where to go, then shows the number, asks for it, an
   await user.keyboard("{Enter}");
   expect(join).toHaveBeenCalledTimes(1);
   await user.click(yes);
-  await within(dialog).findByText("Kiln is connected.");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
   expect(join).toHaveBeenLastCalledWith(kiln, "let-in");
-  await user.click(within(dialog).getByRole("button", { name: "Done" }));
-  expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull();
 });
 
 async function connect(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -227,6 +225,18 @@ test("Connect all asks for every one that can be reached", async () => {
       local.requests.filter(({ method }) => method === "access.ask").map(({ params }) => params),
     ).toMatchObject([{ computers: [kiln.id, press.id] }]),
   );
+});
+
+test("Connect all stays open for the ones that were left out, and names them", async () => {
+  const { user } = await openConnections(
+    [kiln, press],
+    [{ state: "joined", id: "00000000000a" }, { state: "other-key" }],
+  );
+  await user.click(within(await group()).getByRole("button", { name: "Connect all" }));
+  const dialog = await screen.findByRole("dialog", { name: "Connect to your other computers" });
+  expect(await within(dialog).findByText("Kiln is connected.")).toBeTruthy();
+  expect(within(dialog).getByRole("alert").textContent).toMatch(/Another computer than Press/);
+  expect(within(dialog).queryByRole("button", { name: "Done" })).toBeNull();
 });
 
 function showCards(cards: AccessCard[]) {

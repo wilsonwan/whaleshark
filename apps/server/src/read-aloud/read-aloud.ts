@@ -18,6 +18,7 @@ import { messageText } from "../dictation/message-text.ts";
 import { ModelFiles } from "../dictation/model-files.ts";
 import type { ModelFile, StoredFile } from "../dictation/models.ts";
 import { ProviderError } from "../dictation/cloud-request.ts";
+import type { FeatureKeys } from "../cloud-keys.ts";
 import { MethodError } from "../method-error.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import { services, type CloudModel, type CloudVoice } from "./cloud-services.ts";
@@ -35,6 +36,7 @@ const maxListRequests = 8;
 
 export interface ReadAloudOptions {
   dataDir: string;
+  keys: FeatureKeys;
   files: ReadAloudFiles;
   program: () => VoiceProgram;
   source?: DownloadSource;
@@ -93,10 +95,12 @@ export class ReadAloud {
     this.#options = options;
     this.#cloud = new CloudVoices({
       dataDir: options.dataDir,
+      keys: options.keys,
       clock: options.clock ?? systemSessionClock,
       log: options.log,
       ...(options.cloudOrigin && { origin: options.cloudOrigin }),
     });
+    options.keys.onOtherChange(() => this.#afterCloudChange());
     this.#folder = new ModelFiles({
       dataDir: options.dataDir,
       directory: join(options.dataDir, "read-aloud", "models"),

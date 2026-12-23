@@ -1,3 +1,4 @@
+import type { FeatureKeys } from "../cloud-keys.ts";
 import type { Sessions } from "../sessions.ts";
 import { vocabulary } from "./correction.ts";
 import type { SavedSettings } from "../saved-settings/index.ts";
@@ -55,7 +56,10 @@ function decodePcm(pcm: string): Int16Array {
 const streamOf = (id: string) => `dictation:${id}`;
 
 export function createDictationHandlers(
-  parts: Pick<ServerParts, "db" | "dataDir" | "log" | "onStop"> & { saved: SavedSettings },
+  parts: Pick<ServerParts, "db" | "dataDir" | "log" | "onStop"> & {
+    saved: SavedSettings;
+    keys: FeatureKeys;
+  },
   options: DictationHandlerOptions,
 ): {
   dictation: Dictation;
@@ -64,7 +68,12 @@ export function createDictationHandlers(
   useSessions: (source: Pick<Sessions, "dictationWriter">) => void;
 } {
   let sessions: Pick<Sessions, "dictationWriter"> | undefined;
-  const dictation = new Dictation({ ...options, dataDir: parts.dataDir, log: parts.log });
+  const dictation = new Dictation({
+    ...options,
+    dataDir: parts.dataDir,
+    keys: parts.keys,
+    log: parts.log,
+  });
   const clock = options.clock ?? systemSessionClock;
   const lists = new WordLists(parts, parts.saved, clock);
   let current: Recording | undefined;

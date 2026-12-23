@@ -427,6 +427,7 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
             .collect { if (it) files.nextPage() }
     }
     val revision = book.revision
+    val digits = book.lines.toString().length
     SelectionContainer {
         LazyColumn(
             Modifier.fillMaxSize().testTag("file-lines").horizontalScroll(rememberScrollState()),
@@ -440,7 +441,10 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
                         Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
                     else Modifier
                 Row(row.testTag("line-$number")) {
-                    Text("$number  ", fontFamily = FontFamily.Monospace)
+                    Text(
+                        "${number.toString().padStart(digits)}  ",
+                        fontFamily = FontFamily.Monospace,
+                    )
                     Text(
                         remember(index, revision) { revealHidden(book.line(index)) },
                         inlineContent = marks,

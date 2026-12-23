@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { maxReadings, maxReadingsPerConnection, type ReadAloudState } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { openCloudKeys } from "../cloud-keys.ts";
 import type { FakeVoiceScript } from "./fake-voice.ts";
 import type { ReadAloudFiles } from "./files.ts";
 import { ReadAloud } from "./read-aloud.ts";
@@ -32,6 +33,7 @@ function setup(
   const states: ReadAloudState[] = [];
   const readAloud = new ReadAloud({
     dataDir,
+    keys: openCloudKeys(dataDir, (line) => logs.push(line)).readAloud,
     files: voiceFiles,
     program: () => ({ backend: "fake", script: { samplesPerCharacter: 2, ...script } }),
     source,

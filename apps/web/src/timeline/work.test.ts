@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { TimelineItem, Tool, ToolStatus } from "./model";
 import { readerRows } from "./reader";
+import { approvalChoices, type ApprovalSubject } from "../requests";
+import { waitingSteps } from "./waiting";
 import { activityOf, failedSteps, groupWork, itemsOf, workWords, type WorkRow } from "./work";
 
 let seq = 0;
@@ -67,6 +69,59 @@ describe("what the steps did", () => {
     expect(words(run("a", null, "declined"), run("b", null, "cancelled"))).toBe(
       "1 step declined, 1 step cancelled",
     );
+  });
+});
+
+describe("a step that waits for an answer", () => {
+  const asks = (
+    subject: ApprovalSubject,
+    outcome: "open" | "cancelled" = "open",
+  ): TimelineItem => ({
+    ...base(),
+    kind: "request",
+    request: "r",
+    details: {
+      kind: "approval",
+      title: "Run a tool",
+      reason: null,
+      subject,
+      choices: approvalChoices([
+        { id: "0", label: "Allow once", allows: true },
+        { id: "1", label: "Deny", allows: false },
+      ]),
+    },
+    outcome,
+  });
+  const command = (text: string) => ({ kind: "command", command: text }) as const;
+  const words = (request: TimelineItem, ...items: TimelineItem[]) =>
+    workWords(stepsOf(...items), waitingSteps([...items, request]));
+
+  test("says what the agent wants to do, after what was done", () => {
+    expect(words(asks(command("npm test")), run("npm test", null, "running"))).toBe(
+      "Wants to run npm test",
+    );
+    expect(words(asks(command("ls")), read("a.ts"), edit("b.ts"), run("ls", null, "running"))).toBe(
+      "Read a file, edited a file, wants to run ls",
+    );
+    const change = { change: "modified", path: "/x/b.ts", binary: false, hunks: [] } as const;
+    expect(words(asks({ kind: "edit", changes: [change] }), edit("/x/b.ts", "running"))).toBe(
+      "Wants to edit b.ts",
+    );
+  });
+
+  test("is the one the request is about", () => {
+    const items = [run("a", null, "running"), run("b", null, "running"), read("c", "running")];
+    expect([...waitingSteps([...items, asks(command("a"))])]).toEqual([items[0]!.id]);
+    expect([...waitingSteps([...items, asks(command("other"))])]).toEqual([]);
+    expect([...waitingSteps([items[0]!, asks(command("cd x && a"))])]).toEqual([items[0]!.id]);
+    expect([...waitingSteps([...items, asks(command("a"), "cancelled")])]).toEqual([]);
+  });
+
+  test("is not what the agent does now, and a running step is not told as done", () => {
+    const waits = run("a", null, "running");
+    const waiting = waitingSteps([waits, asks(command("a"))]);
+    expect(activityOf(stepsOf(waits), waiting)).toBeNull();
+    expect(workWords(stepsOf(run("b", null, "running")))).toBe("Running b");
   });
 });
 

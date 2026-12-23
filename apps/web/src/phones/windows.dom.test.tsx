@@ -156,6 +156,7 @@ test("says what a phone can do before Windows asks, and then shows a code for th
   await change({ state: "asked", name: "Pixel 11", number: "042917" });
   expect(screen.getByText("042 917")).toBeTruthy();
   await change({ state: "connected", name: "Pixel 11" });
+  expect(dialog().queryByRole("status")).toBeNull();
   expect(windows.done).not.toHaveBeenCalled();
   expect(dialog().getByText(/change this in Settings, under Windows/)).toBeTruthy();
   const offer = dialog().getByRole("checkbox", { name: /Keep running in the background/ });
@@ -268,15 +269,18 @@ test("says what stays when Whaleshark is removed, and where to read more", async
   expect(guide.getAttribute("href")).toMatch(/docs\/remove-from-windows\.md$/);
 });
 
-test("a second phone is let in without the offer", async () => {
-  const { fake, list, begin, change, user } = await connections();
-  await list(samplePhones());
+test.each([
+  ["a second phone", samplePhones(), false],
+  ["a first phone, when the app keeps running already", [], true],
+])("the window closes by itself for %s", async (_name, phones, on) => {
+  const { fake, list, begin, change, user, background } = await connections();
+  await list(phones);
   await begin();
   await user.click(press("Continue"));
   await act(async () => fake.replyTo("phones.pair", result(sampleCode())));
+  background.tell({ on });
   await change({ state: "connected", name: "Pixel 11" });
-  expect(dialog().getByText("Pixel 11 is connected.")).toBeTruthy();
-  expect(dialog().queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Add a phone" })).toBeNull();
 });
 
 test("an agreement for a kind of network can be taken back while it holds", async () => {
