@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.SetupAction
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -168,6 +169,33 @@ class GettingStartedShellTest : ShellFixture() {
         compose.waitForIdle()
         tag("start-step-1").assertExists()
         assertEquals(false, app.start.finished)
+    }
+
+    @Test
+    fun anAgentIsInstalledAndSignedInWithoutLeavingTheStep() = runTest {
+        val fake = connected(FakeMachine.project())
+        fake.agents = setupAgents("missing", unattended = true)
+        fake.setupStart = setupRun(action = SetupAction.INSTALL)
+        checkNotNull(shell.machines.value).single().sessions!!.let {
+            it.agents.refresh(checkNotNull(it.connection))
+        }
+        tap("start-next")
+        settle()
+        tag("start-next").assertIsNotEnabled()
+        tag("setup-install-future7").performScrollTo().performClick()
+        settle()
+        tag("agent-busy-future7").assertTextEquals("Installing…")
+        fake.agents = setupAgents("signed-out", unattended = true)
+        fake.setupChange(setupRun(action = SetupAction.INSTALL, state = "succeeded"))
+        settle()
+        tag("setup-signIn-future7").performScrollTo().performClick()
+        awaitTag("agent-setup")
+        tap("setup-cancel")
+        tag("start-step-2").assertExists()
+        fake.agents = setupAgents("ready", unattended = true)
+        fake.setupChange(setupRun(2, state = "succeeded"))
+        settle()
+        tag("start-next").assertIsEnabled()
     }
 
     @Test

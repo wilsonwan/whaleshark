@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +58,6 @@ import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.pageTitle
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -198,10 +198,19 @@ internal fun GettingStarted(
     val connection = state as? MachineState.Connected
     val agents = machine?.sessions?.agents
     LaunchedEffect(connection, agents) { if (connection != null) agents?.refresh(connection) }
-    val listed =
-        (connection?.let { agents?.current(it) } as? SessionResult.Success)
-            ?.value
-            ?.let(::readyFirst)
+    val setups = machine?.sessions?.setups
+    RetainedEffect(setups) {
+        setups?.open()
+        onRetire { setups?.leave() }
+    }
+    val setup = setups?.view
+    if (setup != null) {
+        key(setup) {
+            AgentSetupScreen(machine.sessions, setup, connection, machine.name.marked())
+        }
+        return
+    }
+    val listed = connection?.let { agents?.listed(it) }?.let(::readyFirst)
     val projects = machine?.let { key(it.entry.id) { it.projectNames() } }.orEmpty()
     val ready = listed.orEmpty().any { it.state == AgentState.READY }
     val step = if (machine == null) StartStep.CONNECT else setting.step ?: StartStep.AGENTS
@@ -278,7 +287,11 @@ internal fun GettingStarted(
                     else MainAction("Continue", "start-next", enabled = ready) { go(1) }
                 },
             ) {
-                for (agent in listed.orEmpty()) AgentLine(agent) { open("agents", shown) }
+                val sessions = machine?.sessions
+                if (sessions != null && connection != null)
+                    for (agent in listed.orEmpty()) key(agent.id) {
+                        AgentLine(sessions, agent, connection)
+                    }
                 if (connection != null)
                     Action("Default for new sessions", "start-default", look = Look.TONAL) {
                         open("new-sessions", shown)
@@ -554,24 +567,25 @@ private const val ICON_MASK = 72f
 private const val ART_SHARE = 0.32f
 
 @Composable
-private fun AgentLine(agent: Agent, setUp: () -> Unit) {
-    val status = agent.state.status()
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("start-agent-${agent.id}"),
-        Arrangement.spacedBy(12.dp),
-        Alignment.CenterVertically,
-    ) {
-        AgentIcon(agent.id, size = 24.dp)
-        Column(Modifier.weight(1f)) {
-            Text(agent.displayName.marked(), style = MaterialTheme.typography.bodyLarge)
-            Text(
-                status.words,
-                color = LocalWhalesharkColors.current[status.color],
-                style = MaterialTheme.typography.bodyMedium,
-            )
+private fun AgentLine(
+    sessions: MachineSessions,
+    agent: Agent,
+    connection: MachineState.Connected,
+) {
+    Column(Modifier.fillMaxWidth().testTag("start-agent-${agent.id}")) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = touchTarget),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            AgentIcon(agent.id, size = 24.dp)
+            Column(Modifier.weight(1f)) {
+                Text(agent.displayName.marked(), style = MaterialTheme.typography.bodyLarge)
+                AgentStatus(agent, sessions.setups)
+            }
+            AgentAction(sessions, agent, connection)
         }
-        if (agent.state != AgentState.READY && agent.state != AgentState.UNKNOWN)
-            Action("Set up", "start-setup-${agent.id}", onClick = setUp)
+        Column(Modifier.padding(start = 36.dp)) { AgentNote(sessions.setups, agent) }
     }
 }
 

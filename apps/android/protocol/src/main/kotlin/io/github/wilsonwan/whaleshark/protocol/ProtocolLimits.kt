@@ -17,6 +17,7 @@ object ProtocolLimits {
     const val MAX_DICTATION_ID_LENGTH = 64
     const val MAX_PCM_LENGTH = 42_668
     const val MAX_SETUP_TEXT_BYTES = 256 * 1024
+    const val MAX_SETUP_LOG_BYTES = 32 * 1024
     const val MAX_SETUP_OUTPUT_BYTES = 64 * 1024
     const val MAX_SETUP_LINK_LENGTH = 2048
     const val MAX_ACTIVE_SETUPS = 4

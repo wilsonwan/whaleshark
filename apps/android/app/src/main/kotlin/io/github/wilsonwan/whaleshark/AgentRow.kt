@@ -1,0 +1,232 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.protocol.SetupAction.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+
+private fun AgentSetups.busyWords(agent: Agent): String? {
+    val run = running(agent.id)
+    return when {
+        run?.action != SIGN_IN -> installWords(agent)
+        owns(run.id) -> "Signing in…"
+        else -> "Signing in on another device"
+    }
+}
+
+/** The state of [agent] in words, or what its install or sign-in is doing. */
+internal fun AgentSetups.words(agent: Agent) = busyWords(agent) ?: agent.state.status().words
+
+@Composable
+internal fun AgentStatus(agent: Agent, setups: AgentSetups) {
+    val status = agent.state.status()
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val busy = setups.busyWords(agent)
+    Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+            if (busy != null) {
+                CircularProgressIndicator(Modifier.size(14.dp), color = muted, strokeWidth = 2.dp)
+                Text(busy, Modifier.testTag("agent-busy-${agent.id}"), color = muted)
+            } else {
+                Text(
+                    status.words,
+                    color =
+                        if (agent.state == AgentState.MISSING) muted
+                        else LocalWhalesharkColors.current[status.color],
+                )
+                agent.version?.let { Text(it.oneLine(), color = muted) }
+            }
+        }
+    }
+}
+
+private val Agent.nextAction
+    get() =
+        when (state) {
+            AgentState.MISSING,
+            AgentState.OUTDATED -> INSTALL
+            AgentState.SIGNED_OUT -> SIGN_IN
+            AgentState.READY,
+            AgentState.UNKNOWN -> null
+        }?.takeIf(::offers)
+
+/** The one thing to do next with [agent], if there is one. */
+@Composable
+internal fun AgentAction(sessions: MachineSessions, agent: Agent, connection: Connected) {
+    val setups = sessions.setups
+    if (setups.unsupported) return
+    val name = agent.displayName.marked()
+    val run = setups.running(agent.id)
+    val next = if (setups.installFailure(agent) != null) INSTALL else agent.nextAction
+    when {
+        run != null && run.action == INSTALL && agent.unattended ->
+            IconAction(
+                LineIcons.x,
+                "Cancel the install of $name",
+                "setup-cancel-${agent.id}",
+                enabled = !setups.stopping(run.id),
+            ) {
+                setups.cancel(run)
+            }
+        run != null ->
+            if (run.action == INSTALL || setups.owns(run.id))
+                Action(
+                    "Show",
+                    "setup-watch-${agent.id}",
+                    Modifier.semantics { contentDescription = "Show the setup of $name" },
+                ) {
+                    setups.watch(run)
+                }
+        setups.installWords(agent) != null -> Unit
+        next != null -> SetupButton(setups, agent, connection, next)
+        agent.state == AgentState.UNKNOWN ->
+            Action(
+                "Check again",
+                "agent-check-${agent.id}",
+                Modifier.semantics { contentDescription = "Check $name again" },
+                enabled = sessions.agents.current(connection) != null,
+            ) {
+                sessions.agents.refresh(connection, fresh = true)
+            }
+    }
+}
+
+/** What else [agent] offers, for the page that is all about it. */
+@Composable
+internal fun OtherAgentActions(setups: AgentSetups, agent: Agent, connection: Connected) {
+    if (setups.unsupported || setups.words(agent) != agent.state.status().words) return
+    val others =
+        SetupAction.entries.filter {
+            agent.offers(it) &&
+                it != agent.nextAction &&
+                !(it == INSTALL && setups.installFailure(agent) != null)
+        }
+    if (others.isEmpty()) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (action in others) SetupButton(setups, agent, connection, action)
+    }
+}
+
+@Composable
+private fun SetupButton(
+    setups: AgentSetups,
+    agent: Agent,
+    connection: Connected,
+    action: SetupAction,
+) {
+    val context = LocalContext.current
+    val install = agent.setup?.install
+    val byHand = action == INSTALL && install != null && install.command == null
+    val label =
+        when {
+            byHand -> "How to install"
+            action == SIGN_IN && agent.state == AgentState.READY -> "Sign in again"
+            action == SIGN_IN -> "Sign in"
+            setups.installFailure(agent) != null -> "Try again"
+            agent.state == AgentState.OUTDATED -> "Update"
+            else -> "Install"
+        }
+    Action(
+        label,
+        "setup-${action.wire}-${agent.id}",
+        Modifier.semantics { contentDescription = "$label ${agent.displayName.marked()}" },
+        enabled = byHand || setups.canBegin(connection, agent, action),
+    ) {
+        when {
+            byHand -> context.openPage(checkNotNull(install).docs)
+            action == INSTALL -> setups.install(connection, agent)
+            else -> setups.review(connection, agent, SIGN_IN)
+        }
+    }
+}
+
+/** Under an agent: why something did not work, and the closed details of its install. */
+@Composable
+internal fun AgentNote(setups: AgentSetups, agent: Agent) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val failure = setups.installFailure(agent)
+    val run = setups.running(agent.id)?.takeIf { it.action == INSTALL && agent.unattended }
+    val message =
+        agent.message.takeIf {
+            failure == null &&
+                setups.installWords(agent) == null &&
+                agent.state != AgentState.MISSING &&
+                agent.state != AgentState.SIGNED_OUT
+        }
+    if (message != null)
+        Text(message.oneLine(), color = muted, style = MaterialTheme.typography.bodyMedium)
+    if (setups.ready && !setups.unsupported && setups.running(agent.id) == null)
+        agent.nextAction
+            ?.let { setups.blocked(agent.id, it) }
+            ?.takeIf { setups.installWords(agent) == null }
+            ?.let { Text(it, color = muted, style = MaterialTheme.typography.bodyMedium) }
+    if (failure != null)
+        MessageLine(
+            failure.reason ?: "${agent.displayName.marked()} was not installed. Details says more."
+        )
+    run?.let { setups.error(it.id) }?.let { MessageLine(it) }
+    if (failure != null || run != null)
+        InstallDetails(agent, failure?.log ?: run?.let { setups.tail(it.id) }?.text.orEmpty())
+}
+
+@Composable
+private fun InstallDetails(agent: Agent, log: String) {
+    val context = LocalContext.current
+    var open by rememberSaveable(agent.id) { mutableStateOf(false) }
+    val install = agent.setup?.install
+    val command = install?.command
+    Row(
+        Modifier.heightIn(min = touchTarget)
+            .clickable(role = Role.Button) { open = !open }
+            .testTag("install-details-${agent.id}")
+            .semantics { stateDescription = if (open) "Open" else "Closed" },
+        Arrangement.spacedBy(4.dp),
+        Alignment.CenterVertically,
+    ) {
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        Icon(
+            if (open) LineIcons.chevronDown else LineIcons.chevronRight,
+            contentDescription = null,
+            Modifier.size(18.dp),
+            tint = muted,
+        )
+        Text("Details", color = muted, style = MaterialTheme.typography.bodyMedium)
+    }
+    if (!open) return
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        ProvideTextStyle(MaterialTheme.typography.bodySmall) {
+            if (command != null)
+                Text(
+                    remember(command) { revealHidden(command) },
+                    Modifier.testTag("setup-command"),
+                    inlineContent = marks,
+                    fontFamily = FontFamily.Monospace,
+                )
+            if (log.isNotEmpty()) SetupOutput(log)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CopyButton(
+                "Copy",
+                "install-copy-${agent.id}",
+                listOfNotNull(command, log.ifEmpty { null }).joinToString("\n\n"),
+            )
+            if (install != null)
+                Action("Instructions", "install-docs-${agent.id}") {
+                    context.openPage(install.docs)
+                }
+        }
+    }
+}

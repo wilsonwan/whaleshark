@@ -269,7 +269,14 @@ internal class AgentList(private val machine: MachineSessions, private val clock
 
     fun name(id: String) = cached.find { it.id == id }?.displayName ?: id
 
+    private var kept by mutableStateOf<List<Agent>?>(null)
+
     fun current(connection: Connected?) = result.takeIf { connection === source }
+
+    /** The agents last read, also while a change to one of them is looked up. */
+    fun listed(connection: Connected?) =
+        (current(connection) as? SessionResult.Success)?.value
+            ?: kept.takeIf { connection === source && result == null }
 
     fun agent(connection: Connected, id: String) =
         (current(connection) as? SessionResult.Success)?.value?.find { it.id == id }
@@ -308,6 +315,7 @@ internal class AgentList(private val machine: MachineSessions, private val clock
             return
         val readRevision = ++revision
         machine.setups.invalidateReview()
+        kept = if (fresh) listed(connection) else null
         source = connection
         result = null
         machine.composer?.input?.validate()
@@ -320,6 +328,7 @@ internal class AgentList(private val machine: MachineSessions, private val clock
                     machine.newSession.updateAgents(read.value)
                 }
                 result = read
+                machine.setups.agentsRead()
                 machine.models.observe()
             }
         }

@@ -837,8 +837,7 @@ internal fun ShellScreen(shell: Shell) {
                         ) { next ->
                             refusal = null
                             when (next) {
-                                "projects",
-                                "agents" -> show(next)
+                                "projects" -> show(next)
                                 "archived" -> {
                                     pages = emptyList()
                                     openArchive()
@@ -1471,6 +1470,10 @@ private fun SettingsPage(
                                 first = page.substringAfter('/', "").ifEmpty { null },
                             )
                     }
+                }
+            else if (page == "agents")
+                Page("Agents", back) {
+                    Quiet(LineIcons.bot, "Add a connection to see its agents.")
                 }
     }
 }

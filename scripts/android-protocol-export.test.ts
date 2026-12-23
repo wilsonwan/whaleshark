@@ -88,6 +88,7 @@ test("the export holds the major, the limits, the states and every example of ev
     maxWrittenLength: 10000,
     maxAgents: 64,
     maxSetupTextBytes: 256 * 1024,
+    maxSetupLogBytes: 32 * 1024,
     maxSetupOutputBytes: 64 * 1024,
     maxSetupLinkLength: 2048,
     maxActiveSetups: 4,

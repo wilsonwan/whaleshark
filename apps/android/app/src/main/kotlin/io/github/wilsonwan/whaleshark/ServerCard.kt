@@ -302,7 +302,7 @@ private fun FailureBlock(failure: ServerFailure, compact: Boolean, tag: String) 
 }
 
 @Composable
-private fun CopyButton(text: String, tag: String, value: String) {
+internal fun CopyButton(text: String, tag: String, value: String) {
     val context = LocalContext.current
     Action(text, tag) {
         context

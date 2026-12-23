@@ -36,7 +36,7 @@ class AgentSetupScreenTest : ShellFixture() {
     private suspend fun TestScope.open(prepare: FakeMachine.() -> Unit = {}): FakeMachine {
         val fake = openList()
         testScheduler.runCurrent()
-        fake.agents = setupAgents()
+        fake.agents = setupAgents("signed-out")
         fake.prepare()
         openSettings("agents")
         awaitTag("agents")
@@ -96,38 +96,104 @@ class AgentSetupScreenTest : ShellFixture() {
     }
 
     @Test
-    fun unattendedInstallHasNoInputWaitsAndTriesAgain() = runTest {
+    fun anInstallStaysInItsRowUntilTheAgentIsReady() = runTest {
         val fake = open {
             agents = setupAgents("missing", unattended = true)
             setupStart = setupRun(action = INSTALL, waiting = true)
         }
         tap("setup-install-future7")
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Installing…")
         testScheduler.runCurrent()
-        compose.onNodeWithText("Waiting for another installation to finish.").assertExists()
-        tap("back")
-        tag("setup-watch-future7").assertTextEquals("Waiting…")
+        tag("agent-setup").assertDoesNotExist()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Waiting…")
+        fake.setupChange(setupRun(2, INSTALL, agent = "fake"))
+        testScheduler.runCurrent()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Waiting for fake")
+        fake.setupChange(setupRun(2, INSTALL, "succeeded", agent = "fake"))
         fake.setupChange(setupRun(action = INSTALL))
+        fake.output("download")
         testScheduler.runCurrent()
-        tag("setup-watch-future7").assertTextEquals("Installing…")
-        tap("setup-watch-future7")
-        tag("setup-stop").assertExists()
-        tag("setup-input").assertDoesNotExist()
-        tag("setup-enter").assertDoesNotExist()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Installing…")
+        tag("setup-output").assertDoesNotExist()
+        tag("setup-command").assertDoesNotExist()
+        tap("install-details-future7")
+        tag("setup-command").assertTextEquals("fixture install")
+        tag("setup-output").assertTextEquals("download")
         assertFalse(secure())
-        compose.onNodeWithText("Never enter a secret here.", substring = true).assertDoesNotExist()
+        val gate = fake.hold("agents.list")
+        fake.agents = setupAgents("ready", unattended = true)
+        fake.setupChange(setupRun(action = INSTALL, state = "succeeded"))
+        testScheduler.runCurrent()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Installing…")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Ready")
+        tag("install-details-future7").assertDoesNotExist()
+        assertEquals(1, fake.params("agents.setupStart").size)
+    }
+
+    @Test
+    fun aFailedInstallSaysWhyAndTriesAgain() = runTest {
+        val fake = open {
+            agents = setupAgents("missing", unattended = true)
+            setupStart = setupRun(action = INSTALL)
+        }
         val reason = "Fixture needs unzip. Install it on this computer, then try again."
+        tap("setup-install-future7")
+        testScheduler.runCurrent()
+        fake.output("no unzip")
         fake.setupChange(setupRun(action = INSTALL, state = "failed", reason = reason))
         testScheduler.runCurrent()
         compose.onNodeWithText(reason).assertExists()
+        tag("setup-output").assertDoesNotExist()
+        tap("install-details-future7")
+        tag("setup-output").assertTextEquals("no unzip")
+        tap("install-copy-future7")
+        assertEquals(
+            "fixture install\n\nno unzip",
+            app.getSystemService(ClipboardManager::class.java)
+                .primaryClip!!
+                .getItemAt(0)
+                .text
+                .toString(),
+        )
+        tap("install-docs-future7")
+        assertEquals("https://example.test/docs", shadowOf(app).nextStartedActivity.dataString)
         fake.failNext("agents.setupStart", "session_busy", "Wait for the session.")
-        tap("setup-install-again")
+        tag("setup-install-future7").assertTextEquals("Try again")
+        tap("setup-install-future7")
         testScheduler.runCurrent()
         compose.onNodeWithText("Wait for the session.").assertExists()
         fake.setupStart = setupRun(2, INSTALL)
-        tap("setup-install-again")
+        tap("setup-install-future7")
         testScheduler.runCurrent()
+        compose.onNodeWithText("Wait for the session.").assertDoesNotExist()
         assertEquals(3, fake.params("agents.setupStart").size)
-        tag("setup-stop").assertExists()
+        tag("setup-cancel-future7").assert(namesTheAgent("Cancel the install of "))
+        tap("setup-cancel-future7")
+        testScheduler.runCurrent()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Stopping…")
+        fake.setupChange(setupRun(2, INSTALL, "stopped"))
+        testScheduler.runCurrent()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Not installed")
+        tag("setup-install-future7").assertTextEquals("Install")
+        tag("install-details-future7").assertDoesNotExist()
+    }
+
+    @Test
+    fun anAppOpenedLaterShowsWhyAnInstallFailed() = runTest {
+        open {
+            agents = setupAgents("missing", unattended = true)
+            setupRuns =
+                listOf(
+                    setupRun(action = INSTALL, state = "failed", reason = "No room on the disk.")
+                        .changed { put("log", "disk full") }
+                )
+        }
+        compose.onNodeWithText("No room on the disk.").assertExists()
+        tap("install-details-future7")
+        tag("setup-output").assertTextEquals("disk full")
+        tag("setup-install-future7").assertTextEquals("Try again")
     }
 
     @Test
@@ -243,6 +309,7 @@ class AgentSetupScreenTest : ShellFixture() {
     @Test
     fun readOnlyDevicesAndRetry() = runTest {
         val fake = open {
+            agents = setupAgents("missing")
             failNext("agents.setupRuns", "later", "Unavailable")
             setupRuns = listOf(setupRun(action = INSTALL, text = "kept"))
         }
@@ -260,46 +327,51 @@ class AgentSetupScreenTest : ShellFixture() {
         fake.setupChange(setupRun(2))
         fake.output("private", 2)
         testScheduler.runCurrent()
-        compose.onNodeWithText("Signing in on another device.").assertExists()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Signing in on another device")
         compose.onNodeWithText("private").assertDoesNotExist()
         tag("setup-watch-future7").assertDoesNotExist()
     }
 
     @Test
-    fun readyMenuAndOlderServer() = runTest {
+    fun signInAgainIsOnThePageOfTheAgentAndNotOnAnOlderServer() = runTest {
         val fake = open { agents = setupAgents("ready") }
-        tag("setup-menu-future7").assert(namesTheAgent("More for "))
-        tap("setup-menu-future7")
+        tag("setup-signIn-future7").assertDoesNotExist()
+        tap("agent-future7")
         tag("setup-signIn-future7").assertTextEquals("Sign in again").performClick()
         tap("setup-cancel")
+        tag("agent-page").assertExists()
         fake.failNext("agents.setupRuns", "unknown_method", "Older")
         fake.restart()
         testScheduler.runCurrent()
-        tag("agent-future7").assertExists()
-        tag("setup-menu-future7").assertDoesNotExist()
+        tag("setup-signIn-future7").assertDoesNotExist()
         tag("setup-retry").assertDoesNotExist()
     }
 
     @Test
     fun documentationOnly() = runTest {
-        val fake = open { agents = setupAgents(command = null, sign = false) }
-        tag("setup-install-future7").assertTextEquals("How to install Fixture").performClick()
+        val fake = open { agents = setupAgents("missing", command = null, sign = false) }
+        tag("setup-install-future7").assertTextEquals("How to install").performClick()
         assertEquals("https://example.test/docs", shadowOf(app).nextStartedActivity.dataString)
         tag("setup-signIn-future7").assertDoesNotExist()
         assertTrue(fake.params("agents.setupStart").isEmpty())
     }
 
     @Test
-    fun noBrowserAndExistingSecureFlag() = runTest {
-        open { agents = setupAgents(command = null) }
+    fun anAgentThatCouldNotBeCheckedIsCheckedAgain() = runTest {
+        val fake = open { agents = setupAgents("unknown") }
+        compose.onNodeWithText("Check this agent").assertExists()
+        fake.agents = setupAgents("signed-out")
+        tap("agent-check-future7")
+        tag("agent-future7").assertExists()
+        testScheduler.runCurrent()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Signed out")
+        compose.onNodeWithText("Check this agent").assertDoesNotExist()
+    }
+
+    @Test
+    fun existingSecureFlagStays() = runTest {
+        open()
         compose.runOnUiThread { compose.activity.window.addFlags(FLAG_SECURE) }
-        shadowOf(app).checkActivities(true)
-        try {
-            tap("setup-install-future7")
-            compose.onNodeWithText("No browser is available.").assertExists()
-        } finally {
-            shadowOf(app).checkActivities(false)
-        }
         tap("setup-signIn-future7")
         tap("setup-cancel")
         tag("agents").assertExists()
@@ -397,7 +469,10 @@ class AgentSetupScreenTest : ShellFixture() {
 
     @Test
     fun awakeOnlyWhileViewingRunningInstall() = runTest {
-        val fake = open { setupStart = setupRun(action = INSTALL) }
+        val fake = open {
+            agents = setupAgents("missing")
+            setupStart = setupRun(action = INSTALL)
+        }
         fun awake(view: View): Boolean =
             view.keepScreenOn ||
                 view is ViewGroup && (0 until view.childCount).any { awake(view.getChildAt(it)) }
@@ -441,7 +516,7 @@ class AgentSetupScreenTest : ShellFixture() {
         val connections = MachineConnections(backgroundScope, parts)
         connections.update(listOf(entry))
         val connection = checkNotNull(connections.get(entry.id))
-        val fake = FakeMachine(backgroundScope, agents = setupAgents())
+        val fake = FakeMachine(backgroundScope, agents = setupAgents("signed-out"))
         fake.connect()
         fake.setupStart = setupRun()
         val link =

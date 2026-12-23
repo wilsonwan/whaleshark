@@ -75,7 +75,7 @@ let running work finish first.
 
 ## 4. Agents, permissions, a project and notifications
 
-- **Agents:** press **Set up** next to an agent to install it or sign in.
+- **Agents:** press **Install** next to an agent. Then press **Sign in** if it says **Signed out**.
 - **How much may agents do without asking?** Choose what new sessions on this computer start with.
   **Full access** never asks. For a first try, choose **Ask for everything**. You can change it later
   in **Settings**, then **Sessions**.
