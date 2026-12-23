@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
 import { lostTouch, maxEventBytes, OpenCodeHttp, readEvents } from "./opencode-http.ts";
+import { lateModelsMs, loadingMs } from "./opencode-models.ts";
 import { OpenCodeSession } from "./opencode.ts";
 import { OpenCodeMcp, configured, registration, toolActions } from "./opencode-mcp.ts";
 import { idleConfig } from "./opencode-process.ts";
@@ -1653,6 +1654,149 @@ test("the initial empty catalogue is refreshed on model.updated without logging 
   await f.session.close();
 });
 
+const own = { ...example, providerID: "account", id: "own" };
+
+function loading(reference?: string) {
+  let rows: unknown[] = [];
+  let selected: unknown;
+  let reads = 0;
+  const f = transport({
+    reference,
+    route(path, init) {
+      if (path === "/config") return Response.json([]);
+      if (path === "/model") {
+        reads++;
+        return Response.json({ data: rows });
+      }
+      if (path === "/model/default") return Response.json({ data: rows[0] ?? null });
+      if (path === "/session/ses_a/model") {
+        selected = JSON.parse(init.body as string).model;
+        return new Response(null, { status: 204 });
+      }
+      if (path.endsWith("/inbox")) return Response.json({ data: [] });
+      if (path === "/session/ses_a" && init.method === "GET")
+        return Response.json({
+          data: {
+            id: "ses_a",
+            location: { directory: "/project" },
+            model: selected ?? { providerID: "p", id: "one" },
+          },
+        });
+    },
+  });
+  return {
+    ...f,
+    selected: () => selected,
+    async waited(count: number) {
+      await waitFor(() => expect(reads).toBe(count));
+      await waitFor(() => expect(f.clock.pending).toBe(1));
+    },
+    list(next: unknown[], event = "model.updated") {
+      rows = next;
+      f.send(event);
+    },
+    async finish() {
+      f.send("session.execution.succeeded");
+      await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "done" }));
+      await f.session.close();
+    },
+    prompts: () => f.paths.filter((path) => path.endsWith("/prompt")).length,
+  };
+}
+
+test("a model of the account's provider is taken when it comes, however many lists came before it", async () => {
+  const f = loading();
+  await f.session.startTurn("text");
+  f.begin();
+  const switching = f.session.setModel("account/own", null);
+  await f.waited(1);
+  f.list([example]);
+  await f.waited(2);
+  f.clock.advance(loadingMs - 1);
+  f.list([plain, example]);
+  await f.waited(3);
+  expect(f.selected()).toBeUndefined();
+  f.list([own, plain, example]);
+  expect(await switching).toEqual({ outcome: "switched" });
+  expect(f.selected()).toMatchObject({ providerID: "account", id: "own" });
+  await f.finish();
+});
+
+test("a model that comes just after OpenCode finished loading is still taken", async () => {
+  const f = loading();
+  await f.session.startTurn("text");
+  f.begin();
+  const switching = f.session.setModel("account/own", null);
+  await f.waited(1);
+  f.list([example], "plugin.updated");
+  await f.waited(2);
+  f.clock.advance(lateModelsMs - 1);
+  f.list([own, example]);
+  expect(await switching).toEqual({ outcome: "switched" });
+  await f.finish();
+});
+
+test.each([
+  ["plugin.updated", lateModelsMs],
+  ["model.updated", loadingMs],
+])("a model that never comes is refused by name after %s", async (event, ms) => {
+  const f = loading();
+  await f.session.startTurn("text");
+  f.begin();
+  const refusal = {
+    outcome: "refused",
+    text: "OpenCode does not offer the model account/own now. Choose another model, then try again.",
+  };
+  const switching = f.session.setModel("account/own", null);
+  await f.waited(1);
+  f.list([example], event);
+  await f.waited(2);
+  f.clock.advance(ms);
+  expect(await switching).toEqual(refusal);
+  expect(await f.session.setModel("account/own", null)).toEqual(refusal);
+  expect(f.selected()).toBeUndefined();
+  expect(f.session.closed).toBe(false);
+  await f.finish();
+});
+
+test("the default model is read when OpenCode finished loading, and again after it reloads the folder", async () => {
+  const f = loading("ses_a");
+  const turn = f.session.startTurn("text");
+  await f.waited(1);
+  f.list([example]);
+  f.list([own, example], "plugin.updated");
+  await waitFor(() => expect(f.raw.join(" ")).toContain("plugin.updated"));
+  expect(f.selected()).toBeUndefined();
+  f.clock.advance(lateModelsMs);
+  await turn;
+  expect(f.selected()).toMatchObject({ id: "own" });
+  f.begin();
+  f.list([example], "location.shutdown");
+  f.send("command.updated");
+  await waitFor(() => expect(f.raw.join(" ")).toContain("command.updated"));
+  const switching = f.session.setModel("p/two", null);
+  await waitFor(() => expect(f.clock.pending).toBe(1));
+  f.list([example, plain]);
+  expect(await switching).toEqual({ outcome: "switched" });
+  await f.finish();
+});
+
+test("a stop ends the wait for a model at once and sends nothing", async () => {
+  const f = loading("ses_a");
+  const turn = f.session.startTurn("text");
+  await f.waited(1);
+  f.session.interrupt();
+  await turn;
+  await waitFor(() =>
+    expect(f.events).toContainEqual(
+      expect.objectContaining({ type: "turn-ended", outcome: "interrupted" }),
+    ),
+  );
+  expect(f.selected()).toBeUndefined();
+  expect(f.prompts()).toBe(0);
+  await f.session.close();
+});
+
 function imageInput(cleanup: (fn: () => void) => void) {
   const dir = mkdtempSync(join(tmpdir(), "png-"));
   cleanup(() => rmSync(dir, { recursive: true, force: true }));
@@ -1665,6 +1809,9 @@ test("an image turn refuses switching to a text-only model before selection", as
   onTestFinished,
 }) => {
   const f = switching(() => new Response(null, { status: 204 }));
+  f.send("plugin.updated");
+  await waitFor(() => expect(f.raw.join(" ")).toContain("plugin.updated"));
+  f.clock.advance(lateModelsMs);
   await f.session.startTurn("start", [imageInput(onTestFinished)]);
   f.begin();
   expect(await f.session.setModel("p/two", null)).toMatchObject({ outcome: "refused" });
@@ -1698,6 +1845,9 @@ test("reset selects the configured default level and verifies the model id", asy
         });
     },
   });
+  f.send("plugin.updated");
+  await waitFor(() => expect(f.raw.join(" ")).toContain("plugin.updated"));
+  f.clock.advance(lateModelsMs);
   await f.session.startTurn("hello");
   f.begin();
   expect(await f.session.setModel("p/two", "high")).toMatchObject({ outcome: "refused" });
