@@ -119,14 +119,12 @@ function fixture(
   child: boolean,
 ) {
   if (probe === "hint")
-    return (
-      '<link rel="dns-prefetch" href="//' + name + '"><script>console.log("attempted")</script>'
-    );
+    return '<link rel="dns-prefetch" href="//' + name + '"><script>console.log("started")</script>';
   if (probe === "dynamic-hint")
     return (
       '<script>document.head.append(Object.assign(document.createElement("link"),{rel:"dns-prefetch",href:"//' +
       name +
-      '"}));console.log("attempted")</script>'
+      '"}));console.log("started")</script>'
     );
   const host = probe.endsWith("name") ? name : address;
   const turn = probe.startsWith("turn");
@@ -140,8 +138,7 @@ function fixture(
     : { urls: "stun:" + host + ":" + ports.udp };
   const candidate = probe === "candidate";
   const script = `<script>
-    (async()=>{
-      console.log("attempted");
+    window.attempt=()=>(async()=>{
       const pc=window.pc=new RTCPeerConnection({iceServers:${JSON.stringify(candidate ? [] : [server])}});
       pc.createDataChannel("test");
       const offer=await pc.createOffer();
@@ -155,7 +152,8 @@ function fixture(
           : ""
       }
       console.log("started");
-    })().catch(e=>console.log("failed "+e))
+    })().catch(e=>console.log("failed "+e));
+    console.log("ready");
   </script>`;
   return child
     ? '<iframe srcdoc="' + script.replaceAll("&", "&amp;").replaceAll('"', "&quot;") + '"></iframe>'
@@ -295,12 +293,13 @@ async function run() {
       mode,
       fixture(probe, name, ports, child),
       (wc) => {
-        wc.on("console-message", (details) => {
-          if (details.message === "attempted") {
-            attempted = true;
-            if (probe.includes("hint")) settle("started");
-          } else if (details.message === "started") settle("started");
-          else if (details.message.startsWith("failed ")) settle(details.message);
+        // What a page logs and the end of its process can arrive in either order.
+        wc.on("console-message", ({ message }) => {
+          if (message === "started" || message.startsWith("failed ")) settle(message);
+          if (message !== "ready") return;
+          attempted = true;
+          const frame = wc.mainFrame.framesInSubtree.at(-1)!;
+          void frame.executeJavaScript("attempt()").catch(() => {});
         });
         wc.on("render-process-gone", (_event, details) =>
           settle(attempted ? details.reason : new Error("No attempt before " + details.reason)),
