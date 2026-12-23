@@ -2,7 +2,7 @@ package io.github.wilsonwan.whaleshark.saved
 
 import io.github.wilsonwan.whaleshark.protocol.KeptSetting
 import io.github.wilsonwan.whaleshark.protocol.SettingStamp
-import java.security.SecureRandom
+import java.util.UUID
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -13,8 +13,7 @@ import kotlinx.serialization.json.put
 private const val SETTING = "setting."
 private const val DEVICE = "device"
 
-private fun hex(bytes: Int) =
-    ByteArray(bytes).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+private fun randomHex(digits: Int) = "${UUID.randomUUID()}".replace("-", "").take(digits)
 
 internal fun parsed(text: String?): JsonElement? =
     try {
@@ -44,10 +43,10 @@ internal class Kept(private val storage: SettingsStorage, val now: () -> Long) {
     private var loaded = false
 
     /** Two devices with a copy of one storage must never make the same stamp. */
-    private val process = hex(4)
+    private val process = randomHex(8)
     private val device by lazy {
         note(DEVICE)?.takeIf { Regex("[0-9a-f]{12}").matches(it) }
-            ?: hex(6).also { note(DEVICE, it) }
+            ?: randomHex(12).also { note(DEVICE, it) }
     }
     private val by
         get() = "$device-$process"
