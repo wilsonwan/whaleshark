@@ -1,24 +1,24 @@
-import type { AgentPreference } from "@whaleshark/protocol";
 import { SettingsRow } from "../settings";
 import type { Agent, Model } from "../sessions";
 import { Select } from "../ui/Select";
+import type { AgentSetup } from "./preferences";
 
 const agentsDefault = "";
 
 export function StartWith({
   agent,
   models,
-  preference,
+  setup,
   locked,
   change,
 }: {
   agent: Agent;
   models: readonly Model[];
-  preference: AgentPreference | undefined;
+  setup: AgentSetup;
   locked: boolean;
-  change: (edit: (preference: AgentPreference) => AgentPreference) => Promise<boolean>;
+  change: (edit: (setup: AgentSetup) => AgentSetup) => Promise<boolean>;
 }) {
-  const value = preference?.startWith ?? agentsDefault;
+  const value = setup.startWith ?? agentsDefault;
   const items = [
     { value: agentsDefault, label: "The agent's default" },
     ...(value !== agentsDefault && !models.some((model) => model.id === value)

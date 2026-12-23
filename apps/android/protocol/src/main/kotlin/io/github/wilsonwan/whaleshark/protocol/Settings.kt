@@ -138,6 +138,8 @@ data class SettingsChange(
     val worktreeIdleDays: Int? = null,
     /** Replaces every agent's preferences. */
     val agentPreferences: Map<String, AgentPreference>? = null,
+    /** Replaces every agent's list. Only for a server that gives one. */
+    val onlyModels: Map<String, List<String>>? = null,
 ) {
     internal fun json(): JsonObject = buildJsonObject {
         defaultPermissionMode?.let { put("defaultPermissionMode", it.wire) }
@@ -191,6 +193,7 @@ data class SettingsChange(
         worktreeSweep?.let { put("worktreeSweep", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
+        onlyModels?.let { put("onlyModels", onlyModelsJson(it)) }
     }
 }
 
@@ -203,6 +206,7 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     change.worktreeIdleDays?.let { require(it in 1..365) }
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
     change.agentPreferences?.let(::checkAgentPreferences)
+    change.onlyModels?.let(::checkOnlyModels)
     return SessionCall(SessionMethods.updateSettings, params)
 }
 

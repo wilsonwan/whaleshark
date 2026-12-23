@@ -133,6 +133,7 @@ describe("on the real server", () => {
           agentSettingsAccess: "default",
           agentAnswerScope: "started",
           agentPreferences: {},
+          onlyModels: {},
           promptSuggestions: true,
           keepAwake: true,
         },

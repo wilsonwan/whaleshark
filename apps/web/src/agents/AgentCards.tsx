@@ -2,11 +2,11 @@ import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
 import { canRun, listAgents, type AgentList } from "../new-session";
 import { useConnection, useSource, type Agent } from "../sessions";
-import { agentPreferences, useSetting } from "../settings";
+import { useSetting } from "../settings";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cardLook, ChoiceCard, ChoiceCards } from "../ui/ChoiceCard";
-import { isOff, withPreference } from "./preferences";
+import { agentPreferences, isOff, withSetup } from "./preferences";
 import { states } from "./setup";
 import { SetupActions, setupsOf } from "./SetupActions";
 import { SetupDialog, type Selection } from "./SetupDialog";
@@ -60,7 +60,7 @@ export function AgentCards({
   const cards = useRef<HTMLDivElement>(null);
   const preferences = useSetting(agentPreferences, true);
   const card = (agent: Agent) => {
-    const off = isOff(preferences.value, agent.id);
+    const off = isOff(preferences.value?.agentPreferences, agent.id);
     const icon = <AgentMark agent={agent.id} size="size-6" />;
     if (canRun(agent) && !off)
       return (
@@ -92,7 +92,7 @@ export function AgentCards({
               aria-label={`Turn on ${agent.name}`}
               onClick={() =>
                 void preferences.write(
-                  withPreference(preferences.value, agent.id, (current) => ({
+                  withSetup(preferences.value, agent.id, (current) => ({
                     ...current,
                     off: undefined,
                   })),

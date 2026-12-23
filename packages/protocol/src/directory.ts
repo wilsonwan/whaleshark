@@ -203,6 +203,25 @@ export const agentPreferencesSchema = z
   );
 export type AgentPreferences = z.output<typeof agentPreferencesSchema>;
 
+/** The most models `onlyModels` names for one agent. */
+export const maxOnlyModels = 500;
+/** The most the `onlyModels` setting takes, encoded. */
+export const maxOnlyModelsBytes = 32 * 1024;
+
+/**
+ * For an agent in it, pickers list only the models it names, without those its `hidden` names, so
+ * that a model the agent adds later is left out. An agent not in it has all but its `hidden` ones.
+ * It stands beside `agentPreferences` because a client that does not know a field in there cannot
+ * read the settings, and would drop the field when it saves.
+ */
+export const onlyModelsSchema = z
+  .record(agentIdSchema, z.array(modelIdSchema).max(maxOnlyModels))
+  .refine(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).length <= maxOnlyModelsBytes,
+    `expected at most ${maxOnlyModelsBytes} bytes`,
+  );
+export type OnlyModels = z.output<typeof onlyModelsSchema>;
+
 export const branchNamingSchema = z.enum(["prefix", "semantic", "custom"]);
 export type BranchNamingChoice = z.output<typeof branchNamingSchema>;
 
@@ -579,6 +598,8 @@ export const entityKinds = {
       keepAwake: z.boolean().optional(),
       /** Absent from older servers. */
       agentPreferences: agentPreferencesSchema.optional(),
+      /** Absent from older servers. */
+      onlyModels: onlyModelsSchema.optional(),
     }),
   },
   mcp: { data: mcpDirectorySchema },

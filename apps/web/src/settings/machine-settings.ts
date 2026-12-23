@@ -6,12 +6,7 @@ import {
   type PermissionMode,
   type ProjectTrust,
 } from "../permissions";
-import type {
-  AgentPreferences,
-  BranchNamingChoice,
-  NewSessionAgent,
-  TitleWriter,
-} from "@whaleshark/protocol";
+import type { BranchNamingChoice, NewSessionAgent, TitleWriter } from "@whaleshark/protocol";
 import type { MachineSettings, SettingsChange } from "../sessions";
 import type { Setting } from "./setting";
 
@@ -82,13 +77,6 @@ export const newSessionAgent: Setting<NewSessionAgent | null> = {
   read: (settings) => settings.newSessionAgent,
   change: (value) => ({ newSessionAgent: value }),
   same: (a, b) => sameAgentModelAndLevel(a, b) && a?.fast === b?.fast,
-};
-
-export const agentPreferences: Setting<AgentPreferences> = {
-  id: "agentPreferences",
-  read: (settings) => settings.agentPreferences,
-  change: (value) => ({ agentPreferences: value }),
-  same: (a, b) => JSON.stringify(a) === JSON.stringify(b),
 };
 
 export const defaultProjectTrust: Setting<ProjectTrust> = {

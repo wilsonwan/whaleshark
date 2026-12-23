@@ -15,11 +15,10 @@ import { useScope } from "../settings/scope";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
 import { AgentMark } from "../agent-line/AgentMark";
 import { ArrowLeft, ChevronRight, Ellipsis, RefreshCw } from "lucide-react";
-import { agentPreferences } from "../settings/machine-settings";
 import { useSetting } from "../settings/setting";
 import { AgentDetail, ShownModels, useProviderCount } from "./AgentDetail";
 import { openAgentSettings, leaveAgent, showAgentsOf, useAgentsPlace, wayBack } from "./open";
-import { isOff, withPreference } from "./preferences";
+import { agentPreferences, isOff, withSetup } from "./preferences";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
@@ -152,7 +151,7 @@ function AgentList({
     <AgentRow
       key={agent.id}
       agent={agent}
-      off={isOff(preferences.value, agent.id)}
+      off={isOff(preferences.value?.agentPreferences, agent.id)}
       counted={counted}
       onOpen={() => open(agent)}
       actions={<SetupActions agent={agent} setups={setups} select={select} />}
@@ -358,7 +357,7 @@ function AgentHeader({
   actions: ReactNode;
 }) {
   const isDefault = useSourceState()?.settings?.newSessionAgent?.agent === agent.id;
-  const off = isOff(preferences.value, agent.id);
+  const off = isOff(preferences.value?.agentPreferences, agent.id);
   const locked = preferences.disabled || preferences.value === undefined;
   const providers = useProviderCount(agent);
   const again =
@@ -368,7 +367,7 @@ function AgentHeader({
     !setups.active().some((item) => item.summary.agent === agent.id);
   const turn = (on: boolean) =>
     void preferences.write(
-      withPreference(preferences.value, agent.id, (current) => ({
+      withSetup(preferences.value, agent.id, (current) => ({
         ...current,
         off: !on || undefined,
       })),

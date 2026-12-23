@@ -154,7 +154,7 @@ private fun LazyListScope.modelItems(
     open: (String) -> Unit,
 ) {
     val ordered = if (kept) orderedModels(models, preference.order) else models
-    val hidden = preference.hidden.toSet()
+    val allShown = preference.hidden.isEmpty() && preference.only == null
     val favourites =
         stars?.models.orEmpty().count { star ->
             star.agent == agent.id && models.any { it.id == star.model }
@@ -174,7 +174,7 @@ private fun LazyListScope.modelItems(
             "Models",
             modelsSummary(
                 models.size,
-                models.count { it.id !in hidden },
+                models.count { preference.shows(it.id) },
                 favourites,
             ),
         )
@@ -185,10 +185,14 @@ private fun LazyListScope.modelItems(
                 Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 Arrangement.spacedBy(8.dp),
             ) {
-                Action("Show all", "agent-show-all", enabled = hidden.isNotEmpty()) {
-                    store.change(agent.id) { it.shown(models.map { m -> m.id }, true) }
+                Action("Show all", "agent-show-all", enabled = !allShown) {
+                    store.change(agent.id) { it.shownAll() }
                 }
-                Action("Hide all", "agent-hide-all", enabled = models.any { it.id !in hidden }) {
+                Action(
+                    "Hide all",
+                    "agent-hide-all",
+                    enabled = models.any { preference.shows(it.id) },
+                ) {
                     store.change(agent.id) { it.shown(models.map { m -> m.id }, false) }
                 }
                 Action("Add a model", "agent-add", icon = LineIcons.plus) { open(ADD_SHEET) }
@@ -209,7 +213,7 @@ private fun LazyListScope.modelItems(
         items(rows, key = { "model:${it.id}" }) { model ->
             ModelSettingRow(
                 model,
-                shown = model.id !in hidden,
+                shown = preference.shows(model.id),
                 starred = stars?.starred(agent.id, model.id),
                 kept = kept,
                 canMove = { step -> preference.moved(models, model.id, step) != null },

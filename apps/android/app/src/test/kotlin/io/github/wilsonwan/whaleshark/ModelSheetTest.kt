@@ -274,6 +274,23 @@ class ModelSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun theSheetHasOnlyTheModelsAnAgentIsLimitedTo() = runTest {
+        sheet {
+            threeAgents()
+            change(
+                FakeMachine.settings(
+                    "agentPreferences" to buildJsonObject {},
+                    "onlyModels" to buildJsonObject { putJsonArray("fake") { add("a") } },
+                )
+            )
+        }
+        tap("all-models")
+        settle()
+        tag("model-id-a").assertExists()
+        tag("model-id-b").assertDoesNotExist()
+    }
+
+    @Test
     @Config(qualifiers = "w752dp-h835dp")
     fun unfoldedTheSheetIsNarrowAndInTheMiddle() = runTest {
         assertEquals(

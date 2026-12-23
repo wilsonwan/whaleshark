@@ -282,6 +282,7 @@ export const sampleSettings: MachineSettings = {
   continueAfterLimit: false,
   snoozeUntilLimit: false,
   agentPreferences: {},
+  onlyModels: {},
   promptSuggestions: true,
   keepAwake: true,
 };

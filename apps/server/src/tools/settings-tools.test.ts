@@ -48,6 +48,7 @@ const privateNames = [
   "agentAnswerScope",
   "allowPortForwardStreams",
   "agentPreferences",
+  "onlyModels",
   "titleWriter",
   "titleApi",
 ];

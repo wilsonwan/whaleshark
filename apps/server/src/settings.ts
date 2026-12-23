@@ -15,6 +15,7 @@ import {
   displayNameSchema,
   defaultBranchPrefix,
   maxSettingsBytes,
+  onlyModelsSchema,
   permissionModeSchema,
   priceOverridesSchema,
   projectTrustSchema,
@@ -57,6 +58,7 @@ export const defaultSettings: SettingsValues = {
   agentSettingsAccess: "default",
   agentAnswerScope: "started",
   agentPreferences: {},
+  onlyModels: {},
   promptSuggestions: true,
   keepAwake: true,
 };
@@ -87,6 +89,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   agentSettingsAccess: agentSettingsAccessSchema,
   agentAnswerScope: agentAnswerScopeSchema,
   agentPreferences: agentPreferencesSchema,
+  onlyModels: onlyModelsSchema,
   promptSuggestions: z.boolean(),
   keepAwake: z.boolean(),
 };
@@ -99,6 +102,7 @@ const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "displayIcon",
   "priceOverrides",
   "agentPreferences",
+  "onlyModels",
   "titleApi",
 ]);
 
@@ -136,6 +140,7 @@ const settingAccess: Record<Name, Rule> = {
   agentAnswerScope: { access: "person", confirm: false },
   allowPortForwardStreams: { access: "person", confirm: false },
   agentPreferences: { access: "person", confirm: false },
+  onlyModels: { access: "person", confirm: false },
   promptSuggestions: { access: "agent", confirm: true },
   keepAwake: { access: "agent", confirm: true },
 };

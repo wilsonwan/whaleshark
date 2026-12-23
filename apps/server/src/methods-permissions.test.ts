@@ -139,6 +139,7 @@ describe("settings.update", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
     });
@@ -166,6 +167,7 @@ describe("settings.update", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      onlyModels: {},
       promptSuggestions: true,
       keepAwake: true,
     });

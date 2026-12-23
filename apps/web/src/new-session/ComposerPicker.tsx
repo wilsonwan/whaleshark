@@ -26,7 +26,7 @@ import {
 } from "../agent-line/choices";
 import { ModeIcon, PermissionRow, modeName, type PermissionMode } from "../permissions";
 import { useSource, useSourceState, type Agent, type Model } from "../sessions";
-import { offeredAgents, pickerModels } from "../agents/preferences";
+import { agentChoices, agentSetup, offeredAgents, pickerModels } from "../agents/preferences";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { AgentList } from "./agents";
@@ -172,10 +172,10 @@ export function ComposerPicker({
     if (list?.hasAttribute("data-sections")) showSelected(list);
   }, []);
   const headings = useId();
-  const preferences = useSourceState()?.settings?.agentPreferences;
+  const choices = agentChoices(useSourceState()?.settings);
   const writer = !!onUseSessionAgent;
   const pickerName = writer ? "Written by" : "Agent and model";
-  const offered = writer ? list : offeredAgents(list, preferences, agent?.id);
+  const offered = writer ? list : offeredAgents(list, choices?.agentPreferences, agent?.id);
   const agents = pickerAgents(offered, agent?.id, writer);
   const current = model === null && !writer ? defaultModel(models) : findModel(models, model);
   const selectedLevel = level ?? current?.defaultLevel ?? "";
@@ -209,7 +209,11 @@ export function ComposerPicker({
           models.models,
           writer
             ? models.models
-            : pickerModels(models.models, preferences?.[agent.id], model ?? current?.id ?? null),
+            : pickerModels(
+                models.models,
+                agentSetup(choices, agent.id),
+                model ?? current?.id ?? null,
+              ),
         )
           .filter((item) => !writer || item.value !== defaultChoice)
           .map((item) => ({
@@ -447,7 +451,7 @@ export function ComposerPicker({
                       if (item.id !== agent?.id)
                         choose(
                           item.id,
-                          writer ? null : (preferences?.[item.id]?.startWith ?? null),
+                          writer ? null : (choices?.agentPreferences[item.id]?.startWith ?? null),
                         );
                     }}
                   >

@@ -11,6 +11,8 @@ import io.github.wilsonwan.whaleshark.protocol.AgentPreferenceLimits
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.checkAgentPreferences
+import io.github.wilsonwan.whaleshark.protocol.checkOnlyModels
+import io.github.wilsonwan.whaleshark.protocol.onlyModels
 import io.github.wilsonwan.whaleshark.protocol.validModelId
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
@@ -95,9 +97,8 @@ internal fun pickerModels(
     keep: String?,
 ): List<AgentModel> {
     if (preference == null) return models
-    val hidden = preference.hidden.toSet()
     return orderedModels(withAdded(models, preference), preference.order).filter {
-        it.id == keep || it.id !in hidden
+        it.id == keep || preference.shows(it.id)
     }
 }
 
@@ -109,8 +110,18 @@ internal fun startingModel(models: List<AgentModel>, preference: AgentPreference
 
 internal fun AgentPreference.shown(ids: List<String>, show: Boolean): AgentPreference {
     val next = if (show) hidden - ids.toSet() else (hidden + ids).distinct()
-    return copy(hidden = next.take(AgentPreferenceLimits.MAX_PREFERRED_MODELS))
+    return copy(
+        hidden = next.take(AgentPreferenceLimits.MAX_PREFERRED_MODELS),
+        only =
+            only?.let { list ->
+                if (show) (list + ids).distinct().take(AgentPreferenceLimits.MAX_ONLY_MODELS)
+                else list - ids.toSet()
+            },
+    )
 }
+
+/** Shows every model, those the agent adds later too. */
+internal fun AgentPreference.shownAll() = copy(hidden = emptyList(), only = null)
 
 /** Moves a model [step] places inside its group; null when it cannot move that way. */
 internal fun AgentPreference.moved(
@@ -155,7 +166,13 @@ internal fun AgentPreference.adding(listed: List<AgentModel>, id: String, name: 
             Adding.Refused(
                 "You can add up to ${AgentPreferenceLimits.MAX_ADDED_MODELS} models to an agent."
             )
-        else -> Adding.Added(copy(added = added + AddedModel(trimmed, named.ifEmpty { null })))
+        else ->
+            Adding.Added(
+                copy(
+                    added = added + AddedModel(trimmed, named.ifEmpty { null }),
+                    only = only?.plus(trimmed),
+                )
+            )
     }
 }
 
@@ -168,6 +185,7 @@ internal fun AgentPreference.removed(id: String) =
     copy(
         added = added.filter { it.id != id },
         hidden = hidden - id,
+        only = only?.minus(id),
         order = order - id,
         startWith = startWith.takeIf { it != id },
     )
@@ -211,17 +229,21 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
         val preferences = if (next.empty) all - agent else all + (agent to next)
         try {
             checkAgentPreferences(preferences)
+            checkOnlyModels(onlyModels(preferences))
         } catch (_: IllegalArgumentException) {
             failure = "This is more than the server keeps for its agents."
             return
         }
         failure = null
         pending = preferences
+        val lists = onlyModels(preferences).takeIf { it != onlyModels(all) }
         val mine = ++sent
         machine.scope.launch {
             val result =
                 machine.actions.write(connection) {
-                    changeSettings(SettingsChange(agentPreferences = preferences))
+                    changeSettings(
+                        SettingsChange(agentPreferences = preferences, onlyModels = lists)
+                    )
                 }
             if (result !is SessionResult.Success)
                 failure =

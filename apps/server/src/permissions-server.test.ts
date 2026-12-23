@@ -104,6 +104,7 @@ const defaultSettings = {
   agentSettingsAccess: "default",
   agentAnswerScope: "started",
   agentPreferences: {},
+  onlyModels: {},
   promptSuggestions: true,
   keepAwake: true,
 };

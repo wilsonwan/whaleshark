@@ -23,8 +23,9 @@ data class AddedModel(
 /**
  * How one agent is set up on a connection. [hidden] models are left out of pickers except where a
  * session already uses one; [order] comes before the agent's own order; a null [startWith] is the
- * agent's own model. [others] has the fields this version does not know, such as the agent's
- * variables, which are saved as they came.
+ * agent's own model. With [only], pickers have just those models, and none the agent adds later.
+ * The server keeps [only] in a setting beside this one, `onlyModels`. [others] has the fields this
+ * version does not know, such as the agent's variables, which are saved as they came.
  */
 data class AgentPreference(
     val off: Boolean = false,
@@ -32,10 +33,13 @@ data class AgentPreference(
     val order: List<String> = emptyList(),
     val added: List<AddedModel> = emptyList(),
     val startWith: String? = null,
+    val only: List<String>? = null,
     val others: JsonObject = noFields,
 ) {
     val empty
         get() = this == AgentPreference()
+
+    fun shows(model: String) = model !in hidden && (only == null || model in only)
 
     internal fun json(): JsonObject = buildJsonObject {
         others.forEach(::put)
@@ -67,12 +71,14 @@ object AgentPreferenceLimits {
     const val MAX_ADDED_MODELS = 20
     /** Encoded, so that settings stay within one frame. */
     const val MAX_BYTES = 16 * 1024
+    const val MAX_ONLY_MODELS = 500
+    const val MAX_ONLY_BYTES = 32 * 1024
 }
 
 internal fun agentPreferencesJson(preferences: Map<String, AgentPreference>) = buildJsonObject {
     for ((agent, preference) in preferences) {
         require(agentId.matches(agent) && agent.length <= Limits.MAX_AGENT_ID_LENGTH)
-        if (!preference.empty) put(agent, preference.json())
+        if (!preference.copy(only = null).empty) put(agent, preference.json())
     }
 }
 
@@ -95,6 +101,44 @@ fun checkAgentPreferences(preferences: Map<String, AgentPreference>) {
         "expected at most ${AgentPreferenceLimits.MAX_BYTES} bytes"
     }
 }
+
+/** The lists of the agents that are limited to some models. */
+fun onlyModels(preferences: Map<String, AgentPreference>): Map<String, List<String>> = buildMap {
+    for ((agent, preference) in preferences) preference.only?.let { put(agent, it) }
+}
+
+internal fun onlyModelsJson(lists: Map<String, List<String>>) = buildJsonObject {
+    for ((agent, ids) in lists) put(agent, buildJsonArray { ids.forEach { add(it) } })
+}
+
+/** Fails when the server would refuse these lists. */
+fun checkOnlyModels(lists: Map<String, List<String>>) {
+    for ((agent, ids) in lists) {
+        require(agentId.matches(agent) && agent.length <= Limits.MAX_AGENT_ID_LENGTH)
+        require(ids.size <= AgentPreferenceLimits.MAX_ONLY_MODELS && ids.all { validModelId(it) })
+    }
+    require(
+        onlyModelsJson(lists).toString().encodeToByteArray().size <=
+            AgentPreferenceLimits.MAX_ONLY_BYTES
+    ) {
+        "expected at most ${AgentPreferenceLimits.MAX_ONLY_BYTES} bytes"
+    }
+}
+
+internal fun readOnlyModels(value: JsonElement, path: String): Map<String, List<String>> =
+    readObject(value, path).mapValues { (agent, ids) ->
+        val at = "$path.$agent"
+        if (!agentId.matches(agent) || agent.length > Limits.MAX_AGENT_ID_LENGTH)
+            invalid(at, "invalid agent id")
+        val list = readArray(ids, at)
+        if (list.size > AgentPreferenceLimits.MAX_ONLY_MODELS)
+            invalid(at, "unexpected number of entries")
+        list.mapIndexed { i, id -> readModelId(id, "$at[$i]") }
+    }
+
+/** The preferences with each agent's list in its place. */
+internal fun Map<String, AgentPreference>.limitedTo(lists: Map<String, List<String>>) =
+    this + lists.mapValues { (agent, ids) -> (this[agent] ?: AgentPreference()).copy(only = ids) }
 
 fun validModelId(id: String) = validChoice(id, null)
 

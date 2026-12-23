@@ -915,8 +915,6 @@ settings/confirmations.ts <- schedules/SchedulesView.tsx
 settings/confirmations.ts <- sessions/SessionLists.tsx
 settings/confirmations.ts <- terminals/list.ts
 settings/machine-save.ts <- usage/PriceOverrides.tsx
-settings/machine-settings.ts <- agents/AgentDetail.tsx
-settings/machine-settings.ts <- agents/Agents.tsx
 settings/reveal.ts <- conversation/VoiceConversation.tsx
 settings/reveal.ts <- update/Updates.tsx
 settings/scope.ts <- App.tsx

@@ -1,4 +1,4 @@
-import { maxPreferredModels, type AgentPreference } from "@whaleshark/protocol";
+import { maxOnlyModels, maxPreferredModels } from "@whaleshark/protocol";
 import { Search } from "lucide-react";
 import {
   useCallback,
@@ -19,11 +19,29 @@ import { Select } from "../ui/SearchSelect";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { AddModel } from "./AddModel";
 import { ModelRow, modelMark, type ModelAction } from "./ModelRow";
-import { hiding, hidingText, inGroups, matching, searchable, type ModelGroup } from "./model-view";
-import { added, groupOf, orderedModels, placed, removed, renamed, shown } from "./preferences";
+import {
+  hide,
+  hiding,
+  hidingText,
+  inGroups,
+  matching,
+  searchable,
+  show,
+  type ModelGroup,
+} from "./model-view";
+import {
+  added,
+  groupOf,
+  orderedModels,
+  placed,
+  removed,
+  renamed,
+  visibility,
+  type AgentSetup,
+} from "./preferences";
 import { StartWith } from "./StartWith";
 
-type Edit = (preference: AgentPreference) => AgentPreference;
+type Edit = (setup: AgentSetup) => AgentSetup;
 type Tab = "all" | "shown" | "starred";
 
 const everyProvider = "";
@@ -35,8 +53,8 @@ const searchFrom = 6;
 const foldFrom = 50;
 const foldedRows = 10;
 
-function addedOnly(preference: AgentPreference | undefined): Model[] {
-  return (preference?.added ?? []).map((model) => ({
+function addedOnly(setup: AgentSetup): Model[] {
+  return (setup.added ?? []).map((model) => ({
     id: model.id,
     name: model.name ?? model.id,
     description: null,
@@ -47,15 +65,11 @@ function addedOnly(preference: AgentPreference | undefined): Model[] {
 }
 
 /** The models that new sessions and running ones use, each with the reason in words. */
-function useModelsInUse(
-  agent: Agent,
-  models: readonly Model[],
-  preference: AgentPreference | undefined,
-) {
+function useModelsInUse(agent: Agent, models: readonly Model[], setup: AgentSetup) {
   const state = useSourceState();
   const start = state?.settings?.newSessionAgent;
   const sessions = state?.sessions;
-  const startWith = preference?.startWith;
+  const startWith = setup.startWith;
   return useMemo(() => {
     const standard = models.find((model) => model.isDefault)?.id;
     const reasons = new Map<string, string>();
@@ -72,12 +86,12 @@ function useModelsInUse(
 
 export function AgentModels({
   agent,
-  preference,
+  setup,
   locked,
   change,
 }: {
   agent: Agent;
-  preference: AgentPreference | undefined;
+  setup: AgentSetup;
   locked: boolean;
   change: (edit: Edit) => Promise<boolean>;
 }) {
@@ -104,22 +118,23 @@ export function AgentModels({
   const usable = runs && listed;
   const answered = listed ? list.models : noModels;
   const models = useMemo(
-    () => orderedModels(listed ? answered : addedOnly(preference), preference?.order),
-    [listed, answered, preference],
+    () => orderedModels(listed ? answered : addedOnly(setup), setup.order),
+    [listed, answered, setup],
   );
   const entries = useMemo(() => searchable(models), [models]);
-  const hidden = useMemo(() => new Set(preference?.hidden), [preference?.hidden]);
+  const visibleInPicker = useMemo(() => visibility(setup), [setup]);
+  const all = listed ? answered : null;
   const starred = useMemo(
     () => new Set(favorites.filter((row) => row.agent === agent.id).map((row) => row.model)),
     [favorites, agent.id],
   );
-  const inUse = useModelsInUse(agent, models, preference);
+  const inUse = useModelsInUse(agent, models, setup);
   const providers = [...new Set(entries.flatMap(({ group }) => group ?? []))];
   const searches = models.length >= searchFrom;
   const chosenProvider = searches && providers.includes(provider) ? provider : undefined;
   const found = matching(entries, searches ? query : "", chosenProvider);
   const inTab = (id: string, value: Tab) =>
-    value === "all" || (value === "shown" ? !hidden.has(id) : starred.has(id));
+    value === "all" || (value === "shown" ? visibleInPicker(id) : starred.has(id));
   const visible = searches
     ? found.filter(({ model }) => tab.ids.has(model.id) || inTab(model.id, tab.value))
     : found;
@@ -143,7 +158,7 @@ export function AgentModels({
     if (await edit(next)) reload();
   }
   function place(id: string, to: number) {
-    const next = placed(preference ?? {}, models, id, to);
+    const next = placed(setup, models, id, to);
     if (next) void edit((current) => placed(current, models, id, to) ?? current);
     else
       setNotice({
@@ -160,11 +175,7 @@ export function AgentModels({
           ...(model.provider && { provider: model.provider }),
         });
       case "show":
-        if (!action.show && hidden.size >= maxPreferredModels)
-          return setNotice({
-            text: `${model.name} stays, because an agent can have ${maxPreferredModels} hidden models.`,
-          });
-        return void edit((current) => shown(current, [model.id], action.show));
+        return void turn(model, action.show);
       case "menu":
         return setMenu({ model, button: action.button });
       case "rename":
@@ -183,20 +194,39 @@ export function AgentModels({
     [],
   );
 
+  const undo: Edit = (current) => ({
+    ...current,
+    hidden: setup.hidden,
+    ...(setup.only !== undefined && { only: setup.only }),
+  });
+  async function turn(model: Model, on: boolean) {
+    const change: Edit = (current) => (on ? show : hide)(current, all, [model.id]);
+    if (visibility(change(setup))(model.id) === on) {
+      await edit(change);
+      return;
+    }
+    setNotice({
+      text: on
+        ? `${model.name} stays hidden, because an agent can have a list of ${maxOnlyModels} models.`
+        : `${model.name} stays, because an agent can have ${maxPreferredModels} hidden models.`,
+    });
+  }
   async function showAll(group: ModelGroup) {
-    const ids = group.models.filter((model) => hidden.has(model.id)).map((model) => model.id);
-    if (await edit((current) => shown(current, ids, true)))
-      setNotice({
-        text: `${ids.length} shown.`,
-        undo: (current) => shown(current, ids, false),
-      });
+    const ids = group.models.map((model) => model.id).filter((id) => !visibleInPicker(id));
+    const change: Edit = (current) => show(current, all, ids, true);
+    const over = ids.filter((id) => !visibility(change(setup))(id)).length;
+    const text =
+      over === 0
+        ? `${ids.length} shown.`
+        : `${ids.length - over} shown. ${over} more stay hidden, because an agent can have a list of ${maxOnlyModels} models.`;
+    if (await edit(change)) setNotice({ text, undo });
   }
   async function hideAll(group: ModelGroup) {
-    const result = hiding(preference ?? {}, group.models, inUse);
+    const result = hiding(setup, all, group.models, inUse);
     const text = hidingText(result, inUse);
     if (result.hidden.length === 0) return setNotice({ text });
-    if (await edit((current) => shown(current, result.hidden, false)))
-      setNotice({ text, undo: (current) => shown(current, result.hidden, true) });
+    if (await edit((current) => hide(current, all, result.hidden, inUse)))
+      setNotice({ text, undo });
   }
 
   const modelAt = (event: DragEvent) => {
@@ -214,6 +244,7 @@ export function AgentModels({
 
   const menuPlace = menu ? placeOf(menu.model) : 0;
   const menuLast = menu ? (sizes.get(groupOf(menu.model)) ?? 1) - 1 : 0;
+  const unseen = models.filter((model) => inUse.has(model.id) && !visibleInPicker(model.id));
   const problem = usable ? null : runs ? "Not listed now" : "Sign in to use";
 
   return (
@@ -239,10 +270,16 @@ export function AgentModels({
           </p>
         ) : (
           <p className="text-small text-muted">
-            The model picker lists those switched on. A star puts one in its favorites.
+            The model picker lists those switched on. A star puts one in its favorites. New ones
+            start switched {setup.only ? "off" : "on"}.
           </p>
         )}
       </div>
+      {unseen.map((model) => (
+        <p key={model.id} className="text-small">
+          {model.name} is switched off, but {inUse.get(model.id)}.
+        </p>
+      ))}
       {searches && (
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-0 flex-1 basis-48">
@@ -340,7 +377,7 @@ export function AgentModels({
         {groups.map((group) => {
           const { title } = group;
           const name = title ?? "Models";
-          const on = group.models.filter((model) => !hidden.has(model.id)).length;
+          const on = group.models.filter((model) => visibleInPicker(model.id)).length;
           const allOn = on === group.models.length;
           const folded = folds && !unfolded.has(name) && group.models.length > foldedRows;
           const rows = folded ? group.models.slice(0, foldedRows) : group.models;
@@ -369,7 +406,7 @@ export function AgentModels({
                   <ModelRow
                     key={model.id}
                     model={model}
-                    shown={!hidden.has(model.id)}
+                    shown={visibleInPicker(model.id)}
                     starred={starred.has(model.id)}
                     locked={locked}
                     movable={!locked && sizes.get(title)! > 1}
@@ -436,7 +473,7 @@ export function AgentModels({
         models={models}
         locked={locked}
         add={(id, name) => {
-          const result = added(preference ?? {}, answered, id, name);
+          const result = added(setup, answered, id, name);
           if ("error" in result) return result.error;
           void editThenList(() => result.preference);
           return null;
@@ -446,7 +483,7 @@ export function AgentModels({
         <StartWith
           agent={agent}
           models={usable ? models : []}
-          preference={preference}
+          setup={setup}
           locked={locked || !usable}
           change={change}
         />

@@ -837,6 +837,33 @@ describe("the models of an agent", () => {
     expect(hidden()).toEqual(["openrouter/kimi"]);
   });
 
+  test("after Hide all everywhere, a few can be shown again, new ones stay off, and Show all takes that back", async () => {
+    const { user, source } = await start();
+    const only = () => source.getState()?.settings?.onlyModels?.opencode;
+    expect(screen.getByText(/New ones start switched on\.$/)).toBeTruthy();
+    for (const name of ["Anthropic", "OpenAI", "OpenRouter"])
+      await user.click(await screen.findByRole("button", { name: "Hide all, " + name }));
+    await screen.findByText(/New ones start switched off\.$/);
+    expect(only()).toEqual(["anthropic/opus"]);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByText(/New ones start switched on\.$/);
+    expect(only()).toBeUndefined();
+    await user.click(screen.getByRole("button", { name: "Hide all, OpenRouter" }));
+    await screen.findByText(/New ones start switched off\.$/);
+    await user.click(screen.getByRole("switch", { name: "Show Kimi in the picker" }));
+    await waitFor(() => expect(only()).toEqual(["anthropic/opus", "openrouter/kimi"]));
+    for (const name of ["Anthropic", "OpenAI", "OpenRouter"])
+      await user.click(await screen.findByRole("button", { name: "Show all, " + name }));
+    await screen.findByText(/New ones start switched on\.$/);
+    expect(only()).toBeUndefined();
+  });
+
+  test("a model that new sessions start with is not switched off without a word", async () => {
+    const { user } = await start();
+    await user.click(screen.getByRole("switch", { name: "Show Claude Opus in the picker" }));
+    await screen.findByText("Claude Opus is switched off, but new sessions start with it.");
+  });
+
   test("a long list shows the first of each provider until the rest is asked for, and a search looks through all", async () => {
     const many = Array.from({ length: 60 }, (_, i) =>
       model("p/m" + i, "Model " + i, i % 2 ? "Odd" : "Even"),

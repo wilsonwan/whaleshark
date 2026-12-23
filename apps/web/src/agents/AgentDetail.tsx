@@ -1,17 +1,24 @@
-import type { AgentPreference } from "@whaleshark/protocol";
 import { ChevronRight } from "lucide-react";
+import { useMemo } from "react";
 import { canRun } from "../new-session/choose";
 import { listAgents } from "../new-session/agents";
 import { listModels, useModelList } from "../new-session/models";
 import { useSource, useSourceState, type Agent } from "../sessions";
-import { agentPreferences } from "../settings/machine-settings";
 import type { SettingState } from "../settings/setting";
 import { AgentModels } from "./AgentModels";
-import { withPreference, withVariables } from "./preferences";
+import {
+  agentChoices,
+  agentSetup,
+  visibility,
+  withSetup,
+  withVariables,
+  type AgentChoices,
+  type AgentSetup,
+} from "./preferences";
 import { EnvironmentVariables } from "../settings/EnvironmentVariables";
 import { plainText } from "../git/paths";
 
-type Preferences = SettingState<NonNullable<ReturnType<typeof agentPreferences.read>>>;
+type Preferences = SettingState<AgentChoices>;
 
 /** " · 3 of 12 models shown", or " · 12 models" with none hidden, once the agent has listed them. */
 export function ShownModels({
@@ -28,10 +35,11 @@ export function ShownModels({
   const source = useSource();
   const runs = agent.capabilities.models && canRun(agent);
   const { list } = useModelList(source, agent.id, runs && counted);
-  const hidden = useSourceState()?.settings?.agentPreferences?.[agent.id]?.hidden;
+  const settings = useSourceState()?.settings;
   if (!runs || list.status !== "listed" || list.models.length === 0) return null;
   const total = list.models.length;
-  const shown = list.models.filter((model) => !hidden?.includes(model.id)).length;
+  const visible = visibility(agentSetup(agentChoices(settings), agent.id));
+  const shown = list.models.filter((model) => visible(model.id)).length;
   const models = `${total} ${total === 1 ? "model" : "models"}`;
   return after + (shown === total ? models : `${shown} of ${models} shown`);
 }
@@ -44,7 +52,8 @@ export function useProviderCount(agent: Agent) {
 }
 
 export function AgentDetail({ agent, preferences }: { agent: Agent; preferences: Preferences }) {
-  const preference = preferences.value?.[agent.id];
+  const { value } = preferences;
+  const setup = useMemo(() => agentSetup(value, agent.id), [value, agent.id]);
   const locked = preferences.disabled || preferences.value === undefined;
   const secrets = preferences.targets[0]?.source;
   const source = useSource();
@@ -54,8 +63,8 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
       listModels(each, agent.id);
     }
   }
-  function change(edit: (preference: AgentPreference) => AgentPreference) {
-    return preferences.write(withPreference(preferences.value, agent.id, edit));
+  function change(edit: (setup: AgentSetup) => AgentSetup) {
+    return preferences.write(withSetup(preferences.value, agent.id, edit));
   }
   return (
     <div className="flex flex-col gap-4">
@@ -70,7 +79,7 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
         </p>
       )}
       {agent.capabilities.models ? (
-        <AgentModels agent={agent} preference={preference} locked={locked} change={change} />
+        <AgentModels agent={agent} setup={setup} locked={locked} change={change} />
       ) : (
         <p className="text-small text-muted">{agent.name} offers no choice of model.</p>
       )}
@@ -85,7 +94,7 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
         <div className="pt-2 pl-5">
           <EnvironmentVariables
             description={`${agent.name} starts with these, over the variables it inherits.`}
-            rows={preference?.env ?? []}
+            rows={setup.env ?? []}
             locked={locked || !secrets}
             saveFailure={preferences.failure}
             save={async (rows) => {

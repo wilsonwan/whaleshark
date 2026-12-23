@@ -16,6 +16,7 @@ import {
   agentIdSchema,
   agentPreferenceSchema,
   maxAddedModels,
+  maxOnlyModels,
   maxPreferredModels,
   maxPathLength,
   maxThinkingLevelIdLength,
@@ -138,6 +139,7 @@ const values = z
         }),
       )
       .optional(),
+    onlyModels: z.record(agentIdSchema, z.array(toolModelId).max(maxOnlyModels)).optional(),
     agentSettingsAccess: settingsUpdateParamsSchema.shape.agentSettingsAccess
       .unwrap()
       .meta({ maxLength: 7 })

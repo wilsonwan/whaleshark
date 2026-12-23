@@ -54,6 +54,21 @@ class ModelPreferencesTest {
     }
 
     @Test
+    fun anAgentLimitedToSomeModelsShowsOnlyThoseAndTheOneInUse() {
+        val limited = AgentPreference(hidden = listOf("b"), only = listOf("a", "b"))
+        assertEquals(listOf("a"), ids(pickerModels(models, limited, null)))
+        assertEquals(listOf("a", "c"), ids(pickerModels(models, limited, "c")))
+        assertEquals(listOf("a", "b", "c"), limited.shown(listOf("b", "c"), true).only)
+        val less = limited.shown(listOf("a"), false)
+        assertEquals(listOf("b"), less.only)
+        assertEquals(listOf("b", "a"), less.hidden)
+        assertEquals(AgentPreference(), limited.shownAll())
+        val added = limited.adding(models, "y", "") as Adding.Added
+        assertEquals(listOf("a", "b", "y"), added.preference.only)
+        assertEquals(limited.only, added.preference.removed("y").only)
+    }
+
+    @Test
     fun addedModelsFollowThePreferenceBeforeTheListIsReadAgain() {
         val listed = listOf(model("p/a", "Pea"), model("p/b", "Pea"), model("old", added = true))
         val preference =
