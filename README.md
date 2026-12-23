@@ -26,9 +26,26 @@ a Linux or Windows computer.
 
 ## Install
 
-**There is no release to download yet.** For now, [build the app](CONTRIBUTING.md#build-the-apps)
-from the source code. An app you build yourself cannot install the server on another computer or
-in WSL, so [install it there](CONTRIBUTING.md#install-the-server-from-a-checkout) by hand.
+There is no finished version yet, but you can try a **nightly**. A nightly is made automatically from
+the newest work. No person has to try it first, so it can break.
+
+1. Open the [list of releases](https://github.com/wilsonwan/whaleshark/releases).
+2. Take the newest one that is called **Whaleshark**, then a version with **nightly** in it. Skip
+   **Nightly feed**: there is nothing to install in it.
+3. Scroll down past the list of changes, open **Assets**, and download the file for your system:
+
+| For                               | File                                       |
+| --------------------------------- | ------------------------------------------ |
+| Windows 11 x64                    | `Whaleshark-Setup-<version>-x64.exe`       |
+| Linux x64 with a screen           | `Whaleshark-<version>-x86_64.AppImage`     |
+| Android 14 or later               | `whaleshark-android-<version>.apk`         |
+| A Linux computer without a screen | None. An app on another device installs it |
+
+You do not need the other files. The apps use them to install the server and to check downloads.
+
+You can also [build the app](CONTRIBUTING.md#build-the-apps) from the source code. An app you build
+yourself cannot install the server on another computer or in WSL, so
+[install it there](CONTRIBUTING.md#install-the-server-from-a-checkout) by hand.
 
 **Linux**
 
@@ -48,12 +65,26 @@ in WSL, so [install it there](CONTRIBUTING.md#install-the-server-from-a-checkout
 
 **Android**
 
-1. Open the `.apk` file on your phone and allow the installation.
-2. Open Whaleshark.
-3. [Connect it to a Linux computer](docs/connect-your-phone.md).
+1. Download the `.apk` file on your phone. The browser may warn that the file might be harmful,
+   because it is an app from outside the store. In Chrome, press **Download anyway**.
+2. Open the file. If the message about it is gone, look in **Downloads** in the browser's menu.
+3. The phone asks whether the browser may install apps. Press **Settings**, turn on **Allow from this
+   source**, and press **Install**. You can turn it off again afterwards.
+4. Google Play Protect may also stop at an app it does not know, and offer to scan it. That is normal
+   for an app from outside the store.
+5. Open **Whaleshark Nightly**.
 
-The phone can also install the server on that computer and update it, without the desktop app. This
-needs an app from a release.
+**A phone and a computer without a screen**
+
+This is all you need. You do not need the desktop app.
+
+1. [Turn on the SSH server](docs/connect-a-computer.md#1-prepare-the-linux-computer) of the Linux
+   computer, and write down its user name, address and fingerprint.
+2. On the phone, press **Use address and password** and sign in once. Then press **Let in**, so that
+   the phone does not need the password again.
+3. Press **Install the server**.
+
+[Connect your phone](docs/connect-your-phone.md) shows each step.
 
 ## Your first session
 
