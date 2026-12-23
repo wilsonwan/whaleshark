@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "vite-plus/test";
-import { limits, parseNightly, payload, readSums, releaseKind } from "./release-manifest.ts";
+import {
+  downloads,
+  limits,
+  parseNightly,
+  payload,
+  readSums,
+  releaseKind,
+} from "./release-manifest.ts";
 
 const version = "1.2.3";
 const entry = (name: string) =>
@@ -13,6 +20,19 @@ test("the release tools read exactly the release's seven files in order", () => 
   const { version: found, entries } = read(sums);
   expect(found).toBe(version);
   expect(entries.map(({ name, digest }) => digest + "  " + name + "\n")).toEqual(lines);
+});
+
+test.each([version, "0.0.1-nightly.20261222.1"])("the downloads of %s name each system", (name) => {
+  const address = `https://github.com/wilsonwan/whaleshark/releases/download/v${name}`;
+  expect(downloads(name)).toBe(`**Download**
+
+- Android: [whaleshark-android-${name}.apk](${address}/whaleshark-android-${name}.apk)
+- Windows: [Whaleshark-Setup-${name}-x64.exe](${address}/Whaleshark-Setup-${name}-x64.exe)
+- Linux: [Whaleshark-${name}-x86_64.AppImage](${address}/Whaleshark-${name}-x86_64.AppImage)
+
+Chrome and Android ask before an install. That is normal for an app that is not from a store.
+
+`);
 });
 
 test.each([

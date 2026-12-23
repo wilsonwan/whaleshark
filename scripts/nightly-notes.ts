@@ -1,4 +1,5 @@
 import { runCommand, type Runner } from "./release-command.ts";
+import { downloads } from "./release-manifest.ts";
 
 // GitHub refuses a release body over 125,000 characters.
 const listLimit = 100_000;
@@ -36,7 +37,7 @@ export function nightlyNotes(
   commit: string,
   run?: Runner,
 ) {
-  const title = `An automatic build of \`main\`, version ${version}.\n\n`;
+  const title = `${downloads(version)}An automatic build of \`main\`, version ${version}.\n\n`;
   if (previous === undefined) return `${title}This is the first nightly.\n`;
   const commits = runCommand(
     "git",

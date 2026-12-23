@@ -7,6 +7,7 @@ import { nightlyNotes } from "./nightly-notes.ts";
 import { keptNightlies, publishNightly } from "./nightly-publish.ts";
 import { GitHubStandIn } from "./nightly-stand-in.ts";
 import { payload, signatureName, sumsName } from "./release-files.ts";
+import { downloads } from "./release-manifest.ts";
 
 const version = "0.0.1-nightly.20261222.2";
 const previous = "0.0.1-nightly.20261222.1";
@@ -58,7 +59,13 @@ test("the first nightly becomes a pre-release with nine files, then the feed nam
   const [nightly, feed] = github.releases;
   expect(nightly).toMatchObject({ draft: false, prerelease: true, latest: "false", commit: head });
   expect(nightly.assets).toHaveLength(9);
+  expect(nightly.notes.startsWith(downloads(version))).toBe(true);
   expect(nightly.notes).toContain("This is the first nightly.");
+  const linked = [...nightly.notes.matchAll(/releases\/download\/([^/]+)\/([^)]+)\)/g)];
+  expect(linked.map(([, tag]) => tag)).toEqual(Array(3).fill(nightly.tag));
+  expect(nightly.assets.map(({ name }) => name)).toEqual(
+    expect.arrayContaining(linked.map(([, , name]) => name)),
+  );
   expect(feed).toMatchObject({ draft: false, prerelease: true, latest: "false" });
   expect(JSON.parse(github.pointer!)).toEqual({ version });
   const steps = github.calls.map(([, area, action, tag]) => [area, action, tag].join(" "));
@@ -256,13 +263,16 @@ test("the notes list the pull requests since the previous nightly and name no ac
   github.merges[0].title = "Thank @someone for [this](https://example.com) <b>`fix`</b>";
   publishPrevious();
   const notes = nightlyNotes(version, previous, head, github.run);
-  expect(notes).toContain(`Merged since ${previous}:`);
-  expect(notes.split("\n").filter((line) => line.startsWith("- "))).toEqual([
+  expect(notes.startsWith(downloads(version))).toBe(true);
+  const [, merged] = notes.split(`Merged since ${previous}:`);
+  expect(merged.split("\n").filter((line) => line.startsWith("- "))).toEqual([
     "- [Thank @\u200bsomeone for \\[this\\](https://example.com) \\<b\\>\\`fix\\`\\</b\\>](https://github.com/wilsonwan/whaleshark/pull/3)",
     "- [Middle](https://github.com/wilsonwan/whaleshark/pull/2)",
   ]);
   expect(notes).not.toMatch(/@\w/);
-  expect(nightlyNotes(version, previous, older, github.run)).toContain("No pull request");
+  const unchanged = nightlyNotes(version, previous, older, github.run);
+  expect(unchanged.startsWith(downloads(version))).toBe(true);
+  expect(unchanged).toContain("No pull request");
 });
 
 test("a very long list of pull requests fits in a release", () => {
@@ -273,7 +283,7 @@ test("a very long list of pull requests fits in a release", () => {
   github = new GitHubStandIn(merges, () => now);
   github.publish("v" + previous, merges.at(-1)!.oid);
   const notes = nightlyNotes(version, previous, merges[0].oid, github.run);
-  const shown = notes.split("\n").filter((line) => line.startsWith("- [")).length;
+  const shown = notes.split("\n").filter((line) => line.startsWith("- [x")).length;
   expect(notes.length).toBeLessThan(125_000);
   expect(notes).toContain(`- And ${999 - shown} more.`);
 });

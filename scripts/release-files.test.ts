@@ -27,6 +27,7 @@ import {
   signatureName,
   sumsName,
 } from "./release-files.ts";
+import { downloads } from "./release-manifest.ts";
 import { repositoryVersion } from "./release-version.ts";
 import { rehearseRelease } from "./release-rehearsal.ts";
 import { writeServerRelease } from "./server-release.ts";
@@ -312,6 +313,7 @@ test("only eight rechecked paths reach the verified draft command", () => {
     expect(options.maxBuffer).toBe(1048576);
     if (args[1] === "create") {
       const notes = readFileSync(args[8], "utf8");
+      expect(notes.startsWith(downloads(version))).toBe(true);
       for (const text of [
         version,
         "--unsigned-draft",
