@@ -179,17 +179,24 @@ export class Projects {
     }
   }
 
+  /** Whether the folder is inside a project that the person does not trust, or not yet. */
+  isInsideUntrusted(realPath: string): boolean {
+    return [...this.#byId.values()].some(
+      ({ path, trust }) => trust !== "trusted" && realPath.startsWith(`${path}/`),
+    );
+  }
+
   /**
    * Adds a folder, by its real path, as a project. It is refused when a project has the same path
-   * or the server holds its most projects.
+   * or the server holds its most projects. Its trust is the default one when none is given.
    */
-  add(realPath: string): StoredProject {
+  add(realPath: string, trust: ProjectTrust = this.#options.defaultTrust()): StoredProject {
     this.checkAdd(realPath);
     const project = {
       id: randomUUID(),
       name: projectName(realPath),
       path: realPath,
-      trust: this.#options.defaultTrust(),
+      trust,
       env: [],
     };
     this.#transaction((db) => {

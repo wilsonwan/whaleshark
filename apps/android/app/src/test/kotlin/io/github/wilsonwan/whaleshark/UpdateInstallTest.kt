@@ -186,6 +186,44 @@ class UpdateInstallTest : ShellFixture() {
     }
 
     @Test
+    fun aNewerReleaseIsLookedUpBeforeTheDownload() {
+        found()
+        val gate = CountDownLatch(1)
+        app.latestRelease = { "1.2.4".also { gate.await() } }
+        tap("update-download")
+        until { updates.looking }
+        compose.waitForIdle()
+        tag("update-line").assertTextEquals("Looking for the newest version…")
+        tag("update-download").assertDoesNotExist()
+        tag("update-later").assertDoesNotExist()
+        phone.allows = false
+        gate.countDown()
+        until { state == InstallState.Permission }
+        assertEquals("1.2.4", updates.state.version)
+        assertFalse(updates.looking)
+    }
+
+    @Test
+    fun theKnownVersionIsInstalledWhenTheNewestCannotBeLookedUp() {
+        found()
+        app.latestRelease = { throw IOException("offline") }
+        tap("update-download")
+        committed()
+        assertEquals("1.2.3", updates.state.version)
+    }
+
+    @Test
+    fun aVersionThatIsNoLongerOutIsNotInstalled() {
+        found()
+        app.latestRelease = { "1.0.0" }
+        tap("update-download")
+        until { !updates.looking }
+        compose.waitForIdle()
+        tag("update-line").assertDoesNotExist()
+        assertEquals(emptyList<String>(), updating.web.asked)
+    }
+
+    @Test
     fun theAboutPageOffersTheSame() {
         found()
         openSettings("about")
@@ -365,6 +403,8 @@ class UpdateInstallTest : ShellFixture() {
         phone.allows = false
         found()
         tap("update-download")
+        until { state == InstallState.Permission }
+        compose.waitForIdle()
         tag("update-line")
             .assertTextEquals(
                 "Allow Whaleshark to install apps in Android's settings, so that it can update itself."
@@ -419,6 +459,8 @@ class UpdateInstallTest : ShellFixture() {
         phone.allows = false
         found()
         tap("update-download")
+        until { state == InstallState.Permission }
+        compose.waitForIdle()
         compose.runOnUiThread {
             compose.activity.launchSettings = { throw ActivityNotFoundException() }
         }

@@ -36,6 +36,20 @@ const found = (page: HTMLElement, name: string) =>
   page.querySelector(`[data-setting-name="${name}"]`)?.hasAttribute("data-found");
 
 describe("settings window", () => {
+  test("a page opens at its top, whatever was scrolled on the page before, and so does an agent's page", async () => {
+    const { user } = renderApp();
+    act(() => openSettings("general"));
+    await screen.findByRole("dialog", { name: "General" });
+    const content = () => screen.getByRole("dialog").querySelector(".overflow-y-auto.flex-1")!;
+    content().scrollTop = 300;
+    await user.click(pageButton("Agents"));
+    expect(content().scrollTop).toBe(0);
+    const row = await screen.findByRole("button", { name: "Sample agent" });
+    content().scrollTop = 200;
+    await user.click(row);
+    expect(content().scrollTop).toBe(0);
+  });
+
   test("the Settings button and Ctrl+, open it on General, the side list groups the pages and switches them, and Escape or Close closes it", async () => {
     const { user } = renderApp();
     const settings = screen.getByRole("button", { name: "Settings" });

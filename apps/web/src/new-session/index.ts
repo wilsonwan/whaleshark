@@ -7,6 +7,6 @@ export {
 } from "./agents";
 export { useAgentName, useModelName } from "./starting";
 export { canRun, startingAgent } from "./choose";
-export { memoryFor } from "./memory";
+export { memoryFor, newMachine, selectTarget } from "./memory";
 export { useModelFavorites } from "./favorites";
 export { useModelList } from "./models";

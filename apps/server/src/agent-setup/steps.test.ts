@@ -33,7 +33,7 @@ const framedList = (at: number, names: string[]) =>
 
 test("an address with a line to paste, wrong once and then asked again", async () => {
   const { show, steps } = reader();
-  const ask = { kind: "line", question: "Paste code here if prompted", secret: true };
+  const ask = { kind: "line", question: "Paste the code from the page here", secret: true };
   expect(
     await show(
       "Opening browser…\r\nIf it did not open, visit:\r\nhttps://example.org/auth?X-ABCD-EFGH\r\nPaste code here if prompted > ",
@@ -51,7 +51,7 @@ test("a question above the line that the cursor is on", async () => {
   );
   expect(step?.ask).toEqual({
     kind: "line",
-    question: "Paste the authorization code and press Enter",
+    question: "Paste the code from the page here",
     secret: true,
   });
   steps.answered();
@@ -95,7 +95,7 @@ test("a framed list is answered with arrows from the row it points at", async ()
   ).toEqual({ step: 2 });
   expect(
     await show(`\r\n${bar}\r\n◆  Enter your API key\r\n${bar}  \x1b[7m\x1b[8m_\x1b[0m\r\n└\r\n`),
-  ).toEqual({ step: 3, ask: { kind: "line", question: "Enter your API key", secret: true } });
+  ).toEqual({ step: 3, ask: { kind: "line", question: "Paste your API key here", secret: true } });
 });
 
 test("a list that points with an arrow, and a line that may stay empty", async () => {
@@ -151,4 +151,13 @@ test("the last words of a sign-in that failed", async () => {
   await good.show("Done\r\n");
   await good.steps.end(false);
   expect(good.seen).toEqual([]);
+});
+
+test.each([
+  "Paste the code or the address you were sent to",
+  "Enter your organisation",
+  "Enter the API key of the proxy",
+])("a line that is not known keeps the agent's words: %s", async (words) => {
+  const { show } = reader();
+  expect((await show(`${words}: `))?.ask).toMatchObject({ kind: "line", question: words });
 });

@@ -3,7 +3,7 @@ import { AwayBar } from "../composer";
 import { useDesktop } from "../connection";
 import { useSource } from "../sessions";
 import { Button } from "@base-ui/react/button";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { findSettings, openSetting, type SettingsItem } from "./search";
 import { revealSetting, settingControl } from "./reveal";
@@ -16,7 +16,7 @@ import {
   useOverlays,
   type SettingsPage,
 } from "../shell/overlays";
-import { leaveAgent } from "../agents";
+import { leaveAgent, useAgentsPlace } from "../agents";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
@@ -45,6 +45,10 @@ export function SettingsWindow({ inUse }: { inUse: string }) {
     if (!setting) return;
     return revealSetting(() => content.current, setting.name);
   }, [setting]);
+  const { agent } = useAgentsPlace();
+  useLayoutEffect(() => {
+    if (agent !== null && content.current) content.current.scrollTop = 0;
+  }, [agent]);
   const [beside, measure] = useListBeside();
   const [choosing, setChoosing] = useState(false);
   const [place, setPlace] = useState({ settings, setting });
@@ -124,7 +128,7 @@ export function SettingsWindow({ inUse }: { inUse: string }) {
           </div>
           <div
             ref={content}
-            key={"holdsAll" in page && page.holdsAll ? page.id : source.routeKey}
+            key={"holdsAll" in page && page.holdsAll ? page.id : `${page.id} ${source.routeKey}`}
             className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
           >
             <div className={pageColumn}>

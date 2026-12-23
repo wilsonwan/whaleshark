@@ -41,6 +41,8 @@ interface Options {
 
 type Activity = "dictation" | "upload";
 
+const recheckMs = 15_000;
+
 export class Updates {
   private readonly options: Options;
   private readonly pages = new Map<() => boolean, Set<Activity>>();
@@ -100,6 +102,7 @@ export class Updates {
           canDownload: true,
           ...(result === "interrupted" && { problem: "interrupted" as const }),
         });
+        void windows.list?.().catch(() => undefined);
       } else if (this.pending && image) {
         const result = await recover(image, store, version, () => this.ready());
         if (result === "installed") refresh();
@@ -294,9 +297,26 @@ export class Updates {
     this.wake?.();
   }
 
+  /** The newest release now, or `offer` when it still is, or when that cannot be learned. */
+  private async newest(offer: Offer, signal: AbortSignal): Promise<Offer> {
+    const limited = AbortSignal.any([signal, AbortSignal.timeout(recheckMs)]);
+    const found = await this.options.feed.check(limited).catch(() => undefined);
+    const newest = found && newer(found.version, offer.version) ? found : offer;
+    this.offer = newest;
+    this.change({
+      kind: "available",
+      result: "available",
+      version: newest.version,
+      offerId: this.next,
+      checked: Date.now(),
+    });
+    signal.throwIfAborted();
+    return newest;
+  }
+
   async download(version: unknown, offerId: unknown) {
     const { image, windows, store, feed, restart } = this.options;
-    const offer = this.offer;
+    let offer = this.offer;
     if (
       !this.state.canDownload ||
       !offer ||
@@ -314,6 +334,17 @@ export class Updates {
     try {
       await this.quiet(signal);
       signal.throwIfAborted();
+      this.change({
+        kind: "checking",
+        result: undefined,
+        reason: undefined,
+        dismissed: undefined,
+        version: undefined,
+        offerId: undefined,
+        checked: undefined,
+      });
+      offer = await this.newest(offer, signal);
+      const chosen = offer;
       const handoff: Handoff = {
         receive: (receive) =>
           this.quiet(signal, () => {
@@ -323,7 +354,7 @@ export class Updates {
               reason: undefined,
               dismissed: undefined,
             });
-            return feed.image(offer, signal, receive);
+            return feed.image(chosen, signal, receive);
           }),
         progress: (received, total) => {
           signal.throwIfAborted();
@@ -333,7 +364,7 @@ export class Updates {
         quiet: () => this.quiet(signal),
         guard: () => {
           signal.throwIfAborted();
-          if (!this.ready() || this.offer !== offer || !this.options.eligible()) throw Error();
+          if (!this.ready() || this.offer !== chosen || !this.options.eligible()) throw Error();
           if (this.busy()) return false;
           this.locked = true;
           return true;
@@ -346,9 +377,9 @@ export class Updates {
       };
       if (windows) {
         if (!this.options.eligible()) throw Error();
-        await applyWindows(windows, store, offer, signal, handoff);
+        await applyWindows(windows, store, chosen, signal, handoff);
       } else if (image)
-        await applyImage(image, store, this.options.version, offer, signal, handoff);
+        await applyImage(image, store, this.options.version, chosen, signal, handoff);
     } catch (error) {
       this.locked = false;
       this.attempt = undefined;

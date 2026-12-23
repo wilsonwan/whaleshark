@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import type { PairedPhone, PairingChange } from "@whaleshark/protocol";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -309,6 +309,18 @@ test("asks once after an update, and lets phones in as before", async () => {
   expect(windows.renew).toHaveBeenCalledTimes(2);
   tell({ open: true });
   expect(notice()).toBeNull();
+});
+
+test("closing the question only puts it away, and Connections keeps the reason and the button", async () => {
+  const { user, windows, tell } = await connections();
+  tell({ open: false, problem: updated, renew: { networks: [], later: false } });
+  expect(notice()).toBeTruthy();
+  await user.click(within(notice()!).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(notice()).toBeNull());
+  expect(windows.later).not.toHaveBeenCalled();
+  expect(screen.getByText(updated)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Allow" }));
+  expect(windows.renew).toHaveBeenCalledOnce();
 });
 
 test("after Later, Connections keeps the reason and the button", async () => {

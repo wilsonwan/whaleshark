@@ -74,6 +74,9 @@ private constructor(
     }
 
     companion object {
+        fun looking() =
+            UpdateNotice("Looking for the newest version…", CLOSES, emptyList(), progress = -1f)
+
         fun of(version: String, install: InstallState?): UpdateNotice {
             val available = "Version $version is available."
             return when (install) {
@@ -145,7 +148,7 @@ private constructor(
 internal fun Updates.notice() =
     state.version
         ?.takeIf { channel.newer(it, running) }
-        ?.let { UpdateNotice.of(it, install?.state) }
+        ?.let { if (looking) UpdateNotice.looking() else UpdateNotice.of(it, install?.state) }
 
 @Composable
 private fun UpdateWords(notice: UpdateNotice, tag: String, modifier: Modifier = Modifier) {
@@ -180,7 +183,8 @@ internal fun UpdateLine(updates: Updates) {
     val state = updates.install?.state ?: InstallState.Idle
     if (state is InstallState.Idle && updates.offer == null) return
     val notice = updates.notice() ?: return
-    val dismissible = state is InstallState.Idle || state is InstallState.Failed
+    val dismissible =
+        !updates.looking && (state is InstallState.Idle || state is InstallState.Failed)
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 4.dp)) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -22,6 +22,7 @@ import {
   useSessionServers,
 } from "./test-session-server.ts";
 import type { ProtocolClient } from "./test-support.ts";
+import { firstTools } from "./tools/first-tools.ts";
 
 vi.setConfig({ testTimeout: 60000 });
 useSessionServers();
@@ -40,7 +41,7 @@ test("a name alone makes the folder in ~/projects, with a Git repository a sessi
   const client = await connected();
   const project = await create(client, { name: "My first app" });
   const path = join(home, "projects", "My first app");
-  expect(project).toMatchObject({ name: "My first app", path, trust: "ask" });
+  expect(project).toMatchObject({ name: "My first app", path, trust: "trusted" });
   expect(readdirSync(path)).toEqual([".git"]);
   const bases = await client.client.call("worktrees.bases", { project: project.id });
   expect(bases.current.commit).toBeNull();
@@ -53,6 +54,31 @@ test("a name alone makes the folder in ~/projects, with a Git repository a sessi
   expect((await create(client, { name: "elsewhere", parent: folder })).path).toBe(
     join(folder, "elsewhere"),
   );
+});
+
+test("only the folder that the request makes is trusted, and its trust can be changed", async () => {
+  const client = await connected();
+  const made = await create(client, { name: "made" });
+  expect(made.trust).toBe("trusted");
+  await client.client.call("projects.setTrust", { project: made.id, trust: "untrusted" });
+  await client.waitForEvent(
+    (event) =>
+      event.name === "directory.changed" && JSON.stringify(event.data).includes('"untrusted"'),
+  );
+
+  const before = join(folder, "before");
+  mkdirSync(before);
+  expect((await refused(client, { name: "before", parent: folder })).code).toBe("already_exists");
+  const { project: added } = await client.client.call("projects.add", { path: before });
+  expect(added.trust).toBe("ask");
+  expect((await create(client, { name: "inside", parent: before })).trust).toBe("ask");
+  await client.client.call("projects.setTrust", { project: added.id, trust: "trusted" });
+  expect((await create(client, { name: "inside too", parent: before })).trust).toBe("trusted");
+});
+
+test("no tool of an agent adds a project or makes one", () => {
+  const names = firstTools().map(({ name }) => name);
+  expect(names.filter((name) => name.includes("project"))).toEqual(["project_list"]);
 });
 
 test("without a Git that works the project is a plain folder", async () => {

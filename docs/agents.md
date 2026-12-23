@@ -87,5 +87,7 @@ You can change the mode during a session. Press the name of the agent and model.
 
 The first time an agent works in a project, Whaleshark asks **Trust this folder?**. A trusted folder
 may run its own agent settings, hooks and tools. Press **Don't trust** for code you do not know.
+A new folder that you make in Whaleshark is trusted from the start. You can change it in the
+project's settings.
 
 This is separate from the permission mode. Choose both.

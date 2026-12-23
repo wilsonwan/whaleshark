@@ -22,6 +22,7 @@ import {
   result,
   type FakeServer,
 } from "../test/server";
+import { project } from "../test/sessions";
 import { closeSettings, openSettings } from "../shell";
 import { gettingStartedDone } from "./progress";
 
@@ -410,6 +411,23 @@ test("the first project can be a new folder, which only needs a name", async () 
   await sheet();
   expect(screen.getByRole("list", { name: "Projects" }).textContent).toContain("My app");
   expect(screen.queryByText(/^No code yet\?/)).toBeNull();
+});
+
+test("the new session opens in the folder that was just made, also with other projects", async () => {
+  writeSavedSetting("gettingStarted.step", "project");
+  const source = createMockSource({ projects: [project("p1", "alpha")], sessions: [] });
+  const { user } = renderApp({ source, fresh: true });
+  await act(async () => showView({ kind: "start" }));
+  await heading("Add a project");
+  await user.click(button("Make a new folder"));
+  const dialog = await screen.findByRole("dialog", { name: "Add project" });
+  await user.type(within(dialog).getByLabelText("Name of your project"), "Zebra{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
+  await sheet();
+  await waitFor(() => expect(isOff("Start")).toBe(false));
+  await user.click(button("Start"));
+  await waitFor(noSheet);
+  expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain("Zebra");
 });
 
 test("the new session screen shows the connection notice when the server is not running", async () => {

@@ -31,6 +31,16 @@ function question(text: string) {
   return cutString(words, maxSetupQuestionLength - 1);
 }
 
+/** Says in our words what is known to be asked for. Anything else keeps the agent's words. */
+function lineQuestion(text: string) {
+  const asked = question(text);
+  if (/\b(?:url|address|or)\b/iu.test(asked)) return asked;
+  if (/^(?:paste|enter)\b.*\bcode\b/iu.test(asked)) return "Paste the code from the page here";
+  if (/^(?:paste|enter) (?:your |the |an )?api key(?: and press enter)?$/iu.test(asked))
+    return "Paste your API key here";
+  return asked;
+}
+
 /** A list with one row pointed at, such as "● Account" over "○ API key". */
 function choice(lines: string[]): Found | undefined {
   const at = lines.findLastIndex((line) => pointed.test(line));
@@ -67,7 +77,7 @@ function lineAsk(text: string, line: number): Found {
   return {
     ask: {
       kind: "line",
-      question: question(text),
+      question: lineQuestion(text),
       secret: !optional.test(text) && secret.test(text),
       ...(optional.test(text) && { optional: true as const }),
     },

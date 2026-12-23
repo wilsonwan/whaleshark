@@ -244,6 +244,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
             try {
                 val result =
                     machine.actions.changeProject(connection, createProject(name), ::eligible)
+                if (result is SessionResult.Success) machine.newSession.startIn(result.value.id)
                 if (view !== browser) return@launch
                 when (result) {
                     is SessionResult.Success -> {
