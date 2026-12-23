@@ -22,3 +22,4 @@ export {
   useBackground,
   useSetBackground,
 } from "./linux-background";
+export { permissionName, pressYes } from "./permission";

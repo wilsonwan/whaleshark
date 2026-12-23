@@ -360,7 +360,7 @@ describe("a machine reached over SSH", () => {
       sshState(forge, { state: "not-installed", reason: "missing" }),
     );
     const area = within(notice());
-    expect(area.getByText("Whaleshark is not installed on Forge.")).toBeTruthy();
+    expect(area.getByText("The Whaleshark server is not installed on Forge.")).toBeTruthy();
     expect(
       area.getByText("Install the server there. This app checks again every 5 minutes."),
     ).toBeTruthy();

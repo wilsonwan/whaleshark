@@ -6,7 +6,7 @@ import { windowsProgram, type Platform } from "../platform";
 import { runLimited, type Spawn } from "../ssh/run-limited";
 import type { Receive } from "../update/requests";
 import { makeUserScript } from "./scripts";
-import { readSystems } from "./systems";
+import { readSystems, wslKey } from "./systems";
 import {
   noPermission,
   noVirtualisation,
@@ -194,6 +194,12 @@ export class LinuxSetup {
       if (await this.#windowsPart(true)) return "restart";
     } else if (status.code && noPermission.test(status.code)) this.#check(status, "");
     this.#show({ step: "linux" });
+    // WSL opens a window of its own that welcomes people, until this says that it was seen.
+    await this.#command(
+      "reg.exe",
+      ["add", wslKey, "/v", "OOBEComplete", "/t", "REG_DWORD", "/d", "1", "/f"],
+      10_000,
+    );
     const install = () => this.#wsl(["--install", newSystem, "--no-launch"], 3_600_000);
     let made = await install();
     if (made.code && noVirtualisation.test(made.code)) {

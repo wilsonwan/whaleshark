@@ -6,7 +6,14 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { busSocketPath, decodeMessage, encodeCall } from "./message-bus.ts";
-import { blockSleep, hasGnomeSignInScreen, type SleepBlock } from "./sleep-block.ts";
+import {
+  blockSleep,
+  hasGnomeSignInScreen,
+  systemSleepBlock,
+  type SleepBlock,
+} from "./sleep-block.ts";
+import { runsInWsl } from "../wsl.ts";
+import { systemSessionClock } from "../timeline.ts";
 
 const gnome = "org.gnome.SessionManager";
 const kde = "org.freedesktop.PowerManagement";
@@ -243,6 +250,14 @@ test("a server that is killed leaves nothing behind", async () => {
   expect(bus.open.size).toBe(1);
   child.kill("SIGKILL");
   await vi.waitFor(() => expect([locked(), bus.open.size]).toEqual([false, 0]), 5000);
+});
+
+test("Linux in WSL leaves it to the Windows app, and finds nothing in the way", async () => {
+  expect(runsInWsl("6.6.87.2-microsoft-standard-WSL2")).toBe(true);
+  expect(runsInWsl("6.8.0-51-generic")).toBe(false);
+  const block = systemSleepBlock(systemSessionClock, true);
+  blocks.push(block);
+  expect(await block.check()).toBeUndefined();
 });
 
 test("the bus address is read as D-Bus writes it", () => {

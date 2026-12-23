@@ -32,6 +32,8 @@ const unopened =
   '"Version"=dword:00000002\r\n"RunOOBE"=dword:00000001\r\n"DefaultUid"=dword:00000000\r\n';
 const made = (values?: string) =>
   registry(ids.ubuntu, [{ id: ids.ubuntu, name: newSystem, values }]);
+const welcomeSeen =
+  "reg.exe add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss /v OOBEComplete /t REG_DWORD /d 1 /f";
 const missing = { exitCode: 50 };
 const failure = (code: string) => ({ exitCode: 1, output: `Fehler. Fehlercode: ${code}\r\n` });
 
@@ -149,6 +151,7 @@ test("sets up everything on a computer without WSL, and makes the Linux user its
   expect(calls).toEqual([
     "facts",
     "permission",
+    welcomeSeen,
     `--install ${newSystem} --no-launch`,
     `--manage ${newSystem} --set-default-user josemuller`,
   ]);
@@ -290,7 +293,7 @@ test("finishes an Ubuntu that nobody opened, and keeps one that has a user", asy
   expect(setup.state).toBeUndefined();
   calls.length = 0;
   await setup.start();
-  expect(calls).toEqual(["facts", `--install ${newSystem} --no-launch`]);
+  expect(calls).toEqual(["facts", welcomeSeen, `--install ${newSystem} --no-launch`]);
 });
 
 test("a failed installation of Linux names the code of Windows and not its text", async () => {

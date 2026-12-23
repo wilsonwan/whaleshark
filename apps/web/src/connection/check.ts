@@ -105,7 +105,7 @@ export function attemptResults(
                 )
               : state.reason === "missing"
                 ? failed(
-                    `Whaleshark is not installed on ${where}.`,
+                    `The Whaleshark server is not installed on ${where}.`,
                     "Install the server there, then try again.",
                   )
                 : failed(

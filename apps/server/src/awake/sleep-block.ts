@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { AwakeProblem } from "@whaleshark/protocol";
 import { runProgram } from "../agent-versions.ts";
 import type { SessionClock } from "../timeline.ts";
+import { runsInWsl } from "../wsl.ts";
 import { busSocketPath, MessageBus, type BusCall } from "./message-bus.ts";
 
 const who = "Whaleshark";
@@ -201,8 +202,12 @@ async function readSignInScreen(clock: SessionClock): Promise<boolean> {
   return hasGnomeSignInScreen(shown?.stdout ?? "");
 }
 
+/** Linux in WSL cannot hold Windows awake. The Windows app does that while an agent works. */
+const heldByWindowsApp: SleepBlock = { check: async () => undefined, release: () => {} };
+
 /** What this computer offers a service of the user, without rights it does not have. */
-export function systemSleepBlock(clock: SessionClock): SleepBlock {
+export function systemSleepBlock(clock: SessionClock, inWsl = runsInWsl()): SleepBlock {
+  if (inWsl) return heldByWindowsApp;
   const uid = process.getuid!();
   const { DBUS_SESSION_BUS_ADDRESS: address, XDG_RUNTIME_DIR: runtime } = process.env;
   return blockSleep({

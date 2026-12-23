@@ -9,7 +9,8 @@ import { notificationChannels as channels } from "./notification-channels";
 import { fromOwnPage } from "./window-controls";
 
 interface Delivery {
-  on(event: "show" | "failed" | "click" | "close", listener: () => void): unknown;
+  on(event: "show" | "failed" | "click", listener: () => void): unknown;
+  on(event: "close", listener: (details: { reason?: string }) => void): unknown;
   show(): void;
   close(): void;
 }
@@ -121,7 +122,10 @@ export function installNotifications(
             finish();
           }
         };
-        item.on("close", release);
+        item.on("close", ({ reason }) => {
+          // Windows then keeps it in its notification centre, where it can still be clicked.
+          if (platform.linux || reason !== "timedOut") release();
+        });
         item.on("failed", release);
         item.on("show", () => {
           if (key !== "test" && active() && urgency === "normal" && !focused()) flash(true);

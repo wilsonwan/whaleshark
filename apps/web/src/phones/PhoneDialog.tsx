@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PairingCode } from "@whaleshark/protocol";
-import type { DesktopPhones, DoorAgreement, PhonesDoor } from "../desktop";
+import { pressYes, type DesktopPhones, type DoorAgreement, type PhonesDoor } from "../desktop";
 import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -144,7 +144,7 @@ function PortForm({ onPort }: { onPort: (port: number) => void }) {
 const grouped = (number: string) => `${number.slice(0, 3)} ${number.slice(3)}`;
 
 const makingText = {
-  permission: "Windows asks for permission. Press Yes there…",
+  permission: `${pressYes}…`,
   linux: "Getting Linux ready. The first time takes a minute or two…",
   check: "Checking the way for the phone…",
 };

@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { useDesktop } from "../connection";
-import { usePhonesDoor, type DesktopPhones, type OpenNetwork } from "../desktop";
+import {
+  permissionName,
+  pressYes,
+  usePhonesDoor,
+  type DesktopPhones,
+  type OpenNetwork,
+} from "../desktop";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 
@@ -17,7 +23,7 @@ function useRenew(phones: DesktopPhones) {
   return { busy, failure, allow };
 }
 
-const asking = "Windows asks for permission. Press Yes there…";
+const asking = `${pressYes}…`;
 
 function carriedOver(networks: readonly OpenNetwork[]): string | undefined {
   const names = networks.map((kind) =>
@@ -83,7 +89,7 @@ function Notice({ phones, networks }: { phones: DesktopPhones; networks: readonl
       {busy ? (
         <p role="status">{asking}</p>
       ) : (
-        <p>Windows asks for permission next. Press Yes there.</p>
+        <p>Windows asks for permission next. {permissionName} Press Yes there.</p>
       )}
       <Failure text={failure} />
     </Dialog>

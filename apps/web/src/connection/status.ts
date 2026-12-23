@@ -114,9 +114,9 @@ function notInstalledNotice(reason: NotInstalledReason, where: string, local: bo
   switch (reason) {
     case "missing":
       return {
-        title: `Whaleshark is not installed on ${where}.`,
+        title: `The Whaleshark server is not installed on ${where}.`,
         advice: local
-          ? "Its server runs in Linux on this computer. Install it there with one press."
+          ? "It runs your agents, in Linux on this computer. Install it there with one press."
           : "Install the server there. This app checks again every 5 minutes.",
       };
     case "old":
