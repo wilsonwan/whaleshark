@@ -56,6 +56,14 @@ class MessagesTest {
     }
 
     @Test
+    fun theTextOfARefusalLeavesOutWhatItSays() {
+        assertEquals(
+            "Reply.Failure(id=5)",
+            Reply.Failure(5, ReplyError("not_found", "gone")).toString(),
+        )
+    }
+
+    @Test
     fun anUnknownFieldIsDropped() {
         assertEquals(known(hello()), known(hello().dropLast(1) + ""","extra":{"x":[1]}}"""))
         assertEquals(
