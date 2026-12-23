@@ -1,12 +1,23 @@
 import { askScript, permissionRefused, runPowerShell, type PowerShellOptions } from "./powershell";
 
 export type NetworkKind = "private" | "public" | "organisation";
+/** A kind that is let in only when the person agrees. */
+export type OpenNetwork = Exclude<NetworkKind, "private">;
+
+/** What the person agreed to, besides private networks and Tailscale. */
+export interface Agreed {
+  networks: readonly OpenNetwork[];
+  /** Rules that block this program are turned off. */
+  unblock: boolean;
+}
 
 export interface FirewallFacts {
   /** The kind that Windows gives the network of each adapter, by the adapter's name. */
   networks: Readonly<Record<string, NetworkKind>>;
   /** Which of the app's own rules are there. */
-  rules: Readonly<Record<"private" | "tailnet" | "public", boolean>>;
+  rules: Readonly<Record<NetworkKind | "tailnet", boolean>>;
+  /** The app's rules are there for a program in another folder. An update moves the program. */
+  moved: boolean;
   /** Another rule blocks this program. */
   blocked: boolean;
   /** Whether Windows heeds the rules of this computer. */
@@ -22,12 +33,14 @@ const names = {
   private: "Whaleshark phones on private networks",
   tailnet: "Whaleshark phones over Tailscale",
   public: "Whaleshark phones on public networks",
+  organisation: "Whaleshark phones on networks of organisations",
 } as const;
 /** NET_FW_PROFILE_TYPE2: 1 is a domain, 2 private and 4 public. */
 const rules = {
   private: { profiles: 2, from: "LocalSubnet,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16" },
   tailnet: { profiles: 7, from: "100.64.0.0/10" },
-  public: { profiles: 5, from: "LocalSubnet" },
+  public: { profiles: 4, from: "LocalSubnet" },
+  organisation: { profiles: 1, from: "LocalSubnet" },
 } as const;
 const askMs = 600_000;
 const readMs = 60_000;
@@ -41,28 +54,30 @@ $policy = New-Object -ComObject HNetCfg.FwPolicy2
 /** Reads without a permission. Only numbers and names come from Windows, so no language matters. */
 export const readScript = (program: string, port: number) => `${start(program)}$found = @()
 $blocked = $false
+$moved = $false
 foreach ($rule in $policy.Rules) {
-  if ($rule.Direction -ne 1 -or -not $rule.Enabled -or $rule.ApplicationName -ne $program) { continue }
+  if ($rule.Direction -ne 1 -or -not $rule.Enabled) { continue }
+  if ($rule.ApplicationName -ne $program) {
+    if ($rule.Grouping -eq '${group}') { $moved = $true }
+    continue
+  }
   if ($rule.Action -eq 0) { $blocked = $true }
   elseif ($rule.Grouping -eq '${group}' -and $rule.Protocol -eq 6 -and $rule.LocalPorts -eq '${port}') { $found += "$($rule.Name)" }
 }
 $networks = @(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetConnectionProfile | ForEach-Object { @{ name = "$($_.InterfaceAlias)"; category = [int]$_.NetworkCategory } })
 $others = @()
 try { $others = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct | ForEach-Object { "$($_.displayName)" }) } catch { }
-$facts = @{ rules = $found; blocked = $blocked; heeds = [int]$policy.LocalPolicyModifyState; networks = $networks; others = $others }
+$facts = @{ rules = $found; moved = $moved; blocked = $blocked; heeds = [int]$policy.LocalPolicyModifyState; networks = $networks; others = $others }
 [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 4 $facts))))
 `;
 
 /**
- * Runs as the administrator of Windows. It puts the app's own rules in place of earlier ones, and
- * turns off the rules that block this program, such as Windows makes when somebody closes its own
- * question about a program.
+ * Runs as the administrator of Windows. It puts the app's own rules in place of earlier ones. The
+ * rules that `unblock` turns off are such as Windows makes when somebody closes its own question
+ * about a program.
  */
-export function allowScript(program: string, port: number, withPublic: boolean): string {
-  const kinds = (["private", "tailnet", "public"] as const).filter(
-    (kind) => kind !== "public" || withPublic,
-  );
-  const add = kinds.map(
+export function allowScript(program: string, port: number, { networks, unblock }: Agreed): string {
+  const add = (["private", "tailnet", ...networks] as const).map(
     (kind) => `Allow '${names[kind]}' ${rules[kind].profiles} '${rules[kind].from}'`,
   );
   return `${start(program)}function Allow($name, $profiles, $from) {
@@ -82,8 +97,7 @@ export function allowScript(program: string, port: number, withPublic: boolean):
 }
 foreach ($rule in @($policy.Rules)) {
   if ($rule.Grouping -eq '${group}') { $policy.Rules.Remove($rule.Name) }
-  elseif ($rule.Direction -eq 1 -and $rule.Enabled -and $rule.Action -eq 0 -and $rule.ApplicationName -eq $program) { $rule.Enabled = $false }
-}
+${unblock ? "  elseif ($rule.Direction -eq 1 -and $rule.Enabled -and $rule.Action -eq 0 -and $rule.ApplicationName -eq $program) { $rule.Enabled = $false }\n" : ""}}
 ${add.join("\n")}
 exit 0
 `;
@@ -96,6 +110,7 @@ export function readFacts(output: string): FirewallFacts | undefined {
   try {
     const facts = JSON.parse(Buffer.from(output.trim(), "base64").toString("utf8")) as {
       rules: string[];
+      moved: boolean;
       blocked: boolean;
       heeds: number;
       networks: { name: string; category: number }[];
@@ -106,7 +121,13 @@ export function readFacts(output: string): FirewallFacts | undefined {
       networks: Object.fromEntries(
         facts.networks.map(({ name, category }) => [name, kinds[category] ?? "public"]),
       ),
-      rules: { private: has("private"), tailnet: has("tailnet"), public: has("public") },
+      rules: {
+        private: has("private"),
+        tailnet: has("tailnet"),
+        public: has("public"),
+        organisation: has("organisation"),
+      },
+      moved: facts.moved,
       blocked: facts.blocked,
       heeds: heeds[facts.heeds] ?? "organisation",
       others: facts.others.filter((name) => name.trim()),
@@ -134,9 +155,9 @@ export class Firewall {
     return run?.exitCode === 0 ? readFacts(run.output) : undefined;
   }
 
-  /** Windows asks the person for permission. `withPublic` also lets in the network's own computers. */
-  async allow(withPublic: boolean): Promise<Allowed> {
-    const script = askScript(allowScript(this.#program, this.#port, withPublic));
+  /** Windows asks the person for permission. Networks that `agreed` leaves out are kept out after it. */
+  async allow(agreed: Agreed): Promise<Allowed> {
+    const script = askScript(allowScript(this.#program, this.#port, agreed));
     const code = (await runPowerShell(script, askMs, this.#options))?.exitCode;
     return code === 0 ? "done" : code === permissionRefused ? "refused" : "failed";
   }

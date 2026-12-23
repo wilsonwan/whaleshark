@@ -38,11 +38,13 @@ async function inWindows(script: string) {
 }
 const ourRules = "Get-NetFirewallRule -Group 'Whaleshark phones' -ErrorAction SilentlyContinue";
 const removeRules = () => inWindows(`${ourRules} | Remove-NetFirewallRule`);
+const blocking = "'Whaleshark test block'";
 
 /** `ssh` on Windows stands in for a phone. It comes in by this computer's address in its network. */
 describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, () => {
   let app: Awaited<ReturnType<typeof startApp>>;
   let phones: LinuxPhones;
+  const firewall = new Firewall(process.execPath, doorPort, windows);
   let folder: string;
   let remove: () => Promise<void>;
   const holders: KeyHolder[] = [];
@@ -70,7 +72,7 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     phones = new LinuxPhones({
       linux: app.linux,
       connection: app.linux.connection,
-      firewall: new Firewall(process.execPath, doorPort, windows),
+      firewall,
       folder,
       log: (line) => logs.push(line),
     });
@@ -81,6 +83,9 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     app?.close();
     killRunningSsh();
     await removeRules();
+    await inWindows(
+      `Get-NetFirewallRule -DisplayName ${blocking} -ErrorAction SilentlyContinue | Remove-NetFirewallRule`,
+    );
     await remove?.();
   });
 
@@ -93,7 +98,7 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     (await call<{ phones: { id: string; connected: boolean }[] }>("phones.subscribe", {})).phones;
 
   async function makeCode() {
-    const ready = await phones.prepare(true);
+    const ready = await phones.prepare({ network: "public" });
     expect(ready, logs.join("\n")).toHaveProperty("door");
     const { door } = ready as Extract<typeof ready, { door: unknown }>;
     const code = await call<PairingCode>("phones.pair", { door });
@@ -120,14 +125,30 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     ).trim();
 
   test("opens only with the rule of the firewall, and closes when the rule goes", async () => {
-    expect(await phones.needs()).toEqual({ permission: true, network: "public" });
-    expect(await phones.prepare(false)).toEqual({
+    await inWindows(
+      `New-NetFirewallRule -DisplayName ${blocking} -Direction Inbound -Action Block -Program '${process.execPath}' | Out-Null`,
+    );
+    const isOn = () => inWindows(`"$((Get-NetFirewallRule -DisplayName ${blocking}).Enabled)"`);
+    expect(await phones.needs()).toEqual({ permission: true, blocked: true, network: "public" });
+    expect(await phones.prepare()).toEqual({
+      message: expect.stringContaining("has a rule that blocks Whaleshark"),
+    });
+    expect(await isOn()).toBe("True");
+    expect(await phones.prepare({ unblock: true })).toEqual({
       message: expect.stringContaining("does not count it as private"),
     });
     expect(phones.state).toEqual({ open: false });
+    expect(await isOn()).toBe("False");
+    const updated = new Firewall(`${process.execPath}.new`, doorPort, windows);
+    expect(await updated.read()).toMatchObject({ moved: true, rules: { private: false } });
+    const onlyOrganisations = { networks: ["organisation"], unblock: false } as const;
+    expect(await firewall.allow(onlyOrganisations)).toBe("done");
     expect(await phones.needs()).toEqual({ permission: false, network: "public" });
 
-    expect(await phones.prepare(true), logs.join("\n")).toHaveProperty("door.port", doorPort);
+    expect(await phones.prepare({ network: "public" }), logs.join("\n")).toHaveProperty(
+      "door.port",
+      doorPort,
+    );
     expect(await phones.needs()).toEqual({ permission: false });
     const rules = JSON.parse(
       await inWindows(
@@ -136,12 +157,15 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     ) as string[];
     const rest = `Inbound|Allow|${process.execPath}|TCP|${doorPort}`.toLowerCase();
     expect(rules.map((rule) => rule.toLowerCase())).toEqual([
+      `whaleshark phones on networks of organisations|domain|${rest}`,
       `whaleshark phones on private networks|private|${rest}`,
-      `whaleshark phones on public networks|domain, public|${rest}`,
+      `whaleshark phones on public networks|public|${rest}`,
       `whaleshark phones over tailscale|domain, private, public|${rest}`,
     ]);
 
     expect(await fromLinux()).toBe("SSH-2.0-");
+    expect(await firewall.allow(onlyOrganisations)).toBe("done");
+    expect(await fromLinux()).toBe("");
     await removeRules();
     expect(phones.state.open).toBe(true);
     expect(await fromLinux()).toBe("");
@@ -189,7 +213,7 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     await attached.ended;
     await vi.waitFor(() => expect(phones.state.problem).toMatch(/no longer lets phones in/), slow);
     expect(phones.state.open).toBe(false);
-    expect(await phones.prepare(true)).toHaveProperty("door");
+    expect(await phones.prepare({ network: "public" })).toHaveProperty("door");
     expect((await phone.run("id -un")).stdout).toBe(`${user}\n`);
     phones.done();
     await call("phones.remove", { id: entry!.id });

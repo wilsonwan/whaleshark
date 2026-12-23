@@ -7,7 +7,7 @@ import type {
   Params,
   Result,
 } from "@whaleshark/protocol";
-import type { DesktopPhones } from "../desktop";
+import type { DesktopPhones, DoorAgreement } from "../desktop";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
 import type { Reached } from "../machines/interface";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
@@ -42,8 +42,8 @@ export interface Pairing {
 export interface PairingWay {
   /** The SSH server's. The server finds it when missing. */
   port?: number;
-  /** Through this Windows computer. `withPublic` is the person's answer about its network. */
-  door?: { phones: Pick<DesktopPhones, "prepare" | "done">; withPublic: boolean };
+  /** Through this Windows computer. */
+  door?: { phones: Pick<DesktopPhones, "prepare" | "done">; agreement: DoorAgreement };
 }
 
 export interface PhonesSource {
@@ -177,7 +177,7 @@ export function createPhonesSource(
     const cancel = (pairing: number) => void request("phones.cancel", { pairing });
     async function make() {
       if (connection === undefined) return finish({ step: "lost" });
-      const opened = await door?.phones.prepare(door.withPublic);
+      const opened = await door?.phones.prepare(door.agreement);
       if (opened && "message" in opened) return finish({ step: "failed", message: opened.message });
       const at = door ? undefined : await reached().catch(() => undefined);
       if (closed) return;

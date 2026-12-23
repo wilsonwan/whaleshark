@@ -9,10 +9,24 @@ export interface PhonesDoor {
   problem?: string;
 }
 
+export type OpenNetwork = "public" | "organisation";
+
 /** What Windows needs from the person before a phone can connect. */
 export type DoorNeeds =
-  | { permission: boolean; network?: "public" | "organisation" }
+  | {
+      permission: boolean;
+      /** The permission turns off a rule that blocks this app. */
+      blocked?: true;
+      /** The kind of this network, while it is kept out. */
+      network?: OpenNetwork;
+    }
   | { message: string };
+
+/** What the person agreed to: a kind of network to let in, and a blocking rule to turn off. */
+export interface DoorAgreement {
+  network?: OpenNetwork;
+  unblock: boolean;
+}
 
 export type DoorReply =
   | {
@@ -26,7 +40,7 @@ export interface DesktopPhones {
   onChange(listener: (state: PhonesDoor) => void): () => void;
   needs(): Promise<DoorNeeds>;
   /** Opens the way until `done`. Windows may ask for permission. */
-  prepare(withPublic: boolean): Promise<DoorReply>;
+  prepare(agreement: DoorAgreement): Promise<DoorReply>;
   done(): void;
 }
 
@@ -49,10 +63,11 @@ function readState(value: unknown): PhonesDoor {
 }
 
 function readNeeds(value: unknown): DoorNeeds {
-  const { permission, network, message } = record(value);
+  const { permission, blocked, network, message } = record(value);
   if (typeof permission !== "boolean") return failed(message);
   return {
     permission,
+    ...(blocked === true && { blocked }),
     ...((network === "public" || network === "organisation") && { network }),
   };
 }
@@ -91,7 +106,8 @@ export function readPhones(value: unknown): DesktopPhones | undefined {
       };
     },
     needs: async () => readNeeds(await answer(() => needs())),
-    prepare: async (withPublic) => readReply(await answer(() => prepare(withPublic))),
+    prepare: async ({ network, unblock }) =>
+      readReply(await answer(() => prepare(network, unblock))),
     done: () => void done(),
   };
 }

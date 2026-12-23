@@ -65,7 +65,8 @@ async function fixture({ count = 0, port = 0 } = {}) {
     says: "done" as "done" | "refused" | "failed",
     facts: {
       networks: { WLAN: "private" },
-      rules: { private: false, tailnet: false, public: false },
+      rules: { private: false, tailnet: false, public: false, organisation: false },
+      moved: false,
       blocked: false,
       heeds: "yes",
       others: [],
@@ -123,13 +124,18 @@ async function fixture({ count = 0, port = 0 } = {}) {
     connection,
     firewall: {
       read: async () => world.facts,
-      allow: async (withPublic) => {
-        did.push(withPublic ? "ask with public" : "ask");
+      allow: async ({ networks, unblock }) => {
+        did.push(["ask", ...networks, ...(unblock ? ["unblock"] : [])].join(" "));
         if (world.says === "done" && world.facts)
           world.facts = {
             ...world.facts,
-            rules: { private: true, tailnet: true, public: withPublic },
-            blocked: false,
+            rules: {
+              private: true,
+              tailnet: true,
+              public: networks.includes("public"),
+              organisation: networks.includes("organisation"),
+            },
+            blocked: world.facts.blocked && !unblock,
           };
         return world.says;
       },
@@ -163,8 +169,8 @@ async function fixture({ count = 0, port = 0 } = {}) {
     },
     open: () => vi.waitFor(() => expect(phones.state.open).toBe(true)),
     shut: () => vi.waitFor(() => expect(phones.state.open).toBe(false)),
-    message: async (withPublic = false) => {
-      const reply = await phones.prepare(withPublic);
+    message: async () => {
+      const reply = await phones.prepare();
       return "message" in reply ? reply.message : "a door";
     },
   };
@@ -190,7 +196,7 @@ test("asks Windows, prepares Linux, and has the door open for a code and for pho
   const { phones, did, letIn, port, steps, open, shut } = await fixture();
   expect(await phones.needs()).toEqual({ permission: true });
   expect(await listens(port)).toBe(false);
-  expect(await phones.prepare(false)).toEqual({
+  expect(await phones.prepare()).toEqual({
     door: { port, addresses: [{ address: "127.0.0.1", tailnet: false }] },
   });
   expect(did).toEqual(["ask", "name", "install"]);
@@ -232,7 +238,7 @@ test("without the rule the door does not open, whatever the reason", async () =>
 
 test("closes the door and says so when the rule is gone, and opens it again with the rule", async () => {
   const { world, phones, letIn, become, open, shut, port } = await fixture();
-  await phones.prepare(false);
+  await phones.prepare();
   letIn(1);
   phones.done();
   await open();
@@ -255,11 +261,23 @@ test("closes the door and says so when the rule is gone, and opens it again with
   await open();
 });
 
+test("after an update, says that Windows has to let the new version in", async () => {
+  const { world, phones, letIn, shut } = await fixture();
+  await phones.prepare();
+  letIn(1);
+  phones.done();
+  const none = { private: false, tailnet: false, public: false, organisation: false };
+  world.facts = { ...world.facts!, rules: none, moved: true };
+  letIn(1);
+  await shut();
+  await vi.waitFor(() => expect(phones.state.problem).toMatch(/was updated.*Press Add a phone/));
+});
+
 test("looks at the rule again on its own, and sooner when the network changes", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   closing.push(() => vi.useRealTimers());
   const { world, phones, letIn, shut, open } = await fixture();
-  await phones.prepare(false);
+  await phones.prepare();
   letIn(1);
   phones.done();
   await open();
@@ -285,12 +303,17 @@ test("a network that is not private is kept out until the person agrees", async 
   world.facts = { ...world.facts, networks: { Ethernet: "organisation" } };
   expect(await phones.needs()).toEqual({ permission: false, network: "organisation" });
   expect(did.filter((what) => what.startsWith("ask"))).toEqual(["ask"]);
-  expect(await phones.prepare(true)).toHaveProperty("door");
-  expect(did).toContain("ask with public");
+  expect(await phones.prepare({ network: "organisation" })).toHaveProperty("door");
+  expect(did).toContain("ask organisation");
+  expect(await phones.needs()).toEqual({ permission: false });
+  world.facts = { ...world.facts, networks: { Ethernet: "public" } };
+  expect(await phones.needs()).toEqual({ permission: false, network: "public" });
+  expect(await phones.prepare({ network: "public" })).toHaveProperty("door");
+  expect(did).toContain("ask public organisation");
   expect(await phones.needs()).toEqual({ permission: false });
   letIn(1);
   phones.done();
-  world.facts = { ...world.facts, rules: { private: true, tailnet: true, public: false } };
+  world.facts = { ...world.facts, rules: { ...world.facts.rules, public: false } };
   letIn(1);
   await vi.waitFor(() => expect(phones.state.problem).toMatch(/cannot connect in this network/));
   expect(phones.state.open).toBe(true);
@@ -299,11 +322,22 @@ test("a network that is not private is kept out until the person agrees", async 
   await vi.waitFor(() => expect(phones.state.problem).toMatch(/Over Tailscale they can/));
 });
 
+test("a rule that blocks the app is turned off only when the person was told", async () => {
+  const { world, phones, message, did } = await fixture();
+  world.facts = { ...world.facts!, blocked: true };
+  expect(await phones.needs()).toEqual({ permission: true, blocked: true });
+  expect(await message()).toMatch(/has a rule that blocks Whaleshark/);
+  expect(did).toEqual([]);
+  expect(await phones.prepare({ unblock: true })).toHaveProperty("door");
+  expect(did[0]).toBe("ask unblock");
+  expect(await phones.needs()).toEqual({ permission: false });
+});
+
 test("leaves out the addresses that the rules keep out, and names another firewall", async () => {
   const { world, phones } = await fixture();
   world.addresses = [lan, { ...lan, address: "10.0.0.9", adapter: "Ethernet" }];
   world.facts = { ...world.facts!, others: ["Strong Wall"] };
-  expect(await phones.prepare(false)).toMatchObject({
+  expect(await phones.prepare()).toMatchObject({
     door: { addresses: [{ address: "127.0.0.1" }] },
     note: expect.stringContaining("Strong Wall"),
   });
@@ -313,7 +347,7 @@ test("the door stays closed for phones that never used it, and in another Linux"
   const world = await fixture({ count: 1 });
   world.letIn(1);
   expect(await listens(world.port)).toBe(false);
-  await world.phones.prepare(false);
+  await world.phones.prepare();
   world.phones.done();
   await world.open();
   world.world.chosen = ids.debian;
@@ -328,7 +362,7 @@ test("the door stays closed for phones that never used it, and in another Linux"
 test("a removal that failed is tried again at the next connection", async () => {
   const world = await fixture();
   world.answers.remove = { exitCode: 1 };
-  await world.phones.prepare(false);
+  await world.phones.prepare();
   world.phones.done();
   await vi.waitFor(() => expect(world.logs.join()).toMatch(/not removed/));
   expect(kept()).toEqual({ systems: [ids.ubuntu] });
@@ -372,7 +406,7 @@ test("says what else is in the way", async () => {
 
 test("carries a connection both ways, and ends it when the door closes", async () => {
   const { phones, opened, become, port } = await fixture();
-  await phones.prepare(false);
+  await phones.prepare();
   const socket = connect(port, "127.0.0.1");
   closing.push(() => socket.destroy());
   const [hello] = (await once(socket, "data")) as [Buffer];

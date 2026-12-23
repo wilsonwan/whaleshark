@@ -127,8 +127,8 @@ contextBridge.exposeInMainWorld("whaleshark", {
         state: () => ipcRenderer.invoke(linuxPhonesChannels.state),
         onChange: (listener: unknown) => listen(linuxPhonesChannels.changed, listener),
         needs: () => ipcRenderer.invoke(linuxPhonesChannels.needs),
-        prepare: (withPublic: unknown) =>
-          ipcRenderer.invoke(linuxPhonesChannels.prepare, withPublic),
+        prepare: (network: unknown, unblock: unknown) =>
+          ipcRenderer.invoke(linuxPhonesChannels.prepare, network, unblock),
         done: () => ipcRenderer.send(linuxPhonesChannels.done),
       },
     },

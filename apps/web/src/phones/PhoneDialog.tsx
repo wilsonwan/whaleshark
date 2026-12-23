@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PairingCode } from "@whaleshark/protocol";
-import type { DesktopPhones, PhonesDoor } from "../desktop";
+import type { DesktopPhones, DoorAgreement, PhonesDoor } from "../desktop";
 import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -387,8 +387,8 @@ export function PhoneDialog({
   const [pairing, setPairing] = useState<Pairing>();
   const [asked, setAsked] = useState<{ port?: number }>({});
   const phones = windows?.phones;
-  const [withPublic, setWithPublic] = useState<boolean>();
-  const agreed = !phones || withPublic !== undefined;
+  const [agreement, setAgreement] = useState<DoorAgreement>();
+  const agreed = !phones || agreement !== undefined;
   const [old] = useState(() => {
     const status = source.status();
     return status.status === "unavailable" && status.reason === "old-server";
@@ -397,7 +397,7 @@ export function PhoneDialog({
     if (old || !agreed) return;
     const made = source.pair({
       ...asked,
-      ...(phones && { door: { phones, withPublic: withPublic === true } }),
+      ...(phones && agreement && { door: { phones, agreement } }),
     });
     const close = () => made.close();
     setPairing(made);
@@ -406,10 +406,10 @@ export function PhoneDialog({
       window.removeEventListener("pagehide", close);
       close();
     };
-  }, [source, asked, old, agreed, phones, withPublic]);
+  }, [source, asked, old, agreed, phones, agreement]);
   if (old) return <OldServer name={name} onClose={onClose} />;
   if (phones && !agreed)
-    return <BeforePhone phones={phones} onAgree={setWithPublic} onClose={onClose} />;
+    return <BeforePhone phones={phones} onAgree={setAgreement} onClose={onClose} />;
   if (!pairing) return null;
   return (
     <Steps
@@ -417,7 +417,7 @@ export function PhoneDialog({
       name={name}
       windows={windows}
       onAgain={(port) => {
-        setWithPublic(undefined);
+        setAgreement(undefined);
         if (phones) setPairing(undefined);
         setAsked(port === undefined ? {} : { port });
       }}

@@ -459,16 +459,17 @@ test("only the main frame can open the way for phones, and it closes when the pa
   const { state, changed, needs, prepare, done } = linuxPhonesChannels;
   const other = { ...own, senderFrame: {} };
   for (const channel of [state, needs, done]) expect(send(channel, other)).toBeUndefined();
-  expect(send(prepare, other, true)).toBeUndefined();
-  expect(send(prepare, own, "yes")).toBeUndefined();
+  expect(send(prepare, other, "public", true)).toBeUndefined();
+  expect(send(prepare, own, "private", true)).toBeUndefined();
+  expect(send(prepare, own, "public", "yes")).toBeUndefined();
   expect(phones.needs).not.toHaveBeenCalled();
   expect(phones.prepare).not.toHaveBeenCalled();
   expect(phones.done).not.toHaveBeenCalled();
 
   expect(send(state, own)).toEqual({ open: false });
   expect(await send(needs, own)).toEqual({ permission: true });
-  expect(await send(prepare, own, false)).toEqual({ message: "No" });
-  expect(phones.prepare).toHaveBeenCalledExactlyOnceWith(false);
+  expect(await send(prepare, own, "public", false)).toEqual({ message: "No" });
+  expect(phones.prepare).toHaveBeenCalledExactlyOnceWith({ network: "public", unblock: false });
   send(done, own);
   expect(phones.done).toHaveBeenCalledOnce();
   navigations.at(-1)!();

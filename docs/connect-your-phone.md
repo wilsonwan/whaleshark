@@ -95,7 +95,8 @@ the computer, or both must use [Tailscale](https://tailscale.com/download).
 1. On the computer, open **Settings**, then **Connections**, and press **Add a phone**.
 2. Read what the phone will be able to do, and press **Continue**. Add only your own phone.
 3. Press **Yes** when Windows asks for permission. This lets phones through the firewall of Windows,
-   to Whaleshark only.
+   to Whaleshark only. If Windows has a rule that blocks Whaleshark, the app says before that this
+   turns it off.
 4. Wait for the code. The first time, Linux gets an SSH server for phones, which takes a minute or
    two.
 5. On the phone, press **Scan a code** in **Getting started**. Later, use **Menu**, then **Add a
@@ -116,6 +117,13 @@ these:
 - **Choose "Phones on this network may connect too"** in **Add a phone**. This then holds for every
   public network that the computer joins, also the one in a café. Others there can reach the door for
   phones, but only a phone that you let in gets through it.
+
+### After an update of Whaleshark
+
+Windows lets in one version of the program. After you update Whaleshark on the computer, press **Add a
+phone** once, then **Continue**, and **Yes** when Windows asks. Then close the code. The phones that
+you let in connect again; you need not add them again. If you let phones in on a public network,
+choose that again too.
 
 ### What this changes, and how to undo it
 

@@ -199,8 +199,12 @@ export function installLinuxPhonesBridge(
   const { state, changed, needs, prepare, done } = linuxPhonesChannels;
   ipc.handle(state, (event) => (own(event) ? phones.state : undefined));
   ipc.handle(needs, (event) => (own(event) ? phones.needs() : undefined));
-  ipc.handle(prepare, (event, withPublic) =>
-    own(event) && typeof withPublic === "boolean" ? phones.prepare(withPublic) : undefined,
+  ipc.handle(prepare, (event, network, unblock) =>
+    own(event) &&
+    (network === undefined || network === "public" || network === "organisation") &&
+    typeof unblock === "boolean"
+      ? phones.prepare({ network, unblock })
+      : undefined,
   );
   ipc.on(done, (event) => {
     if (own(event)) phones.done();

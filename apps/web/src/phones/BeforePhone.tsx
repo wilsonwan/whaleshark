@@ -1,14 +1,20 @@
 import { useEffect, useState } from "react";
-import type { DesktopPhones, DoorNeeds } from "../desktop";
+import type { DesktopPhones, DoorAgreement, DoorNeeds } from "../desktop";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Dialog } from "../ui/Dialog";
 
 const title = "Add a phone";
 const kept = {
-  public: "Windows counts the network you are on as public, so it keeps phones in it out.",
-  organisation:
-    "The network you are on belongs to an organisation, so Windows keeps phones in it out.",
+  public: {
+    reason: "Windows counts the network you are on as public, so it keeps phones in it out.",
+    advice: "Choose this at home, not in a café. It then holds for every public network.",
+  },
+  organisation: {
+    reason: "The network you are on belongs to an organisation, so Windows keeps phones in it out.",
+    advice:
+      "Ask the people who manage it first. It then holds for every network of an organisation.",
+  },
 };
 
 /** Says what a phone can do on this Windows computer, and asks what Windows needs, before a code. */
@@ -18,12 +24,12 @@ export function BeforePhone({
   onClose,
 }: {
   phones: DesktopPhones;
-  onAgree: (withPublic: boolean) => void;
+  onAgree: (agreement: DoorAgreement) => void;
   onClose: () => void;
 }) {
   const [needs, setNeeds] = useState<DoorNeeds>();
   const [asked, setAsked] = useState(0);
-  const [withPublic, setWithPublic] = useState(false);
+  const [letIn, setLetIn] = useState(false);
   useEffect(() => {
     let active = true;
     void phones.needs().then((next) => {
@@ -65,7 +71,7 @@ export function BeforePhone({
         </p>
       </Dialog>
     );
-  const { permission, network } = needs;
+  const { permission, blocked, network } = needs;
   return (
     <Dialog
       open
@@ -74,7 +80,12 @@ export function BeforePhone({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={() => onAgree(withPublic)}>
+          <Button
+            variant="primary"
+            onClick={() =>
+              onAgree({ ...(letIn && network && { network }), unblock: blocked === true })
+            }
+          >
             Continue
           </Button>
         </>
@@ -88,16 +99,19 @@ export function BeforePhone({
       <p>The phone can connect only while Whaleshark is open on this computer.</p>
       {network ? (
         <div className="flex flex-col gap-2.5 rounded-card bg-fill px-3.5 py-3">
-          <p>{kept[network]}</p>
+          <p>{kept[network].reason}</p>
           <Checkbox
-            checked={withPublic}
-            onCheckedChange={setWithPublic}
+            checked={letIn}
+            onCheckedChange={setLetIn}
             label="Phones on this network may connect too"
-            description="Choose this at home, not in a café. It then holds for every network of this kind."
+            description={kept[network].advice}
           />
         </div>
       ) : null}
-      {permission || withPublic ? (
+      {blocked ? (
+        <p>Windows has a rule that blocks Whaleshark, and continuing turns it off.</p>
+      ) : null}
+      {permission || letIn ? (
         <p>
           Windows asks for permission next, so that its firewall lets phones through to Whaleshark.
           Press Yes there.

@@ -88,13 +88,14 @@ test("says what a phone can do before Windows asks, and then shows a code for th
   expect(dialog().getByText(/only while Whaleshark is open/)).toBeTruthy();
   expect(dialog().getByText(/Windows asks for permission next/)).toBeTruthy();
   expect(dialog().queryByRole("checkbox")).toBeNull();
+  expect(dialog().queryByText(/blocks Whaleshark/)).toBeNull();
   expect(windows.prepare).not.toHaveBeenCalled();
   expect(asked("phones.pair")).toEqual([]);
 
   let ready!: (reply: Awaited<ReturnType<DesktopPhones["prepare"]>>) => void;
   windows.prepare.mockReturnValueOnce(new Promise((resolve) => (ready = resolve)));
   await user.click(press("Continue"));
-  expect(windows.prepare).toHaveBeenCalledWith(false);
+  expect(windows.prepare).toHaveBeenCalledWith({ unblock: false });
   for (const [step, text] of [
     ["permission", /Press Yes there/],
     ["linux", /Getting Linux ready/],
@@ -132,14 +133,28 @@ test("a network that is not private is let in only when the person chooses it", 
   expect(dialog().getByText(/asks for permission/)).toBeTruthy();
   windows.prepare.mockResolvedValueOnce({ message: "Windows did not get permission." });
   await user.click(press("Continue"));
-  expect(windows.prepare).toHaveBeenCalledWith(true);
+  expect(windows.prepare).toHaveBeenCalledWith({ network: "public", unblock: false });
   expect(dialog().getByRole("alert").textContent).toBe("Windows did not get permission.");
   await user.click(press("Try again"));
   await flush();
   expect(windows.done).toHaveBeenCalledTimes(1);
   expect(windows.needs).toHaveBeenCalledTimes(2);
   await user.click(press("Continue"));
-  expect(windows.prepare).toHaveBeenLastCalledWith(false);
+  expect(windows.prepare).toHaveBeenLastCalledWith({ unblock: false });
+});
+
+test("says that a rule is turned off, and names the other kind of network", async () => {
+  const { user, windows, begin, list } = await connections();
+  await list([]);
+  windows.needs.mockResolvedValue({ permission: true, blocked: true, network: "organisation" });
+  await begin();
+  expect(
+    dialog().getByText(/has a rule that blocks Whaleshark, and continuing turns it off/),
+  ).toBeTruthy();
+  expect(dialog().getByText(/holds for every network of an organisation/)).toBeTruthy();
+  await user.click(dialog().getByRole("checkbox"));
+  await user.click(press("Continue"));
+  expect(windows.prepare).toHaveBeenCalledWith({ network: "organisation", unblock: true });
 });
 
 test("says why nothing can come in, and looks again", async () => {
@@ -192,9 +207,9 @@ test("the reader takes only well formed answers", async () => {
   expect(await phones.needs()).toEqual({ permission: true });
   raw.needs.mockRejectedValueOnce(new Error("gone"));
   expect(await phones.needs()).toHaveProperty("message");
-  expect(await phones.prepare(false)).toHaveProperty("message");
+  expect(await phones.prepare({ unblock: false })).toHaveProperty("message");
   raw.prepare.mockResolvedValueOnce({ door: { port: 1, addresses: [{ address: "a" }, null] } });
-  expect(await phones.prepare(false)).toEqual({
+  expect(await phones.prepare({ unblock: false })).toEqual({
     door: { port: 1, addresses: [{ address: "a", tailnet: false }] },
   });
   const without = { ...rest, phones: { ...raw, done: undefined } };

@@ -6,7 +6,7 @@ import type { ServerConnection } from "../server-connection";
 import { plainText } from "../ssh/text";
 import { doorAddresses, firstAddress, type DoorAddress } from "./door-addresses";
 import { Door, doorPort, type DoorState } from "./door";
-import type { Firewall, FirewallFacts, NetworkKind } from "./firewall";
+import type { Firewall, FirewallFacts, NetworkKind, OpenNetwork } from "./firewall";
 import type { LinuxHere } from "./local";
 import {
   installPhoneSshScript,
@@ -38,10 +38,20 @@ export interface PhonesState {
 export type DoorNeeds =
   | {
       permission: boolean;
+      /** Another rule blocks this program, and the permission turns it off. */
+      blocked?: true;
       /** The kind of the network this computer is on, while its other computers are kept out. */
-      network?: Exclude<NetworkKind, "private">;
+      network?: OpenNetwork;
     }
   | { message: string };
+
+/** What the person agreed to after `needs`. */
+export interface DoorAgreement {
+  /** Computers in networks of this kind may connect, though Windows does not count it as private. */
+  network?: OpenNetwork;
+  /** A rule that blocks this program is turned off. */
+  unblock?: boolean;
+}
 
 export type DoorReply =
   | {
@@ -100,13 +110,20 @@ function unheeded({ heeds }: FirewallFacts): string | undefined {
     return "Windows is set to block all incoming connections. Turn that off in the firewall settings of Windows, then try again.";
 }
 
+const openNetworks: readonly OpenNetwork[] = ["public", "organisation"];
+
 const hasRules = ({ rules, blocked }: FirewallFacts) => rules.private && rules.tailnet && !blocked;
+
+const noLongerIn = ({ moved, blocked }: FirewallFacts) =>
+  moved && !blocked
+    ? `Whaleshark was updated, and Windows asks again before it lets phones in to the new version. ${again}`
+    : `The firewall of Windows no longer lets phones in, so Whaleshark closed the way in for them. ${again}`;
 
 const kindOf = ({ networks }: FirewallFacts, { adapter }: DoorAddress): NetworkKind =>
   networks[adapter] ?? "public";
 
 const lets = (facts: FirewallFacts, address: DoorAddress) =>
-  address.tailnet || kindOf(facts, address) === "private" || facts.rules.public;
+  address.tailnet || facts.rules[kindOf(facts, address)];
 
 /** The kind of the network this computer is on, when its rules keep that network out. */
 function keptOut(facts: FirewallFacts, addresses: readonly DoorAddress[]) {
@@ -255,10 +272,7 @@ export class LinuxPhones {
   async #openWith(facts: FirewallFacts | undefined): Promise<string | undefined> {
     const reason = !facts
       ? unread
-      : (unheeded(facts) ??
-        (hasRules(facts)
-          ? undefined
-          : `The firewall of Windows no longer lets phones in, so Whaleshark closed the way in for them. ${again}`));
+      : (unheeded(facts) ?? (hasRules(facts) ? undefined : noLongerIn(facts)));
     if (reason) {
       this.#door.close();
       return reason;
@@ -329,18 +343,19 @@ export class LinuxPhones {
     const message = unheeded(facts);
     if (message) return { message };
     const network = keptOut(facts, this.#addresses(await firstAddress()));
-    return { permission: !hasRules(facts), ...(network && { network }) };
+    return {
+      permission: !hasRules(facts),
+      ...(facts.blocked && { blocked: true }),
+      ...(network && { network }),
+    };
   }
 
-  /**
-   * Gets everything ready for a code, and keeps the door open until `done`. `withPublic`: the person
-   * agreed that this network's computers may connect, though Windows does not count it as private.
-   */
-  async prepare(withPublic: boolean): Promise<DoorReply> {
+  /** Gets everything ready for a code, and keeps the door open until `done`. */
+  async prepare(agreement: DoorAgreement = {}): Promise<DoorReply> {
     this.#showing = true;
     let ready = false;
     try {
-      const reply = await this.#queue(() => this.#prepare(withPublic));
+      const reply = await this.#queue(() => this.#prepare(agreement));
       ready = "door" in reply;
       return reply;
     } finally {
@@ -349,15 +364,26 @@ export class LinuxPhones {
     }
   }
 
-  async #allow(withPublic: boolean): Promise<FirewallFacts | { message: string }> {
+  async #allow({
+    network,
+    unblock = false,
+  }: DoorAgreement): Promise<FirewallFacts | { message: string }> {
     const { firewall, log } = this.#options;
     const facts = await firewall.read();
     if (!facts) return { message: unread };
     const message = unheeded(facts);
     if (message) return { message };
-    if (hasRules(facts) && (facts.rules.public || !withPublic)) return facts;
+    if (facts.blocked && !unblock)
+      return {
+        message:
+          "Windows has a rule that blocks Whaleshark, so nothing was changed. Try again to turn it off.",
+      };
+    if (hasRules(facts) && (!network || facts.rules[network])) return facts;
     this.#show({ step: "permission" });
-    const allowed = await firewall.allow(withPublic || facts.rules.public);
+    const allowed = await firewall.allow({
+      networks: openNetworks.filter((kind) => kind === network || facts.rules[kind]),
+      unblock,
+    });
     log(`The rule of the firewall for phones: ${allowed}`);
     if (allowed === "refused")
       return {
@@ -373,10 +399,10 @@ export class LinuxPhones {
     return after;
   }
 
-  async #prepare(withPublic: boolean): Promise<DoorReply> {
+  async #prepare(agreement: DoorAgreement): Promise<DoorReply> {
     const notReady = this.#notReady();
     if (notReady) return { message: notReady };
-    const facts = await this.#allow(withPublic);
+    const facts = await this.#allow(agreement);
     if ("message" in facts) return facts;
     const all = this.#addresses(await firstAddress());
     const addresses = all.filter((address) => lets(facts, address));
