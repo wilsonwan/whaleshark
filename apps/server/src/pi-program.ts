@@ -151,6 +151,31 @@ export async function piVersion(
   return { state: "ready", version, program };
 }
 
+const refreshTimeoutMs = 10_000;
+
+/**
+ * Has Pi read its newest model lists, which it keeps in its own folder. A Pi that was just
+ * installed or not used for hours otherwise reads them only after it has answered with its old
+ * ones. It never rejects: without a network, Pi lists the models it has.
+ */
+export async function refreshPiModels(
+  program: PiProgram,
+  { env, signal }: CheckOptions,
+  clock: SessionClock,
+) {
+  // Pi reads its lists on this command even when PI_OFFLINE is set.
+  if (/^(1|true|yes)$/i.test(env.PI_OFFLINE ?? "")) return;
+  await readExitCode({
+    command: program.command,
+    args: [...program.args, "update", "--models"],
+    cwd: home(env),
+    env,
+    clock,
+    signal,
+    timeoutMs: refreshTimeoutMs,
+  });
+}
+
 export async function checkPi(
   program: PiProgram | undefined,
   { env, signal }: CheckOptions,

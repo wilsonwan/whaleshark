@@ -1,5 +1,6 @@
 import { reportFailure } from "./check-failure.ts";
-import { fstatSync } from "node:fs";
+import { fstatSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const argv = process.argv.slice(2);
 
@@ -12,7 +13,7 @@ function hasExtensionPipe(): boolean {
   }
 }
 
-function answerFast([version, auth, , ...args]: string[]): boolean {
+function answerFast([version, auth, script, ...args]: string[]): boolean {
   if (process.env.WHALESHARK_NO_FAST_PATH === "1" || hasExtensionPipe()) return false;
   if (args.length === 1 && args[0] === "--version") {
     if (version === "hang") setInterval(() => {}, 60000);
@@ -30,6 +31,12 @@ function answerFast([version, auth, , ...args]: string[]): boolean {
     else if (auth === "-1") setInterval(() => {}, 60000);
     else process.exitCode = Number(auth);
     console.log("synthetic-private-auth-output");
+    return true;
+  }
+  if (args.length === 2 && args[0] === "update" && args[1] === "--models") {
+    if (script === "late-hang") setInterval(() => {}, 60000);
+    else if (script === "late-fail") process.exitCode = 1;
+    else if (script === "late") writeFileSync(join(process.env.HOME!, "pi-newest-models"), "");
     return true;
   }
   return false;

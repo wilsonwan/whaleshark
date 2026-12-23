@@ -354,7 +354,9 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
       ? leveledModels
       : scenario.startsWith("no-off")
         ? withoutOffModels
-        : models;
+        : scenario.startsWith("late") && !existsSync(join(process.env.HOME!, "pi-newest-models"))
+          ? models.slice(0, 1)
+          : models;
   let model = offered.find((m) => m.provider + "/" + m.id === argument("--model")) ?? offered[0]!;
   let thinkingLevel = clampLevel(
     model,
