@@ -1,5 +1,5 @@
 import type { PlanStep } from "../sessions";
-import type { TimelineItem } from "../timeline/model";
+import type { TimelineItem } from "../timeline";
 
 export type Plan = { kind: "steps"; steps: readonly PlanStep[] } | { kind: "unreadable" };
 

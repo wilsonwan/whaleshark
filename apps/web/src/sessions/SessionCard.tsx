@@ -13,8 +13,9 @@ import { useIssueLink } from "./issue-link";
 import { sentenceOf, TitleText } from "./look";
 import type { Session, SummaryKind } from "./model";
 import { useOrigin } from "./Origin";
-import { pullRequestIcons, pullRequestLook } from "./pull-request-look";
-import type { LinkedItem, SessionFacts } from "./session-facts";
+import { pullRequestLook } from "./pull-request-look";
+import { linkedItemIcons, type LinkedItem } from "./linked-items";
+import type { SessionFacts } from "./session-facts";
 
 const maxLinks = 5;
 
@@ -30,7 +31,7 @@ function Fact({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 }
 
 function Linked({ item }: { item: LinkedItem }) {
-  const Icon = item.kind === "issue" ? CircleDot : pullRequestIcons[item.kind];
+  const Icon = linkedItemIcons[item.kind];
   return (
     <Fact icon={<Icon aria-hidden data-icon={item.state} className={item.color} />}>
       <span className="line-clamp-1">

@@ -2,6 +2,9 @@ import { currentView, getHistory } from "../history/history";
 import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
+import { agentRunning } from "./running";
+
+export { agentRunning };
 
 let source: SessionSource | null = null;
 
@@ -30,7 +33,3 @@ export function openedSession(): { source: SessionSource; session: Session } | n
   const session = source.getState()?.sessions.find((candidate) => candidate.id === view.id);
   return session ? { source: source.forMachine?.(session.machine) ?? source, session } : null;
 }
-
-/** Whether the agent of a session is running a reply: working, or waiting on the user. */
-export const agentRunning = (session: Session) =>
-  session.state === "working" || session.state === "needs-you";

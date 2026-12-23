@@ -1,16 +1,7 @@
-import type { SessionLinks } from "@whaleshark/protocol";
 import { useCallback, useRef, useState } from "react";
 import type { SessionSource } from "./data";
+import { linkedItems, type LinkedItem } from "./linked-items";
 import type { Session } from "./model";
-import { linkedPullColor, pullRequestIcons } from "./pull-request-look";
-
-export interface LinkedItem {
-  kind: "issue" | keyof typeof pullRequestIcons;
-  number: number;
-  title: string;
-  color: string;
-  state: string;
-}
 
 /** What a session's card shows beyond what every session carries, looked up when it is first shown. */
 export interface SessionFacts {
@@ -19,25 +10,6 @@ export interface SessionFacts {
   /** The name of its model. */
   model?: string;
   links?: readonly LinkedItem[];
-}
-
-function linkedItems({ pulls, issues }: SessionLinks): LinkedItem[] {
-  return [
-    ...pulls.map((pull) => ({
-      kind: pull.state,
-      number: pull.number,
-      title: pull.title,
-      color: linkedPullColor(pull),
-      state: pull.state,
-    })),
-    ...issues.map(({ number, title, state }) => ({
-      kind: "issue" as const,
-      number,
-      title,
-      color: "text-muted",
-      state,
-    })),
-  ];
 }
 
 type Models = ReturnType<SessionSource["listModels"]>;

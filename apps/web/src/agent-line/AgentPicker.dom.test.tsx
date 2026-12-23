@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { commandById } from "../commands/registry";
+import { commandById } from "../commands";
 import { type Agent, type Model, failed, ok, type Outcome } from "../sessions";
 import {
   agentWith,
@@ -26,7 +26,7 @@ import {
   pickerName,
 } from "../test/composer-picker";
 import { needing, session, T0 } from "../test/sessions";
-import { listAgents } from "../new-session/agents";
+import { listAgents } from "../new-session";
 import { contextLevel, contextPercent, ringShare } from "./context";
 
 const listed = () => waitFor(() => expect(pickerName()).toContain("Large model"));
@@ -267,7 +267,7 @@ describe("the model and thinking pickers of the New session view", () => {
 type User = ReturnType<typeof startApp>["user"];
 
 const meter = (name: string | RegExp = /^Context: /) => screen.queryByRole("button", { name });
-const arc = () => meter()!.querySelector<SVGCircleElement>("[data-arc]");
+const share = () => meter()!.querySelector<HTMLElement>("[data-share]")!.style.width;
 const withContext = (used: number, limit = 100) => ({ context: { used, limit } });
 const popoverOpen = () => screen.queryByRole("dialog", { name: "Context" });
 const compactTitle = "Compact the conversation";
@@ -312,10 +312,10 @@ describe("the context meter", () => {
     report(746, 1000);
     expect(meter("Context: 75% used")).not.toBeNull();
     report(75);
-    expect(arc()!.getAttribute("stroke-dasharray")).toBe("75 100");
+    expect(share()).toBe("75%");
     report(208_000, 200_000);
     expect(meter("Context: 104% used")).not.toBeNull();
-    expect(arc()!.getAttribute("stroke-dasharray")).toBe("100 100");
+    expect(share()).toBe("100%");
 
     const popover = await openMeter(user);
     expect(within(popover).getByText("104% of the context used")).toBeTruthy();
@@ -577,7 +577,7 @@ describe("switching agent", () => {
     expect(modelRows()).toEqual([{ text: "Pearl Default", chosen: true, disabled: false }]);
     expect(effortSlider()!.getAttribute("aria-valuetext")).toBe("Not set");
     await closePicker(user);
-    expect(button("Context: not known yet")).toBeTruthy();
+    expect(meter()).toBeNull();
     expect(await screen.findByRole("button", { name: "Show handover for Opal" })).toBeTruthy();
   });
 });

@@ -41,17 +41,6 @@ test.each<[key: string, text: string, settings: Record<string, unknown>]>([
     },
   ],
   ["whaleshark.sidebarGrouping", "machine", { "sidebar.grouping": "machine" }],
-  [
-    "whaleshark.detailsHidden",
-    '["context","linked"]',
-    {
-      "details.plan": true,
-      "details.context": false,
-      "details.where": true,
-      "details.started": true,
-      "details.linked": false,
-    },
-  ],
   ["whaleshark.forgeShow.pullRequests", "everything", { "forge.pullRequests": "everything" }],
   ["whaleshark.forgeShow.issues", "mine", { "forge.issues": "mine" }],
   ["whaleshark.confirm.archive", "off", { "ask.archive": false }],

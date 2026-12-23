@@ -3,7 +3,6 @@ import { createContext, useContext, useRef, useState, type ReactNode } from "rea
 import { composerOf } from "../composer/focus";
 import { commandById, runCommand } from "../commands/registry";
 import { PathText } from "../git/PathText";
-import { plainText } from "../git/paths";
 import { chooseTarget } from "../new-session/start";
 import { remember } from "../new-session/memory";
 import { useRowActions } from "../sessions/ActionNotice";
@@ -19,7 +18,7 @@ import {
   type Session,
 } from "../sessions";
 import { Button } from "../ui/Button";
-import { Menu, MenuItem } from "../ui/Menu";
+import { MenuItem } from "../ui/Menu";
 import { useGitSource, type GitSource } from "../git/source";
 import { useMove } from "./Move";
 import { Details } from "./Details";
@@ -184,29 +183,6 @@ export function WorktreeItems({ session, invoker }: { session: Session; invoker:
         </>
       )}
     </>
-  );
-}
-
-export function BranchMenu({ session }: { session: Session }) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  if (!session.worktree) return null;
-  const { branch } = session.worktree;
-  return (
-    <Menu
-      trigger={
-        <Button
-          ref={trigger}
-          className="max-w-[40%] px-2! font-normal! text-muted! not-hover:not-data-popup-open:bg-transparent!"
-          icon={<GitBranch />}
-          aria-label={"Branch " + plainText(branch)}
-          title={plainText(branch)}
-        >
-          <PathText text={branch} />
-        </Button>
-      }
-    >
-      <WorktreeItems session={session} invoker={() => trigger.current} />
-    </Menu>
   );
 }
 

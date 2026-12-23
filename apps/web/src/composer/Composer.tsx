@@ -1,4 +1,5 @@
-import { LimitStop } from "../usage";
+import { AgentPicker } from "../agent-line";
+import { waitAction } from "../usage";
 import { quotedReply } from "./quote";
 import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
 import { Square } from "lucide-react";
@@ -364,9 +365,11 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     (session.state === "stopped" || session.state === "error") &&
     entries.some((entry) => entry.kind === "follow-up");
 
+  const next = session.limitWait && waitAction(session.limitWait.action);
+
   return (
     <div className="flex flex-col gap-2">
-      {session.limitWait && <LimitStop {...session.limitWait} />}
+      {next && <p className="text-small text-muted">{next}</p>}
       <StopDialog key={JSON.stringify(["stop", machine, id])} session={id} machine={machine} />
       <QueueList
         entries={entries}
@@ -435,6 +438,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         offline={offline ? fallback.name + " is not connected" : undefined}
         action={
           <>
+            <AgentPicker session={session} />
             <MicrophoneButton
               bar={dictation}
               records={recordsAsIs}

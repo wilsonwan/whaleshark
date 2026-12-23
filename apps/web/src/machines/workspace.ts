@@ -141,6 +141,11 @@ function samplePart(row: MachineSummary, store: ReturnType<typeof createMachines
     onPullRequest: source.setGitLink,
     repositories: sampleGitRepositories(sessions.map((s) => s.id)),
   });
+  for (const { id, worktree } of sessions)
+    if (worktree)
+      git.edit(id, (repo) => {
+        repo.branch = worktree.branch;
+      });
   const move = source.moveToWorktree;
   source.moveToWorktree = async (id, branch) => {
     const outcome = await move(id, branch);

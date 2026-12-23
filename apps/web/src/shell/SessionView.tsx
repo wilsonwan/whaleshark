@@ -1,24 +1,16 @@
-import { ConversationSchedules, StartedBySchedule } from "../schedules/Links";
+import { ConversationSchedules } from "../schedules";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer, composerColumn } from "../composer";
 import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
-import { AgentLine } from "../agent-line/AgentLine";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { arrivalWords } from "../requests";
-import {
-  useSource,
-  type SessionSource,
-  ConversationProject,
-  OriginLine,
-  useOrigin,
-  type Session,
-} from "../sessions";
+import { useSource, type SessionSource, ConversationProject, type Session } from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
-import { SubagentsSummary } from "../subagents";
+import { SummaryPage } from "../session-summary";
 
 const announcementsKept = 3;
 
@@ -68,16 +60,6 @@ export function SessionView({ session }: { session: Session }) {
   );
 }
 
-function Origin({ session }: { session: Session }) {
-  const origin = useOrigin(session.parent ?? session.startedBy);
-  if (!origin) return null;
-  return (
-    <div className={`${composerColumn} py-1`}>
-      <OriginLine label={session.parent ? "Subagent of" : "Started by"} origin={origin} />
-    </div>
-  );
-}
-
 function Conversation({ session }: { session: Session }) {
   const conversing = useConversationSession() === session.id;
   const timeline = useRef<TimelineHandle>(null);
@@ -89,19 +71,15 @@ function Conversation({ session }: { session: Session }) {
   const readAloud = useReadAloud();
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
   return (
-    <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
-      {session.schedule && <StartedBySchedule id={session.schedule} />}
-      <Origin key={`origin-${session.id}`} session={session} />
+    <SummaryPage session={session}>
       <Timeline key={session.id} session={session} handle={timeline} />
       <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
         <div data-column className={`${composerColumn} flex flex-col pb-2`}>
           <Fragment key={session.id}>
-            <SubagentsSummary session={session} />
             <WorktreeNotice session={session} />
             <CopyNotice session={session.id} />
             {conversing ? null : <PlayerBar session={session.id} />}
             <Composer session={session} onSent={() => timeline.current?.followEnd()} />
-            <AgentLine session={session} />
           </Fragment>
         </div>
       </div>
@@ -110,6 +88,6 @@ function Conversation({ session }: { session: Session }) {
           <p key={entry.key}>{entry.text}</p>
         ))}
       </div>
-    </div>
+    </SummaryPage>
   );
 }

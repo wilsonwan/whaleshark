@@ -20,7 +20,7 @@ const run: ItemDraft = {
 };
 const finished: ItemDraft = { ...run, id: "old", name: "Planner", status: "done" };
 
-const summary = /^\d+ subagents?( ·|$)/;
+const summary = /^Subagents\b/;
 
 function start() {
   const source = createMockSource({
@@ -55,7 +55,7 @@ test("the session menu offers Continue in and the subagents, running ones first,
   expect(within(page).getByText("Coming soon")).toBeTruthy();
   act(() => goBack());
   expect(screen.queryByRole("region", { name: "Continue in" })).toBeNull();
-  expect(await screen.findByRole("button", { name: "4 subagents · 2 running" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Subagents 2 running" })).toBeTruthy();
 
   await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Show subagents" }));
   expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
@@ -95,7 +95,7 @@ test("the session menu offers Continue in and the subagents, running ones first,
   ).toBeGreaterThan(0);
 });
 
-test("the line above the composer counts what the tab lists, subagents the conversation has not loaded included", async () => {
+test("the summary counts the subagents that run or wait, those the conversation has not loaded included", async () => {
   const messages = Array.from({ length: 60 }, (_, index): ItemDraft => ({
     id: `u${index}`,
     kind: "user",
@@ -117,7 +117,7 @@ test("the line above the composer counts what the tab lists, subagents the conve
   await act(async () => showView({ kind: "session", id: "a" }));
   const line = await screen.findByRole(
     "button",
-    { name: "5 subagents · 2 running · 1 needs you" },
+    { name: "Subagents 2 running, 1 needs you" },
     { timeout: 3000 },
   );
   const conversation = screen.getByRole("region", { name: "Conversation" });
@@ -130,6 +130,6 @@ test("the line above the composer counts what the tab lists, subagents the conve
   expect(within(view).getAllByRole("article")).toHaveLength(5);
 
   act(() => source.put({ sessions: [session("b", { parent: "a", title: "Writer" })] }));
-  expect(screen.getByRole("button", { name: "5 subagents · 1 running · 1 needs you" })).toBe(line);
+  expect(screen.getByRole("button", { name: "Subagents 1 running, 1 needs you" })).toBe(line);
   expect(within(view).getAllByRole("article")).toHaveLength(5);
 });

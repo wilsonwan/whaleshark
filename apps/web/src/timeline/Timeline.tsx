@@ -1,3 +1,4 @@
+import { PageHeader } from "../shell";
 import { QuoteContext, selectedMessage } from "../composer/quote";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useModelList } from "../new-session/models";
@@ -576,38 +577,36 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-end gap-1.5 @max-[960px]:px-4 @max-[960px]:pt-2">
-        {followingShown || endInView ? null : (
-          <button
-            type="button"
-            onClick={jumpToLatest}
-            title="Jump to latest"
-            aria-label="Jump to latest"
-            aria-description={dot ? "New activity below" : undefined}
-            className="timeline-jump floating-layer relative z-10 flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-small whitespace-nowrap text-primary @min-[960px]:absolute @min-[960px]:bottom-4 @min-[960px]:left-[calc(50%+366px)] @min-[1340px]:left-[calc(50%+446px)] hover:bg-hover active:bg-accent-soft motion-safe:active:scale-[0.97]"
-          >
-            <ArrowDown aria-hidden className="size-3.5 stroke-[1.75]" />
-            <span data-label>Jump to latest</span>
-            {dot ? (
-              <span
-                data-new
-                aria-hidden
-                className="absolute -top-0.5 right-1 size-2 rounded-full bg-accent ring-2 ring-elevated"
-              />
-            ) : null}
-          </button>
-        )}
-        <div className="absolute top-2 right-4 z-10 flex gap-1.5 @max-[960px]:static">
-          <MessageList
-            timeline={view.timeline}
-            loading={view.loadingOlder}
-            loadOlder={loadOlder}
-            now={now}
-            onOpen={goTo}
-          />
-          <ReaderControls {...reader} />
-        </div>
-      </div>
+      <PageHeader>
+        <MessageList
+          timeline={view.timeline}
+          loading={view.loadingOlder}
+          loadOlder={loadOlder}
+          now={now}
+          onOpen={goTo}
+        />
+        <ReaderControls {...reader} />
+      </PageHeader>
+      {followingShown || endInView ? null : (
+        <button
+          type="button"
+          onClick={jumpToLatest}
+          title="Jump to latest"
+          aria-label="Jump to latest"
+          aria-description={dot ? "New activity below" : undefined}
+          className="timeline-jump floating-layer absolute top-2 right-4 z-10 flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-small whitespace-nowrap text-primary @min-[960px]:top-auto @min-[960px]:right-auto @min-[960px]:bottom-4 @min-[960px]:left-[calc(50%+366px)] @min-[1340px]:left-[calc(50%+446px)] hover:bg-hover active:bg-accent-soft motion-safe:active:scale-[0.97]"
+        >
+          <ArrowDown aria-hidden className="size-3.5 stroke-[1.75]" />
+          <span data-label>Jump to latest</span>
+          {dot ? (
+            <span
+              data-new
+              aria-hidden
+              className="absolute -top-0.5 right-1 size-2 rounded-full bg-accent ring-2 ring-elevated"
+            />
+          ) : null}
+        </button>
+      )}
       <section
         ref={scrollerRef}
         aria-label="Conversation"
