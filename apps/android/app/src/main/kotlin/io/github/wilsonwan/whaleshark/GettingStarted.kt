@@ -5,8 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -254,7 +258,8 @@ internal fun GettingStarted(
                         open("new-sessions", shown)
                     }
             }
-        StartStep.PERMISSIONS ->
+        StartStep.PERMISSIONS -> {
+            val scroll = rememberScrollState()
             StepPage(
                 step,
                 "How much may agents do without asking?",
@@ -269,11 +274,14 @@ internal fun GettingStarted(
                         }
                     else MainAction("Continue", "start-next") { go(1) }
                 },
+                scroll = scroll,
+                artOnlyIfAllFits = true,
             ) {
                 val sessions = machine?.sessions
                 if (connection != null && listed != null && sessions != null)
-                    PermissionChoice(sessions, listed)
+                    PermissionChoice(sessions, listed, scroll)
             }
+        }
         StartStep.PROJECT ->
             StepPage(
                 step,
@@ -372,6 +380,8 @@ private fun StepPage(
     main: @Composable () -> Unit,
     quiet: @Composable () -> Unit = {},
     later: Boolean = true,
+    scroll: ScrollState = rememberScrollState(),
+    artOnlyIfAllFits: Boolean = false,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val setting = LocalStart.current
@@ -379,13 +389,14 @@ private fun StepPage(
     Column(Modifier.fillMaxSize().bottomInset().testTag("getting-started")) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val art = (maxHeight * ART_SHARE).coerceIn(72.dp, 176.dp)
-            Column(
+            val room = if (artOnlyIfAllFits) maxHeight - pagePadding * 2 else Dp.Infinity
+            ArtAbove(
+                art,
+                room,
                 Modifier.fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 32.dp),
-                Arrangement.spacedBy(12.dp),
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 24.dp, vertical = pagePadding),
             ) {
-                AppArt(art, Modifier.align(Alignment.CenterHorizontally))
                 StepBar(step, Modifier.padding(vertical = 24.dp))
                 Text(
                     title,
@@ -413,6 +424,34 @@ private fun StepPage(
         }
     }
 }
+
+private val pagePadding = 32.dp
+private val pageGap = 12.dp
+
+/** The app's picture over [content], left out when the two together are higher than [room]. */
+@Composable
+private fun ArtAbove(
+    art: Dp,
+    room: Dp,
+    modifier: Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) =
+    Layout(
+        listOf(
+            { AppArt(art) },
+            { Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(pageGap), content = content) },
+        ),
+        modifier,
+    ) { (pictures, pages), constraints ->
+        val page = pages.single().measure(constraints)
+        val picture = pictures.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val above = picture.height + pageGap.roundToPx()
+        val fits = page.height + above <= room.toPx()
+        layout(page.width, page.height + if (fits) above else 0) {
+            if (fits) picture.placeRelative((page.width - picture.width) / 2, 0)
+            page.placeRelative(0, if (fits) above else 0)
+        }
+    }
 
 @Composable
 private fun StepBar(step: StartStep, modifier: Modifier) {
@@ -474,7 +513,7 @@ private fun AgentLine(agent: Agent, setUp: () -> Unit) {
 
 /** What the agent of new sessions offers, with the mode they start in chosen. */
 @Composable
-private fun PermissionChoice(sessions: MachineSessions, agents: List<Agent>) {
+private fun PermissionChoice(sessions: MachineSessions, agents: List<Agent>, scroll: ScrollState) {
     val writer = sessions.serverSettings
     val settings =
         sessions.link.directory.snapshot
@@ -499,8 +538,14 @@ private fun PermissionChoice(sessions: MachineSessions, agents: List<Agent>) {
         return
     }
     val chosen = startingMode(offers, settings.defaultPermissionMode)
+    val place = remember { BringIntoViewRequester() }
+    LaunchedEffect(scroll.viewportSize) { place.bringIntoView() }
     Column(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
-        for (mode in offers.map { it.mode }) Box(Modifier.clip(MaterialTheme.shapes.large)) {
+        for (mode in offers.map { it.mode }) Box(
+            (if (mode == chosen) Modifier.bringIntoViewRequester(place) else Modifier).clip(
+                MaterialTheme.shapes.large
+            )
+        ) {
             Option(
                 mode.wire.modeName(),
                 "start-mode-${mode.wire}",

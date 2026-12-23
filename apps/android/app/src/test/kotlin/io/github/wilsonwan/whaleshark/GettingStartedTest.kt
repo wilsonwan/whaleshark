@@ -183,6 +183,23 @@ class GettingStartedShellTest : ShellFixture() {
         tag("start-step-4").assertExists()
     }
 
+    private fun theChosenPermissionIsWhollyInView() = runTest {
+        connected(FakeMachine.settings("defaultPermissionMode" to JsonPrimitive("full-access")))
+        compose.runOnIdle { app.start.step = StartStep.PERMISSIONS }
+        settle()
+        val chosen = tag("start-mode-full-access").assertIsSelected().getUnclippedBoundsInRoot()
+        assertTrue(chosen.top.value >= 0)
+        assertTrue(chosen.bottom <= tag("start-next").getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp")
+    fun aSmallPhoneShowsTheChosenPermission() = theChosenPermissionIsWhollyInView()
+
+    @Test
+    @Config(qualifiers = "w1100dp-h760dp")
+    fun aWideScreenShowsTheChosenPermission() = theChosenPermissionIsWhollyInView()
+
     @Test
     fun aPermissionThatCouldNotBeSavedSaysWhy() = runTest {
         val fake =
