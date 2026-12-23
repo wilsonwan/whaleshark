@@ -1,6 +1,7 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "lucide-react";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Button } from "./Button";
 import { Checkbox } from "./Checkbox";
@@ -109,6 +110,58 @@ describe("Click outside", () => {
     await user.click(backdrop);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(dialogTrigger);
+  });
+});
+
+describe("Focus that comes back to an icon button", () => {
+  const moreButton = () => screen.getByRole("button", { name: "More" });
+  async function noTooltip() {
+    await act(async () => {});
+    expect(screen.queryByText("More")).toBeNull();
+  }
+
+  test("from its menu shows no tooltip, so the next Escape closes the dialog around it", async () => {
+    const user = setup(
+      <Dialog title="Settings" trigger={<Button>Open</Button>}>
+        <Menu trigger={<IconButton label="More" icon={<Settings />} />}>
+          <MenuItem>Copy</MenuItem>
+        </Menu>
+      </Dialog>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    (await screen.findByRole("button", { name: "More" })).focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(moreButton()));
+    await noTooltip();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("lets Escape close a dialog that an item of its menu has just opened", async () => {
+    function Sample() {
+      const [open, setOpen] = useState(false);
+      const opener = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <Menu trigger={<IconButton ref={opener} label="More" icon={<Settings />} />}>
+            <MenuItem onClick={() => setOpen(true)}>Delete</MenuItem>
+          </Menu>
+          <Dialog title="Delete" open={open} onOpenChange={setOpen} finalFocus={opener}>
+            <Button>Delete</Button>
+          </Dialog>
+        </>
+      );
+    }
+    const user = setup(<Sample />);
+    await user.click(moreButton());
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(moreButton()));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await noTooltip();
   });
 });
 

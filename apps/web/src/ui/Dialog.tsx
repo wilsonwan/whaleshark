@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from "react";
 import { cx } from "./classes";
 import { IconButton } from "./IconButton";
+import { noted, noteReturnedFocus } from "./returned-focus";
 
 type FocusTarget =
   | boolean
@@ -36,20 +37,24 @@ export function DialogFrame({
   children,
   "aria-label": ariaLabel,
 }: DialogFrameProps) {
+  const opener = useRef<HTMLButtonElement>(null);
   return (
     <BaseDialog.Root
       open={open}
       defaultOpen={defaultOpen}
-      onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}
+      onOpenChange={(next) => {
+        if (!next) noteReturnedFocus(opener.current);
+        onOpenChange?.(next);
+      }}
     >
-      {trigger ? <BaseDialog.Trigger render={trigger} /> : null}
+      {trigger ? <BaseDialog.Trigger ref={opener} render={trigger} /> : null}
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[6px] transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <BaseDialog.Popup
           ref={ref}
           aria-label={ariaLabel}
           initialFocus={initialFocus}
-          finalFocus={finalFocus}
+          finalFocus={notedTarget(finalFocus)}
           className={cx("floating-layer fixed z-50 flex flex-col rounded-dialog", className)}
         >
           {children}
@@ -57,6 +62,11 @@ export function DialogFrame({
       </BaseDialog.Portal>
     </BaseDialog.Root>
   );
+}
+
+function notedTarget(target: FocusTarget | undefined) {
+  if (typeof target === "function") return noted(target);
+  return typeof target === "object" ? noted(() => target.current) : target;
 }
 
 /** The dialog's title, which also names it. */

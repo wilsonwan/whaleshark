@@ -4,8 +4,19 @@ const returnMs = 1000;
 let returned: { element: HTMLElement; at: number } | null = null;
 
 /** Notes that a closing layer is giving the focus back to `element`. */
-export function noteReturnedFocus(element: HTMLElement) {
-  returned = { element, at: performance.now() };
+export function noteReturnedFocus(element: HTMLElement | null) {
+  if (element) returned = { element, at: performance.now() };
+}
+
+type FocusChoice = boolean | void | HTMLElement | null;
+
+/** The same choice of where focus goes when a layer closes, noted as returned focus. */
+export function noted<Choice extends FocusChoice>(choose: () => Choice) {
+  return () => {
+    const target = choose();
+    if (target instanceof HTMLElement) noteReturnedFocus(target);
+    return target;
+  };
 }
 
 /** True once when `element` gets focus given back by a layer that just closed. */
