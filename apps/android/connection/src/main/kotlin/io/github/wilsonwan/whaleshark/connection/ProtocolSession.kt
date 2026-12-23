@@ -19,12 +19,15 @@ import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
+import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
@@ -94,6 +97,8 @@ internal class ProtocolSession(
             "project-icons",
             SESSION_LINKS,
             IMAGE_READ,
+            SESSION_PORTS,
+            PORT_STREAMS,
             SCHEDULES,
             AUTOMATION_NOTICES,
             AGENT_FIELDS,
@@ -106,7 +111,8 @@ internal class ProtocolSession(
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {
-    private val client = ClientConnection(carrier::write, appVersion, features)
+    val ports = PortStreams(carrier::write) { carrier.writeFrame(it, null) }
+    private val client = ClientConnection(carrier::write, appVersion, features, ports)
     private val checking = visuals?.let { VisualChecking(client, it, ::readPage) }
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)

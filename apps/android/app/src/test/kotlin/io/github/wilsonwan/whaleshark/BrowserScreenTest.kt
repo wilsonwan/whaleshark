@@ -1,0 +1,287 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.Intent
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.PageOrigin
+import io.github.wilsonwan.whaleshark.connection.PageProblem
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class BrowserScreenTest : ShellFixture() {
+    private lateinit var fake: FakeMachine
+    private var ports = listOf(5173 to "vite")
+
+    private suspend fun TestScope.enter(
+        features: List<String> = listOf(PORT_STREAMS, SESSION_PORTS),
+        allowed: Boolean = true,
+    ) {
+        fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1"),
+                    FakeMachine.settings("allowPortForwardStreams" to JsonPrimitive(allowed)),
+                ),
+            )
+        fake.features = features
+        fake.capabilities("images")
+        fake.answers("ports.list") {
+            buildJsonObject {
+                putJsonArray("ports") {
+                    for ((port, program) in ports) addJsonObject {
+                        put("port", port)
+                        put("program", program)
+                    }
+                }
+            }
+        }
+        openList(fake)
+        tap("session-s1")
+        loaded("menu-New session")
+        tap("menu-New session")
+        tap("session-browser")
+        settle()
+    }
+
+    private fun TestScope.settle() {
+        repeat(3) {
+            testScheduler.advanceTimeBy(200)
+            flush()
+        }
+    }
+
+    private fun TestScope.go(address: String) {
+        tag("browser-address").performTextReplacement(address)
+        tag("browser-address").performImeAction()
+        settle()
+    }
+
+    private val page
+        get() = pages.made.last()
+
+    @Test
+    fun aProgramOfTheSessionOpensWithATapAndOnlyThroughItsPort() = runTest {
+        enter()
+        assertControls()
+        tag("browser-port-5173").assertTextContains("vite")
+        tap("browser-port-5173")
+        settle()
+        assertEquals(PageOrigin("localhost", 5173), page.origin)
+        assertEquals(listOf("load http://localhost:5173/"), page.did)
+        page.stream().close()
+        assertEquals(listOf("s1" to 5173), fake.openedPorts)
+        tag("browser-page").assertIsDisplayed()
+        tag("browser-address").assertTextEquals("localhost:5173")
+        assertControls()
+    }
+
+    @Test
+    fun aTypedAddressOpensAndOthersSayWhyNot() = runTest {
+        ports = emptyList()
+        enter()
+        go("example.com")
+        tag("browser-notice").assertTextEquals("Only pages of programs on office open here.")
+        go("https://localhost:3000")
+        tag("browser-notice").assertTextEquals("Pages with https do not open here. Try http.")
+        go("hello")
+        tag("browser-notice").assertTextContains("Type a port", substring = true)
+        assertTrue(pages.made.isEmpty())
+        go("3000/cart")
+        tag("browser-notice").assertDoesNotExist()
+        assertEquals(listOf("load http://localhost:3000/cart"), page.did)
+        tag("browser-address").assertTextEquals("localhost:3000/cart")
+        go("3000/other")
+        assertEquals(1, pages.made.size)
+        go("4000")
+        assertEquals(2, pages.made.size)
+        assertTrue(pages.made.first().closed)
+        assertFalse(page.closed)
+    }
+
+    @Test
+    fun theLowerRowMovesThePage() = runTest {
+        enter()
+        tap("browser-port-5173")
+        settle()
+        tag("browser-back").assertIsNotEnabled()
+        tag("browser-forward").assertIsNotEnabled()
+        compose.runOnIdle {
+            page.facts.canGoBack = true
+            page.facts.canGoForward = true
+        }
+        page.did.clear()
+        for (button in listOf("back", "forward", "reload", "width", "width")) tap("browser-$button")
+        assertEquals(listOf("back", "forward", "reload", "wide", "narrow"), page.did)
+    }
+
+    @Test
+    fun anotherAddressThatThePageOpensWaitsForATap() = runTest {
+        enter()
+        tap("browser-port-5173")
+        settle()
+        val first = page
+        compose.runOnIdle { first.leaving("intent://x#Intent;end") }
+        tag("browser-leave").assertDoesNotExist()
+        compose.runOnIdle { first.leaving("https://example.com/help") }
+        compose.onNodeWithText("The page wants to open example.com.").assertExists()
+        assertNull(shadowOf(app).nextStartedActivity)
+        tap("browser-leave")
+        compose.waitForIdle()
+        val opened = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, opened.action)
+        assertEquals("https://example.com/help", opened.dataString)
+        compose.runOnIdle { first.leaving("http://localhost:4000/admin") }
+        settle()
+        assertSame(first, page)
+        tap("browser-leave")
+        settle()
+        assertTrue(first.closed)
+        assertEquals(PageOrigin("localhost", 4000), page.origin)
+        compose.runOnIdle { first.leaving("https://example.com/late") }
+        tag("browser-leave").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPictureGoesIntoTheMessageBox() = runTest {
+        enter()
+        go("5173/cart?token=1")
+        tap("browser-picture")
+        settle()
+        compose.waitUntil(5000) {
+            flush()
+            compose.onAllNodesWithTag("browser").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("localhost-5173-cart.png").assertExists()
+        assertFalse(page.closed)
+    }
+
+    @Test
+    fun thePageStaysUntilItIsClosed() = runTest {
+        enter()
+        tap("browser-port-5173")
+        settle()
+        tap("back")
+        settle()
+        assertFalse(page.closed)
+        tap("menu-New session")
+        tap("session-browser")
+        settle()
+        tag("browser-page").assertExists()
+        assertEquals(1, pages.made.size)
+        tap("menu-Browser")
+        tap("browser-close")
+        settle()
+        assertTrue(page.closed)
+        tag("browser-port-5173").assertExists()
+    }
+
+    @Test
+    fun aLostConnectionSaysSoAndThePageLoadsByItself() = runTest {
+        enter()
+        tap("browser-port-5173")
+        settle()
+        fake.drop()
+        settle()
+        tag("browser-page").assertExists()
+        compose.runOnIdle { page.facts.problem = PageProblem.AWAY }
+        tag("browser-problem").assertExists()
+        page.did.clear()
+        fake.connect()
+        settle()
+        assertEquals(listOf("reload"), page.did)
+        tag("browser-page").assertExists()
+    }
+
+    @Test
+    fun whatDoesNotLoadSaysWhyAndLoadsAgainWithATap() = runTest {
+        enter()
+        tap("browser-port-5173")
+        settle()
+        for ((problem, words) in
+            mapOf(
+                PageProblem.NOTHING_THERE to "Nothing answers at localhost:5173 on office",
+                PageProblem.SLOW to "did not answer in time",
+                PageProblem.BUSY to "Too many pages",
+                PageProblem.NOT_A_PAGE to "is not a web page",
+            )) {
+            compose.runOnIdle { page.facts.problem = problem }
+            compose.onNodeWithText(words, substring = true).assertExists()
+            page.did.clear()
+            tap("browser-again")
+            assertEquals(listOf("reload"), page.did)
+        }
+        compose.runOnIdle { page.facts.ended = true }
+        val before = page
+        tap("browser-again")
+        settle()
+        assertTrue(before.closed)
+        assertEquals(listOf("load http://localhost:5173/"), page.did)
+    }
+
+    @Test
+    fun forwardingThatIsOffTurnsOnHere() = runTest {
+        enter(allowed = false)
+        tag("browser-port-5173").assertDoesNotExist()
+        tap("browser-allow")
+        settle()
+        assertEquals(
+            JsonPrimitive(true),
+            fake.params("settings.update").single()["allowPortForwardStreams"],
+        )
+        tag("browser-port-5173").assertExists()
+    }
+
+    @Test
+    fun anOlderServerTakesAPortOrSaysWhatToDo() = runTest {
+        enter(features = listOf(PORT_STREAMS))
+        assertTrue(fake.params("ports.list").isEmpty())
+        compose.onNodeWithText("Type the port that a program on office listens on.").assertExists()
+        go("5173")
+        assertEquals(1, pages.made.size)
+    }
+
+    @Test
+    fun aServerWithoutStreamsAndAnOldWebViewSayWhatToDo() = runTest {
+        enter(features = emptyList())
+        compose.onNodeWithText("Update the server.", substring = true).assertExists()
+        pages.usable = false
+        go("5173")
+        tag("browser-notice")
+            .assertTextEquals("Update Android System WebView on this phone to see pages.")
+    }
+
+    @Test
+    fun aPhoneWithAnOlderAndroidSaysWhichOneItNeeds() = runTest {
+        assertNull(browserNeeds(android = 37))
+        assertEquals("The browser needs Android 17.", browserNeeds(android = 36))
+        pages.needs = browserNeeds(android = 36)
+        enter()
+        compose.onNodeWithText("The browser needs Android 17.").assertExists()
+        tag("browser-address").assertDoesNotExist()
+        assertTrue(fake.params("ports.list").isEmpty())
+        assertControls()
+    }
+
+    @Test
+    fun whatThePageMayNotReachIsNamed() = runTest {
+        enter()
+        tap("browser-port-5173")
+        settle()
+        compose.runOnIdle { page.facts.refused = "fonts.example.com" }
+        tag("browser-refused").assertTextContains("fonts.example.com", substring = true)
+    }
+}

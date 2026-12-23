@@ -8,6 +8,7 @@ class SuppressionsTest {
     private val manifest = "app/src/main/AndroidManifest.xml"
     private val request = "app/src/main/kotlin/io/github/wilsonwan/whaleshark/NotificationSetup.kt"
     private val page = "app/src/main/kotlin/io/github/wilsonwan/whaleshark/PageFrame.kt"
+    private val browser = "app/src/main/kotlin/io/github/wilsonwan/whaleshark/WebPage.kt"
     private val provider =
         "connection/src/main/kotlin/io/github/wilsonwan/whaleshark/connection/Ed25519Verification.kt"
     private val providerDeclaration =
@@ -26,6 +27,8 @@ class SuppressionsTest {
         Regex(
             """@SuppressLint\("SetJavaScriptEnabled"\) +// [^\n]+\s+fun load\(\s+bytes: ByteArray,\s+current: \(\) -> Boolean,\s+stopped: \(PageStop\) -> Unit,"""
         )
+    private val protect =
+        Regex("""@SuppressLint\("SetJavaScriptEnabled"\) +// [^\n]+\s+private fun protect\(\) \{""")
     private val suppression =
         Regex(
             """@(?:\w+:\s*)?(?:[\w.]+\.)?Suppress(?:Lint|Warnings)?\s*\(|[\w.-]+:ignore\s*=|\bnoinspection\b"""
@@ -33,7 +36,8 @@ class SuppressionsTest {
 
     private val aliasedImport =
         Regex("""(?m)^\s*import\s+(?:[\w.]+\.)?Suppress(?:Lint|Warnings)?\s+as\b""")
-    private val exceptions = mapOf(manifest to permission, request to builder, page to load)
+    private val exceptions =
+        mapOf(manifest to permission, request to builder, page to load, browser to protect)
 
     @Test
     fun onlyTheKnownDeclarationsSuppressARule() {
@@ -89,6 +93,31 @@ class SuppressionsTest {
             )) {
             assertNotEquals(allowed, wrong)
             assertTrue(wrong, hasExtraSuppression(page, original.replace(allowed, wrong)))
+        }
+    }
+
+    @Test
+    fun scriptsAreAllowedInTheBrowserOnlyWhereItsPageIsProtected() {
+        val original = File("..", browser).readText()
+        val allowed = protect.find(original)!!.value
+        val rule = """@SuppressLint("SetJavaScriptEnabled")"""
+        assertFalse(hasExtraSuppression(browser, original))
+        assertTrue(hasExtraSuppression(browser.replace("WebPage", "Other"), original))
+        assertTrue(hasExtraSuppression(page, original))
+        val elsewhere =
+            original.replace("    private fun fit()", "    $rule // Why.\n    private fun fit()")
+        assertNotEquals(original, elsewhere)
+        assertTrue(hasExtraSuppression(browser, elsewhere))
+        for (wrong in
+            listOf(
+                allowed.replace("fun protect(", "fun open("),
+                allowed.replace("Enabled\")", "Enabled\", \"NewApi\")"),
+                allowed.replace("SetJavaScriptEnabled", "NewApi"),
+                allowed.replace(rule, """$rule @Suppress("DEPRECATION")"""),
+                allowed.replace(Regex(" +// [^\n]+"), ""),
+            )) {
+            assertNotEquals(allowed, wrong)
+            assertTrue(wrong, hasExtraSuppression(browser, original.replace(allowed, wrong)))
         }
     }
 

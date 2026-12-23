@@ -18,7 +18,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { ServerConnection } from "./connection.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { TestClock, testAdapter } from "./test-sessions.ts";
-import { PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
+import { loopback, PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -201,7 +201,12 @@ test("only a valid new open for a local unarchived session can dial", async () =
   for (const port of [1, 65535]) {
     const stream = peer.open(id, port);
     const socket = peer.sockets.at(-1)!;
-    expect(socket.target).toEqual({ host: "127.0.0.1", family: 4, autoSelectFamily: false, port });
+    expect(socket.target).toEqual({
+      host: "localhost",
+      lookup: loopback,
+      autoSelectFamily: true,
+      port,
+    });
     expect(socket.options.allowHalfOpen).toBe(true);
     socket.emit("error", new Error("private target"));
     expect(await stream.result).toBe("connect_failed");
@@ -403,6 +408,24 @@ test.each([true, false])(
     expect(logs.join(" ")).not.toContain("private response");
   },
 );
+
+test("a stream reaches a program that listens on ::1 only, and is refused where none listens", async () => {
+  const { open, start } = setup(true);
+  const session = await start();
+  const service = createServer((socket) => socket.resume().end("hello"));
+  cleanup.push(() => service.close());
+  service.listen(0, "::1");
+  await once(service, "listening");
+  const address = service.address();
+  if (!address || typeof address === "string") throw new Error("Missing test listener");
+  const stream = open(session, address.port, endpoint(new Uint8Array(1)));
+  expect(await stream.result).toBe("ok");
+  await stream.closed;
+  expect(Buffer.concat(stream.received).toString()).toBe("hello");
+  service.close();
+  await once(service, "close");
+  expect(await open(session, address.port).result).toBe("connect_failed");
+});
 
 test("a stalled destination leaves terminal input, cancellation, directory changes and a second stream usable", async () => {
   const { open, client, sockets, start, events, handlers, logs } = setup();

@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark.connection
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Phones
+import io.github.wilsonwan.whaleshark.protocol.PortStream
+import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -362,6 +364,20 @@ internal constructor(
         val current = session ?: throw NotConnectedException()
         if (expected != null && state.value !== expected) throw NotConnectedException()
         return current.call(method, params)
+    }
+
+    /**
+     * Connects to [port] on the computer's own address, on the connection [expected]. Throws a
+     * [NotConnectedException] when that is not the current one, and what [PortStreams.open] throws.
+     */
+    suspend fun openPort(
+        expected: MachineState.Connected,
+        sessionId: String,
+        port: Int,
+    ): PortStream {
+        val current = session ?: throw NotConnectedException()
+        if (state.value !== expected) throw NotConnectedException()
+        return current.ports.open(sessionId, port)
     }
 
     suspend fun upload(expected: MachineState.Connected, upload: Upload): JsonObject =

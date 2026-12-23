@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.ui.unit.Density
 import io.github.wilsonwan.whaleshark.computers.JoinResult
@@ -168,6 +169,11 @@ open class WhalesharkApp : Application() {
 
     private val signInHold by lazy { SignInHold(this) { machines.connections } }
 
+    private val pages by lazy {
+        WebPages(this, scope) { File(noBackupFilesDir, "open-page") }
+    }
+    private val browsers by lazy { Browsers(pages, scope) }
+
     internal open fun createSessions(
         connection: MachineConnection,
         project: MutableStateFlow<String?>,
@@ -184,6 +190,7 @@ open class WhalesharkApp : Application() {
                 awake = SleepingClock,
             )
             .also { sessions ->
+                sessions.browsers = browsers
                 sessions.gitHub.keepOpen = { signInHold.keep(connection) }
                 sessions.setups.keepOpen = { signInHold.keep(connection) }
                 sessions.mcp.signIn.keepOpen = { signInHold.keep(connection) }
@@ -261,6 +268,10 @@ open class WhalesharkApp : Application() {
             hub.load()
         }
         scope.launch { lock.load() }
+        Looper.myQueue().addIdleHandler {
+            scope.launch { pages.clean() }
+            false
+        }
         Shortcuts(this).follow(scope, shell.machines, lock.settings)
         widgets.follow(shell.machines)
     }

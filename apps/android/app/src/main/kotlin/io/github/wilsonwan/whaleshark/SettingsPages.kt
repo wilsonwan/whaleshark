@@ -370,9 +370,22 @@ internal fun NewSessionsPage(
                     targets.save(SettingsChange(keepAwake = on))
                 }
             }
+        if (!all)
+            settings.allowPortForwardStreams?.let {
+                Group("Browser")
+                SwitchRow(
+                    "Allow port forwarding",
+                    "port-forwarding",
+                    it,
+                    "Lets the browser in Whaleshark open pages that programs on ${sessions.name.marked()} serve",
+                    enabled = enabled,
+                ) { on ->
+                    targets.save(SettingsChange(allowPortForwardStreams = on))
+                }
+            }
         if (all)
             OfEachComputer(
-                "Every computer has its own writer of titles, permissions, project trust and power setting"
+                "Every computer has its own writer of titles, permissions, project trust, port forwarding and power setting"
             )
         if (writer.presetSheet.open)
             PresetSheet(

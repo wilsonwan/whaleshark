@@ -25,7 +25,7 @@ import { AgentModels, agentsWithOtherModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
 import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";
-import type { AgentProcessRecorder } from "./agent-records.ts";
+import { agentRecordsFolder, type AgentProcessRecorder } from "./agent-records.ts";
 import { BrowserShares } from "./browser-shares.ts";
 import type { ClientRequester, Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
@@ -49,7 +49,9 @@ import { gitHubCloneWays } from "./forge-github-clone.ts";
 import { GitHubSignIn } from "./forge-github-sign-in.ts";
 import { GitHubTool, type GitHubToolOptions } from "./forge-github-tool.ts";
 import { SessionMoves } from "./git-move.ts";
+import { join } from "node:path";
 import { Images } from "./images.ts";
+import { listSessionPorts } from "./session-ports.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -1124,6 +1126,11 @@ function serverHandlers(
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
     "images.read": (params) => images.read(params),
+    "ports.list": async ({ session }) => {
+      const { path } = await gitTargets.workingFolder({ session });
+      const agents = join(parts.dataDir, agentRecordsFolder);
+      return { ports: await listSessionPorts({ folder: path, agents }) };
+    },
     "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),

@@ -30,14 +30,17 @@ sealed interface DecodeResult {
     /** A frame of [DATA_KIND]: its body, without the kind byte. */
     class Data(val body: ByteArray) : DecodeResult
 
+    /** A frame of a port stream: its body, without the kind byte. */
+    class Stream(val kind: Int, val body: ByteArray) : DecodeResult
+
     data class Failure(val error: StreamError) : DecodeResult
 }
 
 /**
  * Decodes one side of a stream: the preamble, then frames. Frames of a kind other than
- * [MESSAGE_KIND], and those of [DATA_KIND] unless [readsData], are skipped as their bytes arrive,
- * without being held. Call [next] until it returns null after every [push], so that at most one
- * incomplete frame is held.
+ * [MESSAGE_KIND], those of [DATA_KIND] unless [readsData] and those of port streams unless
+ * [readsStreams] are skipped as their bytes arrive, without being held. Call [next] until it
+ * returns null after every [push], so that at most one incomplete frame is held.
  *
  * A frame length below 1 or above [limit] fails as soon as its 4 bytes are read. After a failure,
  * [next] returns it again and nothing more is read.
@@ -47,6 +50,8 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
     var limit: Int = limit
 
     var readsData = false
+
+    var readsStreams = false
 
     private val pieces = ArrayDeque<ByteArray>()
     private var pieceOffset = 0
@@ -122,13 +127,21 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
                 kind = -1
                 bodyRead = 0
                 if (ended == MESSAGE_KIND) return DecodeResult.Message(body)
-                if (read(ended)) return DecodeResult.Data(body)
+                if (ended == DATA_KIND && readsData) return DecodeResult.Data(body)
+                if (read(ended)) return DecodeResult.Stream(ended, body)
             }
         }
         return null
     }
 
-    private fun read(kind: Int) = kind == MESSAGE_KIND || kind == DATA_KIND && readsData
+    private fun read(kind: Int) =
+        when (kind) {
+            MESSAGE_KIND -> true
+            DATA_KIND -> readsData
+            STREAM_CONTROL_KIND,
+            STREAM_DATA_KIND -> readsStreams
+            else -> false
+        }
 
     private fun collectBody(piece: ByteArray) {
         val current =

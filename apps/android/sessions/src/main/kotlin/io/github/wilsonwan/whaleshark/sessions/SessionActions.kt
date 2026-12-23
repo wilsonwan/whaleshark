@@ -49,6 +49,7 @@ import io.github.wilsonwan.whaleshark.protocol.listFiles
 import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
+import io.github.wilsonwan.whaleshark.protocol.listPorts
 import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
 import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
@@ -400,6 +401,10 @@ class SessionActions(
 
     suspend fun projectRemoval(connection: Connected, project: String) =
         withContext(dispatcher) { client.call(removalCall(project), writeOn = connection) }
+
+    /** The ports that programs of [session] listen on. */
+    suspend fun ports(connection: Connected, session: String) =
+        withContext(dispatcher) { client.call(listPorts(session), writeOn = connection) }
 
     suspend fun bases(connection: Connected, project: String) =
         withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }

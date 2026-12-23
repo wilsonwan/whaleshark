@@ -99,6 +99,7 @@ describe("compatibility", () => {
       "hub",
       "hub-mcp",
       "image-read",
+      "session-ports",
     ]);
   });
 

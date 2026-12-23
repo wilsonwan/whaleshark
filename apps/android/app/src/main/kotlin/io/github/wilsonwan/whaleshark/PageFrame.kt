@@ -37,7 +37,7 @@ private val headers =
         "Cache-Control" to "no-store",
     )
 
-private fun supported(): Boolean {
+internal fun supported(): Boolean {
     val version =
         try {
             WebView.getCurrentWebViewPackage()?.versionName
@@ -49,7 +49,7 @@ private fun supported(): Boolean {
 }
 
 /** Near the least that WebView takes. It never goes under the page's own smallest zoom. */
-private const val SMALLEST_ZOOM = 0.02f
+internal const val SMALLEST_ZOOM = 0.02f
 
 internal enum class PageStop {
     /** Android System WebView is too old. */

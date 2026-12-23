@@ -39,7 +39,7 @@ internal class ServerSettings(private val machine: MachineSessions) {
             machine.link.directory.snapshot.value.entities[EntityKey("settings", "machine")]?.data
                 as? EntityData.Settings
 
-    fun save(change: SettingsChange) {
+    fun save(change: SettingsChange, saved: () -> Unit = {}) {
         val connection = machine.connection
         val titleWriter = change.titleWriter != null
         if (connection == null) {
@@ -52,6 +52,7 @@ internal class ServerSettings(private val machine: MachineSessions) {
             try {
                 val result = machine.actions.write(connection) { changeSettings(change) }
                 report(result, titleWriter)
+                if (result is SessionResult.Success) saved()
             } finally {
                 saves--
             }

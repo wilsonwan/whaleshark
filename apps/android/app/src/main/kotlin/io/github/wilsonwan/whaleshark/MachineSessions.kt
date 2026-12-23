@@ -133,6 +133,12 @@ internal class MachineSessions(
     val dismissedPredictions = mutableStateMapOf<String, String>()
     var terminalDrawings: TerminalDrawings = connectBotDrawings
 
+    lateinit var browsers: Browsers
+
+    private val browserViews = mutableMapOf<String, SessionBrowser>()
+
+    fun browser(id: String) = browserViews.getOrPut(id) { SessionBrowser(this, id) }
+
     /** The terminal that each session's page showed last. */
     val shownTerminals = mutableMapOf<String, String>()
 
@@ -290,6 +296,7 @@ internal class MachineSessions(
         dictation.shutdown()
         setups.leave()
         showVisuals(null)
+        browserViews.values.forEach(SessionBrowser::close)
         scope.cancel()
     }
 }

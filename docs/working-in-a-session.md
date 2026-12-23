@@ -122,6 +122,25 @@ can share it or save it to the phone.
 **+** opens another terminal. The menu makes the text larger or smaller, and closes the terminal. If
 the connection is lost, the terminal goes on when it is back.
 
+## See a page on the phone
+
+When the agent builds a web page, you can look at it on the phone while its program runs on the
+computer.
+
+1. In the menu of the session, choose **Browser**. It lists the ports of the programs that the session
+   started. Press one, or type an address such as `localhost:5173`.
+2. The buttons below the page go back, go forward, load it again and show it as wide as on a desktop.
+3. If something is wrong, press the camera. A picture of the page goes into the message box, and you
+   write what to change.
+
+Only what comes from that one port loads. Fonts and scripts from the internet, other ports, pages with
+https, downloads and choosing a file do not work here. What the page stored on the phone is deleted
+when you close it. The browser needs Android 17. If the phone
+asks for it, update **Android System WebView** in the Play Store.
+
+The page comes through the connection that the app already has. **Allow port forwarding** in the
+settings of the computer turns this off.
+
 ## Worktrees
 
 A worktree is a second copy of your project, with its own branch in Git. Use one when two agents work

@@ -1,0 +1,234 @@
+package io.github.wilsonwan.whaleshark
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.connection.PageProblem
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SessionPort
+import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** How often the ports are looked up while the page with them is on the screen. */
+private val lookEvery = 3.seconds
+private const val JPEG_QUALITY = 85
+
+private fun Bitmap.encoded(): Pair<ByteArray, String> {
+    fun encode(format: Bitmap.CompressFormat, quality: Int) =
+        ByteArrayOutputStream().also { compress(format, quality, it) }.toByteArray()
+    val png = encode(Bitmap.CompressFormat.PNG, 100)
+    return if (png.size <= ProtocolLimits.MAX_IMAGE_BYTES) png to "png"
+    else encode(Bitmap.CompressFormat.JPEG, JPEG_QUALITY) to "jpg"
+}
+
+/** The browser of a session. Its page stays open while the person looks at something else. */
+internal class SessionBrowser(private val machine: MachineSessions, private val session: String) {
+    private val computer
+        get() = machine.name.marked()
+
+    /** The ports of the session's programs, or null until they were looked up. */
+    var ports by mutableStateOf<List<SessionPort>?>(null)
+        private set
+
+    /** Why there are no ports to choose from. */
+    var portsFailure by mutableStateOf<String?>(null)
+        private set
+
+    /** What is wrong with what the person asked for last. */
+    var notice by mutableStateOf<String?>(null)
+        private set
+
+    /** What this phone lacks to show pages at all, or null. */
+    val needs
+        get() = machine.browsers.needs
+
+    private class Page(val here: WebAddress.Here, val view: PageView)
+
+    private var page by mutableStateOf<Page?>(null)
+
+    var opening by mutableStateOf<WebAddress.Here?>(null)
+        private set
+
+    val view
+        get() = page?.view
+
+    var wide by mutableStateOf(false)
+        private set
+
+    /** Another address that the page wants to open. */
+    var leaving by mutableStateOf<WebAddress?>(null)
+
+    var drawing by mutableStateOf(false)
+        private set
+
+    val address: String?
+        get() {
+            val page = page ?: return opening?.shown
+            val now = webAddress(page.view.facts.address) as? WebAddress.Here
+            return (now ?: page.here).shown
+        }
+
+    fun tooOld(connection: Connected?) = connection != null && PORT_STREAMS !in connection.features
+
+    fun listsPorts(connection: Connected?) =
+        connection != null && SESSION_PORTS in connection.features
+
+    /** Whether the settings of the computer let its ports through. */
+    var allowed by mutableStateOf(allows())
+        private set
+
+    private fun allows() = machine.serverSettings.current?.allowPortForwardStreams != false
+
+    /** Runs while the browser is on the screen. */
+    suspend fun follow(connection: Connected?): Unit = coroutineScope {
+        if (needs != null) return@coroutineScope
+        launch { machine.link.directory.snapshot.collect { allowed = allows() } }
+        if (connection == null) return@coroutineScope
+        if (view?.facts?.problem == PageProblem.AWAY) reload()
+        if (!listsPorts(connection)) return@coroutineScope
+        snapshotFlow { page == null && opening == null && allowed }
+            .collectLatest { choosing ->
+                while (choosing) {
+                    look(connection)
+                    delay(lookEvery)
+                }
+            }
+    }
+
+    private suspend fun look(connection: Connected) {
+        when (val found = machine.actions.ports(connection, session)) {
+            is SessionResult.Success -> {
+                ports = found.value
+                portsFailure = null
+            }
+            is SessionResult.Failure -> portsFailure = found.message.marked()
+        }
+    }
+
+    fun go(text: String) {
+        notice = null
+        when (val asked = webAddress(text)) {
+            is WebAddress.Here -> open(asked)
+            WebAddress.Encrypted -> notice = "Pages with https do not open here. Try http."
+            is WebAddress.Web -> notice = "Only pages of programs on $computer open here."
+            WebAddress.Unreadable -> notice = "Type a port, or an address such as localhost:3000."
+        }
+    }
+
+    fun open(here: WebAddress.Here) {
+        notice = null
+        leaving = null
+        val page = page
+        if (page?.here?.origin == here.origin && !page.view.facts.ended) {
+            page.view.load(here.url)
+            return
+        }
+        this.page = null
+        opening = here
+        machine.scope.launch { begin(here) }
+    }
+
+    private suspend fun begin(here: WebAddress.Here) {
+        val browsers = machine.browsers
+        val made =
+            browsers.open(
+                here.origin,
+                { machine.link.openPort(online(), session, here.origin.port) },
+                { url -> leave(here, url) },
+                { page = null },
+            )
+        if (opening !== here) {
+            made?.let(browsers::close)
+            return
+        }
+        opening = null
+        if (made == null) {
+            notice = "Update Android System WebView on this phone to see pages."
+            return
+        }
+        page = Page(here, made)
+        if (wide) made.wide(true)
+        made.load(here.url)
+    }
+
+    private fun online() = machine.connection ?: throw NotConnectedException()
+
+    private fun leave(from: WebAddress.Here, url: String) {
+        if (page?.here !== from) return
+        leaving = webAddress(url).takeUnless { it == WebAddress.Unreadable }
+    }
+
+    fun reload() {
+        val page = page ?: return
+        leaving = null
+        if (page.view.facts.ended) open(page.here) else page.view.reload()
+    }
+
+    fun widen() {
+        wide = !wide
+        view?.wide(wide)
+    }
+
+    /** Lets the computer pass on its ports, and then loads the page. */
+    fun allow() {
+        val writer = machine.serverSettings
+        writer.save(SettingsChange(allowPortForwardStreams = true)) { reload() }
+    }
+
+    fun close() {
+        opening = null
+        leaving = null
+        notice = null
+        ports = null
+        val view = view ?: return
+        page = null
+        machine.browsers.close(view)
+    }
+
+    /** Puts a picture of the page into the message box and calls [placed]. */
+    fun picture(placed: () -> Unit) {
+        val shot = view?.picture() ?: return
+        val name =
+            address.orEmpty().substringBefore('?').substringBefore('#').map {
+                if (it.isLetterOrDigit()) it else '-'
+            }
+        drawing = true
+        notice = null
+        machine.scope.launch {
+            val (bytes, type) = withContext(machine.worker) { shot.encoded() }
+            drawing = false
+            val input = machine.composer?.takeIf { machine.selected.value == session }?.input
+            val target = input?.attachmentTarget()
+            if (target == null) {
+                notice = "The message box takes no picture now. Try again in a moment."
+                return@launch
+            }
+            val file =
+                PickedFile(
+                    name.joinToString("").trim('-').take(LONGEST_NAME) + ".$type",
+                    bytes.size.toLong(),
+                    image = true,
+                ) {
+                    ByteArrayInputStream(bytes)
+                }
+            input.attach(target, listOf(file), emptyList())
+            placed()
+        }
+    }
+}
+
+private const val LONGEST_NAME = 60

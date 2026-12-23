@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
+import io.github.wilsonwan.whaleshark.protocol.PortStream
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionMethod
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
@@ -34,6 +35,13 @@ interface MachineLink {
 
     suspend fun upload(connection: MachineState.Connected, upload: Upload): JsonObject
 
+    /** Throws as [MachineConnection.openPort] does. */
+    suspend fun openPort(
+        connection: MachineState.Connected,
+        session: String,
+        port: Int,
+    ): PortStream = throw NotConnectedException()
+
     suspend fun call(method: String, params: JsonObject): JsonObject
 
     suspend fun callOn(
@@ -54,6 +62,12 @@ class ConnectionLink(private val machine: MachineConnection) : MachineLink {
 
     override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
         machine.upload(connection, upload)
+
+    override suspend fun openPort(
+        connection: MachineState.Connected,
+        session: String,
+        port: Int,
+    ) = machine.openPort(connection, session, port)
 
     override suspend fun call(method: String, params: JsonObject) = machine.call(method, params)
 

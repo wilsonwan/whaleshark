@@ -133,6 +133,7 @@ describe("hello and ping", () => {
         "hub",
         "hub-mcp",
         "image-read",
+        "session-ports",
       ],
       app: { name: "whaleshark-server", version },
     };

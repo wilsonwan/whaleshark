@@ -3,6 +3,7 @@ import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
 import { hubFeature, hubMcpFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
+import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 
@@ -80,6 +81,8 @@ export const androidAppName = "whaleshark-android";
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
  * `hub-mcp`: it runs MCP servers for the others as the hub, and uses the ones of its hub.
  * `image-read`: it gives images of messages, files and changes with `images.read`.
+ * `session-ports`: it lists the ports of a session's programs with `ports.list`, and a stream reaches
+ * programs that listen on `::1` only.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -111,6 +114,7 @@ export const serverFeatures: readonly string[] = [
   hubFeature,
   hubMcpFeature,
   imageReadFeature,
+  sessionPortsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

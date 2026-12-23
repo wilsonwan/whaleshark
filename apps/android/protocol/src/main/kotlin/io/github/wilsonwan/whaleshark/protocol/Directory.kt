@@ -130,6 +130,8 @@ sealed interface EntityData {
         val keepAwake: Boolean? = null,
         val worktreeSweep: Boolean? = null,
         val worktreeIdleDays: Int? = null,
+        /** Null for a server that forwards no ports. */
+        val allowPortForwardStreams: Boolean? = null,
         val agentPreferences: Map<String, AgentPreference>? = null,
         /**
          * The settings with a value for this computer only, among those that follow the person.
@@ -303,6 +305,8 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
                     keepAwake = data.optional("keepAwake", ::readBoolean),
                     worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
+                    allowPortForwardStreams =
+                        data.optional("allowPortForwardStreams", ::readBoolean),
                     worktreeIdleDays =
                         data.optional("worktreeIdleDays") { value, path ->
                             readCount(value, path)

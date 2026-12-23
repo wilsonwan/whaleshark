@@ -20,6 +20,7 @@ kotlinx-serialization = "1.13.0"
 kotlinx-coroutines = "1.11.0"
 sshlib = "0.6.16"
 termlib = "0.4.0"
+webkit = "1.18.0"
 tink = "1.24.0"
 sshd = "2.21.0"
 bouncycastle = "1.87"
@@ -44,6 +45,7 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
 sshlib = { module = "org.connectbot.sshlib:sshlib", version.ref = "sshlib" }
 termlib = { module = "org.connectbot:termlib", version.ref = "termlib" }
+webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 tink = { module = "com.google.crypto.tink:tink", version.ref = "tink" }
 sshd-core = { module = "org.apache.sshd:sshd-core", version.ref = "sshd" }
 bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }

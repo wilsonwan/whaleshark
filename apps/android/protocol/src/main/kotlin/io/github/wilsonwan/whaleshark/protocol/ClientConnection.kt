@@ -125,6 +125,8 @@ class ClientConnection(
     private val write: (ByteArray) -> Unit,
     appVersion: String,
     features: List<String> = emptyList(),
+    /** Hears the frames of its streams once both hellos announced [PORT_STREAMS]. */
+    private val ports: PortStreams? = null,
 ) {
     private val lock = Any()
     private val hello =
@@ -297,6 +299,12 @@ class ClientConnection(
                             ?: return protocolErrorLocked("a data frame is invalid")
                     terminalOutput(output)
                 }
+                is DecodeResult.Stream -> {
+                    val frame =
+                        readStreamFrame(result.kind, result.body)
+                            ?: return protocolErrorLocked("a stream frame is invalid");
+                    { ports?.receive(frame) }
+                }
                 is DecodeResult.Message ->
                     when (val parsed = parseMessage(result.body)) {
                         is ParsedMessage.UnknownType -> continue
@@ -345,8 +353,9 @@ class ClientConnection(
                 return end(ConnectionEnd.Incompatible(message))
             }
             decoder?.limit = ProtocolLimits.MAX_FRAME_LENGTH
-            mutableState.value =
-                ConnectionState.Open(message, featuresInUse(hello.features, message.features))
+            val features = featuresInUse(hello.features, message.features)
+            decoder?.readsStreams = ports != null && PORT_STREAMS in features
+            mutableState.value = ConnectionState.Open(message, features)
             return null
         }
         return when (message) {
@@ -456,6 +465,7 @@ class ClientConnection(
         val failed = waiting.values.toList()
         waiting.clear()
         return {
+            ports?.close()
             failed.forEach {
                 it.continuation.resumeWithException(CallException(CallFailure.Ended(end)))
             }

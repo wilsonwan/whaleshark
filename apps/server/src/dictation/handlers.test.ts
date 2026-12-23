@@ -54,6 +54,7 @@ describe("the dictation methods", () => {
         "hub",
         "hub-mcp",
         "image-read",
+        "session-ports",
       ],
     });
   });

@@ -4611,6 +4611,17 @@ const noLinks = { pulls: [], issues: [], stacks: [] };
 const imageVersion = "66306-1204-68-1734950400000000000";
 const imageData =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+const portExamples = {
+  "ports.list": {
+    params: [{ session: sessionId }],
+    result: [
+      {
+        ports: [{ port: 5173, program: "vite" }, { port: 8000 }],
+      },
+      { ports: [] },
+    ],
+  },
+};
 const imageExamples = {
   "images.read": {
     params: [
@@ -5428,6 +5439,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       requests(name as MethodName, 9200 + index * 10, examples.params),
     ),
     ...requests("images.read", 9400, imageExamples["images.read"].params),
+    ...requests("ports.list", 9450, portExamples["ports.list"].params),
     ...requests("forge.account", 1700, forgeAccount.params),
     ...Object.entries(forgeSignInExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1710 + index * 10, examples.params),
@@ -5592,6 +5604,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       replies(9200 + index * 10, result),
     ),
     ...replies(9400, imageExamples["images.read"].result),
+    ...replies(9450, portExamples["ports.list"].result),
     refusal(
       1831,
       "same_branch",
@@ -6621,6 +6634,7 @@ export const methodExamples: Record<
   "pullRequests.publish": pullPublish,
   ...linkExamples,
   ...imageExamples,
+  ...portExamples,
   "forge.account": forgeAccount,
   ...forgeSignInExamples,
   ...forgeExamples,

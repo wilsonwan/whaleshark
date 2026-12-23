@@ -488,6 +488,7 @@ class SessionExamplesTest {
                     else -> findFiles(target, p.str("query"))
                 }
             }
+            "ports.list" -> listPorts(session())
             "images.read" -> {
                 val source = p.obj("source")
                 val of = source.str("session")
@@ -786,6 +787,7 @@ class SessionExamplesTest {
                 "files.search",
                 "files.find",
                 "images.read",
+                "ports.list",
                 "agents.models",
                 "projects.setTrust",
                 "projects.setSecret",
@@ -1137,6 +1139,10 @@ class SessionExamplesTest {
                             }
                             continue
                         }
+                        if (method == SessionMethods.listPorts) {
+                            compareFields(raw["ports"], result)
+                            continue
+                        }
                         if (method == SessionMethods.pages) {
                             compareFields(raw["pages"], result)
                             continue
@@ -1475,6 +1481,7 @@ private val changeKeys =
         "keepAwake",
         "worktreeSweep",
         "worktreeIdleDays",
+        "allowPortForwardStreams",
         "scope",
     )
 
@@ -1517,6 +1524,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         keepAwake = flag("keepAwake"),
         worktreeSweep = flag("worktreeSweep"),
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
+        allowPortForwardStreams = flag("allowPortForwardStreams"),
         scope = text("scope")?.let { wire -> SettingsScope.entries.first { it.wire == wire } },
     )
 }
