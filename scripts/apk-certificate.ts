@@ -39,7 +39,7 @@ interface Result {
 
 type Run = (command: string, args: string[], options: { maxBuffer: number }) => Result;
 
-function buildTool(home: string | undefined, name: "apksigner" | "aapt2") {
+export function buildTool(home: string | undefined, name: "apksigner" | "aapt2" | "dexdump") {
   if (!home) throw new Error("ANDROID_HOME is not set.");
   const catalog = readBounded("apps/android/gradle/libs.versions.toml", versionsLimit);
   const version = readVersions(catalog.toString()).get("android-buildTools");

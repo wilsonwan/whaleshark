@@ -1,10 +1,16 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Resources
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -103,6 +109,35 @@ class SettingsScreenTest : ShellFixture() {
         awaitTag("licence-text")
         tag("licence-text").assertTextContains("Apache License", substring = true)
         text("io.ktor:ktor-io-jvm").assertExists()
+    }
+
+    @Test
+    fun anAppWithoutItsLicencesSaysSo() {
+        val withoutFiles =
+            object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+                override fun getApplicationContext() = this
+
+                override fun getAssets() = Resources.getSystem().assets
+            }
+        var page by mutableStateOf(LICENCES)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme {
+                    CompositionLocalProvider(LocalContext provides withoutFiles) {
+                        if (page == LICENCES) LicencesPage({}, {}) else LicencePage("Ktor", {})
+                    }
+                }
+            }
+        }
+        for (each in listOf(LICENCES, LICENCE)) {
+            compose.runOnIdle { page = each }
+            compose.waitUntil(10_000) {
+                compose
+                    .onAllNodesWithText("The licences are missing from this app.", substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+        }
     }
 
     @Test
