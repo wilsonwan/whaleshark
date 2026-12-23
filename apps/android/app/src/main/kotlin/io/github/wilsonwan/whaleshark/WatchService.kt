@@ -10,6 +10,9 @@ import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 import io.github.wilsonwan.whaleshark.connection.MachineConnections
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.hub.SeenNotices
+import io.github.wilsonwan.whaleshark.protocol.SessionNotice
+import io.github.wilsonwan.whaleshark.watch.NoticeDelivery
 import io.github.wilsonwan.whaleshark.watch.Watch
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -57,7 +60,10 @@ internal class WatchOwner(
         ContextCompat.startForegroundService(app, Intent(app, WatchService::class.java))
     },
 ) {
-    val notices = Notices(app, { asks }) { app.lock.hidesText }
+    val notices = Notices(app, { asks }, elapsed) { app.lock.hidesText }
+
+    /** The notices this phone had, while a hub brings it the same ones. */
+    var alsoFromHub: () -> SeenNotices? = { null }
     val opening = MutableStateFlow<Opening?>(null)
     val explain = MutableStateFlow(false)
     private val asks
@@ -111,6 +117,7 @@ internal class WatchOwner(
         if (next == setup) return
         setup = next
         scope.launch(io) { files.await().save(next) }
+        if (!next.asks) notices.hideTexts()
         refresh()
     }
 
@@ -169,15 +176,29 @@ internal class WatchOwner(
         var previous: MachineState? = null
         val feed =
             NoticeFeed(own, stream, ::refresh, elapsed) { n, mode ->
-                val directory = stream.directory.snapshot.value
-                val book = checkNotNull(machine.sessions).automations
-                val name = book.name(n.subject.id)
-                if (n.subject.automation && name == null)
-                    own.launch {
-                        book.learnName(n.subject.id)?.let { notices.named(id, n.subject.id, it) }
+                val computer = machines.value.orEmpty().find { it.entry.id == id }?.serverId
+                val seen = alsoFromHub()
+                if (computer == null || seen == null) show(n, mode)
+                else if (seen.has(computer, n.subject, n.id) && !shown(n)) false
+                else
+                    show(n, mode).also { missing ->
+                        val told = mode != NoticeDelivery.SKIP || visible
+                        if (told && !missing) seen.saw(computer, n.subject, n.id)
                     }
-                notices.show(id, shownName(connection.name), directory, n, mode, onScreen, name)
             }
+
+        private fun shown(n: SessionNotice) = notices.shows(NoticeDestination(id, n.subject), n.id)
+
+        private fun show(n: SessionNotice, mode: NoticeDelivery): Boolean {
+            val directory = stream.directory.snapshot.value
+            val book = checkNotNull(machine.sessions).automations
+            val name = book.name(n.subject.id)
+            if (n.subject.automation && name == null)
+                own.launch {
+                    book.learnName(n.subject.id)?.let { notices.named(id, n.subject.id, it) }
+                }
+            return notices.show(id, shownName(connection.name), directory, n, mode, onScreen, name)
+        }
 
         fun observe() {
             own.launch {
@@ -235,7 +256,7 @@ internal class WatchOwner(
                 is MachineState.NeedsPerson,
                 is MachineState.Incompatible,
                 is MachineState.NotInstalled -> {
-                    if (watch.active && running && allowed)
+                    if (watch.active && !watch.reaching && running && allowed)
                         notices.stopped(id, connection.name, state.status(wall()).words)
                     watch.clear()
                 }
@@ -265,12 +286,45 @@ internal class WatchOwner(
             }
         }
         notices.retain(current.keys - retired)
+        for (machine in current.values) machine.serverId?.let {
+            notices.belong(it, machine.entry.id)
+        }
         for ((id, machine) in current) {
             if (id in links) continue
             val link = Link(machine)
             links[id] = link
             link.observe()
         }
+    }
+
+    fun isOnScreen(target: NoticeDestination) = target == onScreen
+
+    /** What the phone last heard from [machine] itself, while it is connected there. */
+    fun heard(machine: String) =
+        links[machine]
+            ?.stream
+            ?.takeIf { it.state.value is MachineState.Connected }
+            ?.directory
+            ?.snapshot
+            ?.value
+            ?.cursor
+
+    /**
+     * Connects to [machine] for a request that the hub told of, so that the notice gets its
+     * buttons. It gives up soon, as the notice is there without them too.
+     */
+    fun reach(machine: String) {
+        val link = links[machine] ?: return
+        if (paused || !asks || lock.hidesText) return
+        if (link.stream.state.value is MachineState.Connected) return
+        link.watch.reach(elapsed())
+        connections().start(link.connection)
+        refresh()
+    }
+
+    /** Returns once [reach] has led to a connection or to nothing. */
+    suspend fun reached(machine: String) {
+        while (links[machine]?.watch?.reaching == true) delay(500)
     }
 
     fun visibility(shown: Boolean) {
@@ -356,7 +410,7 @@ internal class WatchOwner(
             if (running) end()
         } else if (running && !restoring) {
             connections().watch(held.mapTo(mutableSetOf()) { it.connection })
-            persist(active.associate { it.id to it.watch.outage })
+            persist(active.filter { !it.watch.reaching }.associate { it.id to it.watch.outage })
             val latest = describe(held)
             if (latest != info) {
                 if (now - lastUpdate >= 5000) {

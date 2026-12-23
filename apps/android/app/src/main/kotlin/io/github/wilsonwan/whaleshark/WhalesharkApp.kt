@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.Phones
@@ -56,6 +57,8 @@ open class WhalesharkApp : Application() {
     internal lateinit var captures: Deferred<File>
     internal lateinit var shell: Shell
     internal lateinit var watch: WatchOwner
+    internal lateinit var hub: HubOwner
+    internal val quietLine by lazy { machines.quietLine(listOf(Hub.FEATURE)) }
     internal lateinit var shared: SharedSettings
     internal lateinit var phone: PhoneSettings
     internal lateinit var reading: ReadingSettings
@@ -124,6 +127,8 @@ open class WhalesharkApp : Application() {
 
     internal open fun createWatch(scope: CoroutineScope) =
         WatchOwner(this, scope, { machines.connections })
+
+    internal open fun createHub(scope: CoroutineScope) = hubOwner(scope)
 
     internal open fun createMachines(prompts: PromptQueue) =
         Machines(this, prompts, visuals = drawing)
@@ -211,10 +216,13 @@ open class WhalesharkApp : Application() {
             )
         others.follow(scope, shell.machines)
         watch = createWatch(scope)
+        hub = createHub(scope)
         machines.onVisibility = {
             visible.value = it
             watch.visibility(it)
+            hub.visibility(it)
         }
+        machines.onNetworkChange = { scope.launch { hub.networkChanged() } }
         scope.launch {
             drafts.load()
             launch { drafts.keep() }
@@ -228,6 +236,7 @@ open class WhalesharkApp : Application() {
             reading.load()
             voice.load()
             shared.followAll(scope, shell.machines)
+            hub.load()
         }
         scope.launch { lock.load() }
         Shortcuts(this).follow(scope, shell.machines, lock.settings)
@@ -452,9 +461,12 @@ internal class Shell(
     fun computer(connection: String) = seen[connection]?.server ?: connection
 
     private fun keepServers() {
-        val held = settleServers(entries.map { ServerAt(it.id, seen[it.id]?.server, told[it.id]) })
+        val listed = entries.map { it.id }
+        val held = settleServers(listed.map { ServerAt(it, seen[it]?.server, told[it]) })
         val before = seen
-        val after = before.mapValues { (id, identity) -> identity.copy(server = held[id]) }
+        val after = before.mapValues { (id, identity) ->
+            if (id in listed) identity.copy(server = held[id]) else identity
+        }
         if (after == before) return
         for ((id, identity) in after) {
             val server = identity.server ?: continue

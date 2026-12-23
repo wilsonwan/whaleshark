@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
     internal fun refreshNotifications() {
         notifications = readNotifications()
         watch.refresh()
+        (application as WhalesharkApp).hub.refresh()
     }
 
     override fun onUserLeaveHint() {

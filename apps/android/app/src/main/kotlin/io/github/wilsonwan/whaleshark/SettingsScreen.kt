@@ -97,6 +97,13 @@ internal val settingsEntries =
             LineIcons.gitBranch,
             "branch names prefix kind of work semantic your own rules custom instructions fetch first before creating newest cleanup clean up suggest propose remove merged automatically by itself folder",
         ),
+        SettingsEntry(
+            "hub",
+            "Hub",
+            "Agents",
+            LineIcons.router,
+            "notices notifications while closed asleep always on computer collects background",
+        ),
         SettingsEntry("mcp", "MCP servers", "Agents", LineIcons.plug, "tools servers"),
         SettingsEntry(
             "about",

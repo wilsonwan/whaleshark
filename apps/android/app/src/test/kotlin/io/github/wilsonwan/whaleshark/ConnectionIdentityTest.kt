@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
@@ -17,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 private const val SERVER = "11111111-1111-4111-8111-111111111111"
@@ -124,6 +126,30 @@ class ConnectionIdentityTest : ShellFixture() {
             edit.isCompleted
         }
         assertEquals(mapOf("m" to "m"), computers())
+    }
+
+    @Test
+    fun theServersIdOutlivesTheAppWhileItsConnectionIsOff() = runTest {
+        file().writeText("""{"m":{"name":"Studio","server":"$SERVER"}}""")
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+            .write(listOf(entry("m", "office")))
+        val off = FakeMachine(backgroundScope)
+        app.sessions = { connection, project ->
+            MachineSessions(
+                off,
+                connection.entry.name,
+                CoroutineScope(backgroundScope.coroutineContext + Dispatchers.Main.immediate),
+                project,
+                clock = testScheduler.timeSource,
+            )
+        }
+        val next = ScriptedApp().also { it.restartWith(app) }
+        compose.waitUntil(10000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            next.shell.machines.value != null
+        }
+        assertEquals(SERVER, next.shell.machines.value!!.single().serverId)
+        next.onTerminate()
     }
 
     @Test

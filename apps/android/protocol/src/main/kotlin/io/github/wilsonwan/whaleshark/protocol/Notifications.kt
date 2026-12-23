@@ -30,12 +30,12 @@ data class StandingNotifications(val epoch: String, val notifications: List<Sess
 
 private val causePattern = Regex("[a-z]+(?:-[a-z]+)*")
 
-private fun Fields.noticeId() =
+internal fun Fields.noticeId() =
     string("id").also {
         if (!requestId.matches(it)) invalid(at("id"), "invalid notification or request id")
     }
 
-private fun Fields.subject(): NoticeSubject {
+internal fun Fields.subject(): NoticeSubject {
     if ("schedule" !in json) return NoticeSubject(text("session", Limits.MAX_ENTITY_ID_LENGTH))
     presentIf("session", false)
     val id = string("schedule")
@@ -43,7 +43,7 @@ private fun Fields.subject(): NoticeSubject {
     return NoticeSubject(id, automation = true)
 }
 
-private fun readNotice(f: Fields): SessionNotice {
+internal fun readNotice(f: Fields): SessionNotice {
     val cause = f.text("cause", 64)
     if (!causePattern.matches(cause)) invalid(f.at("cause"), "invalid cause")
     f.required("request")

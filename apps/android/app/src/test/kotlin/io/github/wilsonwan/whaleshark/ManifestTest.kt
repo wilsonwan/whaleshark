@@ -45,6 +45,8 @@ class ManifestTest {
                 "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
                 "android.permission.POST_NOTIFICATIONS",
                 "android.permission.POST_PROMOTED_NOTIFICATIONS",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
+                "android.permission.WAKE_LOCK",
                 "android.permission.USE_BIOMETRIC",
                 "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
                 "android.permission.CAMERA",
@@ -74,10 +76,13 @@ class ManifestTest {
         assertEquals("activity", component("TapActivity").tagName)
         assertEquals("receiver", component("NoticeDismissed").tagName)
         assertEquals("receiver", component("InstallResult").tagName)
+        assertEquals("receiver", component("HubWake").tagName)
         val purposes =
             mapOf(
                 "WatchService" to
                     "Keeps the SSH connections to the user's own computers open while an agent session runs there, to notify the user when it needs them or finishes.",
+                "HubService" to
+                    "Keeps one quiet SSH connection to a computer of the user's own that the user chose for it, to notify the user when a session on any of their computers needs them or finishes.",
                 "SignInService" to
                     "Keeps the SSH connection to the user's own computer open while the user enters a one-time code for it in a browser.",
             )

@@ -59,6 +59,9 @@ private const val ADD_LISTED = "add/"
 /** The page between sending the first message and the conversation. */
 private const val STARTING = "starting"
 
+private const val NO_WAY_THERE =
+    "This phone has no connection to that computer. Add one under Connections to open the session."
+
 internal fun replacementSession(
     route: String,
     stack: List<String>,
@@ -247,8 +250,12 @@ internal fun ShellScreen(shell: Shell) {
             val all = machines ?: return@LaunchedEffect
             if (!watch.opening.compareAndSet(request, null)) return@LaunchedEffect
             val target = request.target
-            val machine = all.find { it.entry.id == target?.machine }
-            if (machine != null && target?.subject?.automation == true) {
+            val machine =
+                target?.machine?.let { id ->
+                    all.find { it.entry.id == id } ?: all.find { it.serverId == id }
+                }
+            if (target != null && machine == null) shell.message.value = NO_WAY_THERE
+            if (machine != null && target.subject.automation) {
                 currentMachine?.sessions?.visuals?.closeFull()
                 show()
                 sheet.open = false
@@ -712,6 +719,9 @@ internal fun ShellScreen(shell: Shell) {
                                         SharedLine((activity.application as WhalesharkApp).sharing)
                                     if (activity != null)
                                         UpdateLine((activity.application as WhalesharkApp).updates)
+                                    app?.hub?.let { hub ->
+                                        HubLine(hub) { show("settings", "hub") }
+                                    }
                                     if (activity != null)
                                         RefusalLine(activity.watch) { event ->
                                             refusal = event
@@ -1003,6 +1013,7 @@ internal fun ShellScreen(shell: Shell) {
                                         show("settings", "connections", "$ADD_LISTED${it.id}")
                                     }
                                 },
+                                app?.hub,
                                 {
                                     NotificationScreen(
                                         checkNotNull(activity),
@@ -1464,11 +1475,13 @@ private fun SettingsPage(
     show: (String) -> Unit,
     edited: () -> Unit,
     connections: @Composable (back: (() -> Unit)?) -> Unit,
+    hub: HubOwner?,
     notifications: @Composable () -> Unit,
 ) {
     when (page) {
         "notifications" -> notifications()
         "connections" -> connections(back)
+        "hub" -> hub?.let { owner -> HubPage(owner, machines, back, open) { connect(it.entry) } }
         "key" -> PhoneKeyScreen(shell.keys, back)
         "appearance" -> AppearancePage(back)
         "new-sessions" -> NewSessionsPage(machine, machines, pick, back)

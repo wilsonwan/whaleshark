@@ -34,3 +34,5 @@ include(":forge")
 include(":saved")
 
 include(":computers")
+
+include(":hub")

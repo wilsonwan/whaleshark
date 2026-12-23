@@ -75,6 +75,13 @@ internal constructor(
         }
     }
 
+    /** Starts [connection] also while the app is hidden. Then only [watch] or [keep] holds it. */
+    @Synchronized
+    fun start(connection: MachineConnection) {
+        held.values.find { it.connection === connection }?.closed = false
+        connection.start()
+    }
+
     private fun hiddenTooLong() = !visible && (elapsed?.invoke() ?: 0L) >= deadline
 
     private val held = HashMap<String, Held>()

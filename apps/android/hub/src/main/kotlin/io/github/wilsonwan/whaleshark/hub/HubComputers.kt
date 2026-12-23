@@ -1,0 +1,307 @@
+package io.github.wilsonwan.whaleshark.hub
+
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.ConnectionEndedException
+import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.connection.cutMessage
+import io.github.wilsonwan.whaleshark.connection.serverText
+import io.github.wilsonwan.whaleshark.protocol.CallException
+import io.github.wilsonwan.whaleshark.protocol.CallFailure
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Hub
+import io.github.wilsonwan.whaleshark.protocol.HubAdmission
+import io.github.wilsonwan.whaleshark.protocol.HubLink
+import io.github.wilsonwan.whaleshark.protocol.HubState
+import io.github.wilsonwan.whaleshark.protocol.ListedAddress
+import io.github.wilsonwan.whaleshark.protocol.ListedKey
+import io.github.wilsonwan.whaleshark.protocol.NamedComputer
+import io.github.wilsonwan.whaleshark.protocol.SessionCall
+import io.github.wilsonwan.whaleshark.sessions.MachineLink
+import java.util.Base64
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+
+private const val MAX_WAY = 8
+
+/** How this phone reaches a computer: the address in use first, and the keys it pinned there. */
+class WayThere(val addresses: List<Address>, val hostKeys: List<HostKey>)
+
+/** A connection of this phone. */
+class OwnComputer(
+    val connection: String,
+    /** The id of the server there. Null while the phone does not know it. */
+    val computer: String?,
+    val name: String,
+    val server: MachineLink,
+    val way: suspend () -> WayThere,
+)
+
+/** Why a computer could not join, and a command that helps. */
+data class JoinProblem(val message: String, val command: String? = null)
+
+/** What the open connections tell of the hub, by the computers' ids. */
+data class HubPicture(
+    val states: Map<String, HubState> = emptyMap(),
+    /** The connected computers whose server knows no hub. */
+    val old: Set<String> = emptySet(),
+    val joining: Set<String> = emptySet(),
+    val problems: Map<String, JoinProblem> = emptyMap(),
+)
+
+/**
+ * Joins the computers this phone is connected to with the hub that is used on this phone. Use it on
+ * one thread, which [scope] runs on too.
+ */
+class HubComputers(private val scope: CoroutineScope, private val choice: HubChoice) {
+    private val open = linkedMapOf<String, Followed>()
+    private val mutablePicture = MutableStateFlow(HubPicture())
+    val picture: StateFlow<HubPicture> = mutablePicture.asStateFlow()
+    private var joining = emptySet<String>()
+    private var problems = emptyMap<String, JoinProblem>()
+
+    /** The two connections that each computer was last joined over. */
+    private val tried = mutableMapOf<String, Pair<MachineState, MachineState>>()
+
+    init {
+        scope.launch { choice.state.drop(1).collect { look() } }
+    }
+
+    fun update(own: List<OwnComputer>) {
+        val now = own.associateBy { it.connection }
+        for ((id, one) in open.toMap()) {
+            val next = now[id]
+            if (next?.server !== one.own.server) {
+                one.close()
+                open -= id
+            } else one.own = next
+        }
+        for ((id, one) in now) if (id !in open) open[id] = Followed(one).also { it.start() }
+        look()
+    }
+
+    private fun talking() =
+        open.values
+            .filter { it.state != null && it.own.computer != null }
+            .associateBy { checkNotNull(it.own.computer) }
+
+    private fun publish() {
+        mutablePicture.value =
+            HubPicture(
+                talking().mapValues { checkNotNull(it.value.state) },
+                open.values.filter { it.old }.mapNotNull { it.own.computer }.toSet(),
+                joining,
+                problems,
+            )
+    }
+
+    private fun look() {
+        val talking = talking()
+        cleaned(talking)
+        val hub = choice.state.value.used
+        if (hub == null) {
+            problems = emptyMap()
+            tried.clear()
+        } else talking[hub]?.let { joinAll(it, hub, talking - hub) }
+        publish()
+    }
+
+    /** A computer that heard of the change has cleaned up. */
+    private fun cleaned(talking: Map<String, Followed>) {
+        val used = choice.state.value.used
+        val left = choice.left.value
+        val still = left.filter { one ->
+            val state = talking[one.computer]?.state
+            state == null || state.hub != used
+        }
+        if (still.size != left.size) choice.leave(still)
+    }
+
+    private fun joinAll(hub: Followed, id: String, others: Map<String, Followed>) {
+        val state = checkNotNull(hub.state)
+        val members = state.members ?: return
+        choice.removed = state.removed
+        for ((computer, one) in others) {
+            val theirs = checkNotNull(one.state)
+            if (theirs.hub != id || state.removed.any { it.computer == computer }) continue
+            val link = theirs.link
+            val joined = members.any { it.computer == computer && it.key == link?.key }
+            if (joined && link?.state == HubLink.REACHED) {
+                tried -= computer
+                problems = problems - computer
+                continue
+            }
+            val pair = checkNotNull(hub.connected) to checkNotNull(one.connected)
+            if (computer in joining || tried[computer] == pair) continue
+            tried[computer] = pair
+            join(computer, again = false)
+        }
+    }
+
+    /** Joins a computer now. [again] brings back one that the person had removed. */
+    fun join(computer: String, again: Boolean) {
+        if (computer in joining) return
+        joining = joining + computer
+        problems = problems - computer
+        publish()
+        scope.launch {
+            val problem = tryToJoin(computer, again)
+            joining = joining - computer
+            if (problem != null) problems = problems + (computer to problem)
+            look()
+        }
+    }
+
+    private suspend fun tryToJoin(computer: String, again: Boolean): JoinProblem? {
+        val id = choice.state.value.used ?: return null
+        val hub = talking()[id] ?: return null
+        val one = talking()[computer] ?: return null
+        return try {
+            val key = one.request(Hub.key(id))
+            val name = NamedComputer(computer, Hub.nameOf(one.own.name))
+            when (val admission = hub.request(Hub.admit(name, key, again))) {
+                HubAdmission.Removed -> null
+                is HubAdmission.Failed -> JoinProblem(admission.message, admission.command)
+                is HubAdmission.Admitted -> {
+                    val way = hub.own.way()
+                    if (way.hostKeys.isEmpty()) return JoinProblem(NO_KEY)
+                    one.request(Hub.join(id, admission.user, addresses(way, admission), keys(way)))
+                    null
+                }
+            }
+        } catch (_: NotConnectedException) {
+            null
+        } catch (_: ConnectionEndedException) {
+            null
+        } catch (e: CallException) {
+            when (val failure = e.failure) {
+                is CallFailure.Server -> JoinProblem(cutMessage(serverText(failure.error.message)))
+                is CallFailure.Ended -> null
+                else -> JoinProblem(UNREADABLE)
+            }
+        }
+    }
+
+    private fun addresses(way: WayThere, admission: HubAdmission.Admitted) =
+        (way.addresses
+                .filter { ListedAddress.isHost(it.host) }
+                .map { ListedAddress(it.host, it.port) } + admission.addresses)
+            .distinct()
+            .take(MAX_WAY)
+
+    private fun keys(way: WayThere) =
+        way.hostKeys
+            .map { ListedKey(it.type, Base64.getEncoder().encodeToString(it.blob)) }
+            .distinct()
+            .take(MAX_WAY)
+
+    /** Makes the hub take nothing more from [computer]. */
+    suspend fun remove(computer: NamedComputer): Boolean {
+        val hub = choice.state.value.used?.let { talking()[it] } ?: return false
+        return hub.tell(Hub.remove(computer))
+    }
+
+    /**
+     * Makes [computer] the hub, in place of an earlier one, or turns the hub off for null. What a
+     * person removed from the earlier hub stays away from the next one too.
+     */
+    suspend fun choose(computer: String?) {
+        val before = choice.state.value.computer
+        if (computer != null && computer == before) return choice.confirm()
+        val next = computer?.let { talking()[it] }
+        if (next != null)
+            for (one in choice.removed) if (one.computer != computer) next.tell(Hub.remove(one))
+        if (before != null) {
+            val members = talking()[before]?.state?.members.orEmpty()
+            val left = members.map { NamedComputer(it.computer, it.name) }
+            val hub = NamedComputer(before, nameOf(before))
+            choice.leave(listOf(hub) + if (computer == null) left else emptyList())
+        }
+        problems = emptyMap()
+        tried.clear()
+        choice.choose(computer)
+    }
+
+    private fun nameOf(computer: String) =
+        open.values.find { it.own.computer == computer }?.own?.name.orEmpty()
+
+    private inner class Followed(var own: OwnComputer) {
+        var connected: MachineState.Connected? = null
+        var state: HubState? = null
+        var old = false
+        private var jobs = emptyList<Job>()
+
+        fun start() {
+            jobs =
+                listOf(
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        own.server.events.collect(::receive)
+                    },
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        own.server.state.collect(::follow)
+                    },
+                )
+        }
+
+        fun close() = jobs.forEach { it.cancel() }
+
+        private fun follow(now: MachineState) {
+            val next = now as? MachineState.Connected
+            if (next === connected) return
+            connected = next
+            state = null
+            old = next != null && Hub.FEATURE !in next.features
+            if (next != null && !old) scope.launch { subscribe(next) }
+            look()
+        }
+
+        private suspend fun subscribe(on: MachineState.Connected) {
+            val first =
+                try {
+                    request(Hub.subscribe())
+                } catch (_: NotConnectedException) {
+                    null
+                } catch (_: ConnectionEndedException) {
+                    null
+                } catch (_: CallException) {
+                    null
+                }
+            if (connected !== on || state != null) return
+            state = first
+            look()
+        }
+
+        private fun receive(event: Event) {
+            if (event.name != Hub.CHANGED || connected == null) return
+            state = Hub.changed(event) ?: return
+            look()
+        }
+
+        suspend fun <T> request(call: SessionCall<T>): T {
+            val on = connected ?: throw NotConnectedException()
+            return call.method.result(own.server.callOn(on, call.method.name, call.params))
+        }
+
+        suspend fun tell(call: SessionCall<Unit>): Boolean =
+            try {
+                request(call)
+                true
+            } catch (_: NotConnectedException) {
+                false
+            } catch (_: ConnectionEndedException) {
+                false
+            } catch (_: CallException) {
+                false
+            }
+    }
+}
+
+private const val NO_KEY = "This phone has no host key for the hub. Connect to it, then try again."
+private const val UNREADABLE = "The answer could not be read. Update Whaleshark there."

@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.*
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.watch.*
@@ -18,9 +19,17 @@ private const val SUMMARY = 3
 private const val STOPPED = 4
 private const val REFUSAL = 5
 internal const val SIGN_IN_ID = 6
+internal const val HUB_ID = 7
+private const val HUB_STOPPED = 8
 private const val GROUP = "sessions"
 private const val BACKGROUND = "background"
 private const val AUTOMATIONS = "automations"
+private const val HUB = "hub"
+private const val MAX_CHILDREN = 24
+
+/** A notice and the list of sessions come over two ways, so one may be behind for this long. */
+private const val HUB_GRACE = 10_000L
+private const val HUB_TEXT = 140
 private const val AN_AUTOMATION = "An automation"
 
 private val SessionNotice.channel
@@ -100,10 +109,15 @@ class NoticeDismissed : BroadcastReceiver() {
 internal class Notices(
     private val context: Context,
     private val asks: () -> Boolean = { true },
+    private val elapsed: () -> Long = SystemClock::elapsedRealtime,
     private val hidden: () -> Boolean = { false },
 ) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
+    /** What the hub told of a [computer], which [directory] of that computer was older than. */
+    private class FromHub(val computer: String, val heardAt: Long, val directory: Cursor?)
+
+    /** The [epoch] is empty until the computer itself sent the notice too. */
     private class Child(
         val notice: SessionNotice,
         val line: String,
@@ -112,6 +126,7 @@ internal class Notices(
         val title: String,
         val subText: String?,
         val ending: String? = null,
+        val hub: FromHub? = null,
     ) {
         var actions: NoticeAnswers? = null
     }
@@ -135,6 +150,7 @@ internal class Notices(
         channel("turns", "Finished turns", NotificationManager.IMPORTANCE_DEFAULT)
         channel(AUTOMATIONS, "Failed automations", NotificationManager.IMPORTANCE_DEFAULT)
         channel(BACKGROUND, "Background connection", NotificationManager.IMPORTANCE_LOW)
+        channel(HUB, "Connection to the hub", NotificationManager.IMPORTANCE_LOW)
         val active = manager.activeNotifications.sortedBy { it.postTime }
         for (item in active) {
             if (item.id == STOPPED) item.tag?.let(stopped::add)
@@ -171,8 +187,10 @@ internal class Notices(
                     extras.getString("epoch").orEmpty(),
                     extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
                     extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
+                    hub = extras.getString("hub")?.let { FromHub(it, 0, null) },
                 )
-            if (notice.cause == "needs-you") render(key, children.getValue(key))
+            if (notice.cause == "needs-you" && children.getValue(key).epoch.isNotEmpty())
+                render(key, children.getValue(key))
         }
         trim()
         if (children.isNotEmpty() || active.any { it.id == SUMMARY }) summary()
@@ -237,6 +255,22 @@ internal class Notices(
             )
             .build()
 
+    fun hub(text: String): Notification =
+        privateBuilder(HUB, "Waiting for notices from your computers")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setContentTitle("Waiting for notices from your computers")
+            .setContentText(noticeText(text, 200))
+            .setContentIntent(tap())
+            .build()
+
+    fun updateHub(text: String) = post(null, HUB_ID, hub(text))
+
+    fun hubStopped(why: String) = post(null, HUB_STOPPED, background(noticeText(why, 300)))
+
+    fun hubFollows() = manager.cancel(HUB_STOPPED)
+
     private fun post(tag: String?, id: Int, notification: Notification) {
         if (
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
@@ -278,15 +312,21 @@ internal class Notices(
 
     fun retain(machines: Set<String>) {
         for (id in stopped - machines) connected(id)
-        remove { key, _ -> key.machine !in machines }
+        remove { key, child -> key.machine !in machines && key.machine != child.hub?.computer }
     }
 
     fun reconcile(machine: String, directory: DirectorySnapshot) {
         remove { key, child ->
             key.machine == machine &&
-                (child.epoch != directory.cursor?.epoch || !child.notice.matches(directory))
+                if (child.epoch.isEmpty()) child.isOver(directory)
+                else child.epoch != directory.cursor?.epoch || !child.notice.matches(directory)
         }
     }
+
+    private fun Child.isOver(directory: DirectorySnapshot) =
+        directory.cursor != hub?.directory &&
+            elapsed() - (hub?.heardAt ?: 0) > HUB_GRACE &&
+            !notice.matches(directory)
 
     fun opened(target: NoticeDestination) = remove { key, _ -> key == target }
 
@@ -318,8 +358,96 @@ internal class Notices(
         summary()
     }
 
+    private fun computer(key: NoticeDestination) = children[key]?.hub?.computer ?: key.machine
+
+    /** A computer that sends much loses its own notices first. */
     private fun trim() {
-        while (children.size > 24) discard(children.keys.first())
+        while (children.size > MAX_CHILDREN) {
+            val most = children.keys.groupBy(::computer).values.maxBy { it.size }
+            discard(most.first())
+        }
+    }
+
+    fun shows(target: NoticeDestination, id: String) = children[target]?.notice?.id == id
+
+    /** Shows what the hub brought of a session on [computer]. */
+    fun showFromHub(
+        target: NoticeDestination,
+        computer: String,
+        name: String,
+        n: HubNotice.Standing,
+        directory: Cursor?,
+        silent: Boolean,
+    ) {
+        if (!allowed || blocked(n.notice)) return
+        remove { key, child ->
+            key != target && key.subject == target.subject && child.hub?.computer == computer
+        }
+        val title =
+            when {
+                n.subject.automation && (hidden() || n.title == null) -> AN_AUTOMATION
+                hidden() -> n.project?.let { "Session in $it" } ?: "A session"
+                else -> n.title ?: "New session"
+            }.let(::noticeText)
+        val words = n.notice.words()
+        val text = n.text?.takeIf { !hidden() && asks() }
+        val needs = n.notice.cause == "needs-you"
+        val child =
+            Child(
+                n.notice,
+                "$title · $words",
+                UUID.randomUUID().toString(),
+                "",
+                title,
+                noticeText(listOfNotNull(name.take(202), n.project).joinToString(" · ")),
+                text?.let { noticeText(hideKeys(if (needs) it else "$words: $it"), HUB_TEXT) },
+                FromHub(computer, elapsed(), directory),
+            )
+        put(target, child, silent)
+    }
+
+    /** This phone has a connection to [computer] now, so its notices belong to that one. */
+    fun belong(computer: String, connection: String) {
+        for ((key, child) in children.toMap()) if (key.machine == computer) {
+            val target = NoticeDestination(connection, key.subject)
+            discard(key)
+            if (target !in children) put(target, child, silent = true) else summary()
+        }
+    }
+
+    /** Takes down what the hub said of a session, however it is shown now. */
+    fun ended(computer: String, machine: String, subject: NoticeSubject) = remove { key, child ->
+        key.subject == subject && (child.hub?.computer == computer || key.machine == machine)
+    }
+
+    /** Leaves out what was asked and how answers start, as the person wants from now on. */
+    fun hideTexts() {
+        for ((key, child) in children.toMap()) if (child.ending != null) {
+            val plain =
+                Child(
+                    child.notice,
+                    child.line,
+                    child.token,
+                    child.epoch,
+                    child.title,
+                    child.subText,
+                    hub = child.hub,
+                )
+            child.actions?.cancel()
+            children[key] = plain
+            render(key, plain)
+        }
+    }
+
+    private fun blocked(n: SessionNotice) =
+        manager.getNotificationChannel(n.channel)?.importance == NotificationManager.IMPORTANCE_NONE
+
+    private fun put(key: NoticeDestination, child: Child, silent: Boolean) {
+        children.remove(key)?.actions?.cancel()
+        children[key] = child
+        trim()
+        render(key, child, silent = silent, initial = true)
+        summary()
     }
 
     /** [name] is null when it says nothing new, as the only connection's. */
@@ -340,11 +468,7 @@ internal class Notices(
         val row = directory.session(n.subject.id)?.let(directory::sessionRow)
         if (row == null && !n.subject.automation || !n.matches(directory)) return false
         val needs = n.cause == "needs-you"
-        if (
-            manager.getNotificationChannel(n.channel)?.importance ==
-                NotificationManager.IMPORTANCE_NONE
-        )
-            return false
+        if (blocked(n)) return false
         if (!allowed) return !granted && needs
         val title =
             when {
@@ -352,7 +476,8 @@ internal class Notices(
                 hidden() -> "Session in " + noticeText(row.project)
                 else -> noticeText(row.title)
             }
-        val token = UUID.randomUUID().toString()
+        val same = old?.takeIf { it.notice.id == n.id && it.hub != null }
+        val token = same?.token ?: UUID.randomUUID().toString()
         val child =
             Child(
                 n,
@@ -364,13 +489,12 @@ internal class Notices(
                     .joinToString(" · ")
                     .ifEmpty { null }
                     ?.let(::noticeText),
-                row?.session?.ending(n.words())?.takeIf { !needs && !hidden() && asks() },
+                (row?.session?.ending(n.words())?.takeIf { !needs } ?: same?.ending)?.takeIf {
+                    !hidden() && asks()
+                },
+                same?.hub,
             )
-        children.remove(key)?.actions?.cancel()
-        children[key] = child
-        trim()
-        render(key, child, silent = mode == NoticeDelivery.SILENT, initial = true)
-        summary()
+        put(key, child, silent = mode == NoticeDelivery.SILENT || same != null)
         return false
     }
 
@@ -388,6 +512,7 @@ internal class Notices(
                 old.epoch,
                 title,
                 old.subText,
+                hub = old.hub,
             )
         children[key] = child
         render(key, child)
@@ -470,6 +595,7 @@ internal class Notices(
                 putString("kind", n.request?.kind)
                 putString("token", token)
                 putString("line", child.line)
+                putString("hub", child.hub?.computer)
             }
         val publicText =
             when {

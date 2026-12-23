@@ -193,6 +193,7 @@ class MachineSshTest {
                     "new-folder",
                     "github-repositories",
                     "saved-settings",
+                    "hub",
                 ),
                 AppInfo("whaleshark-android", AttachFixture.APP_VERSION),
             ),
