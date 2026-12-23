@@ -62,7 +62,8 @@ key by hand:
 
 The phone can install the server on the computer, and update it later.
 
-1. If the phone says **Whaleshark is not installed**, press **Set up**.
+1. In **Getting started**, press **Open the connection**. Later, press **Set up** where the phone says
+   **Whaleshark is not installed**.
 2. Press **Install the server**, then **Install**. Keep Whaleshark open until it finishes.
 3. If it says that the server stops when you log out, press **Keep it running**.
 

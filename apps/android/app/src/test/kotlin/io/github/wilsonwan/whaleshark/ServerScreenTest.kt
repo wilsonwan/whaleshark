@@ -293,7 +293,7 @@ class ServerScreenTest : ShellFixture() {
     fun installFromTheRowKeepsProgressAcrossRotationAndLeaving() = runTest {
         val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED, Idle.UNKNOWN))
         tag("server-offer-m").assertTextEquals("Install the server on office").performClick()
-        text("Install server 2.0.0 on office? Download 123456 bytes for arm64.")
+        text("Install server 2.0.0 on office? Download 120 KB for arm64.")
         text("~/.local/share/whaleshark/server")
         text("\$XDG_DATA_HOME/whaleshark/server")
         text("~/.whaleshark")
@@ -326,8 +326,18 @@ class ServerScreenTest : ShellFixture() {
         tag("server-step").assertExists()
         panel.report(Progress(Operation.INSTALL, result = Outcome.Installed(null)))
         text("The installer finished. Check again for the installed version.")
+        panel.display =
+            panel.display.copy(
+                refreshFailure =
+                    ServerFailure(
+                        "office asks you to sign in again.",
+                        NeedsPersonReason.SignInNeeded,
+                    )
+            )
+        text("The installer finished. Sign in to see the installed version.")
         tap("server-done")
         tag("server-dialog").assertDoesNotExist()
+        tag("server-check").assertTextEquals("Sign in")
         assertEquals(listOf(ServerCommand.INSTALL, ServerCommand.OPEN), panel.calls)
     }
 

@@ -80,11 +80,8 @@ sealed interface SetupState {
 sealed interface Outcome {
     data class Checked(val facts: Probe) : Outcome
 
-    data class Installed(val version: String?) : Outcome {
-        val message =
-            version?.let { "Installed $it." }
-                ?: "The installer finished. Check again for the installed version."
-    }
+    /** [version] is null when the computer could not be looked at after the installer finished. */
+    data class Installed(val version: String?) : Outcome
 
     data class Reviewed(val plan: Preview) : Outcome
 
