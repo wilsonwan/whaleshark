@@ -8,6 +8,8 @@ import {
   notInstalledRecheckMs,
   ServerConnection,
   sshBackoff,
+  startLimitMs,
+  startRetryMs,
   type Backoff,
   type ServerEvent,
 } from "./server-connection";
@@ -515,5 +517,68 @@ describe("stopping and starting again", () => {
     connection.restart("ssh://x");
     connection.start();
     expect(sockets).toHaveLength(1);
+  });
+});
+
+describe("a server that a change just started", () => {
+  const starting = { state: "connecting", starting: true, socket: "ssh://box", machine: "m" };
+
+  test("is starting until it answers, and is tried each second", async () => {
+    const { connection, sockets, states, last, fail } = setup({ machine: "m" });
+    connection.start();
+    fail({ state: "not-installed", reason: "missing" });
+    states.length = 0;
+    connection.expectStart();
+    connection.retry();
+    for (let round = 0; round < 5; round++) {
+      expect(sockets).toHaveLength(round + 2);
+      fail({ state: "not-running" });
+      await vi.advanceTimersByTimeAsync(startRetryMs);
+    }
+    expect(states).toEqual([starting]);
+    last().hello();
+    await settle();
+    expect(connection.state.state).toBe("connected");
+    last().end();
+    await vi.advanceTimersByTimeAsync(sshBackoff.firstWaitMs);
+    fail({ state: "not-running" });
+    expect(connection.state).toMatchObject({ state: "not-running", connectedBefore: true });
+  });
+
+  test("is not running when it does not answer in time", async () => {
+    const { connection, fail } = setup({ machine: "m" });
+    connection.start();
+    connection.expectStart();
+    for (let passed = 0; passed < startLimitMs; passed += startRetryMs) {
+      fail({ state: "not-running" });
+      expect(connection.state).toEqual(starting);
+      await vi.advanceTimersByTimeAsync(startRetryMs);
+    }
+    fail({ state: "not-running" });
+    expect(connection.state).toMatchObject({ state: "not-running", connectedBefore: false });
+  });
+
+  test("is starting after the old one said that it stops", async () => {
+    const { connection, last } = setup({ machine: "m" });
+    connection.start();
+    last().hello();
+    await settle();
+    connection.expectStart();
+    last().send({ type: "bye", reason: "stopping", message: "The server is stopping" });
+    last().end();
+    await settle();
+    expect(connection.state).toEqual(starting);
+  });
+
+  test("shows every other failure, and a failed change, at once", async () => {
+    const { connection, fail } = setup({ machine: "m" });
+    connection.start();
+    connection.expectStart();
+    fail(unavailable());
+    expect(connection.state.state).toBe("unavailable");
+    connection.forgetStart();
+    await vi.advanceTimersByTimeAsync(localBackoff.firstWaitMs);
+    fail({ state: "not-running" });
+    expect(connection.state.state).toBe("not-running");
   });
 });

@@ -6,8 +6,11 @@ import io.github.wilsonwan.whaleshark.protocol.AppInfo
 sealed interface MachineState {
     data object Idle : MachineState
 
-    /** [person] is true when the person started the attempt. */
-    data class Connecting(val person: Boolean) : MachineState
+    /**
+     * [person] is true when the person started the attempt. [starting] is true while a server that
+     * was just installed or replaced does not answer yet; it lasts across the attempts.
+     */
+    data class Connecting(val person: Boolean, val starting: Boolean = false) : MachineState
 
     /**
      * The server accepted the hello and the directory is subscribed. [features] are those both

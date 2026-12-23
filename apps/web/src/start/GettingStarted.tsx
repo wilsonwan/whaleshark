@@ -93,7 +93,8 @@ function Steps({ client, machine }: { client: boolean; machine: string | null })
   useListAgentsWhenShown(source, "start");
   const { list } = useAgentList(source);
   const server = connection.source === "server" ? connection.state : null;
-  const checking = !server || server.state === "connecting";
+  const starting = server?.state === "connecting" && server.starting;
+  const checking = !server || (server.state === "connecting" && !starting);
   const running =
     connection.source === "sample" || (server?.state === "connected" && connection.live);
   const agents = list.status === "listed" ? list.agents : [];
@@ -144,7 +145,9 @@ function Steps({ client, machine }: { client: boolean; machine: string | null })
                 : "Whaleshark is running on this computer"
               : checking
                 ? "Checking…"
-                : "Needs attention"
+                : starting
+                  ? "The server is starting"
+                  : "Needs attention"
           }
         >
           {client && !machine ? (

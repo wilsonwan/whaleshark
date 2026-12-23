@@ -9,6 +9,7 @@ import { renderApp } from "../test/app";
 import { renderNotice } from "../test/connection-notice";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, machine, onLocal, socket } from "../test/server";
+import { stateSummary } from "./status";
 import { project, session } from "../test/sessions";
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -379,6 +380,17 @@ describe("a machine reached over SSH", () => {
     expect(area.getByText(/Cannot find forge\.ts\.net/).textContent).toBe(
       "Cannot find forge.ts.net\nForge is a Tailscale address.",
     );
+  });
+
+  test("a server that was just installed is starting, without an error or a retry", async () => {
+    const state = sshState(forge, { state: "connecting", starting: true });
+    const fake = fakeServer(state);
+    renderNotice({ source: createServerSource(fake.server), desktop: { server: fake.server } });
+    await flush();
+    const area = within(notice());
+    expect(area.getByText(`The server on ssh://${forge} is starting.`)).toBeTruthy();
+    expect(area.queryByRole("button")).toBeNull();
+    expect(stateSummary(state)).toEqual({ text: "Server starting", tone: "trying" });
   });
 
   test("a machine the list does not have is named by its address", async () => {

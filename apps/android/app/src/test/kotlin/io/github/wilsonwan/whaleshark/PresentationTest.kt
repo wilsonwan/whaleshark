@@ -40,6 +40,8 @@ class PresentationTest {
                 mapOf(
                     MachineState.Idle to Status("Not connected", textMuted),
                     MachineState.Connecting(true) to Status("Connecting…", statusWorking),
+                    MachineState.Connecting(false, starting = true) to
+                        Status("The server is starting…", statusWorking),
                     connected to Status("Connected · 1.2.3", statusDone),
                     MachineState.Reconnecting(3001, "down\nagain") to
                         Status("Reconnecting in 3 s · down again", statusWorking),

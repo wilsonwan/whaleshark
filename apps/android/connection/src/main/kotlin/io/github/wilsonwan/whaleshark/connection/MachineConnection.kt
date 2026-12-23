@@ -35,6 +35,12 @@ import kotlinx.serialization.json.JsonObject
 private val NOT_INSTALLED_CHECK = 5.minutes
 private val LASTING_CONNECTION = 60.seconds
 
+/** A server that was just installed or replaced may take this long to answer. */
+internal val START_LIMIT = 60.seconds
+
+/** The wait between two attempts while such a server starts. */
+internal val START_RETRY = 1.seconds
+
 /** The least time between a failed attempt and the one that coming to the foreground makes. */
 private val FOREGROUND_PAUSE = 2.seconds
 
@@ -112,7 +118,9 @@ internal constructor(
 
         data object Foreground : Command
 
-        class Retry(val expected: VerifiedAttach) : Command
+        class Retry(val expected: VerifiedAttach?) : Command
+
+        class StartExpected(val expected: Boolean) : Command
     }
 
     private sealed interface Step {
@@ -148,6 +156,7 @@ internal constructor(
     private var nextConnection = 0L
     @Volatile private var lastGood: Address? = null
     private var reader: Job? = null
+    private var startLimit: Job? = null
     @Volatile private var session: ProtocolSession? = null
 
     private val setupSlot = Mutex()
@@ -276,13 +285,33 @@ internal constructor(
      */
     fun connect() = tell(Command.Connect)
 
-    /** Only retries the verified attempt that was current when the change launched. */
-    fun retryAfterChange(expected: VerifiedAttach) {
+    /**
+     * Says that a change started the server, or is about to. For a minute from the last call, or
+     * until the server answers, one that does not run counts as starting.
+     */
+    fun expectStart() = tell(Command.StartExpected(true))
+
+    /** Says that the change failed, so a server that does not run is shown as that. */
+    fun forgetStart() = tell(Command.StartExpected(false))
+
+    /**
+     * Only retries the verified attempt that was current when the change launched. Null stands for
+     * none, and then ends only a wait to reconnect.
+     */
+    fun retryAfterChange(expected: VerifiedAttach?) {
         if (visibility.value.visible) tell(Command.Retry(expected))
     }
 
     private fun retry(command: Command.Retry) =
         visibility.value.visible && command.expected === currentAttach
+
+    private fun expectStart(command: Command.StartExpected) {
+        startLimit?.cancel()
+        startLimit = if (command.expected) scope.launch { delay(START_LIMIT) } else null
+    }
+
+    private fun connecting(person: Boolean) =
+        MachineState.Connecting(person, starting = startLimit?.isActive == true)
 
     /** Starts an attempt in the background when [state] is [MachineState.Idle]. */
     fun start() = tell(Command.Start)
@@ -363,7 +392,14 @@ internal constructor(
             next = select {
                 commands.onReceive { command ->
                     when (command) {
-                        is Command.Retry -> Step.Attempt(false).takeIf { retry(command) }
+                        is Command.Retry ->
+                            Step.Attempt(false).takeIf {
+                                retry(command) && (command.expected != null || rest.waitsForNetwork)
+                            }
+                        is Command.StartExpected -> {
+                            expectStart(command)
+                            null
+                        }
                         Command.Connect -> personAttempt()
                         Command.Start ->
                             Step.Attempt(person = false).takeIf { rest.state == MachineState.Idle }
@@ -387,7 +423,7 @@ internal constructor(
     }
 
     private suspend fun attempt(person: Boolean): Step = coroutineScope {
-        publish(MachineState.Connecting(person))
+        publish(connecting(person))
         val connected = CompletableDeferred<Connected>()
         val life = async { live(person, connected) }
         var networkChanged = false
@@ -407,6 +443,7 @@ internal constructor(
                         session = it.session
                         if (networkChanged) it.session.check()
                         networkChanged = false
+                        expectStart(Command.StartExpected(false))
                         publish(it.state.copy(connectionNumber = nextConnection++), it.target)
                         null
                     }
@@ -414,8 +451,13 @@ internal constructor(
                 commands.onReceive { command ->
                     when (command) {
                         is Command.Retry ->
-                            if (session != null && retry(command)) stopFor(Step.Attempt(false))
+                            if (session != null && command.expected != null && retry(command))
+                                stopFor(Step.Attempt(false))
                             else null
+                        is Command.StartExpected -> {
+                            expectStart(command)
+                            null
+                        }
                         Command.Connect ->
                             if (person || session != null) null else stopFor(personAttempt())
                         Command.Start -> null
@@ -455,6 +497,10 @@ internal constructor(
             return if (retryAtOnce) Step.Attempt(person = false)
             else Step.Rest(state(timeAfter(wait)), wait, waitsForNetwork = true)
         }
+        fun awaitStart(): Step? =
+            Step.Rest(connecting(false), START_RETRY, waitsForNetwork = true).takeIf {
+                startLimit?.isActive == true && !retryAtOnce
+            }
         return when (outcome) {
             is Outcome.Refused ->
                 when (val failure = outcome.failure) {
@@ -469,7 +515,7 @@ internal constructor(
                             NOT_INSTALLED_CHECK,
                             target = outcome.target,
                         )
-                    AttachResult.NotRunning -> retry { MachineState.NotRunning(it) }
+                    AttachResult.NotRunning -> awaitStart() ?: retry { MachineState.NotRunning(it) }
                     is AttachResult.Unreachable ->
                         retry { MachineState.Failed(unreachableMessage(failure, parts.vpn), it) }
                     is AttachResult.Failed -> retry { MachineState.Failed(failure.message, it) }
@@ -484,7 +530,8 @@ internal constructor(
                             target = outcome.target,
                         )
                     is SessionEnd.PingUnanswered -> Step.Attempt(person = false)
-                    is SessionEnd.Ended -> retry { MachineState.Reconnecting(it, end.message) }
+                    is SessionEnd.Ended ->
+                        awaitStart() ?: retry { MachineState.Reconnecting(it, end.message) }
                 }
             }
         }
