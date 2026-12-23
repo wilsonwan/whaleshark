@@ -77,13 +77,17 @@ export const settingsItems: readonly SettingsItem[] = [
   {
     page: "windows",
     name: "Keep running in the background",
-    terms: "tray close window sign in startup autostart phone",
+    terms: "windows wsl tray close window sign in startup autostart phone",
   },
-  { page: "windows", name: "Removing Whaleshark", terms: "uninstall delete windows linux" },
+  {
+    page: "windows",
+    name: "Uninstall Whaleshark",
+    terms: "removing remove delete windows linux wsl",
+  },
   {
     page: "windows",
     name: "Allow port forwarding",
-    terms: "windows browser open pages dev server",
+    terms: "windows wsl browser open pages dev server",
   },
   { page: "sessions", name: "Agent and model", terms: "default new sessions thinking level" },
   { page: "sessions", name: "Permissions", terms: "default permission mode" },

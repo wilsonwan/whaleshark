@@ -77,6 +77,14 @@ test("a single setting can be on fewer systems than its page", () => {
   expect(on("check updates")).toEqual([]);
 });
 
+test("the settings of Windows are found by the names people know it by", () => {
+  const on = (query: string) => findSettings(query, "windows").map((item) => item.name);
+  const all = ["Keep running in the background", "Uninstall Whaleshark", "Allow port forwarding"];
+  expect(on("windows")).toEqual(expect.arrayContaining(all));
+  expect(on("wsl")).toEqual(all);
+  expect(findSettings("wsl", "linux")).toEqual([]);
+});
+
 test("a page without systems is everywhere, and one with systems is never in a browser", () => {
   expect(existsOn(undefined, undefined)).toBe(true);
   expect(existsOn(["linux", "macos"], "macos")).toBe(true);

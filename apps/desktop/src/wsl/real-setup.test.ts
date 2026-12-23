@@ -40,7 +40,7 @@ test.skipIf(!process.env.WHALESHARK_WSL_SETUP)(
     try {
       await linux.setup!.start();
       expect(linux.setup!.state, lines.join("\n")).toBeUndefined();
-      expect(steps).toEqual(["check", "download", "permission", "linux"]);
+      expect(steps).toEqual(["check", "download", "permission", "linux", "check"]);
       const systems = await readSystems({ env: process.env, platform });
       expect(systems).toMatchObject([{ name: newSystem, first: true, unopened: false }]);
       const { stdout } = await promisify(execFile)(

@@ -145,7 +145,7 @@ test("sets up everything on a computer without WSL, and makes the Linux user its
   const { answers, setup, steps, calls, retry, download } = fixture();
   answers.status = [missing];
   await setup.start();
-  expect(steps).toEqual(["check", "download", "permission", "linux"]);
+  expect(steps).toEqual(["check", "download", "permission", "linux", "check"]);
   expect(setup.state).toBeUndefined();
   expect(download.mock.calls[0]![0]).toBe(wslInstaller.url);
   expect(calls).toEqual([
@@ -186,7 +186,7 @@ test("waits for a restart, asks again until there was one, and then goes on by i
   secondStart();
   const later = fixture({ startedAt: 9_000_000 });
   await later.setup.resume();
-  expect(later.steps).toEqual(["check", "linux"]);
+  expect(later.steps).toEqual(["check", "linux", "check"]);
   expect(later.setup.state).toBeUndefined();
   expect(pending()).toBe(false);
 });
@@ -201,7 +201,7 @@ test("goes on at the next start when the app closed in between, and does nothing
   writeFileSync(join(root, "linux-setup.msi"), "half of it");
   const again = fixture();
   await again.setup.resume();
-  expect(again.steps).toEqual(["check", "linux"]);
+  expect(again.steps).toEqual(["check", "linux", "check"]);
   expect(existsSync(join(root, "linux-setup.msi"))).toBe(false);
 });
 
@@ -317,4 +317,23 @@ test("the path of the installer reaches the administrator's script as data", () 
   expect(script).not.toContain("O'Neil");
   expect(script).toContain(Buffer.from(path).toString("base64"));
   expect(askScript(script).length * 3).toBeLessThan(32_000);
+});
+
+test("never says again that Linux is missing once it is there", async () => {
+  const { linux, setup } = fixture();
+  const seen: string[] = [];
+  const note = () => {
+    const { state } = linux.connection;
+    if (state.state === "not-installed") seen.push(linux.state.setup ? "setting up" : state.reason);
+  };
+  linux.connection.onStateChange(note);
+  linux.onChange(note);
+  linux.connection.start();
+  await vi.waitFor(() => expect(seen).toContain("no-linux"), 5_000);
+  seen.length = 0;
+  await setup.start();
+  expect(seen).toContain("setting up");
+  expect(seen).not.toContain("no-linux");
+  expect(setup.state).toBeUndefined();
+  expect(linux.connection.state).not.toMatchObject({ reason: "no-linux" });
 });

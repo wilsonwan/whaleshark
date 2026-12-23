@@ -282,15 +282,15 @@ test("A copy without an install target refuses the download; repeated Linux chec
   await updates.check();
   for (const args of [
     [version, 1],
-    [version, "2"],
-    ["1.2.4", 2],
-    [{}, 2],
+    [version, "3"],
+    ["1.2.4", 3],
+    [{}, 3],
     [version, 2.1],
     [version, Infinity],
   ])
     await updates.download(...(args as [unknown, unknown]));
   expect(feed.image).not.toHaveBeenCalled();
-  await Promise.all([updates.download(version, 2), updates.download(version, 2), updates.check()]);
+  await Promise.all([updates.download(version, 3), updates.download(version, 3), updates.check()]);
   expect(feed.image).toHaveBeenCalledOnce();
   expect(feed.check).toHaveBeenCalledTimes(4);
   expect(restart).toHaveBeenCalledExactlyOnceWith(next);
@@ -578,7 +578,7 @@ test.each(["another copy", "a replacement", "a wrong-version start"])(
     expect(refresh).not.toHaveBeenCalled();
     feed.check.mockResolvedValue({ ...offer, version: retry });
     await app.updates.check();
-    await app.updates.download(retry, 1);
+    await app.updates.download(retry, app.updates.snapshot().offerId);
     expect(feed.image).toHaveBeenCalledTimes(2);
     expect(restart).toHaveBeenCalledTimes(2);
     expect(restart).toHaveBeenLastCalledWith(next.replace(version, retry));
@@ -821,7 +821,7 @@ test("a failed cleanup leaves the partial alone and still allows a fresh downloa
   const retry = await start();
   expect(retry.updates.snapshot().problem).toBe("interrupted");
   expect(store.read().attempt?.file).toBe(attempt.file);
-  await retry.updates.download(version, 1);
+  await retry.updates.download(version, retry.updates.snapshot().offerId);
   expect(restart).toHaveBeenCalledTimes(2);
   expect(readFileSync(temp)).toEqual(bytes);
   expect(readFileSync(next)).toEqual(bytes);
@@ -847,3 +847,55 @@ test("a file swapped as it opens for execution permission stays non-executable",
   expect(restart).not.toHaveBeenCalled();
   expect(existsSync(next)).toBe(false);
 });
+
+const foundFile = () => join(store.folder, "update-found.json");
+
+test("what a check found is offered again at the next start, until that version runs", async () => {
+  const first = await start();
+  const { checked } = first.updates.snapshot();
+  first.updates.stop();
+  feed.check.mockClear();
+  const next = await launch();
+  expect(next.updates.snapshot()).toMatchObject({ kind: "available", version, checked });
+  next.updates.later(version, next.updates.snapshot().offerId);
+  expect(next.updates.snapshot().dismissed).toBe(true);
+  next.updates.stop();
+  const updated = await launch(old, version);
+  expect(updated.updates.snapshot().kind).toBe("idle");
+  expect(existsSync(foundFile())).toBe(false);
+  expect(feed.check).not.toHaveBeenCalled();
+});
+
+test("a check that finds nothing forgets the offer, and one that fails keeps it", async () => {
+  const { updates } = await start();
+  feed.check.mockRejectedValueOnce(Error("offline"));
+  await updates.check();
+  expect(existsSync(foundFile())).toBe(true);
+  feed.check.mockResolvedValueOnce(undefined);
+  await updates.check();
+  expect(existsSync(foundFile())).toBe(false);
+});
+
+test("an offer from an earlier start is downloaded only after the release is read again", async () => {
+  (await start()).updates.stop();
+  const { updates } = await launch();
+  feed.check.mockRejectedValueOnce(Error("offline"));
+  await updates.download(version, updates.snapshot().offerId);
+  expect(feed.image).not.toHaveBeenCalled();
+  expect(updates.snapshot()).toMatchObject({ kind: "failed", reason: "download" });
+  updates.stop();
+  const again = await launch();
+  await again.updates.download(version, again.updates.snapshot().offerId);
+  expect(feed.image.mock.calls[0]?.[0]).toEqual(offer);
+  expect(again.updates.snapshot()).toMatchObject({ kind: "ready", version });
+});
+
+test.each(["{", '{"version":"9.9","checked":1}', '{"version":"1.2.3"}'])(
+  "a kept offer that cannot be read is no offer and no problem: %s",
+  async (text) => {
+    writeFileSync(foundFile(), text);
+    const { updates } = await launch();
+    expect(updates.snapshot().kind).toBe("idle");
+    expect(updates.snapshot().problem).toBeUndefined();
+  },
+);
