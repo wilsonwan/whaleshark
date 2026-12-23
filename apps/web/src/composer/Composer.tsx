@@ -1,6 +1,7 @@
 import { AgentPicker } from "../agent-line";
 import { waitAction } from "../usage";
 import { quotedReply } from "./quote";
+import { waitingWord } from "./waiting-word";
 import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
 import { Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -359,7 +360,7 @@ export function Composer({
 
   const editNewest = () => {
     if (draft.occupied) return false;
-    const newest = entries.findLast((entry) => entry.kind === "follow-up");
+    const newest = entries.findLast((entry) => entry.kind === "follow-up" && !waitingWord(entry));
     if (!newest) return false;
     edit(newest);
     return true;

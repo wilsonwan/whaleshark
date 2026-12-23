@@ -224,7 +224,7 @@ test("reports, held follow-ups and recovery notices are displayed without answer
     report("<untrusted> **literal**".padEnd(7999, "x") + "…") +
     "\nReport cut. Use subagent_read to read more.";
   const held = report("Held result");
-  const queued = report("Queued result");
+  const queued = `Subagent "Session b" (b) is waiting for an answer to question 7.`;
   const { source, user } = startApp({
     sessions: [
       session("a", { state: "stopped" }),
@@ -245,8 +245,8 @@ test("reports, held follow-ups and recovery notices are displayed without answer
   expect(
     (await screen.findByRole("article", { name: "Message from Session b" })).textContent,
   ).toContain(text);
-  expect((await screen.findByRole("list", { name: "Queued messages" })).textContent).toContain(
-    held,
+  expect((await screen.findByRole("list", { name: "Queued messages" })).textContent).toBe(
+    "Report of Session b is waiting",
   );
   expect(screen.getByText("Queued messages wait.")).toBeTruthy();
   expect(screen.getAllByRole("note", { name: "Session notice" }).map((n) => n.textContent)).toEqual(
@@ -258,7 +258,9 @@ test("reports, held follow-ups and recovery notices are displayed without answer
   act(() => source.setQueue("a", [{ ...queueEntry("queued", "follow-up", queued), from }]));
   expect(screen.queryByText("Queued messages wait.")).toBeNull();
   await waitFor(() =>
-    expect(screen.getByRole("list", { name: "Queued messages" }).textContent).toContain(queued),
+    expect(screen.getByRole("list", { name: "Queued messages" }).textContent).toBe(
+      "Question of Session b is waiting",
+    ),
   );
   expect(screen.queryByRole("region", { name: /^Give .* a secret\?$/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: /^Session b, p1,/ }));

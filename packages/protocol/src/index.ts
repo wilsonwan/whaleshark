@@ -43,6 +43,7 @@ export * from "./reader.ts";
 export * from "./read-aloud.ts";
 export * from "./server-version.ts";
 export * from "./sessions.ts";
+export * from "./subagent-word.ts";
 export * from "./schedules.ts";
 export * from "./schedule-time.ts";
 export * from "./saved-settings.ts";

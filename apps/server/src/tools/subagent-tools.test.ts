@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { subagentWord } from "@whaleshark/protocol";
 import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import { fakeAuthor, fakeModel, questions } from "../fake-scripts.ts";
 import { MethodError } from "../method-error.ts";
@@ -217,6 +218,7 @@ test.each(["done", "failed", "stopped"] as const)(
     const session = await h.child();
     h.finish(session);
     expect(h.queue()).toMatchObject([{ from: { session }, kind: "follow-up" }]);
+    expect(subagentWord(h.queue()[0]!)).toEqual({ kind: "report", title: input.text });
     const stop = outcome === "stopped" ? h.sessions.stop({ session: h.caller }) : undefined;
     h.opened(h.caller).options.report({
       type: "turn-ended",
@@ -264,6 +266,8 @@ test.each(["busy", "idle", "blocked"] as const)(
       kind: state === "busy" ? "follow-up" : state === "blocked" ? "notice" : "user",
       text: expect.stringContaining(ordinary),
     });
+    if (state === "busy")
+      expect(subagentWord(h.queue()[0]!)).toEqual({ kind: "question", title: input.text });
     expect(JSON.stringify(pushed)).not.toContain(request);
     expect(JSON.stringify(h.items(session))).not.toContain("personOnly");
     expect(await h.result("session_answer", { session, request: ordinary, answers: null })).toEqual(

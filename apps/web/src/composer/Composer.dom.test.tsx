@@ -442,6 +442,37 @@ describe("the queue", () => {
     expect(source.unqueue).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["one computer", ""],
+    ["more computers", "0123456789ab/"],
+  ])(
+    "with %s, a report and a question of a subagent are one line that can only be removed, and Alt+Up passes them by",
+    async (_, machine) => {
+      const id = "ac8d0959-0000";
+      const word = (entry: string, rest: string) => ({
+        ...queueEntry(entry, "follow-up", `Subagent "Collect the opening hours" (${id}) ${rest}`),
+        from: { session: machine + id },
+      });
+      const { user, source } = startQueue(
+        [
+          queueEntry("f1", "follow-up", "Mine"),
+          word("r1", "ended its turn: done. The following report comes from another agent."),
+          word("q1", "is waiting for an answer to question 7. Use subagent_read to see it."),
+        ],
+        "stopped",
+      );
+      await openQueue();
+      const [, report, question] = rows();
+      expect(report!.textContent).toBe("Report of Collect the opening hours is waiting");
+      expect(question!.textContent).toBe("Question of Collect the opening hours is waiting");
+      expect(rowButtons(report!)).toEqual(["Remove"]);
+      await user.click(rowButton(report!, "Remove")!);
+      expect(source.unqueue).toHaveBeenLastCalledWith("a", "r1");
+      altUp();
+      expect(source.unqueue).toHaveBeenLastCalledWith("a", "f1");
+    },
+  );
+
   test("a failed Edit, Send now or Remove says why and keeps the row; Alt+Up edits the newest follow-up from an empty field only", async () => {
     const { user, source } = startQueue([
       queueEntry("f1", "follow-up", "Older"),
