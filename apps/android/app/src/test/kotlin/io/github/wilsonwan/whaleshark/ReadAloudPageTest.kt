@@ -63,11 +63,16 @@ class ReadAloudPageTest : ShellFixture() {
         flush()
     }
 
-    private fun TestScope.awaitSound() =
+    private fun TestScope.awaitReading(ready: () -> Boolean) =
         compose.waitUntil(10_000) {
             testScheduler.runCurrent()
-            app.speakers.played.isNotEmpty()
+            ready()
         }
+
+    private fun TestScope.awaitSound() = awaitReading { app.speakers.played.isNotEmpty() }
+
+    private fun shown(matcher: SemanticsMatcher) =
+        compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
 
     private fun TestScope.openPage() {
         openSettings("read-aloud")
@@ -262,10 +267,9 @@ class ReadAloudPageTest : ShellFixture() {
                 .config[SemanticsActions.CustomActions]
                 .single { it.label == "Read aloud" }
         compose.runOnUiThread { action.action() }
-        flush()
+        awaitReading { shown(hasText("1 of 2")) }
         assertEquals("a1", player.target?.item)
         assertEquals(2, player.parts)
-        compose.onNodeWithText("1 of 2").assertExists()
         press("reading-forward")
         compose.onNodeWithText("2 of 2").assertExists()
         press("reading-forward")
@@ -277,7 +281,7 @@ class ReadAloudPageTest : ShellFixture() {
         connected { state = JsonObject(state + ("model" to model("absent"))) }
         openSession()
         press("read-aloud")
-        awaitTag("read-aloud-settings")
+        awaitReading { shown(hasTestTag("read-aloud-settings")) }
         assertNull(player.phase)
     }
 
@@ -287,7 +291,7 @@ class ReadAloudPageTest : ShellFixture() {
         openSession()
         fake.failNext("readAloud.start", "limit_reached", "Too many readings.")
         press("read-aloud")
-        compose.onNodeWithText("Too many readings.").assertExists()
+        awaitReading { shown(hasText("Too many readings.")) }
         press("reading-retry")
         awaitSound()
         assertEquals(ReadingPhase.PLAYING, player.phase)
