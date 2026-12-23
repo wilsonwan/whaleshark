@@ -1,4 +1,5 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from "electron";
+import { backgroundSwitch } from "./background";
 import { startupSwitch, type Startup } from "./server-channels";
 
 export const defaultSize = { width: 1920, height: 1080 } as const;
@@ -47,6 +48,14 @@ export function showWindow(
   if (window.isMinimized()) window.restore();
   if (!window.isVisible()) window.show();
   window.focus();
+}
+
+/** The app was started while it runs. Windows does that at sign-in, which shows nothing. */
+export function startedAgain(
+  window: Parameters<typeof showWindow>[0] | undefined,
+  args: readonly string[],
+): void {
+  if (window && !args.includes(`--${backgroundSwitch}`)) showWindow(window);
 }
 
 export function allowPermission(

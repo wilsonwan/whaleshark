@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { sandboxMessage, startInstance } from "./instance";
 import { platformFor } from "./platform";
+import { startedAgain } from "./window";
 
 test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) => {
   const platform = platformFor(os);
@@ -38,7 +39,7 @@ test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) 
     startInstance(
       app,
       { kind: "default" },
-      () => window,
+      (args) => startedAgain(window, args),
       (code) => {
         throw Error("exit " + code);
       },

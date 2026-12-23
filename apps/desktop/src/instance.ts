@@ -1,6 +1,4 @@
-import { backgroundSwitch } from "./background";
 import type { Platform } from "./platform";
-import { showWindow } from "./window";
 import type { App } from "electron";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -46,7 +44,7 @@ type InstanceApp = Pick<
 export function startInstance(
   app: InstanceApp,
   instance: Instance,
-  getWindow: () => Parameters<typeof showWindow>[0] | undefined,
+  startedAgain: (args: readonly string[]) => void,
   exit: (code: number) => never,
   platform: Platform,
   packaged = false,
@@ -77,9 +75,6 @@ export function startInstance(
     command.appendSwitch("class", name);
   }
   if (!app.requestSingleInstanceLock()) exit(0);
-  app.on("second-instance", (_event, args) => {
-    const window = getWindow();
-    if (window && !args.includes(`--${backgroundSwitch}`)) showWindow(window);
-  });
+  app.on("second-instance", (_event, args) => startedAgain(args));
   return sandboxOff;
 }

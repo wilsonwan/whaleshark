@@ -72,7 +72,13 @@ import { watchEnd } from "./smoke-end";
 import { noteEnd, notePassed } from "./smoke-timing";
 import { socketCarrier } from "./socket-carrier";
 import { askToQuit, showTray } from "./tray";
-import { installPermissions, windowOptions, guardNavigation, showWindow } from "./window";
+import {
+  installPermissions,
+  windowOptions,
+  guardNavigation,
+  showWindow,
+  startedAgain,
+} from "./window";
 import { restartDevExitCode } from "./window-channels";
 import { installWindowControls, reportScreenLock } from "./window-controls";
 
@@ -140,10 +146,11 @@ const windows =
         },
       )
     : undefined;
+const mainWindow = () => BrowserWindow.getAllWindows()[0];
 const sandboxOff = startInstance(
   app,
   instance,
-  () => BrowserWindow.getAllWindows()[0],
+  (args) => startedAgain(mainWindow(), args),
   (code) => process.exit(code),
   platform,
   app.isPackaged,
@@ -182,7 +189,6 @@ const linuxPhones =
     folder: app.getPath("userData"),
     log,
   });
-const mainWindow = () => BrowserWindow.getAllWindows()[0];
 const background =
   linux &&
   new Background({

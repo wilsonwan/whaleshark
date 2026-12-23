@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { instanceFor, startInstance } from "./instance";
 import { linux } from "./platform";
-import { windowOptions } from "./window";
+import { startedAgain, windowOptions } from "./window";
 
 test("an instance follows the resolved folder, including aliases and missing paths", ({
   onTestFinished,
@@ -50,7 +50,7 @@ function fakeApp() {
     startInstance(
       app,
       instanceFor(data, "/home"),
-      () => window,
+      (args) => startedAgain(window, args),
       (code) => {
         throw new Error("exit " + code);
       },
