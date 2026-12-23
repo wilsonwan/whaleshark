@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 private const val MAX_NAMES = 64
 private const val MAX_NAME_LENGTH = 64
+private const val MAX_TEXT_LENGTH = 512
 
 /** A setting that this app has and shares with the person's other devices. */
 class Setting<T>
@@ -54,6 +55,22 @@ private fun wordOrNone(name: String, words: List<String>) =
         { it?.let(::JsonPrimitive) ?: JsonNull },
     )
 
+/** A text of the person's or a computer, or null until there is one. */
+private fun textOrNone(name: String) =
+    Setting<String?>(
+        name,
+        null,
+        { json ->
+            when {
+                json is JsonNull -> Known(null)
+                json is JsonPrimitive && json.isString && json.content.length <= MAX_TEXT_LENGTH ->
+                    Known(json.content)
+                else -> null
+            }
+        },
+        { it?.let(::JsonPrimitive) ?: JsonNull },
+    )
+
 private fun order(name: String, names: List<String>) =
     Setting(
         name,
@@ -69,6 +86,12 @@ private fun order(name: String, names: List<String>) =
     )
 
 private val dictationServices = listOf("openai", "xai", "groq", "openrouter", "custom")
+
+/** The settings that say what model and voice to use of a cloud service that reads aloud. */
+class ServiceVoice internal constructor(service: String, hasModels: Boolean = true) {
+    val model = if (hasModels) textOrNone("readAloud.${service}Model") else null
+    val voice = textOrNone("readAloud.${service}Voice")
+}
 
 /** The settings of the shared list that this app has a control for. */
 object Settings {
@@ -110,12 +133,52 @@ object Settings {
             { it?.let(::JsonPrimitive) ?: JsonNull },
         )
 
+    val readAloudWith = wordOrNone("readAloud.with", listOf("model", "cloud", "device"))
+
+    /** The model and voice of each cloud service that reads aloud, by the name of the service. */
+    val readAloudVoices =
+        mapOf(
+            "xai" to ServiceVoice("xai", hasModels = false),
+            "groq" to ServiceVoice("groq"),
+            "openrouter" to ServiceVoice("openrouter"),
+            "elevenlabs" to ServiceVoice("elevenlabs"),
+            "custom" to ServiceVoice("custom"),
+        )
+
+    /** The cloud service, or null for the first one with a key. */
+    val readAloudService = wordOrNone("readAloud.service", readAloudVoices.keys.toList())
+
+    /** The id of a server, or null for the computer of the session. */
+    val readAloudModelComputer = textOrNone("readAloud.modelComputer")
+    val readAloudCloudComputer = textOrNone("readAloud.cloudComputer")
+
+    /** What says it until [readAloudWith] is chosen: a computer, or `device`. */
+    val readAloudFrom = textOrNone("readAloud.from")
+
+    /** Null for the first voice of the model. */
+    val readAloudModelVoice = textOrNone("readAloud.modelVoice")
+    val readAloudSpeed =
+        Setting(
+            "readAloud.speed",
+            1.0,
+            { json ->
+                (json as? JsonPrimitive)
+                    ?.takeUnless { it.isString }
+                    ?.content
+                    ?.toDoubleOrNull()
+                    ?.takeIf { it in 0.5..2.0 }
+                    ?.let(::Known)
+            },
+            ::JsonPrimitive,
+        )
+    val readAloudSkipCode = yesNo("readAloud.skipCode", true)
+
     /** As an earlier version of the desktop app kept them, each for one computer. */
     val dictationCloud = yesNo("dictation.cloud", false)
     val dictationProvider = wordOrNone("dictation.provider", dictationServices)
 
     internal val all =
-        listOf(
+        (listOf(
                 theme,
                 fetchFirst,
                 sidebarOrder,
@@ -128,7 +191,15 @@ object Settings {
                 conversationRead,
                 dictationCloud,
                 dictationProvider,
-            )
+                readAloudWith,
+                readAloudService,
+                readAloudModelComputer,
+                readAloudCloudComputer,
+                readAloudFrom,
+                readAloudModelVoice,
+                readAloudSpeed,
+                readAloudSkipCode,
+            ) + readAloudVoices.values.flatMap { listOfNotNull(it.model, it.voice) })
             .associateBy { it.name }
 }
 
@@ -172,15 +243,15 @@ object SettingNames {
             "dictation.modelComputer",
             "dictation.cloudComputer",
             "dictation.computer",
-            "readAloud.modelComputer",
-            "readAloud.cloudComputer",
-            "readAloud.from",
+            Settings.readAloudModelComputer.name,
+            Settings.readAloudCloudComputer.name,
+            Settings.readAloudFrom.name,
             "hub.computer",
         )
 
     /** The others that follow the person. */
     val everywhere =
-        Settings.all.keys - perComputer +
+        Settings.all.keys - perComputer - computer +
             setOf(
                 "font",
                 "codeFont",
@@ -197,20 +268,6 @@ object SettingNames {
                 "ask.stopAgent",
                 "ask.closeTerminal",
                 "dictation.sendRecordings",
-                "readAloud.with",
-                "readAloud.service",
-                "readAloud.xaiVoice",
-                "readAloud.groqModel",
-                "readAloud.groqVoice",
-                "readAloud.openrouterModel",
-                "readAloud.openrouterVoice",
-                "readAloud.elevenlabsModel",
-                "readAloud.elevenlabsVoice",
-                "readAloud.customModel",
-                "readAloud.customVoice",
-                "readAloud.modelVoice",
-                "readAloud.speed",
-                "readAloud.skipCode",
             )
 }
 

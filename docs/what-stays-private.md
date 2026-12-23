@@ -19,6 +19,8 @@ your own computers.
   sound goes no further.
 - **Read aloud** with **A model on a computer** sends the text to the computer you choose and no
   further.
+- **Read aloud** with the phone's own voice stays on the phone, unless you choose a voice marked
+  **Online**.
 
 ## What goes to others
 

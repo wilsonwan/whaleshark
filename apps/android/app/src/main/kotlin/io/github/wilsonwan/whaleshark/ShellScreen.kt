@@ -385,6 +385,7 @@ internal fun ShellScreen(shell: Shell) {
         LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
         LocalReading provides (app?.reading ?: LocalReading.current),
         LocalVoice provides (app?.voice ?: LocalVoice.current),
+        LocalReadAloud provides app?.readAloud,
         LocalStart provides (app?.start ?: LocalStart.current),
         LocalSharers provides
             (app?.let { Sharers(it.shared, machines.orEmpty().size > 1) } ?: LocalSharers.current),
@@ -1073,6 +1074,13 @@ internal fun ShellScreen(shell: Shell) {
                                     }
                                 }
                             }
+                            app?.let {
+                                ReadAloudBar(it.readAloud) { read ->
+                                    it.watch.tap(
+                                        Opening(NoticeDestination(read.machine, read.session))
+                                    )
+                                }
+                            }
                             Box(Modifier.weight(1f)) {
                                 Row(Modifier.fillMaxSize()) {
                                     if (wide) PlaceRail(frame)
@@ -1504,6 +1512,7 @@ private fun SettingsPage(
         LICENCES -> LicencesPage(leave, open)
         "lock" -> AppLockScreen(back)
         "dictation" -> DictationPage(machines, back)
+        "read-aloud" -> ReadAloudPage(machines, back)
         "add",
         "scan" ->
             MachineForm(

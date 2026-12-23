@@ -281,6 +281,39 @@ class SessionExamplesTest {
                     p.num("number"),
                     p.flag("on"),
                 )
+            "readAloud.subscribe" -> subscribeReadAloud()
+            "readAloud.download" -> downloadReadAloud()
+            "readAloud.cancelDownload" -> cancelReadAloudDownload()
+            "readAloud.deleteModel" -> deleteReadAloudModel()
+            "readAloud.configure" ->
+                configureReadAloud(p["customAddress"]?.jsonPrimitive?.contentOrNull)
+            "readAloud.setKey" -> setReadAloudKey(p.str("service"), p.str("key"))
+            "readAloud.removeKey" -> removeReadAloudKey(p.str("service"))
+            "readAloud.consent" ->
+                consentReadAloud(
+                    p.str("service"),
+                    p.flag("given"),
+                    p["address"]?.jsonPrimitive?.content,
+                )
+            "readAloud.cloudModels" -> readAloudCloudModels(p.str("service"))
+            "readAloud.cloudVoices" ->
+                readAloudCloudVoices(
+                    p.str("service"),
+                    p["model"]?.jsonPrimitive?.contentOrNull,
+                )
+            "readAloud.start" ->
+                startReading(
+                    p.str("text"),
+                    p["cloud"]?.jsonObject?.let {
+                        ReadingVoice.Cloud(
+                            it.str("service"),
+                            it["model"]?.jsonPrimitive?.contentOrNull,
+                            it["voice"]?.jsonPrimitive?.contentOrNull,
+                        )
+                    } ?: ReadingVoice.Model(p.str("voice")),
+                )
+            "readAloud.next" -> if ("speed" in p) null else nextPiece(p.str("reading"))
+            "readAloud.stop" -> stopReading(p.str("reading"))
             "dictation.subscribe" -> subscribeDictation()
             "dictation.begin" ->
                 beginDictation(
@@ -658,6 +691,19 @@ class SessionExamplesTest {
                 "dictation.configure",
                 "dictation.setKey",
                 "dictation.consent",
+                "readAloud.subscribe",
+                "readAloud.download",
+                "readAloud.cancelDownload",
+                "readAloud.deleteModel",
+                "readAloud.configure",
+                "readAloud.setKey",
+                "readAloud.removeKey",
+                "readAloud.consent",
+                "readAloud.cloudModels",
+                "readAloud.cloudVoices",
+                "readAloud.start",
+                "readAloud.next",
+                "readAloud.stop",
                 "attachments.upload",
                 "schedules.get",
                 "schedules.create",
@@ -862,6 +908,13 @@ class SessionExamplesTest {
                     }
                     is TitleApiState -> compareFields(raw, result)
                     is DictationBegin -> compareFields(raw, result)
+                    is ReadAloudState -> assertReadAloud(raw, result)
+                    is StartedReading -> compareFields(raw, result)
+                    is ReadPiece -> {
+                        assertEquals(raw.num("piece"), result.piece.toLong())
+                        assertEquals(raw.str("audio"), result.audio)
+                        assertEquals(raw.flag("last"), result.last)
+                    }
                     is DictationState -> {
                         assertEquals(raw.str("model"), result.model)
                         assertEquals(raw.flag("dictating"), result.dictating)
@@ -1053,6 +1106,14 @@ class SessionExamplesTest {
                         }
                         if (method == SessionMethods.pages) {
                             compareFields(raw["pages"], result)
+                            continue
+                        }
+                        if (method == SessionMethods.readAloudCloudModels) {
+                            compareFields(raw["models"], result)
+                            continue
+                        }
+                        if (method == SessionMethods.readAloudCloudVoices) {
+                            compareFields(raw["voices"], result)
                             continue
                         }
                         if (

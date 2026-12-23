@@ -45,6 +45,8 @@ internal fun ConversationItem(
     openPull: (PullLink) -> Unit = {},
     subagents: SubagentLinks = SubagentLinks(),
     actions: @Composable () -> Unit = {},
+    speech: Speech? = null,
+    lastAnswer: Boolean = false,
     onParsed: () -> Unit = {},
 ) {
     val item = row.item
@@ -70,7 +72,17 @@ internal fun ConversationItem(
             is ItemContent.Page -> VisualItem(content, visuals, keep)
             is ItemContent.Agent -> {
                 val source = checkNotNull(row.markdown)
-                Copyable(source.text, markdown = true) { Markdown(source, cache, onParsed) }
+                Copyable(source.text, markdown = true, speech) {
+                    Markdown(source, cache, onParsed)
+                }
+                if (speech != null && lastAnswer)
+                    QuietLine(
+                        speech.label,
+                        "read-aloud",
+                        icon = if (speech.on) LineIcons.square else LineIcons.volume2,
+                        opens = false,
+                        open = speech.toggle,
+                    )
             }
             is ItemContent.Notice ->
                 Surface(

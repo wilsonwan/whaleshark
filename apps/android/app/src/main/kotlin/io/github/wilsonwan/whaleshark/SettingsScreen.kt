@@ -55,6 +55,13 @@ internal val settingsEntries =
             "voice speech microphone cloud model key clean up conversation pause read answers",
         ),
         SettingsEntry(
+            "read-aloud",
+            "Read aloud",
+            "This phone",
+            LineIcons.volume2,
+            "speech voice speak listen text to speech tts kokoro speed code blocks sample",
+        ),
+        SettingsEntry(
             "notifications",
             "Notifications",
             "This phone",

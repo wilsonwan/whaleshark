@@ -32,6 +32,9 @@ internal data class ConversationRow(
     val pulls: List<PullLink> = emptyList(),
 )
 
+internal val ConversationRow.isAnswer
+    get() = part == RowPart.ITEM && item.content is ItemContent.Agent
+
 private fun stepsKey(id: String) = "steps-$id"
 
 private fun subagentsKey(id: String) = "subagents-$id"

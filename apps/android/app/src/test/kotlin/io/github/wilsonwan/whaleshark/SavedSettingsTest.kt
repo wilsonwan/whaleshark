@@ -5,11 +5,15 @@ import io.github.wilsonwan.whaleshark.saved.SettingNames
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -76,6 +80,14 @@ private val sharedPlaces =
 /** Settings of the shared list that this app keeps outside the classes of [stateNames]. */
 private val keptElsewhere = setOf("notify.asked")
 
+/**
+ * Settings whose value is a number or a text, and what reads aloud, which has a test of its own.
+ */
+private val freeOfValues =
+    (SettingNames.everywhere + SettingNames.computer)
+        .filter { it.startsWith("readAloud.") }
+        .toSet() - setOf("readAloud.service", "readAloud.skipCode") + "readAloud.deviceVoice"
+
 /** Settings of the shared list that this app has too. */
 private val here
     get() = stateNames.values.flatMap { it.values.flatten() }.toSet() + keptElsewhere
@@ -107,6 +119,15 @@ private val stateNames =
                 "pauseMs" to setOf("conversation.pause"),
                 "firstPart" to setOf("conversation.read"),
             ),
+        ReadAloudSettings::class.java to
+            mapOf(
+                "choice" to
+                    SettingNames.everywhere
+                        .plus(SettingNames.computer)
+                        .filter { it.startsWith("readAloud.") }
+                        .toSet(),
+                "phoneVoice" to setOf("readAloud.deviceVoice"),
+            ),
         StartSetting::class.java to
             mapOf(
                 "finished" to setOf("shown.gettingStarted"),
@@ -122,6 +143,7 @@ class SavedSettingsTest {
     private val phone = PhoneSettings()
     private val reading = ReadingSettings()
     private val voice = VoiceSettings()
+    private val aloud = ReadAloudSettings().choice
 
     @Test
     fun aSettingBothHaveAllowsTheSameValuesAndStartsTheSame() {
@@ -155,6 +177,12 @@ class SavedSettingsTest {
                         cloudProviders.associateWith { it } + (LOCAL_ENGINE to null),
                         engine,
                     ),
+                "readAloud.service" to
+                    compared(
+                        readAloudNames.keys.associateWith { it } + (null to null),
+                        aloud.service,
+                    ),
+                "readAloud.skipCode" to compared(aloud.skipCode),
                 "sidebar.forge" to compared(Place.FORGE !in reading.hidden),
                 "sidebar.bots" to compared(Place.BOTS !in reading.hidden),
                 "sidebar.automations" to compared(Place.AUTOMATIONS !in reading.hidden),
@@ -167,8 +195,29 @@ class SavedSettingsTest {
         }
         assertEquals(
             "The settings compared one by one",
-            here - "sidebar.order",
+            here - "sidebar.order" - freeOfValues,
             settings.keys,
+        )
+    }
+
+    @Test
+    fun whatReadsAloudStartsAsOnTheDesktop() {
+        for (name in freeOfValues.filter { it.startsWith("readAloud.") }) {
+            val initial =
+                when (name) {
+                    "readAloud.speed" -> JsonPrimitive(aloud.speed)
+                    "readAloud.from" -> continue
+                    else -> JsonNull
+                }
+            val shared = checkNotNull(sharedInitial(name))
+            if (initial is JsonNull) assertEquals(name, initial, shared)
+            else assertEquals(name, initial.double, shared.jsonPrimitive.double, 0.0)
+        }
+        assertEquals(ReadWith.MODEL, aloud.with)
+        assertNull(aloud.modelComputer ?: aloud.cloudComputer)
+        assertEquals(
+            ReadWith.entries.map { JsonPrimitive(it.word) }.toSet() + JsonNull,
+            sharedValues("readAloud.with"),
         )
     }
 

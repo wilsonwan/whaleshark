@@ -48,7 +48,12 @@ internal fun Context.openPage(url: String) =
     }
 
 @Composable
-internal fun Copyable(text: String, markdown: Boolean = false, content: @Composable () -> Unit) {
+internal fun Copyable(
+    text: String,
+    markdown: Boolean = false,
+    speech: Speech? = null,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     var show by remember { mutableStateOf(false) }
     Box(
@@ -58,6 +63,14 @@ internal fun Copyable(text: String, markdown: Boolean = false, content: @Composa
                     show = true
                     true
                 }
+                if (speech != null)
+                    customActions =
+                        listOf(
+                            CustomAccessibilityAction(speech.label) {
+                                speech.toggle()
+                                true
+                            }
+                        )
             }
     ) {
         content()
@@ -69,6 +82,14 @@ internal fun Copyable(text: String, markdown: Boolean = false, content: @Composa
             }
             DropdownMenuItem(text = { Text("Copy text") }, onClick = ::copy)
             if (markdown) DropdownMenuItem(text = { Text("Copy as Markdown") }, onClick = ::copy)
+            if (speech != null)
+                DropdownMenuItem(
+                    text = { Text(speech.label) },
+                    onClick = {
+                        speech.toggle()
+                        show = false
+                    },
+                )
         }
     }
 }
