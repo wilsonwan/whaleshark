@@ -111,7 +111,7 @@ function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeTe
     case "no-machine":
       return undefined;
     case "connecting":
-      return null;
+      return <p className="text-muted">{text.advice}</p>;
     case "connected":
       return (
         <>

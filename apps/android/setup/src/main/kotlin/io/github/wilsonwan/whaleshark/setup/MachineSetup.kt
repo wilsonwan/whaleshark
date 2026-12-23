@@ -275,6 +275,13 @@ internal constructor(
         private var changed = false
         private var rejection: Stop? = null
 
+        private fun launch(attempt: VerifiedAttach?) {
+            launched = attempt
+            changed = true
+            if (attempt != null && attempt.state !is MachineState.NotInstalled)
+                machine.expectStart()
+        }
+
         private fun guard(check: () -> Unit): () -> Unit = {
             try {
                 check()
@@ -450,6 +457,7 @@ internal constructor(
                         Outcome.Installed(null)
                     } else rollback(shown)
                 } catch (stop: Stop) {
+                    if (changed) machine.forgetStart()
                     if (changed || (installing && stop.failure.step != null)) {
                         if (changed && action == Action.ROLLBACK)
                             launched?.let(machine::retryAfterChange)
@@ -458,7 +466,8 @@ internal constructor(
                     throw stop
                 }
             if (!changed) return result
-            launched?.let(machine::retryAfterChange)
+            machine.expectStart()
+            machine.retryAfterChange(launched)
             val facts = refresh(target)
             return if (installing)
                 Outcome.Installed(
@@ -577,8 +586,7 @@ internal constructor(
                             if (stamp?.foreground != null && wait == null) refuse(CHANGED)
                             if (stamp != null && !idle.current(stamp, subscription))
                                 throw Stop(idleFailure(target), restart = stamp.foreground != null)
-                            launched = attempt
-                            changed = true
+                            launch(attempt)
                             wait = null
                             running.update { it.copy(waiting = false, canCancel = false) }
                         }
@@ -660,8 +668,7 @@ internal constructor(
                         guard {
                             live()
                             if (!idle.current(stamp, subscription)) throw Stop(idleFailure(target))
-                            launched = attempt
-                            changed = true
+                            launch(attempt)
                         }
                     )
                 val change = result.value()

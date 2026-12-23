@@ -2,33 +2,30 @@ import { linkColors } from "../ui/github";
 import { useMachineName } from "../machines/name";
 import { states } from "../sessions";
 import {
-  CircleDot,
   CircleCheck,
-  GitPullRequest,
-  GitMerge,
-  GitPullRequestClosed,
-  Clock,
+  CircleDot,
+  CirclePlay,
+  CircleSlash,
   CircleX,
-  GitPullRequestDraft,
+  Clock,
   SquareTerminal,
+  type LucideIcon,
 } from "lucide-react";
 import { useContext } from "react";
 import { PullTools } from "./PullActions";
 import { Watch, type WatchTarget } from "../git/Watch";
-import { useSessionReference, openSession, displayTitle, agoText } from "../sessions";
+import {
+  agoText,
+  displayTitle,
+  openSession,
+  pullRequestIcons,
+  useSessionReference,
+} from "../sessions";
+import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { Row } from "./navigation";
+import { isReady, stateWords } from "./row-words";
 
-export function rowName(row: Row) {
-  return [
-    "#" + row.number,
-    row.title,
-    "status" in row ? [row.status, row.result].filter(Boolean).join(" ") : row.state,
-    "checks" in row ? "checks " + row.checks.summary : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
 export function resultTone(result: string | null) {
   return result === "passed" || result === "approved"
     ? linkColors.open
@@ -36,57 +33,51 @@ export function resultTone(result: string | null) {
       ? linkColors.closed
       : linkColors.draft;
 }
-export function RowIcon({ row, className = "" }: { row: Row; className?: string }) {
-  const { Icon, tone, state } = rowLook(row);
-  return <Icon aria-label={state} className={"size-4 shrink-0 " + tone + " " + className} />;
-}
-function rowLook(row: Row) {
-  const run = "status" in row;
-  const issue = "stateReason" in row;
-  const state = run ? (row.result ?? row.status) : row.state;
-  const Icon = run
-    ? state === "passed"
-      ? CircleCheck
-      : state === "failed"
-        ? CircleX
-        : Clock
-    : issue
-      ? state === "open"
-        ? CircleDot
-        : CircleCheck
-      : state === "merged"
-        ? GitMerge
-        : state === "closed"
-          ? GitPullRequestClosed
-          : state === "draft"
-            ? GitPullRequestDraft
-            : GitPullRequest;
-  const tone = run
-    ? resultTone(row.result)
-    : issue
-      ? row.state === "open"
-        ? linkColors.open
-        : row.stateReason === "completed"
-          ? linkColors.merged
-          : linkColors.draft
-      : linkColors[row.state];
-  return { Icon, tone, state };
-}
-export function RowTitle({ row, plain = false }: { row: Row; plain?: boolean }) {
+/** The state of a row as an icon. `asked` says that it waits for your review. */
+export function RowIcon({
+  row,
+  asked = false,
+  className = "",
+}: {
+  row: Row;
+  asked?: boolean;
+  className?: string;
+}) {
+  const [Icon, tone] = rowLook(row, asked);
+  const words = stateWords(row, asked);
   return (
-    <span className="flex min-w-0 items-center gap-2" title={rowName(row)}>
-      <RowIcon row={row} />
-      <span className="shrink-0 text-muted">#{row.number}</span>
-      <span className="min-w-0 truncate">
-        <Revealed controls text={row.title} />
-      </span>
-      {!plain && "checks" in row && row.checks.summary !== "none" && (
-        <span className={"ml-auto shrink-0 text-meta " + resultTone(row.checks.summary)}>
-          checks {row.checks.summary}
-        </span>
-      )}
-    </span>
+    <Icon
+      role="img"
+      aria-label={words}
+      data-state={words}
+      strokeWidth={1.75}
+      className={cx("size-4 shrink-0", tone, className)}
+    />
   );
+}
+const runIcons: Record<string, LucideIcon> = {
+  passed: CircleCheck,
+  failed: CircleX,
+  "timed-out": CircleX,
+  cancelled: CircleSlash,
+  skipped: CircleSlash,
+  running: CirclePlay,
+};
+function rowLook(row: Row, asked: boolean): [LucideIcon, string] {
+  if ("status" in row)
+    return [
+      runIcons[row.result ?? row.status] ?? Clock,
+      row.status === "running" ? "text-working" : resultTone(row.result),
+    ];
+  if ("stateReason" in row) {
+    if (row.state === "open") return [CircleDot, linkColors.open];
+    return [row.stateReason === "not-planned" ? CircleSlash : CircleCheck, linkColors.merged];
+  }
+  const ready = isReady(row, asked);
+  return [
+    pullRequestIcons[row.state],
+    row.state === "open" && !ready ? linkColors.draft : linkColors[row.state],
+  ];
 }
 function SessionOn({ id, target }: { id: string; target?: WatchTarget }) {
   const tools = useContext(PullTools);
@@ -155,8 +146,8 @@ export function SessionsOn({ row, target }: { row: Row; target?: WatchTarget }) 
   ].slice(0, 10);
   if (!ids.length) return null;
   return (
-    <section aria-label="Sessions on this" className="flex flex-col gap-1.5">
-      <h3 className="text-small font-medium text-muted">Sessions on this</h3>
+    <section aria-label="Sessions on this" className="flex min-w-0 flex-col gap-1">
+      <h3 className="flex min-h-7 items-center text-small text-muted">Sessions on this</h3>
       <ul className="flex flex-col gap-1">
         {ids.map((id) => (
           <SessionOn key={id} id={id} target={target} />

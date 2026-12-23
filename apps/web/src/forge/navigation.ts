@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { columnFocus } from "../ui/ListDetail";
 import { projectWork } from "./work";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import type { SessionSource, SourceMachine, SourceState, Project } from "../sessions";
@@ -8,7 +8,7 @@ import type {
   ForgeRunSummary,
 } from "@whaleshark/protocol";
 
-export const tabs = { pullRequests: "Pull requests", issues: "Issues", runs: "Runs" };
+export const tabs = { pullRequests: "PRs", issues: "Issues", runs: "Runs" };
 export type Tab = keyof typeof tabs;
 export type Row = ForgePullRequestSummary | ForgeIssueSummary | ForgeRunSummary;
 export type ForgeView = {
@@ -109,12 +109,17 @@ export interface WriteActions {
   comment?: () => void;
   rerunFailed?: () => void;
 }
-let writes: WriteActions | undefined;
-export const writeActions = () => writes;
+const writes = new Set<WriteActions>();
+/** What the list and the item offer now, together. */
+export function writeActions(): WriteActions | undefined {
+  if (!writes.size) return;
+  const offered = [...writes].flatMap((each) => Object.entries(each).filter(([, run]) => run));
+  return Object.fromEntries(offered);
+}
 export function registerWrites(next: WriteActions) {
-  writes = next;
+  writes.add(next);
   return () => {
-    if (writes === next) writes = undefined;
+    writes.delete(next);
   };
 }
 export interface Actions {
@@ -123,15 +128,32 @@ export interface Actions {
   external?: () => void;
   start?: () => void;
 }
-let actions: Actions | undefined;
-export function registerActions(next: Actions) {
-  actions = next;
+const actions: { list?: Actions; item?: Actions } = {};
+export function registerActions(side: "list" | "item", next: Actions) {
+  actions[side] = next;
   return () => {
-    if (actions === next) actions = undefined;
+    if (actions[side] === next) delete actions[side];
   };
 }
-export const forgeActions = () => actions;
-export const forgeFocus = () => document.querySelector<HTMLElement>("[data-forge] [data-focus]");
+/**
+  What the page offers now. With an item beside the list, both answer to the same keys: the list
+  where the focus is in it, and otherwise the item, for all the item can do.
+*/
+export function forgeActions(): Actions | undefined {
+  const { list, item } = actions;
+  if (!list || !item) return item ?? list;
+  const inList = !!document.activeElement?.closest('[data-column="list"]');
+  const listSearch = list.search?.()?.closest("[hidden]") ? undefined : list.search;
+  return {
+    ...item,
+    refresh: inList ? list.refresh : item.refresh,
+    search: inList ? listSearch : (item.search ?? listSearch),
+  };
+}
+export function forgeFocus() {
+  const page = document.querySelector("[data-forge]");
+  return page && (columnFocus(page) ?? null);
+}
 
 export const anchors = new WeakMap<ForgeView, { id: string; pages: number }>();
 /**
@@ -139,36 +161,22 @@ export const anchors = new WeakMap<ForgeView, { id: string; pages: number }>();
   otherwise the list of the item's own project.
 */
 export function showListOf(view: ForgeView) {
+  const list = listFor(view);
   const { views, index } = getHistory();
   const previous = views[index - 1];
   const fromList =
     previous?.kind === "forge" &&
     !previous.item &&
-    (!!previous.all || (previous.project === view.project && previous.machine === view.machine));
+    !!previous.all === !!list.all &&
+    previous.project === list.project &&
+    previous.machine === list.machine;
   if (fromList) goBack();
-  else showView(listFor(view));
+  else showView(list);
 }
 export function listFor({ machine, project, tab, all }: ForgeView, selected = tab): ForgeView {
-  return { kind: "forge", machine, project, tab: selected, ...(all && { all }) };
+  if (all) return allView(selected, all);
+  return { kind: "forge", machine, project, tab: selected };
 }
 export function repositoryKey({ owner, name }: { owner: string; name: string }) {
   return (owner + "/" + name).toLowerCase();
-}
-
-const shownNumbers = new WeakMap<ForgeView, number>();
-const numberListeners = new Set<() => void>();
-/** Records the number of the item `view` shows, such as a run's number, for the top bar. */
-export function setShownNumber(view: ForgeView, number: number) {
-  if (shownNumbers.get(view) === number) return;
-  shownNumbers.set(view, number);
-  for (const listener of numberListeners) listener();
-}
-export function useShownNumber(view: ForgeView) {
-  return useSyncExternalStore(
-    (listener) => {
-      numberListeners.add(listener);
-      return () => numberListeners.delete(listener);
-    },
-    () => shownNumbers.get(view),
-  );
 }

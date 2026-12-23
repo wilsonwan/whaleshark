@@ -1,7 +1,7 @@
 import { Button } from "@base-ui/react/button";
 import { Anvil, CalendarClock, type LucideIcon } from "lucide-react";
 import { commandById, runCommand } from "../commands/registry";
-import { useReviewCount } from "../forge/review-count";
+import { useReviewCount } from "../forge";
 import { comingSoon } from "./coming-soon";
 import { useSidebarEntries, type SidebarEntryId } from "./sidebar-entries";
 

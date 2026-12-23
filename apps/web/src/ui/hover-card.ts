@@ -15,10 +15,10 @@ export interface ShownCard {
 }
 
 const rowAt = (target: EventTarget | null) =>
-  target instanceof Element ? target.closest<HTMLElement>("[data-session]") : null;
+  target instanceof Element ? target.closest<HTMLElement>("[data-card]") : null;
 
 /**
-  Which row of the list shows its card. It opens after a rest on a row, or at once from another row's
+  Which row of the list shows its card, by the row's `data-card`. It opens after a rest on a row, or at once from another row's
   card, and closes on a scroll, a key, a press, and when anything opens above the page.
 */
 export function useHoverCard(list: RefObject<HTMLElement | null>) {
@@ -37,7 +37,7 @@ export function useHoverCard(list: RefObject<HTMLElement | null>) {
   const show = useCallback((anchor: HTMLElement) => {
     if (!anchor.isConnected || document.querySelector(covering)) return;
     open.current = true;
-    setShown({ id: anchor.dataset.session!, anchor });
+    setShown({ id: anchor.dataset.card!, anchor });
   }, []);
   const rest = useCallback(
     (anchor: HTMLElement) => {

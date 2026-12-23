@@ -106,7 +106,8 @@ internal class Starter(
 internal fun Machine.source(): HomeSource {
     val state = state()
     var last by remember(sessions) { mutableStateOf<Trouble?>(null) }
-    val trouble = if (state is MachineState.Connecting) last else trouble(name, state)
+    val trouble =
+        if (state is MachineState.Connecting && !state.starting) last else trouble(name, state)
     SideEffect { if (state != MachineState.Idle) last = trouble }
     return HomeSource(entry.id, name, icon, state, directory(), sessions, trouble)
 }

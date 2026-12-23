@@ -28,7 +28,7 @@ export function stateSummary(state: ServerState): Summary {
     case "no-machine":
       return { text: "No connection", tone: "off" };
     case "connecting":
-      return { text: "Connecting", tone: "trying" };
+      return { text: state.starting ? "Server starting" : "Connecting", tone: "trying" };
     case "connected":
       return { text: "Connected", tone: "connected" };
     case "not-running":
@@ -83,8 +83,14 @@ export function noticeText(
   const where = inSentence(machine.name);
   switch (state.state) {
     case "no-machine":
-    case "connecting":
       return undefined;
+    case "connecting":
+      return state.starting
+        ? {
+            title: `The server on ${where} is starting.`,
+            advice: "The app connects as soon as the server answers.",
+          }
+        : undefined;
     case "connected":
       return tooOld
         ? { title: `The server on ${where} is too old for this app. Update the server.` }

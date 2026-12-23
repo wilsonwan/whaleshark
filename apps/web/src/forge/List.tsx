@@ -1,10 +1,8 @@
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Writes } from "./Writes";
-import { blockedKey } from "./keys";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { showView } from "../history/history";
-
 import { Button } from "../ui/Button";
-import { Input } from "../ui/Input";
+import { ItemSlots } from "./ItemFrame";
+import { Writes } from "./Writes";
 
 import { Filters, filterFor } from "./Filters";
 import {
@@ -15,10 +13,11 @@ import {
   rowId,
   repositoryKey,
   type Fields,
+  type ForgeView,
   type Row,
 } from "./navigation";
-import { useForge, useRead } from "./reads";
-import { Empty, ListBar, readingText, searchText } from "./ListParts";
+import { useForge, useRead, type ReadItem } from "./reads";
+import { Empty, ListFrame, readingText } from "./ListParts";
 import { RowList } from "./ListRow";
 import { groupRows, isAsked, narrowed, usePeople } from "./groups";
 import { useSource } from "../sessions";
@@ -41,18 +40,37 @@ export function accumulate(page: Reply<"runs" | "issues" | "pullRequests">, prev
   };
 }
 
-export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
+/** The rows with one replaced by what its page read. Whether it is unread stays with the list. */
+export function withRead<T extends Row>(rows: readonly T[], { row }: ReadItem): T[] {
+  return rows.map((old) =>
+    rowId(old) === rowId(row)
+      ? ({ ...row, ...("unread" in old && { unread: old.unread }) } as unknown as T)
+      : old,
+  );
+}
+
+const nothing = () => {};
+
+/** One project's list. `shown` is the view it stands in, with the item beside it if there is one. */
+export function List({
+  memory,
+  shown,
+  read,
+}: {
+  memory: Partial<Record<Tab, Fields>>;
+  shown: ForgeView;
+  read?: ReadItem;
+}) {
   const { forge, view, current } = useForge();
 
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => memory[tab] ?? defaultFields(tab));
   const [page, setPage] = useState<Page & { fields: Fields }>();
-  const [filtering, setFiltering] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const load = useRead();
-  const restore = useRef(anchors.get(view));
+  const restore = useRef(anchors.get(shown));
   const valid = filterFor(tab, fields);
   const source = useSource();
   const project = source
@@ -66,7 +84,12 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
     tab === "pullRequests" && show === "everything",
     round,
   );
-  function fetchPage(values: Fields, previous?: Page, refresh = false) {
+  /** With `quiet` the rows stay until as many pages as that are read again. */
+  function fetchPage(
+    values: Fields,
+    previous?: Page,
+    { refresh = false, quiet = 0 }: { refresh?: boolean; quiet?: number } = {},
+  ) {
     clearTimeout(timer.current);
     const filter = filterFor(tab, values);
     if (!filter) return;
@@ -93,6 +116,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
           return;
         }
         const next = accumulate(value, previous);
+        if (next.next && next.pages < quiet) return fetchPage(values, next, { quiet });
         setPage({ ...next, fields: values });
         const anchor = restore.current;
         if (
@@ -115,7 +139,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
     clearTimeout(timer.current);
     load.cancel();
     restore.current = undefined;
-    anchors.delete(view);
+    anchors.delete(shown);
     memory[tab] = next;
     setFields(next);
     if (delay) timer.current = setTimeout(() => fetchPage(next), 400);
@@ -125,8 +149,27 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
     if (load.pending()) return;
     restore.current = undefined;
     setRound((r) => r + 1);
-    fetchPage(fields, undefined, true);
+    fetchPage(fields, undefined, { refresh: true });
   }
+  const readAgain = useEffectEvent(() => {
+    if (!page || load.pending()) return;
+    setRound((r) => r + 1);
+    fetchPage(fields, undefined, { quiet: page.pages });
+  });
+  const open = shown.item !== undefined;
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) readAgain();
+    wasOpen.current = open;
+  }, [open]);
+  useLayoutEffect(() => {
+    if (read)
+      setPage((latest) =>
+        latest && repositoryKey(latest.repository) === read.repository
+          ? { ...latest, items: withRead(latest.items, read) }
+          : latest,
+      );
+  }, [read]);
   const loadInitialPage = useEffectEvent(() => {
     fetchPage(fields);
   });
@@ -135,7 +178,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
     return () => clearTimeout(timer.current);
   }, []);
   useLayoutEffect(() =>
-    registerActions({ refresh, search: tab === "runs" ? undefined : () => search.current }),
+    registerActions("list", { refresh, search: tab === "runs" ? undefined : () => search.current }),
   );
   useLayoutEffect(() => {
     const anchor = restore.current;
@@ -143,56 +186,45 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
     const button = Array.from(list.current?.querySelectorAll("button[data-row]") ?? []).find(
       (b) => b.getAttribute("data-row") === anchor.id,
     );
-    if (button instanceof HTMLElement && current() && document.activeElement === list.current)
-      button.focus();
+    if (button instanceof HTMLElement && current()) {
+      if (document.activeElement === list.current) button.focus();
+      else button.scrollIntoView?.({ block: "nearest" });
+    }
     if (button || !page.next || page.pages >= anchor.pages) restore.current = undefined;
   }, [page, current]);
+  const [create, setCreate] = useState<HTMLElement | null>(null);
+  const slots = useMemo(() => ({ primary: null, more: create, claimPrimary: nothing }), [create]);
   return (
-    <>
-      <ListBar
-        tab={tab}
-        onTab={(next) => showView(listFor(view, next))}
-        search={
-          tab !== "runs" && (
-            <Input
-              ref={search}
-              className="pl-7"
-              aria-label="Search"
-              placeholder="Search"
-              value={fields.query ?? ""}
-              onChange={(e) =>
-                change({ ...fields, query: searchText(e.currentTarget.value) }, true)
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !blockedKey(e)) {
-                  e.preventDefault();
-                  fetchPage(fields);
-                }
-              }}
-            />
-          )
-        }
-        filter={{ open: filtering, toggle: () => setFiltering(!filtering) }}
-        refresh={{ run: refresh, disabled: !valid }}
-      />
-      <Filters fields={fields} change={change} open={filtering} />
+    <ListFrame
+      tab={tab}
+      onTab={(next) => showView(listFor(view, next))}
+      fields={fields}
+      change={change}
+      search={tab === "runs" ? undefined : search}
+      submitSearch={() => fetchPage(fields)}
+      filters={<Filters fields={fields} change={change} />}
+      refresh={{ run: refresh, disabled: !valid }}
+      create={tab === "issues" && <span ref={setCreate} className="contents" />}
+    >
       {tab === "issues" && page && (
-        <Writes
-          target={page}
-          stale={load.stale || page.fields !== fields}
-          reload={refresh}
-          list={
-            valid?.tab === "issues"
-              ? {
-                  read: () => forge.issues({ filter: valid.value, limit: 30, refresh: true }),
-                  accept: (value) => setPage({ ...accumulate(value), fields }),
-                }
-              : undefined
-          }
-        />
+        <ItemSlots.Provider value={slots}>
+          <Writes
+            target={page}
+            stale={load.stale || page.fields !== fields}
+            reload={refresh}
+            list={
+              valid?.tab === "issues"
+                ? {
+                    read: () => forge.issues({ filter: valid.value, limit: 30, refresh: true }),
+                    accept: (value) => setPage({ ...accumulate(value), fields }),
+                  }
+                : undefined
+            }
+          />
+        </ItemSlots.Provider>
       )}
       {!valid && (
-        <p role="alert">
+        <p className="px-2.5" role="alert">
           {fields.branch && fields.pullRequest
             ? "Choose a branch or a pull request, not both."
             : "Check the filter values and their lengths."}
@@ -203,7 +235,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
           tab={tab}
           listRef={list}
           count={page?.items.length ?? 0}
-          showProject={false}
+          chosen={shown.item}
           groups={groupRows(
             (page?.items ?? []).map((row) => ({
               key: rowId(row),
@@ -217,7 +249,9 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
                   item: rowId(row),
                   repository: repositoryKey(page!.repository),
                 };
-                anchors.set(view, { id: item.item, pages: page!.pages });
+                const anchor = { id: item.item, pages: page!.pages };
+                anchors.set(shown, anchor);
+                anchors.set(item, anchor);
                 showView(item);
               },
             })),
@@ -232,9 +266,11 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
       {page && (
         <>
           {!page.items.length && <Empty tab={tab} fields={fields} change={change} />}
-          {page.unreadable > 0 && <p>{page.unreadable} unreadable</p>}
+          {page.unreadable > 0 && <p className="px-2.5">{page.unreadable} unreadable</p>}
           {page.capped && (
-            <p>Only the first 1,000 results are available. Narrow the search to see others.</p>
+            <p className="px-2.5">
+              Only the first 1,000 results are available. Narrow the search to see others.
+            </p>
           )}
           {page.next && page.fields === fields && (
             <Button disabled={load.busy} onClick={() => fetchPage(page.fields, page)}>
@@ -243,7 +279,13 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
           )}
         </>
       )}
-      {load.busy && !page ? <p role="status">{readingText(tab)}</p> : load.status}
-    </>
+      {load.busy && !page ? (
+        <p className="px-2.5" role="status">
+          {readingText(tab)}
+        </p>
+      ) : (
+        <div className="px-2.5 empty:hidden">{load.status}</div>
+      )}
+    </ListFrame>
   );
 }

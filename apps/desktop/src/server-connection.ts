@@ -69,6 +69,10 @@ export const stableMs = 10_000;
 */
 export const maxTimedOutRequests = 100;
 export const notInstalledRecheckMs = 300_000;
+/** A server that was just installed or replaced may take this long to answer. */
+export const startLimitMs = 60_000;
+/** The wait between two attempts while such a server starts. */
+export const startRetryMs = 1_000;
 /** A connection that owes a check its answer and sends nothing for this long is dead. */
 export const checkTimeoutMs = 5_000;
 /** The least time between two attempts, or two checks, that checks ask for. */
@@ -192,6 +196,9 @@ const waitsForChange: ReadonlySet<ConnectionState["state"]> = new Set([
   "not-installed",
 ]);
 
+/** The states that a server which starts to answer puts an end to. */
+const startEnds: ReadonlySet<ConnectionState["state"]> = new Set(["not-installed", "not-running"]);
+
 const encoder = new TextEncoder();
 const uploadParams = attachmentsUploadParamsSchema.omit({ transfer: true });
 
@@ -236,6 +243,7 @@ export class ServerConnection {
   #failures = 0;
   #nextConnection: () => number;
   #connectedBefore = false;
+  #startLimit = 0;
   #started = false;
   #closed = false;
   #unacked: number[] = [];
@@ -262,7 +270,7 @@ export class ServerConnection {
 
   get pageState(): ConnectionState {
     if (this.#state.state === "connected" && !this.#attempt?.connection)
-      return { machine: this.#machine, socket: this.#socket, state: "connecting" };
+      return { ...this.#connecting(), machine: this.#machine, socket: this.#socket };
     return this.#state;
   }
 
@@ -321,10 +329,32 @@ export class ServerConnection {
     this.#connect(kind);
   }
 
+  /**
+    Says that the server was, or is about to be, started by a change. For `startLimitMs` from the
+    last call, or until it answers, one that does not run counts as starting.
+  */
+  expectStart(): void {
+    this.#startLimit = Date.now() + startLimitMs;
+  }
+
+  /** Says that the change failed, so a server that does not run is shown as that. */
+  forgetStart(): void {
+    this.#startLimit = 0;
+  }
+
+  get #starting(): boolean {
+    return Date.now() < this.#startLimit;
+  }
+
+  #connecting(): StateBody {
+    return this.#starting ? { state: "connecting", starting: true } : { state: "connecting" };
+  }
+
   /** Unlike `close`, keeps the page and the listeners, and `start` begins again as if new. */
   stop(): void {
     if (this.#closed) return;
     this.#end();
+    this.forgetStart();
     this.#started = false;
     this.#failures = 0;
     this.#connectedBefore = false;
@@ -340,6 +370,7 @@ export class ServerConnection {
       return;
     }
     this.#end();
+    this.forgetStart();
     this.#failures = 0;
     this.#connectedBefore = false;
     this.#setState({ state: "connecting" });
@@ -692,6 +723,7 @@ export class ServerConnection {
   #connect(kind: AttemptKind = "background"): void {
     if (this.#closed || this.#attempt) return;
     this.#triedAt = Date.now();
+    if (this.#starting && startEnds.has(this.#state.state)) this.#setState(this.#connecting());
     const browser = new BrowserShares();
     const draw = this.#options.drawVisual;
     const attempt: Attempt = {
@@ -779,6 +811,7 @@ export class ServerConnection {
     attempt.connection = connection;
     this.directory.reset(connection);
     this.#connectedBefore = true;
+    this.forgetStart();
     attempt.stableTimer = setTimeout(() => {
       this.#failures = 0;
     }, this.#backoff.stableMs);
@@ -810,12 +843,19 @@ export class ServerConnection {
     }
     if (end.kind === "bye" && end.bye.reason === byeReason.stopping) {
       this.#failures = 0;
+      if (this.#starting) return this.#awaitStart();
       this.#setState({ state: "not-running", connectedBefore: true });
     } else this.#publish(this.pageState);
     this.#scheduleBackoff();
   }
 
+  #awaitStart(): void {
+    this.#setState(this.#connecting());
+    this.#schedule(startRetryMs);
+  }
+
   #failed(next: StateBody): void {
+    if (next.state === "not-running" && this.#starting) return this.#awaitStart();
     this.#setState(next);
     switch (next.state) {
       case "incompatible":

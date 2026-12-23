@@ -6,13 +6,16 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ItemEdits, Slot } from "./ItemFrame";
+import { Plus } from "lucide-react";
+import { FormPlace, ItemEdits, Slot } from "./ItemFrame";
 import { formKey } from "./keys";
 import type { ForgeIssue } from "@whaleshark/protocol";
 import { showView } from "../history/history";
 import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { Dialog } from "../ui/Dialog";
+import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { initial, posted, prepare, rebase, type Form } from "./draft";
 import { Fields } from "./Fields";
@@ -316,6 +319,8 @@ export function Writes({
       ) {
         const next = { ...view, item: String(created.issue.number), repository: repo };
         createdNotices.set(next, entry.notice!);
+        entry.notice = undefined;
+        latestList.current?.accept(after.value);
         showView(next);
       } else latestList.current?.accept(after.value);
     }
@@ -339,7 +344,7 @@ export function Writes({
           disabled || question
             ? {}
             : {
-                newIssue: !issue && !run ? () => open("createIssue") : undefined,
+                newIssue: creates ? () => open("createIssue") : undefined,
                 comment: issue?.viewer.canComment ? () => open("addComment") : undefined,
                 rerunFailed: failedJobs ? () => rerun(true) : undefined,
               },
@@ -397,12 +402,13 @@ export function Writes({
       ]
     : run
       ? []
-      : ["createIssue"];
+      : [];
+  const creates = !issue && !run && !pull;
   function frame(controls: ReactNode) {
     return (
       <section
-        aria-label="Forge actions"
-        className="flex flex-col gap-2"
+        aria-label={creates ? "New issue" : "Forge actions"}
+        className={creates ? "flex flex-col gap-2 px-2.5 empty:hidden" : "contents"}
         onClickCapture={(e) => {
           if (e.detail > 1) {
             e.preventDefault();
@@ -413,14 +419,19 @@ export function Writes({
           if (e.key === "Enter" && (e.repeat || e.nativeEvent.isComposing)) e.preventDefault();
         }}
       >
-        {login && (
+        {login && !creates && (
           <Slot to="more">
             <p className="px-2 py-1 text-meta text-muted">
               <Revealed controls text={repository.owner + "/" + repository.name + " · @" + login} />
             </p>
           </Slot>
         )}
-        <div role="status">
+        <div
+          role="status"
+          className={cx(
+            !creates && "sticky top-0 z-20 rounded-card bg-fill-strong px-3 py-2 empty:hidden",
+          )}
+        >
           {pending && <p>Sending…</p>}
           {full && <p>Discard a draft before opening another. This project has 32 drafts.</p>}
           {entry.notice && (
@@ -490,7 +501,23 @@ export function Writes({
       {frame(
         <>
           <Slot to="more">
-            <div className="flex flex-col">
+            {creates && (
+              <IconButton
+                label="New issue"
+                tooltip={
+                  <>
+                    New issue in{" "}
+                    <Revealed controls text={`${repository.owner}/${repository.name}`} />
+                    {login && <> as @{login}</>}
+                  </>
+                }
+                icon={<Plus />}
+                disabled={disabled}
+                focusableWhenDisabled
+                onClick={() => open("createIssue")}
+              />
+            )}
+            <div className="flex flex-col empty:hidden">
               {forms
                 .filter((f) => !issue || editable(f, issue))
                 .filter((f) => !fieldForms.has(f))
@@ -548,88 +575,97 @@ export function Writes({
                 </Slot>
               )}
               {run?.canCancel && (
-                <Button
-                  disabled={disabled}
-                  onClick={() =>
-                    ask({
-                      question: `Cancel run #${run.number}?`,
-                      explanation: `${run.workflow} · Attempt ${run.attempt}. Cancellation requests a stop.`,
-                      success: "Cancellation request accepted.",
-                      send: () => forge.cancelRun({ ...checks, run: run.id }),
-                    })
-                  }
-                >
-                  Cancel run
-                </Button>
+                <Slot to="primary">
+                  <Button
+                    disabled={disabled}
+                    onClick={() =>
+                      ask({
+                        question: `Cancel run #${run.number}?`,
+                        explanation: `${run.workflow} · Attempt ${run.attempt}. Cancellation requests a stop.`,
+                        success: "Cancellation request accepted.",
+                        send: () => forge.cancelRun({ ...checks, run: run.id }),
+                      })
+                    }
+                  >
+                    Cancel run
+                  </Button>
+                </Slot>
               )}
             </div>
           </Slot>
+          {edit && creates && (
+            <p className="text-meta text-muted">
+              <Revealed controls text={`${repository.owner}/${repository.name} · @${login}`} />
+            </p>
+          )}
           {edit && (
-            <div
-              ref={editor}
-              data-forge-form=""
-              className="flex flex-col gap-2"
-              onKeyDown={(e) => formKey(e, submit, dismiss)}
-            >
-              <Fields
-                key={edit.form}
-                form={edit.form}
-                draft={edit.draft}
-                mismatch={() => {
-                  entry.stale = true;
-                  ask(undefined);
-                  update();
-                }}
-                change={(draft) => {
-                  ask(undefined);
-                  entry.drafts.set(edit.form, { ...edit, draft, retired: false });
-                  update();
-                }}
-                issue={original}
-                login={login}
-                repository={repository}
-              />
-              {conflict && (
-                <div>
-                  <p>Compare your draft to the current version before continuing.</p>
+            <FormPlace comment={edit.form === "addComment"}>
+              <div
+                ref={editor}
+                data-forge-form=""
+                className={cx("flex flex-col gap-2", !creates && "rounded-card bg-fill p-3")}
+                onKeyDown={(e) => formKey(e, submit, dismiss)}
+              >
+                <Fields
+                  key={edit.form}
+                  form={edit.form}
+                  draft={edit.draft}
+                  mismatch={() => {
+                    entry.stale = true;
+                    ask(undefined);
+                    update();
+                  }}
+                  change={(draft) => {
+                    ask(undefined);
+                    entry.drafts.set(edit.form, { ...edit, draft, retired: false });
+                    update();
+                  }}
+                  issue={original}
+                  login={login}
+                  repository={repository}
+                />
+                {conflict && (
+                  <div>
+                    <p>Compare your draft to the current version before continuing.</p>
+                    <Button
+                      disabled={disabled}
+                      onClick={() => {
+                        const draft =
+                          edit.form === "editIssue" && issue && edit.original
+                            ? rebase(edit.draft, edit.original, issue)
+                            : { ...edit.draft, complete: false };
+                        entry.drafts.set(edit.form, {
+                          ...edit,
+                          original: issue,
+                          conflict: false,
+                          draft,
+                        });
+                        update();
+                      }}
+                    >
+                      Use latest version
+                    </Button>
+                  </div>
+                )}
+                {typeof ready === "string" && (
+                  <p role="status">
+                    <Revealed controls text={ready} />
+                  </p>
+                )}
+                <div className="flex gap-2">
                   <Button
-                    disabled={disabled}
-                    onClick={() => {
-                      const draft =
-                        edit.form === "editIssue" && issue && edit.original
-                          ? rebase(edit.draft, edit.original, issue)
-                          : { ...edit.draft, complete: false };
-                      entry.drafts.set(edit.form, {
-                        ...edit,
-                        original: issue,
-                        conflict: false,
-                        draft,
-                      });
-                      update();
-                    }}
+                    disabled={disabled || !!conflict || !allowed || typeof ready !== "function"}
+                    onClick={submit}
                   >
-                    Use latest version
+                    {buttons[edit.form][1]}
+                  </Button>
+                  <Button onClick={() => dismiss()}>Cancel</Button>
+                  <Button disabled={!!pending} onClick={() => dismiss(true)}>
+                    Discard draft
                   </Button>
                 </div>
-              )}
-              {typeof ready === "string" && (
-                <p role="status">
-                  <Revealed controls text={ready} />
-                </p>
-              )}
-              <div className="flex gap-2">
-                <Button
-                  disabled={disabled || !!conflict || !allowed || typeof ready !== "function"}
-                  onClick={submit}
-                >
-                  {buttons[edit.form][1]}
-                </Button>
-                <Button onClick={() => dismiss()}>Cancel</Button>
-                <Button disabled={!!pending} onClick={() => dismiss(true)}>
-                  Discard draft
-                </Button>
               </div>
-            </div>
+            </FormPlace>
           )}
         </>,
       )}
@@ -637,6 +673,7 @@ export function Writes({
         value={{
           disabled,
           login,
+          comment: issue?.viewer.canComment ? () => open("addComment") : undefined,
           edit: issue && {
             labels: editable("setLabels", issue) ? () => open("setLabels") : undefined,
             assignees: editable("setAssignees", issue) ? () => open("setAssignees") : undefined,

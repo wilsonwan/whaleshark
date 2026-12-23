@@ -18,6 +18,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -565,5 +566,84 @@ class MachineStateTest {
         phone.settle()
         phone.noAttempt()
         assertEquals(1L, (machine.state.value as MachineState.Connected).connectionNumber)
+    }
+
+    private val starting = MachineState.Connecting(person = false, starting = true)
+
+    private suspend fun FakePhone.changedWhileNotRunning(): MachineConnection {
+        val machine = machine()
+        machine.start()
+        next().end(AttachResult.NotRunning)
+        settle()
+        assertEquals(MachineState.NotRunning(NOW + 1_000), machine.state.value)
+        machine.expectStart()
+        machine.retryAfterChange(null)
+        return machine
+    }
+
+    @Test
+    fun aServerThatWasJustStartedIsTriedEachSecondUntilItAnswers() = phoneTest { phone ->
+        val machine = phone.changedWhileNotRunning()
+        var attempt = phone.attemptNow()
+        repeat(5) {
+            assertEquals(starting, machine.state.value)
+            attempt.end(AttachResult.NotRunning)
+            phone.settle()
+            assertEquals(starting, machine.state.value)
+            attempt = phone.attemptAfter(1.seconds)
+        }
+        phone.attach(attempt)
+        machine.reaches<MachineState.Connected>()
+        phone.link.send(Bye("stopping", "The server is stopping"))
+        machine.reaches<MachineState.Reconnecting>()
+        phone.next().end(AttachResult.NotRunning)
+        machine.reaches<MachineState.NotRunning>()
+    }
+
+    @Test
+    fun aServerThatDoesNotStartWithinAMinuteIsNotRunning() = phoneTest { phone ->
+        val machine = phone.changedWhileNotRunning()
+        repeat(60) {
+            phone.next().end(AttachResult.NotRunning)
+            phone.settle()
+            assertEquals(starting, machine.state.value)
+        }
+        phone.next().end(AttachResult.NotRunning)
+        machine.reaches<MachineState.NotRunning>()
+    }
+
+    @Test
+    fun aServerThatIsReplacedIsStartingOnceTheOldOneStops() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        machine.expectStart()
+        phone.settle()
+        phone.link.send(Bye("stopping", "The server is stopping"))
+        machine.state.first { it == starting }
+        phone.attach(phone.attemptAfter(1.seconds))
+        machine.reaches<MachineState.Connected>()
+    }
+
+    @Test
+    fun aFailedChangeAndEveryOtherFailureShowAtOnce() = phoneTest { phone ->
+        val machine = phone.changedWhileNotRunning()
+        phone.next().end(AttachResult.Failed("No luck."))
+        assertEquals("No luck.", machine.reaches<MachineState.Failed>().message)
+        machine.forgetStart()
+        phone.next().end(AttachResult.NotRunning)
+        machine.reaches<MachineState.NotRunning>()
+    }
+
+    @Test
+    fun aChangeWithoutAnAttemptDoesNotEndAStateThatNeedsThePerson() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        phone.next().end(AttachResult.NeedsPerson(SignInNeeded))
+        phone.settle()
+        machine.expectStart()
+        machine.retryAfterChange(null)
+        phone.settle()
+        phone.noAttempt()
+        assertEquals(MachineState.NeedsPerson(SignInNeeded), machine.state.value)
     }
 }

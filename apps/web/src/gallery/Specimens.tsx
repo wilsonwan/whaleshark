@@ -14,14 +14,16 @@ import {
   Sun,
   Trash2,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
+import { SuggestField, SuggestList } from "../ui/SuggestField";
 import { KeyHint } from "../ui/KeyHint";
+import { ListDetail, moveAmongRows, useListBeside } from "../ui/ListDetail";
 import { Menu, MenuCheckboxItem, MenuGroup, MenuItem, MenuSeparator } from "../ui/Menu";
 import { NeedsYouCard } from "../ui/NeedsYouCard";
 import { Popover } from "../ui/Popover";
@@ -35,6 +37,7 @@ import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { Tabs } from "../ui/Tabs";
 import { Tooltip } from "../ui/Tooltip";
+import { cx } from "../ui/classes";
 
 const longLabel = "Approve and run this command on build-linux for the rest of the session";
 
@@ -43,6 +46,7 @@ export const componentNames = [
   "Button",
   "Icon button",
   "Input",
+  "Field with suggestions",
   "Select",
   "Search select",
   "Checkbox",
@@ -60,6 +64,7 @@ export const componentNames = [
   "Row",
   "Section heading",
   "Card that needs the owner",
+  "List with details",
 ] as const;
 
 type ComponentName = (typeof componentNames)[number];
@@ -218,6 +223,15 @@ export function Specimens() {
           <Narrow>
             <Input aria-label="Long value" defaultValue={longLabel} />
           </Narrow>
+        </Example>
+      </Specimen>
+
+      <Specimen name="Field with suggestions">
+        <Example label="One value, known or not">
+          <SuggestFieldSample />
+        </Example>
+        <Example label="Several values: Enter adds one">
+          <SuggestListSample />
         </Example>
       </Specimen>
 
@@ -621,6 +635,15 @@ export function Specimens() {
           <CommandCard title={longLabel} />
         </Example>
       </Specimen>
+
+      <Specimen name="List with details">
+        <Example label="Room for both: drag the line between them, and close with Escape">
+          <ListDetailSample className="w-240" />
+        </Example>
+        <Example label="No room for both: the details take the place of the list">
+          <ListDetailSample className="w-100" />
+        </Example>
+      </Specimen>
     </div>
   );
 }
@@ -643,6 +666,107 @@ function PopoverSample() {
       <Switch label="Automatic sweep" />
       <p className="text-small text-muted">Merged worktrees are removed after a week.</p>
     </Popover>
+  );
+}
+
+const sampleWidths = { default: 300, min: 220 };
+
+const sampleLabels = ["bug", "checkout", "speed"];
+function SuggestFieldSample() {
+  const [value, setValue] = useState("");
+  return (
+    <div className="w-56">
+      <SuggestField
+        aria-label="Sample label"
+        placeholder="Any"
+        suggestions={sampleLabels}
+        value={value}
+        onValueChange={setValue}
+      />
+    </div>
+  );
+}
+function SuggestListSample() {
+  const [values, setValues] = useState(["bug"]);
+  return (
+    <div className="w-72">
+      <SuggestList
+        aria-label="Sample labels"
+        placeholder="Any"
+        suggestions={sampleLabels}
+        values={values}
+        onValuesChange={setValues}
+        max={3}
+      />
+    </div>
+  );
+}
+
+function ListDetailSample({ className }: { className: string }) {
+  const [width, setWidth] = useState(sampleWidths.default);
+  const [chosen, choose] = useState<string>();
+  const used = useRef(false);
+  const go = (next?: string) => {
+    used.current = true;
+    choose(next);
+  };
+  return (
+    <div className="max-w-full overflow-x-auto">
+      <div className={cx("flex h-72 rounded-card border border-line", className)}>
+        <ListDetail
+          name="sample list"
+          width={width}
+          widths={sampleWidths}
+          onWidthChange={setWidth}
+          place={chosen}
+          takesFocus={() => used.current}
+          onClose={() => go()}
+          empty="Choose a session to see it here"
+          list={
+            <ul
+              data-focus=""
+              tabIndex={-1}
+              aria-label="Sample sessions"
+              className="overflow-y-auto p-2 outline-none"
+              onKeyDown={moveAmongRows}
+            >
+              {sessions.map((title, index) => (
+                <li key={title}>
+                  <button
+                    type="button"
+                    data-row={title}
+                    aria-current={title === chosen || undefined}
+                    data-current={title === chosen ? "" : undefined}
+                    tabIndex={title === (chosen ?? sessions[0]) ? 0 : -1}
+                    className={cx(
+                      "w-full truncate rounded-row px-2.5 py-2 text-left",
+                      title === chosen ? "bg-chosen" : "hover:bg-hover",
+                    )}
+                    onClick={() => go(title)}
+                  >
+                    {index + 1}. {title}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          }
+          detail={chosen && <DetailSample title={chosen} onBack={() => go()} />}
+        />
+      </div>
+    </div>
+  );
+}
+
+function DetailSample({ title, onBack }: { title: string; onBack: () => void }) {
+  const besideList = useListBeside();
+  return (
+    <div className="flex flex-col items-start gap-3 p-4">
+      {!besideList && <Button onClick={onBack}>Back to the list</Button>}
+      <h4 data-focus="" tabIndex={-1} className="text-title font-semibold outline-none">
+        {title}
+      </h4>
+      <p className="text-muted">What you choose opens here, and the list stays where it was.</p>
+    </div>
   );
 }
 

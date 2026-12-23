@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -164,6 +165,52 @@ class MachineSetupTest : SetupFixture() {
         assertEquals(Outcome.Installed("1.2.3"), setup.install())
         machine.state.first { it is MachineState.Connected }
         assertEquals(listOf("probe", "probe", "stage", "stopped", "probe"), scripts.calls)
+    }
+
+    private suspend fun startsSlowly() {
+        assertEquals(
+            MachineState.Connecting(person = false, starting = true),
+            machine.state.first {
+                it !is MachineState.NotInstalled && it !is MachineState.Connected
+            },
+        )
+        delay(1500)
+        assertEquals(
+            MachineState.Connecting(person = false, starting = true),
+            machine.state.value,
+        )
+        server.behaviour = peer.behind()
+        machine.state.first { it is MachineState.Connected }
+    }
+
+    @Test
+    fun aServerThatStartsSlowlyAfterAnInstallIsShownAsStarting() = loopback {
+        scripts.probe = facts("none")
+        server.behaviour = scripted(line = MISSING)
+        machine.start()
+        setup.finished(Action.PROBE)
+        server.behaviour = scripted(line = "WHALESHARK-ATTACH 1 not-running")
+        setup.install()
+        startsSlowly()
+    }
+
+    @Test
+    fun aServerThatStartsSlowlyAfterAnUndoIsShownAsStarting() = loopback {
+        live()
+        setup.rollbackPreview()
+        server.behaviour = scripted(line = "WHALESHARK-ATTACH 1 not-running")
+        assertTrue(setup.rollback(setup.ready()) is Outcome.RolledBack)
+        startsSlowly()
+    }
+
+    @Test
+    fun aServerThatDoesNotRunAfterAFailedUndoIsNotRunning() = loopback {
+        live()
+        setup.rollbackPreview()
+        server.behaviour = scripted(line = "WHALESHARK-ATTACH 1 not-running")
+        scripts.failure = "rollback" to 1
+        setup.rollback(setup.ready()).refusal()
+        machine.state.first { it is MachineState.NotRunning }
     }
 
     @Test

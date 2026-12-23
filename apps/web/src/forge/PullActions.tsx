@@ -1,5 +1,5 @@
 import { methods, type ForgePullRequest, type ForgeThread } from "@whaleshark/protocol";
-import { ItemEdits, Slot } from "./ItemFrame";
+import { FormPlace, ItemEdits, Slot } from "./ItemFrame";
 import {
   useEffectEvent,
   createContext,
@@ -9,9 +9,11 @@ import {
   type ReactNode,
 } from "react";
 import type { LineSelection } from "../diff";
+import { MessageSquareDashed } from "lucide-react";
 import { splitId } from "../sessions";
 import { Button } from "../ui/Button";
 import { registerWrites, repositoryKey } from "./navigation";
+import { asksYou } from "./row-words";
 import { useForge } from "./reads";
 import { useReviewGuard } from "./review-guard";
 import { remember, type Work } from "./work";
@@ -23,6 +25,7 @@ import {
   canStage,
   newPullEdit,
   pullRequestFor,
+  type PullDraft,
   type PullEdit,
   type PullForm,
 } from "./pull-draft";
@@ -32,9 +35,17 @@ export const PullTools = createContext<{
   disabled: boolean;
   select?: (anchor: LineSelection) => void;
   viewed: () => void;
-  clear: () => void;
+  /** Drops the selected lines, or only those of one file. */
+  clear: (path?: string) => void;
   loading: (busy: boolean) => void;
   thread: (thread: ForgeThread) => ReactNode;
+  /** What brings the pull request nearer to being merged. */
+  mergeStep?: { label: string; primary?: boolean; disabled: boolean; run: () => void };
+  /** The comments of the review you started, which GitHub does not have yet. */
+  waiting: PullDraft["comments"];
+  /** The paths you ticked at the newest commit. */
+  reviewed: ReadonlySet<string>;
+  setReviewed: (path: string, reviewed: boolean) => void;
 } | null>(null);
 
 const labels = {
@@ -46,6 +57,8 @@ const labels = {
   setAutoMerge: ["Enable automatic merging", "Automatic merging enabled."],
   reply: ["Post reply", "Reply posted."],
 } as const;
+
+const nothing: ReadonlySet<string> = new Set();
 
 export function PullActions({
   pull: p,
@@ -264,16 +277,44 @@ export function PullActions({
       </>
     );
   }
+  const mergeable = p.mergeable === "clean" || p.mergeable === "unstable";
   const unmerged = p.state === "open" || p.state === "draft";
   const next =
-    unmerged && !!checks.login && p.requestedReviewers.some((r) => r.login === checks.login)
+    unmerged && asksYou(p, checks.login)
       ? "review"
-      : merge &&
-          (p.mergeable === "clean" || p.mergeable === "unstable") &&
-          p.checks.summary !== "failed" &&
-          p.review !== "changes-requested"
+      : merge && mergeable && p.checks.summary !== "failed" && p.review !== "changes-requested"
         ? "merge"
         : null;
+  const setDraft = (draft: boolean) =>
+    send({
+      success: draft ? "Converted to draft." : "Ready for review.",
+      send: () => forge.setDraft({ ...destination, draft }),
+    });
+  const mergeStep =
+    p.state === "draft"
+      ? { label: "Ready for review", run: () => setDraft(false) }
+      : open && p.mergeable === "behind"
+        ? {
+            label: "Update branch",
+            run: () =>
+              send({
+                success: "Updating the branch on GitHub.",
+                send: () => forge.updateBranch({ ...destination, expectedHead: p.headCommit }),
+              }),
+          }
+        : merge && mergeable
+          ? { label: "Merge", primary: next === "merge", run: () => start("merge") }
+          : undefined;
+  const comments = pending?.draft.comments ?? [];
+  const started = comments.length > 0 || !!pending?.draft.body;
+  const reviewed = entry.reviewed?.commit === p.headCommit ? entry.reviewed.paths : nothing;
+  function setReviewed(path: string, ticked: boolean) {
+    const paths = new Set(reviewed);
+    if (ticked) paths.add(path);
+    else paths.delete(path);
+    entry.reviewed = { commit: p.headCommit, paths };
+    update();
+  }
   const close = () =>
     ask({
       question: `Close pull request #${p.number}? It will be closed without merging.`,
@@ -286,9 +327,14 @@ export function PullActions({
         disabled,
         select: disabled ? undefined : select,
         thread,
-        clear: () => select(undefined),
+        clear: (path) =>
+          select((selected) => (path && selected?.path !== path ? selected : undefined)),
         loading: setLoading,
         viewed: () => viewed(true),
+        mergeStep: mergeStep && { ...mergeStep, disabled },
+        waiting: comments,
+        reviewed,
+        setReviewed,
       }}
     >
       {frame(
@@ -316,45 +362,16 @@ export function PullActions({
                   </Button>
                 )
               )}
-              {active && (
-                <Button
-                  disabled={disabled}
-                  onClick={() =>
-                    send({
-                      success: open ? "Converted to draft." : "Ready for review.",
-                      send: () => forge.setDraft({ ...destination, draft: open }),
-                    })
-                  }
-                >
-                  {open ? "Convert to draft" : "Ready for review"}
+              {open && (
+                <Button disabled={disabled} onClick={() => setDraft(true)}>
+                  Convert to draft
                 </Button>
               )}
-              {open && p.mergeable === "behind" && (
-                <Button
-                  disabled={disabled}
-                  onClick={() =>
-                    send({
-                      success: "Updating the branch on GitHub.",
-                      send: () =>
-                        forge.updateBranch({ ...destination, expectedHead: p.headCommit }),
-                    })
-                  }
-                >
-                  Update branch
+              {merge && !mergeable && (
+                <Button disabled={disabled} onClick={() => start("merge")}>
+                  Merge
                 </Button>
               )}
-              {merge &&
-                (next === "merge" ? (
-                  <Slot to="primary">
-                    <Button variant="primary" disabled={disabled} onClick={() => start("merge")}>
-                      Merge
-                    </Button>
-                  </Slot>
-                ) : (
-                  <Button disabled={disabled} onClick={() => start("merge")}>
-                    Merge
-                  </Button>
-                ))}
               {p.autoMerge ? (
                 <Button
                   disabled={disabled}
@@ -404,41 +421,43 @@ export function PullActions({
             </p>
           )}
           {edit && (
-            <div
-              ref={editor}
-              key={edit.form}
-              data-forge-form=""
-              className="flex flex-col gap-2"
-              onKeyDown={(e) => formKey(e, submit, dismiss)}
-            >
-              <PullFields
-                edit={edit}
-                p={p}
-                selection={selection}
-                seen={seen}
-                save={save}
-                disabled={disabled}
-              />
-              <div className="flex gap-2">
-                <Button disabled={disabled || !request} onClick={submit}>
-                  {primary}
-                </Button>
-                {form === "lineComment" && (
-                  <Button
-                    disabled={disabled || !request || !canStage(pending, p.headCommit)}
-                    onClick={
-                      request?.kind === "lineComment" ? () => stage(request.params) : undefined
-                    }
-                  >
-                    {pending ? "Add to review" : "Start a review"}
+            <FormPlace comment={edit.form === "pullComment"}>
+              <div
+                ref={editor}
+                key={edit.form}
+                data-forge-form=""
+                className="flex flex-col gap-2 rounded-card bg-fill p-3"
+                onKeyDown={(e) => formKey(e, submit, dismiss)}
+              >
+                <PullFields
+                  edit={edit}
+                  p={p}
+                  selection={selection}
+                  seen={seen}
+                  save={save}
+                  disabled={disabled}
+                />
+                <div className="flex gap-2">
+                  <Button disabled={disabled || !request} onClick={submit}>
+                    {primary}
                   </Button>
-                )}
-                <Button onClick={() => dismiss()}>Cancel</Button>
-                <Button disabled={!!entry.pending} onClick={() => dismiss(true)}>
-                  Discard draft
-                </Button>
+                  {form === "lineComment" && (
+                    <Button
+                      disabled={disabled || !request || !canStage(pending, p.headCommit)}
+                      onClick={
+                        request?.kind === "lineComment" ? () => stage(request.params) : undefined
+                      }
+                    >
+                      {pending ? "Add to review" : "Start a review"}
+                    </Button>
+                  )}
+                  <Button onClick={() => dismiss()}>Cancel</Button>
+                  <Button disabled={!!entry.pending} onClick={() => dismiss(true)}>
+                    Discard draft
+                  </Button>
+                </div>
               </div>
-            </div>
+            </FormPlace>
           )}
         </>,
       )}
@@ -446,6 +465,7 @@ export function PullActions({
         value={{
           disabled,
           login: checks.login,
+          comment: () => start("pullComment"),
           rerunFailed: (run) =>
             send({
               success: "Rerun request accepted.",
@@ -454,6 +474,31 @@ export function PullActions({
         }}
       >
         {children}
+        {started && (
+          <section
+            aria-label="Your review"
+            className="floating-layer sticky bottom-0 z-20 mt-auto flex items-center gap-3 rounded-card px-3.5 py-2 text-small"
+          >
+            <MessageSquareDashed aria-hidden className="size-4 shrink-0 text-appr-badge-fg" />
+            <span className="min-w-0 flex-1">
+              {comments.length === 0
+                ? "Your review is not sent yet"
+                : comments.length === 1
+                  ? "1 comment waits to be sent with your review"
+                  : `${comments.length} comments wait to be sent with your review`}
+            </span>
+            {form !== "review" && (
+              <Button
+                size="small"
+                variant="primary"
+                disabled={disabled}
+                onClick={() => start("review")}
+              >
+                Finish review
+              </Button>
+            )}
+          </section>
+        )}
       </ItemEdits.Provider>
     </PullTools.Provider>
   );

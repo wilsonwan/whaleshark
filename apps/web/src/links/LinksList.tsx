@@ -12,9 +12,9 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { githubAddress } from "../git/publish";
-import { repositoryKey } from "../forge/navigation";
+import { repositoryKey } from "../forge";
 import { showView } from "../history/history";
-import { useSource, type Session, pullRequestIcons } from "../sessions";
+import { linkedPullColor, useSource, type Session, pullRequestIcons } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { linkColors } from "../ui/github";
@@ -348,7 +348,7 @@ export function LinksList({
       <Row
         item={pull}
         itemKey={key}
-        icon={<Icon aria-hidden data-icon={pull.state} className={linkColors[pull.state]} />}
+        icon={<Icon aria-hidden data-icon={pull.state} className={linkedPullColor(pull)} />}
         name={rowName(pull, [
           pull.state,
           ...facts.map(({ text }) => text.toLowerCase()).filter((text) => text !== pull.state),

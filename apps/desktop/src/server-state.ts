@@ -7,8 +7,11 @@ export interface ServerApp {
 }
 
 export type StateBody =
-  /** The first attempt, before any outcome. */
-  | { state: "connecting" }
+  /**
+   * The first attempt, before any outcome. `starting`: a server was just installed or replaced
+   * there and does not answer yet.
+   */
+  | { state: "connecting"; starting?: true }
   /** Hellos exchanged and the majors match. */
   | {
       state: "connected";
@@ -156,7 +159,9 @@ export function describeState(state: ConnectionState): string {
 function describe(state: ConnectionState): string {
   switch (state.state) {
     case "connecting":
-      return `connecting to ${state.socket}`;
+      return state.starting
+        ? `the server at ${state.socket} is starting`
+        : `connecting to ${state.socket}`;
     case "connected":
       return `connected (connection ${state.connection}, ${state.server.name} ${state.server.version}, protocol ${state.protocol}${state.dropped ? ", with values this app cannot read" : ""})`;
     case "not-running":

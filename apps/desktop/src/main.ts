@@ -194,6 +194,7 @@ const install =
   carried &&
   installer(carried, home, process.env, () => {
     const message = desktopEntry("install", home, process.env, icon);
+    connection.expectStart();
     connection.retry();
     return message;
   });

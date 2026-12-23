@@ -1,6 +1,7 @@
 import { savedSettings, type SavedSettingName } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { readSavedSetting, watchSavedSettings, writeSavedSetting } from "../saved-settings/store";
+import { clamp } from "../ui/size";
 
 const limitsOf = ({ initial, min }: { initial: number; min: number }) => ({
   default: initial,
@@ -15,8 +16,6 @@ const centreAlone = 560;
 export const toolsWidths = limitsOf(savedSettings["tools.width"]);
 export const bottomHeights = limitsOf(savedSettings["bottom.height"]);
 export const aboveBottomMinHeight = 200;
-/** How far a resize handle moves for one arrow key. */
-export const handleStep = 16;
 
 export const drawers = ["snoozed", "archived"] as const;
 export type Drawer = (typeof drawers)[number];
@@ -60,10 +59,6 @@ const sizeNames = [
   "bottom.height",
 ] as const satisfies readonly SavedSettingName[];
 type SizeName = (typeof sizeNames)[number];
-
-export function clamp(value: number, min: number, max: number) {
-  return Math.min(Math.max(value, min), Math.max(min, max));
-}
 
 export const toolsOverlay = (window: WindowSize) => window.width < overlayBelowWidth;
 

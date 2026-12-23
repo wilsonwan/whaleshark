@@ -1,8 +1,11 @@
-import { ListFilter, Search, RefreshCw } from "lucide-react";
-import { createContext, useContext, type ReactNode } from "react";
+import { Search, RefreshCw } from "lucide-react";
+import { createContext, useContext, type ReactNode, type Ref } from "react";
 import { IconButton } from "../ui/IconButton";
+import { Input } from "../ui/Input";
 import { Select } from "../ui/SearchSelect";
-import { Tabs } from "../ui/Tabs";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import { FilterChips } from "./FilterChips";
+import { blockedKey } from "./keys";
 import { rememberShow, showLabels, showOf, showsFor, withShow } from "./show";
 import { tabs, type Fields, type Tab } from "./navigation";
 
@@ -23,18 +26,16 @@ export function ShowSelect({
   if (!shows.length) return null;
   const show = showOf(fields);
   return (
-    <div className="w-44">
-      <Select
-        aria-label="Show"
-        placeholder="Chosen in Filters"
-        value={show && shows.includes(show) ? show : null}
-        items={shows.map((value) => ({ value, label: showLabels[value] }))}
-        onValueChange={(value) => {
-          rememberShow(tab, value);
-          change(withShow(fields, value));
-        }}
-      />
-    </div>
+    <Select
+      aria-label="Show"
+      placeholder="Chosen below"
+      value={show && shows.includes(show) ? show : null}
+      items={shows.map((value) => ({ value, label: showLabels[value] }))}
+      onValueChange={(value) => {
+        rememberShow(tab, value);
+        change(withShow(fields, value));
+      }}
+    />
   );
 }
 
@@ -57,7 +58,7 @@ export function Empty({
           ? "Nothing assigned to you"
           : "No matching " + nouns[tab];
   return (
-    <p>
+    <p className="px-2.5 py-2 text-muted">
       {text + "."}
       {showsFor(tab).length > 0 && show !== "everything" && (
         <>
@@ -85,56 +86,87 @@ export function searchText(value: string) {
     .join("");
 }
 
-/** The project choice, shown in the list's bar. */
+/** The project choice, shown beside the search. */
 export const ForgePicker = createContext<ReactNode>(null);
 
-export function ListBar({
+/** The list's column: what chooses the rows at its top, and below it the rows, which scroll. */
+export function ListFrame({
   tab,
   onTab,
+  fields,
+  change,
   search,
-  filter,
+  submitSearch,
+  filters,
   refresh,
+  create,
+  children,
 }: {
   tab: Tab;
   onTab: (tab: Tab) => void;
-  search?: ReactNode;
-  filter: { open: boolean; toggle: () => void };
+  fields: Fields;
+  /** Takes the new fields. `typing` says that more may follow at once. */
+  change: (fields: Fields, typing?: boolean) => void;
+  /** Without it the list has no search. */
+  search?: Ref<HTMLInputElement>;
+  submitSearch?: () => void;
+  filters: ReactNode;
   refresh: { run: () => void; disabled: boolean };
+  /** A button that makes a new item. */
+  create?: ReactNode;
+  children: ReactNode;
 }) {
   const picker = useContext(ForgePicker);
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-      <Tabs
-        aria-label="Forge lists"
-        value={tab}
-        tabs={Object.entries(tabs).map(([value, label]) => ({ value: value as Tab, label }))}
-        onValueChange={onTab}
-      />
-      <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
-        {search && (
-          <div className="relative w-56">
-            <Search
-              aria-hidden
-              className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-subtle"
-            />
-            {search}
-          </div>
-        )}
-        {picker}
-        <IconButton
-          label="Filters"
-          aria-expanded={filter.open}
-          icon={<ListFilter />}
-          onClick={filter.toggle}
-        />
-        <IconButton
-          label="Refresh"
-          shortcut="F5"
-          icon={<RefreshCw />}
-          disabled={refresh.disabled}
-          onClick={refresh.run}
-        />
+    <>
+      <div className="flex shrink-0 flex-col gap-2 px-3 pt-1 pb-2">
+        <div className="flex items-center gap-1">
+          <SegmentedControl
+            aria-label="Forge lists"
+            className="mr-auto"
+            value={tab}
+            options={Object.entries(tabs).map(([value, label]) => ({ value: value as Tab, label }))}
+            onValueChange={onTab}
+          />
+          {create}
+          {filters}
+          <IconButton
+            label="Refresh"
+            shortcut="F5"
+            icon={<RefreshCw />}
+            disabled={refresh.disabled}
+            onClick={refresh.run}
+          />
+        </div>
+        <div className="flex min-w-0 items-center gap-2">
+          {search && (
+            <div className="relative min-w-0 flex-1">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-subtle"
+              />
+              <Input
+                ref={search}
+                className="pl-8.5"
+                aria-label="Search"
+                placeholder="Search"
+                value={fields.query ?? ""}
+                onChange={(e) =>
+                  change({ ...fields, query: searchText(e.currentTarget.value) }, true)
+                }
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || !submitSearch || blockedKey(e)) return;
+                  e.preventDefault();
+                  submitSearch();
+                }}
+              />
+            </div>
+          )}
+          {picker && <div className={search ? "w-36 shrink-0" : "min-w-0 flex-1"}>{picker}</div>}
+        </div>
+        <FilterChips tab={tab} fields={fields} change={change} />
       </div>
-    </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-3">{children}</div>
+    </>
   );
 }

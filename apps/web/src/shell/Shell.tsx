@@ -1,9 +1,8 @@
-import { ForgeTitle } from "../forge/ForgeTitle";
 import { UsageWorkspace } from "../usage";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
-import { Forge } from "../forge/Forge";
+import { Forge, type ForgeNavigation } from "../forge";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals";
@@ -70,11 +69,11 @@ import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { KeyHint } from "../ui/KeyHint";
+import { ResizeHandle } from "../ui/ResizeHandle";
 import { comingSoon } from "./coming-soon";
 import { GettingStarted } from "../start";
 import { HelpDialogs, HelpMenu } from "../help/HelpMenu";
 import { ComingSoon } from "./ComingSoon";
-import { ResizeHandle } from "./ResizeHandle";
 import { SessionView } from "./SessionView";
 import { useSavedSetting } from "../saved-settings";
 import { SortFilterButton } from "../sidebar-filter";
@@ -431,7 +430,7 @@ export function Shell({
   desktopWindow,
   pages,
 }: {
-  forge?: import("../forge/navigation").ForgeNavigation;
+  forge?: ForgeNavigation;
   gitFor?: (machine: string) => import("../git/source").GitSource;
   directory?: SessionSource;
   desktopWindow?: DesktopWindow;
@@ -568,8 +567,6 @@ export function Shell({
                       belongsTo={shown.project}
                     />
                   </>
-                ) : view.kind === "forge" && view.item ? (
-                  <ForgeTitle view={view} />
                 ) : (
                   <PageTitle title={viewTitle(view)} />
                 )}
@@ -618,7 +615,7 @@ export function Shell({
               ) : view.kind === "coming-soon" ? (
                 <ComingSoon feature={view.feature} />
               ) : view.kind === "forge" && forge ? (
-                <Forge view={view} navigation={forge} />
+                <Forge view={view} navigation={forge} directory={directory} />
               ) : view.kind === "schedules" ? (
                 <SchedulesView
                   key={scope.routeKey ?? view.machine}

@@ -21,7 +21,7 @@ test("everything open splits into needs your review, yours and other open", () =
 test("without anyone to tell apart the rows stay one group, and a chosen show names it", () => {
   const nobody: People = { needs: new Set(), me: new Map() };
   expect(groupRows(items, "pullRequests", "everything", nobody).map((g) => g.title)).toEqual([
-    "Pull requests",
+    "PRs",
   ]);
   expect(groupRows(items, "pullRequests", "mine", people).map((g) => g.title)).toEqual(["Yours"]);
   expect(groupRows(items, "issues", "assigned", people).map((g) => g.title)).toEqual([
@@ -37,5 +37,33 @@ test("group counts give the real total, or a plus when only part is read", () =>
     undefined,
     undefined,
     undefined,
+  ]);
+});
+
+test("what is merged or closed comes last, whatever the list shows", () => {
+  const closed = (number: number, state: string) => ({
+    row: { ...pull(number, "me"), state } as Row,
+    project,
+  });
+  const all = [closed(9, "merged"), ...items, closed(8, "closed")];
+  const shown = (...args: [Parameters<typeof groupRows>[1], Parameters<typeof groupRows>[2]]) =>
+    groupRows(all, ...args, people).map((g) => [g.title, g.items.length]);
+  expect(shown("pullRequests", "everything").at(-1)).toEqual(["Merged and closed", 2]);
+  expect(shown("pullRequests", "mine")).toEqual([
+    ["Yours", 3],
+    ["Merged and closed", 2],
+  ]);
+  expect(shown("issues", "assigned").at(-1)).toEqual(["Closed", 2]);
+});
+
+test("runs that go on come before those that ended", () => {
+  const runs = ["completed", "running", "queued"].map((status, number) => ({
+    row: { number, status } as unknown as Row,
+    project,
+  }));
+  const groups = groupRows(runs, "runs", undefined, people);
+  expect(groups.map((g) => [g.title, g.items.length])).toEqual([
+    ["Running", 2],
+    ["Earlier", 1],
   ]);
 });

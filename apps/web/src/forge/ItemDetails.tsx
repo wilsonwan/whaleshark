@@ -13,10 +13,11 @@ import { IconButton } from "../ui/IconButton";
 import { showView } from "../history/history";
 import { linkColors } from "../ui/github";
 import { useForge } from "./reads";
+import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { DetailSection, ItemEdits, type EditField } from "./ItemFrame";
 import type { Row } from "./navigation";
-import { RowIcon } from "./Rows";
+import { Avatar } from "./Avatar";
 
 const stateNames: Record<string, string> = {
   open: "Open",
@@ -37,32 +38,53 @@ const stateNames: Record<string, string> = {
   "needs-action": "Needs action",
   neutral: "Neutral",
 };
-export function StateChip({ row }: { row: Row }) {
+const stateTones: Record<string, string> = {
+  open: linkColors.open,
+  passed: linkColors.open,
+  merged: linkColors.merged,
+  completed: linkColors.merged,
+  "not-planned": linkColors.merged,
+  duplicate: linkColors.merged,
+  failed: linkColors.closed,
+  "timed-out": linkColors.closed,
+  running: "text-working",
+};
+/** The state of an item as a word. An open pull request has none: it wants to merge. */
+export function StateWord({ row }: { row: Row }) {
+  const pull = !("status" in row) && !("stateReason" in row);
+  if (pull && row.state === "open") return null;
   const state =
     "status" in row
       ? (row.result ?? row.status)
       : "stateReason" in row && row.state === "closed" && row.stateReason
         ? row.stateReason
         : row.state;
+  const closed = state === "closed" && (pull ? linkColors.closed : linkColors.merged);
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-fill-strong py-0.5 pr-2 pl-1.5 font-medium">
-      <RowIcon row={row} className="size-3.5" />
+    <span className={cx("font-medium", closed || stateTones[state])}>
       {stateNames[state] ?? state}
     </span>
   );
 }
 
+/** A login, or "You" when it is yours. */
+export function useWho() {
+  const { login: me } = useContext(ItemEdits);
+  return (login: string | undefined) => (login && login === me ? "You" : (login ?? "ghost"));
+}
+
 function Person({ login, note }: { login: string; note?: string }) {
+  const who = useWho();
   return (
-    <span className="flex min-w-0 items-center justify-between gap-2 text-small">
-      <span className="min-w-0 truncate">
-        <Revealed controls text={login} />
+    <span className="flex min-w-0 items-center gap-2 text-small">
+      <Avatar login={login} small />
+      <span className="min-w-0 truncate" title={login}>
+        <Revealed controls text={who(login)} />
       </span>
-      {note && <span className="shrink-0 text-muted">{note}</span>}
+      {note && <span className="ml-auto shrink-0 text-muted">{note}</span>}
     </span>
   );
 }
-const none = <span className="text-small text-muted">None</span>;
 const reviewNotes = {
   approved: "Approved",
   "changes-requested": "Changes asked",
@@ -80,54 +102,62 @@ export function PeopleDetails({ row }: { row: ForgeIssue | ForgePullRequest }) {
   const reviewed = "reviews" in row ? row.reviews : [];
   const latest = new Map<string, string>();
   for (const r of reviewed) if (r.author) latest.set(r.author.login, reviewNotes[r.state]);
+  const unmerged = row.state === "open" || row.state === "draft";
+  const waiting = "requestedReviewers" in row && unmerged ? row.requestedReviewers : [];
   return (
     <>
       {"requestedReviewers" in row && (
-        <DetailSection title="Reviewers" edit={pencil("reviewers", "Edit reviewers")}>
-          {(row.state === "open" || row.state === "draft") &&
-            row.requestedReviewers.map((r) => (
-              <Person key={r.login} login={r.login} note="Waiting" />
-            ))}
+        <DetailSection
+          title="Reviewers"
+          empty={!waiting.length && !latest.size}
+          edit={pencil("reviewers", "Edit reviewers")}
+        >
+          {waiting.map((r) => (
+            <Person key={r.login} login={r.login} note="Waiting" />
+          ))}
           {[...latest]
             .filter(([login]) => !row.requestedReviewers.some((r) => r.login === login))
             .map(([login, note]) => (
               <Person key={login} login={login} note={note} />
             ))}
-          {!(row.state === "open" || row.state === "draft" ? row.requestedReviewers.length : 0) &&
-            !latest.size &&
-            none}
         </DetailSection>
       )}
-      <DetailSection title="Assigned to" edit={pencil("assignees", "Assignees")}>
+      <DetailSection
+        title="Assigned to"
+        empty={!row.assignees.length}
+        edit={pencil("assignees", "Assignees")}
+      >
         {row.assignees.map((a) => (
           <Person key={a.login} login={a.login} />
         ))}
         {row.assigneesMore && <span className="text-small text-muted">more assignees</span>}
-        {!row.assignees.length && none}
       </DetailSection>
-      <DetailSection title="Labels" edit={pencil("labels", "Labels")}>
+      <DetailSection
+        title="Labels"
+        empty={!row.labels.length && !row.labelsMore}
+        edit={pencil("labels", "Labels")}
+      >
         <span className="flex flex-wrap gap-1">
           {row.labels.map((label) => (
             <span
               key={label.name}
-              className="max-w-full truncate rounded-full border border-line px-2 text-meta"
+              className="max-w-full truncate rounded-full bg-control px-2 py-0.5 text-meta"
               title={label.description ?? undefined}
             >
               <Revealed controls text={label.name} />
             </span>
           ))}
           {row.labelsMore && <span className="text-meta text-muted">more labels</span>}
-          {!row.labels.length && none}
         </span>
       </DetailSection>
-      <DetailSection title="Milestone" edit={pencil("milestone", "Milestone")}>
-        {row.milestone ? (
-          <span className="text-small">
-            <Revealed controls text={row.milestone.title} />
-          </span>
-        ) : (
-          none
-        )}
+      <DetailSection
+        title="Milestone"
+        empty={!row.milestone}
+        edit={pencil("milestone", "Milestone")}
+      >
+        <span className="text-small">
+          <Revealed controls text={row.milestone?.title ?? ""} />
+        </span>
       </DetailSection>
     </>
   );
@@ -139,10 +169,10 @@ export function ClosingDetails({ row }: { row: ForgeIssue | ForgePullRequest }) 
   const pull = "threads" in row;
   const items: Related[] = (pull ? row.closesIssues : row.closedBy) ?? [];
   const more = pull ? row.closesIssuesMore : row.closedByMore;
-  if (!items.length) return null;
+  if (pull && !items.length) return null;
   const tab = pull ? "issues" : "pullRequests";
   return (
-    <DetailSection title={pull ? "Issues" : "Pull requests"}>
+    <DetailSection title={pull ? "Issues" : "PRs"} empty={!items.length}>
       <ul className="flex flex-col gap-1">
         {items.map((item) => (
           <li key={item.number}>

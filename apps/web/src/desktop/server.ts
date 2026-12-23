@@ -32,7 +32,7 @@ export type NotInstalledReason = (typeof notInstalledReasons)[number];
 
 export type ServerState = typeof noMachine | MachineState;
 export type MachineState = (
-  | { state: "connecting" }
+  | { state: "connecting"; starting?: true }
   | {
       state: "connected";
       connection: number;
@@ -153,7 +153,12 @@ export function readState(value: unknown): MachineState | undefined {
   const { socket } = state;
   switch (state.state) {
     case "connecting":
-      return { state: "connecting", socket, machine };
+      return {
+        state: "connecting",
+        ...(state.starting === true ? { starting: true as const } : {}),
+        socket,
+        machine,
+      };
     case "connected": {
       const server = readApp(state.server);
       const { features } = state;

@@ -1,7 +1,6 @@
 import type { LinkedPullRequest, SessionPullLink } from "@whaleshark/protocol";
 import { useEffect, useRef, useState } from "react";
-import { repositoryKey } from "../forge/navigation";
-import { SessionPull } from "../forge/SessionPull";
+import { repositoryKey, SessionPull } from "../forge";
 import type { GitScene } from "../git/MainPullRequest";
 import { PullRequestSummary, PullUpdates } from "../git/PullRequestSection";
 import { ok, type Session } from "../sessions";

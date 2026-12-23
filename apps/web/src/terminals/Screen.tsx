@@ -12,7 +12,7 @@ import {
 } from "@whaleshark/protocol";
 import { matchesShortcut } from "../commands/shortcuts";
 import { plainText } from "../git/paths";
-import { clamp } from "../layout/layout";
+import { clamp } from "../ui/size";
 import type { Failure } from "../sessions";
 import { useAppearance, useShowsDark } from "../theme";
 import { Button } from "../ui/Button";

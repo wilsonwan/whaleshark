@@ -177,6 +177,7 @@ export function useProposal(verify?: Verify, pull?: Pull) {
   }
   return {
     start: prepare.busy || replace ? undefined : () => start(),
+    startWork: prepare.busy || replace ? undefined : (work: Work) => start(work),
     controls: (primary = true) => (
       <>
         <Menu

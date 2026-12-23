@@ -12,6 +12,7 @@ import { createSecureServer } from "node:http2";
 import type { Server } from "node:net";
 import { createServer as createListener } from "node:https";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { isolatedView, restrictPageSession } from "../page-view";
 import { prepareResolver } from "../page-test-resolver";
 import { namesInLog, logLimit } from "../page-log";
@@ -57,6 +58,23 @@ function fixture() {
   return { key: readFileSync(key), cert: readFileSync(cert) };
 }
 
+const hintMs = 500;
+const controlMs = 10_000;
+
+/**
+  Loads an unguarded page until its hint has got out. Chromium loses a few of the hints in a Link
+  header, when the page they come with takes over a frame.
+*/
+async function untilSeen(hint: string, seen: Promise<unknown>, load: () => Promise<void>) {
+  const end = Date.now() + controlMs;
+  const out = seen.then(() => true);
+  while (Date.now() < end) {
+    await load();
+    if (await Promise.race([out, setTimeout(hintMs, false)])) return;
+  }
+  throw new Error(`No ${hint} hint got out without a guard`);
+}
+
 async function dnsControl(
   source: string,
   name: string,
@@ -73,21 +91,20 @@ async function dnsControl(
     req.resume();
   });
   const address = await listen(listener);
-  const expected = "Expected DNS control lookup for " + source + " dns-prefetch";
   try {
     prepareResolver(app, Number(address.split(":")[1]));
     await netLog.startLogging(log, { captureMode: "everything", maxFileSize: logLimit });
     try {
-      const signal = AbortSignal.timeout(10_000);
-      const lookup = once(listener, "matched", { signal });
-      await Promise.all([load(), lookup]).catch((error: unknown) => {
-        if (signal.aborted) throw new Error(expected, { cause: error });
-        throw error;
-      });
+      await untilSeen(source + " dns-prefetch", once(listener, "matched"), load);
     } finally {
       await netLog.stopLogging();
     }
-    checkDnsLog(namesInLog(log), name, true, expected);
+    checkDnsLog(
+      namesInLog(log),
+      name,
+      true,
+      `Expected DNS control lookup for ${source} dns-prefetch`,
+    );
   } finally {
     prepareResolver(app, resolver);
     listener.close();
@@ -194,8 +211,9 @@ export async function browserSmoke(
                     p.on("preconnect", onHint);
                   })
                 : once(target, "connection");
-          await wc.loadURL(url);
-          await seen;
+          const load = () => wc.loadURL(url);
+          if (seen) await untilSeen(source + " " + rel, seen, load);
+          else await load();
           if (guarded) assert.equal(hits, 0, source + " " + rel);
         }
     win.contentView.removeChildView(view);

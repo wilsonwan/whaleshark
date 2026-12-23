@@ -6,7 +6,15 @@ import { showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
-import { agent, connectedState, fakeServer, flush, liveSource, result } from "../test/server";
+import {
+  agent,
+  connectedState,
+  fakeServer,
+  flush,
+  liveSource,
+  onLocal,
+  result,
+} from "../test/server";
 import { gettingStartedDone } from "./progress";
 
 beforeEach(() => localStorage.clear());
@@ -98,6 +106,23 @@ test("a server that does not run opens it on a fresh profile, with the server as
   await page();
   expect(step("This computer")).toBe("true");
   expect(section("This computer").textContent).toContain("No Whaleshark server is running");
+});
+
+test("a server that was just installed is starting in the first step", async () => {
+  const fake = fakeServer({
+    ...connectedState(1),
+    state: "not-running",
+    connectedBefore: false,
+  } as never);
+  const { user } = renderApp({ source: createServerSource(fake.server), fresh: true });
+  await page();
+  act(() => fake.setState({ state: "connecting", starting: true, ...onLocal }));
+  const area = section("This computer");
+  expect(within(area).getByText("The server on this computer is starting.")).toBeTruthy();
+  expect(area.textContent).not.toContain("No Whaleshark server is running");
+  await user.click(within(area).getByRole("button", { name: /This computer/ }));
+  expect(within(area).getByText("The server is starting")).toBeTruthy();
+  expect(area.textContent).not.toContain("Needs attention");
 });
 
 test("once every step is done, Start opens the new session screen with the project and the other button closes", async () => {

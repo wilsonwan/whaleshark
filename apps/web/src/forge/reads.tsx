@@ -3,13 +3,21 @@ import { createContext, useContext, useLayoutEffect, useRef, useState } from "re
 import type { Failure, Outcome } from "../sessions";
 import { Problem, problemText } from "./Problem";
 import type { ForgeSource } from "./source";
-import type { ForgeView } from "./navigation";
+import type { ForgeView, Row } from "./navigation";
+
+export interface ReadItem {
+  /** The `repositoryKey` of its repository. */
+  repository: string;
+  row: Row;
+}
 
 export interface Access {
   reads?: Set<() => void>;
   work?: ReturnType<typeof import("./work").projectWork>;
   verify?: Verify;
   view: ForgeView;
+  /** Told what an item reads, so that its row in the list says the same. */
+  onRead?: (read: ReadItem) => void;
   redirect: (next: ForgeView) => void;
   forge: ForgeSource;
   current: () => boolean;

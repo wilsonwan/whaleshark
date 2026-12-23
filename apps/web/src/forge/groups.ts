@@ -1,8 +1,20 @@
+import {
+  CircleCheck,
+  CircleDot,
+  CirclePlay,
+  Eye,
+  GitMerge,
+  GitPullRequest,
+  History,
+  UserRound,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SessionSource, Project } from "../sessions";
 import { distinctTotal, readProjectPage } from "./all-reads";
 import { filterFor } from "./Filters";
 import type { Row, Tab } from "./navigation";
+import { isDone } from "./row-words";
 import { withShow, type Show } from "./show";
 
 export const waitingForMe = filterFor(
@@ -89,6 +101,7 @@ export function usePeople(
 
 export interface Grouped<T> {
   title: string;
+  Icon: LucideIcon;
   items: T[];
   /** The count to show when it differs from the rows read, such as "60+". */
   count?: string;
@@ -105,6 +118,23 @@ export function narrowed(filter: ReturnType<typeof filterFor>) {
   );
 }
 
+const ended = {
+  pullRequests: { title: "Merged and closed", Icon: GitMerge },
+  issues: { title: "Closed", Icon: CircleCheck },
+  runs: { title: "Earlier", Icon: History },
+};
+
+function openGroup(tab: Tab, show: Show | undefined) {
+  if (tab === "runs") return { title: "Running", Icon: CirclePlay };
+  if (show === "needs-review") return { title: "Needs your review", Icon: Eye };
+  if (show === "mine") return { title: "Yours", Icon: UserRound };
+  if (show === "assigned") return { title: "Assigned to you", Icon: UserRound };
+  return tab === "issues"
+    ? { title: "Issues", Icon: CircleDot }
+    : { title: "PRs", Icon: GitPullRequest };
+}
+
+/** The open rows, in one group or by whom they wait for, then those that ended. */
 export function groupRows<T extends { row: Row; project: Project }>(
   items: T[],
   tab: Tab,
@@ -114,27 +144,29 @@ export function groupRows<T extends { row: Row; project: Project }>(
   narrow = false,
 ): Grouped<T>[] {
   const partial = total !== undefined && total > items.length;
-  const whole = total === undefined ? undefined : String(total);
-  const one = (title: string) => [{ title, items, count: whole }];
-  if (tab === "runs") return one("Runs");
-  if (show === "needs-review") return one("Needs your review");
-  if (show === "mine") return one("Yours");
-  if (show === "assigned") return one("Assigned to you");
+  const some = (list: T[]) => (partial ? list.length + "+" : undefined);
+  const done = items.filter(({ row }) => isDone(row));
+  const open = done.length ? items.filter(({ row }) => !isDone(row)) : items;
+  const whole = (list: T[]) =>
+    partial && list.length === items.length ? String(total) : some(list);
+  const last = { ...ended[tab], items: done, count: whole(done) };
   if (tab !== "pullRequests" || show !== "everything")
-    return one(tab === "issues" ? "Issues" : "Pull requests");
+    return [{ ...openGroup(tab, show), items: open, count: whole(open) }, last].filter(
+      (group) => group.items.length > 0,
+    );
   const needs: T[] = [];
   const mine: T[] = [];
   const others: T[] = [];
-  for (const item of items) {
+  for (const item of open) {
     const me = people.me.get(item.project.machine);
     if (isAsked(people, item.project.id, item.row)) needs.push(item);
     else if (me && "author" in item.row && item.row.author?.login === me) mine.push(item);
     else others.push(item);
   }
-  const some = (list: T[]) => (partial ? list.length + "+" : undefined);
   return [
     {
       title: "Needs your review",
+      Icon: Eye,
       items: needs,
       count: narrow
         ? some(needs)
@@ -142,11 +174,13 @@ export function groupRows<T extends { row: Row; project: Project }>(
           ? String(people.needsTotal)
           : undefined,
     },
-    { title: "Yours", items: mine, count: some(mine) },
+    { title: "Yours", Icon: UserRound, items: mine, count: some(mine) },
     {
-      title: needs.length || mine.length ? "Other open" : "Pull requests",
+      ...openGroup(tab, show),
+      ...((needs.length > 0 || mine.length > 0) && { title: "Other open" }),
       items: others,
       count: some(others),
     },
+    last,
   ].filter((group) => group.items.length > 0);
 }

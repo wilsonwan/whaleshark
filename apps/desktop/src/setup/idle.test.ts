@@ -218,6 +218,23 @@ test.each(["cancel", "quit", "now"])("%s ends the wait", async (why) => {
   await advance(100000);
   expect(f.install).toHaveBeenCalledTimes(why === "now" ? 1 : 0);
 });
+test.each([true, false])("a local update that ends with ok: %s", async (ok) => {
+  await f.watch();
+  f.install.mockImplementationOnce(async () => {
+    f.socket().send({ type: "bye", reason: "stopping", message: "The server is stopping" });
+    f.socket().end();
+    return { ok, message: "Done" } as never;
+  });
+  const update = f.update("now");
+  await advance();
+  await f.reply();
+  expect((await update).ok).toBe(ok);
+  await advance(1000);
+  f.socket().events.failed({ code: "ECONNREFUSED", message: "" });
+  expect(f.local.state).toMatchObject(
+    ok ? { state: "connecting", starting: true } : { state: "not-running" },
+  );
+});
 test("a missing directory method never authorizes an update", async () => {
   await f.setup.invoke("probe", "local");
   f.socket().send({
@@ -407,7 +424,19 @@ test.each(["idle", "busy", "lost"] as const)(
       expect(script).toContain("STEP install");
       expect(script).not.toContain("hostile-path");
       expect(script).toContain(stage.match(/run='[a-f0-9]{12}'/)![0]);
+      remote.send({ type: "bye", reason: "stopping", message: "The server is stopping" });
+      remote.end();
+      await advance();
+      expect(f.registry.target(entry.id)!.connection.state).toMatchObject({
+        state: "connecting",
+        starting: true,
+      });
       await finish("STEP install\nSTEP cleanup\n");
+      f.remote.at(-1)!.events.failed({ message: "", outcome: { state: "not-running" } });
+      expect(f.registry.target(entry.id)!.connection.state).toMatchObject({
+        state: "connecting",
+        starting: true,
+      });
       await finish(facts.replace("1.0.0", "2.0.0"));
       expect(await update).toMatchObject({ ok: true, report: { current: "2.0.0" } });
     } else {

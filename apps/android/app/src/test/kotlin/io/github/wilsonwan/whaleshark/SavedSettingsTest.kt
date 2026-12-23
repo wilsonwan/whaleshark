@@ -75,6 +75,7 @@ private val notHere =
         "tools.width",
         "bottom.height",
         "session.summary",
+        "forge.width",
         "forge.pullRequests",
         "forge.issues",
         "ask.archive",

@@ -103,6 +103,7 @@ describe("reading the server part", () => {
     const machine = "local";
     const states = [
       { state: "connecting", socket, machine },
+      { state: "connecting", starting: true, socket, machine },
       connected,
       { state: "not-running", connectedBefore: false, socket, machine },
       {
