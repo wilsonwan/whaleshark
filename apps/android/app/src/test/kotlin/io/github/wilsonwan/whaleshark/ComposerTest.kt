@@ -133,9 +133,9 @@ class ComposerTest : ConversationFixture() {
     fun multilineSendAndOfflineEditsKeepTheReadersPlace() = runTest {
         val machine = open(40)
         await(hasText("message 40"))
-        send.assertDoesNotExist()
+        send.assertIsNotEnabled()
         message.performTextReplacement("  \n")
-        send.assertDoesNotExist()
+        send.assertIsNotEnabled()
         val one = message.getUnclippedBoundsInRoot().let { it.bottom - it.top }
         val long = (1..30).joinToString("\n")
         message.performTextReplacement(long)

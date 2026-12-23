@@ -154,7 +154,7 @@ class SharingShellTest : ShellFixture() {
         testScheduler.runCurrent()
         awaitTag("start-composer")
         tag("shared-files").assertExists()
-        tag("start").assertDoesNotExist()
+        tag("start").assertIsNotEnabled()
         fake.capabilities("files")
         shell.machines.value!!
             .single()

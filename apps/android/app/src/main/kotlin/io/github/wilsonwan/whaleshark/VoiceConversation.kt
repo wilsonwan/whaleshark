@@ -28,8 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal const val VOICE_CONVERSATION_OFFERED = false
-
 internal enum class TalkPhase(val words: String) {
     LISTENING("Listening"),
     WRITING("Writing down what you said"),
@@ -228,6 +226,7 @@ internal class VoiceConversation(
     private val speaker: Speaker,
     private val pauseMs: () -> Int,
     private val firstPart: () -> Boolean,
+    private val setUp: () -> Unit = {},
 ) {
     private val machine = composer.machine
     private val dictation = machine.dictation
@@ -300,7 +299,10 @@ internal class VoiceConversation(
                 return
             }
             phase = TalkPhase.LISTENING
-            if (!listen()) return
+            if (!listen()) {
+                if (dictation.needsSetUp(composer)) setUp()
+                return
+            }
             val draft = composer.draft
             if (draft.text.isBlank()) continue
             val before = lastAgentSeq()
@@ -397,13 +399,16 @@ internal class VoiceConversation(
         val started =
             withTimeoutOrNull(TURN_START_MS) {
                 snapshotFlow {
-                    dictation.current(composer) != null ||
-                        (!dictation.locked(composer) && composer.failure != null)
+                    dictation.current(composer) != null || !dictation.locked(composer)
                 }
                     .first { it }
             }
         if (started == null || dictation.current(composer) == null) {
-            note = composer.failure ?: "Dictation could not start."
+            note =
+                composer.failure
+                    ?: if (dictation.offer(composer) != null)
+                        "Download the speech model, then start the conversation again."
+                    else "Dictation could not start."
             return false
         }
         val stopping =
