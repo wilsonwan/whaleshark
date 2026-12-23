@@ -47,7 +47,7 @@ import {
 } from "./drafts";
 import { blockedBy } from "./attachments";
 import { worktreeBlock } from "./worktree-block";
-import { MicrophoneButton } from "./MicrophoneButton";
+import { DictationControls } from "./DictationControls";
 import { MessageField, SendButton, StopButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
 import { StopDialog } from "./StopDialog";
@@ -394,7 +394,7 @@ export function Composer({
           {fallback.name} is not connected
         </p>
       )}
-      <DictationBar bar={dictation} dismiss={() => draft.update({ dictation: undefined })} />
+      <DictationBar draft={draft} bar={dictation} />
       {conversing && (
         <ConversationPanel
           session={session}
@@ -425,7 +425,7 @@ export function Composer({
         onChange={type}
         onSend={(queue) => submit(queue ? "queue" : enterDelivery)}
         onAltArrowUp={editNewest}
-        placeholder="Send a message"
+        placeholder={`Message ${session.agentName}`}
         prediction={
           predicted === undefined
             ? undefined
@@ -452,7 +452,7 @@ export function Composer({
         action={
           <>
             <AgentPicker session={session} />
-            <MicrophoneButton
+            <DictationControls
               bar={dictation}
               records={recordsAsIs}
               disabled={offline || archived || conversing || !!taking}

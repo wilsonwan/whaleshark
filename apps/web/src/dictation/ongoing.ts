@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from "react";
 import { registerDictation } from "./shortcut";
+import { createSoundFeed } from "./sound";
 import type { DictationSource } from "./source";
 
 interface Running {
@@ -13,20 +13,10 @@ interface Entry extends Running {
 }
 
 let running: readonly Entry[] = [];
-let level = 0;
-const levelListeners = new Set<() => void>();
+const { hear, ...feed } = createSoundFeed();
 
-/** A level for a meter, from 0 at -60 dBFS or below to 1 at full scale. */
-export function meterLevel(level: number): number {
-  if (level <= 0) return 0;
-  return Math.min(1, Math.max(0, (20 * Math.log10(level) + 60) / 60));
-}
-
-function setLevel(next: number) {
-  if (next === level) return;
-  level = next;
-  for (const listener of levelListeners) listener();
-}
+/** What the microphone of the latest dictation or recording hears. */
+export const ongoingSound = feed;
 
 const together = (entries: readonly Entry[]) =>
   entries.length ? Promise.all(entries.map((entry) => entry.done)).then(() => {}) : undefined;
@@ -53,14 +43,10 @@ export function startOngoing(started: Running) {
     finish: started.finish,
     rank: "away",
   });
-  setLevel(0);
   return {
     ready: together(busy),
     sound: (pcm: Int16Array) => {
-      if (entry !== running.at(-1) || !levelListeners.size || !pcm.length) return;
-      let sum = 0;
-      for (const sample of pcm) sum += sample * sample;
-      setLevel(meterLevel(Math.sqrt(sum / pcm.length) / 32768));
+      if (entry === running.at(-1)) hear(pcm);
     },
     end: () => {
       letGo();
@@ -80,19 +66,6 @@ export function finishOngoing(): Promise<void> | undefined {
   for (const entry of entries) entry.finish();
   return together(entries.filter((entry) => running.includes(entry)));
 }
-
-/** How loud the microphone of the dictation is now, from 0 to 1. */
-export const useOngoingLevel = () =>
-  useSyncExternalStore(
-    (listener) => {
-      levelListeners.add(listener);
-      return () => {
-        levelListeners.delete(listener);
-      };
-    },
-    () => level,
-    () => level,
-  );
 
 /** Finishes everything and forgets it, as when the app goes away. */
 export function forgetOngoing() {

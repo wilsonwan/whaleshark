@@ -854,8 +854,8 @@ describe("dictating an answer", () => {
     const { user, region, tick, field, message } = await asked();
     await user.click(region.getByRole("radio", { name: /Loop/ }));
     await user.click(region.getByRole("button", { name: "Dictate" }));
-    expect(region.getByRole("region", { name: "Dictation" }).textContent).toContain("Listening");
-    await user.click(region.getByRole("button", { name: "Dictate" }));
+    expect(region.getByRole("img", { name: /^Listening with / })).toBeTruthy();
+    await user.click(region.getByRole("button", { name: "Stop dictation" }));
     await tick();
     await waitFor(() => expect(field.value).toBe("Ports first"));
     expect(region.getByRole("radio", { name: /Loop/ }).getAttribute("aria-checked")).toBe("false");
@@ -866,13 +866,15 @@ describe("dictating an answer", () => {
     const { user, region, field, message } = await asked();
     await user.click(field);
     await user.keyboard("{Control>}{Shift>}D{/Shift}{/Control}");
-    expect(region.getByRole("region", { name: "Dictation" })).toBeTruthy();
+    expect(region.getByRole("button", { name: "Stop dictation" })).toBeTruthy();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Dictation" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull(),
+    );
     await user.click(message());
     await user.keyboard("{Control>}{Shift>}D{/Shift}{/Control}");
-    expect(screen.getByRole("region", { name: "Dictation" })).toBeTruthy();
-    expect(region.queryByRole("region", { name: "Dictation" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop dictation" })).toBeTruthy();
+    expect(region.queryByRole("button", { name: "Stop dictation" })).toBeNull();
   });
 
   test("Send answers waits for the text that is still being spoken", async () => {
@@ -907,7 +909,7 @@ describe("dictating an answer from another page", () => {
     const answer = back.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
     expect(answer.closest("[hidden]")).toBeNull();
     expect(document.activeElement).toBe(answer);
-    await user.click(back.getByRole("button", { name: "Stop" }));
+    await user.click(back.getByRole("button", { name: "Stop dictation" }));
     await tick();
     await waitFor(() => expect(answer.value).toBe("Ports first"));
     expect(field.isConnected).toBe(false);

@@ -164,7 +164,7 @@ test("a conversation sends what is said, takes the timeline to its end, reads th
   await waitFor(() => expect(phase()).toBe("listening"));
   expect(start.mock.calls[0]![4]).toBe(true);
   expect(within(panel()).getByText("Listening")).toBeTruthy();
-  expect(within(panel()).getByRole("meter", { name: "Microphone level" })).toBeTruthy();
+  expect(panel().querySelector("[data-sound-bars]")).not.toBeNull();
   expect(screen.getByRole("button", { name: "Dictate" }).hasAttribute("disabled")).toBe(true);
 
   await speak(joined(hush(600), voice(1200), hush(1200)));
