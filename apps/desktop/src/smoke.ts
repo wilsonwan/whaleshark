@@ -15,11 +15,17 @@ export function isLocalRequest(url: string) {
   return url.startsWith("file:") || url.startsWith("devtools:");
 }
 
-/** How many colours a picture has, from its bytes at four for each pixel. */
+/**
+  The colours of a picture as `rgb(r, g, b)`, the most common first, from its bytes: blue, green,
+  red and alpha for each pixel.
+*/
 export function coloursIn(bitmap: Buffer) {
-  const colours = new Set<number>();
-  for (let at = 0; at + 4 <= bitmap.length; at += 4) colours.add(bitmap.readUInt32LE(at));
-  return colours.size;
+  const counts = new Map<string, number>();
+  for (let at = 0; at + 4 <= bitmap.length; at += 4) {
+    const colour = `rgb(${bitmap[at + 2]}, ${bitmap[at + 1]}, ${bitmap[at]})`;
+    counts.set(colour, (counts.get(colour) ?? 0) + 1);
+  }
+  return [...counts].sort(([, a], [, b]) => b - a).map(([colour]) => colour);
 }
 
 export interface SmokeOptions {

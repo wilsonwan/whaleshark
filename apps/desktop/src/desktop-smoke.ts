@@ -15,6 +15,7 @@ export function desktopSmoke(options: SmokeOptions = {}, executable?: string) {
           const end = await endOfElectron(
             [
               "--smoke",
+              ...(display.virtual ? ["--smoke-shown"] : []),
               `--smoke-user-data=${userData}`,
               `--smoke-project=${project}`,
               `--data-dir=${dataDir}`,

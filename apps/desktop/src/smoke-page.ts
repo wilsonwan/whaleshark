@@ -4,8 +4,11 @@ interface SmokeChannel {
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
   /** Moves the pointer to a point of the window. */
   hover(x: number, y: number): Promise<void>;
-  /** How many colours the window shows in an area. One means that nothing can be seen there. */
-  coloursIn(area: { x: number; y: number; width: number; height: number }): Promise<number>;
+  /**
+    The colours the window shows in an area, as `rgb(r, g, b)` with the most common first. One alone
+    means that nothing can be seen there.
+  */
+  coloursIn(area: { x: number; y: number; width: number; height: number }): Promise<string[]>;
   projectFolder(): Promise<string>;
   /** The name the server gave for the machine the app runs on. */
   machineName(): Promise<string>;
@@ -435,29 +438,67 @@ function settingsPageButton(root: ParentNode, title: string): HTMLButtonElement 
   return [...buttons].find((button) => button.textContent === title) ?? null;
 }
 
+function untilStill() {
+  return until(
+    () =>
+      !document.querySelector("[data-starting-style], [data-ending-style]") &&
+      !document.getAnimations().some((animation) => animation instanceof CSSTransition),
+    "every transition to end",
+  );
+}
+
+/**
+  Takes pictures until two in a row are the same and as wanted. A picture can be of a frame from
+  before the last change of the page.
+*/
+async function pictured(
+  take: () => Promise<string[]>,
+  wanted: (colours: string[]) => boolean,
+  what: string,
+) {
+  sayWait(what);
+  let last = "";
+  let colours: string[] = [];
+  let same = false;
+  const deadline = performance.now() + 10_000;
+  while (!same || !wanted(colours)) {
+    if (performance.now() > deadline) throw new Error(`Timed out: ${what}`);
+    colours = await take();
+    same = colours.join() === last;
+    last = colours.join();
+  }
+  return colours;
+}
+
 async function checkAgentUnderPointer(channel: SmokeChannel) {
   if (!matchMedia("(hover: hover)").matches) throw new Error("The window has no hover colours");
   settingsPageButton(document, "Agents")!.click();
   const name = () =>
     dialogTitled(document, "Agents")?.querySelector<HTMLElement>("[data-agent-focus]");
   await until(() => !!name(), "the agents in Settings");
+  await untilStill();
   const agent = name()!;
+  const colours = () => {
+    const { x, y, width, height } = agent.getBoundingClientRect();
+    return channel.coloursIn({
+      x: Math.ceil(x),
+      y: Math.ceil(y),
+      width: Math.floor(width) - 1,
+      height: Math.floor(height) - 1,
+    });
+  };
+  const plain = getComputedStyle(dialogTitled(document, "Agents")!).backgroundColor;
+  await pictured(colours, ([background]) => background === plain, "a picture of an agent");
   const { x, y, width, height } = agent.getBoundingClientRect();
   await channel.hover(x + width / 2, y + height / 2);
   await until(() => agent.matches(":hover"), "the pointer to be over an agent");
-  await Promise.all(
-    document
-      .getAnimations()
-      .filter((animation) => animation instanceof CSSTransition)
-      .map((transition) => transition.finished.catch(() => {})),
+  await untilStill();
+  const [, ...others] = await pictured(
+    colours,
+    ([background]) => background !== plain,
+    "a picture of the agent under the pointer",
   );
-  const colours = await channel.coloursIn({
-    x: Math.ceil(x),
-    y: Math.ceil(y),
-    width: Math.floor(width) - 1,
-    height: Math.floor(height) - 1,
-  });
-  if (colours < 2) throw new Error("The name of an agent disappears under the pointer");
+  if (others.length === 0) throw new Error("The name of an agent disappears under the pointer");
 }
 
 async function checkNotifications(step: SmokeChannel["step"]) {

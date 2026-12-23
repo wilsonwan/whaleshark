@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -27,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -46,9 +48,12 @@ abstract class ConversationFixture {
 
     @Before
     fun completedNotificationSetup() {
-        val watch = (compose.activity.application as ScriptedApp).watch
-        compose.waitUntil(10000) { watch.settingsLoaded }
-        compose.runOnIdle { watch.updateSetup { copy(shown = true) } }
+        val app = compose.activity.application as ScriptedApp
+        compose.waitUntil(10000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            app.watch.settingsLoaded && app.shell.machines.value != null
+        }
+        compose.runOnIdle { app.watch.updateSetup { copy(shown = true) } }
     }
 
     internal fun row(i: Int, rev: Int = i) = buildJsonObject {

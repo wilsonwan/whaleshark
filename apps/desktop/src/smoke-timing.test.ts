@@ -9,7 +9,8 @@ import { noteEnd, notePassed, smokeResult, smokeSteps } from "./smoke-timing.ts"
 let profile: string;
 const child = Object.assign(new EventEmitter(), { pid: 123, kill: vi.fn() });
 
-vi.mock("node:child_process", () => ({ spawn: () => child }));
+const spawn = vi.hoisted(() => vi.fn<(command: string, args: string[]) => unknown>());
+vi.mock("node:child_process", () => ({ spawn }));
 vi.mock("../../../scripts/smoke-server.ts", () => ({
   runSmoke: (check: (folders: { userData: string }) => Promise<number>) =>
     check({ userData: profile }),
@@ -21,12 +22,23 @@ vi.mock("./ssh/smoke-machine.ts", () => ({
 beforeEach(() => {
   vi.useFakeTimers();
   profile = mkdtempSync(join(tmpdir(), "smoke-"));
+  spawn.mockReturnValue(child);
 });
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   rmSync(profile, { recursive: true, force: true });
+});
+
+test.runIf(process.platform === "linux").each([
+  ["is shown on a virtual screen", {}, true],
+  ["stays hidden on a person's screen", { DISPLAY: ":0" }, false],
+])("the app's window %s", async (_name, env, shown) => {
+  const run = desktopSmoke({ report: vi.fn(), env }, "packaged-app");
+  expect(spawn.mock.lastCall![1].includes("--smoke-shown")).toBe(shown);
+  child.emit("exit", 1);
+  expect(await run).toBe(1);
 });
 
 test("the launcher reports progress even if Electron hangs until the backstop", async () => {
