@@ -1,5 +1,5 @@
 import type { PairedPhone } from "@whaleshark/protocol";
-import { MonitorSmartphone, Smartphone } from "lucide-react";
+import { Monitor, Smartphone } from "lucide-react";
 import { useId, useState } from "react";
 import { toneDot } from "../connection";
 import { inSentence } from "../machines";
@@ -34,7 +34,7 @@ export function PhoneRowView({
   const details = useId();
   const { name, places, connectedTo } = row;
   const byHand = places.every(({ listed }) => !listed);
-  const Icon = row.device === "phone" ? Smartphone : MonitorSmartphone;
+  const Icon = row.device === "phone" ? Smartphone : Monitor;
   return (
     <div role="group" aria-label={name} className="flex flex-col">
       <div className="flex px-3.5 py-1.5">

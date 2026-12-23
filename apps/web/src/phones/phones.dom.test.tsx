@@ -289,6 +289,20 @@ test("the phones are listed, follow the server, and Remove asks once", async () 
   expect(rowTexts()).toHaveLength(1);
 });
 
+test("another computer that was let in has its own icon, and the title counts it in", async () => {
+  const { list, changed } = await connections();
+  const icon = (name: string) =>
+    screen.getByRole("group", { name }).querySelector(".lucide-monitor");
+  await list([phones[0]!]);
+  expect(screen.getByRole("list", { name: "Phones" })).toBeTruthy();
+  expect(icon("Pixel 11")).toBeNull();
+  const laptop = { ...phones[1]!, name: "Laptop", device: "computer" as const };
+  await changed({ phones: [phones[0]!, laptop] });
+  expect(screen.getByRole("heading", { name: "Phones and other devices" })).toBeTruthy();
+  expect(icon("Laptop")).toBeTruthy();
+  expect(icon("Pixel 11")).toBeNull();
+});
+
 test("the row of the computer names the phones connected there now", async () => {
   const { list, changed } = await connections();
   const icon = () => screen.queryByRole("img", { name: "Phones connected now" });

@@ -27,6 +27,8 @@ export function Phones() {
   const only = ready.length === 1 ? ready[0] : undefined;
   if (!ready.length && !adding) return null;
   const rows = phoneRows(computers.flatMap(phonesAt));
+  const othersToo = rows.some(({ device }) => device === "computer");
+  const title = othersToo ? "Phones and other devices" : "Phones";
   const now = Date.now();
   const askToRemove = (phone: PairedPhone, computer: string) => {
     const at = computers.find(({ id }) => id === computer);
@@ -34,7 +36,7 @@ export function Phones() {
   };
   return (
     <SettingsGroup
-      title="Phones"
+      title={title}
       actions={
         only ? (
           <Button onClick={() => setAdding(only.id)}>Add a phone</Button>
@@ -50,10 +52,11 @@ export function Phones() {
       }
     >
       <p className="px-3.5 pb-1 text-small text-muted">
-        A phone you add can do everything on that computer that this app can.
+        A {othersToo ? "device you let in" : "phone you add"} can do everything on that computer
+        that this app can.
       </p>
       {rows.length ? (
-        <ul aria-label="Phones" className="flex flex-col">
+        <ul aria-label={title} className="flex flex-col">
           {rows.map((row) => (
             <li key={row.id}>
               <PhoneRowView row={row} now={now} onRemove={askToRemove} />

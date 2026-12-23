@@ -51,8 +51,22 @@ export function samplePhones(now = Date.now()): PairedPhone[] {
   ];
 }
 
+const sampleLaptop = (now = Date.now()): PairedPhone => ({
+  id: "3".repeat(32),
+  name: "Laptop",
+  addedAt: now - 12 * day,
+  lastConnectedAt: now - day,
+  connected: false,
+  key: "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+  device: "computer",
+});
+
 export function mockPhones(): PhonesSource {
-  let status = { status: "available" as const, phones: samplePhones(), byHand: [] };
+  let status = {
+    status: "available" as const,
+    phones: [...samplePhones(), sampleLaptop()],
+    byHand: [],
+  };
   const listeners = new Set<() => void>();
   const step = { step: "code" as const, code: sampleCode() };
   return {
