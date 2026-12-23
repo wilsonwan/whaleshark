@@ -48,6 +48,7 @@ data class SetupRun(
     val text: String? = null,
     val waiting: Boolean = false,
     val reason: String? = null,
+    val log: String? = null,
 ) {
     val running
         get() = state == SetupState.RUNNING
@@ -202,9 +203,9 @@ fun CharSequence.setupBytes(start: Int = 0, end: Int = length): Int {
     return size
 }
 
-private fun Fields.output(max: Int) =
-    string("text").also {
-        if (it.length > max || it.setupBytes() > max) invalid(at("text"), "too much output")
+private fun Fields.output(max: Int, name: String = "text") =
+    string(name).also {
+        if (it.length > max || it.setupBytes() > max) invalid(at(name), "too much output")
     }
 
 internal fun readSetupRun(f: Fields, listed: Boolean = false): SetupRun {
@@ -230,11 +231,13 @@ internal fun readSetupRun(f: Fields, listed: Boolean = false): SetupRun {
             if (listed && "text" in f.json) f.output(Limits.MAX_SETUP_TEXT_BYTES) else null,
             f.flag("waiting"),
             f.optional("reason", ::readString),
+            if (listed && "log" in f.json) f.output(Limits.MAX_SETUP_LOG_BYTES, "log") else null,
         )
     if (
         run.running && (run.check != null || run.ended != null || run.exitCode != null) ||
             !run.running && (run.ended == null || run.check == null) ||
             run.text != null && (!run.running || run.action != SetupAction.INSTALL) ||
+            run.log != null && (run.running || run.action != SetupAction.INSTALL) ||
             run.waiting && (!run.running || run.action != SetupAction.INSTALL)
     )
         invalid(f.path, "inconsistent setup")

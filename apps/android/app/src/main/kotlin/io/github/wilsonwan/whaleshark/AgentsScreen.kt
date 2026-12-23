@@ -22,7 +22,6 @@ import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 internal fun AgentState.status(): Status {
     val words =
@@ -56,14 +55,14 @@ internal fun AgentsScreen(
         setups?.open()
         onRetire { setups?.leave() }
     }
+    var opened by rememberSaveable { mutableStateOf(first) }
     val setup = setups?.view
     if (setup != null) {
         key(setup) { AgentSetupScreen(sessions, setup, connection, name.marked()) }
         return
     }
     val result = connection?.let { agents?.current(it) }
-    var opened by rememberSaveable { mutableStateOf(first) }
-    val listed = (result as? SessionResult.Success)?.value
+    val listed = connection?.let { agents?.listed(it) }
     val lastListed = remember(connection) { LastList() }
     if (listed != null) lastListed.agents = listed
     val page = (listed ?: lastListed.agents.takeIf { result == null })?.find { it.id == opened }
@@ -88,28 +87,28 @@ internal fun AgentsScreen(
             Text("Connect to $name to see its agents.", Modifier.padding(16.dp))
             return@Page
         }
-        when (result) {
-            null -> Text("Loading…", Modifier.padding(16.dp).testTag("agents-loading"))
-            is SessionResult.Failure -> {
+        when {
+            result is SessionResult.Failure -> {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     MessageLine(result.message)
                 }
                 Action("Try again", "agents-retry") { agents.refresh(connection) }
             }
-            is SessionResult.Success -> {
+            listed == null -> Text("Loading…", Modifier.padding(16.dp).testTag("agents-loading"))
+            else -> {
                 val failure = setups.failure
                 if (failure != null) Action("Try again", "setup-retry") { setups.refresh() }
-                if (result.value.isEmpty()) Text("No agents on $name.")
+                if (listed.isEmpty()) Text("No agents on $name.")
                 LazyColumn(
                     Modifier.testTag("agent-list"),
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
                     if (failure != null) item { MessageLine(failure) }
-                    items(result.value, key = { it.id }) { agent ->
+                    items(listed, key = { it.id }) { agent ->
                         AgentRow(
                             agent,
                             connection,
-                            setups,
+                            sessions,
                             sessions.agentPreferences.current.off(agent.id),
                         ) {
                             opened = agent.id
@@ -125,13 +124,11 @@ internal fun AgentsScreen(
 private fun AgentRow(
     agent: Agent,
     connection: Connected,
-    setups: AgentSetups,
+    sessions: MachineSessions,
     off: Boolean,
     open: () -> Unit,
 ) {
-    val name = agent.displayName.marked()
-    val status = agent.state.status()
-    val version = agent.version?.oneLine()
+    val setups = sessions.setups
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 9.dp),
         Arrangement.spacedBy(13.dp),
@@ -140,7 +137,14 @@ private fun AgentRow(
             AgentIcon(agent.id, size = 24.dp)
         }
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            AgentFacts(agent, name, status, version, open)
+            Row(
+                Modifier,
+                Arrangement.spacedBy(8.dp),
+                Alignment.CenterVertically,
+            ) {
+                AgentFacts(agent, setups, Modifier.weight(1f), open)
+                AgentAction(sessions, agent, connection)
+            }
             if (off)
                 Text(
                     "Turned off",
@@ -148,14 +152,7 @@ private fun AgentRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-            agent.message?.let {
-                Text(
-                    it.oneLine(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            SetupActions(agent, connection, setups)
+            AgentNote(setups, agent)
         }
     }
 }
@@ -163,19 +160,19 @@ private fun AgentRow(
 @Composable
 private fun AgentFacts(
     agent: Agent,
-    name: String,
-    status: Status,
-    version: String?,
+    setups: AgentSetups,
+    modifier: Modifier,
     open: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
+    val name = agent.displayName.marked()
+    val said = listOfNotNull(name, setups.words(agent), agent.version?.oneLine())
     Column(
-        Modifier.fillMaxWidth()
+        modifier
             .heightIn(min = touchTarget)
             .clickable(onClickLabel = "Open", role = Role.Button, onClick = open)
             .testTag("agent-${agent.id}")
             .clearAndSetSemantics {
-                contentDescription = listOfNotNull(name, status.words, version).joinToString(", ")
+                contentDescription = said.joinToString(", ")
                 role = Role.Button
                 onClick("Open") {
                     open()
@@ -188,12 +185,7 @@ private fun AgentFacts(
             fontWeight = FontWeight.Medium,
             style = MaterialTheme.typography.bodyLarge,
         )
-        Row(Modifier, Arrangement.spacedBy(8.dp)) {
-            ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                Text(status.words, color = LocalWhalesharkColors.current[status.color])
-                if (version != null) Text(version, color = colors.onSurfaceVariant)
-            }
-        }
+        AgentStatus(agent, setups)
     }
 }
 

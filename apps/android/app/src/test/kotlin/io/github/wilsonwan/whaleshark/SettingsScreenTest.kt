@@ -71,6 +71,35 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun agentsAreAPageOfSettingsAndBackGoesWhereThePersonCameFrom() = runTest {
+        connected()
+        val group = settingsMatches("").filter { it.group == "Agents" }
+        assertEquals("agents", group.first().id)
+        tap("side-sheet-open")
+        tap("settings-open")
+        tag("settings-agents").performScrollTo().performClick()
+        awaitTag("agents")
+        settle()
+        tag("agent-fake").assertExists()
+        tap("back")
+        tag("settings").assertExists()
+        tap("back")
+        openSettings("agents")
+        awaitTag("agents")
+        tap("back")
+        tag("settings").assertDoesNotExist()
+        tag("home").assertExists()
+    }
+
+    @Test
+    fun withoutAConnectionThePageOfTheAgentsSaysWhatToDo() {
+        tap("side-sheet-open")
+        tap("settings-open")
+        tag("settings-agents").performScrollTo().performClick()
+        text("Add a connection to see its agents.").assertExists()
+    }
+
+    @Test
     fun searchFindsAboutByTheNameOfEachOfItsRows() {
         val rows =
             listOf(

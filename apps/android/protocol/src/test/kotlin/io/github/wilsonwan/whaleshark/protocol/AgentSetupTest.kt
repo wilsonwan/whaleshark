@@ -56,6 +56,12 @@ class AgentSetupTest {
         bad { runs(*Array(9) { done }) }
         bad { runs(sign.with("text", "")) }
         bad { runs(done.with("text", "")) }
+        val log = "🐋".repeat(8192)
+        val failed = done.with("action", "install").with("state", "failed").with("log", log)
+        assertEquals(log, runs(failed).single().log)
+        bad { runs(failed.with("log", log + "x")) }
+        bad { runs(failed.with("action", "signIn")) }
+        bad { runs(active.with("log", "")) }
         bad { runs(active.with("action", "login")) }
         bad { runs(active.with("id", "123")) }
         bad { runs(active.with("agent", "1")) }

@@ -89,15 +89,23 @@ internal class SetupView(
     var confirmStop by mutableStateOf(false)
 }
 
+/** Why the last install of an agent did not work, with the end of what it wrote. */
+internal class InstallFailure(val reason: String?, val log: String)
+
 internal class AgentSetups(private val machine: MachineSessions) {
     private var listening = false
     private var collector: Job? = null
     private var connection by mutableStateOf<Connected?>(null)
-    private var ready by mutableStateOf(false)
+    var ready by mutableStateOf(false)
+        private set
+
     @Volatile private var snapshot = 0L
     private var revision = 0L
     private val pendingEnds = mutableMapOf<String, SetupRun>()
-    private val errors = mutableMapOf<String, String>()
+    private val errors = mutableStateMapOf<String, String>()
+    private val launching = mutableStateSetOf<String>()
+    private val settling = mutableStateSetOf<String>()
+    private val failures = mutableStateMapOf<String, InstallFailure>()
     private var writes = 0L
     private val active = mutableStateMapOf<String, SetupRun>()
     private val ended = linkedMapOf<String, SetupRun>()
@@ -146,6 +154,9 @@ internal class AgentSetups(private val machine: MachineSessions) {
             }
         }
         errors.clear()
+        launching.clear()
+        settling.clear()
+        failures.clear()
         owned.clear()
         sending.clear()
         stopping.clear()
@@ -217,16 +228,32 @@ internal class AgentSetups(private val machine: MachineSessions) {
         for (run in runs) {
             if (run.running && run.id !in ended && run.action == INSTALL)
                 tails[run.id] = SetupTail(run.text.orEmpty())
-            change(run.copy(text = null), fromList = true)
+            if (run.action == INSTALL) note(run)
+            change(run.copy(text = null, log = null), fromList = true)
         }
         if (refreshAgents) connection?.let { machine.agents.refresh(it, fresh = true) }
         tails.keys.retainAll(active.keys + listOfNotNull(view?.run?.id))
     }
 
+    private fun note(run: SetupRun) {
+        if (run.state == SetupState.FAILED || run.state == SetupState.TIMED_OUT)
+            failures[run.agent] =
+                InstallFailure(
+                    run.reason,
+                    run.log
+                        ?: tails[run.id]?.text?.takeLast(Limits.MAX_SETUP_LOG_BYTES)
+                        ?: failures[run.agent]?.log.orEmpty(),
+                )
+        else failures.remove(run.agent)
+    }
+
+    fun agentsRead() = settling.clear()
+
     private fun change(run: SetupRun, fromList: Boolean = false) {
         if (run.id in ended || run.id in pendingEnds) return
         revision++
         val id = run.id
+        if (run.action == INSTALL && !fromList) note(run)
         if (run.running) {
             if (id !in active && !run.waiting && started() >= Limits.MAX_ACTIVE_SETUPS) {
                 refresh()
@@ -240,6 +267,12 @@ internal class AgentSetups(private val machine: MachineSessions) {
         } else {
             ended[id] = run
             if (ended.size > Limits.MAX_ENDED_SETUPS) ended.remove(ended.keys.first())
+            if (
+                run.action == INSTALL &&
+                    run.state != SetupState.STOPPED &&
+                    (id in active || !fromList)
+            )
+                settling.add(run.agent)
             active.remove(id)
             owned.remove(id)
             sending.remove(id)
@@ -288,10 +321,29 @@ internal class AgentSetups(private val machine: MachineSessions) {
 
     private fun started() = active.values.count { !it.waiting }
 
-    fun queues(agent: String) =
-        connection?.let { machine.agents.agent(it, agent) }?.unattended == true
+    fun queues(agent: String) = machine.agents.cached.find { it.id == agent }?.unattended == true
 
     fun running(agent: String) = active.values.find { it.agent == agent }
+
+    /** What the install of [agent] is doing, or null when none is under way. */
+    fun installWords(agent: Agent): String? {
+        val run = running(agent.id)?.takeIf { it.action == INSTALL }
+        return when {
+            run == null && agent.id !in launching && agent.id !in settling -> null
+            run != null && run.id in stopping -> "Stopping…"
+            run?.waiting == true ->
+                active.values
+                    .find { it.action == INSTALL && !it.waiting }
+                    ?.let { "Waiting for ${machine.agents.name(it.agent).marked()}" } ?: "Waiting…"
+            agent.state == AgentState.OUTDATED -> "Updating…"
+            else -> "Installing…"
+        }
+    }
+
+    fun installFailure(agent: Agent) =
+        failures[agent.id]?.takeIf { agent.offers(INSTALL) && installWords(agent) == null }
+
+    fun error(run: String) = errors[run]
 
     fun tail(id: String) = tails[id]
 
@@ -313,18 +365,23 @@ internal class AgentSetups(private val machine: MachineSessions) {
         return when {
             !ready || connection == null || connection !== machine.connection ->
                 "Waiting for setup status."
-            running(agent) != null || pending?.agent == agent ->
+            running(agent) != null || agent in launching || pending?.agent == agent ->
                 "Setup is already running for this agent."
             action == INSTALL &&
                 !queues(agent) &&
                 (active.values.any { it.action == INSTALL } || pending?.action == INSTALL) ->
                 "Another installation is running."
             action == INSTALL && active.values.any { it.action == INSTALL } -> null
-            started() + (if (pending == null) 0 else 1) >= Limits.MAX_ACTIVE_SETUPS ->
-                "Four setups are running."
+            started() + launching.size + (if (pending == null) 0 else 1) >=
+                Limits.MAX_ACTIVE_SETUPS -> "Four setups are running."
             else -> null
         }
     }
+
+    fun canBegin(source: Connected, agent: Agent, action: SetupAction) =
+        blocked(agent.id, action) == null &&
+            (action == INSTALL && agent.unattended ||
+                machine.agents.agent(source, agent.id) === agent)
 
     fun invalidateReview() {
         view?.review?.valid = false
@@ -345,9 +402,32 @@ internal class AgentSetups(private val machine: MachineSessions) {
         view = SetupView(agent.id, action, SetupReview(source, agent, action))
     }
 
+    /** On an older server the installer may ask, so there its page opens. */
     fun install(source: Connected, agent: Agent) {
-        review(source, agent, INSTALL)
-        view?.takeIf { it.run == null && it.action == INSTALL }?.let { start(it, "") { true } }
+        if (agent.unattended) launch(source, agent.id)
+        else {
+            review(source, agent, INSTALL)
+            view?.takeIf { it.run == null && it.action == INSTALL }?.let { start(it, "") { true } }
+        }
+    }
+
+    private fun launch(source: Connected, agent: String) {
+        if (source !== connection || blocked(agent, INSTALL) != null) return
+        launching.add(agent)
+        failures.remove(agent)
+        machine.scope.launch {
+            val result =
+                machine.actions.setup(source, setupStart(agent, INSTALL, null)) {
+                    source === connection
+                }
+            if (source !== connection) return@launch
+            launching.remove(agent)
+            when (result) {
+                is Success -> if (result.value.id !in active) change(result.value)
+                is Failure -> failures[agent] = InstallFailure(failed(null, null, result), "")
+                null -> Unit
+            }
+        }
     }
 
     fun watch(run: SetupRun) {
@@ -419,7 +499,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
                             early[run.id]?.let { tails[run.id] = it }
                     }
                 }
-                is Failure -> failed(target, result)
+                is Failure -> failed(target, target.run?.id, result)
                 null -> review.valid = false
             }
             pendingEnds.clear()
@@ -441,34 +521,36 @@ internal class AgentSetups(private val machine: MachineSessions) {
         write(target, id, setupStop(id), stopping)
     }
 
+    fun cancel(run: SetupRun) = write(null, run.id, setupStop(run.id), stopping)
+
     private fun write(
-        target: SetupView,
+        target: SetupView?,
         id: String,
         call: SessionCall<Unit>,
         pending: MutableSet<String>,
     ) {
         val source = connection ?: return
         fun eligible() =
-            view === target &&
-                target.run?.id == id &&
+            (target == null || view === target && target.run?.id == id) &&
                 (owns(id) || pending === stopping && canStop(id))
         if (!eligible() || !pending.add(id)) return
         errors.remove(id)
-        target.error = null
+        target?.error = null
         machine.scope.launch {
             val result = machine.actions.setup(source, call, ::eligible)
             if (source !== machine.connection || source !== connection) return@launch
             if (result !is Success || pending === sending) pending.remove(id)
             if (result is Failure && (owns(id) || canStop(id))) {
                 val current = view?.takeIf { it.run?.id == id } ?: target
-                failed(current, result)
-                errors[id] = checkNotNull(current.error)
+                errors[id] = failed(current, id, result)
             }
         }
     }
 
-    private fun failed(target: SetupView, error: Failure) {
-        target.error = if (error.replyLost) UNKNOWN_OUTCOME else error.message
+    /** Reads again what [error] says has changed, and gives the words for it. */
+    private fun failed(target: SetupView?, run: String?, error: Failure): String {
+        val words = if (error.replyLost) UNKNOWN_OUTCOME else error.message
+        target?.error = words
         when {
             error.replyLost -> {
                 invalidateReview()
@@ -484,13 +566,14 @@ internal class AgentSetups(private val machine: MachineSessions) {
                 listOf("invalid_params", "unknown_agent", "unsupported", "agent_unavailable") ->
                 connection?.let { machine.agents.refresh(it, fresh = true) }
             error.code in listOf("not_allowed", "not_found") -> {
-                target.run?.id?.let {
-                    owned.remove(it)
-                    if (target.action == SIGN_IN) tails.remove(it)
+                if (run != null) {
+                    owned.remove(run)
+                    if (active[run]?.action == SIGN_IN) tails.remove(run)
                 }
                 refresh()
             }
         }
+        return words
     }
 
     private companion object {

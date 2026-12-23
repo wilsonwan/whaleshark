@@ -18,8 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -41,74 +39,8 @@ internal fun SetupFailure(setups: AgentSetups) {
 
 private val Agent.installLabel
     get() = if (state == AgentState.OUTDATED) "Update" else "Install"
-private val SetupRun.progress
-    get() =
-        when {
-            waiting -> "Waiting…"
-            action == INSTALL -> "Installing…"
-            else -> "Signing in…"
-        }
-
-@Composable
-internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetups) {
-    if (setups.unsupported) return
-    val run = setups.running(agent.id)
-    if (run != null) {
-        if (run.action == INSTALL || setups.owns(run.id))
-            Action(run.progress, "setup-watch-${agent.id}") { setups.watch(run) }
-        else Text("Signing in on another device.")
-        return
-    }
-    val name = agent.displayName.marked()
-    for (action in SetupAction.entries) {
-        if (!agent.offers(action)) continue
-        val tag = "setup-${action.wire}-${agent.id}"
-        val install = agent.setup?.install
-        if (action == INSTALL && install != null && install.command == null) {
-            SetupLink(install.docs, "How to install ${agent.displayName.marked()}", tag)
-            continue
-        }
-        val reason = setups.blocked(agent.id, action)
-        val begin = {
-            if (action == INSTALL) setups.install(connection, agent)
-            else setups.review(connection, agent, action)
-        }
-        if (action == SIGN_IN && agent.state == AgentState.READY) {
-            var expanded by remember { mutableStateOf(false) }
-            Box {
-                Action(
-                    "Menu",
-                    "setup-menu-${agent.id}",
-                    Modifier.semantics { contentDescription = "More for $name" },
-                ) {
-                    expanded = true
-                }
-                RoundMenu(expanded, { expanded = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Sign in again") },
-                        onClick = {
-                            expanded = false
-                            begin()
-                        },
-                        enabled = reason == null,
-                        modifier =
-                            Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(tag),
-                    )
-                }
-            }
-        } else
-            (if (action == INSTALL) agent.installLabel else "Sign in").let { label ->
-                Action(
-                    label,
-                    tag,
-                    Modifier.semantics { contentDescription = "$label $name" },
-                    enabled = reason == null,
-                    onClick = begin,
-                )
-            }
-        if (reason != null) Text(reason)
-    }
-}
+private val SetupAction.progress
+    get() = if (this == INSTALL) "Installing…" else "Signing in…"
 
 @Composable
 private fun SetupLink(
@@ -158,8 +90,8 @@ internal fun ProtectPrivateInput() {
 }
 
 @Composable
-private fun ProtectSetup(running: Boolean, takesInput: Boolean) {
-    if (takesInput) ProtectPrivateInput()
+private fun ProtectSetup(running: Boolean) {
+    ProtectPrivateInput()
     val view = LocalView.current
     if (running)
         DisposableEffect(view) {
@@ -184,8 +116,7 @@ internal fun AgentSetupScreen(
         if (target.action == SIGN_IN) "Sign in to $agent"
         else "${review?.agent?.installLabel ?: "Install"} $agent"
     ProtectSetup(
-        run?.running == true && connection != null && setups.running(target.agent)?.id == run.id,
-        takesInput = target.action == SIGN_IN || !setups.queues(target.agent),
+        run?.running == true && connection != null && setups.running(target.agent)?.id == run.id
     )
     BackHandler { setups.back() }
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
@@ -214,29 +145,10 @@ internal fun AgentSetupScreen(
                     }
                     else -> Text("Setup changed. Review the action again.")
                 }
-                if (!target.starting && target.action == INSTALL && run.failed)
-                    TryAgain(machine, target.agent, connection)
                 if (!target.starting && run?.running != true)
                     Action("Done", "setup-done", look = Look.FILLED, onClick = setups::back)
             }
         }
-    }
-}
-
-private val SetupRun?.failed
-    get() = this == null || state == SetupState.FAILED || state == SetupState.TIMED_OUT
-
-@Composable
-private fun TryAgain(machine: MachineSessions, id: String, connection: Connected?) {
-    val agent = connection?.let { machine.agents.agent(it, id) } ?: return
-    if (!agent.offers(INSTALL)) return
-    Action(
-        "Try again",
-        "setup-install-again",
-        enabled = machine.setups.blocked(id, INSTALL) == null,
-        look = Look.FILLED,
-    ) {
-        machine.setups.install(connection, agent)
     }
 }
 
@@ -261,9 +173,9 @@ private fun RunDetails(
         setups.running(run.agent)?.id != run.id -> Text("Checking setup status…")
         !owned && run.action == SIGN_IN -> Text("Signing in on another device.")
         else -> {
-            Text(if (run.waiting) "Waiting for another installation to finish." else run.progress)
+            Text(run.action.progress)
             if (tail != null) SetupOutput(tail.text)
-            if (!setups.canStop(run.id)) return
+            if (!owned) return
             if (run.action == SIGN_IN)
                 tail?.link?.let { link ->
                     Text(
@@ -275,12 +187,11 @@ private fun RunDetails(
                             setups.tail(run.id)?.link == link
                     }
                 }
-            val asks = owned && !(run.action == INSTALL && setups.queues(run.agent))
-            if (asks && run.action == INSTALL)
+            if (run.action == INSTALL)
                 Text(
                     "Every device connected to $name sees the output, including anything the installer echoes back. Never enter a secret here."
                 )
-            if (asks) SetupInput(setups, target, run.id, agent)
+            SetupInput(setups, target, run.id, agent)
             Action(
                 if (setups.stopping(run.id)) "Stopping…" else "Stop",
                 "setup-stop",
@@ -407,7 +318,7 @@ private fun String.mapControls() = buildString {
 }
 
 @Composable
-private fun SetupOutput(text: String) {
+internal fun SetupOutput(text: String) {
     val scroll = rememberScrollState()
     LaunchedEffect(scroll) {
         var previousEnd = 0
@@ -439,8 +350,7 @@ private fun SetupResult(machine: MachineSessions, run: SetupRun, connection: Con
             SetupState.STOPPED -> "Command stopped"
             else -> "Command outcome unknown"
         }
-    run.reason?.let { MessageLine(it) }
-        ?: Text(outcome + (run.exitCode?.let { " (exit code $it)" } ?: ""))
+    Text(outcome + (run.exitCode?.let { " (exit code $it)" } ?: ""))
     run.check?.let { Text("Agent state: ${it.status().words}") }
     if (run.action == SIGN_IN)
         Text("Ready alone does not confirm sign-in to a particular provider.")

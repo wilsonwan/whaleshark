@@ -61,12 +61,17 @@ internal fun AgentPage(
     Page(agent.displayName.marked(), back, Modifier.testTag("agent-page")) {
         LazyColumn(Modifier.weight(1f).testTag("agent-page-list")) {
             item {
-                val status = agent.state.status()
-                Text(
-                    status.words,
-                    Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { AgentStatus(agent, sessions.setups) }
+                        AgentAction(sessions, agent, connection)
+                    }
+                    AgentNote(sessions.setups, agent)
+                    OtherAgentActions(sessions.setups, agent, connection)
+                }
             }
             if (kept)
                 item {

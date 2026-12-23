@@ -67,6 +67,13 @@ internal val settingsEntries =
         ),
         SettingsEntry("key", "Phone key", "This phone", LineIcons.keyRound, "ssh public key copy"),
         SettingsEntry(
+            "agents",
+            "Agents",
+            "Agents",
+            LineIcons.bot,
+            "set up sign in install update turn off models",
+        ),
+        SettingsEntry(
             "connections",
             "Connections",
             "Agents",
@@ -101,14 +108,6 @@ internal val settingsEntries =
             "Menu",
             LineIcons.folder,
             "folders trust add rename",
-            place = true,
-        ),
-        SettingsEntry(
-            "agents",
-            "Agents",
-            "Menu",
-            LineIcons.bot,
-            "setup sign in install",
             place = true,
         ),
         SettingsEntry(

@@ -45,7 +45,8 @@ The page says whether a model that the agent adds later starts switched on or of
 for every provider, or with more than 100 hidden models, new ones start switched off. Press **Show
 all** for every provider to have them switched on again.
 
-To turn the agent off, or to sign in with another account, press **…** beside its name.
+To turn the agent off, or to sign in with another account, press **…** beside its name. On the
+phone, press the name.
 What a new session starts with is in **Settings**, then **Sessions**, as **Agent and model**.
 
 ## Permission modes

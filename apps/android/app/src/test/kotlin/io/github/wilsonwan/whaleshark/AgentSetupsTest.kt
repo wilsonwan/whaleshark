@@ -249,10 +249,13 @@ class AgentSetupsTest {
         assertNull(store.blocked("future7", INSTALL))
         fake.setupStart = setupRun(action = INSTALL, waiting = true)
         store.install(connection, agent)
-        testScheduler.runCurrent()
-        assertTrue(checkNotNull(target.run).waiting)
         assertNotNull(store.blocked("future7", INSTALL))
-        store.back()
+        store.install(connection, agent)
+        testScheduler.runCurrent()
+        assertNull(store.view)
+        assertEquals(1, fake.params("agents.setupStart").size)
+        assertEquals("Waiting for other5", store.installWords(agent))
+        assertNotNull(store.blocked("future7", INSTALL))
         fake.drop()
         fake.setupRuns = listOf(setupRun(action = INSTALL, text = "on"))
         fake.connect()
@@ -260,12 +263,22 @@ class AgentSetupsTest {
         val run = checkNotNull(store.running("future7"))
         assertFalse(run.waiting)
         assertFalse(store.owns(run.id))
-        store.watch(run)
-        store.send(target, run.id, "fixture")
-        store.stop(target, run.id)
+        store.cancel(run)
         testScheduler.runCurrent()
-        assertTrue(fake.params("agents.setupInput").isEmpty())
+        assertEquals("Stopping…", store.installWords(agent))
         assertEquals(1, fake.params("agents.setupStop").size)
+    }
+
+    @Test
+    fun aRefusedStopIsSaidAndTheInstallGoesOn() = runTest {
+        prepare(unattended = true)
+        fake.setupChange(setupRun(action = INSTALL))
+        testScheduler.runCurrent()
+        fake.failNext("agents.setupStop", "session_busy", "Refused")
+        store.cancel(checkNotNull(store.running("future7")))
+        testScheduler.runCurrent()
+        assertEquals("Refused", store.error(setupId()))
+        assertEquals("Installing…", store.installWords(agent))
     }
 
     @Test
