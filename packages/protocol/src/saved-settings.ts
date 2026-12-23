@@ -165,9 +165,9 @@ export const savedSettings = {
   "session.summary": everywhere(yesNo(true)),
 
   "forge.pullRequests": everywhere(
-    oneOf(["needs-review", "mine", "assigned", "everything"], "needs-review"),
+    oneOf(["needs-review", "mine", "assigned", "everything"], "everything"),
   ),
-  "forge.issues": everywhere(oneOf(["assigned", "mine", "everything"], "assigned")),
+  "forge.issues": everywhere(oneOf(["assigned", "mine", "everything"], "everything")),
 
   /** The figures the Usage page showed last. */
   "usage.figures": everywhere(oneOf(["Cost", "Tokens", "Limits"], "Cost")),

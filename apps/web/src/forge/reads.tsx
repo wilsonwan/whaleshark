@@ -24,6 +24,8 @@ export interface Access {
   unavailable: (message: string) => void;
   /** Shown outside the Forge page, which keeps the Forge commands to itself. */
   scoped?: boolean;
+  /** Shown beside the list without being opened, so it is not marked as seen until it is used. */
+  preview?: boolean;
 }
 export const ForgeContext = createContext<Access | null>(null);
 export const useForge = () => useContext(ForgeContext)!;

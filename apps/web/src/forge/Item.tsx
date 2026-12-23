@@ -77,8 +77,10 @@ export function Item({
   }, [onShown, shown]);
   const pull = row && "threads" in row ? row : undefined;
   const marked = useRef("");
+  const [used, setUsed] = useState(!access.preview);
+  const use = used ? undefined : () => setUsed(true);
   const markSeen = useEffectEvent(() => {
-    if (!pull || !document.hasFocus()) return;
+    if (!pull || !document.hasFocus() || !used) return;
     const at = pull.number + "@" + pull.updatedAt;
     if (marked.current === at || isConfirmedSeen(pull, view.project, pull.updatedAt)) return;
     marked.current = at;
@@ -99,7 +101,7 @@ export function Item({
     const see = () => markSeen();
     window.addEventListener("focus", see);
     return () => window.removeEventListener("focus", see);
-  }, [seenNumber, seenAt]);
+  }, [seenNumber, seenAt, used]);
   const { onRead } = access;
   useEffect(() => {
     if (detail) onRead?.({ repository: detail.repository, row: detail.row });
@@ -245,7 +247,11 @@ export function Item({
     [primary, more, meta, comment, claimPrimary],
   );
   return (
-    <div className="@container mx-auto flex w-full max-w-280 grow flex-col gap-3">
+    <div
+      className="@container mx-auto flex w-full max-w-280 grow flex-col gap-3"
+      onPointerDownCapture={use}
+      onKeyDownCapture={use}
+    >
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-start gap-x-2 gap-y-2">
           {backShown && (

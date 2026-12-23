@@ -18,8 +18,18 @@ import {
 } from "./navigation";
 import { useForge, useRead, type ReadItem } from "./reads";
 import { Empty, ListFrame, readingText } from "./ListParts";
-import { RowList } from "./ListRow";
-import { groupRows, isAsked, narrowed, usePeople } from "./groups";
+import { MoreEnded, RowList, useListed, type OnListed } from "./ListRow";
+import {
+  firstRound,
+  groupRows,
+  isAsked,
+  narrowed,
+  useAround,
+  usePeople,
+  withAround,
+  withRead,
+  type Found,
+} from "./groups";
 import { useSource } from "../sessions";
 import { defaultFields, showOf } from "./show";
 import type { Reply } from "./source";
@@ -40,25 +50,23 @@ export function accumulate(page: Reply<"runs" | "issues" | "pullRequests">, prev
   };
 }
 
-/** The rows with one replaced by what its page read. Whether it is unread stays with the list. */
-export function withRead<T extends Row>(rows: readonly T[], { row }: ReadItem): T[] {
-  return rows.map((old) =>
-    rowId(old) === rowId(row)
-      ? ({ ...row, ...("unread" in old && { unread: old.unread }) } as unknown as T)
-      : old,
-  );
-}
-
 const nothing = () => {};
 
-/** One project's list. `shown` is the view it stands in, with the item beside it if there is one. */
+/**
+  One project's list. `shown` is the view it stands in, with the item beside it if there is one, and
+  `preview` the item that is there without being opened.
+*/
 export function List({
   memory,
   shown,
+  preview,
   read,
+  onListed,
 }: {
   memory: Partial<Record<Tab, Fields>>;
   shown: ForgeView;
+  preview?: ForgeView;
+  onListed: OnListed;
   read?: ReadItem;
 }) {
   const { forge, view, current } = useForge();
@@ -77,13 +85,22 @@ export function List({
     .getState()
     ?.projects.find((p) => p.id === view.project && p.machine === view.machine);
   const show = tab === "runs" ? undefined : showOf(fields);
-  const [round, setRound] = useState(0);
-  const people = usePeople(
+  const [round, setRound] = useState(firstRound);
+  const people = usePeople(source, project ? [project] : [], tab, show === "everything", round);
+  const settled = !!page && page.fields === fields;
+  const whole = settled && show === "everything" && !narrowed(valid);
+  const around = useAround(
     source,
-    project ? [project] : [],
-    tab === "pullRequests" && show === "everything",
-    round,
+    page && project ? [{ project, total: page.total, more: !!page.next }] : [],
+    tab,
+    fields.sort,
+    { wanted: whole && !!project, round },
   );
+  const repository = page && repositoryKey(page.repository);
+  const own: Found[] =
+    page && project ? page.items.map((row) => ({ row, project, repository: repository! })) : [];
+  const rows = whole ? withAround(own, people, around, fields.sort, read) : own;
+  const itemView = (row: Row): ForgeView => ({ ...view, item: rowId(row), repository });
   /** With `quiet` the rows stay until as many pages as that are read again. */
   function fetchPage(
     values: Fields,
@@ -148,12 +165,12 @@ export function List({
   function refresh() {
     if (load.pending()) return;
     restore.current = undefined;
-    setRound((r) => r + 1);
+    setRound({ refresh: true });
     fetchPage(fields, undefined, { refresh: true });
   }
   const readAgain = useEffectEvent(() => {
     if (!page || load.pending()) return;
-    setRound((r) => r + 1);
+    setRound({ refresh: false });
     fetchPage(fields, undefined, { quiet: page.pages });
   });
   const open = shown.item !== undefined;
@@ -192,6 +209,34 @@ export function List({
     }
     if (button || !page.next || page.pages >= anchor.pages) restore.current = undefined;
   }, [page, current]);
+  const more = page?.next && page.fields === fields && (
+    <Button disabled={load.busy} onClick={() => fetchPage(page.fields, page)}>
+      Load more
+    </Button>
+  );
+  const groups = groupRows(
+    rows.map(({ row, project }) => ({
+      key: rowId(row),
+      id: rowId(row),
+      row,
+      project,
+      asked: show === "needs-review" || isAsked(people, project.id, row),
+      view: itemView(row),
+      open: () => {
+        const item = itemView(row);
+        const anchor = { id: rowId(row), pages: page!.pages };
+        anchors.set(shown, anchor);
+        anchors.set(item, anchor);
+        showView(item);
+      },
+    })),
+    { tab, show, people, total: page?.total, narrow: narrowed(valid), around },
+  );
+  useListed(
+    onListed,
+    groups,
+    settled && (!whole || around.known) && (show !== "everything" || people.known),
+  );
   const [create, setCreate] = useState<HTMLElement | null>(null);
   const slots = useMemo(() => ({ primary: null, more: create, claimPrimary: nothing }), [create]);
   return (
@@ -234,48 +279,29 @@ export function List({
         <RowList
           tab={tab}
           listRef={list}
-          count={page?.items.length ?? 0}
-          chosen={shown.item}
-          groups={groupRows(
-            (page?.items ?? []).map((row) => ({
-              key: rowId(row),
-              id: rowId(row),
-              row,
-              project,
-              asked: show === "needs-review" || isAsked(people, project.id, row),
-              open: () => {
-                const item = {
-                  ...view,
-                  item: rowId(row),
-                  repository: repositoryKey(page!.repository),
-                };
-                const anchor = { id: item.item, pages: page!.pages };
-                anchors.set(shown, anchor);
-                anchors.set(item, anchor);
-                showView(item);
-              },
-            })),
-            tab,
-            show,
-            people,
-            page?.total,
-            narrowed(valid),
-          )}
+          count={rows.length}
+          chosen={(shown.item === undefined ? preview : shown)?.item}
+          groups={groups}
+          moreOpen={more}
+          moreEnded={
+            whole && (
+              <MoreEnded
+                tab={tab}
+                groups={groups}
+                show={() => change({ ...fields, state: "all" })}
+              />
+            )
+          }
         />
       )}
       {page && (
         <>
-          {!page.items.length && <Empty tab={tab} fields={fields} change={change} />}
+          {!rows.length && <Empty tab={tab} fields={fields} change={change} />}
           {page.unreadable > 0 && <p className="px-2.5">{page.unreadable} unreadable</p>}
           {page.capped && (
             <p className="px-2.5">
               Only the first 1,000 results are available. Narrow the search to see others.
             </p>
-          )}
-          {page.next && page.fields === fields && (
-            <Button disabled={load.busy} onClick={() => fetchPage(page.fields, page)}>
-              Load more
-            </Button>
           )}
         </>
       )}

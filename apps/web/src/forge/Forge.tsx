@@ -24,12 +24,16 @@ import { Item, type WatchLinks } from "./Item";
 import { ReviewLeaveGuard } from "./LeaveGuard";
 import { List } from "./List";
 import { ForgePicker } from "./ListParts";
+import type { OnListed } from "./ListRow";
 import {
   allView,
   eligible,
+  itemBeside,
   listFor,
   listView,
   projectLabel,
+  rememberOpened,
+  sameItem,
   showListOf,
   type ForgeNavigation,
   type ForgeView,
@@ -107,6 +111,23 @@ export function Forge({ view, navigation, directory }: ForgeProps) {
       {children}
     </div>
   );
+  const [listed, setListed] = useState<{ list: string; items: readonly ForgeView[] }>();
+  const listName = [view.tab, view.all ? "" : view.machine, view.all ? "" : view.project].join("/");
+  const [beside, setBeside] = useState<ForgeView>();
+  useLayoutEffect(() => {
+    if (!view.item) return;
+    rememberOpened(view);
+    setBeside(undefined);
+  }, [view]);
+  const known = listed?.list === listName ? listed.items : undefined;
+  const preview = view.item || !known ? undefined : (beside ?? itemBeside(view, known));
+  function onListed(items: readonly ForgeView[]) {
+    setListed({ list: listName, items });
+    setBeside((now) => {
+      const kept = now && items.find((each) => sameItem(each, now));
+      return kept ?? itemBeside(view, items);
+    });
+  }
   const detail = item !== undefined && (
     <div className="flex flex-1 flex-col gap-3 p-4">
       {notice}
@@ -133,18 +154,39 @@ export function Forge({ view, navigation, directory }: ForgeProps) {
             }}
             onClose={() => showListOf(view)}
             canClose={(shown) => !hasForm(shown)}
-            empty={chooseText[view.tab]}
+            preview={() =>
+              preview && (
+                <SourceProvider source={(directory ?? own).forMachine?.(preview.machine) ?? own}>
+                  <Preview
+                    key={[preview.machine, preview.project, preview.tab, preview.item].join("/")}
+                    view={preview}
+                    list={view}
+                    navigation={navigation}
+                    onRead={setRead}
+                  />
+                </SourceProvider>
+              )
+            }
+            empty={known && chooseText[view.tab]}
             detail={detail || undefined}
             list={
               view.all ? (
                 <SourceProvider source={directory ?? own}>
-                  <AllProjects key={view.tab} view={view} read={read} />
+                  <AllProjects
+                    key={view.tab}
+                    view={view}
+                    read={read}
+                    preview={preview}
+                    onListed={onListed}
+                  />
                 </SourceProvider>
               ) : (
                 <Repository
                   key={[view.machine, view.project, view.tab, key].join("/")}
                   {...repository}
                   read={read}
+                  preview={preview}
+                  onListed={onListed}
                   list
                 />
               )
@@ -200,11 +242,56 @@ function ProjectPicker({ view }: { view: ForgeView }) {
 }
 
 /** The list of all projects, begun again when the connections are others. */
-function AllProjects({ view, read }: { view: ForgeView; read?: ReadItem }) {
+function AllProjects({
+  view,
+  ...rest
+}: {
+  view: ForgeView;
+  read?: ReadItem;
+  preview?: ForgeView;
+  onListed: OnListed;
+}) {
   const source = useSource();
   const connection = useConnection();
   const { key } = useMemo(() => ({ source, connection, key: ++nextRoute }), [source, connection]);
-  return <AllList key={key} view={view} projects={eligible(useSourceState())} read={read} />;
+  return <AllList key={key} view={view} projects={eligible(useSourceState())} {...rest} />;
+}
+
+const nothing = () => {};
+
+/** An item beside the list that nobody opened. It reads only its own page. */
+function Preview({
+  view,
+  list,
+  navigation,
+  onRead,
+}: {
+  view: ForgeView;
+  /** The view the person is on. */
+  list: ForgeView;
+  navigation: ForgeNavigation;
+  onRead: (read: ReadItem) => void;
+}) {
+  const source = useSource();
+  const connection = useConnection();
+  const { key } = useMemo(() => ({ source, connection, key: ++nextRoute }), [source, connection]);
+  if (!ready(connection) || (source.forMachine && source.machineId !== view.machine)) return null;
+  return (
+    <div className="flex flex-1 flex-col gap-3 p-4">
+      <ReviewLeaveGuard work={() => navigation.projectMemory(view.project).work}>
+        <Repository
+          key={key}
+          view={view}
+          from={list}
+          connection={connection}
+          navigation={navigation}
+          redirect={nothing}
+          remember={nothing}
+          onRead={onRead}
+        />
+      </ReviewLeaveGuard>
+    </div>
+  );
 }
 
 function Offline({ connection, links }: { connection: ConnectionStatus; links?: WatchLinks }) {
@@ -253,7 +340,10 @@ function Offline({ connection, links }: { connection: ConnectionStatus; links?: 
 function Repository({
   list = false,
   view: shown,
+  from,
   read,
+  preview,
+  onListed,
   connection,
   navigation,
   redirect,
@@ -262,7 +352,11 @@ function Repository({
 }: {
   list?: boolean;
   view: ForgeView;
+  /** The list an item stands beside without being opened. */
+  from?: ForgeView;
   read?: ReadItem;
+  preview?: ForgeView;
+  onListed?: OnListed;
   connection: ConnectionStatus;
   navigation: ForgeNavigation;
   redirect: (next: ForgeView) => void;
@@ -281,7 +375,7 @@ function Repository({
   const visit = viewVisit();
   const forge = useMemo(() => source.forge(project), [source, project]);
   const current = () =>
-    (list || (visit === viewVisit() && currentView(getHistory()) === view)) &&
+    (list || (visit === viewVisit() && currentView(getHistory()) === (from ?? view))) &&
     source.getConnection() === connection &&
     (forge.current?.() ?? true) &&
     (!source.forMachine || source.forMachine(machine) === source) &&
@@ -299,10 +393,26 @@ function Repository({
     );
   return (
     <ForgeContext.Provider
-      value={{ reads, work: memory.work, view, current, forge, unavailable, redirect, onRead }}
+      value={{
+        reads,
+        work: memory.work,
+        view,
+        current,
+        forge,
+        unavailable,
+        redirect,
+        onRead,
+        preview: !!from,
+      }}
     >
       {list ? (
-        <List memory={memory.filters} shown={shown} read={read} />
+        <List
+          memory={memory.filters}
+          shown={shown}
+          read={read}
+          preview={preview}
+          onListed={onListed ?? nothing}
+        />
       ) : (
         <Item remember={remember} />
       )}

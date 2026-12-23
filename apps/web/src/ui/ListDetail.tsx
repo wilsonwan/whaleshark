@@ -66,6 +66,11 @@ export interface ListDetailProps {
   list: ReactNode;
   /** What was chosen. Without it, a wide page shows `empty` and a small one only the list. */
   detail?: ReactNode;
+  /**
+    What stands beside the list while nothing is chosen, where there is room for both. It is built
+    only then, takes no focus, and Escape leaves it as it is.
+  */
+  preview?: () => ReactNode;
   empty: ReactNode;
   /** The width of the list, in pixels. `onWidthChange` stores it when `done`. */
   width: number;
@@ -88,6 +93,7 @@ export function ListDetail({
   name,
   list,
   detail,
+  preview,
   empty,
   width,
   widths,
@@ -104,6 +110,8 @@ export function ListDetail({
   const wide = room !== undefined && (room === 0 || room >= bothColumnsFrom);
   const listShown = room !== undefined && (wide || !open);
   if (listShown) listUsed.current = true;
+  const roomy = room !== undefined && room >= bothColumnsFrom;
+  const previewed = roomy && !open ? preview?.() : undefined;
 
   useLayoutEffect(() => {
     const element = root.current;
@@ -181,7 +189,15 @@ export function ListDetail({
             {detail}
           </div>
         )}
-        {wide && !open && (
+        {previewed && (
+          <div
+            data-column="preview"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto wrap-anywhere"
+          >
+            {previewed}
+          </div>
+        )}
+        {wide && !open && !previewed && (
           <div className="flex min-w-0 flex-1 items-center justify-center p-6 text-center text-muted">
             {empty}
           </div>

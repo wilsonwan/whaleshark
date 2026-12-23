@@ -1,12 +1,23 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import {
+  memo,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { displayTitle, sinceText, useSourceState, type Project } from "../sessions";
+import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { useHoverCard } from "../ui/hover-card";
 import { moveAmongRows } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
 import { SectionHeading } from "../ui/SectionHeading";
 import type { Grouped } from "./groups";
-import { tabs, type Row, type Tab } from "./navigation";
+import { tabs, type ForgeView, type Row, type Tab } from "./navigation";
 import { RowCard } from "./RowCard";
 import { date, RowIcon } from "./Rows";
 import { rowDescription, rowMarks, rowName, type Mark } from "./row-words";
@@ -27,7 +38,39 @@ export interface Listed {
   project: Project;
   asked: boolean;
   id: string;
+  view: ForgeView;
   open: () => void;
+}
+
+/** Told the items of a list in the order they stand, once all of them are known. */
+export type OnListed = (views: readonly ForgeView[]) => void;
+
+export function useListed(onListed: OnListed, groups: readonly Grouped<Listed>[], known: boolean) {
+  const tell = useEffectEvent(() =>
+    onListed(groups.flatMap(({ items }) => items.map(({ view }) => view))),
+  );
+  const order = groups.flatMap(({ items }) => items.map(({ key }) => key)).join("\n");
+  useEffect(() => {
+    if (known) tell();
+  }, [order, known]);
+}
+
+/** Leads to the merged and closed items that do not stand below the open ones. */
+export function MoreEnded({
+  tab,
+  groups,
+  show,
+}: {
+  tab: Tab;
+  groups: readonly Grouped<Listed>[];
+  show: () => void;
+}) {
+  if (!groups.some(({ done, count }) => done && count !== undefined)) return null;
+  return (
+    <Button onClick={show}>
+      {tab === "pullRequests" ? "Show all merged and closed" : "Show all closed"}
+    </Button>
+  );
 }
 
 /** Several runs are of one commit, so their workflow and branch tell them apart. */
@@ -136,6 +179,8 @@ export function RowList({
   count,
   listRef,
   chosen,
+  moreOpen,
+  moreEnded,
 }: {
   tab: Tab;
   groups: Grouped<Listed>[];
@@ -143,6 +188,9 @@ export function RowList({
   listRef?: Ref<HTMLUListElement>;
   /** The key of the item shown beside the list. */
   chosen?: string;
+  /** What follows the open items, and what follows those that ended. */
+  moreOpen?: ReactNode;
+  moreEnded?: ReactNode;
 }) {
   const [used, setUsed] = useState(chosen);
   const [before, setBefore] = useState(chosen);
@@ -173,6 +221,11 @@ export function RowList({
         onKeyDown={moveAmongRows}
       >
         {groups.flatMap((group) => [
+          group.done && moreOpen && (
+            <li key="more" className="flex flex-col pt-1">
+              {moreOpen}
+            </li>
+          ),
           <li key={"group:" + group.title} className="mt-2 first:mt-0">
             <GroupHeading group={group} />
           </li>,
@@ -201,6 +254,10 @@ export function RowList({
           )),
         ])}
       </ul>
+      <div className="flex flex-col gap-2 pt-1 empty:hidden">
+        {!groups.some(({ done }) => done) && moreOpen}
+        {moreEnded}
+      </div>
       {shown && carded && (
         <RowCard
           key={shown.id}
