@@ -1086,8 +1086,8 @@ describe("on its own server", () => {
       },
       { id: "test/plain", provider: "Test Cloud", default: false, thinkingLevels: [] },
     ]);
-    expect(listing()).toHaveLength(1);
     const [record] = listing();
+    expect(new Set(listing().map(({ pid }) => pid))).toEqual(new Set([record.pid]));
     expect(isRunning(record.pid)).toBe(false);
     expect(() => readdirSync(record.folder)).toThrow();
     expect(JSON.parse(record.config)).toMatchObject({

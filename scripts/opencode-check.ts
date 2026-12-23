@@ -6,9 +6,9 @@ import { loginShellReader } from "../apps/server/src/agent-environment.ts";
 import { dollarMicros } from "../apps/server/src/claude-code-usage.ts";
 import { PlanLimits } from "../apps/server/src/usage/limits.ts";
 import { installedOpenCode, openCodeAdapter } from "../apps/server/src/opencode.ts";
-import { startOpenCode } from "../apps/server/src/opencode-process.ts";
+import { startOpenCode, type PrivateServer } from "../apps/server/src/opencode-process.ts";
 import { openCodeTokens } from "../apps/server/src/opencode-usage.ts";
-import { openCodeModelId, OpenCodeModels } from "../apps/server/src/opencode-models.ts";
+import { openCodeModelId, readOpenCodeModels } from "../apps/server/src/opencode-models.ts";
 import { fields, maxEventBytes, type OpenCodeHttp } from "../apps/server/src/opencode-http.ts";
 import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { createInterface } from "node:readline/promises";
@@ -426,7 +426,10 @@ export function capabilityReport(features: Record<string, boolean>) {
   );
 }
 
-async function inspectHistory<T>(folder: string, check: (http: OpenCodeHttp) => Promise<T>) {
+async function inspectHistory<T>(
+  folder: string,
+  check: (http: OpenCodeHttp, events: PrivateServer["events"]) => Promise<T>,
+) {
   const env = await loginShellReader();
   const program = installedOpenCode(env);
   if (!program) throw new Error("OpenCode is missing.");
@@ -455,7 +458,7 @@ async function inspectHistory<T>(folder: string, check: (http: OpenCodeHttp) => 
     controller.signal,
   );
   try {
-    return await check(server.http);
+    return await check(server.http, server.events);
   } finally {
     server.http.close();
     await server.process.close();
@@ -479,14 +482,14 @@ async function inspectListing(
   result: CheckResult,
   chosen?: string,
 ) {
-  return inspectHistory(folder, async (http) => {
+  return inspectHistory(folder, async (http, events) => {
     const before = await latestSession(http);
     const { models } = await connection.client.call("agents.models", { agent: "opencode" });
     result(
       "models listed without a new history entry",
       models.length > 0 && before === (await latestSession(http)),
     );
-    const catalogue = await new OpenCodeModels(http, systemSessionClock, plainText).list();
+    const catalogue = await readOpenCodeModels(http, events, systemSessionClock, plainText);
     const selected = models.find((m) => m.id === chosen);
     if (chosen && !selected) throw new Error("Unknown CHECK_MODEL for opencode: " + chosen);
     if (selected)

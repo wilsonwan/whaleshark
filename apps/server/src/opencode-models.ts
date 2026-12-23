@@ -24,8 +24,8 @@ const levels = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max
 const unsetVariant = "default";
 export const modelRefusal = "OpenCode could not use the requested model and thinking level.";
 export class ModelRefused extends OpenCodeError {
-  constructor() {
-    super(modelRefusal);
+  constructor(text = modelRefusal) {
+    super(text);
   }
 }
 
@@ -148,34 +148,67 @@ export function nameProviders(
     .map(({ model }) => model);
 }
 
+/** How long OpenCode may load before its list counts as complete without its word for it. */
+export const loadingMs = 20_000;
+/** How long an account's models may follow the event that ends OpenCode's loading. */
+export const lateModelsMs = 1000;
+
 export class OpenCodeModels {
   #http: OpenCodeHttp;
   #clock: SessionClock;
   #clean: TextCleaner;
-  #resolve!: () => void;
-  #ready = new Promise<void>((resolve) => {
-    this.#resolve = resolve;
-  });
+  #complete?: number;
+  #loaded = false;
+  #waiting = new Set<() => void>();
   constructor(http: OpenCodeHttp, clock: SessionClock, clean: TextCleaner) {
     this.#clean = clean;
     this.#http = http;
     this.#clock = clock;
   }
+
+  /** Ends every wait, so that each one reads the list or its own reason to stop again. */
   updated() {
-    this.#resolve();
+    for (const wake of this.#waiting) wake();
   }
 
-  async list() {
-    const http = this.#http;
-    let reply = await http.get("/model");
-    if (fields(reply) && Array.isArray(reply.data) && !reply.data.length) {
-      // OpenCode can return an empty snapshot until its providers have loaded.
-      const timer = this.#clock.setTimeout(() => this.updated(), 5000);
-      await this.#ready;
+  /**
+   * Takes an event of OpenCode's folder. OpenCode loads the folder at its first use, lists the
+   * models of one provider after the other, and sends `plugin.updated` once at the end.
+   */
+  event(type: unknown) {
+    if (type === "location.shutdown") {
+      this.#loaded = false;
+      this.#complete = undefined;
+    } else if (type === "plugin.updated" && !this.#loaded) {
+      this.#loaded = true;
+      this.#complete = this.#clock.now() + lateModelsMs;
+    } else if (type !== "model.updated") return;
+    this.updated();
+  }
+
+  #left() {
+    this.#complete ??= this.#clock.now() + loadingMs;
+    return Math.max(this.#complete - this.#clock.now(), 0);
+  }
+
+  #change(ms: number) {
+    let wake!: () => void;
+    const changed = new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+    const timer = this.#clock.setTimeout(wake, ms);
+    this.#waiting.add(wake);
+    const cancel = () => {
       this.#clock.clearTimeout(timer);
-      reply = await http.get("/model");
-    }
-    const initial = await http.get("/model/default");
+      this.#waiting.delete(wake);
+      wake();
+    };
+    return { changed: changed.finally(cancel), cancel };
+  }
+
+  async #read() {
+    const reply = await this.#http.get("/model");
+    const initial = await this.#http.get("/model/default");
     if (
       !fields(reply) ||
       !Array.isArray(reply.data) ||
@@ -183,7 +216,41 @@ export class OpenCodeModels {
       !(initial.data === null || fields(initial.data))
     )
       throw new OpenCodeError("OpenCode could not list its models.");
-    return openCodeModels(reply.data, initial.data, await http.get("/config"), this.#clean);
+    return openCodeModels(reply.data, initial.data, await this.#http.get("/config"), this.#clean);
+  }
+
+  async #settled(current: () => boolean) {
+    // OpenCode starts to load only when something asks for the folder.
+    if (this.#left()) await this.#http.get("/model");
+    for (let left = this.#left(); left && current(); left = this.#left())
+      await this.#change(left).changed;
+  }
+
+  /** The whole list. It fails when OpenCode did not finish loading in time. */
+  async list(current: () => boolean) {
+    await this.#settled(current);
+    const rows = await this.#read();
+    if (!this.#loaded) throw new OpenCodeError("OpenCode did not finish loading its models.");
+    return rows;
+  }
+
+  /** The model, or OpenCode's default for null. It is missing only from a complete list. */
+  async find(model: string | null, current: () => boolean) {
+    if (model === null) {
+      await this.#settled(current);
+      return (await this.#read()).find((row) => row.model.default);
+    }
+    for (;;) {
+      const left = this.#left();
+      const change = this.#change(left);
+      try {
+        const found = (await this.#read()).find((row) => row.model.id === model);
+        if (found || !left || !current()) return found;
+        await change.changed;
+      } finally {
+        change.cancel();
+      }
+    }
   }
 
   async apply(
@@ -193,9 +260,13 @@ export class OpenCodeModels {
     needsImages: () => boolean,
     current: () => boolean,
   ) {
-    const choice = (await this.list()).find((row) =>
-      model === null ? row.model.default : row.model.id === model,
-    );
+    const choice = await this.find(model, current);
+    if (!choice && current())
+      throw new ModelRefused(
+        model === null
+          ? "OpenCode has no default model. Choose a model, then try again."
+          : `OpenCode does not offer the model ${this.#clean.line(model, maxModelNameLength)} now. Choose another model, then try again.`,
+      );
     if (
       !choice ||
       (needsImages() && !choice.images) ||
@@ -228,6 +299,31 @@ export class OpenCodeModels {
       throw new OpenCodeError("OpenCode did not confirm the model and thinking level.");
     return choice.images;
   }
+}
+
+/** Every model of a server that was just started, with the events it sends from its start. */
+export async function readOpenCodeModels(
+  http: OpenCodeHttp,
+  events: PrivateServer["events"],
+  clock: SessionClock,
+  clean: TextCleaner,
+) {
+  const models = new OpenCodeModels(http, clock, clean);
+  let ended = false;
+  void readEvents(
+    events,
+    (line) => {
+      const event = http.parse(line);
+      if (fields(event)) models.event(event.type);
+    },
+    () => {},
+  )
+    .catch(() => {})
+    .finally(() => {
+      ended = true;
+      models.updated();
+    });
+  return models.list(() => !ended);
 }
 
 export async function listOpenCodeModels(
@@ -274,18 +370,7 @@ export async function listOpenCodeModels(
     signal.addEventListener("abort", abort, { once: true });
     signal.throwIfAborted();
     const { http, events } = server;
-    const models = new OpenCodeModels(http, clock, clean);
-    void readEvents(
-      events,
-      (line) => {
-        const event = http.parse(line);
-        if (fields(event) && event.type === "model.updated") models.updated();
-      },
-      () => {},
-    )
-      .catch(() => {})
-      .finally(() => models.updated());
-    const listed = (await models.list()).map((row) => row.model);
+    const listed = (await readOpenCodeModels(http, events, clock, clean)).map((row) => row.model);
     return nameProviders(listed, await http.get("/provider").catch(() => undefined), clean);
   } finally {
     signal.removeEventListener("abort", abort);

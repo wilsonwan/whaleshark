@@ -20,6 +20,7 @@ const [
   { createServer },
   { homedir },
   { join },
+  { setTimeout },
   { fileURLToPath },
 ] = await Promise.all([
   import("node:child_process"),
@@ -28,6 +29,7 @@ const [
   import("node:http"),
   import("node:os"),
   import("node:path"),
+  import("node:timers/promises"),
   import("node:url"),
 ]);
 if (args[0] === "--version") {
@@ -152,6 +154,22 @@ async function serve() {
       capabilities: { input: ["text"] },
     },
   ];
+  const account = { ...models[0]!, id: "own", name: "Own", providerID: "account" };
+  let listed = scenario === "models-steps" || scenario === "models-late" ? [] : models;
+  let loading = false;
+  async function load() {
+    if (loading) return;
+    loading = true;
+    if (!listed.length) {
+      await setTimeout(100);
+      listed = models;
+      if (scenario === "models-late") events?.write('data: {"type":"plugin.updated"}\n\n');
+      await setTimeout(100);
+      listed = [account, ...models];
+      events?.write('data: {"type":"model.updated"}\n\n');
+    }
+    if (scenario !== "models-late") events?.write('data: {"type":"plugin.updated"}\n\n');
+  }
   let commands = [{ name: "review", description: "Review changes" }];
   let finishSteer: (() => void) | undefined;
   let usage = 0;
@@ -181,6 +199,7 @@ async function serve() {
     }
 
     if (pathname === "/api/model" || pathname === "/api/model/default") {
+      void load();
       if (process.env.OPENCODE_CONFIG_CONTENT && pathname === "/api/model") {
         writeFileSync(
           join(homedir(), "listing"),
@@ -194,7 +213,7 @@ async function serve() {
         if (scenario === "models-hang") return;
         if (scenario === "models-fail") return json({}, 503);
       }
-      return json({ data: pathname.endsWith("default") ? models[0] : models });
+      return json({ data: pathname.endsWith("default") ? (listed[0] ?? null) : listed });
     }
     if (pathname === "/api/provider") return json({ data: [{ id: "test", name: "Test Cloud" }] });
     if (pathname === "/api/command") return json({ data: commands });

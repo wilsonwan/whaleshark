@@ -3,12 +3,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { commandFor, openCodeCommands, openCodeInput } from "./opencode-input.ts";
-import {
-  listOpenCodeModels,
-  ModelRefused,
-  modelRefusal,
-  OpenCodeModels,
-} from "./opencode-models.ts";
+import { listOpenCodeModels, ModelRefused, OpenCodeModels } from "./opencode-models.ts";
 import { clearOpenCodeInbox, OpenCodeSteering } from "./opencode-steering.ts";
 import type { AgentCapabilities, AgentCommand, Answer, PermissionMode } from "@whaleshark/protocol";
 import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
@@ -413,6 +408,7 @@ export class OpenCodeSession {
 
   setModel(model: string | null, level: string | null) {
     const generation = ++this.#generation;
+    this.#models.updated();
     const change = this.#switchModel(model, level, generation).finally(() => {
       this.#modelChanges.delete(change);
     });
@@ -438,7 +434,7 @@ export class OpenCodeSession {
       return { outcome: "switched" };
     } catch (error) {
       if (!this.closed && error instanceof ModelRefused)
-        return { outcome: "refused", text: modelRefusal };
+        return { outcome: "refused", text: error.message };
       this.#fail(error);
       return { outcome: "failed", text: lostTouch };
     }
@@ -451,8 +447,9 @@ export class OpenCodeSession {
   async #requireImages(turn: Turn) {
     await this.#waitForModel();
     if (this.#images === undefined) {
-      const models = await this.#models.list();
-      this.#images ??= models.find((row) => row.model.default)?.images ?? false;
+      const model = await this.#models.find(null, () => !this.closed && !turn.stopping);
+      if (turn.stopping) return;
+      this.#images ??= model?.images ?? false;
     }
     while (this.#modelChanges.size) await Promise.all(this.#modelChanges);
     if (!this.#images || this.closed)
@@ -541,7 +538,7 @@ export class OpenCodeSession {
         model,
         thinkingLevel,
         () => false,
-        () => !this.closed,
+        () => !this.closed && !this.#turn?.stopping,
       );
     if (this.#capabilities.commands) await this.#readCommands();
   }
@@ -712,6 +709,7 @@ export class OpenCodeSession {
     const turn = this.#turn;
     if (!turn || turn.stopping || this.#closed) return;
     turn.stopping = true;
+    this.#models.updated();
     this.#mcp.interrupt();
     void turn.requests?.release();
     if (turn.acknowledged || turn.phase === "running" || turn.phase === "enqueued")
@@ -745,6 +743,7 @@ export class OpenCodeSession {
           if (!retries.take(this.#clock.now())) return this.#fail(new OpenCodeError(lostTouch));
           this.#open.log(`Reconnecting to OpenCode for session ${this.#open.sessionId}`);
           current = await http.events();
+          this.#models.updated();
           if (this.#id && this.#capabilities.commands) void this.#readCommands();
           const turn = this.#turn;
           if (turn && turn.phase !== "preparing") this.#recover(turn);
@@ -932,6 +931,7 @@ export class OpenCodeSession {
       return;
     }
     if (fields(value) && value.type === "location.shutdown") {
+      this.#models.event(value.type);
       this.#mcp.shutdown();
       if (this.#turn && !this.#turn.settling && !this.#turn.stopping) this.#mcp.notify();
       return;
@@ -983,9 +983,14 @@ export class OpenCodeSession {
       else if (value !== undefined) this.#open.rawLog(JSON.stringify(value));
     }
     if (value === undefined) return;
-    if (fields(value) && (value.type === "command.updated" || value.type === "model.updated")) {
+    if (
+      fields(value) &&
+      (value.type === "command.updated" ||
+        value.type === "model.updated" ||
+        value.type === "plugin.updated")
+    ) {
       if (fields(value.location) && value.location.directory !== this.#open.folder) return;
-      if (value.type === "model.updated") this.#models.updated();
+      if (value.type !== "command.updated") this.#models.event(value.type);
       else if (this.#id && this.#capabilities.commands) void this.#readCommands();
       return;
     }
