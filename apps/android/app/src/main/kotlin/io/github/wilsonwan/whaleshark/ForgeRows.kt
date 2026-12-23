@@ -43,11 +43,42 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 /** A state as a row shows it: a mark, words and a colour, or the muted text colour without one. */
 internal data class ForgeState(val icon: ImageVector, val words: String, val color: ColorToken?)
 
+/** Whether it only waits for someone to merge it, by the rule of the desktop app. */
+internal fun ForgePull.ready(asked: Boolean = false) =
+    state == "open" &&
+        (mergeable == "clean" || mergeable == "unstable") &&
+        mergeCaveats(asked).isEmpty()
+
+/** What still speaks against merging, though the forge allows it. [asked] is for your review. */
+internal fun ForgePull.mergeCaveats(asked: Boolean = false) =
+    listOfNotNull(
+        "Checks failed".takeIf { checks.summary == "failed" },
+        "Checks are running".takeIf { checks.summary == "pending" },
+        "Changes asked for".takeIf { review == "changes-requested" },
+        "Your review is asked for".takeIf { asked },
+    )
+
+/** What a pull request is. An open one has a colour only when it is ready to merge. */
+internal fun ForgePull.pullState(asked: Boolean = false) =
+    ForgeState(
+        pullIcon(state),
+        when (state) {
+            "merged" -> "Merged"
+            "closed" -> "Closed"
+            "draft" -> "Draft"
+            else -> if (ready(asked)) "Ready to merge" else "Open"
+        },
+        when (state) {
+            "merged" -> ColorTokens.githubMerged
+            "closed" -> ColorTokens.githubClosed
+            else -> ColorTokens.githubOpen.takeIf { ready(asked) }
+        },
+    )
+
 /** What the row of a pull request says about it: the one state that matters most. */
-internal fun ForgePull.forgeState(): ForgeState =
+internal fun ForgePull.forgeState(asked: Boolean = false): ForgeState =
     when {
-        state == "merged" -> ForgeState(LineIcons.gitMerge, "Merged", ColorTokens.githubMerged)
-        state == "closed" -> ForgeState(LineIcons.circleX, "Closed", ColorTokens.githubClosed)
+        state == "merged" || state == "closed" || ready(asked) -> pullState(asked)
         mergeable == "conflicting" ->
             ForgeState(LineIcons.triangleAlert, "Conflicts", ColorTokens.statusError)
         checks.summary == "failed" ->
@@ -58,12 +89,9 @@ internal fun ForgePull.forgeState(): ForgeState =
             ForgeState(LineIcons.circleDot, "Review needed", ColorTokens.statusApprBadgeFg)
         checks.summary == "pending" ->
             ForgeState(LineIcons.clock, "Checks running", ColorTokens.statusWorking)
-        state == "open" && mergeable == "clean" ->
-            ForgeState(LineIcons.gitMerge, "Ready to merge", ColorTokens.statusDone)
         review == "approved" ->
             ForgeState(LineIcons.circleCheck, "Approved", ColorTokens.statusDone)
-        state == "draft" -> ForgeState(LineIcons.pencil, "Draft", null)
-        else -> ForgeState(LineIcons.gitPullRequest, "Open", null)
+        else -> pullState()
     }
 
 internal fun ForgeRun.forgeState(): ForgeState = taskState(status, result)
@@ -73,37 +101,24 @@ private fun openOrClosed(state: String) =
     else ForgeState(LineIcons.circleCheck, "Closed", ColorTokens.githubMerged)
 
 /** What the state of a row asks for or tells, or null for one that is over or only open. */
-private fun ForgeRow.news(): ForgeState? =
+private fun ForgeRow.news(asked: Boolean): ForgeState? =
     when (this) {
         is ForgePull ->
-            forgeState().takeIf { (state == "open" || state == "draft") && it.words != "Open" }
+            forgeState(asked).takeIf { (state == "open" || state == "draft") && it.words != "Open" }
         is ForgeRun -> forgeState()
         is ForgeIssue,
         is ForgeDetail -> null
     }
 
-private fun ForgeRow.kindIcon() =
-    when (this) {
-        is ForgePull ->
-            when (state) {
-                "merged" -> LineIcons.gitMerge
-                "closed" -> LineIcons.gitPullRequestClosed
-                else -> LineIcons.gitPullRequest
-            }
-        is ForgeIssue -> openOrClosed(state).icon
-        is ForgeDetail -> openOrClosed(state).icon
-        is ForgeRun -> forgeState().icon
+/** The icon of a row in the list. Issues have no colour there. */
+private fun ForgeRow.mark(asked: Boolean) =
+    kind(asked).let {
+        if (this is ForgeIssue || this is ForgeDetail) it.copy(color = null) else it
     }
 
-private fun ForgeRow.kind(): ForgeState =
+private fun ForgeRow.kind(asked: Boolean = false): ForgeState =
     when (this) {
-        is ForgePull ->
-            when (state) {
-                "merged" -> ForgeState(LineIcons.gitMerge, "", ColorTokens.githubMerged)
-                "closed" -> ForgeState(LineIcons.gitPullRequest, "", ColorTokens.githubClosed)
-                "draft" -> ForgeState(LineIcons.gitPullRequest, "", null)
-                else -> ForgeState(LineIcons.gitPullRequest, "", ColorTokens.githubOpen)
-            }
+        is ForgePull -> pullState(asked)
         is ForgeIssue -> openOrClosed(state)
         is ForgeDetail -> openOrClosed(state)
         is ForgeRun -> forgeState()
@@ -132,10 +147,10 @@ internal fun ForgeState.tint(): Color =
 
 /** The second line of a row: its state in the state's colour, its number, [project] and facts. */
 @Composable
-private fun ForgeRow.line(project: String): AnnotatedString {
-    val news = news()
+private fun ForgeRow.line(project: String, asked: Boolean): AnnotatedString {
+    val news = news(asked)
     val color = news?.tint() ?: Color.Unspecified
-    return remember(this, project, color) {
+    return remember(this, project, news, color) {
         val facts = facts()
         buildAnnotatedString {
             if (news != null) {
@@ -147,20 +162,30 @@ private fun ForgeRow.line(project: String): AnnotatedString {
     }
 }
 
-/** A row of a pull request, an issue or a run: what it is, its title, age, state and project. */
+/**
+ * A row of a pull request, an issue or a run: what it is, its title, age, state and project.
+ * [asked] says that it waits for the person's review.
+ */
 @Composable
-internal fun ForgeItem(row: ForgeRow, project: String, now: Long, modifier: Modifier = Modifier) {
+internal fun ForgeItem(
+    row: ForgeRow,
+    project: String,
+    now: Long,
+    asked: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
+    val mark = row.mark(asked)
     Row(
         modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,
     ) {
         Icon(
-            row.kindIcon(),
+            mark.icon,
             contentDescription = null,
             Modifier.padding(start = 4.dp).size(20.dp),
-            tint = row.news()?.tint() ?: colors.onSurfaceVariant,
+            tint = mark.tint(),
         )
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -180,7 +205,7 @@ internal fun ForgeItem(row: ForgeRow, project: String, now: Long, modifier: Modi
                 )
             }
             Text(
-                row.line(project),
+                row.line(project, asked),
                 Modifier.testTag("forge-line"),
                 inlineContent = marks,
                 color = colors.onSurfaceVariant,
@@ -193,14 +218,7 @@ internal fun ForgeItem(row: ForgeRow, project: String, now: Long, modifier: Modi
 }
 
 private fun ForgePull.badges(): List<ForgeState> = buildList {
-    add(
-        when (state) {
-            "merged" -> ForgeState(LineIcons.gitMerge, "Merged", ColorTokens.githubMerged)
-            "closed" -> ForgeState(LineIcons.circleX, "Closed", ColorTokens.githubClosed)
-            "draft" -> ForgeState(LineIcons.pencil, "Draft", null)
-            else -> ForgeState(LineIcons.gitPullRequest, "Open", ColorTokens.githubOpen)
-        }
-    )
+    add(pullState())
     when (checks.summary) {
         "passed" -> add(ForgeState(LineIcons.circleCheck, "Checks passed", ColorTokens.statusDone))
         "failed" -> add(ForgeState(LineIcons.circleAlert, "Checks failed", ColorTokens.statusError))
@@ -225,7 +243,6 @@ private fun ForgePull.badges(): List<ForgeState> = buildList {
                 add(ForgeState(LineIcons.triangleAlert, "Conflicts", ColorTokens.statusError))
             "behind" -> add(ForgeState(LineIcons.gitBranch, "Behind $base", null))
             "blocked" -> add(ForgeState(LineIcons.lockKeyhole, "Blocked", null))
-            "clean" -> add(ForgeState(LineIcons.gitMerge, "Ready to merge", ColorTokens.statusDone))
         }
     if (autoMerge) add(ForgeState(LineIcons.zap, "Merges automatically", null))
 }

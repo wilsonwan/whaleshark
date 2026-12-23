@@ -148,7 +148,7 @@ internal fun NotificationScreen(
                     "Show what is asked",
                     "notification-asks",
                     saved.asks,
-                    "A notification shows the question, the command or how the answer starts, with buttons to answer. App lock hides this too. The lock screen follows your phone's settings.",
+                    "The question, the command or how the answer starts. App lock hides it.",
                     side = 0.dp,
                 ) { on ->
                     watch.updateSetup { copy(asks = on) }

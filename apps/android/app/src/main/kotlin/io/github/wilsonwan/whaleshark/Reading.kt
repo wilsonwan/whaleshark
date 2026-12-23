@@ -213,10 +213,7 @@ internal fun codeStyle(base: TextStyle = MaterialTheme.typography.bodySmall): Te
 @Composable
 internal fun ReadingSection() {
     val reading = LocalReading.current
-    Group(
-        "Message text",
-        "On top of the text size of this phone. Applies to conversations.",
-    )
+    Group("Message size", "In conversations, on top of the text size of this phone")
     Segments(
         TextSize.entries.map { Segment(it.label, "message-size-$it") },
         TextSize.entries.indexOf(reading.messages),
@@ -224,7 +221,7 @@ internal fun ReadingSection() {
     ) {
         reading.messages(TextSize.entries[it])
     }
-    Group("Code", "Code blocks, commands and changes in conversations.")
+    Group("Code size")
     Segments(
         TextSize.entries.map { Segment(it.label, "code-size-$it") },
         TextSize.entries.indexOf(reading.code),
@@ -232,6 +229,7 @@ internal fun ReadingSection() {
     ) {
         reading.code(TextSize.entries[it])
     }
+    Group("Code font")
     Segments(
         CodeFont.entries.map { Segment(it.label, "code-font-$it") },
         CodeFont.entries.indexOf(reading.font),

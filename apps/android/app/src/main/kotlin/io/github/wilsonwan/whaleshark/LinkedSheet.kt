@@ -81,7 +81,9 @@ internal fun LinkTone.color(): Color {
     return when (this) {
         LinkTone.QUIET -> MaterialTheme.colorScheme.onSurfaceVariant
         LinkTone.FAILED -> colors[ColorTokens.statusError]
-        LinkTone.READY -> colors[ColorTokens.statusDone]
+        LinkTone.READY -> colors[ColorTokens.githubOpen]
+        LinkTone.MERGED -> colors[ColorTokens.githubMerged]
+        LinkTone.CLOSED -> colors[ColorTokens.githubClosed]
         LinkTone.WAITING -> colors[ColorTokens.statusApprBadgeFg]
     }
 }

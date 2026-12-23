@@ -260,7 +260,7 @@ private fun DictateWithSection(machines: List<Machine>, voice: VoiceSettings) {
     )
     Choice(
         "A model on a computer",
-        "The sound goes to the computer of the session and no further.",
+        "Sound goes to the computer of the session and no further.",
         engine == LOCAL_ENGINE,
         "dictate-with-model",
     ) {
@@ -269,7 +269,7 @@ private fun DictateWithSection(machines: List<Machine>, voice: VoiceSettings) {
     val cloud = engine != null && engine != LOCAL_ENGINE
     Choice(
         "A cloud service",
-        "The sound goes to the computer of the session, and from there to the service.",
+        "Sound goes to the computer of the session, and from there to the service.",
         cloud,
         "dictate-with-cloud",
     ) {
@@ -292,7 +292,7 @@ private fun DictateWithSection(machines: List<Machine>, voice: VoiceSettings) {
 private fun ConversationSection(voice: VoiceSettings) {
     Group(
         "Voice conversation",
-        "A conversation listens in a session, sends what you say when you pause, and reads the answer with this phone's voice. Code blocks and tables are never read.",
+        "Talk with a session. It sends what you say when you pause, and reads the answer aloud.",
     )
     Caption("Pause that ends a message", Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
     Column(Modifier.selectableGroup()) {
@@ -304,13 +304,18 @@ private fun ConversationSection(voice: VoiceSettings) {
             voice.choosePause(ms)
         }
     }
-    SwitchRow(
-        "Read only the first part",
-        "conversation-first-part",
-        voice.firstPart,
-        "The rest of a long answer stays on screen.",
-    ) {
-        voice.chooseFirstPart(it)
+    Caption(
+        "Read answers, never code blocks, tables, steps or tool calls",
+        Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+    )
+    Column(Modifier.selectableGroup()) {
+        for ((only, name) in listOf(false to "In full", true to "Only the first part")) Option(
+            name,
+            if (only) "conversation-first-part" else "conversation-in-full",
+            voice.firstPart == only,
+        ) {
+            voice.chooseFirstPart(only)
+        }
     }
 }
 
@@ -419,9 +424,9 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
             Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Clean up the text", style = MaterialTheme.typography.bodyLarge)
+                Text("Clean-up by model", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "The session's agent corrects words from the word list on ${machine.name}.",
+                    "The model that writes titles puts words from your word list right. It gets the text you dictate, and costs a little usage.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )

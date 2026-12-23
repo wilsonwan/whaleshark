@@ -137,10 +137,10 @@ internal class Shortcuts(private val context: Context) {
         val size = (ICON_DP * context.resources.displayMetrics.density).toInt()
         val bitmap = createBitmap(size, size)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(tileColor(project).toArgb())
+        canvas.drawColor(ColorTokens.bgFillStrong.light.toArgb())
         val paint =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = ColorTokens.qrLight.light.toArgb()
+                color = ColorTokens.textMuted.light.toArgb()
                 textSize = size * LETTER_SIZE
                 typeface = Typeface.create(Typeface.DEFAULT, 600, false)
                 textAlign = Paint.Align.CENTER

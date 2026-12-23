@@ -129,11 +129,32 @@ internal fun ActivityEntry.Asked.words() =
         else -> "Review requested from ${logins.joinToString()}"
     }
 
+private val personColors =
+    with(ColorTokens) {
+        listOf(
+            project1,
+            project2,
+            project3,
+            project4,
+            project5,
+            project6,
+            project7,
+            project8,
+            project9,
+            project10,
+            project11,
+            project12,
+        )
+    }
+
+private fun personColor(login: String) =
+    personColors[(login.hashCode().toUInt() % 12u).toInt()].light
+
 /** A round mark with the first letter of [login], in that person's colour. */
 @Composable
 internal fun PersonMark(login: String, size: Dp = 20.dp) {
     Box(
-        Modifier.size(size).clip(CircleShape).background(tileColor(login)),
+        Modifier.size(size).clip(CircleShape).background(personColor(login)),
         contentAlignment = Alignment.Center,
     ) {
         Text(

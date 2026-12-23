@@ -30,6 +30,9 @@ class ContrastTest : ShellFixture() {
                     ColorTokens.statusApprBadgeFg,
                     ColorTokens.statusError,
                     ColorTokens.statusDone,
+                    ColorTokens.githubOpen,
+                    ColorTokens.githubMerged,
+                    ColorTokens.githubClosed,
                     ColorTokens.accent,
                 )
             val grounds =

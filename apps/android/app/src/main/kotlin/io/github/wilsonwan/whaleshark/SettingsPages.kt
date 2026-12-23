@@ -24,17 +24,16 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal val branchNames =
     mapOf(
-        BranchNaming.PREFIX to "Static prefix",
-        BranchNaming.SEMANTIC to "Semantic prefix",
-        BranchNaming.CUSTOM to "Custom instructions",
+        BranchNaming.PREFIX to "Prefix",
+        BranchNaming.SEMANTIC to "Kind of work",
+        BranchNaming.CUSTOM to "Your own rules",
     )
 
 private val branchNamingText =
     mapOf(
-        BranchNaming.PREFIX to "Your prefix, then a short description, such as ws/add-search.",
-        BranchNaming.SEMANTIC to
-            "A prefix for the kind of work, then a short description, such as feat/add-search or fix/login-timeout.",
-        BranchNaming.CUSTOM to "Your own instructions for the whole name.",
+        BranchNaming.PREFIX to "A prefix and a short description, like ws/add-search",
+        BranchNaming.SEMANTIC to "The kind of work and a short description, like feat/add-search",
+        BranchNaming.CUSTOM to "An agent follows your rules",
     )
 
 internal val trustNames =
@@ -113,7 +112,7 @@ internal fun AppearancePage(back: (() -> Unit)?) {
     val phone = LocalPhoneSettings.current
     Page("Appearance", back, Modifier.testTag("appearance")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Group("Theme", "System follows the light or dark setting of this phone.")
+            Group("Colours", "System follows this phone")
             Segments(
                 Theme.entries.map { Segment(it.label, "theme-$it") },
                 Theme.entries.indexOf(phone.theme),
@@ -283,20 +282,12 @@ internal fun NewSessionsPage(
         targets.Apart(FollowedSetting.NEW_SESSION_AGENT) {
             presetText(it.sessions, it.settings.newSessionAgent)
         }
-        settings.titleWriter
-            ?.takeUnless { all }
-            ?.let { titleWriter ->
-                key(sessions) {
-                    TitleWriterRow(sessions, titleWriter, settings.titleApi, enabled) { message ->
-                        interrupted = "${sessions.name}: $message"
-                    }
-                }
-            }
         if (!all)
             NavRow(
-                "Default permission mode",
+                "Permissions",
                 "default-mode",
-                value = settings.defaultPermissionMode.modeName(),
+                "What a new session may do without asking",
+                settings.defaultPermissionMode.modeName(),
                 enabled = enabled,
             ) {
                 sheet = "mode"
@@ -305,21 +296,34 @@ internal fun NewSessionsPage(
             NavRow(
                 "Default project trust",
                 "default-trust",
-                value = trustNames.getValue(settings.defaultProjectTrust),
+                "What a new project starts with",
+                trustNames.getValue(settings.defaultProjectTrust),
                 enabled = enabled,
             ) {
                 sheet = "trust"
             }
+        settings.promptSuggestions?.let {
+            SwitchRow(
+                "Suggest the next message",
+                "prompt-suggestions",
+                it,
+                "After each answer. Tap Use to take it. Codex uses a little of your usage for each.",
+                enabled = targets.enabled(FollowedSetting.PROMPT_SUGGESTIONS),
+            ) { on ->
+                targets.save(SettingsChange(promptSuggestions = on))
+            }
+            targets.Apart(FollowedSetting.PROMPT_SUGGESTIONS) { target ->
+                onOff(target.settings.promptSuggestions)
+            }
+        }
         if (settings.continueAfterLimit != null || settings.snoozeUntilLimit != null) {
-            Group(
-                "When a limit stops a turn",
-                "Snooze lasts until a known reset. Continuation sends a fixed message one minute after the reset, up to three automatic turns in a row. Sending a message or switching continuation off cancels it. Both can be on together.",
-            )
+            Group("When a limit stops an agent")
             settings.continueAfterLimit?.let {
                 SwitchRow(
-                    "Continue after the limit resets",
+                    "Continue when the limit resets",
                     "continue-after-limit",
                     it,
+                    "Up to three times in a row",
                     enabled = targets.enabled(FollowedSetting.CONTINUE_AFTER_LIMIT),
                 ) { on ->
                     targets.save(SettingsChange(continueAfterLimit = on))
@@ -330,7 +334,7 @@ internal fun NewSessionsPage(
             }
             settings.snoozeUntilLimit?.let {
                 SwitchRow(
-                    "Snooze until the limit resets",
+                    "Snooze the session until then",
                     "snooze-until-limit",
                     it,
                     enabled = targets.enabled(FollowedSetting.SNOOZE_UNTIL_LIMIT),
@@ -342,6 +346,16 @@ internal fun NewSessionsPage(
                 }
             }
         }
+        settings.titleWriter
+            ?.takeUnless { all }
+            ?.let { titleWriter ->
+                Group("Titles and branch names")
+                key(sessions) {
+                    TitleWriterRow(sessions, titleWriter, settings.titleApi, enabled) { message ->
+                        interrupted = "${sessions.name}: $message"
+                    }
+                }
+            }
         if (!all)
             settings.keepAwake?.let {
                 Group("Power")
@@ -349,30 +363,15 @@ internal fun NewSessionsPage(
                     "Keep awake while an agent works",
                     "keep-awake",
                     it,
-                    "The computer does not go to sleep by itself until every agent is done or waits for you. Closing the lid, choosing Sleep and a low battery still put it to sleep.",
+                    "Closing the lid or a low battery still puts the computer to sleep",
                     enabled = enabled,
                 ) { on ->
                     targets.save(SettingsChange(keepAwake = on))
                 }
             }
-        settings.promptSuggestions?.let {
-            Group("Composer")
-            SwitchRow(
-                "Suggest next prompt",
-                "prompt-suggestions",
-                it,
-                "After a turn, show the message the agent predicts you send next. Tap Use or swipe right on the empty composer to put it in the composer. For some agents each suggestion counts toward usage: for Codex each one is an extra small request.",
-                enabled = targets.enabled(FollowedSetting.PROMPT_SUGGESTIONS),
-            ) { on ->
-                targets.save(SettingsChange(promptSuggestions = on))
-            }
-            targets.Apart(FollowedSetting.PROMPT_SUGGESTIONS) { target ->
-                onOff(target.settings.promptSuggestions)
-            }
-        }
         if (all)
             OfEachComputer(
-                "Every computer has its own title writer, permission mode, project trust and power setting"
+                "Every computer has its own writer of titles, permissions, project trust and power setting"
             )
         if (writer.presetSheet.open)
             PresetSheet(
@@ -384,9 +383,9 @@ internal fun NewSessionsPage(
         val close = { sheet = null }
         when (sheet) {
             "mode" ->
-                Sheet("Default permission mode", close) {
+                Sheet("Permissions", close) {
                     Caption(
-                        "New sessions start in this mode, or in the nearest mode their agent offers.",
+                        "What a new session may do without asking",
                         Modifier.padding(horizontal = 24.dp),
                     )
                     Column(Modifier.padding(vertical = 8.dp)) {
@@ -403,7 +402,7 @@ internal fun NewSessionsPage(
             "trust" ->
                 Sheet("Default project trust", close) {
                     Caption(
-                        "What a newly added project starts with.",
+                        "What a new project starts with",
                         Modifier.padding(horizontal = 24.dp),
                     )
                     Column(Modifier.padding(vertical = 8.dp)) {
@@ -513,7 +512,7 @@ internal fun PresetSheet(
         choices,
         Running(choices),
         sheet,
-        title = if (titles) "Title writer" else "Model",
+        title = if (titles) "Written by" else "Model",
         automatic =
             Automatic("The agent used last, or the first ready one", preset == null) {
                     save(SettingsChange(clearNewSessionAgent = true))
@@ -545,7 +544,7 @@ internal fun WorktreesPage(
         Group("New worktrees")
         if (!targets.all)
             InfoRow(
-                "Worktree folder",
+                "Folder",
                 settings.worktreeFolder ?: "worktrees in the data folder",
                 "worktree-folder",
             )
@@ -583,7 +582,7 @@ internal fun WorktreesPage(
                 "Branch name instructions",
                 "branch-instructions",
                 settings.branchInstructions.orEmpty(),
-                "A model follows these for the whole name. Leave empty for a short description without a prefix.",
+                "For the whole name. Leave empty for a short description.",
                 targets.enabled(FollowedSetting.BRANCH_INSTRUCTIONS),
                 lines = 3,
             ) {
@@ -593,21 +592,20 @@ internal fun WorktreesPage(
                 target.settings.branchInstructions.orEmpty().ifEmpty { "none" }
             }
         }
-        Group("Fetching")
         SwitchRow(
-            "Fetch before creating a worktree",
+            "Fetch first",
             "fetch-before-worktree",
             phone.fetchBeforeWorktree,
-            "Update the remote branch before starting a new session. Turn this off to use the last fetched commit.",
+            "Start from the newest version of the branch",
         ) {
             phone.fetchBeforeWorktree(it)
         }
-        if (settings.worktreeIdleDays != null || settings.worktreeSweep != null) Group("Cleanup")
+        if (settings.worktreeIdleDays != null || settings.worktreeSweep != null) Group("Clean up")
         settings.worktreeIdleDays?.let { days ->
             NavRow(
-                "Propose worktrees not used for",
+                "Suggest worktrees not used for",
                 "idle-days",
-                "Inactivity alone never causes automatic removal.",
+                "They are never removed for this alone",
                 "$days days",
                 enabled = targets.enabled(FollowedSetting.WORKTREE_IDLE_DAYS),
             ) {
@@ -619,13 +617,13 @@ internal fun WorktreesPage(
         }
         settings.worktreeSweep?.let { on ->
             SwitchRow(
-                "Remove merged worktrees automatically",
+                "Remove merged ones by itself",
                 "worktree-sweep",
                 on,
-                "Removes merged worktrees and their branches only when nothing is uncommitted or unpushed. Each removal is reported in its session.",
+                "Once a day, with their branches, and only when everything is committed and pushed",
                 targets.enabled(FollowedSetting.WORKTREE_SWEEP),
             ) {
-                if (it) sheet = "sweep" else targets.save(SettingsChange(worktreeSweep = false))
+                targets.save(SettingsChange(worktreeSweep = it))
             }
             targets.Apart(FollowedSetting.WORKTREE_SWEEP) { target ->
                 onOff(target.settings.worktreeSweep)
@@ -652,25 +650,6 @@ internal fun WorktreesPage(
                 IdleDaysSheet(settings.worktreeIdleDays ?: 30, close) {
                     targets.save(SettingsChange(worktreeIdleDays = it))
                 }
-            "sweep" ->
-                AlertDialog(
-                    onDismissRequest = close,
-                    title = { Text("Remove merged worktrees automatically?") },
-                    text = {
-                        Text(
-                            (if (targets.all) "The server on each computer"
-                            else "The server on ${targets.sessions.name}") +
-                                " starts within a minute and then checks every day, even while no app is open. It removes merged worktrees and their branches when nothing is uncommitted or unpushed."
-                        )
-                    },
-                    confirmButton = {
-                        Action("Turn on", "confirm-sweep", look = Look.FILLED) {
-                            targets.save(SettingsChange(worktreeSweep = true))
-                            close()
-                        }
-                    },
-                    dismissButton = { Action("Cancel", "cancel-sweep", onClick = close) },
-                )
         }
     }
 }
@@ -714,7 +693,7 @@ internal fun TextSetting(
 private fun IdleDaysSheet(days: Int, close: () -> Unit, save: (Int) -> Unit) {
     var typed by rememberSaveable { mutableStateOf("$days") }
     val value = typed.trim().toIntOrNull()?.takeIf { it in 1..365 }
-    Sheet("Propose worktrees not used for", close) {
+    Sheet("Suggest worktrees not used for", close) {
         Column(
             Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             Arrangement.spacedBy(12.dp),
@@ -729,7 +708,7 @@ private fun IdleDaysSheet(days: Int, close: () -> Unit, save: (Int) -> Unit) {
                 supportingText = {
                     Text(
                         if (value == null) "Use 1 to 365 days."
-                        else "Inactivity alone never causes automatic removal."
+                        else "They are never removed for this alone"
                     )
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

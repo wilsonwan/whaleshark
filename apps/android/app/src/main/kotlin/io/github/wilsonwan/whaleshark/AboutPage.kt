@@ -63,7 +63,7 @@ internal fun AboutPage(
             NavRow(
                 "Copy details for a bug report",
                 "about-details",
-                "App, system, server and agent versions.",
+                "Versions and system, without the names of your computers",
                 trailing = {
                     Text(
                         if (copied) "Copied" else "Copy",

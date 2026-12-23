@@ -4,7 +4,14 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** What the list and the header show of everything linked to a session. */
-internal data class Linked(val pulls: Long, val issues: Long, val state: LinkState?) {
+internal data class Linked(
+    val pulls: Long,
+    val issues: Long,
+    val state: LinkState?,
+    val ready: Boolean = false,
+    /** How the one pull request stands on the forge, or null when there are several. */
+    private val only: String? = null,
+) {
     /** Whether the icon and the count are those of the issues. */
     val issuesOnly
         get() = pulls == 0L
@@ -13,13 +20,17 @@ internal data class Linked(val pulls: Long, val issues: Long, val state: LinkSta
         get() = if (issuesOnly) issues else pulls
 
     val icon
-        get() = if (issuesOnly) LineIcons.circleDot else LineIcons.gitPullRequest
+        get() = if (issuesOnly) LineIcons.circleDot else pullIcon(only)
 
     val tone
         get() =
-            when (state.takeUnless { issuesOnly }) {
-                LinkState.FAILED -> LinkTone.FAILED
-                LinkState.ATTENTION -> LinkTone.WAITING
+            when {
+                issuesOnly -> LinkTone.QUIET
+                state == LinkState.FAILED -> LinkTone.FAILED
+                ready -> LinkTone.READY
+                state == LinkState.ATTENTION -> LinkTone.WAITING
+                only == "closed" -> LinkTone.CLOSED
+                only == "merged" || state == LinkState.DONE -> LinkTone.MERGED
                 else -> LinkTone.QUIET
             }
 
@@ -27,7 +38,8 @@ internal data class Linked(val pulls: Long, val issues: Long, val state: LinkSta
     val label: String
         get() {
             val what = if (issuesOnly) counted(issues, "issue") else counted(pulls, "pull request")
-            return listOfNotNull(what, state?.words.takeUnless { issuesOnly }).joinToString(", ")
+            val stands = if (ready) "ready to merge" else state?.words
+            return listOfNotNull(what, stands.takeUnless { issuesOnly }).joinToString(", ")
         }
 }
 
@@ -45,8 +57,13 @@ private val LinkState.words
 
 /** An older server sends only the one pull request. */
 internal fun EntityData.Session.linked(): Linked? {
-    links?.let { if (it.pulls + it.issues > 0) return Linked(it.pulls, it.issues, it.state) }
-    return pullRequest?.let { Linked(1, 0, it.linkState()) }
+    links
+        ?.takeIf { it.pulls + it.issues > 0 }
+        ?.let {
+            val only = pullRequest?.state.takeIf { _ -> it.pulls == 1L }
+            return Linked(it.pulls, it.issues, it.state, it.ready, only)
+        }
+    return pullRequest?.let { Linked(1, 0, it.linkState(), only = it.state) }
 }
 
 private fun SessionPull.linkState() =
@@ -62,7 +79,18 @@ internal enum class LinkTone {
     FAILED,
     READY,
     WAITING,
+    MERGED,
+    CLOSED,
 }
+
+/** The icon of a pull request by how it stands on the forge. */
+internal fun pullIcon(state: String?) =
+    when (state) {
+        "merged" -> LineIcons.gitMerge
+        "closed" -> LineIcons.gitPullRequestClosed
+        "draft" -> LineIcons.gitPullRequestDraft
+        else -> LineIcons.gitPullRequest
+    }
 
 internal enum class LinkIcon {
     PULL,
@@ -86,8 +114,8 @@ internal fun SessionLink.status(): LinkStatus =
 
 private fun PullLink.pullStatus() =
     when {
-        state == "merged" -> LinkStatus("Merged", LinkTone.QUIET, LinkIcon.MERGED)
-        state == "closed" -> LinkStatus("Closed", LinkTone.QUIET, LinkIcon.CLOSED)
+        state == "merged" -> LinkStatus("Merged", LinkTone.MERGED, LinkIcon.MERGED)
+        state == "closed" -> LinkStatus("Closed", LinkTone.CLOSED, LinkIcon.CLOSED)
         checks.summary == "failed" -> LinkStatus("Checks failed", LinkTone.FAILED, LinkIcon.FAILED)
         conflict == true -> LinkStatus("Conflicts", LinkTone.FAILED, LinkIcon.FAILED)
         reviewRequested -> LinkStatus("Waits for your review", LinkTone.WAITING, LinkIcon.PULL)
