@@ -78,7 +78,7 @@ export function GeneralPage() {
   );
 }
 
-function SameEverywhereSetting() {
+export function SameEverywhereSetting() {
   const [on, setOn] = useSavedSetting("sameEverywhere");
   return (
     <SettingsRow

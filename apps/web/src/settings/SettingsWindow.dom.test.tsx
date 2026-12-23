@@ -75,6 +75,7 @@ describe("settings window", () => {
       "Projects",
       "Worktrees",
       "Connections",
+      "Hub",
       "Agents",
       "Sessions",
       "MCP servers",

@@ -39,6 +39,7 @@ export const supportedFeatures: readonly string[] = [
   otherComputersFeature,
   gitFoldersFeature,
   gitHubRepositoriesFeature,
+  hubFeature,
 ];
 
 /**

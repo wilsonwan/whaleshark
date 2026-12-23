@@ -98,7 +98,7 @@ let running work finish first.
   **From GitHub**, press one of your repositories to get a copy of it on the computer. Under
   **Existing folder**, choose one that is already there. Then setup goes on by itself.
 - **Allow notifications** tells you when an agent needs you. **Allow background use** makes them
-  come on time.
+  come on time. To hear of sessions that start while the phone sleeps, choose [a hub](hub.md).
 
 Then start a session, as in [Get started](get-started.md#start-a-session).
 

@@ -17,6 +17,7 @@ Someone who only ever used one computer sees no difference.
 - The agent and model for new sessions, and which models each agent shows.
 - How branches are named, and when worktrees are cleaned up.
 - The list of [your computers](your-computers-everywhere.md).
+- Which computer is [the hub](hub.md). Each device asks you before it uses one that you chose elsewhere.
 - Your own prices, the suggested next message, and what happens when a limit stops an agent.
 
 If you change the same setting on two devices, the later change counts. You can change settings

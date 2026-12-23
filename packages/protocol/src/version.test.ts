@@ -29,6 +29,7 @@ describe("compatibility", () => {
       "other-computers",
       "git-folders",
       "github-repositories",
+      "hub",
     ]);
   });
 
@@ -54,6 +55,7 @@ describe("compatibility", () => {
       "other-computers",
       "git-folders",
       "github-repositories",
+      "hub",
     ]);
   });
 

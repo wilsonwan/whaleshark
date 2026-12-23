@@ -93,6 +93,7 @@ describe("client connection", () => {
           "other-computers",
           "git-folders",
           "github-repositories",
+          "hub",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

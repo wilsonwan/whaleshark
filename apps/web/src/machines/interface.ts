@@ -1,6 +1,9 @@
 import {
   accessOpeningSchema,
   isMachineIcon,
+  listedComputerSchema,
+  maxComputerAddresses,
+  maxHostKeys,
   methods as protocol,
   serverIdSchema,
   type ListedComputer,
@@ -69,6 +72,9 @@ export type MachineView = { user: string; hostname: string; port: number } | { e
 /** An SSH address with the host keys that this computer is shown there. */
 export type Reached = NonNullable<Params<"phones.pair">["reached"]>;
 
+/** How this computer gets to another one, with the host keys that it accepts there already. */
+export type TrustedWay = Pick<ListedComputer, "addresses" | "hostKeys">;
+
 export interface DesktopMachines {
   server(id: string): DesktopServer;
   /** This computer first when available, then the saved connections in the order saved. */
@@ -86,6 +92,11 @@ export interface DesktopMachines {
   describe(id: string): Promise<MachineView>;
   /** Where this computer reaches a saved connection, unless another computer is in between. */
   reached(id: string): Promise<Reached | undefined>;
+  /**
+   * The way to a saved connection, with no address when another computer is in between. It connects
+   * to nothing. Absent from older apps.
+   */
+  trustedWay?(id: string): Promise<TrustedWay | undefined>;
   /** One step of the check of an SSH connection, run on this computer. Absent from older apps. */
   check?(id: string, step: CheckStep): Promise<StepResult>;
   storeProblem(): Promise<string | null>;
@@ -253,6 +264,22 @@ function readJoin(value: unknown): JoinResult {
 
 const deviceSchema = accessOpeningSchema.pick({ name: true, key: true });
 
+const { addresses: addressesSchema, hostKeys: hostKeysSchema } = listedComputerSchema.shape;
+
+/** Leaves out what no other computer could use, such as an address with a zone. */
+function readWay(value: unknown): TrustedWay | undefined {
+  const { addresses, hostKeys } = record(value) ?? {};
+  if (!Array.isArray(addresses) || !Array.isArray(hostKeys)) return undefined;
+  return {
+    addresses: addresses
+      .flatMap((one: unknown) => addressesSchema.element.safeParse(one).data ?? [])
+      .slice(0, maxComputerAddresses),
+    hostKeys: hostKeys
+      .flatMap((one: unknown) => hostKeysSchema.element.safeParse(one).data ?? [])
+      .slice(0, maxHostKeys),
+  };
+}
+
 function readView(value: unknown): MachineView {
   const view = record(value);
   if (
@@ -279,7 +306,7 @@ export function readMachines(
     if (typeof method !== "function") return undefined;
     raw[name] = (...args) => (method as (...args: unknown[]) => unknown).apply(source, args);
   }
-  const { check, device, join } = source;
+  const { check, device, join, trustedWay } = source;
   return {
     ...(typeof device === "function" &&
       typeof join === "function" && {
@@ -301,6 +328,16 @@ export function readMachines(
           }
         },
       }),
+    ...(typeof trustedWay === "function" && {
+      trustedWay: async (id: string) => {
+        try {
+          const way = await (trustedWay as (id: string) => unknown).call(source, id);
+          return readWay(way);
+        } catch {
+          return undefined;
+        }
+      },
+    }),
     ...(typeof check === "function" && {
       check: async (id: string, step: CheckStep) => {
         try {

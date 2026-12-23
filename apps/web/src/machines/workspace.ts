@@ -19,6 +19,7 @@ import { createMockGitSource } from "../git/mock-source";
 import { sampleGitRepositories } from "../git/sample-repositories";
 import { createGitServerSource } from "../git/server-source";
 import type { GitSource } from "../git/source";
+import { createHubChoice, createHubComputers } from "../hub";
 import { createComputerList, createOtherComputers } from "../other-computers";
 import { followSettings, ownKept, readSavedSetting } from "../saved-settings";
 import {
@@ -286,6 +287,15 @@ export function createWorkspace(desktop: Desktop) {
         onMachines: (listener) => store.subscribe(listener),
       })
     : undefined;
+  const hub = machines
+    ? createHubComputers({
+        choice: createHubChoice(ownKept),
+        machines: () => store.get().machines,
+        onMachines: (listener) => store.subscribe(listener),
+        trustedWay: async (id) => machines.trustedWay?.(id),
+        others: () => others?.others() ?? [],
+      })
+    : undefined;
   store.sample = sample;
   const tools = new Map<string, Tools>();
   const merged = mergedSource(store, (row, slots) => {
@@ -304,6 +314,7 @@ export function createWorkspace(desktop: Desktop) {
     const readAloud = createReadAloudServerSource(server);
     const stopSettings = followSettings(id, server);
     const stopOthers = others?.follow(id, server);
+    const stopHub = hub?.follow(id, server);
     tools.set(
       id,
       bindTools(
@@ -326,6 +337,7 @@ export function createWorkspace(desktop: Desktop) {
       readAloud.close?.();
       stopSettings();
       stopOthers?.();
+      stopHub?.();
       retireCloudRequests(dictation);
       tools.delete(id);
     };
@@ -343,11 +355,13 @@ export function createWorkspace(desktop: Desktop) {
   return {
     store,
     others,
+    hub,
     source: merged.root,
     tools,
     fallback,
     close() {
       others?.close();
+      hub?.close();
       merged.close();
       fallback.git.close();
       fallback.dictation.close();

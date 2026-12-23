@@ -54,6 +54,7 @@ export interface SshLinks {
   check: RegistryOptions["check"];
   findWay: FindWay;
   knownKeys: KnownKeys;
+  target: NonNullable<RegistryOptions["target"]>;
 }
 
 export function sshLinks(options: SshLinkOptions): SshLinks {
@@ -85,6 +86,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
     spawn,
   };
   const known: KnownKeys = (target) => knownKeys(target, { ...tailnet, gate });
+  const target = configTarget({ ...tailnet, gate });
   const commands: SshLinks["commands"] = new WeakMap();
   return {
     commands,
@@ -127,6 +129,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
     describe: (entry) => describeMachine(entry, tailnet),
     reached: (entry) => reachedMachine(entry, { ...tailnet, gate }),
     knownKeys: known,
+    target,
     findWay: (listed, keys) =>
       findWay(listed, keys, {
         platform,
@@ -141,7 +144,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
     check: (entry, step) =>
       checkStep(entry, step, {
         openssh: () => gate.current(),
-        target: configTarget({ ...tailnet, gate }),
+        target,
       }),
   };
 }

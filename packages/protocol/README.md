@@ -1032,7 +1032,7 @@ An app that is connected to a computer and to the hub joins the two. It does so 
 
 1. `hub.key` asks the computer for the public half of its key for this hub. The private half stays in the data folder of that computer and is never sent.
 2. `hub.admit` gives that key to the hub. The hub adds a line for it to `~/.ssh/authorized_keys`, checks that its SSH server takes the key, and answers with its user and addresses. With `failed` it says why it could not, in words for a person.
-3. `hub.join` tells the computer how to reach the hub. `hostKeys` are only the keys that this app verified and pinned itself, never the ones on the list of computers, which are a claim. The computer then tries the way at once, and accepts no other key there.
+3. `hub.join` tells the computer how to reach the hub. `hostKeys` are only the keys that this app verified and pinned itself, never the ones on the list of computers, which are a claim. When the hub is the computer that the app runs on, these are the keys its own server gives over the local socket. The computer then tries the way at once, and accepts no other key there.
 
 The app puts the address it uses itself first. A later `hub.join` puts its addresses before the ones that are known, of which at most 8 stay, and replaces the host keys.
 
