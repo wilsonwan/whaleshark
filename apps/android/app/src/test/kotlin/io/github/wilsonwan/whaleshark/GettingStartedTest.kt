@@ -201,14 +201,21 @@ class GettingStartedShellTest : ShellFixture() {
 
     @Test
     fun theConnectionLeadsBackToTheStepThatWasLeft() = runTest {
-        connected(FakeMachine.project())
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        supply(fake)
+        openSavedMachine()
+        compose.runOnIdle { app.start.reopen() }
+        awaitTag("getting-started")
         tap("start-next")
-        settle()
-        openSettings("connections")
-        tap("open-${app.shell.machines.value!!.single().entry.id}")
+        tap("start-connection")
         awaitTag("connection")
-        tap("continue-start")
+        tag("continue-start").assertDoesNotExist()
+        fake.connect()
+        settle()
+        tag("continue-start").performScrollTo().performClick()
         awaitTag("start-step-2")
+        settle()
+        tag("start-agent-fake").assertExists()
     }
 
     @Test
