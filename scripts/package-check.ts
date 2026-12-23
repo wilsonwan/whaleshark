@@ -177,6 +177,19 @@ export function packageEnv(root: string, source: NodeJS.ProcessEnv): NodeJS.Proc
   return env;
 }
 
+/** Some versions of `xvfb-run` send the error output of what they start to the normal output. */
+export function refusedSandbox({
+  status,
+  stdout,
+  stderr,
+}: {
+  status: number | null;
+  stdout: string | null;
+  stderr: string | null;
+}) {
+  return status === 1 && [stdout, stderr].some((output) => output?.includes(sandboxMessage));
+}
+
 function checkSandbox(executable: string, root: string, env: NodeJS.ProcessEnv) {
   const headless = !env.DISPLAY && !env.WAYLAND_DISPLAY;
   const args = ["--no-sandbox", `--data-dir=${join(root, "refusal")}`];
@@ -185,8 +198,7 @@ function checkSandbox(executable: string, root: string, env: NodeJS.ProcessEnv) 
     headless ? ["-a", executable, "--ozone-platform=x11", ...args] : args,
     { cwd: root, env, encoding: "utf8", timeout: 30000, killSignal: "SIGKILL" },
   );
-  if (result.status !== 1 || !result.stderr?.includes(sandboxMessage))
-    throw new Error("Expected a sandbox refusal with exit code 1");
+  if (!refusedSandbox(result)) throw new Error("Expected a sandbox refusal with exit code 1");
 }
 
 export async function checkPackage(file?: string) {
