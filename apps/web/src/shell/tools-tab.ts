@@ -46,7 +46,7 @@ export function showToolsTab(tab: ToolsTab) {
   shows++;
   selectToolsTab(tab);
   for (const listener of listeners) listener();
-  updateLayout((state, window) => withTools(state, true, window));
+  updateLayout((state) => withTools(state, true));
 }
 
 export const toolsPaneFits = (view: View) => view.kind !== "forge" && view.kind !== "schedules";

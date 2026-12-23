@@ -2,8 +2,8 @@ import { AgentPicker } from "../agent-line";
 import { waitAction } from "../usage";
 import { quotedReply } from "./quote";
 import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
-import { Square } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AudioLines, Square } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import {
   type HeldShortcut,
@@ -32,9 +32,9 @@ import {
   runningBelow,
 } from "../sessions";
 import { IconButton } from "../ui/IconButton";
+import { MenuItem } from "../ui/Menu";
 import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
-import { Suggestion } from "./Suggestion";
 import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
 import {
   isCurrentDraft,
@@ -48,14 +48,14 @@ import {
 import { blockedBy } from "./attachments";
 import { worktreeBlock } from "./worktree-block";
 import { MicrophoneButton } from "./MicrophoneButton";
-import { MessageField, SendButton, type SendLabel } from "./MessageField";
+import { MessageField, SendButton, StopButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
 import { StopDialog } from "./StopDialog";
 import {
-  ConversationButton,
   ConversationPanel,
   conversationSession,
   useConversationSession,
+  useStartConversation,
 } from "../conversation";
 import { QueueList } from "./QueueList";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
@@ -73,9 +73,17 @@ const sendLabels: Record<Delivery, SendLabel> = {
   Enter sends and Shift+Enter starts a new line. While the agent runs, Enter steers the turn
   when the agent can be steered and queues the message otherwise, Alt+Enter always queues, and
   the button at the right end stops the agent. What the user typed and has not sent is kept per
-  session.
+  session. `children` are the rows on top of the box, above its own.
 */
-export function Composer({ session, onSent }: { session: Session; onSent: () => void }) {
+export function Composer({
+  session,
+  onSent,
+  children,
+}: {
+  session: Session;
+  onSent: () => void;
+  children?: ReactNode;
+}) {
   const source = useSource();
   const { draft, machine, text, chips, taking, dictation } = useDraft(session.id, session.project);
   const field = useRef<HTMLTextAreaElement | null>(null);
@@ -127,7 +135,8 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   );
   const running = agentRunning(session);
   const conversing = useConversationSession() === id;
-  const children = runningBelow(families(useSourceState()?.sessions), id);
+  const startConversation = useStartConversation(session);
+  const below = runningBelow(families(useSourceState()?.sessions), id);
   const message = messageText(text);
   const blocked = worktreeBlock(session);
   const canSend = () => {
@@ -365,11 +374,15 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     (session.state === "stopped" || session.state === "error") &&
     entries.some((entry) => entry.kind === "follow-up");
 
+  const sendable = !!message || chips.length > 0 || !!active;
+  const stoppable = running || below.length > 0;
+  const stopLabel = below.length ? "Stop the agent and running subagents" : "Stop";
   const next = session.limitWait && waitAction(session.limitWait.action);
 
   return (
-    <div className="flex flex-col gap-2">
-      {next && <p className="text-small text-muted">{next}</p>}
+    <div className="flex flex-col">
+      {children}
+      {next && <p className="box-row text-muted">{next}</p>}
       <StopDialog key={JSON.stringify(["stop", machine, id])} session={id} machine={machine} />
       <QueueList
         entries={entries}
@@ -384,7 +397,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         onRemove={(entry) => take(entry, "remove")}
       />
       {offline && (
-        <p role="status" className="text-muted">
+        <p role="status" className="box-row text-muted">
           {fallback.name} is not connected
         </p>
       )}
@@ -407,9 +420,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
           }
         />
       )}
-      <Suggestion key={JSON.stringify([machine, id])} session={id} machine={machine} />
       <MessageField
-        compact
         key={machine}
         draft={draft}
         target={{ session: id }}
@@ -436,6 +447,15 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         }
         readOnly={taking === "send" || !!active}
         offline={offline ? fallback.name + " is not connected" : undefined}
+        menuKeepsFocus={() => conversationSession() !== id}
+        menu={
+          startConversation &&
+          !(offline || archived || conversing || taking || dictation) && (
+            <MenuItem icon={<AudioLines />} onClick={startConversation}>
+              Voice conversation
+            </MenuItem>
+          )
+        }
         action={
           <>
             <AgentPicker session={session} />
@@ -445,23 +465,19 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
               disabled={offline || archived || conversing || !!taking}
               onPress={toggleDictation}
             />
-            {message || chips.length || active ? (
+            {stoppable && sendable && (
+              <IconButton label={stopLabel} icon={<Square />} onClick={stop} />
+            )}
+            {stoppable && !sendable ? (
+              <StopButton label={stopLabel} onClick={stop} />
+            ) : (
               <SendButton
                 reason={reason}
                 label={sendLabels[enterDelivery]}
                 finishing={sending}
                 onClick={() => submit(enterDelivery)}
               />
-            ) : offline || archived || conversing || taking ? null : (
-              <ConversationButton session={session} />
             )}
-            {running || children.length ? (
-              <IconButton
-                label={children.length ? "Stop the agent and running subagents" : "Stop"}
-                icon={<Square />}
-                onClick={stop}
-              />
-            ) : null}
           </>
         }
       />

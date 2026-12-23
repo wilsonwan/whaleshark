@@ -20,7 +20,7 @@ const none: SessionLinks = { pulls: [], issues: [], stacks: [] };
 async function start(change: (links: SessionLinks) => SessionLinks = (links) => links) {
   const app = startGit();
   app.sessions.setLinks("s1", change(sampleLinks(Date.now())));
-  act(() => updateLayout((state, window) => withTools(state, false, window)));
+  act(() => updateLayout((state) => withTools(state, false)));
   await openSession("s1");
   await showPullRequestTab();
   return app;
@@ -89,7 +89,7 @@ test("an issue alone puts no icon in the session list", async () => {
 
 test("a session whose server keeps one pull request shows no list, count or link form", async () => {
   startGit();
-  act(() => updateLayout((state, window) => withTools(state, false, window)));
+  act(() => updateLayout((state) => withTools(state, false)));
   await openSession("s1");
   await showPullRequestTab();
   expect(await screen.findByText("No pull request")).toBeTruthy();
@@ -128,7 +128,7 @@ test("one the project's Forge has shows as its Forge view", async () => {
     url: `https://github.com/${owner}/${name}/pull/${pull.number}`,
   }));
   app.sessions.setLinks("s1", { ...links, pulls });
-  act(() => updateLayout((state, window) => withTools(state, false, window)));
+  act(() => updateLayout((state) => withTools(state, false)));
   await openSession("s1");
   await showPullRequestTab();
   await screen.findByRole("list", { name: /^Pull requests/ });
@@ -249,7 +249,7 @@ test("a link that could not be read says so in its row while the others stay", a
     const problem = { kind: "pullRequest", repository, number: 97, code: "x", message: "Gone." };
     return { ok: true, value: { ...outcome.value, problems: [problem] } } as typeof outcome;
   };
-  act(() => updateLayout((state, window) => withTools(state, false, window)));
+  act(() => updateLayout((state) => withTools(state, false)));
   await openSession("s1");
   await showPullRequestTab();
   await waitFor(() => expect(row(97).textContent).toContain("Could not refresh: Gone."));

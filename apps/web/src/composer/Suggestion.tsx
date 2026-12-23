@@ -19,7 +19,7 @@ export function Suggestion({ machine, session }: { machine: string; session: str
   }, [added]);
   return (
     <>
-      <div role="status" className="empty:hidden">
+      <div role="status" className="-mt-2 self-end text-small text-muted empty:hidden">
         {added && (
           <>
             Added to <Revealed text={added.name} />
@@ -58,7 +58,7 @@ function Question({ offer, added }: { offer: Offer; added: (list: string) => voi
   return (
     <section
       aria-label="Word list suggestion"
-      className="flex flex-wrap items-center gap-2 rounded-card bg-fill px-3 py-1.5 text-small"
+      className="-mt-2 flex max-w-[85%] flex-wrap items-center gap-2 self-end text-small text-muted"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
           event.stopPropagation();
@@ -66,7 +66,7 @@ function Question({ offer, added }: { offer: Offer; added: (list: string) => voi
         }
       }}
     >
-      <div role="status" aria-live="polite" className="flex-1 wrap-anywhere">
+      <div role="status" aria-live="polite" className="wrap-anywhere">
         <Revealed
           text={
             caseOnly

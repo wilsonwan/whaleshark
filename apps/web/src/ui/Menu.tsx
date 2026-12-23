@@ -147,6 +147,41 @@ export function MenuCheckboxItem({ hint, children, ...props }: MenuCheckboxItemP
   );
 }
 
+/** One choice of a few, which stays open so that the effect can be seen. */
+export function MenuChoice<Value extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly Value[];
+  value: Value;
+  onChange: (value: Value) => void;
+}) {
+  return (
+    <BaseMenu.RadioGroup
+      aria-label={label}
+      value={value}
+      onValueChange={(next: Value) => onChange(next)}
+    >
+      {options.map((option) => (
+        <BaseMenu.RadioItem key={option} value={option} className={item}>
+          <ItemBody
+            lead={
+              <BaseMenu.RadioItemIndicator className="flex text-accent">
+                <Check />
+              </BaseMenu.RadioItemIndicator>
+            }
+          >
+            {option}
+          </ItemBody>
+        </BaseMenu.RadioItem>
+      ))}
+    </BaseMenu.RadioGroup>
+  );
+}
+
 export function MenuGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
     <BaseMenu.Group>

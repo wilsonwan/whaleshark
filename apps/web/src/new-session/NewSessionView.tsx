@@ -1,7 +1,6 @@
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { ProjectIcon } from "../projects/ProjectIcon";
-import { Fish, Mic } from "lucide-react";
 import {
   useLayoutEffect,
   useMemo,
@@ -21,10 +20,7 @@ import { DeafNotice } from "../composer/DeafNotice";
 import { recordClip, stopRecording, turnIntoText } from "../composer/recording";
 import { DictationBar } from "../composer/DictationBar";
 import { useDictationSource } from "../dictation/source";
-import { dictationShortcut } from "../dictation/display";
 import { registerDictation, toggleDictation, type HeldShortcut } from "../dictation/shortcut";
-import { IconButton } from "../ui/IconButton";
-import { commandById } from "../commands/registry";
 import {
   clearNewSessionAttachments,
   readyFiles,
@@ -35,7 +31,8 @@ import {
 } from "../composer/drafts";
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
-import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
+import { MicrophoneButton } from "../composer";
+import { MessageField, SendButton } from "../composer/MessageField";
 import { modeName, startingMode } from "../permissions";
 import {
   ready,
@@ -47,7 +44,6 @@ import {
   type StartRequest,
 } from "../sessions";
 import { Button } from "../ui/Button";
-import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
 import { useOfferedAgents, useListAgentsWhenShown } from "./agents";
 import { pickable, startingProject } from "./choose";
@@ -56,31 +52,6 @@ import { carriedText, pickedMode, startingChoice, useModelsOf, usePreset } from 
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { chooseTarget, startNewSession } from "./start";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
-
-function Shortcut({ commandId }: { commandId: string }) {
-  const command = commandById(commandId);
-  return (
-    <div className="flex min-w-0 items-center justify-between gap-3 text-small text-muted">
-      <span className="min-w-0 truncate">{command.title}</span>
-      <KeyHint className="shrink-0">{command.shortcut}</KeyHint>
-    </div>
-  );
-}
-
-function StartContent() {
-  return (
-    <div className="flex w-full min-w-0 flex-col items-center gap-5">
-      <span className="flex size-14 items-center justify-center rounded-card bg-accent text-accent-fg">
-        <Fish aria-hidden className="size-7" strokeWidth={1.5} />
-      </span>
-      <p className="max-w-full truncate text-title">Whaleshark</p>
-      <div className="flex w-56 max-w-full flex-col gap-2">
-        <Shortcut commandId="session.new" />
-        <Shortcut commandId="palette.open" />
-      </div>
-    </div>
-  );
-}
 
 function useRetryInputs(
   draft: string,
@@ -242,6 +213,7 @@ export function NewSessionView() {
     retryInputs: typeof retryInputs;
   } | null>(null);
   if (retry && retryInputs !== retry.retryInputs) setRetry(null);
+  const sendable = message !== "" || usableChips(chips).length > 0;
   const canStart =
     live &&
     !activeRecording(inputs) &&
@@ -249,7 +221,7 @@ export function NewSessionView() {
     (!source.forMachine || !offersModels || models.status !== "loading") &&
     tree.ready &&
     !reason &&
-    (message !== "" || usableChips(chips).length > 0) &&
+    sendable &&
     project !== null &&
     agent !== null &&
     !starting;
@@ -291,12 +263,10 @@ export function NewSessionView() {
   };
 
   return (
-    <div data-view="new-session" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4">
-        <StartContent />
-      </div>
-      <div className="flex max-h-full shrink-0 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-        <div data-column className={`${composerColumn} flex flex-col gap-2 pb-2`}>
+    <div data-view="new-session" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div data-column className="m-auto flex w-full max-w-[712px] flex-col gap-5 p-4">
+        <h1 className="text-center text-heading">What should your agent do?</h1>
+        <div className="flex flex-col">
           {source.forMachine && dictation && (
             <DictationBar bar={dictation} dismiss={() => inputs.update({ dictation: undefined })} />
           )}
@@ -310,10 +280,12 @@ export function NewSessionView() {
               agent={agent}
             />
           )}
-
-          {serverDown && <ConnectionNotice hasData={false} />}
+          {serverDown && (
+            <div className="box-row">
+              <ConnectionNotice hasData={false} />
+            </div>
+          )}
           <MessageField
-            compact
             fieldRef={field}
             key={machine}
             draft={inputs}
@@ -335,6 +307,40 @@ export function NewSessionView() {
             offline={offline}
             action={
               <>
+                {live && (
+                  <ComposerPicker
+                    key={machine}
+                    list={list}
+                    agent={chosenAgent}
+                    models={models}
+                    model={model}
+                    level={level}
+                    mode={mode}
+                    fast={fast}
+                    onPick={({ agent: id, ...next }) => {
+                      const name =
+                        (id === agent ? findModel(models, next.model)?.name : undefined) ??
+                        (next.model === null
+                          ? agents.find((entry) => entry.id === id)?.name
+                          : undefined);
+                      remember({
+                        agent: id,
+                        prepared: true,
+                        carried: false,
+                        ...(id !== agent && { picked: undefined }),
+                        pickedModel: { agent: id, ...next, ...(name && { name }) },
+                      });
+                    }}
+                    onPickMode={(mode) =>
+                      agent && remember({ picked: { agent, mode }, carriedMode: false })
+                    }
+                    ultracode={ultracode}
+                    toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
+                    disabled={starting}
+                    retryAgents={reload}
+                    retryModels={reloadModels}
+                  />
+                )}
                 {target && (
                   <NewDictation
                     field={field}
@@ -345,13 +351,15 @@ export function NewSessionView() {
                     disabled={!live || starting}
                   />
                 )}
-                {(message || chips.length > 0) && (
-                  <SendButton onClick={() => send()} disabled={!canStart} reason={reason} />
-                )}
+                <SendButton
+                  onClick={() => send()}
+                  disabled={!canStart}
+                  reason={reason ?? (sendable ? undefined : "Write a message")}
+                />
               </>
             }
           />
-          <div role="status" className="px-3 text-small text-muted empty:hidden">
+          <div role="status" className="px-3 pt-2 text-small text-muted empty:hidden">
             {starting ? (creating ? "Creating the worktree…" : "Starting the session") : null}
             {retry && (
               <Button disabled={!canStart} onClick={() => send(retry.request)}>
@@ -359,7 +367,28 @@ export function NewSessionView() {
               </Button>
             )}
           </div>
-          <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1">
+          <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-2">
+            {live && projects.length > 0 && (
+              <div className="@container w-56 max-w-full min-w-0">
+                <Select
+                  aria-label="Project"
+                  placeholder="Choose a project"
+                  icon={
+                    chosenProject && (
+                      <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
+                    )
+                  }
+                  items={projects.map((entry) => ({
+                    value: entry.id,
+                    label: entry.name,
+                    icon: <ProjectIcon project={entry.id} name={entry.name} />,
+                  }))}
+                  disabled={starting}
+                  value={project}
+                  onValueChange={(id) => remember({ project: id })}
+                />
+              </div>
+            )}
             <MachineChoice compact onChoose={chooseTarget} />
             {source.forMachine && !target ? (
               <p className="px-3 text-small text-muted">Choose a connection to start a session.</p>
@@ -373,66 +402,11 @@ export function NewSessionView() {
                 <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>
               </div>
             ) : (
-              <>
-                <div className="@container w-56 max-w-full min-w-0">
-                  <Select
-                    aria-label="Project"
-                    placeholder="Choose a project"
-                    icon={
-                      chosenProject && (
-                        <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
-                      )
-                    }
-                    items={projects.map((entry) => ({
-                      value: entry.id,
-                      label: entry.name,
-                      icon: <ProjectIcon project={entry.id} name={entry.name} />,
-                    }))}
-                    disabled={starting}
-                    value={project}
-                    onValueChange={(id) => remember({ project: id })}
-                  />
-                </div>
-                {tree.controls}
-              </>
-            )}
-            {live && (
-              <ComposerPicker
-                key={machine}
-                list={list}
-                agent={chosenAgent}
-                models={models}
-                model={model}
-                level={level}
-                mode={mode}
-                fast={fast}
-                onPick={({ agent: id, ...next }) => {
-                  const name =
-                    (id === agent ? findModel(models, next.model)?.name : undefined) ??
-                    (next.model === null
-                      ? agents.find((entry) => entry.id === id)?.name
-                      : undefined);
-                  remember({
-                    agent: id,
-                    prepared: true,
-                    carried: false,
-                    ...(id !== agent && { picked: undefined }),
-                    pickedModel: { agent: id, ...next, ...(name && { name }) },
-                  });
-                }}
-                onPickMode={(mode) =>
-                  agent && remember({ picked: { agent, mode }, carriedMode: false })
-                }
-                ultracode={ultracode}
-                toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
-                disabled={starting}
-                retryAgents={reload}
-                retryModels={reloadModels}
-              />
+              tree.controls
             )}
           </div>
           {live && switchedNote && (
-            <p role="status" className="px-3 text-right text-small text-muted wrap-anywhere">
+            <p role="status" className="px-3 pt-2 text-small text-muted wrap-anywhere">
               {switchedNote}
             </p>
           )}
@@ -499,7 +473,6 @@ function NewDictation({
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const held = useRef<HeldShortcut | undefined>(undefined);
-  const kind = draft.read().dictation?.kind;
   useLayoutEffect(() => {
     if (disabled) return;
     return registerDictation(
@@ -528,13 +501,11 @@ function NewDictation({
     [draft, disabled],
   );
   return (
-    <IconButton
-      label={recordsAsIs ? "Record" : "Dictate"}
-      shortcut={dictationShortcut}
-      icon={<Mic />}
-      pressed={kind === "listening" || kind === "recording"}
-      disabled={disabled || kind === "transcribing" || kind === "downloading"}
-      onPressedChange={toggleDictation}
+    <MicrophoneButton
+      bar={draft.read().dictation}
+      records={recordsAsIs}
+      disabled={disabled}
+      onPress={toggleDictation}
     />
   );
 }

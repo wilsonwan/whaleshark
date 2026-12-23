@@ -272,7 +272,7 @@ export class Visuals {
     this.#keepFocus(visual);
     if (this.#beside.length || !this.#openedPanel) return;
     this.#openedPanel = false;
-    updateLayout((state, window) => withTools(state, false, window));
+    updateLayout((state) => withTools(state, false));
   }
   openFull(visual: Visual) {
     const from = visual.places[this.#placeOf(visual)]?.getBoundingClientRect() ?? null;

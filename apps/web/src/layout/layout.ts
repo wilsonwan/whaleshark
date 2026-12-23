@@ -8,6 +8,10 @@ const limitsOf = ({ initial, min }: { initial: number; min: number }) => ({
 });
 export const sidebarWidths = limitsOf(savedSettings["sidebar.width"]);
 export const centreMinWidth = 400;
+/** Below this window width, in pixels, the tools pane lies over the conversation. */
+export const overlayBelowWidth = 1000;
+/** What the centre area keeps beside the tools pane in a window with no room for the sidebar. */
+const centreAlone = 560;
 export const toolsWidths = limitsOf(savedSettings["tools.width"]);
 export const bottomHeights = limitsOf(savedSettings["bottom.height"]);
 export const aboveBottomMinHeight = 200;
@@ -61,10 +65,17 @@ export function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
-/** True when the sidebar, the centre area at its minimum and the tools pane at its minimum fit. */
+export const toolsOverlay = (window: WindowSize) => window.width < overlayBelowWidth;
+
+/** True when the sidebar, the centre area at its minimum and the tools pane at its default fit. */
 function fitsSidebarAndTools(state: LayoutState, window: WindowSize) {
   const width = Math.min(state.sidebarWidth, sidebarWidths.default);
-  return window.width >= width + centreMinWidth + toolsWidths.min;
+  return window.width >= width + centreMinWidth + toolsWidths.default;
+}
+
+/** Whether the sidebar is on screen. It gives its place to the tools pane when both do not fit. */
+export function sidebarShown(state: LayoutState, window: WindowSize, tools = state.tools) {
+  return state.sidebar && (!tools || fitsSidebarAndTools(state, window));
 }
 
 export interface Limits {
@@ -72,13 +83,14 @@ export interface Limits {
   max: number;
 }
 
-function sidebarLimits(state: LayoutState, window: WindowSize): Limits {
-  const max = window.width - centreMinWidth - (state.tools ? toolsWidths.min : 0);
+function sidebarLimits(tools: boolean, window: WindowSize): Limits {
+  const max = window.width - centreMinWidth - (tools ? toolsWidths.min : 0);
   return { min: sidebarWidths.min, max: Math.max(sidebarWidths.min, max) };
 }
 
-function toolsLimits(left: number, window: WindowSize): Limits {
-  const max = window.width - left - centreMinWidth;
+function toolsLimits(state: LayoutState, left: number, window: WindowSize): Limits {
+  const alone = !toolsOverlay(window) && !fitsSidebarAndTools(state, window);
+  const max = window.width - left - (alone ? centreAlone : centreMinWidth);
   return { min: toolsWidths.min, max: Math.max(toolsWidths.min, max) };
 }
 
@@ -97,27 +109,20 @@ export interface PaneSizes {
 }
 
 /** The sizes on screen: the stored sizes clamped to their limits for the window. */
-export function paneSizes(state: LayoutState, window: WindowSize): PaneSizes {
-  const sidebar = sidebarLimits(state, window);
+export function paneSizes(state: LayoutState, window: WindowSize, tools = state.tools): PaneSizes {
+  const sidebar = sidebarLimits(tools, window);
   const sidebarWidth = clamp(state.sidebarWidth, sidebar.min, sidebar.max);
-  const tools = toolsLimits(state.sidebar ? sidebarWidth : 0, window);
+  const left = sidebarShown(state, window, tools) ? sidebarWidth : 0;
+  const pane = toolsLimits(state, left, window);
   const bottom = bottomLimits(window);
   return {
     sidebar,
     sidebarWidth,
-    toolsWidth: clamp(state.toolsWidth, tools.min, tools.max),
-    tools,
+    toolsWidth: clamp(state.toolsWidth, pane.min, pane.max),
+    tools: pane,
     bottomHeight: clamp(state.bottomHeight, bottom.min, bottom.max),
     bottom,
   };
-}
-
-/** Hides the sidebar when it and the tools pane are both shown and do not fit. */
-export function fitLayout(state: LayoutState, window: WindowSize): LayoutState {
-  if (state.sidebar && state.tools && !fitsSidebarAndTools(state, window)) {
-    return { ...state, sidebar: false };
-  }
-  return state;
 }
 
 export function withSidebar(state: LayoutState, shown: boolean, window: WindowSize): LayoutState {
@@ -125,9 +130,8 @@ export function withSidebar(state: LayoutState, shown: boolean, window: WindowSi
   return { ...state, sidebar: shown, tools: hideTools ? false : state.tools };
 }
 
-export function withTools(state: LayoutState, shown: boolean, window: WindowSize): LayoutState {
-  const hideSidebar = shown && state.sidebar && !fitsSidebarAndTools(state, window);
-  return { ...state, tools: shown, sidebar: hideSidebar ? false : state.sidebar };
+export function withTools(state: LayoutState, shown: boolean): LayoutState {
+  return { ...state, tools: shown };
 }
 
 function flag(value: unknown, fallback: boolean) {
@@ -222,10 +226,7 @@ function same(a: LayoutState, b: LayoutState) {
 }
 
 function onResize() {
-  const window = currentWindowSize();
-  const state = fitLayout(snapshot.state, window);
-  if (state !== snapshot.state) save(state);
-  publish({ state, window });
+  publish({ ...snapshot, window: currentWindowSize() });
 }
 
 function followSizes() {
@@ -237,9 +238,7 @@ function followSizes() {
 export function initLayout() {
   detach?.();
   const window = currentWindowSize();
-  const stored = { ...parsePanes(storedPanes()), ...savedSizes() };
-  const state = fitLayout(stored, window);
-  if (state !== stored) save(state);
+  const state = { ...parsePanes(storedPanes()), ...savedSizes() };
   snapshot = { state, window };
   globalThis.addEventListener?.("resize", onResize);
   const stopSizes = watchSavedSettings(sizeNames, followSizes);
@@ -278,16 +277,19 @@ export function useLayout(): LayoutSnapshot {
   return useSyncExternalStore(subscribeLayout, getLayout, getLayout);
 }
 
-export function toggleSidebar() {
-  updateLayout((state, window) => withSidebar(state, !state.sidebar, window));
+/** `tools` is whether the page on screen can show the tools pane. */
+export function toggleSidebar(tools = true) {
+  updateLayout((state, window) =>
+    withSidebar(state, !sidebarShown(state, window, tools && state.tools), window),
+  );
 }
 
 export function showSidebar() {
-  updateLayout((state, window) => (state.sidebar ? state : withSidebar(state, true, window)));
+  updateLayout((state, window) => withSidebar(state, true, window));
 }
 
 export function toggleTools() {
-  updateLayout((state, window) => withTools(state, !state.tools, window));
+  updateLayout((state) => withTools(state, !state.tools));
 }
 
 export function toggleBottom() {

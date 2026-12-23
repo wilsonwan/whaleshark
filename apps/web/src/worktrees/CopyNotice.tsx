@@ -19,15 +19,16 @@ const limits = new Map([
 export function CopyNotice({ session }: { session: string }) {
   const { draft, copied } = useDraft(session);
   if (!copied) return null;
-  return <CopyReport copied={copied} dismiss={() => draft.update({ copied: undefined })} />;
+  return (
+    <div className="box-row">
+      <CopyReport copied={copied} dismiss={() => draft.update({ copied: undefined })} />
+    </div>
+  );
 }
 export function CopyReport({ copied, dismiss }: { copied: Copied; dismiss?: () => void }) {
   const shown = copied.skipped.slice(0, 5);
   return (
-    <div
-      aria-live="polite"
-      className="mb-2 max-h-40 overflow-auto rounded-row border border-line p-2 text-small wrap-anywhere"
-    >
+    <div aria-live="polite" className="max-h-40 overflow-auto text-small wrap-anywhere">
       <div className="flex items-center justify-between gap-2">
         <p>
           {copied.files} {copied.files === 1 ? "file" : "files"} copied into the worktree.{" "}

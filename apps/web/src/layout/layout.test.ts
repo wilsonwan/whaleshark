@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
   defaultLayout,
-  fitLayout,
   paneSizes,
+  sidebarShown,
   parsePanes,
   withSidebar,
   withTools,
@@ -79,39 +79,35 @@ describe("pane sizes", () => {
 });
 
 describe("the sidebar and the tools pane in a narrow window", () => {
-  test("showing the tools pane hides the sidebar", () => {
-    expect(withTools(layout({}), true, narrow)).toMatchObject({ tools: true, sidebar: false });
+  const both = layout({ tools: true });
+
+  test("the tools pane takes the place of the sidebar, which comes back when it closes", () => {
+    expect(sidebarShown(layout({}), narrow)).toBe(true);
+    const opened = withTools(layout({}), true);
+    expect(sidebarShown(opened, narrow)).toBe(false);
+    expect(sidebarShown(withTools(opened, false), narrow)).toBe(true);
+    expect(sidebarShown(withTools(layout({ sidebar: false, tools: true }), false), narrow)).toBe(
+      false,
+    );
+  });
+
+  test("the sidebar stays on a page that has no tools pane", () => {
+    expect(sidebarShown(both, narrow, false)).toBe(true);
   });
 
   test("showing the sidebar hides the tools pane", () => {
-    expect(withSidebar(layout({ sidebar: false, tools: true }), true, narrow)).toMatchObject({
-      sidebar: true,
-      tools: false,
-    });
+    expect(withSidebar(both, true, narrow)).toMatchObject({ sidebar: true, tools: false });
+    expect(withSidebar(both, true, wide)).toMatchObject({ sidebar: true, tools: true });
   });
 
-  test("both can be shown in a window wide enough", () => {
-    expect(withTools(layout({}), true, { width: 1016, height: 900 })).toMatchObject({
-      tools: true,
-      sidebar: true,
-    });
-    expect(withSidebar(layout({ sidebar: false, tools: true }), true, wide)).toMatchObject({
-      sidebar: true,
-      tools: true,
-    });
+  test("both show in a window where their default sizes leave the conversation 400px", () => {
+    expect(sidebarShown(both, { width: 296 + 400 + 680, height: 900 })).toBe(true);
+    expect(sidebarShown(both, { width: 296 + 400 + 679, height: 900 })).toBe(false);
   });
 
-  test("a window that becomes too narrow while both are shown hides the sidebar", () => {
-    const both = layout({ tools: true });
-    expect(fitLayout(both, wide)).toBe(both);
-    expect(fitLayout(both, narrow)).toMatchObject({ sidebar: false, tools: true });
-  });
-
-  test("hiding either one never needs the other hidden", () => {
-    expect(withTools(layout({ tools: true }), false, narrow)).toMatchObject({
-      sidebar: true,
-      tools: false,
-    });
+  test("without the sidebar the tools pane leaves the conversation 560px", () => {
+    expect(paneSizes(both, { width: 1000, height: 720 }).toolsWidth).toBe(440);
+    expect(paneSizes(both, { width: 999, height: 720 }).toolsWidth).toBe(599);
   });
 });
 

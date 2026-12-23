@@ -1,7 +1,7 @@
 export {
-  ConversationButton,
   ConversationPanel,
   conversationSession,
   forgetConversation,
   useConversationSession,
+  useStartConversation,
 } from "./VoiceConversation";

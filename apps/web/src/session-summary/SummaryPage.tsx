@@ -30,8 +30,14 @@ function usePlace() {
   return { page, place };
 }
 
-/** The page of a session: its conversation, and its summary beside it or behind a button. */
-export function SummaryPage({ session, children }: { session: Session; children: ReactNode }) {
+/** The page of a session: its conversation, and its summary beside it or behind a button. `children` gets whether there is no room for the card beside it. */
+export function SummaryPage({
+  session,
+  children,
+}: {
+  session: Session;
+  children: (narrow: boolean) => ReactNode;
+}) {
   const { page, place } = usePlace();
   const [wanted, setWanted] = useSavedSetting("session.summary");
   return (
@@ -40,7 +46,7 @@ export function SummaryPage({ session, children }: { session: Session; children:
         className="flex min-h-0 min-w-0 flex-1 flex-col [container-type:size]"
         style={place === "beside, text moved" && wanted ? { marginRight: cardRoom } : undefined}
       >
-        {children}
+        {children(place === "over")}
       </div>
       <SessionSummary
         key={session.id}

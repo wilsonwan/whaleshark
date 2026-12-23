@@ -1243,12 +1243,6 @@ async function checkSessionList() {
   await back;
 }
 
-function worktreeChoice() {
-  return document.querySelector<HTMLElement>(
-    '[data-view="new-session"] [role="checkbox"][aria-label="Worktree"]',
-  );
-}
-
 export function completedWorktreeRow(root: ParentNode) {
   const rows = root.querySelectorAll<HTMLElement>(
     'aside[aria-label="Sidebar"] button[data-row-id][aria-current="page"]',
@@ -1259,6 +1253,8 @@ export function completedWorktreeRow(root: ParentNode) {
 }
 
 const baseList = "Choose a base branch";
+const folderOrWorktree = "Folder or worktree";
+const projectFolder = "In the project folder";
 
 async function checkWorktree() {
   newSessionButton(document)!.click();
@@ -1273,10 +1269,12 @@ async function checkWorktree() {
     "the fake agent",
   );
   await until(
-    () => worktreeChoice()?.hasAttribute("data-disabled") === false,
-    "the Worktree choice (Git 2.34.0 or newer is required)",
+    () =>
+      viewPicker(document, "new-session", folderOrWorktree)?.hasAttribute("data-disabled") ===
+      false,
+    "the choice of a folder or a worktree (Git 2.34.0 or newer is required)",
   );
-  worktreeChoice()!.click();
+  await choosePicker("new-session", folderOrWorktree, "In a new worktree");
   const base = () => viewPicker(document, "new-session", "Base");
   await openPopup(base, baseList);
   await until(
@@ -1378,8 +1376,8 @@ async function checkSession(step: SmokeChannel["step"]) {
   );
   await chooseMode("new-session", "Ask for everything");
   await until(
-    () => worktreeChoice()?.getAttribute("aria-checked") === "false",
-    "Worktree initially unchecked",
+    () => viewPickerText(document, "new-session", folderOrWorktree) === projectFolder,
+    "the project folder as the first choice",
   );
   step("Model");
   await checkModelStart();
@@ -1554,11 +1552,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
       "the fake parent project and agent",
     );
     await chooseMode("new-session", "Full access");
-    if (worktreeChoice()?.getAttribute("aria-checked") === "true") worktreeChoice()!.click();
-    await until(
-      () => worktreeChoice()?.getAttribute("aria-checked") === "false",
-      "the parent in the project folder",
-    );
+    await choosePicker("new-session", folderOrWorktree, projectFolder);
     await sendFromComposer("tools-subagent");
     await until(
       () => userMessageCount(document, "tools-subagent") === 1,

@@ -43,6 +43,8 @@ import {
   bottomHeights,
   getLayout,
   paneSizes,
+  sidebarShown,
+  toolsOverlay,
   setBottomHeight,
   setSidebarWidth,
   setToolsWidth,
@@ -166,9 +168,6 @@ function TopBar({
 
 /** The space between two sheets, in pixels. */
 const sheetGap = 8;
-
-/** Below this window width, in pixels, the tools pane lies over the conversation. */
-const overlayBelowWidth = 1000;
 
 function Region({
   as: Tag,
@@ -442,7 +441,6 @@ export function Shell({
   const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
   const [grouping] = useSavedSetting("sidebar.grouping");
   const needsYouListed = needsYouFirst || grouping === "state";
-  const sizes = paneSizes(state, window);
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
   const shown = useShownSession();
@@ -453,9 +451,11 @@ export function Shell({
   const client = localServer === false && machines.length === 0;
   const toolsFit = toolsPaneFits(view);
   const tools = state.tools && toolsFit;
-  useFocusRescue(root, { ...state, tools });
+  const sizes = paneSizes(state, window, tools);
+  const sidebar = sidebarShown(state, window, tools);
+  useFocusRescue(root, { ...state, sidebar, tools });
   const toolsWide = useToolsWide() && tools;
-  const toolsOver = tools && !toolsWide && window.width < overlayBelowWidth;
+  const toolsOver = tools && !toolsWide && toolsOverlay(window);
   const sessionKey = shown ? `${shown.session.machine}:${shown.session.id}` : null;
   useEffect(() => {
     if (!state.tools) setToolsWide(false);
@@ -495,7 +495,7 @@ export function Shell({
     if (width !== undefined && width !== getLayout().state.toolsWidth)
       setToolsWidth(width, { persist: false });
   }, [sessionKey]);
-  const header = useHeaderPlaces();
+  const header = useHeaderPlaces(SessionMenu);
   const cluster = (
     <ControlCluster
       tools={tools}
@@ -510,16 +510,16 @@ export function Shell({
         as="aside"
         region="sidebar"
         label="Sidebar"
-        shown={state.sidebar}
+        shown={sidebar}
         axis="width"
         size={sizes.sidebarWidth}
         className="sidebar-metrics"
       >
         <SourceProvider source={directory ?? scope}>
-          <Sidebar desktop={desktop} shown={state.sidebar} />
+          <Sidebar desktop={desktop} shown={sidebar} />
         </SourceProvider>
       </Region>
-      {state.sidebar ? (
+      {sidebar ? (
         <ResizeHandle
           label="Resize sidebar"
           orientation="vertical"
@@ -534,7 +534,7 @@ export function Shell({
       <div
         className={cx(
           "flex min-w-0 flex-1 flex-col py-2 pr-2 transition-[padding] duration-(--motion-panel) ease-out",
-          !state.sidebar && "pl-2",
+          !sidebar && "pl-2",
         )}
       >
         <div className="relative flex min-h-0 flex-1">
@@ -549,7 +549,7 @@ export function Shell({
                   instance?.kind === "other" ? "flex min-w-0 flex-1 items-center gap-1" : "contents"
                 }
               >
-                {state.sidebar ? null : (
+                {sidebar ? null : (
                   <>
                     <AppMenu />
                     <RegionToggle
@@ -591,8 +591,7 @@ export function Shell({
                 )}
               >
                 <div ref={header.setButtons} className="flex items-center gap-1 empty:hidden" />
-                {shown && !client ? <SessionMenu /> : null}
-                {(!state.sidebar || !needsYouListed) && (
+                {(!sidebar || !needsYouListed) && (
                   <NextRequest
                     compact
                     onEmpty={() =>

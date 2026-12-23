@@ -2,10 +2,10 @@ import { PageHeader } from "../shell";
 import { QuoteContext, selectedMessage } from "../composer/quote";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useModelList } from "../new-session/models";
-import { composerOf } from "../composer";
+import { composerOf, machineOf, Suggestion } from "../composer";
 import { sessionDraft } from "../composer/drafts";
 import { readerRows, turnNames, withRequest } from "./reader";
-import { ReaderControls, useReader } from "./ReaderControls";
+import { ReaderItems, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
 import { FileActivity, EditCards } from "./EditCards";
 import { SessionAgentProvider } from "./session-agent";
@@ -31,7 +31,7 @@ import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { TimelineEntry, WorkingIndicator } from "./Items";
-import { MessageList } from "./MessageList";
+import { MessageList, MessageListItem } from "./MessageList";
 import { RequestButton } from "./RequestButton";
 import { WorkLine } from "./WorkLine";
 import {
@@ -94,7 +94,17 @@ export interface TimelineHandle {
   followEnd(): void;
 }
 
-export function Timeline({ session, handle }: { session: Session; handle?: Ref<TimelineHandle> }) {
+export function Timeline({
+  session,
+  handle,
+  narrow = false,
+}: {
+  session: Session;
+  handle?: Ref<TimelineHandle>;
+  /** Whether the header has room for only the most used buttons. */
+  narrow?: boolean;
+}) {
+  const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
   const agent = useMemo(
     () => ({ id: session.agent, name: session.agentName }),
@@ -471,6 +481,10 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   );
 
   const last = items.findLast((item) => item.kind === "user" || item.kind === "agent")?.seq;
+  const machine = machineOf(connection);
+  const lastWritten = items.findLast(
+    (item) => item.kind === "user" && !item.from && !item.automatic,
+  )?.id;
   const since = items.findLast((item) => item.kind === "user")?.time;
   const endsInWork = shown.at(-1)?.kind === "work";
   const busy =
@@ -525,6 +539,13 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
           target={item.seq === target}
           last={item.seq === last}
         />
+        {item.id === lastWritten && (
+          <Suggestion
+            key={JSON.stringify([machine, session.id])}
+            session={session.id}
+            machine={machine}
+          />
+        )}
       </Fragment>
     );
   }
@@ -577,15 +598,24 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <PageHeader>
+      <PageHeader
+        menu={
+          <>
+            {narrow && <MessageListItem onClick={() => setMessagesOpen(true)} />}
+            <ReaderItems {...reader} />
+          </>
+        }
+      >
         <MessageList
+          button={!narrow}
+          open={messagesOpen}
+          setOpen={setMessagesOpen}
           timeline={view.timeline}
           loading={view.loadingOlder}
           loadOlder={loadOlder}
           now={now}
           onOpen={goTo}
         />
-        <ReaderControls {...reader} />
       </PageHeader>
       {followingShown || endInView ? null : (
         <button

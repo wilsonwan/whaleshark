@@ -105,7 +105,7 @@ export function QueueList({
 } & Actions) {
   if (entries.length === 0 && !failure) return null;
   return (
-    <div className="flex flex-col gap-1 px-3">
+    <div className="box-row flex flex-col gap-1">
       {failure ? (
         <p role="alert" className="text-small text-error wrap-anywhere">
           <Revealed text={cut(failure, rowTextLimit)} />

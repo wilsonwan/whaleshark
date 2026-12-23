@@ -152,7 +152,7 @@ describe("sending", () => {
 });
 
 describe("the send and stop buttons", () => {
-  test("the send button shows with text, is named for what Enter does, sits left of Stop and sends once; Stop stops and says when it fails", async () => {
+  test("one button stops while there is nothing to send, and else sends, named for what Enter does; Stop then stays beside it, and says when it fails", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "working" })],
       agents: [withSteer],
@@ -165,7 +165,7 @@ describe("the send and stop buttons", () => {
     expect(button("Send now")).toBeNull();
     await user.type(field(), "Hi");
     const steer = button("Send now")!;
-    expect(steer.compareDocumentPosition(button("Stop")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+    expect(button("Stop")!.compareDocumentPosition(steer) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
     expect(screen.queryByText("Enter", { selector: "kbd" })).toBeNull();
@@ -200,6 +200,20 @@ describe("the send and stop buttons", () => {
     await user.click(button("Stop")!);
     const line = await screen.findByText(appFailures.not_connected);
     expect(line.closest('[aria-live="polite"]')).not.toBeNull();
+  });
+
+  test("what waits to be sent and every notice lie as rows on top of the box", async () => {
+    const { source } = startApp({
+      sessions: [session("a", { worktree: { branch: "work", state: "removed" } })],
+    });
+    source.setQueue("a", [queueEntry("f1", "follow-up")]);
+    await openSession();
+    const queue = await screen.findByRole("list", { name: "Queued messages" });
+    const notice = screen.getByText(/worktree was removed/);
+    const rows = [notice, queue].map((element) => element.closest(".box-row"));
+    expect(rows).not.toContain(null);
+    expect(rows[0]!.parentElement).toBe(rows[1]!.parentElement);
+    expect(rows[1]!.parentElement!.contains(field())).toBe(true);
   });
 
   test("the palette hands focus to the opened composer, offers Stop the agent only while it works or needs you, and settings later returns focus to the row", async () => {

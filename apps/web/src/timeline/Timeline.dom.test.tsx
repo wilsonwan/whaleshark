@@ -47,7 +47,8 @@ import { initAppearance } from "../theme";
 import { errorLimit } from "./CompactionLine";
 import { type EditCall, EditCards, FileActivity } from "./EditCards";
 import { TimelineEntry } from "./Items";
-import { ReaderControls, useReader } from "./ReaderControls";
+import { ReaderItems, useReader } from "./ReaderControls";
+import { Menu } from "../ui/Menu";
 import { RequestLine } from "./RequestLine";
 import { Timeline } from "./Timeline";
 import type {
@@ -705,17 +706,24 @@ describe("the reader", () => {
 
   test("the display preference persists for its session", async () => {
     function Controls() {
-      return <ReaderControls {...useReader("reader-spec")} />;
+      return (
+        <Menu trigger={<button type="button">Menu</button>}>
+          <ReaderItems {...useReader("reader-spec")} />
+        </Menu>
+      );
     }
+    const choice = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Conversation display" }));
+      return screen.findByRole("menuitemradio", { name: "Full" });
+    };
     const view = render(<Controls />);
-    fireEvent.click(screen.getByRole("button", { name: "Conversation display" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Full" }));
+    const full = await choice();
+    expect(full.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(full);
     view.unmount();
     render(<Controls />);
-    fireEvent.click(screen.getByRole("button", { name: "Conversation display" }));
-    expect((await screen.findByRole("button", { name: "Full" })).getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+    expect((await choice()).getAttribute("aria-checked")).toBe("true");
   });
 
   test("recognizes only direct checks and shows their exit result", () => {

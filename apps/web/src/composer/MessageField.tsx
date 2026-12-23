@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { matchKey, maxMessageLength, type GitTarget } from "@whaleshark/protocol";
-import { ArrowUp, BookMarked, Clock, Paperclip, Plus, Quote, X } from "lucide-react";
+import { ArrowUp, BookMarked, Clock, Paperclip, Plus, Quote, Square, X } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -68,7 +68,7 @@ export function SendButton({
         disabled={disabled || !!reason || finishing}
         aria-description={reason}
         focusableWhenDisabled={!!reason}
-        className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition-colors not-data-disabled:hover:bg-accent-hover disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
+        className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition-colors not-data-disabled:hover:bg-accent-hover disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
       >
         {finishing ? <Clock aria-hidden /> : <ArrowUp aria-hidden />}
       </BaseButton>
@@ -76,8 +76,22 @@ export function SendButton({
   );
 }
 
+/** Takes the place of the send button while there is something to stop and nothing to send. */
+export function StopButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Tooltip content={label}>
+      <BaseButton
+        aria-label={label}
+        onClick={onClick}
+        className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-(--bg-sheet) transition-opacity hover:opacity-85"
+      >
+        <Square aria-hidden className="size-3 fill-current" />
+      </BaseButton>
+    </Tooltip>
+  );
+}
+
 export function MessageField({
-  compact = false,
   agent,
   focusKey,
   draft,
@@ -89,12 +103,13 @@ export function MessageField({
   onAltArrowUp,
   placeholder,
   prediction,
+  menu,
+  menuKeepsFocus,
   action,
   readOnly,
   offline,
   fieldRef,
 }: {
-  compact?: boolean;
   agent?: string;
   focusKey: string;
   draft: Draft;
@@ -109,6 +124,11 @@ export function MessageField({
   placeholder: string;
   /** A suggested message, shown while the field is empty, that Tab or Right arrow puts in it. */
   prediction?: { text: string; accept: () => void; dismiss: () => void };
+  /** More items for the menu behind the plus. */
+  menu?: ReactNode;
+  /** Whether the plus takes the focus back when its menu closes. It does by default. */
+  menuKeepsFocus?: () => boolean;
+  /** What the right end of the row below the text holds. */
   action: ReactNode;
   readOnly?: boolean;
   /** Why nothing can go to the server now. Text can still be written. */
@@ -248,7 +268,7 @@ export function MessageField({
     <div className="flex flex-col gap-1.5">
       {suggestions.list}
       <div
-        className={`flex min-h-10 flex-col gap-1 border bg-fill py-1.5 pr-1.5 ${compact ? "focus-within:composer-surface rounded-card pl-1.5" : "rounded-card pl-3"} ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
+        className={`focus-within:composer-surface flex flex-col gap-1 rounded-sheet border bg-fill p-1.5 ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
@@ -267,7 +287,7 @@ export function MessageField({
           add(event.dataTransfer.files);
         }}
       >
-        {dragging && <span className="text-small text-accent">Drop to attach</span>}
+        {dragging && <span className="px-2 text-small text-accent">Drop to attach</span>}
         {quote && (
           <div
             className="flex min-w-0 items-start gap-2 rounded-card bg-fill px-2 py-1 text-small text-muted"
@@ -297,7 +317,64 @@ export function MessageField({
             field.current?.focus();
           }}
         />
-        <div className="flex items-end gap-2">
+        <div className="relative flex min-w-0 px-2 pt-1">
+          <textarea
+            ref={ref}
+            aria-label="Message"
+            placeholder={predicted ? "" : placeholder}
+            aria-description={
+              predicted ? `Suggested: ${predicted.text}. Tab puts it here.` : undefined
+            }
+            rows={1}
+            value={value}
+            readOnly={readOnly}
+            maxLength={maxMessageLength * 2}
+            {...suggestions.props}
+            onPaste={(event) => {
+              if (event.clipboardData.files.length) {
+                event.preventDefault();
+                add(event.clipboardData.files);
+                return;
+              }
+              const text = event.clipboardData.getData("text/plain");
+              const match = matchKey(text);
+              if (!match || project === undefined || readOnly) return;
+              event.preventDefault();
+              const element = event.currentTarget;
+              setPastedKey({
+                match,
+                project,
+                text,
+                start: element.selectionStart,
+                end: element.selectionEnd,
+              });
+            }}
+            onKeyDown={onKeyDown}
+            className="max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-prose text-primary outline-none placeholder:text-subtle"
+          />
+          {predicted && (
+            <div
+              data-testid="prediction"
+              className="pointer-events-none absolute inset-x-2 top-1 flex items-center gap-2 py-1 text-prose text-subtle"
+            >
+              <span className="min-w-0 truncate">
+                <Revealed text={predicted.text} />
+              </span>
+              <BaseButton
+                aria-label="Use the suggestion"
+                className="pointer-events-auto flex shrink-0 cursor-pointer items-center"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  predicted.accept();
+                  field.current?.focus();
+                }}
+              >
+                <KeyHint>Tab</KeyHint>
+              </BaseButton>
+            </div>
+          )}
+        </div>
+        <div className="flex min-w-0 items-center gap-1">
           {canAttach && (
             <input
               hidden
@@ -313,6 +390,7 @@ export function MessageField({
             />
           )}
           <Menu
+            finalFocus={menuKeepsFocus}
             trigger={
               <IconButton
                 label={canAttach ? "Add files, images or a saved prompt" : "Add a saved prompt"}
@@ -333,6 +411,7 @@ export function MessageField({
             <MenuItem icon={<BookMarked />} onClick={() => setPrompts(true)}>
               Saved prompts
             </MenuItem>
+            {menu}
           </Menu>
           <SavedPrompts open={prompts} onOpenChange={setPrompts} />
           <KeyDialog
@@ -341,64 +420,7 @@ export function MessageField({
             stored={(name) => insertPasted("$" + name)}
             cancel={() => setPastedKey(null)}
           />
-          <div className="relative flex min-w-0 flex-1">
-            <textarea
-              ref={ref}
-              aria-label="Message"
-              placeholder={predicted ? "" : placeholder}
-              aria-description={
-                predicted ? `Suggested: ${predicted.text}. Tab puts it here.` : undefined
-              }
-              rows={1}
-              value={value}
-              readOnly={readOnly}
-              maxLength={maxMessageLength * 2}
-              {...suggestions.props}
-              onPaste={(event) => {
-                if (event.clipboardData.files.length) {
-                  event.preventDefault();
-                  add(event.clipboardData.files);
-                  return;
-                }
-                const text = event.clipboardData.getData("text/plain");
-                const match = matchKey(text);
-                if (!match || project === undefined || readOnly) return;
-                event.preventDefault();
-                const element = event.currentTarget;
-                setPastedKey({
-                  match,
-                  project,
-                  text,
-                  start: element.selectionStart,
-                  end: element.selectionEnd,
-                });
-              }}
-              onKeyDown={onKeyDown}
-              className="max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-prose text-primary outline-none placeholder:text-subtle"
-            />
-            {predicted && (
-              <div
-                data-testid="prediction"
-                className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 py-1 text-prose text-subtle"
-              >
-                <span className="min-w-0 truncate">
-                  <Revealed text={predicted.text} />
-                </span>
-                <BaseButton
-                  aria-label="Use the suggestion"
-                  className="pointer-events-auto flex shrink-0 cursor-pointer items-center"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    predicted.accept();
-                    field.current?.focus();
-                  }}
-                >
-                  <KeyHint>Tab</KeyHint>
-                </BaseButton>
-              </div>
-            )}
-          </div>
-          {action}
+          <div className="ml-auto flex min-w-0 items-center gap-1">{action}</div>
         </div>
       </div>
       <div aria-live="polite" aria-relevant="additions" className="sr-only">

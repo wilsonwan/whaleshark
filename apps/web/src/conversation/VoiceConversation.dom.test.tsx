@@ -124,7 +124,13 @@ async function setup({
 
 const panel = () => screen.getByRole("region", { name: "Voice conversation" });
 const phase = () => panel().getAttribute("data-phase");
-const conversationButton = () => screen.findByRole("button", { name: "Voice conversation" });
+const plus = () => screen.getByRole("button", { name: /^Add .*saved prompt$/ });
+const conversationItem = async () => {
+  await act(async () => {
+    fireEvent.click(plus());
+  });
+  return screen.findByRole("menuitem", { name: "Voice conversation" });
+};
 
 function scrollable(region: HTMLElement) {
   let top = 0;
@@ -152,12 +158,8 @@ test("a conversation sends what is said, takes the timeline to its end, reads th
   fireEvent.scroll(region);
   expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
 
-  await conversationButton();
-  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "typed" } });
-  expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
-  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "" } });
   await act(async () => {
-    fireEvent.click(await conversationButton());
+    fireEvent.click(await conversationItem());
   });
   await waitFor(() => expect(phase()).toBe("listening"));
   expect(start.mock.calls[0]![4]).toBe(true);
@@ -186,7 +188,7 @@ test("a conversation sends what is said, takes the timeline to its end, reads th
 
   start.mockClear();
   stop.mockClear();
-  await user.click(await conversationButton());
+  await user.click(await conversationItem());
   await waitFor(() => expect(phase()).toBe("listening"));
   expect(panel().contains(document.activeElement)).toBe(true);
   await act(async () => {
@@ -212,21 +214,20 @@ test("a conversation sends what is said, takes the timeline to its end, reads th
 
 test("leaving the session ends the conversation and closes the microphone", async () => {
   const { stop, user } = await setup();
-  await user.click(await conversationButton());
+  await user.click(await conversationItem());
   await waitFor(() => expect(phase()).toBe("listening"));
   await user.click(screen.getByRole("button", { name: /New session/ }));
   await waitFor(() => expect(stop).toHaveBeenCalled());
   await openSession("a");
   expect(await within(panel()).findByText(leftNote)).toBeTruthy();
   await user.click(within(panel()).getByRole("button", { name: "Close" }));
-  expect(await conversationButton()).toBeTruthy();
+  expect(await conversationItem()).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
 });
 
-test("without a dictation model, the button opens Dictation, says why, focuses getting the model, and its tooltip stays hidden when focus comes back", async () => {
+test("without a dictation model, its menu item opens Dictation, says why, focuses getting the model, and focus comes back", async () => {
   const { user } = await setup({ model: "absent" });
-  const button = await conversationButton();
-  await user.click(button);
+  await user.click(await conversationItem());
   expect(getOverlays().settings).toBe("dictation");
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
   const page = await screen.findByRole("dialog", { name: "Dictation" });
@@ -237,15 +238,13 @@ test("without a dictation model, the button opens Dictation, says why, focuses g
     expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Download /),
   );
   await user.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(button));
-  await act(async () => {});
-  expect(document.querySelector(".floating-layer")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(plus()));
 });
 
-test("without a voice, the button leads to the Read aloud settings", async () => {
+test("without a voice, its menu item leads to the Read aloud settings", async () => {
   vi.stubGlobal("speechSynthesis", undefined);
   const { user } = await setup();
-  await user.click(await conversationButton());
+  await user.click(await conversationItem());
   expect(getOverlays().settings).toBe("read-aloud");
 });
 
