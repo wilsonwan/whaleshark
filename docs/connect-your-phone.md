@@ -15,6 +15,10 @@ network, or both must use [Tailscale](connect-a-computer.md#from-outside-your-ho
 
 ## 1. Add the computer
 
+**From your list**, when the phone is connected to one of your computers already: open **Settings**, then
+**Connections**, and press **Connect** next to the other one. See
+[Your computers on every device](your-computers-everywhere.md).
+
 **With a code**, when you also have the desktop app and it is connected to that computer:
 
 1. In the desktop app, open **Settings**, then **Connections**, and press **Add a phone** at that

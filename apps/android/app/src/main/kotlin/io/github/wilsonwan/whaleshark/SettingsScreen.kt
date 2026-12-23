@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -17,9 +18,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.computers.OtherComputers
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** A page of Settings, or a place in the side sheet that only search shows here. */
@@ -227,11 +230,38 @@ internal fun ConnectionsPage(
     dialogs: ServerDialogs,
     back: (() -> Unit)?,
     actions: ConnectionActions,
+    others: OtherComputers?,
+    shell: Shell,
+    byHand: (ListedComputer) -> Unit,
 ) {
+    var asksFor by remember { mutableStateOf<List<ListedComputer>?>(null) }
+    val attempt = others?.connecting?.collectAsState()?.value
+    fun connect(computers: List<ListedComputer>) {
+        if (shell.needsPermission(computers.flatMap { it.reachedAt() })) asksFor = computers
+        else others?.connect(computers)
+    }
+    if (others != null && attempt != null)
+        return ConnectPage(
+            attempt,
+            ::connect,
+            {
+                others.stop()
+                byHand(it)
+            },
+            others::stop,
+        )
+    asksFor?.let {
+        AskForLocalNetwork {
+            asksFor = null
+            shell.refreshPermission()
+            others?.connect(it)
+        }
+    }
     Page("Connections", back, Modifier.testTag("connections")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             if (sources.isEmpty()) Quiet(LineIcons.server, "No connections yet.")
             ConnectionRows(sources, machines, dialogs, actions)
+            others?.let { YourOtherComputers(it, ::connect) }
             ShareSwitch()
         }
     }

@@ -18,6 +18,10 @@ import kotlinx.serialization.json.jsonPrimitive
 const val MAX_KNOWN_HOSTS_BYTES = 256 * 1024
 
 private const val MAX_ADDRESS_KEY_LENGTH = 512
+private const val MAX_REMEMBERED = 64
+
+/** No id of a connection holds a slash. */
+private const val REMEMBERED = "computer/"
 
 /**
  * The host keys the app trusts, by connection id and address, in one file in [folder]. A file over
@@ -69,6 +73,27 @@ class KnownHosts(private val folder: File) {
             save(hosts)
         }
     }
+
+    /**
+     * Keeps [keys] for the [computer] itself, for after its connection is gone. The store holds the
+     * last [MAX_REMEMBERED] computers.
+     */
+    fun remember(computer: String, keys: Map<Address, HostKey>) {
+        if (keys.isEmpty()) return
+        synchronized(lock) {
+            val hosts = load()
+            val id = REMEMBERED + computer
+            hosts.remove(id)
+            hosts[id] = keys.mapKeysTo(linkedMapOf()) { (address, _) -> key(address) }
+            val computers = hosts.keys.filter { it.startsWith(REMEMBERED) }
+            hosts -= computers.dropLast(MAX_REMEMBERED).toSet()
+            save(hosts)
+        }
+    }
+
+    /** The keys that this phone knew for [computer] by a connection of its own. */
+    fun remembered(computer: String): Set<HostKey> =
+        synchronized(lock) { load()[REMEMBERED + computer]?.values?.toSet().orEmpty() }
 
     private fun key(address: Address) = address.toString().lowercase(Locale.ROOT)
 

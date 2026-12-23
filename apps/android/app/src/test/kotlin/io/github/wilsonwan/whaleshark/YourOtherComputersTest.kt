@@ -1,0 +1,413 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.PhoneKey
+import io.github.wilsonwan.whaleshark.connection.SignInResult
+import io.github.wilsonwan.whaleshark.protocol.Access
+import io.github.wilsonwan.whaleshark.protocol.AccessOpening
+import io.github.wilsonwan.whaleshark.protocol.Computers
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.ListedAddress
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.protocol.ListedKey
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private const val LATHE = "11111111-1111-4111-8111-111111111111"
+private const val KILN = "22222222-2222-4222-8222-222222222222"
+private const val PRESS = "33333333-3333-4333-8333-333333333333"
+private val request = "a".repeat(32)
+private val kilnAddress = Address("kiln.example", 22)
+
+class YourOtherComputersTest : ShellFixture() {
+    private val signIns = AtomicInteger()
+    private val otherKey = HostKey("ssh-ed25519", PhoneKey(ByteArray(32) { 9 }).blob)
+
+    private fun listed(
+        id: String,
+        name: String,
+        key: HostKey = app.offered,
+        closed: String? = null,
+    ) =
+        ListedComputer(
+            id,
+            name,
+            "laptop",
+            "ada",
+            if (closed == null) listOf(ListedAddress("${name.lowercase()}.example", 22))
+            else emptyList(),
+            listOf(ListedKey(key.type, Base64.getEncoder().encodeToString(key.blob))),
+            closed,
+        )
+
+    private fun machine(id: String, name: String) = buildJsonObject {
+        put("id", "server")
+        put("seq", 5)
+        put("kind", "machine")
+        putJsonObject("data") {
+            put("name", name)
+            put("hostName", name.lowercase())
+            put("icon", "")
+            put("serverId", id)
+        }
+    }
+
+    /** A phone that is connected to Lathe, and has [others] on its list. */
+    private suspend fun TestScope.open(vararg others: ListedComputer): FakeMachine {
+        app.signIn = {
+            signIns.incrementAndGet()
+            SignInResult.Success
+        }
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), machine(LATHE, "Lathe")))
+        fake.features += Computers.FEATURE
+        fake.answers("computers.subscribe") {
+            buildJsonObject { put("computer", listed(LATHE, "Lathe").json()) }
+        }
+        fake.answers("access.subscribe") { buildJsonObject { putJsonArray("requests") {} } }
+        fake.answers("access.ask") { buildJsonObject { put("request", request) } }
+        for (method in listOf("access.open", "access.cancel", "access.offer", "access.answer")) {
+            fake.answers(method) { JsonObject(emptyMap()) }
+        }
+        fake.connect()
+        val kiln = FakeMachine(backgroundScope, listOf(machine(KILN, "Kiln")))
+        kiln.connect()
+        supply(kiln)
+        val atKiln = app.sessions!!
+        supply(fake)
+        val atLathe = app.sessions!!
+        app.sessions = { connection, project ->
+            (if (connection.entry.id == "m") atLathe else atKiln)(connection, project)
+        }
+        openSavedMachine()
+        flush()
+        compose.runOnIdle { for (one in others) app.shared.computers.saw(one) }
+        openSettings("connections")
+        awaitSent(fake, "access.subscribe")
+        return fake
+    }
+
+    /** The phone's key and what it knows are read off the main thread. */
+    private fun TestScope.awaitNode(matcher: SemanticsMatcher) =
+        compose.waitUntil(10000) {
+            flush()
+            compose.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+
+    private fun TestScope.awaitSent(fake: FakeMachine, method: String) =
+        compose.waitUntil(10000) {
+            flush()
+            fake.sent(method).isNotEmpty()
+        }
+
+    private fun FakeMachine.sent(method: String) =
+        calls.filter { it.method == method }.map { it.params.jsonObject }
+
+    /** Another device takes part, and [answer] is what its person is said to have pressed. */
+    private suspend fun TestScope.shows(fake: FakeMachine): String {
+        awaitSent(fake, "access.ask")
+        flush()
+        val value = Access.random()
+        fake.emit(
+            Event(
+                Access.OFFERED,
+                buildJsonObject {
+                    put("request", request)
+                    put("value", value)
+                },
+            )
+        )
+        awaitNode(hasTestTag("let-in-number"))
+        return compose
+            .onNodeWithTag("let-in-number", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .single()
+            .text
+    }
+
+    private suspend fun TestScope.letsIn(fake: FakeMachine, vararg ids: String) {
+        fake.emit(
+            Event(
+                Access.ENDED,
+                buildJsonObject {
+                    put("request", request)
+                    put("letIn", true)
+                    putJsonArray("done") { ids.forEach(::add) }
+                    putJsonArray("problems") {}
+                },
+            )
+        )
+        flush()
+    }
+
+    private fun saved() = shell.machines.value!!.map { it.name }
+
+    private fun awaitSaved(name: String) =
+        compose.waitUntil(10000) {
+            compose.waitForIdle()
+            name in saved()
+        }
+
+    private fun pinOf(name: String): HostKey? {
+        val entry = shell.machines.value!!.single { it.name == name }.entry
+        return app.engine.knownHosts.find(entry.id, entry.addresses.first())
+    }
+
+    @Test
+    fun theOthersAreListedWithWhatCanBeDone() = runTest {
+        open(
+            listed(KILN, "Kiln"),
+            listed(PRESS, "Press", closed = "It has no SSH server running."),
+        )
+        compose.onNodeWithText("Your other computers").performScrollTo().assertIsDisplayed()
+        tag("connect-$KILN").assertExists()
+        tag("connect-$PRESS").assertDoesNotExist()
+        tag("connect-all").assertDoesNotExist()
+        compose.onNodeWithText("It has no SSH server running.").assertExists()
+        assertControls()
+        tag("more-$KILN").performScrollTo().performClick()
+        tap("hide-computer")
+        tag("listed-$KILN").assertDoesNotExist()
+        tag("more-$PRESS").performScrollTo().performClick()
+        tap("forget-computer")
+        tap("confirm")
+        tag("other-computers").assertDoesNotExist()
+        assertEquals(0, signIns.get())
+    }
+
+    @Test
+    fun nothingIsTrustedOrTriedBeforeThePersonComparedTheNumber() = runTest {
+        val fake = open(listed(KILN, "Kiln"))
+        tag("connect-$KILN").performScrollTo().performClick()
+        awaitNode(hasText("Open Whaleshark on a device that is connected to Kiln"))
+        val number = shows(fake)
+        letsIn(fake, KILN)
+        compose.onNodeWithText("Does the other device show $number too?").assertExists()
+        assertEquals(0, signIns.get())
+        compose.mainClock.advanceTimeBy(2 * ANSWER_DELAY)
+        tag("other-number").performScrollTo().performClick()
+        flush()
+        compose
+            .onNodeWithText("remove this phone from Kiln, under Phones", substring = true)
+            .assertExists()
+        assertEquals(0, signIns.get())
+        assertEquals(emptySet<HostKey>(), app.engine.knownHosts.remembered(KILN))
+        assertEquals(listOf("Lathe"), saved())
+        tag("connect-stop").performScrollTo().performClick()
+        tag("listed-$KILN").assertExists()
+    }
+
+    @Test
+    fun theSameNumberConnectsAndPins() = runTest {
+        val fake = open(listed(KILN, "Kiln"))
+        tag("connect-$KILN").performScrollTo().performClick()
+        flush()
+        shows(fake)
+        compose.mainClock.autoAdvance = false
+        letsIn(fake, KILN)
+        compose.mainClock.advanceTimeBy(ANSWER_DELAY / 2)
+        tag("same-number").performScrollTo().performClick()
+        compose.mainClock.autoAdvance = true
+        flush()
+        assertEquals("a touch that came too early", 0, signIns.get())
+        compose.mainClock.advanceTimeBy(2 * ANSWER_DELAY)
+        tag("same-number").performClick()
+        awaitSaved("Kiln")
+        assertEquals(app.offered, pinOf("Kiln"))
+        assertTrue(signIns.get() >= 1)
+        awaitTag("connections")
+        tag("connect-listed").assertDoesNotExist()
+        tag("listed-$KILN").assertDoesNotExist()
+    }
+
+    @Test
+    fun anotherComputerOfTheSameNameIsStillMissing() = runTest {
+        val fake = open(listed(KILN, "Kiln"), listed(PRESS, "Kiln"))
+        tag("connect-all").performScrollTo().performClick()
+        shows(fake)
+        letsIn(fake, KILN)
+        compose.mainClock.advanceTimeBy(2 * ANSWER_DELAY)
+        tag("same-number").performScrollTo().performClick()
+        awaitNode(hasTestTag("connect-again"))
+        compose.onNodeWithText("Kiln is connected.").assertExists()
+        compose
+            .onNodeWithText("The device that answered is not connected to Kiln.", substring = true)
+            .assertExists()
+        tag("connect-again").performScrollTo().performClick()
+        compose.waitUntil(10000) {
+            flush()
+            fake.sent("access.ask").size == 2
+        }
+        val asked = fake.sent("access.ask").last().getValue("computers").jsonArray
+        assertEquals(listOf(JsonPrimitive(PRESS)), asked.toList())
+    }
+
+    @Test
+    fun aComputerThatWasNotAskedForIsLeftAlone() = runTest {
+        val fake = open(listed(KILN, "Kiln"), listed(PRESS, "Press"))
+        tag("connect-$KILN").performScrollTo().performClick()
+        flush()
+        shows(fake)
+        letsIn(fake, PRESS)
+        tag("same-number").assertDoesNotExist()
+        compose
+            .onNodeWithText("The device that answered is not connected to Kiln.", substring = true)
+            .assertExists()
+        assertEquals(0, signIns.get())
+        assertEquals(listOf("Lathe"), saved())
+    }
+
+    @Test
+    fun aRemovedComputerIsBackOnTheListAndConnectsWithoutAQuestion() = runTest {
+        val kiln = listed(KILN, "Kiln")
+        val fake = open(kiln)
+        app.scope.launch { shell.takeIn(kiln, mapOf(kilnAddress to app.offered)) }
+        awaitSaved("Kiln")
+        compose.waitUntil(10000) {
+            flush()
+            compose.onAllNodesWithTag("listed-$KILN").fetchSemanticsNodes().isEmpty()
+        }
+        val entry = shell.machines.value!!.single { it.name == "Kiln" }.entry
+        app.scope.launch { shell.edit(entry, null, emptyMap()) }
+        compose.waitUntil(10000) {
+            flush()
+            compose.onAllNodesWithTag("connect-$KILN").fetchSemanticsNodes().isNotEmpty()
+        }
+        tag("connect-$KILN").performScrollTo().performClick()
+        awaitSaved("Kiln")
+        flush()
+        assertEquals(app.offered, pinOf("Kiln"))
+        assertEquals(emptyList<Any>(), fake.sent("access.ask"))
+        tag("connections").assertIsDisplayed()
+    }
+
+    @Test
+    fun aChangedKeyOnTheListIsNotTheOneThePhoneKnows() = runTest {
+        val fake = open(listed(KILN, "Kiln", otherKey))
+        app.engine.knownHosts.remember(KILN, mapOf(kilnAddress to app.offered))
+        tag("connect-$KILN").performScrollTo().performClick()
+        awaitSent(fake, "access.ask")
+        assertEquals(0, signIns.get())
+        assertEquals(setOf(app.offered), app.engine.knownHosts.remembered(KILN))
+    }
+
+    private fun TestScope.byHand(fake: FakeMachine) {
+        tag("connect-$KILN").performScrollTo().performClick()
+        awaitSent(fake, "access.ask")
+        tag("connect-by-hand").performScrollTo().performClick()
+        tag("user").assert(hasText("ada"))
+        tag("host0").assert(hasText("kiln.example"))
+        tag("save").performScrollTo().performClick()
+    }
+
+    @Test
+    fun byHandTheKeyIsComparedAsForAnyComputer() = runTest {
+        val fake = open(listed(KILN, "Kiln"))
+        byHand(fake)
+        awaitTag("trust")
+        assertEquals(1, fake.sent("access.cancel").size)
+        assertEquals(null, pinOf("Kiln"))
+        tap("trust")
+        compose.waitUntil(10000) { pinOf("Kiln") == app.offered }
+    }
+
+    @Test
+    fun byHandAnotherKeyThanTheListedOneEndsThere() = runTest {
+        val fake = open(listed(KILN, "Kiln", otherKey))
+        byHand(fake)
+        awaitTag("not-listed")
+        compose.onNodeWithText("This is not the Kiln on your list").assertExists()
+        tag("trust").assertDoesNotExist()
+        tap("not-listed")
+        assertEquals(0, signIns.get())
+        assertEquals(null, pinOf("Kiln"))
+    }
+
+    private suspend fun TestScope.asks(fake: FakeMachine): String {
+        val opening =
+            AccessOpening(
+                Access.random(),
+                Access.random(),
+                "Workbench",
+                listOf(AccessOpening.Asked(LATHE, listed(LATHE, "Lathe").hostKeys)),
+            )
+        var value = ""
+        fake.answers("access.agree") { params ->
+            value = params.getValue("value").jsonPrimitive.content
+            buildJsonObject { put("value", value) }
+        }
+        fake.answers("phones.letIn") { buildJsonObject { put("state", "let-in") } }
+        fun waiting(opened: Boolean) =
+            Event(
+                Access.CHANGED,
+                buildJsonObject {
+                    putJsonArray("requests") {
+                        addJsonObject {
+                            put("request", request)
+                            put("commitment", opening.commitment())
+                            putJsonArray("computers") { add(LATHE) }
+                            if (opened)
+                                put(
+                                    "opened",
+                                    buildJsonObject {
+                                        put("value", value)
+                                        put(
+                                            "opening",
+                                            Access.open(request, value, opening)
+                                                .params["opening"]!!,
+                                        )
+                                    },
+                                )
+                        }
+                    }
+                },
+            )
+        fake.emit(waiting(opened = false))
+        awaitSent(fake, "access.offer")
+        fake.emit(waiting(opened = true))
+        awaitNode(hasTestTag("access-card"))
+        return grouped(opening.number(value))
+    }
+
+    @Test
+    fun aDeviceThatAsksIsLetInOnlyByThePerson() = runTest {
+        val fake = open()
+        val number = asks(fake)
+        compose.onNodeWithText("Workbench wants to use Lathe").assertExists()
+        compose.onNodeWithText(number).assertExists()
+        assertEquals(emptyList<Any>(), fake.sent("phones.letIn"))
+        systemBack()
+        compose.mainClock.advanceTimeBy(2 * ANSWER_DELAY)
+        tag("access-let-in").performClick()
+        flush()
+        assertEquals(
+            "Workbench",
+            fake.sent("phones.letIn").single().getValue("name").jsonPrimitive.content,
+        )
+        assertEquals(JsonPrimitive(true), fake.sent("access.answer").single().getValue("letIn"))
+        tag("access-card").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRefusedDeviceGetsNothing() = runTest {
+        val fake = open()
+        asks(fake)
+        compose.mainClock.advanceTimeBy(2 * ANSWER_DELAY)
+        tag("access-refuse").performClick()
+        flush()
+        assertEquals(emptyList<Any>(), fake.sent("phones.letIn"))
+        assertEquals(JsonPrimitive(false), fake.sent("access.answer").single().getValue("letIn"))
+        tag("access-card").assertDoesNotExist()
+    }
+}

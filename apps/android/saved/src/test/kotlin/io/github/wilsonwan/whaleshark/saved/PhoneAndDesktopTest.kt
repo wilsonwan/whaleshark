@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -100,7 +101,7 @@ class PhoneAndDesktopTest {
             eventually(
                     "one set of values",
                     {
-                        listOf(storage.kept(), servers.onDesktop()) +
+                        listOf(storage.kept(), servers.ask("kept").jsonObject) +
                             computers.map { machine(it).kept() }
                     },
                 ) {
@@ -113,7 +114,7 @@ class PhoneAndDesktopTest {
         val thread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         thread.use {
             val scope = CoroutineScope(thread + SupervisorJob())
-            RealServers().use { servers ->
+            RealServers("android-settings.ts").use { servers ->
                 runBlocking {
                     withContext(thread) {
                         World(servers, scope).run {

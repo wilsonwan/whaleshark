@@ -5,8 +5,8 @@ address again, and you do not copy a key. There is no account for this and no se
 Your own apps and computers pass the list on, together with
 [your settings](same-settings-everywhere.md).
 
-It works in the desktop app. The phone app keeps the list and passes it on, and will show it in a later
-version.
+It works in the desktop app and in the phone app. Each can ask, and each can let another device in: two
+phones are enough, and so are two desktop apps.
 
 ## Connect to a computer from the list
 
@@ -29,8 +29,8 @@ Press **Let in** only if you asked for it yourself and the number is the same. A
 can do everything on that computer that you can.
 
 If the numbers differ, or the other device shows none, press **No, stop**. Nothing connects. If you
-pressed **Let in** already, open **Connections** on that device, find the first one under **Phones** and press
-**Remove**.
+pressed **Let in** already, open **Connections** in a desktop app that is connected to that computer,
+find the device under **Phones** and press **Remove**.
 
 A request ends after five minutes. Then press **Ask again**.
 
@@ -38,17 +38,20 @@ This device must be connected to at least one of your computers, because the req
 
 **Use the password instead** opens the form for [a connection by hand](connect-a-computer.md), with the
 address and user filled in. The app shows the fingerprint of the computer that answers. Compare it with
-the one on the computer itself, then press **Trust and connect** and type your password.
+the one on the computer itself, then press **Trust and connect** and type your password. If the
+computer shows another key than your list has for it, the app stops there.
 
 ## Take one off the list
+
+On the phone, press the three dots next to the computer.
 
 - **Hide** takes a computer away on this device only. It is back when you connect to it by hand.
 - **Forget everywhere** takes it off the list on all your devices. It comes back when one of them
   connects to it again.
 - When you remove a connection, the computer goes back to **Your other computers**.
 
-None of these takes away access. To do that, open **Connections** on a device that is connected to the
-computer, find the device under **Phones**, and press **Remove**.
+None of these takes away access. To do that, open **Connections** in a desktop app that is connected to
+the computer, find the device under **Phones**, and press **Remove**.
 
 ## When there is no Connect
 
@@ -80,7 +83,8 @@ keys. It has no password and no private key.
 
 To ask for access, the desktop app makes a key of its own. The private half stays in the app's data
 folder. The app does not change your `~/.ssh` folder, and connections that you made by hand go on
-using your own keys.
+using your own keys. The phone app uses the key it always has, which you see in **Settings**, then
+**Phone key**.
 
 To keep a device apart, switch off **Same settings on all my devices** in **Settings**, then
 **General**. It then neither shows the list nor adds to it.

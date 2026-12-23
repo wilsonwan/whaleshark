@@ -72,8 +72,8 @@ private fun Fields.percent(): Int {
     return percent.toInt()
 }
 
-private fun Fields.matching(key: String, form: Regex) =
-    text(key, 300).also { if (!form.matches(it)) invalid(at(key), "unexpected form") }
+internal fun Fields.matching(key: String, form: Regex, max: Int = 300) =
+    text(key, max).also { if (!form.matches(it)) invalid(at(key), "unexpected form") }
 
 /** Starts GitHub's sign-in with a one-time code. [git] also gives Git the account. */
 fun signInToGitHub(git: Boolean) =

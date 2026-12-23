@@ -118,7 +118,10 @@ class PairingTest {
         assertEquals("a", Form(base.entry("id")).name)
         assertTrue(base.copy(name = "😀".repeat(64), user = "a".repeat(32)).valid)
         for (name in listOf(" ", "a\nb", "a".repeat(65))) assertFalse(base.copy(name = name).valid)
-        for (user in listOf("", "a".repeat(33), "0", "-x", "Root", "a b")) assertEquals(
+        for (user in listOf("0", "Root", "sam@example.com", "a".repeat(64))) assertTrue(
+            base.copy(user = user).valid
+        )
+        for (user in listOf("", "a".repeat(65), "-x", "a b")) assertEquals(
             "user",
             base.copy(user = user).error()?.field,
         )

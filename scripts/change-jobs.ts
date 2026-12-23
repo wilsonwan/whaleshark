@@ -122,8 +122,10 @@ function affectsAndroid(path: string) {
     path.startsWith("scripts/android-") ||
     path.startsWith("scripts/licences/") ||
     path === "apps/web/src/licences/list.ts" ||
-    /^apps\/(?:web|server)\/src\/saved-settings\//.test(path) ||
-    /^tests\/(?:android-settings|saved-settings-app|desktop-support)/.test(path) ||
+    /^apps\/(?:web|server)\/src\/(?:saved-settings|other-computers)\//.test(path) ||
+    /^tests\/(?:android-settings|android-computers|phone-commands|person-computers|saved-settings-app|desktop-support)/.test(
+      path,
+    ) ||
     androidInputs.has(path)
   );
 }

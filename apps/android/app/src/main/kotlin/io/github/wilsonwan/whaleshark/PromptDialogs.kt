@@ -13,11 +13,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.core.net.toUri
+import io.github.wilsonwan.whaleshark.connection.HostKeyQuestion
 import io.github.wilsonwan.whaleshark.connection.SignInQuestion
 import io.github.wilsonwan.whaleshark.connection.findTailscaleLink
 
 @Composable
-internal fun PromptDialogs(queue: PromptQueue) {
+internal fun PromptDialogs(
+    queue: PromptQueue,
+    /** The fingerprints that the list has for a connection, or none. */
+    expected: (connection: String) -> Set<String> = { emptySet() },
+) {
     val pending by queue.pending.collectAsState()
     val prompt = pending.firstOrNull() ?: return
     CoverConversation()
@@ -25,28 +30,11 @@ internal fun PromptDialogs(queue: PromptQueue) {
         when (prompt) {
             is Prompt.Trust -> {
                 val question = prompt.question
+                val listed = expected(question.connectionId)
                 val cancel: () -> Unit = { prompt.reply.complete(false) }
-                AlertDialog(
-                    onDismissRequest = cancel,
-                    title = { Text(question.connectionName) },
-                    text = {
-                        Text(
-                            "This is the first connection to ${question.address.host}. Check that this fingerprint matches the one on ${question.connectionName} before you trust it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}" +
-                                hostKeyFile(question.keyType)
-                                    ?.let {
-                                        "\n\nTo see it there, run this in a terminal:\nssh-keygen -lf $it"
-                                    }
-                                    .orEmpty(),
-                            Modifier.verticalScroll(rememberScrollState()),
-                        )
-                    },
-                    confirmButton = {
-                        Action("Trust and connect", "trust", look = Look.FILLED) {
-                            prompt.reply.complete(true)
-                        }
-                    },
-                    dismissButton = { Action("Cancel", "cancel", onClick = cancel) },
-                )
+                if (listed.isEmpty() || question.fingerprint in listed)
+                    TrustDialog(question, cancel) { prompt.reply.complete(true) }
+                else OtherComputerDialog(question, cancel)
             }
             is Prompt.LetIn -> {
                 val question = prompt.question
@@ -118,6 +106,47 @@ internal fun PromptDialogs(queue: PromptQueue) {
             }
         }
     }
+}
+
+@Composable
+private fun TrustDialog(question: HostKeyQuestion, cancel: () -> Unit, trust: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text(question.connectionName) },
+        text = {
+            Text(
+                "This is the first connection to ${question.address.host}. Check that this fingerprint matches the one on ${question.connectionName} before you trust it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}" +
+                    hostKeyFile(question.keyType)
+                        ?.let {
+                            "\n\nTo see it there, run this in a terminal:\nssh-keygen -lf $it"
+                        }
+                        .orEmpty(),
+                Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = {
+            Action("Trust and connect", "trust", look = Look.FILLED) {
+                trust()
+            }
+        },
+        dismissButton = { Action("Cancel", "cancel", onClick = cancel) },
+    )
+}
+
+@Composable
+private fun OtherComputerDialog(question: HostKeyQuestion, close: () -> Unit) {
+    val name = question.connectionName
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("This is not the $name on your list") },
+        text = {
+            Text(
+                "The key that this computer shows at ${question.address.host} is not the one on your list for $name. Whaleshark does not connect to it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}",
+                Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = { Action("Close", "not-listed", onClick = close) },
+    )
 }
 
 /** Where OpenSSH keeps the host key of this type, or null for a type it has no usual file for. */

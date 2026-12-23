@@ -237,7 +237,7 @@ class LetInTest : ShellFixture() {
         val keys = shell.keys
         val phoneKey = runBlocking(Dispatchers.IO) { keys.getOrMake().publicKey }
         val number = phoneNumber(oneTimePublic, phoneKey)
-        tag("let-in-number").assertTextEquals("${number.take(3)} ${number.drop(3)}")
+        tag("let-in-number").assertTextEquals("${number.take(3)}\u00A0${number.drop(3)}")
         assertTrue(shell.machines.value!!.isEmpty())
         command.say("let-in")
         compose.waitUntil(10000) { shell.machines.value!!.isNotEmpty() }

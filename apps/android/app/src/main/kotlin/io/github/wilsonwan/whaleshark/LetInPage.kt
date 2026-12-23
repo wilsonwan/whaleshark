@@ -27,8 +27,6 @@ import io.github.wilsonwan.whaleshark.connection.UnreachableKind
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.pageTitle
 
-private const val NUMBER_GROUP = 3
-
 internal data class LetInWords(val title: String, val text: String)
 
 /** What the person sees at [step], and what to do when it went wrong. */
@@ -138,7 +136,7 @@ internal fun LetInPage(
                     style = pageTitle.copy(fontSize = 24.sp, lineHeight = 30.sp),
                     textAlign = TextAlign.Center,
                 )
-                if (step is LetInStep.Waiting) LetInNumber(step.number)
+                if (step is LetInStep.Waiting) PairNumber(step.number)
                 Text(
                     words.text,
                     Modifier.testTag("let-in-text"),
@@ -168,9 +166,9 @@ internal fun LetInPage(
 }
 
 @Composable
-private fun LetInNumber(number: String) {
+internal fun PairNumber(number: String) {
     Text(
-        number.chunked(NUMBER_GROUP).joinToString(" "),
+        grouped(number),
         Modifier.semantics { contentDescription = "Number ${number.toList().joinToString(" ")}" }
             .testTag("let-in-number"),
         style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
@@ -178,7 +176,7 @@ private fun LetInNumber(number: String) {
 }
 
 @Composable
-private fun AskForLocalNetwork(done: () -> Unit) {
+internal fun AskForLocalNetwork(done: () -> Unit) {
     val answered by rememberUpdatedState(done)
     val permission = rememberLauncherForActivityResult(RequestPermission()) { answered() }
     var asked by rememberSaveable { mutableStateOf(false) }

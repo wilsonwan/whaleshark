@@ -221,7 +221,7 @@ data class DirectoryChange(
 private const val MAX_PROMPT_SUGGESTION_LENGTH = 2000
 private const val MAX_SESSION_LINE_LENGTH = 160
 
-private val serverId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+internal val serverId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 internal val agentId = Regex("[a-z][a-z0-9]*")
 internal val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
 

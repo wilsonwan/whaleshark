@@ -67,7 +67,8 @@ class PromptDialogsTest {
                 "ssh-other" to null,
             )
         for ((type, file) in files) {
-            val question = HostKeyQuestion("studio", Address("work.example", 22), type, "SHA256:a")
+            val question =
+                HostKeyQuestion("a", "studio", Address("work.example", 22), type, "SHA256:a")
             compose.runOnUiThread {
                 queue.pending.value = listOf(Prompt.Trust(question, CompletableDeferred()))
             }

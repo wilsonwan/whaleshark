@@ -64,6 +64,7 @@ export const lucideIcons = {
   maximize2: "maximize-2",
   messagesSquare: "messages-square",
   mic: "mic",
+  monitorSmartphone: "monitor-smartphone",
   moon: "moon",
   panelLeftClose: "panel-left-close",
   panelLeftOpen: "panel-left-open",

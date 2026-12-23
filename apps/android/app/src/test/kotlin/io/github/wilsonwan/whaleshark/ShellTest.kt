@@ -459,7 +459,7 @@ class ShellTest : ShellFixture() {
     fun anEmptyFieldShowsNoErrorUntilItIsEdited() {
         val error = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
         tap("add")
-        tag("user").assert(!error).performTextInput("Sam")
+        tag("user").assert(!error).performTextInput("sam smith")
         tag("user").assert(error).performTextClearance()
         tag("user").assert(error)
         tag("save").assertIsNotEnabled()

@@ -5,15 +5,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MAX_ADDRESSES
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -58,6 +62,11 @@ private fun Field(
 private fun warning(address: Address) =
     "Forget the host key of ${address.host}? Only do this if you know the key of the computer changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
 
+private fun removalText(machine: Machine?) =
+    if (machine?.serverId == null) "Remove ${machine?.name} and its saved host keys?"
+    else
+        "Remove ${machine.name} from this phone? This phone still remembers its host key, so that you can connect again."
+
 private sealed interface PastedCode {
     class Rejected(val message: String) : PastedCode
 
@@ -81,6 +90,29 @@ private fun pastedCode(text: String, saved: List<MachineEntry>): PastedCode {
     return PastedCode.StaysOnPage(code?.form ?: Form())
 }
 
+private fun ListedComputer.formByHand() = form(reachedAt().take(1))
+
+/** The form for the computer [id] of the person's list, whose key must be one on that list. */
+@Composable
+internal fun ListedForm(
+    id: String,
+    shell: Shell,
+    all: List<Machine>,
+    back: (() -> Unit)?,
+    open: (MachineEntry) -> Unit,
+) {
+    val app = LocalContext.current.applicationContext as WhalesharkApp
+    val entries by app.others.entries.collectAsState()
+    var found by retain { mutableStateOf<ListedComputer?>(null) }
+    val listed = found ?: entries.find { it.id == id }
+    SideEffect { found = listed }
+    if (listed != null) MachineForm(shell, all, null, back, open, listed = listed, onEdited = {})
+    else
+        Page("Add a connection", back) {
+            Quiet(LineIcons.server, "This computer is no longer on your list.")
+        }
+}
+
 @Composable
 internal fun MachineForm(
     shell: Shell,
@@ -89,6 +121,7 @@ internal fun MachineForm(
     back: (() -> Unit)?,
     open: (MachineEntry) -> Unit,
     scan: Boolean = false,
+    listed: ListedComputer? = null,
     onEdited: () -> Unit,
 ) {
     val old = machine?.entry
@@ -97,7 +130,9 @@ internal fun MachineForm(
     val full = adding && all.size >= MAX_MACHINES
     val scope = rememberCoroutineScope()
     var form by
-        rememberSaveable(stateSaver = formSaver) { mutableStateOf(old?.let(::Form) ?: Form()) }
+        rememberSaveable(stateSaver = formSaver) {
+            mutableStateOf(old?.let(::Form) ?: listed?.formByHand() ?: Form())
+        }
     var text by rememberSaveable { mutableStateOf("") }
     var rejected by rememberSaveable { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -165,7 +200,7 @@ internal fun MachineForm(
     }
     fun save(remove: Boolean = false, confirmed: Map<Address, HostKey> = emptyMap()) {
         if (old == null) {
-            shell.add(form, code?.pins.orEmpty())
+            shell.add(form, code?.pins.orEmpty(), listed = listed)
             return
         }
         val edited = if (remove) null else form
@@ -189,7 +224,11 @@ internal fun MachineForm(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (full) Text(FULL)
-            if (adding) {
+            if (listed != null)
+                Text(
+                    "The address of ${listed.name} comes from your list. Next, compare the fingerprint that it shows with the one on ${listed.name} itself."
+                )
+            if (adding && listed == null) {
                 Scanner(scanning, ::paste)
                 OutlinedTextField(
                     text,
@@ -311,7 +350,7 @@ internal fun MachineForm(
         null -> Unit
         "remove" ->
             Confirm(
-                "Remove ${machine?.name} and its saved host keys?",
+                removalText(machine),
                 "Remove connection",
                 close,
             ) {

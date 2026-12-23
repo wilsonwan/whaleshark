@@ -293,6 +293,13 @@ class FakeMachine(
 
     val savedSettings = ScriptedSavedSettings()
 
+    private val more = mutableMapOf<String, (JsonObject) -> JsonObject>()
+
+    /** Also answers [method], as a part of the server that no session needs. */
+    fun answers(method: String, answer: (params: JsonObject) -> JsonObject) {
+        more[method] = answer
+    }
+
     /** Gives the server the `saved-settings` feature. */
     fun keepsSettings() {
         features = features + SavedSettings.FEATURE
@@ -696,6 +703,9 @@ class FakeMachine(
         fun refused(code: String) =
             Reply.Failure(call.id, ReplyError(code, "Fake machine refused the call."))
         fun ok(result: JsonObject = JsonObject(emptyMap())) = Reply.Success(call.id, result)
+        more[call.method]?.let { answer ->
+            return ok(answer(params))
+        }
         links[id]?.let { linked ->
             val before = linked.revision
             linked.answer(call.method, params)?.let { answer ->

@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import {
   killStartedServers,
   removeIsolatedEnvironment,
@@ -7,20 +6,17 @@ import {
   temporaryFolder,
   type ServerProcess,
 } from "../apps/server/src/test-support";
+import { answerCommands, type Commands } from "./phone-commands";
 import { desktopApp } from "./saved-settings-app";
 
-/**
- * Runs real servers and one desktop app for a test of the phone. Each line of stdin is a JSON array
- * of a command and its arguments, and gets one line of stdout with its `value` or `error`. The end
- * of stdin ends everything it started.
- */
+/** Runs real servers and one desktop app for a test of the phone, until the end of stdin. */
 export async function answerPhoneTest(): Promise<void> {
   const folder = await temporaryFolder();
   const socketOf = (computer: string) => join(folder.path, computer, "server.sock");
   const desk = desktopApp(socketOf);
   const servers = new Map<string, ServerProcess>();
   const leaves = new Map<string, () => void>();
-  const commands: Record<string, (...args: never[]) => unknown> = {
+  const commands: Commands = {
     start: async (computer: string) => {
       servers.set(computer, await startListening(join(folder.path, computer)));
       return socketOf(computer);
@@ -38,16 +34,7 @@ export async function answerPhoneTest(): Promise<void> {
     inStep: (computer: string) => desk.sync.inStep(computer).state,
   };
   try {
-    for await (const line of createInterface({ input: process.stdin })) {
-      const [command, ...args] = JSON.parse(line) as [string, ...never[]];
-      let answer: object;
-      try {
-        answer = { value: (await commands[command]!(...args)) ?? null };
-      } catch (error) {
-        answer = { error: String(error) };
-      }
-      process.stdout.write(`${JSON.stringify(answer)}\n`);
-    }
+    await answerCommands(commands);
   } finally {
     desk.close();
     killStartedServers();
