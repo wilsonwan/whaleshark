@@ -1,5 +1,5 @@
 import { GripVertical } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { writeSavedSetting } from "../saved-settings/store";
 import { moveSidebarEntry, useSidebarEntries, type SidebarEntryId } from "../shell/sidebar-entries";
 import { sidebarEntryLooks } from "../shell/SidebarNavigation";
@@ -24,6 +24,22 @@ export function SidebarEntriesSetting() {
     const at = rows.findIndex((row) => y < row.getBoundingClientRect().bottom);
     return at === -1 ? rows.length - 1 : at;
   };
+  const follow = useEffectEvent((event: PointerEvent) => {
+    if (dragged) move(dragged, placeAt(event.clientY));
+  });
+  useEffect(() => {
+    if (!dragged) return;
+    const stop = () => drag(undefined);
+    const listen = (event: PointerEvent) => follow(event);
+    window.addEventListener("pointermove", listen);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+    return () => {
+      window.removeEventListener("pointermove", listen);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+  }, [dragged]);
   return (
     <SettingsRow
       name="At the top"
@@ -43,6 +59,7 @@ export function SidebarEntriesSetting() {
                   className={cx(
                     "flex h-8 items-center gap-2 rounded-row pr-3 pl-1.5",
                     dragged === id && "bg-control",
+                    dragged && "cursor-grabbing select-none",
                   )}
                 >
                   <IconButton
@@ -57,14 +74,8 @@ export function SidebarEntriesSetting() {
                       move(id, index + by);
                     }}
                     onPointerDown={(event) => {
-                      if (event.button !== 0) return;
-                      event.currentTarget.setPointerCapture(event.pointerId);
-                      drag(id);
+                      if (event.button === 0) drag(id);
                     }}
-                    onPointerMove={(event) => {
-                      if (dragged === id) move(id, placeAt(event.clientY));
-                    }}
-                    onLostPointerCapture={() => drag(undefined)}
                   />
                   <Icon aria-hidden className="size-4 shrink-0 stroke-[1.75] text-muted" />
                   <span className="min-w-0 flex-1 truncate">{name}</span>
