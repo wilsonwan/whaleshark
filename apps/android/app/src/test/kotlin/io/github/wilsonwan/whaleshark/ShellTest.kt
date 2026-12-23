@@ -817,7 +817,9 @@ class ShellTest : ShellFixture() {
     @Test
     fun lanRefusalKeepsTailnetConnectionAndBothPins() {
         tap("add")
+        compose.onNodeWithText(LAN_ASKED).assertDoesNotExist()
         tag("paste").performTextReplacement(EXAMPLE)
+        compose.onNodeWithText(LAN_ASKED).assertExists()
         tag("save").performScrollTo().performClick()
         compose.waitUntil(10000) { shadowOf(compose.activity).lastRequestedPermission != null }
         refuse(Manifest.permission.ACCESS_LOCAL_NETWORK)

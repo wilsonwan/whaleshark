@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val LAN_REFUSED =
-    "Whaleshark may not reach your local network. Allow it in the app's settings, or use the computer's tailnet address."
+    "Whaleshark may not reach computers on your network. In Android's settings for the app, open Permissions and allow Nearby devices. Or use the computer's Tailscale address."
 internal const val SAVE_FAILED =
     "Could not save the change. Check the host keys and available storage."
 internal const val DAMAGED = "The saved connections could not be read."
@@ -453,6 +453,9 @@ internal class Shell(
     fun refreshPermission() {
         if (machines.value != null) publish(entries)
     }
+
+    fun needsPermission(addresses: List<Address>) =
+        addresses.needPermission(Build.VERSION.SDK_INT, allowed())
 
     fun needsPermission(entry: MachineEntry) =
         entry.needsPermission(Build.VERSION.SDK_INT, allowed())

@@ -283,6 +283,23 @@ internal fun MachineForm(
             ) {
                 Text(if (adding) "Add" else "Save")
             }
+            if (adding) {
+                val addresses =
+                    form.endpoints.filter { it.validHost && it.validPort }.map(Endpoint::address)
+                val next =
+                    listOfNotNull(
+                        LAN_ASKED.takeIf { shell.needsPermission(addresses) },
+                        "If the computer needs a password, you type it next."
+                            .takeIf {
+                                code == null
+                            },
+                    )
+                for (line in next) Text(
+                    line,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             if (old != null)
                 Action("Remove connection", "remove", enabled = !busy, look = Look.DANGER) {
                     dialog = "remove"

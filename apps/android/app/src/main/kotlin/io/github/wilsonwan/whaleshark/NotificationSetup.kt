@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.ActivityNotFoundException
@@ -8,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -201,6 +204,10 @@ internal fun RefusalLine(watch: WatchOwner, open: (Refusal) -> Unit) {
 @Composable
 internal fun startNotices(activity: MainActivity): StartNotices? {
     val watch = activity.watch
+    val request =
+        rememberLauncherForActivityResult(remember { RequestPermission() }) {
+            activity.refreshNotifications()
+        }
     if (watch.setup == null) return null
     val state = activity.notifications
     return StartNotices(
@@ -208,7 +215,10 @@ internal fun startNotices(activity: MainActivity): StartNotices? {
         !state.granted && (watch.flags?.asked != true || state.rationale),
         state.exempt,
         state.samsung,
-        { watch.explain.value = true },
+        {
+            watch.requested()
+            request.launch(Manifest.permission.POST_NOTIFICATIONS)
+        },
         { SettingsPage.Battery.open(activity.packageName, activity.launchSettings) },
         { watch.updateSetup { copy(shown = true) } },
     )

@@ -278,8 +278,21 @@ internal fun ConnectionPage(
                     Text("Server version ${state.server.version.oneLine()}")
                 }
                 if (!connected && state !is MachineState.Connecting)
-                    Action("Connect", "connect", look = Look.FILLED, onClick = connect)
+                    Action(
+                        "Connect",
+                        "connect",
+                        look = if (offersServer) Look.OUTLINED else Look.FILLED,
+                        onClick = connect,
+                    )
                 if (offersServer) ServerCard(machine, panel, dialogs)
+                val start = LocalStart.current
+                if (connected && start.finished == false)
+                    Action(
+                        "Continue getting started",
+                        "continue-start",
+                        look = Look.FILLED,
+                        onClick = start::goOn,
+                    )
             }
             NavRow("Name and icon", "identify", LineIcons.pencil, onClick = identify)
             NavRow("Connection settings", "configure", LineIcons.settings) { open("edit") }
