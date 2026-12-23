@@ -10,6 +10,7 @@ import { agentButton, openPicker, pickerName } from "../test/composer-picker";
 import { project } from "../test/sessions";
 import { connectedState, fakeServer, liveSource, onLocal, result } from "../test/server";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { listAgents } from "../new-session";
 import { AgentsPage } from "./Agents";
 import { openAgentSettings } from "./open";
 import { sampleSetup } from "./mock";
@@ -290,6 +291,11 @@ test("an older server still shows states and a failed read can be retried", asyn
 });
 
 const missing: Agent = { ...target, state: "missing" };
+const asking: Agent = {
+  ...missing,
+  setup: { ...sampleSetup, install: { ...sampleSetup.install, unattended: undefined } },
+};
+
 async function begin(agent: Agent) {
   const context = await pageWith(agent);
   const { fake, user, run } = context;
@@ -305,7 +311,7 @@ async function begin(agent: Agent) {
 }
 
 test("a failed command shows its exit code and the check that follows, without offering Sign in", async () => {
-  const { fake, run } = await begin(missing);
+  const { fake, run } = await begin(asking);
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
   act(() =>
     fake.emit({
@@ -329,14 +335,14 @@ test("a failed command shows its exit code and the check that follows, without o
 });
 
 test("another connection can watch an install and sees only status for a sign-in", async () => {
-  const { user, fake, run, output } = await pageWith(missing);
+  const { user, fake, run, output } = await pageWith(asking);
   await act(async () =>
     fake.replyTo("agents.setupRuns", result({ runs: [{ ...run, text: "kept" }] })),
   );
   await user.click(button("Installing…"));
   output(" live");
   expect(screen.getByText("kept live")).toBeTruthy();
-  expect(button("Stop").disabled).toBe(false);
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   expect(screen.queryByLabelText("Type into Future")).toBeNull();
   await user.keyboard("{Escape}");
   act(() =>
@@ -362,88 +368,117 @@ test("another connection can watch an install and sees only status for a sign-in
   expect(fake.waiting()).toEqual([]);
 });
 
-const asking: Agent = {
-  ...missing,
-  setup: { ...sampleSetup, install: { ...sampleSetup.install, unattended: undefined } },
-};
+function changed(fake: Awaited<ReturnType<typeof pageWith>>["fake"], run: SetupRun) {
+  act(() =>
+    fake.emit({ kind: "event", connection: 1, name: "agents.setupChanged", data: { run } }),
+  );
+}
+const cancel = () => button("Cancel the install of Future");
+const details = () => screen.getByText("Details").closest("details")!;
 
-test("one press installs: no command, no Start and no field to type in", async () => {
-  const { user, fake, run, output } = await begin(missing);
-  expect(screen.queryByRole("dialog")).toBeNull();
+test("one press installs in the row, with the output only in the closed details, until the agent is there", async () => {
+  const { fake, run, output } = await begin(missing);
+  expect(screen.getByRole("status").textContent).toBe("Installing…");
+  expect(cancel().disabled).toBe(true);
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
   output("working");
-  const dialog = within(await screen.findByRole("dialog", { name: "Install Future" }));
-  expect(dialog.getByRole("region", { name: "Setup output" }).textContent).toBe("working");
-  expect(dialog.queryByRole("textbox")).toBeNull();
-  expect(dialog.queryByLabelText("Type into Future")).toBeNull();
-  expect(dialog.queryByText("sample install")).toBeNull();
-  expect(dialog.queryByRole("button", { name: "Start" })).toBeNull();
-  await user.click(button("Stop"));
-  expect(fake.requests[0]?.params).toEqual({ run: run.id });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(details().open).toBe(false);
+  expect(details().textContent).toContain("sample install");
+  expect(details().textContent).toContain("working");
+  expect(document.activeElement).toBe(cancel());
+  changed(fake, { ...run, state: "succeeded", check: "signed-out", ended: 9, exitCode: 0 });
+  expect(screen.getByRole("status").textContent).toBe("Installing…");
+  expect(cancel().disabled).toBe(true);
+  await act(async () => fake.replyTo("agents.list", result({ agents: [target] })));
+  expect(button("Sign in to Future")).toBeTruthy();
+  expect(screen.queryByText("Details")).toBeNull();
 });
 
-test("an install that failed says why and tries again with one press", async () => {
-  const { user, fake, run } = await begin(missing);
+test("Cancel stops an install, also one that another connection started", async () => {
+  const { user, fake, run } = await pageWith(missing);
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [run] })));
+  await user.click(cancel());
+  expect(fake.requests[0]?.params).toEqual({ run: run.id });
+  expect(screen.getByRole("status").textContent).toBe("Stopping…");
+  await act(async () => fake.replyTo("agents.setupStop", result({})));
+  changed(fake, { ...run, state: "stopped", check: "missing", ended: 9 });
+  await act(async () => fake.replyTo("agents.list", result({ agents: [missing] })));
+  expect(button("Install Future")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a failed install says why in the row, keeps its log closed, and tries again with one press", async () => {
+  const { user, fake, run, output } = await begin(missing);
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+  output("unzip: not found");
   const reason = "Future needs unzip. Install it, then try again.";
-  act(() =>
-    fake.emit({
-      kind: "event",
-      connection: 1,
-      name: "agents.setupChanged",
-      data: { run: { ...run, state: "failed", check: "missing", ended: 9, exitCode: 1, reason } },
-    }),
-  );
+  changed(fake, { ...run, state: "failed", check: "missing", ended: 9, exitCode: 1, reason });
   await act(async () => fake.replyTo("agents.list", result({ agents: [missing] })));
   expect(screen.getByRole("alert").textContent).toBe(reason);
-  await user.click(button("Try again"));
+  expect(details().open).toBe(false);
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await user.click(screen.getByText("Details"));
+  await user.click(button("Copy"));
+  expect(write).toHaveBeenCalledWith("sample install\n\nunzip: not found");
+  expect(screen.getByRole("link", { name: "Instructions for Future" }).getAttribute("href")).toBe(
+    "https://example.org/install",
+  );
+  await user.click(button("Try again: Install Future"));
   expect(fake.requests[0]?.params).toStrictEqual({ agent: "future", action: "install" });
-  const next = { ...run, id: crypto.randomUUID() };
-  await act(async () => fake.replyTo("agents.setupStart", result({ run: next })));
-  expect(screen.queryByText(reason)).toBeNull();
-  expect(button("Stop")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("a second install waits for the first, and says so", async () => {
-  const { fake, user, run } = await pageWith(missing);
-  const other = { ...run, agent: "other" };
-  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [other] })));
-  await user.click(button(/^Install /));
+test("an app opened after a failure shows it too", async () => {
+  const { fake, run } = await pageWith(missing);
+  const failed = { ...run, state: "failed", check: "missing", ended: 9 } as const;
+  await act(async () =>
+    fake.replyTo(
+      "agents.setupRuns",
+      result({
+        runs: [
+          { ...failed, id: crypto.randomUUID(), reason: "Before.", log: "old" },
+          { ...failed, reason: "No connection to example.org.", log: "could not resolve" },
+        ],
+      }),
+    ),
+  );
+  expect(screen.getByRole("alert").textContent).toBe("No connection to example.org.");
+  expect(details().textContent).toContain("could not resolve");
+});
+
+test("a second install waits in its row and names the agent it waits for", async () => {
+  const { fake, user, run, source } = await pageWith(missing);
+  const other: Agent = { ...missing, id: "other", name: "Other" };
+  await act(async () =>
+    fake.replyTo("agents.setupRuns", result({ runs: [{ ...run, agent: "other" }] })),
+  );
+  await user.click(button("Install Future"));
   const waiting = { ...run, id: crypto.randomUUID(), waiting: true as const };
   await act(async () => fake.replyTo("agents.setupStart", result({ run: waiting })));
-  expect(screen.getByText("Waiting for another installation to finish.")).toBeTruthy();
-  await user.keyboard("{Escape}");
-  await user.click(button("Waiting…"));
+  expect(screen.getByRole("status").textContent).toBe("Waiting…");
+  act(() => listAgents(source, true, true));
+  await act(async () => fake.replyTo("agents.list", result({ agents: [missing, other] })));
+  expect(screen.getByText("Waiting for Other")).toBeTruthy();
   const { waiting: _waiting, ...started } = waiting;
-  act(() =>
-    fake.emit({
-      kind: "event",
-      connection: 1,
-      name: "agents.setupChanged",
-      data: { run: started },
-    }),
-  );
-  expect(screen.queryByText("Waiting for another installation to finish.")).toBeNull();
-  await user.keyboard("{Escape}");
-  expect(button("Installing…")).toBeTruthy();
+  changed(fake, { ...run, agent: "other", state: "succeeded", check: "ready", ended: 7 });
+  changed(fake, started);
+  const row = within(screen.getByRole("button", { name: "Future" }).closest("li")!);
+  expect(row.getByRole("status").textContent).toBe("Installing…");
 });
 
-test("a refused install says why and can be tried again", async () => {
+test("a refused install says why in the row, without details, and can be tried again", async () => {
   const { user, fake, run } = await begin(missing);
-  const refuse = () =>
-    act(async () =>
-      fake.replyTo("agents.setupStart", {
-        outcome: "error",
-        code: "session_busy",
-        message: "A session of Future is working. Wait for it to finish.",
-      }),
-    );
-  await refuse();
-  expect(screen.getByRole("alert").textContent).toContain("A session of Future is working.");
-  await user.click(button("Try again"));
+  const message = "A session of Future is working. Wait for it to finish.";
+  await act(async () =>
+    fake.replyTo("agents.setupStart", { outcome: "error", code: "session_busy", message }),
+  );
+  expect(screen.getByRole("alert").textContent).toBe(message);
+  expect(screen.queryByText("Details")).toBeNull();
+  await user.click(button("Try again: Install Future"));
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(button("Stop")).toBeTruthy();
 });
 
 test("an older server's installer may ask, so its install starts at once but keeps the field", async () => {

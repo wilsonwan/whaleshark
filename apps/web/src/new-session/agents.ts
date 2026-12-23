@@ -50,11 +50,20 @@ function connectionOf(source: SessionSource) {
 
 /** With `keepShown`, a listed list stays shown until the new one comes. */
 export function listAgents(source: SessionSource, fresh = false, keepShown = false) {
+  void relistAgents(source, fresh, keepShown);
+}
+
+/** As `listAgents`, and resolves when the answer is there, whether it is a list or a failure. */
+export function relistAgents(
+  source: SessionSource,
+  fresh: boolean,
+  keepShown: boolean,
+): Promise<void> {
   const store = storeOf(source);
   const listing = ++store.latest;
   const connection = connectionOf(source);
   if (!keepShown || store.list.status !== "listed") publish(store, { list: { status: "loading" } });
-  void source.listAgents(fresh).then((outcome) => {
+  return source.listAgents(fresh).then((outcome) => {
     if (listing !== store.latest) return;
     if (outcome.ok) {
       publish(store, {
