@@ -6,12 +6,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -20,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
@@ -422,17 +419,7 @@ private fun CloudSetup(
         Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
         Arrangement.spacedBy(8.dp),
     ) {
-        if (!provider.keySet)
-            OutlinedSecureTextField(
-                state = key,
-                label = { Text("$name key") },
-                modifier = Modifier.fillMaxWidth().testTag("cloud-key"),
-                keyboardOptions =
-                    KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        autoCorrectEnabled = false,
-                    ),
-            )
+        if (!provider.keySet) PasswordField(key, "$name key", Modifier.testTag("cloud-key"))
         Row(
             Modifier.fillMaxWidth()
                 .toggleable(agreed, role = Role.Checkbox) { agreed = it }

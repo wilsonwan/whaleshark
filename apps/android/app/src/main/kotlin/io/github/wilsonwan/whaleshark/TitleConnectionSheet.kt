@@ -5,7 +5,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -144,17 +143,11 @@ internal fun TitleConnectionSheet(
             if (entering) {
                 ProtectPrivateInput()
                 Caption("Check tries the key without saving it.")
-                OutlinedSecureTextField(
-                    state = field,
-                    modifier = Modifier.fillMaxWidth().testTag("api-key"),
+                PasswordField(
+                    field,
+                    "API key",
+                    Modifier.testTag("api-key"),
                     enabled = unlocked,
-                    label = { Text("API key") },
-                    textObfuscationMode = TextObfuscationMode.Hidden,
-                    keyboardOptions =
-                        KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            autoCorrectEnabled = false,
-                        ),
                     inputTransformation = { form.invalidateCheck() },
                 )
             }

@@ -289,7 +289,18 @@ private fun ReviewCommand(
     val input = remember { TextFieldState() }
     val provider = input.text.toString()
     if (review.provider) {
-        PrivateField(input, "Provider", "setup-provider", true) { validProvider(it) }
+        var refused by remember { mutableStateOf(false) }
+        OutlinedTextField(
+            state = input,
+            label = { Text("Provider") },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("setup-provider"),
+            keyboardOptions =
+                KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+            lineLimits = TextFieldLineLimits.SingleLine,
+            inputTransformation = keeping(::validProvider) { refused = it },
+            isError = refused,
+        )
+        if (refused) Text(INVALID_ENTRY)
         Text(
             "Use 1 to 64 letters (A–Z, a–z), digits, dots, underscores or hyphens. Start with a letter or digit."
         )
@@ -316,37 +327,28 @@ private fun ReviewCommand(
     Action("Cancel", "setup-cancel", onClick = setups::back)
 }
 
-@Composable
-private fun PrivateField(
-    input: TextFieldState,
-    label: String,
-    tag: String,
-    visible: Boolean,
-    valid: (String) -> Boolean,
-) {
-    var refused by remember(input) { mutableStateOf(false) }
-    OutlinedSecureTextField(
-        state = input,
-        label = { Text(label) },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag),
-        keyboardOptions =
-            KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-        textObfuscationMode =
-            if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
-        inputTransformation = {
-            refused = length > 0 && !valid(asCharSequence().toString())
-            if (refused) revertAllChanges()
-        },
-        isError = refused,
-    )
-    if (refused) Text("Invalid entry. The change was rejected.")
+private const val INVALID_ENTRY = "Invalid entry. The change was rejected."
+
+private fun keeping(valid: (String) -> Boolean, refused: (Boolean) -> Unit) = InputTransformation {
+    val refuse = length > 0 && !valid(asCharSequence().toString())
+    refused(refuse)
+    if (refuse) revertAllChanges()
 }
 
 @Composable
 private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent: String) {
     var input by remember { mutableStateOf(TextFieldState()) }
     var visible by remember { mutableStateOf(false) }
-    PrivateField(input, "Type into $agent", "setup-input", visible, ::validSetupInput)
+    var refused by remember(input) { mutableStateOf(false) }
+    PasswordField(
+        input,
+        "Type into $agent",
+        Modifier.heightIn(min = 48.dp).testTag("setup-input"),
+        visible = visible,
+        isError = refused,
+        inputTransformation = keeping(::validSetupInput) { refused = it },
+    )
+    if (refused) Text(INVALID_ENTRY)
     Action(if (visible) "Hide" else "Show", "setup-show") { visible = !visible }
     Action(
         "Send",

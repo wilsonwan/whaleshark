@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -94,18 +93,16 @@ internal fun PromptDialogs(queue: PromptQueue) {
                         Column(Modifier.verticalScroll(rememberScrollState())) {
                             Text(question.text)
                             Link(question.link)
-                            OutlinedSecureTextField(
-                                state = answer,
+                            PasswordField(
+                                answer,
+                                question.label(),
+                                Modifier.testTag("answer"),
+                                visible = question.echo,
                                 inputTransformation = {
                                     refused =
                                         length > 4096 || !asCharSequence().toString().fits(4096)
                                     if (refused) revertAllChanges()
                                 },
-                                modifier = Modifier.fillMaxWidth().testTag("answer"),
-                                label = { Text(question.label()) },
-                                textObfuscationMode =
-                                    if (question.echo) TextObfuscationMode.Visible
-                                    else TextObfuscationMode.Hidden,
                                 isError = refused,
                             )
                             if (refused) Text("Use at most 4 KiB for your answer.")
