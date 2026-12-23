@@ -1,10 +1,9 @@
 import { repositoryAddress } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
-import { composerOf, focusComposer } from "../composer";
-import { showView } from "../history";
-import { newMachine, newSessionKey, selectTarget, writingNewSession } from "../new-session";
+import { newMachine, selectTarget, writingNewSession } from "../new-session";
 import type { Clone, CloneInput, Outcome, SessionSource } from "../sessions";
-import { closeOverlaysTo, getOverlays, showAddedProject } from "../shell";
+import { getOverlays, showAddedProject } from "../shell";
+import { openSession } from "./open-session";
 
 interface Followed {
   /** Clones that ran while this app was open. A failure among them is news. */
@@ -77,11 +76,9 @@ export function sameClone(job: Clone, serverChooses: boolean): CloneInput {
 
 /** Closes the Add project dialog and leads to the project, chosen for the next session. */
 export function goToProject(project: string, source: SessionSource) {
+  if (getOverlays().addProject === "elsewhere") return openSession(project, source.machineId);
   selectTarget(source.machineId ?? newMachine(), project);
-  if (getOverlays().addProject !== "elsewhere") return showAddedProject(project, source);
-  showView({ kind: "new" });
-  closeOverlaysTo(() => composerOf(newSessionKey));
-  focusComposer(newSessionKey);
+  showAddedProject(project, source);
 }
 
 /** A clone asked for here is a project now. A new session being written keeps its own. */
