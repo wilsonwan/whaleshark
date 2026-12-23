@@ -5,20 +5,29 @@ import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { Popover } from "../ui/Popover";
 import { Select } from "../ui/SearchSelect";
-import { activeFilters } from "./active-filters";
+import { SuggestField, SuggestList } from "../ui/SuggestField";
+import { activeFilters, choiceLabel, keywords } from "./active-filters";
 import { ShowSelect } from "./ListParts";
 import { useForge, useRead } from "./reads";
 import type { Fields, Tab } from "./navigation";
 import type { Reply } from "./source";
+
+const maxLabels = 5;
+const labelKeys = Array.from({ length: maxLabels }, (_, i) => "label" + i);
+const labelsOf = (fields: Fields) =>
+  labelKeys.map((key) => fields[key]).filter((v): v is string => !!v);
+const withLabels = (fields: Fields, labels: string[]): Fields => ({
+  ...fields,
+  ...Object.fromEntries(labelKeys.map((key, i) => [key, labels[i] ?? ""])),
+});
+const keywordFor = (said: string) => Object.keys(keywords).find((key) => keywords[key] === said);
 
 export function filterFor(tab: Tab, fields: Fields) {
   const values = Object.fromEntries(
     Object.entries(fields).filter(([key, v]) => v && !key.startsWith("label")),
   );
   if (values.pullRequest && !/^[0-9]+$/.test(values.pullRequest)) return;
-  const labels = Array.from({ length: 5 }, (_, i) => fields["label" + i]).filter(
-    (v): v is string => !!v,
-  );
+  const labels = labelsOf(fields);
   const filter = {
     ...values,
     ...(values.pullRequest && { pullRequest: Number(values.pullRequest) }),
@@ -113,41 +122,48 @@ export function Filters({ fields, change }: { fields: Fields; change: (fields: F
   const load = useRead();
   const pulls = view.tab === "pullRequests";
   const runs = view.tab === "runs";
-  function field(key: string, label: string, options?: string[], suggestions?: string[]) {
-    const value = fields[key] ?? "";
-    function set(next: string) {
-      change({ ...fields, [key]: next });
-    }
-    return (
-      <div key={key} className="flex min-w-0 flex-col gap-1 text-small">
-        {label}
-        {options ? (
-          <Select
-            aria-label={label}
-            value={value}
-            items={options.map((v) => ({ value: v, label: v || "Any" }))}
-            onValueChange={set}
-          />
-        ) : (
-          <>
-            <Input aria-label={label} value={value} onChange={(e) => set(e.currentTarget.value)} />
-            {suggestions?.length ? (
-              <Select
-                aria-label={"Suggested " + label}
-                placeholder="Choose…"
-                value={null}
-                items={[...new Set(suggestions)].map((v) => ({
-                  value: v,
-                  label: v === "@me" ? "Me" : v,
-                }))}
-                onValueChange={set}
-              />
-            ) : null}
-          </>
-        )}
-      </div>
+  const set = (key: string) => (next: string) => change({ ...fields, [key]: next });
+  const titled = (key: string, label: string, control: ReactNode) => (
+    <div key={key} className="flex min-w-0 flex-col gap-1 text-small">
+      {label}
+      {control}
+    </div>
+  );
+  const choice = (key: string, label: string, options: string[]) =>
+    titled(
+      key,
+      label,
+      <Select
+        aria-label={label}
+        value={fields[key] ?? ""}
+        items={options.map((v) => ({ value: v, label: v ? choiceLabel(v) : "Any" }))}
+        onValueChange={set(key)}
+      />,
     );
-  }
+  const written = (key: string, label: string) =>
+    titled(
+      key,
+      label,
+      <Input
+        aria-label={label}
+        value={fields[key] ?? ""}
+        onChange={(e) => set(key)(e.currentTarget.value)}
+      />,
+    );
+  const suggested = (key: string, label: string, suggestions: string[]) => {
+    const value = fields[key] ?? "";
+    return titled(
+      key,
+      label,
+      <SuggestField
+        aria-label={label}
+        placeholder="Any"
+        value={keywords[value] ?? value}
+        suggestions={[...new Set(suggestions)].map((v) => keywords[v] ?? v)}
+        onValueChange={(next) => set(key)(keywordFor(next) ?? next)}
+      />,
+    );
+  };
   const people = ["@me", ...(choices?.assignable.items.map((p) => p.login) ?? [])];
   const wanted = open && !runs && !choices;
   const readChoices = useEffectEvent(() => {
@@ -161,11 +177,11 @@ export function Filters({ fields, change }: { fields: Fields; change: (fields: F
       {!runs && <ShowField tab={view.tab} fields={fields} change={change} />}
       {runs ? (
         <>
-          {field("branch", "Branch")}
-          {field("event", "Event")}
-          {field("actor", "Actor")}
-          {field("pullRequest", "Pull request number")}
-          {field("status", "Status", ["", "queued", "running", "completed", "failed", "passed"])}
+          {written("branch", "Branch")}
+          {written("event", "Event")}
+          {written("actor", "Actor")}
+          {written("pullRequest", "Pull request number")}
+          {choice("status", "Status", ["", "queued", "running", "completed", "failed", "passed"])}
         </>
       ) : (
         <>
@@ -178,33 +194,38 @@ export function Filters({ fields, change }: { fields: Fields; change: (fields: F
                 </p>
               ) : null,
             )}
-          {field("state", "State", ["open", "closed", "all", ...(pulls ? ["merged"] : [])])}
-          {field("sort", "Sort", ["updated", "created", "comments"])}
-          {field("author", "Author", undefined, people)}
-          {field("assignee", "Assignee", undefined, [...people, "none"])}
-          {field("milestone", "Milestone", undefined, [
-            ...(pulls ? [] : ["none"]),
-            ...(choices?.milestones.items.map((m) => m.title) ?? []),
-          ])}
-          {Array.from({ length: 5 }, (_, i) =>
-            field(
-              "label" + i,
-              "Label " + (i + 1),
-              undefined,
-              choices?.labels.items.map((l) => l.name),
-            ),
-          )}
+          {choice("state", "State", ["open", "closed", "all", ...(pulls ? ["merged"] : [])])}
+          {choice("sort", "Sort", ["updated", "created", "comments"])}
+          {suggested("author", "Author", people)}
+          {suggested("assignee", "Assignee", [...people, "none"])}
+          <div className="col-span-2">
+            {suggested("milestone", "Milestone", [
+              ...(pulls ? [] : ["none"]),
+              ...(choices?.milestones.items.map((m) => m.title) ?? []),
+            ])}
+          </div>
+          <div className="col-span-2 flex min-w-0 flex-col gap-1 text-small">
+            Labels
+            <SuggestList
+              aria-label="Labels"
+              placeholder="Any"
+              max={maxLabels}
+              values={labelsOf(fields)}
+              suggestions={[...new Set(choices?.labels.items.map((l) => l.name))]}
+              onValuesChange={(labels) => change(withLabels(fields, labels))}
+            />
+          </div>
           {pulls && (
             <>
-              {field("review", "Review", [
+              {choice("review", "Review", [
                 "",
                 "required",
                 "approved",
                 "changes-requested",
                 "requested-from-me",
               ])}
-              {field("checks", "Checks", ["", "passed", "failed", "pending"])}
-              {field("draft", "Draft", ["", "yes", "no"])}
+              {choice("checks", "Checks", ["", "passed", "failed", "pending"])}
+              {choice("draft", "Draft", ["", "yes", "no"])}
             </>
           )}
         </>

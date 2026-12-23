@@ -1,6 +1,6 @@
 import { useContext, type ReactNode } from "react";
 import { DetailSection, ItemColumns, ItemEdits, ItemTabs } from "./ItemFrame";
-import { ClosingDetails, CommitHash, PeopleDetails } from "./ItemDetails";
+import { ClosingDetails, CommitHash, PeopleDetails, useWho } from "./ItemDetails";
 import { StatusCard } from "./StatusCard";
 import { PullTools } from "./PullActions";
 import type { ForgePullRequest, ForgeThread } from "@whaleshark/protocol";
@@ -9,7 +9,7 @@ import { plainText } from "../git/paths";
 import { Markdown } from "../markdown";
 import { Badge } from "../ui/Badge";
 import { Revealed } from "../ui/Revealed";
-import { Comments, Comment } from "./Comments";
+import { Activity, Comment, type ActivityEvent } from "./Comments";
 import { Files } from "./Files";
 import { Ago } from "./Rows";
 import { Eye, GitCommitHorizontal } from "lucide-react";
@@ -30,9 +30,9 @@ function Thread({ thread: t }: { thread: ForgeThread }) {
     <div
       role="group"
       aria-label={plainText(t.path) + " " + t.side + place}
-      className="my-2 overflow-hidden rounded-card bg-fill font-ui text-ui text-primary whitespace-normal"
+      className="mx-2 my-2 overflow-hidden rounded-card border border-line-strong border-l-accent bg-sheet font-ui text-ui text-primary whitespace-normal"
     >
-      <p className="flex flex-wrap items-center gap-2 border-b border-line bg-fill-strong px-3 py-1.5 text-small">
+      <p className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5 text-small">
         <span className="min-w-0 truncate font-medium">
           <PathText text={t.path} />
         </span>
@@ -71,24 +71,86 @@ export function PullRequest({
   repository,
   revision,
   linked,
+  fix,
 }: {
   pull: ForgePullRequest;
   restart: () => void;
   repository: string;
   revision: number;
   linked: ReactNode;
+  /** Starts a session that fixes the failed checks. */
+  fix?: () => void;
 }) {
   const { login } = useContext(ItemEdits);
+  const who = useWho();
   const threads = p.threads;
   const renderThread = (thread: ForgeThread) => <Thread key={thread.id} thread={thread} />;
   const commits = p.commits.slice(-100);
+  const events: ActivityEvent[] = [
+    ...(commits.length < p.commitsTotal
+      ? [
+          {
+            key: "commits",
+            at: 0,
+            content: (
+              <p className="text-small text-muted">
+                Showing {commits.length} of {p.commitsTotal} commits.
+              </p>
+            ),
+          },
+        ]
+      : []),
+    ...commits.map((c) => ({
+      key: "commit:" + c.id,
+      at: c.committedAt,
+      content: (
+        <Event>
+          <GitCommitHorizontal aria-hidden />
+          <span className="min-w-0 truncate text-primary">
+            <Revealed controls text={c.headline} />
+          </span>
+          <Revealed controls text={who(c.author?.login)} />
+          <code className="font-code text-code">{c.id.slice(0, 7)}</code>
+          <Ago time={c.committedAt} />
+        </Event>
+      ),
+    })),
+    ...p.reviews.map((r, i) => ({
+      key: "review:" + i,
+      at: r.submittedAt,
+      content: (
+        <Event>
+          <Eye aria-hidden />
+          <span className="font-medium text-primary">
+            <Revealed controls text={who(r.author?.login)} />
+          </span>
+          {reviewWords[r.state]}
+          <Ago time={r.submittedAt} />
+        </Event>
+      ),
+    })),
+    ...threads.map((thread) => ({
+      key: "thread:" + thread.id,
+      at: thread.comments[0]?.createdAt ?? Number.MAX_SAFE_INTEGER,
+      content: renderThread(thread),
+    })),
+    ...(p.threadsMore
+      ? [
+          {
+            key: "threads",
+            at: Number.MAX_SAFE_INTEGER,
+            content: <p className="text-small text-muted">More review threads are available.</p>,
+          },
+        ]
+      : []),
+  ];
   return (
     <ItemTabs
       label="Pull request"
       end={
         <>
-          {p.additions > 0 && <span className="text-diff-add-fg">+{p.additions}</span>}
-          {p.deletions > 0 && <span className="ml-1.5 text-diff-del-fg">−{p.deletions}</span>}
+          <span className="text-diff-add-fg">+{p.additions}</span>
+          <span className="ml-1.5 text-diff-del-fg">−{p.deletions}</span>
         </>
       }
       tabs={[
@@ -99,7 +161,7 @@ export function PullRequest({
             <ItemColumns
               main={
                 <>
-                  <StatusCard pull={p} repository={repository} login={login} />
+                  <StatusCard pull={p} repository={repository} login={login} fix={fix} />
                   <Markdown text={p.body} reveal />
                   {p.cut && <p>Body cut short.</p>}
                 </>
@@ -108,7 +170,7 @@ export function PullRequest({
                 <>
                   <PeopleDetails row={p} />
                   <ClosingDetails row={p} />
-                  <DetailSection title="Head commit">
+                  <DetailSection title="Newest commit">
                     <CommitHash id={p.headCommit} />
                   </DetailSection>
                   {linked}
@@ -121,49 +183,7 @@ export function PullRequest({
           value: "Activity",
           label: "Activity",
           count: p.comments + p.reviews.length + threads.length,
-          panel: (
-            <div className="flex flex-col gap-3">
-              {p.reviews.map((r, i) => (
-                <Event key={i}>
-                  <Eye aria-hidden />
-                  <span className="font-medium text-primary">
-                    <Revealed controls text={r.author?.login ?? "ghost"} />
-                  </span>
-                  {reviewWords[r.state]}
-                  <Ago time={r.submittedAt} />
-                </Event>
-              ))}
-              <Comments key={revision} issue={p} restart={restart} />
-              {threads.length > 0 && (
-                <section aria-label="Review threads" className="flex flex-col">
-                  <h3 className="text-small font-medium text-muted">Review threads</h3>
-                  {threads.map(renderThread)}
-                </section>
-              )}
-              {p.threadsMore && (
-                <p className="text-small text-muted">More review threads are available.</p>
-              )}
-              <section aria-label="Commits" className="flex flex-col gap-1">
-                <h3 className="text-small font-medium text-muted">Commits</h3>
-                {commits.length < p.commitsTotal && (
-                  <p className="text-small text-muted">
-                    Showing {commits.length} of {p.commitsTotal} commits.
-                  </p>
-                )}
-                {commits.map((c) => (
-                  <Event key={c.id}>
-                    <GitCommitHorizontal aria-hidden />
-                    <span className="min-w-0 truncate text-primary">
-                      <Revealed controls text={c.headline} />
-                    </span>
-                    <Revealed controls text={c.author?.login ?? "ghost"} />
-                    <code className="font-code text-code">{c.id.slice(0, 7)}</code>
-                    <Ago time={c.committedAt} />
-                  </Event>
-                ))}
-              </section>
-            </div>
-          ),
+          panel: <Activity key={revision} issue={p} restart={restart} events={events} />,
         },
         {
           value: "Files",

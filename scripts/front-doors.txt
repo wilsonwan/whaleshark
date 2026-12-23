@@ -957,7 +957,6 @@ settings/setting.ts <- agents/AgentDetail.tsx
 settings/setting.ts <- agents/Agents.tsx
 settings/setting.ts <- schedules/timing.ts
 shell/CrashBoundary.tsx <- App.tsx
-shell/PageHeader.tsx <- forge/ForgeTitle.tsx
 shell/PageHeader.tsx <- schedules/SchedulesView.tsx
 shell/Shell.tsx <- App.tsx
 shell/SidebarNavigation.tsx <- settings/SidebarEntriesSetting.tsx

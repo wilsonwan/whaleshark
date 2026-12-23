@@ -19,12 +19,16 @@ import { useForge } from "./reads";
 export interface ItemSlots {
   primary: HTMLElement | null;
   more: HTMLElement | null;
+  meta?: HTMLElement | null;
+  /** The end of the activity, while it shows. */
+  comment?: HTMLElement | null;
+  setComment?: (element: HTMLElement | null) => void;
   claimPrimary: (claimed: boolean) => void;
 }
 export const ItemSlots = createContext<ItemSlots | null>(null);
 
 /** Renders its children in the item header's slot when there is one, otherwise in place. */
-export function Slot({ to, children }: { to: "primary" | "more"; children: ReactNode }) {
+export function Slot({ to, children }: { to: "primary" | "more" | "meta"; children: ReactNode }) {
   const slots = useContext(ItemSlots);
   const target = slots?.[to];
   const claim = slots?.claimPrimary;
@@ -38,12 +42,20 @@ export function Slot({ to, children }: { to: "primary" | "more"; children: React
   return target ? createPortal(children, target) : null;
 }
 
+/** A form about the whole item. A comment is written at the end of the activity while that shows. */
+export function FormPlace({ comment, children }: { comment: boolean; children: ReactNode }) {
+  const slot = useContext(ItemSlots)?.comment;
+  return comment && slot ? createPortal(children, slot) : children;
+}
+
 export type EditField = "reviewers" | "assignees" | "labels" | "milestone" | "subIssue";
 export interface ItemEdits {
   disabled?: boolean;
   login?: string;
   edit?: Partial<Record<EditField, () => void>>;
   rerunFailed?: (run: string) => void;
+  /** Opens the comment form. */
+  comment?: () => void;
 }
 export const ItemEdits = createContext<ItemEdits>({});
 
@@ -153,7 +165,7 @@ export function MoreActions({
         aria-label="More actions"
         hidden={!open}
         className={
-          "flex floating-layer absolute top-full left-0 z-50 mt-1 min-w-52 flex-col rounded-card p-1 @2xl:right-0 @2xl:left-auto" +
+          "flex floating-layer absolute top-full left-0 z-50 mt-1 min-w-52 flex-col rounded-card p-1 @lg:right-0 @lg:left-auto" +
           " [&>*+*]:mt-1 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-1 [&>*:empty]:hidden" +
           " [&_a]:flex [&_a]:h-7 [&_a]:items-center [&_a]:rounded-mark [&_a]:px-2 [&_a]:text-small [&_a:hover]:bg-hover" +
           " [&_button]:h-7 [&_button]:w-full [&_button]:justify-start [&_button]:border-0 [&_button]:bg-transparent [&_button]:px-2 [&_button]:font-normal"
@@ -167,27 +179,32 @@ export function MoreActions({
 
 export function DetailSection({
   title,
+  empty = false,
   edit,
   children,
 }: {
   title: string;
+  /** Says "None" beside the title in place of the content. */
+  empty?: boolean;
   edit?: { label: string; run?: () => void; disabled?: boolean; icon?: ReactNode };
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-1.5 border-b border-line pb-3">
-      <h3 className="flex items-center justify-between text-small font-medium text-muted">
+    <section aria-label={title} className="flex min-w-0 flex-col gap-1">
+      <h3 className="flex min-h-7 items-center gap-2 text-small text-muted">
         {title}
+        {empty && <span>None</span>}
         {edit?.run && (
           <IconButton
             label={edit.label}
+            className="ml-auto"
             icon={edit.icon ?? <Pencil />}
             disabled={edit.disabled}
             onClick={edit.run}
           />
         )}
       </h3>
-      {children}
+      {!empty && children}
     </section>
   );
 }
@@ -216,6 +233,8 @@ export function ItemTabs({
       aria-label={label}
       defaultValue={tabs.some((t) => t.value === remembered) ? remembered : tabs[0]?.value}
       onValueChange={(value) => sections.set(view, value)}
+      segmented
+      className="gap-4"
       end={end && <span className="ml-auto text-small">{end}</span>}
       tabs={tabs.map((t) => ({
         value: t.value,
@@ -236,9 +255,12 @@ export function ItemTabs({
 
 export function ItemColumns({ main, aside }: { main: ReactNode; aside: ReactNode }) {
   return (
-    <div className="grid gap-6 @3xl:grid-cols-[minmax(0,1fr)_16rem]">
-      <div className="flex min-w-0 flex-col gap-4">{main}</div>
-      <aside aria-label="Details" className="flex min-w-0 flex-col gap-3">
+    <div className="grid gap-x-12 gap-y-5 @3xl:grid-cols-[minmax(0,1fr)_14rem]">
+      <div className="flex max-w-215 min-w-0 flex-col gap-4">{main}</div>
+      <aside
+        aria-label="Details"
+        className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] content-start gap-x-6 gap-y-3 border-t border-line pt-3 @3xl:grid-cols-1 @3xl:border-t-0 @3xl:pt-0"
+      >
         {aside}
       </aside>
     </div>

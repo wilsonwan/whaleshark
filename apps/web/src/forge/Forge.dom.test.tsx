@@ -50,6 +50,12 @@ describe("lists, search and items", () => {
       fireEvent.change(screen.getByLabelText(name, { selector: "input" }), { target: { value } });
     });
   };
+  const addLabel = async (name: string) => {
+    await change("Labels", name);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText("Labels", { selector: "input" }), { key: "Enter" });
+    });
+  };
   function setup() {
     const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
     const forge = createMockForgeSource("p1", "s");
@@ -156,7 +162,7 @@ describe("lists, search and items", () => {
     expect(choices).toHaveBeenCalledTimes(1);
     await change("Author", "outside");
     expect(list.mock.lastCall?.[0].filter).toMatchObject({ author: "outside" });
-    await change("Label 5", "bug");
+    await addLabel("bug");
     expect(list.mock.lastCall?.[0].filter).toMatchObject({ labels: ["bug"] });
     await command("runs");
     await command("issues");
@@ -288,6 +294,21 @@ describe("lists, search and items", () => {
     expect(article.querySelector("strong")?.textContent).toBe("hidden");
     expect(article.querySelectorAll(mark)).toHaveLength(2);
   });
+  test("Fix with an agent asks before it replaces a message, and starts nothing by itself", async () => {
+    const { send } = setup();
+    await command("pullRequests");
+    await click(row(101));
+    await workOnThis("Review this pull request");
+    await command("pullRequests");
+    await click(row(101));
+    await click(button("Fix with an agent"));
+    await click(within(screen.getByRole("dialog")).getByText("Cancel"));
+    const message = () => newSessionView()?.querySelector("textarea")?.value;
+    await click(button("Fix with an agent"));
+    await click(within(screen.getByRole("dialog")).getByText("Replace"));
+    expect(message()).toMatch(/^Fix the failing checks on this pull request\./);
+    expect(send).not.toHaveBeenCalled();
+  });
   test("Work on this offers only fitting requests and fills the new session with the chosen one and a worktree on the branch", async () => {
     const { forge, send } = setup();
     const pull = forge.pullRequest.bind(forge);
@@ -386,13 +407,32 @@ describe("lists, search and items", () => {
     await press("f", true);
     expect(document.activeElement).toBe(within(region()).getByLabelText("Search"));
   });
+  test("Me and None are the words for yourself and nobody, and five labels are the most", async () => {
+    const { forge } = setup();
+    await command("issues");
+    const list = vi.spyOn(forge, "issues");
+    await click(button("Filters"));
+    await change("Author", "Me");
+    await change("Assignee", "None");
+    for (const name of ["a", "b", "c", "d", "e"]) await addLabel(name);
+    expect(list.mock.lastCall?.[0].filter).toMatchObject({
+      author: "@me",
+      assignee: "none",
+      labels: ["a", "b", "c", "d", "e"],
+    });
+    const labels = screen.getByLabelText<HTMLInputElement>("Labels", { selector: "input" });
+    expect(labels.disabled).toBe(true);
+    await click(screen.getByRole("button", { name: "Remove b" }));
+    expect(labels.disabled).toBe(false);
+    expect(list.mock.lastCall?.[0].filter).toMatchObject({ labels: ["a", "c", "d", "e"] });
+  });
   test("a filter that is on stands below the search until it is cleared", async () => {
     const { forge } = setup();
     await command("issues");
     const list = vi.spyOn(forge, "issues");
     await click(button("Filters"));
     await change("Author", "outside");
-    await change("Label 1", "bug");
+    await addLabel("bug");
     await act(async () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
     expect(button("Filters").getAttribute("aria-description")).toBe("2 on");
     await click(button("Clear filter: Author: outside"));

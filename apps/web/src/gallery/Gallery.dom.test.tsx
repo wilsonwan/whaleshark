@@ -8,6 +8,7 @@ const issueComponents = [
   "Button",
   "Icon button",
   "Input",
+  "Field with suggestions",
   "Select",
   "Search select",
   "Checkbox",
@@ -32,6 +33,8 @@ const rendered: Record<string, (section: HTMLElement) => Element[]> = {
   Button: (section) => within(section).getAllByRole("button", { name: "Commit" }),
   "Icon button": (section) => within(section).getAllByRole("button", { name: "Settings" }),
   Input: (section) => within(section).getAllByRole("textbox", { name: "Search" }),
+  "Field with suggestions": (section) =>
+    within(section).getAllByRole("combobox", { name: "Sample labels" }),
   Select: (section) => within(section).getAllByRole("combobox", { name: "Font" }),
   "Search select": (section) => within(section).getAllByRole("combobox", { name: "Search fonts" }),
   Checkbox: (section) => within(section).getAllByRole("checkbox"),

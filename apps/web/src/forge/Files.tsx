@@ -2,10 +2,13 @@ import { PullTools } from "./PullActions";
 import { failed } from "../sessions";
 import type { ForgeThread } from "@whaleshark/protocol";
 import { useEffectEvent, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import { DiffView } from "../diff";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { hiddenDiffText, lineCountsText } from "../git/model";
+import { Markdown } from "../markdown";
+import { Checkbox } from "../ui/Checkbox";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { useRead } from "./reads";
@@ -41,10 +44,7 @@ export function Files({
 }) {
   const tools = useContext(PullTools);
   const load = useRead();
-  const diff = useRead();
   const [page, setPage] = useState<Page>();
-  const [path, select] = useState<string>();
-  const [file, setFile] = useState<Reply<"fileDiff">>();
   function read(previous?: Page, restarted = false) {
     const cursor = previous?.next;
     load.read(
@@ -61,141 +61,215 @@ export function Files({
       },
       (failure) => {
         if (!cursor || restarted || failure.code !== "invalid_params") return false;
-        clearSelection();
+        tools?.clear();
         setPage(undefined);
         read(undefined, true);
         return true;
       },
     );
   }
-  function clearSelection() {
-    diff.cancel();
-    tools?.clear();
-    select(undefined);
-    setFile(undefined);
-  }
-  const reloadFiles = useEffectEvent(() => {
-    diff.cancel();
-    read();
-  });
+  const reloadFiles = useEffectEvent(() => read());
   useLayoutEffect(() => {
     reloadFiles();
   }, [revision]);
-  const clearMissingFile = useEffectEvent(clearSelection);
-  useLayoutEffect(() => {
-    if (page && !page.next && path && !page.items.some((f) => f.path === path)) clearMissingFile();
-  }, [page, path]);
-  function open(next: string) {
-    if (next === path && diff.pending()) return;
-    tools?.clear();
-    select(next);
-    if (next !== path) setFile(undefined);
-    diff.read(async (forge) => {
-      const response = await forge.fileDiff({
-        number,
-        path: next,
-        refresh: true,
-      });
-      return response.ok && response.value.diff.path !== next
-        ? failed<Reply<"fileDiff">>("The returned diff is for a different file.")
-        : response;
-    }, setFile);
-  }
-  const markViewed = useEffectEvent(() => tools?.viewed());
   const markLoading = useEffectEvent((stale: boolean) => tools?.loading(stale));
-  const clearTools = useEffectEvent(() => tools?.clear());
-  useLayoutEffect(() => {
-    if (file?.shown === true) markViewed();
-  }, [file]);
   useLayoutEffect(() => {
     markLoading(load.stale);
   }, [load.stale]);
-  useLayoutEffect(() => () => clearTools(), []);
-  const placed = threads.filter((t) => !t.outdated && t.path === path && t.line !== null);
+  const ticked = page?.items.filter((f) => tools?.reviewed.has(f.path)).length ?? 0;
   return (
-    <>
+    <div className="flex flex-col gap-2">
       {load.status}
       {page?.filesCapped && <p>GitHub lists only the first 3,000 changed files.</p>}
       {!!page?.unreadable && <p>Unreadable files: {page.unreadable}</p>}
       {page && !page.next && !page.items.length && <p>No readable files.</p>}
+      {ticked > 0 && (
+        <p className="text-small text-muted">
+          {ticked} of {page!.items.length} reviewed
+        </p>
+      )}
       {page && page.items.length > 0 && (
-        <ul
-          aria-label="Changed files"
-          className="max-h-64 divide-y divide-line overflow-auto rounded-card bg-fill"
-        >
+        <ul aria-label="Changed files" className="flex flex-col gap-1">
           {page.items.map((f) => (
-            <li key={f.path}>
-              <button
-                type="button"
-                aria-label={plainText(f.path)}
-                aria-current={f.path === path || undefined}
-                onClick={() => open(f.path)}
-                className={cx(
-                  "flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-small hover:bg-hover",
-                  f.path === path && "bg-chosen",
-                )}
-              >
-                <span className="min-w-0 truncate">
-                  <PathText text={f.path} />
-                  {f.oldPath && (
-                    <span className="text-muted">
-                      {" from "}
-                      <PathText text={f.oldPath} />
-                    </span>
-                  )}
-                </span>
-                <span className="ml-auto flex shrink-0 items-center gap-1.5 text-meta">
-                  <span className="text-muted">
-                    <Revealed controls text={f.change} />
-                  </span>
-                  {f.binary && <span className="text-muted">binary</span>}
-                  {f.additions > 0 && <span className="text-diff-add-fg">+{f.additions}</span>}
-                  {f.deletions > 0 && <span className="text-diff-del-fg">−{f.deletions}</span>}
-                </span>
-              </button>
-            </li>
+            <File
+              key={f.path}
+              file={f}
+              number={number}
+              revision={revision}
+              stale={load.stale}
+              threads={threads.filter((t) => !t.outdated && t.path === f.path && t.line !== null)}
+              renderThread={renderThread}
+            />
           ))}
         </ul>
       )}
-      {path && (
-        <section
-          aria-label={"Changes in " + plainText(path)}
-          className="overflow-hidden rounded-card border border-line"
+    </div>
+  );
+}
+
+function File({
+  file: f,
+  number,
+  revision,
+  stale,
+  threads,
+  renderThread,
+}: {
+  file: Page["items"][number];
+  number: number;
+  revision: number;
+  /** Whether the list of files is being read again. */
+  stale: boolean;
+  threads: ForgeThread[];
+  renderThread: (thread: ForgeThread) => ReactNode;
+}) {
+  const tools = useContext(PullTools);
+  const [open, setOpen] = useState(false);
+  const { path } = f;
+  const reviewed = tools?.reviewed.has(path) ?? false;
+  const name = plainText(path);
+  return (
+    <li className="min-w-0">
+      <div
+        className={cx("flex min-w-0 items-center gap-1 bg-sheet pr-2", open && "sticky top-0 z-10")}
+      >
+        <button
+          type="button"
+          aria-label={name}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-row px-2 text-left text-small hover:bg-hover"
         >
-          <h3 className="sticky top-0 z-10 flex h-8 items-center gap-2 border-b border-line bg-sheet px-3 text-small font-medium">
-            <span className="min-w-0 truncate">
-              <PathText text={path} />
-            </span>
-            {file && (
-              <span className="ml-auto shrink-0 text-meta font-normal text-muted">
-                {lineCountsText(file.added, file.removed)}
+          <ChevronRight
+            aria-hidden
+            className={cx("size-4 shrink-0 text-muted", open && "rotate-90")}
+          />
+          <span className={cx("min-w-0 truncate", reviewed && "text-muted")}>
+            <PathText text={path} />
+            {f.oldPath && (
+              <span className="text-muted">
+                {" from "}
+                <PathText text={f.oldPath} />
               </span>
             )}
-          </h3>
-          {diff.status}
-          {file &&
-            (file.shown === true ? (
-              <DiffView
-                key={path}
-                onSelectLine={diff.stale || load.stale ? undefined : tools?.select}
-                path={file.diff.path}
-                hunks={file.diff.hunks ?? []}
-                full
-                annotations={(oldLine, newLine) =>
-                  placed
-                    .filter((t) => t.line === (t.side === "old" ? oldLine : newLine))
-                    .map(renderThread)
-                }
-              />
-            ) : (
-              <p className="px-3 py-2 text-small text-muted">
-                {file.shown === "unavailable"
-                  ? "GitHub does not show this file's changes."
-                  : hiddenDiffText[file.shown]}
-              </p>
-            ))}
-        </section>
+          </span>
+          <span className="flex shrink-0 items-center gap-1.5 text-meta">
+            <span className="text-muted">
+              <Revealed controls text={f.change} />
+            </span>
+            {f.additions > 0 && <span className="text-diff-add-fg">+{f.additions}</span>}
+            {f.deletions > 0 && <span className="text-diff-del-fg">−{f.deletions}</span>}
+            {f.binary && <span className="text-muted">binary</span>}
+          </span>
+        </button>
+        {tools && (
+          <Checkbox
+            aria-label={"Reviewed " + name}
+            title="Reviewed. A new commit takes the tick away"
+            checked={reviewed}
+            onCheckedChange={(next) => {
+              tools.setReviewed(path, next);
+              if (next) setOpen(false);
+            }}
+          />
+        )}
+      </div>
+      {open && (
+        <FileDiff
+          path={path}
+          number={number}
+          revision={revision}
+          stale={stale}
+          threads={threads}
+          renderThread={renderThread}
+        />
       )}
-    </>
+    </li>
+  );
+}
+
+function FileDiff({
+  path,
+  number,
+  revision,
+  stale,
+  threads,
+  renderThread,
+}: {
+  path: string;
+  number: number;
+  revision: number;
+  stale: boolean;
+  threads: ForgeThread[];
+  renderThread: (thread: ForgeThread) => ReactNode;
+}) {
+  const tools = useContext(PullTools);
+  const diff = useRead();
+  const [file, setFile] = useState<Reply<"fileDiff">>();
+  const readDiff = useEffectEvent(() =>
+    diff.read(async (forge) => {
+      const response = await forge.fileDiff({ number, path, refresh: true });
+      return response.ok && response.value.diff.path !== path
+        ? failed<Reply<"fileDiff">>("The returned diff is for a different file.")
+        : response;
+    }, setFile),
+  );
+  const readMissing = useEffectEvent(() => {
+    if (!file) readDiff();
+  });
+  const stopReading = useEffectEvent(() => diff.cancel());
+  useLayoutEffect(() => {
+    readMissing();
+    return () => stopReading();
+  }, [revision]);
+  const markViewed = useEffectEvent(() => tools?.viewed());
+  useLayoutEffect(() => {
+    if (file?.shown === true) markViewed();
+  }, [file]);
+  const clearTools = useEffectEvent(() => tools?.clear(path));
+  useLayoutEffect(() => () => clearTools(), []);
+  const waiting = tools?.waiting.filter((comment) => comment.path === path) ?? [];
+  return (
+    <section
+      aria-label={"Changes in " + plainText(path)}
+      className="mb-2 rounded-card border border-line"
+    >
+      {file && lineCountsText(file.added, file.removed) && (
+        <p className="sr-only">{lineCountsText(file.added, file.removed)}</p>
+      )}
+      {diff.status}
+      {file &&
+        (file.shown === true ? (
+          <DiffView
+            onSelectLine={diff.stale || stale ? undefined : tools?.select}
+            path={file.diff.path}
+            hunks={file.diff.hunks ?? []}
+            full
+            annotations={(oldLine, newLine) => [
+              ...threads
+                .filter((t) => t.line === (t.side === "old" ? oldLine : newLine))
+                .map(renderThread),
+              ...waiting
+                .filter((c) => c.line === (c.side === "old" ? oldLine : newLine))
+                .map((c, i) => <WaitingComment key={"waiting:" + i} body={c.body} />),
+            ]}
+          />
+        ) : (
+          <p className="px-3 py-2 text-small text-muted">
+            {file.shown === "unavailable"
+              ? "GitHub does not show this file's changes."
+              : hiddenDiffText[file.shown]}
+          </p>
+        ))}
+    </section>
+  );
+}
+
+function WaitingComment({ body }: { body: string }) {
+  return (
+    <div className="m-2 rounded-card border border-line-strong border-l-appr-badge-fg bg-sheet px-3 py-2 font-ui text-ui text-primary whitespace-normal">
+      <p className="text-small text-appr-badge-fg">Waits to be sent with your review</p>
+      <Markdown text={body} reveal />
+    </div>
   );
 }

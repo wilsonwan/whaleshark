@@ -30,8 +30,10 @@ export interface TabsProps<Value extends string> {
   onValueChange?: (value: Value) => void;
   "aria-label"?: string;
   className?: string;
-  /** Shown after the tabs, inside the tab list. */
+  /** Shown after the tabs. */
   end?: ReactNode;
+  /** Draws the tabs as one control, like SegmentedControl. */
+  segmented?: boolean;
   /** Makes the tabs a bar of one line: those that do not fit go into a menu at its end. */
   bar?: {
     className?: string;
@@ -51,6 +53,7 @@ export function Tabs<Value extends string>({
   onValueChange,
   className,
   end,
+  segmented = false,
   bar,
   ...aria
 }: TabsProps<Value>) {
@@ -69,7 +72,11 @@ export function Tabs<Value extends string>({
   const list = (
     <BaseTabs.List
       {...aria}
-      className={cx("flex min-w-0 items-center gap-1", !bar && "max-w-full")}
+      className={cx(
+        "flex min-w-0 items-center gap-1",
+        !bar && "max-w-full",
+        segmented && "gap-0.5 rounded-full bg-control p-0.75",
+      )}
     >
       {tabs.map((tab, index) =>
         fitting.shown[index] ? (
@@ -88,10 +95,11 @@ export function Tabs<Value extends string>({
               value={tab.value}
               disabled={tab.disabled}
               className={cx(
-                "inline-flex h-7.5 max-w-60 min-w-0 items-center gap-1.5 rounded-full px-3",
+                "inline-flex max-w-60 min-w-0 items-center gap-1.5 rounded-full px-3",
+                segmented ? "h-7 data-active:bg-control-chosen" : "h-7.5 data-active:bg-chosen",
                 "text-small font-medium whitespace-nowrap text-muted transition-colors select-none",
                 "not-data-disabled:hover:text-primary",
-                "data-active:bg-chosen data-active:text-primary",
+                "data-active:text-primary",
                 inlineIcon,
                 disabledLook,
               )}
@@ -103,7 +111,7 @@ export function Tabs<Value extends string>({
           </span>
         ) : null,
       )}
-      {end}
+      {!segmented && end}
     </BaseTabs.List>
   );
   return (
@@ -142,6 +150,11 @@ export function Tabs<Value extends string>({
             </div>
           </div>
           {bar.end}
+        </div>
+      ) : segmented ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          {list}
+          {end}
         </div>
       ) : (
         list

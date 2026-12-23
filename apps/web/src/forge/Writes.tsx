@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { Plus } from "lucide-react";
-import { ItemEdits, Slot } from "./ItemFrame";
+import { FormPlace, ItemEdits, Slot } from "./ItemFrame";
 import { formKey } from "./keys";
 import type { ForgeIssue } from "@whaleshark/protocol";
 import { showView } from "../history/history";
@@ -408,7 +408,7 @@ export function Writes({
     return (
       <section
         aria-label={creates ? "New issue" : "Forge actions"}
-        className={cx("flex flex-col gap-2 empty:hidden", creates && "px-2.5")}
+        className={creates ? "flex flex-col gap-2 px-2.5 empty:hidden" : "contents"}
         onClickCapture={(e) => {
           if (e.detail > 1) {
             e.preventDefault();
@@ -426,7 +426,12 @@ export function Writes({
             </p>
           </Slot>
         )}
-        <div role="status">
+        <div
+          role="status"
+          className={cx(
+            !creates && "sticky top-0 z-20 rounded-card bg-fill-strong px-3 py-2 empty:hidden",
+          )}
+        >
           {pending && <p>Sending…</p>}
           {full && <p>Discard a draft before opening another. This project has 32 drafts.</p>}
           {entry.notice && (
@@ -570,19 +575,21 @@ export function Writes({
                 </Slot>
               )}
               {run?.canCancel && (
-                <Button
-                  disabled={disabled}
-                  onClick={() =>
-                    ask({
-                      question: `Cancel run #${run.number}?`,
-                      explanation: `${run.workflow} · Attempt ${run.attempt}. Cancellation requests a stop.`,
-                      success: "Cancellation request accepted.",
-                      send: () => forge.cancelRun({ ...checks, run: run.id }),
-                    })
-                  }
-                >
-                  Cancel run
-                </Button>
+                <Slot to="primary">
+                  <Button
+                    disabled={disabled}
+                    onClick={() =>
+                      ask({
+                        question: `Cancel run #${run.number}?`,
+                        explanation: `${run.workflow} · Attempt ${run.attempt}. Cancellation requests a stop.`,
+                        success: "Cancellation request accepted.",
+                        send: () => forge.cancelRun({ ...checks, run: run.id }),
+                      })
+                    }
+                  >
+                    Cancel run
+                  </Button>
+                </Slot>
               )}
             </div>
           </Slot>
@@ -592,71 +599,73 @@ export function Writes({
             </p>
           )}
           {edit && (
-            <div
-              ref={editor}
-              data-forge-form=""
-              className="flex flex-col gap-2"
-              onKeyDown={(e) => formKey(e, submit, dismiss)}
-            >
-              <Fields
-                key={edit.form}
-                form={edit.form}
-                draft={edit.draft}
-                mismatch={() => {
-                  entry.stale = true;
-                  ask(undefined);
-                  update();
-                }}
-                change={(draft) => {
-                  ask(undefined);
-                  entry.drafts.set(edit.form, { ...edit, draft, retired: false });
-                  update();
-                }}
-                issue={original}
-                login={login}
-                repository={repository}
-              />
-              {conflict && (
-                <div>
-                  <p>Compare your draft to the current version before continuing.</p>
+            <FormPlace comment={edit.form === "addComment"}>
+              <div
+                ref={editor}
+                data-forge-form=""
+                className={cx("flex flex-col gap-2", !creates && "rounded-card bg-fill p-3")}
+                onKeyDown={(e) => formKey(e, submit, dismiss)}
+              >
+                <Fields
+                  key={edit.form}
+                  form={edit.form}
+                  draft={edit.draft}
+                  mismatch={() => {
+                    entry.stale = true;
+                    ask(undefined);
+                    update();
+                  }}
+                  change={(draft) => {
+                    ask(undefined);
+                    entry.drafts.set(edit.form, { ...edit, draft, retired: false });
+                    update();
+                  }}
+                  issue={original}
+                  login={login}
+                  repository={repository}
+                />
+                {conflict && (
+                  <div>
+                    <p>Compare your draft to the current version before continuing.</p>
+                    <Button
+                      disabled={disabled}
+                      onClick={() => {
+                        const draft =
+                          edit.form === "editIssue" && issue && edit.original
+                            ? rebase(edit.draft, edit.original, issue)
+                            : { ...edit.draft, complete: false };
+                        entry.drafts.set(edit.form, {
+                          ...edit,
+                          original: issue,
+                          conflict: false,
+                          draft,
+                        });
+                        update();
+                      }}
+                    >
+                      Use latest version
+                    </Button>
+                  </div>
+                )}
+                {typeof ready === "string" && (
+                  <p role="status">
+                    <Revealed controls text={ready} />
+                  </p>
+                )}
+                <div className="flex gap-2">
                   <Button
-                    disabled={disabled}
-                    onClick={() => {
-                      const draft =
-                        edit.form === "editIssue" && issue && edit.original
-                          ? rebase(edit.draft, edit.original, issue)
-                          : { ...edit.draft, complete: false };
-                      entry.drafts.set(edit.form, {
-                        ...edit,
-                        original: issue,
-                        conflict: false,
-                        draft,
-                      });
-                      update();
-                    }}
+                    disabled={disabled || !!conflict || !allowed || typeof ready !== "function"}
+                    onClick={submit}
                   >
-                    Use latest version
+                    {buttons[edit.form][1]}
+                  </Button>
+                  <Button onClick={() => dismiss()}>Cancel</Button>
+                  <Button disabled={!!pending} onClick={() => dismiss(true)}>
+                    Discard draft
                   </Button>
                 </div>
-              )}
-              {typeof ready === "string" && (
-                <p role="status">
-                  <Revealed controls text={ready} />
-                </p>
-              )}
-              <div className="flex gap-2">
-                <Button
-                  disabled={disabled || !!conflict || !allowed || typeof ready !== "function"}
-                  onClick={submit}
-                >
-                  {buttons[edit.form][1]}
-                </Button>
-                <Button onClick={() => dismiss()}>Cancel</Button>
-                <Button disabled={!!pending} onClick={() => dismiss(true)}>
-                  Discard draft
-                </Button>
               </div>
-            </div>
+            </FormPlace>
           )}
         </>,
       )}
@@ -664,6 +673,7 @@ export function Writes({
         value={{
           disabled,
           login,
+          comment: issue?.viewer.canComment ? () => open("addComment") : undefined,
           edit: issue && {
             labels: editable("setLabels", issue) ? () => open("setLabels") : undefined,
             assignees: editable("setAssignees", issue) ? () => open("setAssignees") : undefined,
