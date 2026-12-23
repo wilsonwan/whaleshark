@@ -9,6 +9,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.SessionLine
@@ -128,6 +129,19 @@ class HomePaneTest : ShellFixture() {
             .assertIsDisplayed()
         mark("row-working").assertDoesNotExist()
         compose.onNodeWithText("now", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun theLineUnderAKeptListNamesConnectionsOnceAnotherAnswered() {
+        val office = source("office", project, "s" to session(SessionState.DONE, 10))
+        val kept = office.copy(directory = office.directory.copy(cursor = null))
+        val silent = source("attic").copy(directory = DirectorySnapshot(null, emptyMap()))
+        show(kept, silent)
+        compose.onNodeWithText("Not up to date").assertIsDisplayed()
+        sources.value = listOf(kept, source("attic", project))
+        compose.onNodeWithText("Not up to date · office").assertIsDisplayed()
+        sources.value = listOf(office, source("attic", project))
+        compose.onNodeWithText("Not up to date", substring = true).assertDoesNotExist()
     }
 
     private fun mark(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true)

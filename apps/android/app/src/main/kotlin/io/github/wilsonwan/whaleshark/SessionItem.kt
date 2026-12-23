@@ -58,6 +58,10 @@ internal data class HomeSource(
 ) {
     val connected
         get() = state as? MachineState.Connected
+
+    /** Whether the sessions are those of the last time, because the server sent none yet. */
+    val last
+        get() = directory.cursor == null && directory.entities.isNotEmpty()
 }
 
 /** The still mark of work under way, in place of a spinner. */
@@ -80,9 +84,9 @@ internal fun SessionItem(
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
-    val connection = source.connected
+    val connection = source.connected.takeUnless { source.last }
     val epoch = source.directory.cursor?.epoch
-    val stale = source.trouble != null && connection == null
+    val stale = source.last || source.trouble != null && connection == null
     val colors = MaterialTheme.colorScheme
     val section = row.session.section(now)
     val agent = row.agentName(machine?.agents)

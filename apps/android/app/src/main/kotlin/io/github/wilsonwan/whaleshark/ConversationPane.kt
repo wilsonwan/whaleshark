@@ -57,7 +57,7 @@ internal fun OpeningSession(
     place: String?,
     listToggle: (@Composable () -> Unit)? = null,
 ) {
-    val directory = machine.directory()
+    val directory = machine.shownDirectory()
     val row = directory.session(id)?.let(directory::sessionRow)
     val connected = machine.state() is MachineState.Connected
     Surface(
@@ -95,7 +95,7 @@ internal fun ConversationPane(
     files: () -> Unit,
 ) {
     ConversationDetails(
-        machine.directory(),
+        machine.shownDirectory(),
         id,
         machine.name,
         machine.state() is MachineState.Connected,

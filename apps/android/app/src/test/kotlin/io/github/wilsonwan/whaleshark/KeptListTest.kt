@@ -1,0 +1,174 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+private const val KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
+
+private fun session(
+    title: String,
+    line: SessionLine? = null,
+    request: SessionRequest? = null,
+    archivedAt: Long? = null,
+) =
+    EntityData.Session(
+        "p",
+        "claude",
+        title,
+        if (request == null) SessionState.IDLE else SessionState.NEEDS_YOU,
+        1,
+        2,
+        request,
+        mode = null,
+        queue = null,
+        unread = true,
+        pinnedAt = 3,
+        snoozedUntil = null,
+        line = line,
+        archivedAt = archivedAt,
+    )
+
+private fun list(vararg sessions: Pair<String, EntityData.Session>) =
+    DirectorySnapshot(
+        null,
+        (listOf("p" to EntityData.Project("Demo", "/home/sam/demo", null)) + sessions)
+            .map { (id, data) -> Entity(id, 7, data) }
+            .associateBy { it.key },
+    )
+
+class KeptListsTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val lists by lazy { KeptLists { folder.root } }
+
+    private fun files() = File(folder.root, "lists").listFiles().orEmpty()
+
+    @Test
+    fun aListIsReadAsItWasWritten() {
+        val kept =
+            list(
+                    "a" to session("First", SessionLine(SessionLineKind.entries.first(), "Done.")),
+                    "b" to session("Second", request = SessionRequest("r", "permission", 5, 1)),
+                )
+                .forTheList()
+        lists.write("m", kept)
+        assertEquals(kept, lists.read("m"))
+        assertNull(lists.read("other"))
+    }
+
+    @Test
+    fun onlyWhatARowShowsIsKept() {
+        lists.write(
+            "m",
+            list(
+                    "a" to session("Use $KEY"),
+                    "b" to
+                        session(
+                            "Asks",
+                            SessionLine(SessionLineKind.REQUEST, "Run rm secret.txt?"),
+                            SessionRequest("request-id", "permission", 5, 1),
+                        ),
+                    "c" to session("Put away", archivedAt = 9),
+                )
+                .forTheList(),
+        )
+        val kept = files().single().readBytes().decodeToString()
+        assertTrue("Asks" in kept)
+        for (left in listOf(KEY, "secret.txt", "request-id", "Put away", "/home/sam")) assertFalse(
+            left,
+            left in kept,
+        )
+    }
+
+    @Test
+    fun aListGoesWithItsConnection() {
+        for (id in listOf("a", "b", "c")) lists.write(id, list("s" to session(id)))
+        lists.drop("a")
+        lists.keepOnly(listOf("b"))
+        assertNull(lists.read("a"))
+        assertNotNull(lists.read("b"))
+        assertNull(lists.read("c"))
+        lists.write("a", list()) { false }
+        assertEquals(1, files().size)
+    }
+
+    @Test
+    fun aDamagedOrOversizedFileIsRemoved() {
+        lists.write("m", list("s" to session("Kept")))
+        val file = files().single()
+        val whole = file.readBytes()
+        for (bad in listOf(whole.dropLast(3).toByteArray(), whole + 1, ByteArray(3 shl 20))) {
+            Files.write(file.toPath(), bad)
+            assertNull(lists.read("m"))
+            assertFalse(file.exists())
+        }
+    }
+
+    @Test
+    fun aListOverTheLimitLeavesNoFile() {
+        lists.write("m", list("s" to session("Old")))
+        val text = "x".repeat(60_000)
+        lists.write("m", list(*Array(50) { "s$it" to session(text) }))
+        assertEquals(0, files().size)
+    }
+}
+
+class KeptListScreenTest : ShellFixture() {
+    private fun TestScope.openWithList(): FakeMachine {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("new")))
+        supply(fake)
+        KeptLists { app.noBackupFilesDir }.write("m", list("old" to session("From last time")))
+        openSavedMachine()
+        return fake
+    }
+
+    @Test
+    fun theLastListShowsUntilTheServerSentItsOwn() = runTest {
+        val fake = openWithList()
+        awaitTag("session-old")
+        tag("session-old").assert(hasContentDescription("not up to date", substring = true))
+        compose.onNodeWithText("Not up to date").assertIsDisplayed()
+        more("old")
+        awaitTag("row-UNPIN")
+        tag("row-UNPIN").assertIsNotEnabled()
+        assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
+        fake.connect()
+        loaded("session-new")
+        tag("session-old").assertDoesNotExist()
+        compose.onNodeWithText("Not up to date").assertDoesNotExist()
+    }
+
+    @Test
+    fun theLockCoversTheLastList() = runTest {
+        app.lock.confirm = { _, _, _ -> }
+        app.lock.unavailable = { null }
+        compose.runOnIdle {
+            app.lock.turn(true)
+            app.lock.leaving()
+            app.lock.shown()
+        }
+        awaitTag("app-lock")
+        supply(FakeMachine(backgroundScope))
+        KeptLists { app.noBackupFilesDir }.write("m", list("old" to session("From last time")))
+        val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
+        runBlocking { shell.load() }
+        flush()
+        tag("session-old").assertDoesNotExist()
+        compose.onNodeWithText("From last time", substring = true).assertDoesNotExist()
+        compose.runOnIdle { app.lock.unlocked() }
+        awaitTag("session-old")
+    }
+}

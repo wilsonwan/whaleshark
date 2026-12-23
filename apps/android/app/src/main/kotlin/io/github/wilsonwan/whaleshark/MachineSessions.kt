@@ -63,6 +63,9 @@ internal class MachineSessions(
     var dictationEngine: () -> String = { LOCAL_ENGINE }
     val selected = MutableStateFlow<String?>(null)
 
+    /** What the list shows until the server sent its own. */
+    var last: KeptList? = null
+
     val connection
         get() = link.state.value as? Connected
 

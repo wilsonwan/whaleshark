@@ -109,7 +109,7 @@ internal fun Machine.source(): HomeSource {
     val trouble =
         if (state is MachineState.Connecting && !state.starting) last else trouble(name, state)
     SideEffect { if (state != MachineState.Idle) last = trouble }
-    return HomeSource(entry.id, name, icon, state, directory(), sessions, trouble)
+    return HomeSource(entry.id, name, icon, state, shownDirectory(), sessions, trouble)
 }
 
 @Composable
@@ -279,6 +279,7 @@ internal fun HomePane(
                         }
                     SessionAnnouncements(list, view.listState, selected)
                 }
+                NotUpToDate(shown)
             }
             if (start != null)
                 Shade(composing) {
@@ -306,6 +307,15 @@ private fun StayAtTop(state: LazyListState, first: String?) {
                 state.requestScrollToItem(0)
         }
     }
+}
+
+@Composable
+private fun NotUpToDate(sources: List<HomeSource>) {
+    val last = sources.filter { it.last }
+    if (last.isEmpty()) return
+    val answered = sources.any { it.directory.cursor != null }
+    val names = if (answered) " · " + last.joinToString { it.name } else ""
+    SlimText("Not up to date$names")
 }
 
 @Composable
