@@ -39,7 +39,7 @@ import {
 } from "../test/agents";
 import { renderApp, setWindowSize } from "../test/app";
 import { fakeMachines, localSummary } from "../test/machines";
-import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
+import { approvalRequest, questionRequest } from "../test/requests";
 import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
 import { project, session, T0 } from "../test/sessions";
 import { agentItem, compactionItem, toolItem, userItem } from "../test/timeline";
@@ -59,7 +59,7 @@ import type {
   Tool,
   ToolStatus,
 } from "./model";
-import { checkName, type FileCall, readerRows, turnNames } from "./reader";
+import { checkName, type FileCall, readerRows, turnNames, withRequest } from "./reader";
 import { pathInside, SessionFolderProvider } from "./session-folder";
 import { restoreRealTimers } from "../test/timers";
 
@@ -721,6 +721,27 @@ describe("the reader", () => {
   });
 });
 
+test("the request that waits has a row of its own at its place, also when its item is not held", () => {
+  const items = [2, 4, 6].map((seq): TimelineItem => ({
+    id: `n${seq}`,
+    kind: "notice",
+    text: "",
+    seq,
+    rev: seq,
+    time: T0,
+  }));
+  const rows = readerRows(items, "Balanced", true);
+  const places = (seq?: number) =>
+    withRequest(rows, seq).map((row) =>
+      row.kind === "request" ? `card ${row.item?.id ?? "alone"}` : row.kind,
+    );
+  expect(places()).toEqual(["entry", "entry", "entry"]);
+  expect(places(4)).toEqual(["entry", "card n4", "entry"]);
+  expect(places(1)).toEqual(["card alone", "entry", "entry", "entry"]);
+  expect(places(5)).toEqual(["entry", "entry", "card alone", "entry"]);
+  expect(places(9)).toEqual(["entry", "entry", "entry", "card alone"]);
+});
+
 describe("a request line", () => {
   const details = <T extends { id: string }>({ id: _id, ...rest }: T) => rest;
   const approval = details(approvalRequest());
@@ -740,48 +761,20 @@ describe("a request line", () => {
     return { ...result, article: found, mark: found.querySelector("[data-mark]")! };
   }
 
-  test("an open request shows its title and Waiting for you and is not a button, and an ended one its mark and how it ended", () => {
-    const { article: open, mark, unmount } = line({ details: approval, outcome: "open" });
-    expect(mark.getAttribute("data-mark")).toBe("open");
-    expect(within(open).getAllByText("Run a command")).toBeTruthy();
-    expect(within(open).getByText("Waiting for you")).toBeTruthy();
+  test("one that waits its turn says so and is not a button, and an ended one says how it ended", () => {
+    const { article: open, unmount } = line({ details: approval, outcome: "open" });
+    expect(open.textContent).toBe("Run this command?Waiting for you");
     expect(open.querySelector("button")).toBeNull();
     unmount();
-    for (const [record, mark, end] of [
-      [
-        {
-          details: approval,
-          outcome: "answered",
-          choice: { label: "Approve for session", allows: true },
-        },
-        "answered",
-        "Approve for session",
-      ],
-      [
-        { details: approval, outcome: "answered", choice: { label: "Deny", allows: false } },
-        "refused",
-        "Deny",
-      ],
-      [{ details: details(secretRequest()), outcome: "answered" }, "answered", "Provided"],
-      [
-        { details: details(trustRequest()), outcome: "answered", trusted: true },
-        "answered",
-        "Trusted",
-      ],
-      [
-        { details: details(trustRequest()), outcome: "answered", trusted: false },
-        "answered",
-        "Not trusted",
-      ],
-      [{ details: details(secretRequest()), outcome: "declined" }, "refused", "Declined"],
-      [{ details: approval, outcome: "cancelled" }, "refused", "Cancelled"],
-      [{ details: question, outcome: "dismissed" }, "refused", "Dismissed"],
-      [{ details: question, outcome: "answered", answers: [] }, "answered", "Answered"],
-    ] as Array<[RequestRecord, string, string]>) {
-      const result = line(record);
-      expect(result.mark.getAttribute("data-mark")).toBe(mark);
-      expect(result.article.querySelector("[data-end]")?.textContent).toBe(end);
-      result.unmount();
+    for (const [allows, mark, words] of [
+      [true, "answered", "You allowed a command once"],
+      [false, "refused", "You denied a command"],
+    ] as const) {
+      const label = allows ? "Approve once" : "Deny";
+      const ended = line({ details: approval, outcome: "answered", choice: { label, allows } });
+      expect(ended.mark.getAttribute("data-mark")).toBe(mark);
+      expect(ended.article.textContent).toBe(words);
+      ended.unmount();
     }
   });
 
@@ -795,7 +788,7 @@ describe("a request line", () => {
         { chosen: ["Tests", "Lint"], written: "and types" },
       ],
     });
-    const button = screen.getByRole("button", { name: "The agent has questions, Answered" });
+    const button = screen.getByRole("button", { name: "You answered 2 questions" });
     expect(button.getAttribute("aria-expanded")).toBe("false");
     await user.click(button);
     expect(button.getAttribute("aria-expanded")).toBe("true");
@@ -810,7 +803,7 @@ describe("a request line", () => {
     ]);
     unmount();
     const dismissed = line({ details: question, outcome: "dismissed" });
-    await user.click(screen.getByRole("button", { name: "The agent has questions, Dismissed" }));
+    await user.click(screen.getByRole("button", { name: "You dismissed 2 questions" }));
     expect(screen.getAllByText("No answer")).toHaveLength(2);
     dismissed.unmount();
     for (const record of [

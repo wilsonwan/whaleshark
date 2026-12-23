@@ -1,7 +1,7 @@
+import { ready } from "../sessions";
 import { waitFor } from "@testing-library/react";
 import { expect } from "vite-plus/test";
 import type { SessionSource } from "../sessions";
-import { ready } from "../sessions/merged-source";
 
 export async function machinesConnected(source: SessionSource, count: number) {
   await waitFor(() =>

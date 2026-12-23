@@ -150,20 +150,19 @@ function optionNamed(root: ParentNode, label: string): HTMLElement | null {
   return [...options].find((option) => option.textContent?.startsWith(label)) ?? null;
 }
 
-function panelTitle(root: ParentNode): string | null {
-  for (const section of root.querySelectorAll<HTMLElement>(
-    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby]',
-  )) {
-    const heading = section.ownerDocument.getElementById(section.getAttribute("aria-labelledby")!);
-    if (heading?.tagName === "H2") return heading.textContent;
-  }
-  return null;
+const requestCard = 'main[aria-label="Main"] [data-view="session"] [data-request-card]';
+
+function requestTitle(root: ParentNode): string | null {
+  const card = root.querySelector(requestCard);
+  if (!card) return null;
+  const heading = card.ownerDocument.getElementById(card.getAttribute("aria-labelledby")!);
+  return heading?.textContent ?? null;
 }
 
-/** The button of the approvals panel with exactly this text, once its request is loaded. */
-function panelButton(root: ParentNode, text: string): HTMLButtonElement | null {
+/** The button of the request card with exactly this text, once its request is loaded. */
+function requestButton(root: ParentNode, text: string): HTMLButtonElement | null {
   const buttons = root.querySelectorAll<HTMLButtonElement>(
-    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby] button:enabled:not([aria-disabled="true"])',
+    `${requestCard} button:enabled:not([aria-disabled="true"])`,
   );
   return [...buttons].find((button) => button.textContent === text) ?? null;
 }
@@ -776,14 +775,14 @@ async function choosePicker(view: View, picker: string, label: string) {
   );
 }
 
-async function answerInPanel(title: string, button: string) {
+async function answerRequest(title: string, button: string) {
   await until(
-    () => panelTitle(document) === title && panelButton(document, button) !== null,
-    () => `the approvals panel to show "${title}" with ${button}, not "${panelTitle(document)}"`,
+    () => requestTitle(document) === title && requestButton(document, button) !== null,
+    () => `the request card to show "${title}" with ${button}, not "${requestTitle(document)}"`,
     turnTimeoutMs,
   );
-  panelButton(document, button)!.click();
-  await until(() => panelTitle(document) === null, `the panel "${title}" to go`, turnTimeoutMs);
+  requestButton(document, button)!.click();
+  await until(() => requestTitle(document) === null, `the card "${title}" to go`, turnTimeoutMs);
 }
 
 async function sendFromComposer(text: string) {
@@ -803,7 +802,7 @@ async function untilDone(what: string) {
 async function checkModelStart() {
   await chooseModel("new-session", "Fake large", "High");
   await sendFromComposer("model");
-  await answerInPanel("Trust this folder?", "Trust");
+  await answerRequest("Trust this folder?", "Trust");
   await until(() => onlySmokeSessionShown(document), "the sidebar to show only the smoke session");
   await untilDone("the model reply to end");
   await until(
@@ -947,14 +946,11 @@ function buildNoticeShown(root: ParentNode) {
 }
 
 export function secretProvided(root: ParentNode, hash: string) {
-  const line = conversationParts(root, 'article[aria-label="Secret requested"] [data-end]').at(-1);
-  const reply = conversationParts(root, 'article[aria-label="Fake agent"] [data-body]').at(-1);
-  return (
-    line?.textContent === "Provided" &&
-    !!reply &&
-    follows(reply, line) &&
-    reply.textContent?.includes(hash) === true
+  const line = conversationParts(root, "article").findLast(
+    (article) => article.textContent === "You gave a secret",
   );
+  const reply = conversationParts(root, 'article[aria-label="Fake agent"] [data-body]').at(-1);
+  return !!line && !!reply && follows(reply, line) && reply.textContent?.includes(hash) === true;
 }
 
 async function checkSecretAnswer(action: "Provide" | "Decline") {
@@ -964,7 +960,7 @@ async function checkSecretAnswer(action: "Provide" | "Decline") {
       'section[aria-labelledby] input[type="password"][aria-label="Package registry token"]',
     );
   await until(
-    () => panelTitle(document) === "Secret requested" && field() !== null,
+    () => requestTitle(document) === "Give Fake agent a secret?" && field() !== null,
     `the secret request to ${action}`,
     turnTimeoutMs,
   );
@@ -977,8 +973,8 @@ async function checkSecretAnswer(action: "Provide" | "Decline") {
   if (input.value) throw new Error("Could not undo typing in the secret field");
   document.execCommand("redo");
   if (input.value !== value) throw new Error("Could not redo typing in the secret field");
-  await until(() => panelButton(document, action) !== null, action);
-  panelButton(document, action)!.click();
+  await until(() => requestButton(document, action) !== null, action);
+  requestButton(document, action)!.click();
   await Promise.resolve();
   const pending = field();
   if (!pending?.disabled) throw new Error("Expected a pending secret answer");
@@ -990,11 +986,11 @@ async function checkSecretAnswer(action: "Provide" | "Decline") {
   document.execCommand("redo");
   pending.disabled = true;
   if (!empty || pending.value) throw new Error(`Expected a fresh secret field after ${action}`);
-  await until(() => panelTitle(document) === null, "the secret panel to go", turnTimeoutMs);
+  await until(() => requestTitle(document) === null, "the secret card to go", turnTimeoutMs);
   if (action === "Provide") {
     await until(
       () => smokeSessionState(document) === "Done" && secretProvided(document, hash),
-      "Provided and the hash in the last reply",
+      "the line of the secret and the hash in the last reply",
       turnTimeoutMs,
     );
   } else await untilDone("the declined secret request to finish");
@@ -1370,7 +1366,7 @@ async function checkSession(step: SmokeChannel["step"]) {
   await checkSessionList();
   step("Allow once");
   await sendFromComposer("approval");
-  await answerInPanel("Run a command", "Allow once");
+  await answerRequest("Run this command?", "Allow once");
   await until(
     () => ranCount(document, approvalCommand) === 1 && smokeSessionState(document) === "Done",
     "the approved command to run and the smoke session to be done",
@@ -1381,8 +1377,8 @@ async function checkSession(step: SmokeChannel["step"]) {
   await sendFromComposer("approval");
   await until(
     () => {
-      if (panelTitle(document) !== null) {
-        throw new Error(`In Full access, the panel asked "${panelTitle(document)}"`);
+      if (requestTitle(document) !== null) {
+        throw new Error(`In Full access, the card asked "${requestTitle(document)}"`);
       }
       return ranCount(document, approvalCommand) === 2 && smokeSessionState(document) === "Done";
     },
@@ -1540,7 +1536,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
     await until(
       () => !!disclosure(),
       () =>
-        `the fake parent disclosure (rows ${sessionRowCount(document)}, request ${panelTitle(document) ?? "none"}, state ${document.querySelector('aside button[data-row-id][aria-current="page"]')?.getAttribute("aria-label")?.slice(0, 160)})`,
+        `the fake parent disclosure (rows ${sessionRowCount(document)}, request ${requestTitle(document) ?? "none"}, state ${document.querySelector('aside button[data-row-id][aria-current="page"]')?.getAttribute("aria-label")?.slice(0, 160)})`,
       turnTimeoutMs,
     );
     disclosure()!.click();

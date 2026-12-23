@@ -1,7 +1,12 @@
 import { machineIconOf, type MachineIcon } from "@whaleshark/protocol";
 import { useId, useState } from "react";
-import { type ConnectionStatus, useConnection, useSource, useSourceState } from "../sessions";
-import { ready } from "../sessions/merged-source";
+import {
+  ready,
+  type ConnectionStatus,
+  useConnection,
+  useSource,
+  useSourceState,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";

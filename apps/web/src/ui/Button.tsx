@@ -2,7 +2,7 @@ import { Button as BaseButton } from "@base-ui/react/button";
 import type { ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 
-export type ButtonVariant = "default" | "primary" | "danger";
+export type ButtonVariant = "default" | "primary" | "danger" | "quiet";
 export type ButtonSize = "default" | "small";
 
 export interface ButtonProps extends Omit<BaseButton.Props, "className"> {
@@ -27,6 +27,7 @@ const sizes: Record<ButtonSize, string> = {
 
 const variants: Record<ButtonVariant, string> = {
   default: "bg-control text-primary not-data-disabled:hover:bg-control-hover",
+  quiet: "text-primary not-data-disabled:hover:bg-hover",
   primary: "bg-accent text-accent-fg not-data-disabled:hover:bg-accent-hover",
   danger: "bg-error text-accent-fg not-data-disabled:hover:opacity-90",
 };

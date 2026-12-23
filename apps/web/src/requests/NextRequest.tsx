@@ -5,7 +5,7 @@ import { currentView, useHistory } from "../history/history";
 import { useConnection, useSourceState } from "../sessions";
 import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
-import { openNextRequest, requestPanel, waitingSessions } from "./navigation";
+import { openNextRequest, requestCard, waitingSessions } from "./navigation";
 
 export function NextRequest({
   compact = false,
@@ -42,7 +42,7 @@ export function NextRequest({
     };
   }, []);
   useLayoutEffect(() => {
-    if (view.kind === "session" && opened.current === view.id) requestPanel()?.focus();
+    if (view.kind === "session" && opened.current === view.id) requestCard()?.focus();
     else if (!waiting && focused.current && document.activeElement === document.body) onEmpty?.();
     if (!waiting) focused.current = false;
     opened.current = undefined;

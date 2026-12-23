@@ -520,7 +520,7 @@
   "apps/web/src/projects/tile.test.ts": 7,
   "apps/web/src/read-aloud/player.test.ts": 49,
   "apps/web/src/read-aloud/speech.test.ts": 25,
-  "apps/web/src/requests/ApprovalsPanel.dom.test.tsx": 13193,
+  "apps/web/src/requests/RequestCard.dom.test.tsx": 13193,
   "apps/web/src/requests/model.test.ts": 7,
   "apps/web/src/requests/navigation.dom.test.tsx": 3663,
   "apps/web/src/schedules/Schedules.dom.test.tsx": 5606,

@@ -1,6 +1,7 @@
 import { currentView, getHistory } from "../history/history";
 import { commandSource } from "../sessions/current";
 import {
+  ready,
   actionState,
   type ConnectionStatus,
   type SessionSource,
@@ -10,7 +11,6 @@ import {
   openSession,
   families,
 } from "../sessions";
-import { ready } from "../sessions/merged-source";
 
 export function waitingSessions(state: SourceState | undefined, connection: ConnectionStatus) {
   if (!state) return [];
@@ -66,13 +66,13 @@ export function openNextRequest() {
   if (view.kind === "session" && view.id === target.session.id) return view.id;
 }
 
-export function requestPanel() {
-  return document.querySelector<HTMLElement>("[data-request-panel]");
+export function requestCard() {
+  return document.querySelector<HTMLElement>("[data-request-card]");
 }
 
 export function focusRequestAfterPalette() {
   // Base UI redirects a non-tabbable return target to its first tabbable child.
-  // Focus the panel ourselves after the dialog releases it so Enter can't approve.
-  queueMicrotask(() => requestPanel()?.focus({ preventScroll: true }));
+  // Focus the card ourselves after the dialog releases it so Enter can't approve.
+  queueMicrotask(() => requestCard()?.focus());
   return null;
 }

@@ -72,23 +72,22 @@ test("a request answered before the next merged frame is skipped on activation",
   await waitFor(() => expect(screen.queryByRole("button", { name: next.title })).toBeNull());
 });
 
-test("disconnecting clears the question draft and takes the other session out of navigation", async () => {
+test("disconnecting keeps the question draft for the reconnect and takes the other session out of navigation", async () => {
   const question = questionRequest();
   const { source, user } = startApp({
     sessions: [needing("a", "question", T0, {}, question), needing("b")],
     timelines: { a: [openItem(question)] },
   });
   await openSession("a");
-  const answer = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Your answer" });
+  const answer = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
   await user.type(answer(), "unsubmitted");
   expect(next.available()).toBe(true);
   act(() => source.disconnect());
-  expect(answer().value).toBe("");
   expect(answer().disabled).toBe(true);
   expect(screen.queryByRole("button", { name: next.title })).toBeNull();
   expect(runCommand(next)).toBe(false);
   act(() => source.reconnect());
-  expect(answer().value).toBe("");
+  expect(answer().value).toBe("unsubmitted");
   expect(answer().disabled).toBe(false);
   expect(next.available()).toBe(true);
 });

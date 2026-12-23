@@ -15,6 +15,7 @@ import { plainText } from "../git/paths";
 import { CloneForm } from "./CloneForm";
 import { Tabs } from "../ui/Tabs";
 import {
+  ready,
   SourceProvider,
   useSource,
   useSourceState,
@@ -23,7 +24,6 @@ import {
   type FolderEntry,
   type FolderListing,
 } from "../sessions";
-import { ready } from "../sessions/merged-source";
 import { MachineChoice } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
 import {

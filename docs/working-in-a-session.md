@@ -18,12 +18,14 @@ should be and what must stay as it is.
 
 ## Answer the agent
 
-Sometimes a session needs you. It waits until you answer.
+Sometimes a session needs you. It waits until you answer. On the desktop the request is a card in the
+conversation. Press its title to fold it. When you scroll away from it, a button above the message box
+takes you back.
 
 - **Approval:** the agent wants to run a command or change a file. Read it, then choose, for example
   **Allow once** or **Deny**.
-- **Question:** choose an answer or write your own, then press **Send answer**. **Dismiss** lets the
-  agent go on without one.
+- **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
+  there are several. **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
 
 ## Steer, queue and stop

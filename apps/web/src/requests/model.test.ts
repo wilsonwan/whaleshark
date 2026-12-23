@@ -2,8 +2,11 @@ import { describe, expect, test } from "vite-plus/test";
 import type { RequestItem } from "../timeline/model";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import {
+  agentWords,
   approvalChoices,
   closeRecord,
+  endedWords,
+  questionAsked,
   requestTitle,
   type ApprovalDetails,
   type RequestRecord,
@@ -52,15 +55,81 @@ describe("types", () => {
 });
 
 describe("titles", () => {
-  test("an approval has its own; the other kinds say what they are", () => {
-    expect(requestTitle(approvalRequest("r", { title: "Edit 2 files" }))).toBe("Edit 2 files");
+  const edit = (...paths: string[]) => ({
+    kind: "edit" as const,
+    changes: paths.map((path) => ({
+      change: "deleted" as const,
+      path,
+      binary: false as const,
+      hunks: [],
+    })),
+  });
+  const tool = { kind: "tool", name: "settings", input: null } as const;
+
+  test("each kind is a question to the person", () => {
+    const title = (fields: Parameters<typeof approvalRequest>[1]) =>
+      requestTitle(approvalRequest("r", fields), "Codex");
+    expect(title({ title: "Is this safe?" })).toBe("Run this command?");
+    expect(title({ subject: edit("a.ts") })).toBe("Delete this file?");
+    expect(title({ subject: { ...edit("a.ts"), changesOmitted: 2 } })).toBe("Edit these 3 files?");
+    expect(title({ subject: tool })).toBe("Use this tool?");
+    expect(title({ subject: tool, title: "Change the settings?" })).toBe("Change the settings?");
     const questions = questionRequest();
-    expect(requestTitle(questions)).toBe("The agent has questions");
-    expect(requestTitle({ ...questions, questions: [questions.questions[0]] })).toBe(
-      "The agent has a question",
+    expect(requestTitle(questions, "Codex")).toBe("Codex has 2 questions");
+    expect(requestTitle({ ...questions, questions: [questions.questions[0]] }, "Codex")).toBe(
+      "Codex has a question",
     );
-    expect(requestTitle(secretRequest())).toBe("Secret requested");
-    expect(requestTitle(trustRequest())).toBe("Trust this folder?");
+    expect(requestTitle(secretRequest(), "Codex")).toBe("Give Codex a secret?");
+    expect(requestTitle(trustRequest(), "Codex")).toBe("Trust this folder?");
+  });
+
+  test("a question is named by its own words, and several by how many there are", () => {
+    const two = questionRequest();
+    const [first] = two.questions;
+    expect(questionAsked({ ...two, questions: [first] }, "Codex")).toBe(first.text);
+    expect(questionAsked(two, "Codex")).toBe("Codex has 2 questions");
+    expect(questionAsked(approvalRequest(), "Codex")).toBeNull();
+  });
+
+  test("the agent's own title is kept only when it adds something", () => {
+    const words = (title: string, subject = approvalRequest().subject) =>
+      agentWords(approvalRequest("r", { title, subject }));
+    expect(words("Run a command")).toBeNull();
+    expect(words("pnpm test")).toBeNull();
+    expect(words("Send input to a terminal")).toBe("Send input to a terminal");
+    expect(words("Is this safe?")).toBe("Is this safe?");
+  });
+});
+
+describe("how a request ended", () => {
+  const approval = details(approvalRequest());
+  const questions = details(questionRequest());
+  const chose = (label: string, allows: boolean) =>
+    endedWords({ details: approval, outcome: "answered", choice: { label, allows } });
+
+  test("says what the person did in one sentence", () => {
+    expect(chose("Allow once", true)).toBe("You allowed a command once");
+    expect(chose("Allow for this session", true)).toBe("You allowed a command for this session");
+    expect(chose("Deny", false)).toBe("You denied a command");
+    expect(chose("Allow — Yes, and tests", true)).toBe(
+      "You allowed a command: “Allow — Yes, and tests”",
+    );
+    expect(endedWords({ details: questions, outcome: "answered", answers: [] })).toBe(
+      "You answered 2 questions",
+    );
+    expect(
+      endedWords({ details: questions, outcome: "dismissed", answeredBy: { session: "b" } }),
+    ).toBe("Dismissed 2 questions");
+    const secret = details(secretRequest());
+    expect(endedWords({ details: secret, outcome: "answered" })).toBe("You gave a secret");
+    expect(endedWords({ details: secret, outcome: "declined" })).toBe("You did not give a secret");
+    const trust = details(trustRequest());
+    expect(endedWords({ details: trust, outcome: "answered", trusted: false })).toBe(
+      "You did not trust a folder",
+    );
+    expect(endedWords({ details: trust, outcome: "cancelled" })).toBe(
+      "The request about a folder ended without an answer",
+    );
   });
 });
 

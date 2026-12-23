@@ -9,6 +9,7 @@ export type ReaderRow =
   | { kind: "entry"; item: TimelineItem; tight: boolean; divider?: string }
   | { kind: "files"; calls: FileCall[]; tight: boolean }
   | { kind: "changes"; edits: EditCall[] };
+export type RequestRow = { kind: "request"; seq: number; item?: TimelineItem };
 
 /** What a model and a thinking level are called, when the agent's list of models is known. */
 export interface TurnNames {
@@ -112,6 +113,33 @@ export function readerRows(
   }
   if (!active) finish();
   return rows;
+}
+
+function placeOf(row: ReaderRow) {
+  if (row.kind === "entry") return row.item.seq;
+  return row.kind === "files" ? row.calls[0]!.seq : row.edits.at(-1)!.seq;
+}
+
+/**
+  The rows with the open request placed at `seq` as a row of its own, in place of its line. It has
+  its place also while the conversation does not hold its item.
+*/
+export function withRequest(
+  rows: readonly ReaderRow[],
+  seq: number | undefined,
+): Array<ReaderRow | RequestRow> {
+  if (seq === undefined) return [...rows];
+  const at = rows.findIndex((row) => row.kind === "entry" && row.item.seq === seq);
+  const held = rows[at];
+  const next = held ? at : rows.findIndex((row) => placeOf(row) > seq);
+  const start = next === -1 ? rows.length : next;
+  const [after, ...rest] = rows.slice(held ? start + 1 : start);
+  return [
+    ...rows.slice(0, start),
+    { kind: "request", seq, ...(held?.kind === "entry" && { item: held.item }) },
+    ...(after ? [after.kind === "changes" ? after : { ...after, tight: false }] : []),
+    ...rest,
+  ];
 }
 
 export function checkName(command: string) {

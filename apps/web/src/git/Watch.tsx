@@ -1,6 +1,7 @@
 import { methods, type Params, type PullRequestSummary } from "@whaleshark/protocol";
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import {
+  ready,
   type Outcome,
   actionState,
   useSource,
@@ -12,7 +13,6 @@ import {
 } from "../sessions";
 import { viewVisit } from "../history/history";
 import { inSentence } from "../machines/name";
-import { ready } from "../sessions/merged-source";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
 import { Tooltip } from "../ui/Tooltip";

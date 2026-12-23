@@ -1,3 +1,4 @@
+import { ready } from "../sessions";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { settingsEntityId, type Entity } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
@@ -5,7 +6,6 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
-import { ready } from "../sessions/merged-source";
 import { createMockSource, sampleSettings } from "../sessions/mock";
 import {
   openAddProject,

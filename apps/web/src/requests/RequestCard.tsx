@@ -1,0 +1,754 @@
+import { CheckboxGroup } from "@base-ui/react/checkbox-group";
+import { errorCode, maxSecretBytes, minSecretLength } from "@whaleshark/protocol";
+import {
+  BellDot,
+  Clock,
+  Eye,
+  EyeOff,
+  FilePen,
+  KeyRound,
+  MessageCircleQuestionMark,
+  ShieldCheck,
+  SquareTerminal,
+  Wrench,
+} from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  activeRecording,
+  DictatedField,
+  finishBeforeSend,
+  focusComposer,
+  machineOf,
+  type Draft,
+} from "../composer";
+import { DiffView, lineCounts, type FileChange } from "../diff";
+import { ready, useConnection, useSource, type Failure, type Session } from "../sessions";
+import { Button, type ButtonVariant } from "../ui/Button";
+import { Checkbox } from "../ui/Checkbox";
+import { count } from "../ui/count";
+import { cx } from "../ui/classes";
+import { IconButton } from "../ui/IconButton";
+import { Input } from "../ui/Input";
+import { useKeepInPlace } from "../ui/keep-in-place";
+import { CardActions, NeedsYouCard } from "../ui/NeedsYouCard";
+import { RadioGroup } from "../ui/RadioGroup";
+import { Revealed } from "../ui/Revealed";
+import { answeringOf, type Answering } from "./answering";
+import {
+  agentWords,
+  arrivalWords,
+  carefulFirst,
+  requestGist,
+  requestTitle,
+  shownHunks,
+  type Answer,
+  type ApprovalChoice,
+  type ApprovalDetails,
+  type Question,
+  type QuestionDetails,
+  type RequestDetails,
+  type RequestSummary,
+  type SecretDetails,
+  type TrustDetails,
+} from "./model";
+
+interface Reply {
+  send: (button: string, answer: Answer) => void;
+  busy: boolean;
+  sending: string | null;
+}
+
+interface AskedProps<T> {
+  details: T;
+  reply: Reply;
+  parts: Parts;
+}
+
+/** Lays out what is asked and the buttons under it. */
+type Parts = (body: ReactNode, actions?: ReactNode) => ReactNode;
+
+function AnswerButton({
+  reply,
+  name,
+  variant = "default",
+  disabled = false,
+  onClick,
+  children,
+}: {
+  reply: Reply;
+  name: string;
+  variant?: ButtonVariant;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const sending = reply.sending === name;
+  return (
+    <Button
+      variant={variant}
+      disabled={reply.busy || disabled}
+      focusableWhenDisabled
+      aria-busy={reply.sending !== null || undefined}
+      icon={sending ? <Clock aria-hidden data-pending /> : null}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  );
+}
+
+const kindIcons = {
+  approval: <SquareTerminal />,
+  question: <MessageCircleQuestionMark />,
+  secret: <KeyRound />,
+  trust: <ShieldCheck />,
+  unknown: <BellDot />,
+};
+
+const subjectIcons = { command: <SquareTerminal />, edit: <FilePen />, tool: <Wrench /> };
+
+function iconOf(details: RequestDetails | null, kind: RequestSummary["kind"]) {
+  return details?.kind === "approval" ? subjectIcons[details.subject.kind] : kindIcons[kind];
+}
+
+const codeBox =
+  "rounded-row bg-control px-3 py-2 font-code text-code whitespace-pre-wrap text-primary wrap-anywhere";
+
+function FileDiff({ change: given }: { change: FileChange }) {
+  const change: FileChange = given.binary ? given : { ...given, hunks: shownHunks(given.hunks) };
+  const counts = !change.binary && change.hunks.length > 0 ? lineCounts(change.hunks) : null;
+  const path = change.change === "renamed" ? `${change.oldPath} → ${change.path}` : change.path;
+  return (
+    <div className="min-w-0 overflow-hidden rounded-row bg-control">
+      <div className="flex min-h-8 min-w-0 items-center gap-2 bg-control px-3 py-1">
+        <span className="min-w-0 flex-1 font-code text-code wrap-anywhere">
+          <Revealed text={path} />
+        </span>
+        {counts ? (
+          <span className="flex shrink-0 gap-1.5 font-code text-code">
+            <span className="text-diff-add-fg">+{count(counts.added)}</span>
+            <span className="text-diff-del-fg">−{count(counts.removed)}</span>
+          </span>
+        ) : null}
+      </div>
+      {change.binary ? (
+        <p className="px-3 py-2 text-small text-muted">Binary file</p>
+      ) : change.hunks.length > 0 ? (
+        <DiffView path={change.path} hunks={change.hunks} full />
+      ) : null}
+    </div>
+  );
+}
+
+function ApprovalAsked({ subject }: { subject: ApprovalDetails["subject"] }) {
+  switch (subject.kind) {
+    case "command":
+      return (
+        <pre className={codeBox}>
+          <Revealed text={subject.command} />
+        </pre>
+      );
+    case "edit":
+      return (
+        <>
+          {subject.changes.map((change, index) => (
+            <FileDiff key={`${index}:${change.path}`} change={change} />
+          ))}
+          {subject.changesOmitted ? (
+            <p className="text-small text-muted">
+              {count(subject.changesOmitted)} more{" "}
+              {subject.changesOmitted === 1 ? "change" : "changes"} not shown
+            </p>
+          ) : null}
+        </>
+      );
+    case "tool":
+      return (
+        <>
+          <p className="font-medium wrap-anywhere">
+            <Revealed text={subject.name} />
+          </p>
+          {subject.input === null ? null : (
+            <pre className={codeBox}>
+              <Revealed text={subject.input} />
+            </pre>
+          )}
+        </>
+      );
+  }
+}
+
+function ApprovalAsk({ details, reply, parts }: AskedProps<ApprovalDetails>) {
+  const { careful, lasting, usual } = carefulFirst(details.choices);
+  const words = agentWords(details);
+  const reason = details.reason ? (
+    <p className="text-small whitespace-pre-line text-muted wrap-anywhere">
+      <Revealed text={details.reason} />
+    </p>
+  ) : null;
+  const command = details.subject.kind === "command";
+  const button = (variant: ButtonVariant) => (choice: ApprovalChoice) => (
+    <AnswerButton
+      key={choice.id}
+      reply={reply}
+      name={`choice:${choice.id}`}
+      variant={variant}
+      onClick={() => reply.send(`choice:${choice.id}`, { kind: "approval", choice: choice.id })}
+    >
+      {choice.label}
+    </AnswerButton>
+  );
+  return parts(
+    <>
+      {words ? (
+        <p className="wrap-anywhere">
+          <Revealed text={words} />
+        </p>
+      ) : null}
+      {command ? null : reason}
+      <ApprovalAsked subject={details.subject} />
+      {command ? reason : null}
+    </>,
+    <>
+      {careful.map(button("quiet"))}
+      {lasting.map(button("default"))}
+      {button("primary")(usual)}
+    </>,
+  );
+}
+
+function QuestionView({
+  question,
+  chosen,
+  field,
+  session,
+  disabled,
+  onChoose,
+  onEnter,
+}: {
+  question: Question;
+  chosen: readonly number[];
+  field: Draft;
+  session: string;
+  disabled: boolean;
+  onChoose: (options: readonly number[]) => void;
+  onEnter: () => void;
+}) {
+  const textId = useId();
+  const options = question.options.map((option, index) => ({
+    value: String(index),
+    label: option.label,
+    description: option.description,
+  }));
+  return (
+    <div className="flex min-w-0 flex-col gap-2.5">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        {question.header ? (
+          <p className="text-small text-muted wrap-anywhere">{question.header}</p>
+        ) : null}
+        <p className="font-medium wrap-anywhere">
+          <span id={textId}>{question.text}</span>
+          {question.multiple ? <span className="font-normal text-muted"> Choose any</span> : null}
+        </p>
+      </div>
+      {options.length === 0 ? null : question.multiple ? (
+        <CheckboxGroup
+          aria-labelledby={textId}
+          disabled={disabled}
+          value={chosen.map(String)}
+          onValueChange={(value) => onChoose(value.map(Number))}
+          className="flex min-w-0 flex-col items-start gap-2.5 px-3"
+        >
+          {options.map((option) => (
+            <Checkbox
+              key={option.value}
+              value={option.value}
+              label={option.label}
+              description={option.description}
+            />
+          ))}
+        </CheckboxGroup>
+      ) : (
+        <RadioGroup
+          aria-labelledby={textId}
+          disabled={disabled}
+          options={options}
+          value={chosen.length > 0 ? String(chosen[0]) : null}
+          onValueChange={(value) => onChoose([Number(value)])}
+          className="px-3"
+        />
+      )}
+      {question.written ? (
+        <DictatedField
+          draft={field}
+          session={session}
+          label="Your answer"
+          describedBy={textId}
+          placeholder={options.length ? "Or write your own answer" : "Your answer"}
+          disabled={disabled}
+          onEnter={onEnter}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function QuestionAsk({
+  details: { questions },
+  reply,
+  parts,
+  session,
+  answering,
+  fields,
+}: AskedProps<QuestionDetails> & {
+  session: Session;
+  answering: Answering;
+  fields: readonly Draft[];
+}) {
+  const { chosen } = answering.read();
+  const recording = fields.find(activeRecording);
+  const complete = questions.every(
+    (_, index) => isAnswered(chosen[index], fields[index]!) || fields[index] === recording,
+  );
+  const send = () => {
+    if (!complete || reply.busy) return;
+    const deliver = () => {
+      const { chosen } = answering.read();
+      if (!questions.every((_, index) => isAnswered(chosen[index], fields[index]!))) return;
+      const answers = questions.map((question, index) => {
+        const { text } = fields[index]!.read();
+        return {
+          chosen: (chosen[index] ?? []).map((option) => question.options[option]!.label),
+          written: text.trim() === "" ? null : text,
+        };
+      });
+      reply.send("send", { kind: "question", answers });
+    };
+    if (recording) finishBeforeSend(recording, session.agent, deliver);
+    else deliver();
+  };
+  return parts(
+    <div className="flex min-w-0 flex-col gap-5">
+      {questions.map((question, index) => (
+        <QuestionView
+          key={index}
+          question={question}
+          chosen={chosen[index] ?? []}
+          field={fields[index]!}
+          session={session.id}
+          disabled={reply.busy}
+          onChoose={(options) => answering.choose(question, index, options)}
+          onEnter={send}
+        />
+      ))}
+    </div>,
+    <>
+      <AnswerButton
+        reply={reply}
+        name="dismiss"
+        variant="quiet"
+        onClick={() => reply.send("dismiss", { kind: "question", answers: null })}
+      >
+        Dismiss
+      </AnswerButton>
+      <AnswerButton reply={reply} name="send" variant="primary" disabled={!complete} onClick={send}>
+        {questions.length === 1 ? "Send answer" : "Send answers"}
+      </AnswerButton>
+    </>,
+  );
+}
+
+const isAnswered = (chosen: readonly number[] | undefined, field: Draft) =>
+  !!chosen?.length || field.read().text.trim() !== "";
+
+function checkSecret(value: string, notice = "") {
+  if (value.includes("\0"))
+    return { ready: false, message: "The secret cannot hold a NUL character" };
+  if (value.length > maxSecretBytes || new TextEncoder().encode(value).length > maxSecretBytes)
+    return { ready: false, message: "The secret is too long" };
+  const ready = Array.from(value).length >= minSecretLength;
+  return {
+    ready,
+    message: notice || (!ready && value ? `Use at least ${minSecretLength} characters` : ""),
+  };
+}
+
+function clearSecret(input: HTMLInputElement) {
+  input.value = "";
+  input.type = "password";
+}
+
+function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & { open: boolean }) {
+  const field = useRef<HTMLInputElement>(null);
+  const feedback = useId();
+  const [check, setCheck] = useState(() => checkSecret(""));
+  const [shown, setShown] = useState(false);
+  const [fieldKey, setFieldKey] = useState(0);
+  useLayoutEffect(() => {
+    const input = field.current!;
+    return () => clearSecret(input);
+  }, [fieldKey]);
+
+  function forget() {
+    clearSecret(field.current!);
+    // Chromium keeps Undo and Redo on the input even after its value is cleared.
+    setFieldKey((key) => key + 1);
+    setCheck(checkSecret(""));
+    setShown(false);
+  }
+  const wasOpen = useRef(open);
+  useLayoutEffect(() => {
+    if (wasOpen.current && !open) forget();
+    wasOpen.current = open;
+  }, [open]);
+
+  function insert(input: HTMLInputElement, text: string) {
+    if (reply.busy || !text) return;
+    let end = text.length;
+    while (end && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
+    const line = text.slice(0, end);
+    if (/[\r\n]/.test(line)) {
+      setCheck({
+        ...checkSecret(input.value),
+        message: "A secret of several lines cannot be given here",
+      });
+      return;
+    }
+    const start = input.selectionStart!;
+    input.value = input.value.slice(0, start) + line + input.value.slice(input.selectionEnd!);
+    input.setSelectionRange(start + line.length, start + line.length);
+    setCheck(
+      checkSecret(input.value, end < text.length ? "The line break at the end was left out" : ""),
+    );
+  }
+
+  function submit(provide: boolean) {
+    const input = field.current!;
+    if (reply.busy || (provide && !checkSecret(input.value).ready)) return;
+    const value = provide ? input.value : null;
+    forget();
+    reply.send(provide ? "provide" : "decline", { kind: "secret", value });
+  }
+  return parts(
+    <>
+      <div className="flex flex-col gap-0.5 wrap-anywhere">
+        <p>
+          <Revealed text={details.what} />
+        </p>
+        {details.why ? (
+          <p className="text-small text-muted">
+            <Revealed text={details.why} />
+          </p>
+        ) : null}
+      </div>
+      <div className="flex items-center gap-1">
+        <Input
+          key={fieldKey}
+          type={shown ? "text" : "password"}
+          aria-label={details.what}
+          ref={field}
+          disabled={reply.busy}
+          aria-describedby={feedback}
+          spellCheck={false}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          onChange={(event) => setCheck(checkSecret(event.currentTarget.value))}
+          onPaste={(event) => {
+            event.preventDefault();
+            insert(event.currentTarget, event.clipboardData.getData("text/plain"));
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            insert(event.currentTarget, event.dataTransfer.getData("text/plain"));
+          }}
+          onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
+              return;
+            event.preventDefault();
+            submit(true);
+          }}
+          mono
+        />
+        <IconButton
+          label={shown ? "Hide" : "Show"}
+          icon={shown ? <EyeOff /> : <Eye />}
+          disabled={reply.busy}
+          focusableWhenDisabled
+          onClick={() => setShown((value) => !value)}
+        />
+      </div>
+      <p id={feedback} role="status" className="text-small text-muted empty:hidden">
+        {check.message}
+      </p>
+    </>,
+    <>
+      <AnswerButton reply={reply} name="decline" variant="quiet" onClick={() => submit(false)}>
+        Decline
+      </AnswerButton>
+      <AnswerButton
+        reply={reply}
+        name="provide"
+        variant="primary"
+        disabled={!check.ready}
+        onClick={() => submit(true)}
+      >
+        Provide
+      </AnswerButton>
+    </>,
+  );
+}
+
+function TrustAsk({ details, reply, parts }: AskedProps<TrustDetails>) {
+  return parts(
+    <>
+      <p className={codeBox}>
+        <Revealed text={details.folder} />
+      </p>
+      {details.why ? <p className="text-small text-muted wrap-anywhere">{details.why}</p> : null}
+    </>,
+    <>
+      <AnswerButton
+        reply={reply}
+        name="distrust"
+        variant="quiet"
+        onClick={() => reply.send("distrust", { kind: "trust", trusted: false })}
+      >
+        Don't trust
+      </AnswerButton>
+      <AnswerButton
+        reply={reply}
+        name="trust"
+        variant="primary"
+        onClick={() => reply.send("trust", { kind: "trust", trusted: true })}
+      >
+        Trust
+      </AnswerButton>
+    </>,
+  );
+}
+
+type Loaded =
+  | { key: string; status: "failed"; message: string }
+  | { key: string; status: "loaded"; request: RequestDetails };
+
+/** The details of a request: those the conversation holds, or else those the server gives. */
+function useRequestDetails(
+  session: string,
+  { id, seq }: RequestSummary,
+  known: RequestDetails | undefined,
+) {
+  const source = useSource();
+  const connection = useConnection();
+  const key = JSON.stringify([source.routeKey, machineOf(connection), session, id, seq]);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const missing = !known;
+  useEffect(() => {
+    if (!missing) return;
+    let current = true;
+    void source.requestDetails(session, id).then((outcome) => {
+      if (!current) return;
+      setLoaded(
+        outcome.ok
+          ? { key, status: "loaded", request: outcome.value }
+          : { key, status: "failed", message: outcome.failure.message },
+      );
+    });
+    return () => {
+      current = false;
+    };
+  }, [source, session, id, key, attempt, missing]);
+  const retry = useCallback(() => {
+    setLoaded(null);
+    setAttempt((count) => count + 1);
+  }, []);
+  const held = loaded?.key === key ? loaded : null;
+  return {
+    key,
+    details: known ?? (held?.status === "loaded" ? held.request : null),
+    failure: held?.status === "failed" ? held.message : null,
+    retry,
+    connected: ready(connection),
+  };
+}
+
+function LoadingLine({ failure, onRetry }: { failure: string | null; onRetry: () => void }) {
+  const line = useRef<HTMLDivElement>(null);
+  return (
+    <div
+      ref={line}
+      role="status"
+      tabIndex={-1}
+      className="flex flex-wrap items-center gap-2 text-small outline-none"
+    >
+      {failure === null ? (
+        <span className="text-muted">Loading the request…</span>
+      ) : (
+        <>
+          <span className="min-w-0 text-error wrap-anywhere">{failure}</span>
+          <Button
+            onClick={() => {
+              onRetry();
+              line.current?.focus();
+            }}
+          >
+            Try again
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Moves the focus to the message box when what held it in the card goes away. */
+function useFocusAfter(session: string) {
+  const root = useRef<HTMLElement>(null);
+  const hadFocus = useRef(false);
+  const shown = useRef(session);
+  shown.current = session;
+  useLayoutEffect(() => {
+    const element = root.current;
+    return () => {
+      if (element?.contains(document.activeElement)) focusComposer(shown.current);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (hadFocus.current && (!active || active === document.body)) {
+      hadFocus.current = false;
+      focusComposer(session);
+    }
+  });
+  return {
+    ref: root,
+    onFocus: () => {
+      hadFocus.current = true;
+    },
+    onBlur: (event: React.FocusEvent<HTMLElement>) => {
+      const next = event.relatedTarget;
+      // A focused element that is removed loses focus to nothing: that is kept as focus
+      // still in the card, so it can move to the message box.
+      if (next === null && !(event.target as Node).isConnected) return;
+      hadFocus.current = next instanceof Node && event.currentTarget.contains(next);
+    },
+  };
+}
+
+/** The request a session waits with, at its place in the conversation. */
+export function RequestCard({
+  session,
+  request: summary,
+  known,
+}: {
+  session: Session;
+  request: RequestSummary;
+  /** Its details, when the conversation holds them. */
+  known?: RequestDetails;
+}) {
+  const { id, seq, kind } = summary;
+  const source = useSource();
+  const keep = useKeepInPlace();
+  const focus = useFocusAfter(session.id);
+  const { key, details, failure, retry, connected } = useRequestDetails(session.id, summary, known);
+  const answering = useMemo(
+    () => answeringOf(source, key, session.id, { id, seq }),
+    [source, key, session.id, id, seq],
+  );
+  const state = useSyncExternalStore(answering.subscribe, answering.read);
+  const { open, chosen } = state;
+  const reply: Reply = {
+    busy: state.busy || !connected,
+    sending: state.sending,
+    send(button, answer) {
+      if (answering.read().busy || !details || !ready(source.getConnection())) return;
+      answering.update({ busy: true, sending: button, failure: null });
+      void source.answer(session.id, id, answer).then((outcome) => {
+        const failure: Failure | null = outcome.ok ? null : outcome.failure;
+        const busy = outcome.ok || failure?.code === errorCode.requestClosed;
+        answering.update({ busy, sending: null, failure });
+      });
+    },
+  };
+
+  const fields = details?.kind === "question" ? answering.fieldsFor(details.questions) : [];
+  const answered = fields.filter((field, index) => isAnswered(chosen[index], field)).length;
+  const gist = details && requestGist(details);
+  const folded = answered && fields.length > 1 ? `${answered} of ${fields.length} answered` : gist;
+  const wide =
+    details?.kind === "question" ||
+    (details?.kind === "approval" && details.subject.kind === "edit");
+
+  const parts: Parts = (body, actions) => (
+    <>
+      <div
+        data-card-body
+        className={cx(
+          "-mx-1 flex max-h-[max(--spacing(24),45cqh)] min-w-0 flex-col gap-2 overflow-y-auto px-1 py-0.5",
+          wide && "[contain:inline-size]",
+        )}
+      >
+        {body}
+      </div>
+      <p role="alert" className="text-small text-error wrap-anywhere empty:hidden">
+        {state.failure?.message}
+      </p>
+      {actions ? <CardActions>{actions}</CardActions> : null}
+    </>
+  );
+
+  return (
+    <NeedsYouCard
+      {...focus}
+      tabIndex={-1}
+      data-request-card=""
+      icon={iconOf(details, kind)}
+      title={
+        <Revealed text={details ? requestTitle(details, session.agentName) : arrivalWords[kind]} />
+      }
+      summary={folded && !open ? <Revealed text={folded} /> : null}
+      open={open}
+      onOpenChange={(next) => keep(() => answering.update({ open: next }))}
+      className={cx(
+        "outline-offset-2",
+        wide ? "w-full max-w-160" : "w-fit max-w-[min(100%,--spacing(140))]",
+      )}
+    >
+      {details === null ? (
+        parts(<LoadingLine failure={failure} onRetry={retry} />)
+      ) : details.kind === "approval" ? (
+        <ApprovalAsk details={details} reply={reply} parts={parts} />
+      ) : details.kind === "question" ? (
+        <QuestionAsk
+          details={details}
+          reply={reply}
+          parts={parts}
+          session={session}
+          answering={answering}
+          fields={fields}
+        />
+      ) : details.kind === "secret" ? (
+        <SecretAsk
+          key={String(connected)}
+          details={details}
+          reply={reply}
+          parts={parts}
+          open={open}
+        />
+      ) : (
+        <TrustAsk details={details} reply={reply} parts={parts} />
+      )}
+    </NeedsYouCard>
+  );
+}

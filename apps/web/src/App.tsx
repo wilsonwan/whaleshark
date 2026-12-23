@@ -7,6 +7,7 @@ import type { Workspace } from "./machines/workspace";
 import { SpeechSourcesContext } from "./dictation/place";
 import { DictationProvider } from "./dictation/source";
 import {
+  ready,
   splitId,
   SourceProvider,
   type SessionSource,
@@ -42,7 +43,6 @@ import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
-import { ready } from "./sessions/merged-source";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider, deviceSpeech, createPlayer, webAudioOutput } from "./read-aloud";

@@ -15,6 +15,7 @@ import { sampleGitRepositories } from "../git/sample-repositories";
 import { createGitServerSource } from "../git/server-source";
 import type { GitSource } from "../git/source";
 import {
+  ready,
   type ConnectionStatus,
   type SessionSource,
   failed,
@@ -23,7 +24,7 @@ import {
   missingMachine,
   splitId,
 } from "../sessions";
-import { mergedSource, ready } from "../sessions/merged-source";
+import { mergedSource } from "../sessions/merged-source";
 import { createMockSource } from "../sessions/mock";
 import { sampleSet } from "../sessions/sample";
 import { createServerSource } from "../sessions/server-source";

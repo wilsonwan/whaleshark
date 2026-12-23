@@ -9,7 +9,7 @@ export function placeNative(
     const covered =
       overlayOpen() ||
       document.querySelector(
-        '[data-request-panel],[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]',
+        '[data-request-card],[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]',
       ) ||
       [...document.querySelectorAll(".floating-layer")].some((layer) => {
         const r = layer.getBoundingClientRect();

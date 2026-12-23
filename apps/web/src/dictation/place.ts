@@ -251,3 +251,6 @@ export function useSpeechTarget(session: string): () => SpeechTarget {
     });
   }).current;
 }
+
+/** As `useSpeechTarget`, for the sessions of the connection in use. */
+export const useSessionSpeechTarget = () => useSpeechTarget(useSource().machineId ?? localMachine);
