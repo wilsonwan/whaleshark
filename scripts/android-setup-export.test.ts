@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -7,7 +8,8 @@ import {
   serverReleaseFileName,
   serverReleaseUrl,
 } from "../packages/server-release/src/release.ts";
-import { prefix } from "../packages/server-release/src/setup.ts";
+import { prefix, probeScript } from "../packages/server-release/src/setup.ts";
+import { unitName } from "../apps/server/src/unit.ts";
 import { exportSetup, input, readRelease } from "./android-setup-export.ts";
 
 function list(version: string) {
@@ -29,6 +31,23 @@ test("the complete UTF-8 input includes the prefix and final newline within 16 K
   expect(input(script)).toBe(prefix + script + "\n");
   expect(() => input(script + "a")).toThrow("16 KiB");
 });
+
+test.skipIf(process.platform !== "linux")(
+  "the probe says whether the server's own service is set up for the user",
+  ({ onTestFinished }) => {
+    const home = mkdtempSync(join(tmpdir(), "setup-"));
+    onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+    const env = { HOME: home, PATH: process.env.PATH };
+    const probe = (more = {}) =>
+      execFileSync("sh", { input: input(probeScript), env: { ...env, ...more }, encoding: "utf8" });
+    expect(probe()).toContain("\nservice=no\n");
+    const units = join(home, ".config/systemd/user");
+    mkdirSync(units, { recursive: true });
+    writeFileSync(join(units, unitName), "");
+    expect(probe()).toContain("\nservice=yes\n");
+    expect(probe({ XDG_CONFIG_HOME: join(home, "other") })).toContain("\nservice=no\n");
+  },
+);
 
 test("the generated release follows the file, including removal of the property", ({
   onTestFinished,

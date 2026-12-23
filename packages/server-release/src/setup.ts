@@ -76,7 +76,7 @@ elif [ -e "$program/current" ] || { [ -d "$program" ] && [ ! -x "$program" ]; };
 else echo current=none
 fi
 case "$XDG_CONFIG_HOME" in /*) config=$XDG_CONFIG_HOME ;; *) config=$HOME/.config ;; esac
-if [ -e "$config/systemd/user/whaleshark.service" ]; then echo service=yes; else echo service=no; fi
+if [ -e "$config/systemd/user/whaleshark-server.service" ]; then echo service=yes; else echo service=no; fi
 count=0
 for dir in "$program"/[0-9]*; do
   [ -d "$dir" ] && [ ! -L "$dir" ] || continue

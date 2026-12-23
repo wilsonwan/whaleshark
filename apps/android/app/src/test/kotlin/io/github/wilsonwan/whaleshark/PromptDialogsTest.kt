@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -8,7 +9,9 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKeyQuestion
 import io.github.wilsonwan.whaleshark.connection.LetInQuestion
@@ -18,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,6 +88,16 @@ class PromptDialogsTest {
         }
     }
 
+    private fun drawn(): String {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("answer").performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult
+        ) {
+            assertTrue(it(layouts))
+        }
+        return layouts.single().layoutInput.text.text
+    }
+
     @Test
     fun aPasswordCanBeShownWhileItIsTyped() {
         compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
@@ -93,11 +107,11 @@ class PromptDialogsTest {
         }
         ask(echo = false)
         compose.onNodeWithTag("answer").performTextInput("whale")
-        compose.onNodeWithTag("answer").assertTextEquals("Password", "•••••")
+        assertEquals("•••••", drawn())
         compose.onNodeWithTag("answer-show").assertTextEquals("Show").performClick()
-        compose.onNodeWithTag("answer").assertTextEquals("Password", "whale")
+        assertEquals("whale", drawn())
         compose.onNodeWithTag("answer-show").assertTextEquals("Hide").performClick()
-        compose.onNodeWithTag("answer").assertTextEquals("Password", "•••••")
+        assertEquals("•••••", drawn())
         ask(echo = true)
         compose.onNodeWithTag("answer-show").assertDoesNotExist()
     }
