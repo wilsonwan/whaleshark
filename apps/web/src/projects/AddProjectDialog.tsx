@@ -682,7 +682,7 @@ export function FolderDialog({
             { value: "existing", label: "Existing folder", disabled: locked },
             {
               value: "clone",
-              label: "Clone by URL",
+              label: "Clone from GitHub",
               disabled: adding || (locked && tab === "new"),
             },
             ...(offersNew

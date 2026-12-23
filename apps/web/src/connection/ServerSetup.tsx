@@ -241,7 +241,8 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
     });
   const current = installed && parseVersion(installed);
   const older = exception || (carried && current && compareVersions(current, carried) < 0);
-  const install = local ? state.state === "not-running" : !installed && !exception;
+  const starting = state.state === "connecting" && state.starting;
+  const install = local ? state.state === "not-running" : !installed && !exception && !starting;
   const unsupported = info.unsupported;
   const message = unsupported
     ? `Not supported. ${unsupported}`

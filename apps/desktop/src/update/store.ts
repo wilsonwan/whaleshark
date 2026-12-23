@@ -7,6 +7,7 @@ import {
   mkdirSync,
   openSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -66,6 +67,22 @@ interface Saved {
 
 const limit = 16384;
 
+/** What the last check found. A download first asks again, so nothing here says what to run. */
+export interface Found {
+  version: string;
+  checked: number;
+}
+
+function validFound(value: unknown): value is Found {
+  return (
+    isRecord(value) &&
+    release(value.version) &&
+    typeof value.checked === "number" &&
+    Number.isSafeInteger(value.checked) &&
+    value.checked >= 0
+  );
+}
+
 function validAttempt(value: unknown): value is Attempt {
   return (
     isRecord(value) &&
@@ -105,21 +122,40 @@ function validSaved(value: unknown): value is Saved {
 export class UpdateStore {
   readonly path: string;
   readonly folder: string;
+  /** Apart from the rest, which an older version of the app reads and refuses when it grows. */
+  readonly #found: string;
   constructor(folder: string) {
     this.folder = folder;
     this.path = join(folder, "update.json");
+    this.#found = join(folder, "update-found.json");
   }
 
   read(): Saved {
-    const file = lstatSync(this.path, { throwIfNoEntry: false });
-    if (!file) return { automatic: true };
-    if (!file.isFile() || file.nlink !== 1 || !(file.mode & 0o200)) throw Error();
-    const bytes = readBoundedBytes(this.path, limit);
-    const value: unknown = JSON.parse(
-      new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(bytes),
-    );
+    const value = readJson(this.path);
+    if (value === undefined) return { automatic: true };
     if (!validSaved(value)) throw Error();
     return value;
+  }
+
+  /** Undefined when nothing was found, and when what is there cannot be read. */
+  found(): Found | undefined {
+    try {
+      const value = readJson(this.#found);
+      return validFound(value) ? value : undefined;
+    } catch {
+      return;
+    }
+  }
+
+  /** Keeps what a check found, or forgets it. The app works on without it when that fails. */
+  keepFound(found: Found | undefined) {
+    try {
+      if (!found) return rmSync(this.#found, { force: true });
+      mkdirSync(this.folder, { recursive: true, mode: 0o700 });
+      atomicWrite(this.#found, JSON.stringify(found));
+    } catch {
+      return;
+    }
   }
 
   save(change: Partial<Saved>) {
@@ -128,6 +164,15 @@ export class UpdateStore {
     mkdirSync(this.folder, { recursive: true, mode: 0o700 });
     atomicWrite(this.path, text);
   }
+}
+
+/** Undefined when there is no file. */
+function readJson(path: string): unknown {
+  const file = lstatSync(path, { throwIfNoEntry: false });
+  if (!file) return;
+  if (!file.isFile() || file.nlink !== 1 || !(file.mode & 0o200)) throw Error();
+  const bytes = readBoundedBytes(path, limit);
+  return JSON.parse(new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(bytes));
 }
 
 export function atomicWrite(path: string, text: string) {

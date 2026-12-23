@@ -2,6 +2,7 @@ import { Minus, Plus, RotateCcw } from "lucide-react";
 import { useRef } from "react";
 import { cx } from "./classes";
 import { IconButton } from "./IconButton";
+import { useUnderPointer } from "./under-pointer";
 
 export interface StepperProps {
   /** The name of what it changes, such as "Zoom". Its buttons read as "Zoom: smaller". */
@@ -14,6 +15,8 @@ export interface StepperProps {
   onValueChange: (value: number) => void;
   /** Goes back to the default. Missing while the value is the default. */
   onReset?: () => void;
+  /** Its steps move the page. The pressed button then stays under the pointer until that leaves. */
+  movesPage?: boolean;
   className?: string;
 }
 
@@ -25,9 +28,11 @@ export function Stepper({
   larger,
   onValueChange,
   onReset,
+  movesPage = false,
   className,
 }: StepperProps) {
   const root = useRef<HTMLDivElement>(null);
+  const { place, hold, release } = useUnderPointer(root);
   const step = (label: string, icon: React.ReactNode, next: number | undefined) => (
     <IconButton
       label={`${name}: ${label}`}
@@ -36,15 +41,25 @@ export function Stepper({
       data-step={label}
       disabled={next === undefined}
       focusableWhenDisabled
-      onClick={() => next !== undefined && onValueChange(next)}
+      onClick={(event) => {
+        if (next === undefined) return;
+        if (movesPage) hold(event);
+        onValueChange(next);
+      }}
     />
   );
-  return (
+  const control = (
     <div
       ref={root}
+      popover={place ? "manual" : undefined}
       role="group"
       aria-label={name}
-      className={cx("flex items-center gap-1", className)}
+      className={cx(
+        "flex items-center gap-1",
+        place &&
+          "fixed inset-auto m-0 overflow-visible rounded-full border-0 bg-(--bg-sheet) p-0 text-inherit",
+        className,
+      )}
     >
       {onReset && (
         <IconButton
@@ -53,6 +68,7 @@ export function Stepper({
           icon={<RotateCcw />}
           onClick={() => {
             root.current?.querySelector<HTMLElement>('[data-step="larger"]')?.focus();
+            release();
             onReset();
           }}
         />
@@ -64,4 +80,5 @@ export function Stepper({
       </div>
     </div>
   );
+  return movesPage ? <div style={place}>{control}</div> : control;
 }

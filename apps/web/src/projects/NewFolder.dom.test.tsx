@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { currentView, getHistory } from "../history";
 import { closeAddProject, getOverlays, openAddProject } from "../shell";
 import { createMockSource, folder, renderApp, repo, type TreeFolder } from "../test/app";
 import { connectedState, fakeServer, result, sourceOf } from "../test/server";
@@ -38,6 +39,19 @@ describe("a new folder", () => {
     expect(source.getState()!.projects).toMatchObject([
       { name: "My first app", path: "/home/u/projects/My first app" },
     ]);
+    expect(getOverlays()).toMatchObject({ addProject: null, settings: null });
+    expect(currentView(getHistory())).toEqual({ kind: "new" });
+    expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain(
+      "My first app",
+    );
+  });
+
+  test("made from the Projects page, shows its row there", async () => {
+    await open();
+    act(closeAddProject);
+    await act(async () => openAddProject("projects"));
+    type(name(), "site");
+    await act(async () => fireEvent.click(button("Make folder")));
     expect(getOverlays()).toMatchObject({ addProject: null, settings: "projects" });
   });
 
@@ -81,7 +95,7 @@ describe("a new folder", () => {
     await picker.findByRole("listbox", { name: /^Folders in \/home\/u\/work/ });
     fireEvent.click(picker.getByRole("button", { name: "Use this folder" }));
     expect(form().getByText("/home/u/work/site")).toBeTruthy();
-    fireEvent.click(tab("Clone by URL")!);
+    fireEvent.click(tab("Clone from GitHub")!);
     fireEvent.click(tab("New folder")!);
     expect(name().value).toBe("site");
     await act(async () => fireEvent.click(button("Make folder")));

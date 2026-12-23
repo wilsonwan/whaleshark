@@ -14,6 +14,7 @@ export function ZoomSetting({ description }: { description: string }) {
       control={() => (
         <Stepper
           name="Zoom"
+          movesPage
           text={`${zoom} %`}
           smaller={nextZoom(zoom, -1)}
           larger={nextZoom(zoom, 1)}

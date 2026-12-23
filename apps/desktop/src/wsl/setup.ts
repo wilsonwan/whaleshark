@@ -49,8 +49,8 @@ export interface LinuxSetupOptions {
   /** The program that opens again after a restart. */
   app: string;
   changed: () => void;
-  /** Linux is there, with a user. */
-  done: () => void;
+  /** Linux is there, with a user. Resolves when the app has seen it. */
+  done: () => Promise<void>;
   user?: string;
   startedAt?: () => number;
 }
@@ -107,8 +107,9 @@ export class LinuxSetup {
       await this.#save({});
       if ((await this.#run()) === "restart") return;
       await rm(this.#path, { force: true });
+      this.#show({ step: "check" });
+      await this.#options.done();
       this.#show(undefined);
-      this.#options.done();
     } catch (error) {
       if (this.#closed.signal.aborted) return;
       if (!(error instanceof Problem))

@@ -164,7 +164,7 @@ const categories: readonly Category[] = [
         icon: AppWindow,
         title: "Windows",
         terms:
-          "phones public networks organisations firewall port forwarding tray startup uninstall",
+          "wsl linux phones public networks organisations firewall port forwarding tray startup uninstall removing",
         systems: ["windows"],
         holdsAll: true,
         render: () => <WindowsPage />,

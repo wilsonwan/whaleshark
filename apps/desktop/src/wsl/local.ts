@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn } from "node:child_process";
+import { setTimeout } from "node:timers/promises";
 import { windowsProgram, type Platform } from "../platform";
 import type { DrawVisual } from "../page-drawing";
 import { ServerConnection, sshBackoff, type Backoff } from "../server-connection";
@@ -42,6 +43,7 @@ export interface LinuxOptions {
 const name = localName;
 const terminateMs = 60_000;
 const folderMs = 30_000;
+const attemptPollMs = 100;
 const noSystem = { state: "not-installed", reason: "no-linux" } as const;
 
 /** The server of this Windows computer, which runs in a Linux system of WSL. */
@@ -122,8 +124,23 @@ export class LinuxHere {
           this.#sleepOrNot();
           this.#tell();
         },
-        done: () => this.connection.retry("person"),
+        done: () => this.#lookAgain(),
       });
+  }
+
+  async #lookAgain() {
+    await this.#attemptEnd();
+    this.connection.retry("person");
+    await this.#attemptEnd();
+  }
+
+  /** Resolves when the connection tries nothing, or has more to say than that Linux is missing. */
+  async #attemptEnd() {
+    const missing = () => {
+      const { state } = this.connection;
+      return state.state === "not-installed" && state.reason === "no-linux";
+    };
+    while (this.connection.attempting && missing()) await setTimeout(attemptPollMs);
   }
 
   #tell() {

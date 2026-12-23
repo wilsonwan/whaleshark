@@ -7,7 +7,15 @@ export {
 } from "./agents";
 export { useAgentName, useModelName } from "./starting";
 export { canRun, startingAgent } from "./choose";
-export { getMemory, memoryFor, newMachine, pickedIn, selectTarget } from "./memory";
+export {
+  getMemory,
+  memoryFor,
+  newMachine,
+  newSessionKey,
+  pickedIn,
+  remember,
+  selectTarget,
+} from "./memory";
 export { useModelFavorites } from "./favorites";
-export { askForAutomation, automationRequest } from "./start";
+export { askForAutomation, automationRequest, chooseTarget } from "./start";
 export { useModelList } from "./models";

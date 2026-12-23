@@ -15,6 +15,7 @@ import { newMachine, selectTarget } from "../new-session";
 import { closeAddProject, getOverlays, showAddedProject } from "../shell";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { openSession } from "./open-session";
 
 function reason(failure: Failure, name: string, place: string) {
   return failure.code === "already_exists"
@@ -77,8 +78,10 @@ export function NewFolderForm({
     )
       return;
     if (outcome.ok) {
-      selectTarget(source.machineId ?? newMachine(), outcome.value.id);
-      showAddedProject(outcome.value.id, source);
+      const { id: project } = outcome.value;
+      if (getOverlays().addProject === "elsewhere") return openSession(project, source.machineId);
+      selectTarget(source.machineId ?? newMachine(), project);
+      showAddedProject(project, source);
     } else setFailure(reason(outcome.failure, name, place));
   }
 

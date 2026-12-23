@@ -101,7 +101,6 @@ composer/focus.ts <- commands/registry.ts
 composer/focus.ts <- new-session/start.ts
 composer/focus.ts <- palette/CommandPalette.tsx
 composer/focus.ts <- palette/steps.tsx
-composer/focus.ts <- projects/CloneForm.tsx
 composer/focus.ts <- terminals/context.tsx
 composer/focus.ts <- test/dom-setup.ts
 composer/focus.ts <- worktrees/Move.tsx
@@ -435,7 +434,6 @@ history/history.ts <- notifications/watch.ts
 history/history.ts <- pages/Visuals.dom.test.tsx
 history/history.ts <- palette/steps.tsx
 history/history.ts <- permissions/ModePicker.dom.test.tsx
-history/history.ts <- projects/CloneForm.tsx
 history/history.ts <- requests/NextRequest.tsx
 history/history.ts <- requests/navigation.dom.test.tsx
 history/history.ts <- requests/navigation.ts
@@ -666,7 +664,6 @@ new-session/propose.ts <- forge/Start.tsx
 new-session/start.ts <- App.tsx
 new-session/start.ts <- machines/memory.ts
 new-session/start.ts <- machines/workspace.dom.test.tsx
-new-session/start.ts <- projects/CloneForm.tsx
 new-session/start.ts <- worktrees/SessionWorktree.tsx
 new-session/starting.ts <- schedules/Editor.tsx
 new-session/starting.ts <- settings/NewSessionAgent.tsx

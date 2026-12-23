@@ -48,7 +48,8 @@ export class Updates {
   private readonly pages = new Map<() => boolean, Set<Activity>>();
   private readonly listeners = new Set<(state: UpdateState) => void>();
   private state: UpdateState;
-  private offer?: Offer;
+  /** One that an earlier start of the app found has a version alone. */
+  private offer?: Offer | Pick<Offer, "version">;
   private next = 0;
   private dismissed?: string;
   private checkAbort?: AbortController;
@@ -120,8 +121,29 @@ export class Updates {
       }
     } finally {
       this.starting = false;
+      this.restore();
       if (!this.timer) this.tick();
     }
+  }
+
+  private restore() {
+    const { store, version } = this.options;
+    const found = store.found();
+    if (!found || this.stopped || this.state.kind !== "idle") return;
+    if (!newer(found.version, version)) return store.keepFound(undefined);
+    this.offer = { version: found.version };
+    this.offered(this.offer, found.checked);
+  }
+
+  private offered(offer: Pick<Offer, "version">, checked: number) {
+    this.change({
+      kind: "available",
+      version: offer.version,
+      dismissed: this.hidden(offer),
+      offerId: ++this.next,
+      checked,
+      result: "available",
+    });
   }
 
   stop() {
@@ -226,15 +248,12 @@ export class Updates {
       abort.signal.throwIfAborted();
       if (offer && newer(offer.version, version)) {
         this.offer = offer;
-        this.change({
-          kind: "available",
-          version: offer.version,
-          dismissed: this.hidden(offer),
-          offerId: ++this.next,
-          checked: Date.now(),
-          result: "available",
-        });
-      } else this.change({ kind: "idle", checked: Date.now(), result: "current" });
+        this.offered(offer, Date.now());
+        store.keepFound({ version: offer.version, checked: Date.now() });
+      } else {
+        this.change({ kind: "idle", checked: Date.now(), result: "current" });
+        store.keepFound(undefined);
+      }
     } catch (error) {
       if (abort.signal.aborted) this.change({ kind: "idle" });
       else
@@ -255,7 +274,7 @@ export class Updates {
     }
   }
 
-  private hidden(offer: Offer): true | undefined {
+  private hidden(offer: Pick<Offer, "version">): true | undefined {
     return this.dismissed && !newer(offer.version, this.dismissed) ? true : undefined;
   }
 
@@ -298,10 +317,12 @@ export class Updates {
   }
 
   /** The newest release now, or `offer` when it still is, or when that cannot be learned. */
-  private async newest(offer: Offer, signal: AbortSignal): Promise<Offer> {
+  private async newest(offer: NonNullable<typeof this.offer>, signal: AbortSignal): Promise<Offer> {
     const limited = AbortSignal.any([signal, AbortSignal.timeout(recheckMs)]);
     const found = await this.options.feed.check(limited).catch(() => undefined);
-    const newest = found && newer(found.version, offer.version) ? found : offer;
+    const known = "digest" in offer ? offer : undefined;
+    const newest = found && (!known || newer(found.version, known.version)) ? found : known;
+    if (!newest) throw Error();
     this.offer = newest;
     this.change({
       kind: "available",
@@ -343,8 +364,8 @@ export class Updates {
         offerId: undefined,
         checked: undefined,
       });
-      offer = await this.newest(offer, signal);
-      const chosen = offer;
+      const chosen = await this.newest(offer, signal);
+      offer = chosen;
       const handoff: Handoff = {
         receive: (receive) =>
           this.quiet(signal, () => {

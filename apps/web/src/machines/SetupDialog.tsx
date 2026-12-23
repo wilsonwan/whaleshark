@@ -127,13 +127,16 @@ export function SetupDialog({
             {action === "install" ? (
               <>
                 <p>
-                  The server usually goes in <code>~/.local/share/whaleshark/server</code>, and its
-                  data stays in <code>~/.whaleshark</code>.
-                </p>
-                <p>
                   It starts with {linux ? "Linux" : "the computer"}. A Whaleshark server that is
                   already set up there is replaced.
                 </p>
+                <details open={!!failure}>
+                  <summary className="cursor-pointer text-muted">Details</summary>
+                  <p className="mt-1">
+                    The server usually goes in <code>~/.local/share/whaleshark/server</code>, and
+                    its data stays in <code>~/.whaleshark</code>.
+                  </p>
+                </details>
               </>
             ) : (
               <p>

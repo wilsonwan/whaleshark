@@ -10,17 +10,13 @@ import {
   type RefObject,
 } from "react";
 import { useMachinesStore } from "../machines/context";
-import { composerOf, focusComposer } from "../composer/focus";
 import { useDraft } from "../composer/drafts";
 import { PathText } from "../git/PathText";
 import { hasHiddenCharacters } from "../git/paths";
-import { showView } from "../history/history";
-import { chooseTarget } from "../new-session/start";
 import {
   memoryFor,
   newMachine,
   newSessionKey,
-  remember,
   selectTarget,
   useMemory,
 } from "../new-session/memory";
@@ -36,12 +32,13 @@ import {
   useSourceState,
   type Failure,
 } from "../sessions";
-import { closeAddProject, closeOverlaysTo, getOverlays, showAddedProject } from "../shell/overlays";
+import { closeAddProject, getOverlays, showAddedProject } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Input } from "../ui/Input";
 import { useMachineName } from "../machines/name";
 import { CloneNotice, CloneRow } from "./Clones";
+import { openSession } from "./open-session";
 
 function fieldOf(code?: string) {
   switch (code) {
@@ -65,14 +62,6 @@ function Problem({ id, message }: { id: string; message?: string | null }) {
       <PathText text={message} />
     </p>
   ) : null;
-}
-
-function openSession(project: string, machine?: string) {
-  if (machine) chooseTarget(machine, project);
-  else remember({ project });
-  showView({ kind: "new" });
-  closeOverlaysTo(() => composerOf(newSessionKey));
-  focusComposer(newSessionKey);
 }
 
 export function CloneForm({
@@ -216,8 +205,8 @@ export function CloneForm({
     <div className="flex flex-col gap-3 wrap-anywhere">
       <CloneNotice />
       <p className="text-small text-muted">
-        Git uses the sign-ins that <PathText text={machine} /> already has. It does not ask for a
-        password here.
+        Any other Git address works too. Git uses the sign-ins that <PathText text={machine} />{" "}
+        already has. It does not ask for a password here.
       </p>
       {(sample || connection.source === "sample") && (
         <p className="text-small text-muted">

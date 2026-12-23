@@ -121,9 +121,32 @@ test("one press installs the server in the only Linux system, and says what is a
   const dialog = within(await screen.findByRole("dialog"));
   expect(dialog.getByText(/lacks curl, ca-certificates/)).toBeTruthy();
   expect(dialog.queryByText(/SSH/)).toBeNull();
+  const folders = dialog.getByText("Details").closest("details")!;
+  expect(folders.open).toBe(false);
+  expect(folders.textContent).toContain("~/.local/share/whaleshark/server");
   await user.click(dialog.getByRole("button", { name: "Install the server" }));
   expect(api.install).toHaveBeenCalledExactlyOnceWith("local");
   expect(here.queryByText(/when you log out/)).toBeNull();
+});
+
+test("a server that starts is not called missing, and a failed install opens the folders", async () => {
+  const { user, api, fake } = setup(missing("missing"));
+  const here = within(await step());
+  expect(await here.findByText("Not installed")).toBeTruthy();
+  api.install.mockResolvedValueOnce({ ok: false, message: "No space left.", report } as never);
+  const open = async () => {
+    await user.click(here.getByRole("button", { name: "Install the server" }));
+    return within(await screen.findByRole("dialog"));
+  };
+  await user.click((await open()).getByRole("button", { name: "Install the server" }));
+  await here.findByText("No space left.");
+  const again = await open();
+  expect(again.getByText("Details").closest("details")!.open).toBe(true);
+  await user.click(again.getByRole("button", { name: "Cancel" }));
+  await act(async () => fake.setState({ ...onLocal, state: "connecting", starting: true }));
+  expect(await here.findByText(/is starting\./)).toBeTruthy();
+  expect(here.queryByText("Not installed")).toBeNull();
+  expect(here.queryByRole("button", { name: "Install the server" })).toBeNull();
 });
 
 test("several Linux systems are offered, with the one Windows starts chosen", async () => {

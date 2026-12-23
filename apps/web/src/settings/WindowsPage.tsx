@@ -92,8 +92,8 @@ const whatStays = [
 function Removing() {
   return (
     <SettingsRow
-      name="Removing Whaleshark"
-      description="Uninstall it in the settings of Windows, under Apps, then Installed apps."
+      name="Uninstall Whaleshark"
+      description="In the settings of Windows, under Apps, then Installed apps."
       lines={whatStays}
       note={<GuideLink page="docs/remove-from-windows.md">How to delete that too</GuideLink>}
       control={() => null}
@@ -115,7 +115,7 @@ export function WindowsPage() {
       >
         <ForwardSetting />
       </SettingsGroup>
-      <SettingsGroup label="Removing Whaleshark">
+      <SettingsGroup title="Removing Whaleshark">
         <Removing />
       </SettingsGroup>
     </SettingsPageBody>
