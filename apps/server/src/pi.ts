@@ -31,6 +31,13 @@ export function piAdapter(
         providers: { canAdd: true, manage: piProviders },
         apiKeyArgs: ["auth", "login", "{provider}", "--api-key"],
         args: ["auth", "login", "{provider}", "--no-browser"],
+        commonProviders: [
+          { id: "anthropic", name: "Anthropic" },
+          { id: "openai-codex", name: "ChatGPT" },
+          { id: "github-copilot", name: "GitHub Copilot" },
+          { id: "google", name: "Google Gemini" },
+          { id: "openrouter", name: "OpenRouter" },
+        ],
       },
     },
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],

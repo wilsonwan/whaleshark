@@ -280,7 +280,7 @@ export const noCapabilities: AgentCapabilities = {
 
 export type SetupEvent = Extract<
   KnownEvent,
-  { name: "agents.setupChanged" | "agents.setupOutput" }
+  { name: "agents.setupChanged" | "agents.setupOutput" | "agents.setupStep" }
 >;
 export type SetupSnapshot = Result<"agents.setupRuns">["runs"];
 type Scope = [] | [machine: string];

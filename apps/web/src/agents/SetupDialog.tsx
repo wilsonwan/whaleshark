@@ -1,6 +1,6 @@
 import { AgentMark } from "../agent-line/AgentMark";
 import { SetupProviders } from "./SetupProviders";
-import { useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { blockViewChange } from "../history/history";
 import type { AgentList } from "../new-session/agents";
 import { useConnection, type Agent } from "../sessions";
@@ -8,10 +8,13 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
-import { ScrollArea } from "../ui/ScrollArea";
-import { Switch } from "../ui/Switch";
+import { Output } from "./Output";
+import { checkPaste, RunInput } from "./RunInput";
 import { type Run, type Setups } from "./runs";
-import { offers, preview, states, titleFor, validLine, type Action } from "./setup";
+import { offers, preview, states, titleFor, type Action } from "./setup";
+import { InstallState } from "./SetupActions";
+import { SignInRun } from "./SignInRun";
+import { ProviderChoice } from "./SignInStart";
 
 export interface Selection {
   agent: Agent;
@@ -28,106 +31,6 @@ interface Props {
   reload: () => void;
   /** Where focus goes when it closes, when the button that opened it may be gone. */
   finalFocus?: () => HTMLElement | true;
-}
-
-export function Output({ text }: { text: string }) {
-  const content = useRef<HTMLPreElement>(null);
-  const follow = useRef(true);
-  useLayoutEffect(() => {
-    const viewport = content.current?.closest<HTMLElement>('[role="region"]');
-    if (viewport && follow.current) viewport.scrollTop = viewport.scrollHeight;
-  }, [text]);
-  return (
-    <div
-      onScrollCapture={(event) => {
-        const viewport = event.target as HTMLElement;
-        follow.current = viewport.scrollHeight - viewport.scrollTop <= viewport.clientHeight + 1;
-      }}
-    >
-      <ScrollArea aria-label="Setup output" className="h-52 rounded-card bg-fill">
-        <pre
-          ref={content}
-          className="p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text"
-        >
-          <Revealed text={text} controls />
-        </pre>
-      </ScrollArea>
-    </div>
-  );
-}
-
-function checkPaste(event: ClipboardEvent<HTMLInputElement>) {
-  const field = event.currentTarget;
-  const text =
-    field.value.slice(0, field.selectionStart ?? 0) +
-    event.clipboardData.getData("text/plain") +
-    field.value.slice(field.selectionEnd ?? 0);
-  if (!validLine(text)) event.preventDefault();
-}
-
-function RunInput({
-  run,
-  setups,
-  name,
-  machine,
-}: {
-  run: Run;
-  setups: Setups;
-  name: string;
-  machine: string;
-}) {
-  const [line, setLine] = useState("");
-  const [hide, setHide] = useState(true);
-  const canSend = !run.sending && !run.stopping && validLine(line);
-  function send() {
-    if (!canSend) return;
-    void setups.control(run, { text: line });
-    setLine("");
-  }
-  return (
-    <>
-      {run.summary.action === "install" && (
-        <p className="text-small text-muted">
-          Every device connected to {machine} sees the output, including anything the installer
-          echoes back.
-        </p>
-      )}
-      <div className="flex items-end gap-2">
-        <label className="flex min-w-0 flex-1 flex-col gap-1">
-          Type into {name}
-          <Input
-            mono
-            type={run.apiKey || hide ? "password" : "text"}
-            autoComplete="off"
-            spellCheck={false}
-            value={line}
-            disabled={run.stopping}
-            onPaste={checkPaste}
-            onChange={(event) => setLine(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter") {
-                event.preventDefault();
-                if (line === "") void setups.control(run, { key: "enter" });
-                else send();
-              } else if (line === "" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
-                event.preventDefault();
-                void setups.control(run, { key: event.key === "ArrowUp" ? "up" : "down" });
-              }
-            }}
-          />
-        </label>
-        <Button disabled={!canSend} onClick={send}>
-          Send
-        </Button>
-      </div>
-      {run.apiKey ? (
-        <p>Enter your API key when {name} prompts you. Output stays hidden after you send it.</p>
-      ) : (
-        <Switch label="Hide what I type" checked={hide} onCheckedChange={setHide} />
-      )}
-    </>
-  );
 }
 
 const results = {
@@ -158,6 +61,8 @@ function Progress({
         <p role="status">The setup result is unavailable.</p>
       ) : running && login && !owned ? (
         !run.interrupted && <p>Signing in on another window or device.</p>
+      ) : login && agent.setup?.signIn?.steps ? (
+        <SignInRun run={run} agent={agent} setups={setups} />
       ) : (
         <>
           {(!login || owned) && <Output text={run.text} />}
@@ -215,6 +120,7 @@ export function SetupDialog(props: Props) {
   const { agent, action, run } = selection;
   const connection = useConnection();
   const methods = action === "signIn" ? agent.setup?.signIn?.providerMethods : undefined;
+  const guided = action === "signIn" && agent.setup?.signIn?.steps === true;
   const [apiKey, setApiKey] = useState(false);
   const [provider, setProvider] = useState("");
   const [starting, setStarting] = useState(false);
@@ -273,18 +179,38 @@ export function SetupDialog(props: Props) {
       if (!run.stopping) setConfirm(true);
     } else select(null);
   }
-  async function start(added?: string) {
-    const params = added ? preview(agent, action, added)?.params : before?.params;
+  async function start(chosen?: { provider: string; key: boolean }) {
+    const params = chosen ? preview(agent, action, chosen.provider)?.params : before?.params;
     if (!params || !current || starting || expired || reason) return;
     setStarting(true);
     setError(undefined);
-    const result = await setups.start({ ...params, ...((apiKey || added) && { apiKey: true }) });
+    const result = await setups.start({
+      ...params,
+      ...((chosen ? chosen.key : apiKey) && { apiKey: true }),
+    });
     if (!result) return select(null);
     setStarting(false);
     if (!methods || result.ok) setProvider("");
     if (result.ok) select({ agent: current, action, run: result.value });
     else setError(result.failure.message);
   }
+  const begun = useRef(false);
+  const alone = guided && !run && !!before?.params && !before.required && !reason;
+  useEffect(() => {
+    if (!alone || begun.current) return;
+    begun.current = true;
+    void start();
+  });
+  const done =
+    guided &&
+    !!run?.owned &&
+    (run.summary.state === "stopped" ||
+      (run.summary.state === "succeeded" && run.summary.check === "ready"));
+  useEffect(() => {
+    if (done) select(null);
+  }, [done, select]);
+  const again =
+    guided && run?.owned && run.summary.state !== "running" && !done && setups.status === "ready";
   return (
     <Dialog
       open
@@ -301,30 +227,36 @@ export function SetupDialog(props: Props) {
       }}
       footer={
         <>
-          {controls && (
+          {controls && !guided && (
             <Button disabled={run.stopping} onClick={() => void setups.control(run)}>
               {run.stopping ? "Stopping…" : "Stop"}
             </Button>
           )}
-          <Button ref={cancel} disabled={starting} onClick={close}>
-            {run ? "Close" : "Cancel"}
-          </Button>
-          {!run && (
+          {controls && guided ? (
+            <Button ref={cancel} disabled={run.stopping} onClick={() => void setups.control(run)}>
+              {run.stopping ? "Stopping…" : "Cancel"}
+            </Button>
+          ) : (
+            <Button ref={cancel} disabled={starting} onClick={close}>
+              {run ? "Close" : "Cancel"}
+            </Button>
+          )}
+          {!run && (!guided || (before?.required ? methods : error)) && (
             <Button
               variant="primary"
               disabled={starting || expired || !!reason || !before?.params}
               onClick={() => void start()}
             >
-              Start
+              {!guided ? "Start" : before?.required ? "Continue" : "Try again"}
             </Button>
           )}
-          {canLogin && (
+          {(canLogin || again) && (
             <Button
               variant="primary"
               disabled={!!setups.reason(agent.id, "signIn")}
-              onClick={() => select({ agent: current, action: "signIn" })}
+              onClick={() => select({ agent: current ?? agent, action: "signIn" })}
             >
-              Sign in
+              {again ? "Try again" : "Sign in"}
             </Button>
           )}
         </>
@@ -334,7 +266,7 @@ export function SetupDialog(props: Props) {
         <Progress run={run} setups={setups} agent={agent} machine={machine} />
       ) : before ? (
         <>
-          {!(before.required && methods) && (
+          {!guided && !(before.required && methods) && (
             <>
               <p>
                 Whaleshark will run {agent.name}'s own sign-in on {machine}, as you:
@@ -344,7 +276,7 @@ export function SetupDialog(props: Props) {
               </pre>
             </>
           )}
-          {before.docs && (
+          {!guided && before.docs && (
             <a
               className="wrap-anywhere underline select-text"
               href={before.docs}
@@ -359,16 +291,27 @@ export function SetupDialog(props: Props) {
               agent={agent.id}
               name={agent.name}
               canAdd={methods.canAdd}
+              common={agent.setup?.signIn?.commonProviders}
+              begin={guided ? (id, key) => void start({ provider: id, key }) : undefined}
               setups={setups}
               disabled={starting || !!reason}
               choose={(id, key) => {
                 setProvider(id);
                 setApiKey(key);
               }}
-              added={(id) => void start(id)}
+              added={(id) => void start({ provider: id, key: true })}
             />
           )}
-          {before.required && !methods && (
+          {guided && before.required && !methods && (
+            <ProviderChoice
+              common={agent.setup?.signIn?.commonProviders ?? []}
+              disabled={starting || !!reason}
+              valid={(id) => !!preview(agent, action, id)?.params}
+              choose={(id) => void start({ provider: id, key: false })}
+            />
+          )}
+          {guided && starting && <InstallState words="One moment…" />}
+          {!guided && before.required && !methods && (
             <label className="flex flex-col gap-1">
               Provider
               <Input

@@ -112,7 +112,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(code, report).toBe(0);
     if (auth) {
       expect(report).toContain(
-        "You are not signed in to GitHub Copilot CLI. Sign in to GitHub Copilot CLI in a terminal, then send the message again.",
+        "You are not signed in to GitHub Copilot CLI. Sign in to GitHub Copilot CLI, then send the message again.",
       );
       expect(report).not.toMatch(/does not offer this mode|Authentication required|FAIL  /);
       for (const step of ["reply", "command permission", "stop", "edit", "resume", "question"])

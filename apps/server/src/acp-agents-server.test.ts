@@ -90,6 +90,7 @@ function listing(
                 command: expect.stringContaining(" " + hooks.setup.signIn.args.join(" ")),
                 docs: install?.docs,
                 provider: false,
+                steps: true,
               },
       },
     }),
@@ -214,7 +215,7 @@ describe("agents.list", () => {
       listing(acpTest, "ready", acpStandInVersion),
       listing(copilot, "ready", copilotStandInVersion),
     ]);
-    expect(agents[0]?.message).toMatch(/sign in to Antigravity/iu);
+    expect(agents[0]?.message).toMatch(/signed in to Antigravity/iu);
     for (const secret of secrets) {
       expect(JSON.stringify(agents)).not.toContain(secret);
       expect(server.stderr()).not.toContain(secret);

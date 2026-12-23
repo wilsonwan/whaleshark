@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { SetupRun } from "@whaleshark/protocol";
+import type { SetupRun, SetupStep } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { SourceProvider, noCapabilities, type Agent, type Model, failed } from "../sessions";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
@@ -15,6 +15,11 @@ import { AgentsPage } from "./Agents";
 import { openAgentSettings } from "./open";
 import { sampleSetup } from "./mock";
 
+/** As a server offers it that does not say what a sign-in needs next. */
+const oldSetup = {
+  ...sampleSetup,
+  signIn: { command: "sample login", docs: null, provider: false },
+};
 const target: Agent = {
   id: "future",
   name: "Future",
@@ -23,7 +28,7 @@ const target: Agent = {
   message: "Please sign in.",
   modes: null,
   capabilities: noCapabilities,
-  setup: sampleSetup,
+  setup: oldSetup,
 };
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 const sample = (agents: readonly Agent[]) =>
@@ -488,7 +493,11 @@ test("an older server's installer may ask, so its install starts at once but kee
 });
 
 test("an install elsewhere disables another install on an older server, and a busy refusal disables Start", async () => {
-  const { fake, user, run } = await pageWith({ ...asking, state: "unknown" });
+  const { fake, user, run } = await pageWith({
+    ...asking,
+    state: "unknown",
+    setup: { ...oldSetup, install: asking.setup!.install },
+  });
   const other = { ...run, agent: "other" };
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [other] })));
   expect(button(/^Install /).disabled).toBe(true);
@@ -554,7 +563,7 @@ const piAgent = {
 };
 const futurePi = { ...piAgent, name: "Future", id: "future" };
 const studio = { id: "studio", account: false, apiKey: true, removable: true };
-async function piDialog(agent = piAgent) {
+async function piDialog(agent: Agent = piAgent) {
   const page = await pageWith(agent);
   await act(async () => page.fake.replyTo("agents.setupRuns", result({ runs: [] })));
   await page.user.click(button(/^Sign in /));
@@ -606,6 +615,193 @@ test("a key-only provider locks the input, prompts in the adapter's name, and ke
     "API key sign-in failed",
   );
 });
+describe("a sign-in whose steps the server says", () => {
+  const signIn = { command: "future login", docs: null, provider: false, steps: true as const };
+  const guided: Agent = { ...target, setup: { install: null, signIn } };
+  const requests = (fake: Awaited<ReturnType<typeof pageWith>>["fake"]) =>
+    fake.requests.map(({ params }) => params);
+
+  async function open(agent = guided) {
+    const page = await pageWith(agent);
+    await act(async () => page.fake.replyTo("agents.setupRuns", result({ runs: [] })));
+    await page.user.click(button("Sign in to Future"));
+    const step = (step: number, rest: Omit<SetupStep, "step">) =>
+      act(() =>
+        page.fake.emit({
+          kind: "event",
+          connection: 1,
+          name: "agents.setupStep",
+          data: { run: page.run.id, step, ...rest },
+        }),
+      );
+    const end = (rest: Partial<SetupRun>) =>
+      act(() =>
+        page.fake.emit({
+          kind: "event",
+          connection: 1,
+          name: "agents.setupChanged",
+          data: { run: { ...page.run, ended: 9, exitCode: 0, ...rest } },
+        }),
+      );
+    const started = () =>
+      act(async () => page.fake.replyTo("agents.setupStart", result({ run: page.run })));
+    return { ...page, step, end, started };
+  }
+
+  test("starts with one press, shows the page, the code and one field, and closes when it is done", async () => {
+    const { user, fake, run, output, step, end, started } = await open();
+    expect(requests(fake)).toEqual([{ agent: "future", action: "signIn" }]);
+    step(1, { code: "ABCD-EFGH" });
+    output("Open https://example.org/device", "https://example.org/device");
+    await started();
+    const dialog = within(screen.getByRole("dialog", { name: "Sign in to Future" }));
+    expect(dialog.getByText("ABCD-EFGH")).toBeTruthy();
+    expect(dialog.getByRole("link", { name: "Open the sign-in page" }).getAttribute("href")).toBe(
+      "https://example.org/device",
+    );
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await user.click(button("Copy"));
+    expect(await dialog.findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(copy).toHaveBeenCalledWith("ABCD-EFGH");
+    expect(dialog.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText("Show details").closest("details")?.open).toBe(false);
+
+    step(2, { ask: { kind: "line", question: "Paste code here", secret: true } });
+    const field = dialog.getByLabelText<HTMLInputElement>("Paste code here");
+    expect(field.type).toBe("password");
+    expect(button("Continue").disabled).toBe(true);
+    await user.type(field, "made-up{Enter}");
+    expect(requests(fake)).toEqual([{ run: run.id, text: "made-up" }]);
+    expect(field.value).toBe("");
+    await act(async () => fake.replyTo("agents.setupInput", result({})));
+
+    end({ state: "succeeded", check: "ready" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("a choice is buttons, and an answer names the question it is for", async () => {
+    const { user, fake, run, step, started } = await open();
+    await started();
+    const ask = {
+      kind: "choice" as const,
+      question: "Select a method",
+      options: ["Account", "Key"],
+    };
+    step(4, { ask });
+    const group = within(screen.getByRole("group", { name: "Select a method" }));
+    await user.click(group.getByRole("button", { name: "Key" }));
+    expect(requests(fake)).toEqual([{ run: run.id, choice: 1, step: 4 }]);
+    await act(async () => fake.replyTo("agents.setupInput", result({})));
+    step(5, {
+      ask: { kind: "line", question: "Domain (blank for none)", secret: false, optional: true },
+    });
+    expect(screen.queryByRole("group", { name: "Select a method" })).toBeNull();
+    await user.click(button("Continue"));
+    expect(requests(fake)).toEqual([{ run: run.id, key: "enter" }]);
+  });
+
+  test("an unknown question is answered in the details, also with a key or without Enter", async () => {
+    const { user, fake, run, step, started } = await open();
+    await started();
+    step(1, { ask: { kind: "unknown" } });
+    expect(screen.getByText(/Future asks for something else/)).toBeTruthy();
+    await user.click(screen.getByText("Show details"));
+    await user.click(button("Press tab"));
+    expect(requests(fake)).toEqual([{ run: run.id, key: "tab" }]);
+    await act(async () => fake.replyTo("agents.setupInput", result({})));
+    await user.click(screen.getByRole("switch", { name: "Press Enter after it" }));
+    await user.type(screen.getByLabelText("Type into Future"), "q{Enter}");
+    expect(requests(fake)).toEqual([{ run: run.id, text: "q", raw: true }]);
+  });
+
+  test("a failure says what the agent said and tries again with one press, and Cancel stops and closes", async () => {
+    const { user, fake, run, step, end, started } = await open();
+    await started();
+    step(1, { problem: "Invalid code." });
+    end({ state: "failed", check: "signed-out", exitCode: 1 });
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Signing in to Future did not work.Invalid code.",
+    );
+    await act(async () => {
+      while (fake.waiting().includes("agents.list"))
+        fake.replyTo("agents.list", result({ agents: [guided] }));
+    });
+    await user.click(button("Try again"));
+    expect(fake.waiting()).toContain("agents.setupStart");
+    const again = { ...run, id: crypto.randomUUID() };
+    await act(async () => fake.replyTo("agents.setupStart", result({ run: again })));
+    await user.click(button("Cancel"));
+    expect(requests(fake)).toEqual([{ run: again.id }]);
+    end({ id: again.id, state: "stopped", check: "signed-out", exitCode: null });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("a refused start says why and can be tried again", async () => {
+    const { user, fake } = await open();
+    await act(async () =>
+      fake.replyTo("agents.setupStart", {
+        outcome: "error",
+        code: "session_busy",
+        message: "A session of Future is working.",
+      }),
+    );
+    expect(screen.getByRole("alert").textContent).toBe("A session of Future is working.");
+    await user.click(button("Try again"));
+    expect(requests(fake)).toEqual([{ agent: "future", action: "signIn" }]);
+  });
+
+  test("a provider is chosen first, from the common ones or by its name", async () => {
+    const commonProviders = [{ id: "acme", name: "Acme" }];
+    const { user, fake } = await open({
+      ...guided,
+      setup: {
+        install: null,
+        signIn: { ...signIn, command: "future login <provider>", provider: true, commonProviders },
+      },
+    });
+    expect(fake.waiting()).toEqual([]);
+    await user.type(screen.getByLabelText("Another provider"), "no spaces");
+    expect(button("Continue").disabled).toBe(true);
+    await user.click(button("Acme"));
+    expect(requests(fake)).toEqual([{ agent: "future", action: "signIn", provider: "acme" }]);
+  });
+
+  test("a common provider of Pi signs in with an account when it has them, and else with a key", async () => {
+    const { user, fake } = await piDialog({
+      ...futurePi,
+      setup: {
+        install: null,
+        signIn: {
+          ...futurePi.setup.signIn,
+          steps: true,
+          commonProviders: [
+            { id: "first", name: "First" },
+            { id: "studio", name: "Studio" },
+            { id: "gone", name: "Gone" },
+          ],
+        },
+      },
+    });
+    expect(screen.queryByRole("button", { name: "Gone" })).toBeNull();
+    await user.click(button("First"));
+    expect(requests(fake)).toEqual([{ agent: "future", action: "signIn", provider: "first" }]);
+    await act(async () =>
+      fake.replyTo("agents.setupStart", {
+        outcome: "error",
+        code: "invalid_params",
+        message: "Not now",
+      }),
+    );
+    await user.click(button("Studio"));
+    expect(requests(fake)).toContainEqual({
+      agent: "future",
+      action: "signIn",
+      provider: "studio",
+      apiKey: true,
+    });
+  });
+});
+
 test("Pi defaults to account login when available, and adding a provider starts key login immediately", async () => {
   const { user, fake } = await piDialog();
   expect(screen.queryByText(/Pi's own sign-in/)).toBeNull();

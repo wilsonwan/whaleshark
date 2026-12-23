@@ -22,6 +22,7 @@ object ProtocolLimits {
     const val MAX_SETUP_LINK_LENGTH = 2048
     const val MAX_ACTIVE_SETUPS = 4
     const val MAX_ENDED_SETUPS = 8
+    const val MAX_SETUP_OPTIONS = 30
     const val MAX_STREAM_CONTROL_BODY = 2048
     const val MAX_STREAM_DATA_BODY = 4 + 16384
     const val MAX_FRAME_LENGTH = 16 * 1024 * 1024

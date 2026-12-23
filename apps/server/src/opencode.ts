@@ -94,7 +94,18 @@ export function openCodeAdapter({
         update: ["upgrade"],
         env: { VERSION: "" },
       },
-      signIn: { program: locate, args: ["auth", "login", "{provider}"] },
+      signIn: {
+        program: locate,
+        args: ["auth", "login", "{provider}"],
+        commonProviders: [
+          { id: "opencode", name: "OpenCode" },
+          { id: "openai", name: "OpenAI" },
+          { id: "anthropic", name: "Anthropic" },
+          { id: "github-copilot", name: "GitHub Copilot" },
+          { id: "google", name: "Google Gemini" },
+          { id: "openrouter", name: "OpenRouter" },
+        ],
+      },
     },
     permissionModes: [
       { mode: "ask", enforcedBy: "agent" },

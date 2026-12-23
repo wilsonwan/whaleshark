@@ -2,8 +2,8 @@ import {
   errorCode,
   setupEvents,
   type Params,
-  type SetupKey,
   type SetupRun,
+  type SetupStep,
 } from "@whaleshark/protocol";
 import { listAgents, relistAgents } from "../new-session/agents";
 import {
@@ -21,6 +21,8 @@ export interface Run {
   summary: SetupRun;
   text: string;
   link?: string;
+  /** Where a sign-in is. Absent when the server does not say it. */
+  step?: SetupStep;
   apiKey?: boolean;
   owned: boolean;
   interrupted?: boolean;
@@ -38,6 +40,9 @@ export interface InstallFailure {
   refused?: boolean;
 }
 
+type WithoutRun<T> = T extends unknown ? Omit<T, "run"> : never;
+export type SetupAnswer = WithoutRun<Params<"agents.setupInput">>;
+
 interface Read {
   active: Run[];
   ended: Set<string>;
@@ -54,7 +59,7 @@ function forgetOwner(run: Run) {
   run.owned = false;
   if (run.summary.action === "signIn") {
     run.text = "";
-    run.link = undefined;
+    run.link = run.step = undefined;
   }
 }
 
@@ -71,7 +76,7 @@ export class Setups {
   #failures = new Map<string, InstallFailure>();
   /** Installs that ended, by agent, until the list of agents shows what they did. */
   #settling = new Map<string, Run>();
-  #early = new Map<string, Output>();
+  #early = new Map<string, { output?: Output; step?: SetupStep }>();
   status: "loading" | "ready" | "offline" | "unsupported" | "failed" = "offline";
   error?: string;
 
@@ -211,19 +216,29 @@ export class Setups {
     const early = this.#early.get(summary.id);
     if (early) {
       this.#early.delete(summary.id);
-      this.#write(run, early);
+      if (early.output) this.#write(run, early.output);
+      if (early.step) this.#move(run, early.step);
     }
     return run;
   }
 
+  /** Whether what the server says of the run is for this app. */
+  #mine(run: Run) {
+    if (run.owned || run.summary.action !== "signIn") return true;
+    if (this.#starting?.action !== "signIn" || this.#starting.agent !== run.summary.agent)
+      return false;
+    this.#starting.login = run;
+    return true;
+  }
+
+  #move(run: Run, step: SetupStep) {
+    if (this.#mine(run)) run.step = step;
+  }
+
   #write(run: Run, output: Output) {
-    const login = run.summary.action === "signIn";
-    if (login && !run.owned) {
-      if (this.#starting?.action !== "signIn" || this.#starting.agent !== run.summary.agent) return;
-      this.#starting.login = run;
-    }
+    if (!this.#mine(run)) return;
     run.text = append(run.text, output);
-    if (login && output.link) run.link = output.link;
+    if (run.summary.action === "signIn" && output.link) run.link = output.link;
   }
 
   #event = (event: SetupEvent) => {
@@ -251,6 +266,13 @@ export class Setups {
         if (run.action === "install") this.#installEnded(tracked);
         else listAgents(this.source, true);
       } else if (run.action === "install") this.#failures.delete(run.agent);
+    } else if (event.name === "agents.setupStep") {
+      const parsed = setupEvents["agents.setupStep"].data.safeParse(event.data);
+      if (!parsed.success) return;
+      const { run: id, ...step } = parsed.data;
+      const run = this.#runs.get(id);
+      if (run?.summary.state === "running") this.#move(run, step);
+      if (!run && this.#starting) this.#early.set(id, { ...this.#early.get(id), step });
     } else {
       const parsed = setupEvents["agents.setupOutput"].data.safeParse(event.data);
       if (!parsed.success) return;
@@ -259,14 +281,18 @@ export class Setups {
       if (run?.summary.state === "running") this.#write(run, output);
       if (!run && this.#starting) {
         const held = this.#early;
-        const previous = held.get(output.run);
+        const early = held.get(output.run);
+        const previous = early?.output;
         held.set(output.run, {
-          run: output.run,
-          text: append(previous?.text ?? "", output),
-          link: output.link ?? previous?.link,
-          replace:
-            previous?.replace ||
-            (output.replace && !previous?.text.includes("\n") ? true : undefined),
+          ...early,
+          output: {
+            run: output.run,
+            text: append(previous?.text ?? "", output),
+            link: output.link ?? previous?.link,
+            replace:
+              previous?.replace ||
+              (output.replace && !previous?.text.includes("\n") ? true : undefined),
+          },
         });
       }
     }
@@ -405,7 +431,7 @@ export class Setups {
     if (run.summary.state !== "running") this.#runs.delete(run.summary.id);
   }
 
-  async control(run: Run, input?: { text: string } | { key: SetupKey }) {
+  async control(run: Run, input?: SetupAnswer) {
     const id = run.summary.id;
     const sending = input !== undefined;
     const on = this.#connection;

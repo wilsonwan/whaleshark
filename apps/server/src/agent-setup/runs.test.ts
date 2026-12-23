@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import type { AgentState, Reply, SetupRun } from "@whaleshark/protocol";
+import type { AgentState, Reply, SetupRun, SetupStep } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "../adapter.ts";
 import { TestClock } from "../test-sessions.ts";
 import { setupConnection, setupHandlers } from "../test-connection.ts";
@@ -514,6 +514,10 @@ process.stdin.on("data", chunk => process.stdout.write(chunk.toString("hex")));`
     ["enter", "\r"],
     ["up", "\x1b[A"],
     ["down", "\x1b[B"],
+    ["left", "\x1b[D"],
+    ["right", "\x1b[C"],
+    ["tab", "\t"],
+    ["escape", "\x1b"],
   ] as const) {
     await call(peer, "Input", { run, key });
     expected += Buffer.from(sequence).toString("hex");
@@ -521,6 +525,59 @@ process.stdin.on("data", chunk => process.stdout.write(chunk.toString("hex")));`
   }
   await call(peer, "Stop", { run });
   expect(await done(peer, run)).toMatchObject({ state: "stopped" });
+});
+
+function steps(peer: Peer) {
+  return peer.sent.flatMap((e) =>
+    e.type === "event" && e.name === "agents.setupStep" ? [e.data as SetupStep] : [],
+  );
+}
+
+test("each question of a sign-in goes to its starter, who answers a choice by its place", async () => {
+  writeFileSync(
+    join(home, "agent"),
+    `#!${process.execPath}
+const names = ["Account", "API key"];
+let at = 0;
+const draw = () => console.log("Choose a method\\n" + names.map((n, i) => (i === at ? "❯ " : "  ") + n).join("\\n"));
+process.stdin.setRawMode(true);
+draw();
+process.stdin.on("data", (chunk) => {
+  const typed = chunk.toString();
+  if (typed === "q") {
+    console.log("Couldn't sign in: stopped by q.");
+    process.exit(1);
+  }
+  if (typed.includes("[B")) at++;
+  if (typed.endsWith("\\r")) console.log("\\x1b[3F\\x1b[JPicked " + names[at] + ", enter code ABCD-1234");
+});`,
+  );
+  const handlers = sharedHandlers();
+  const peer = connect(handlers);
+  const other = connect(handlers);
+  const run = await begin(peer);
+  const next = (count: number) =>
+    waitFor(() => {
+      clock.advance(200);
+      expect(steps(peer)).toHaveLength(count);
+      return steps(peer).at(-1);
+    });
+  const first = await next(1);
+  expect(first).toEqual({
+    run,
+    step: 1,
+    ask: { kind: "choice", question: "Choose a method", options: ["Account", "API key"] },
+  });
+  expect((await call(peer, "Input", { run, step: 0, choice: 1 })).error?.message).toBe(
+    "The question has changed.",
+  );
+  await call(peer, "Input", { run, step: 1, choice: 1 });
+  expect(await next(3)).toEqual({ run, step: 3, code: "ABCD-1234" });
+  expect(output(peer)).toContain("Picked API key");
+  await call(peer, "Input", { run, text: "q", raw: true });
+  expect(await done(peer, run)).toMatchObject({ state: "failed" });
+  expect(steps(peer).at(-1)).toEqual({ run, step: 4, problem: "Couldn't sign in: stopped by q." });
+  expect(steps(other)).toEqual([]);
 });
 
 test("a disconnect stops its sign-in while its install continues to an unsuccessful exit", async () => {

@@ -57,6 +57,8 @@ export function setupOffer(setup: Setup, env: AgentEnvironment, state: AgentStat
             ),
             docs: install?.docs ?? null,
             provider: signIn.args.includes(placeholder),
+            steps: true,
+            ...(signIn.commonProviders && { commonProviders: signIn.commonProviders }),
             ...(signIn.providers &&
               signIn.apiKeyArgs && {
                 providerMethods: {

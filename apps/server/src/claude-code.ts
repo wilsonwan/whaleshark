@@ -121,8 +121,7 @@ export const missingMessage =
   "Claude Code is not installed on this connection. Install it, then check again.";
 export const unreadableVersionMessage =
   "Whaleshark could not read the version of Claude Code. Check that Claude Code runs, then check again.";
-export const signedOutMessage =
-  "You are not signed in to Claude Code. Sign in to Claude Code in a terminal, then check again.";
+export const signedOutMessage = "You are not signed in to Claude Code.";
 export const unreadableStatusMessage =
   "Whaleshark could not tell whether you are signed in to Claude Code. Check that `claude auth status` runs, then check again.";
 

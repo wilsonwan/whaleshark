@@ -34,6 +34,8 @@ export interface AgentAdapter {
     install?: AgentInstall;
     signIn?: {
       apiKeyArgs?: readonly string[];
+      /** Providers that many people use, by the name that `{provider}` stands for. */
+      commonProviders?: readonly { id: string; name: string }[];
       providers?: {
         canAdd: boolean;
         manage(

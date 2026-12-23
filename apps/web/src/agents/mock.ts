@@ -7,7 +7,7 @@ export const sampleSetup = {
     docs: "https://example.org/install",
     unattended: true as const,
   },
-  signIn: { command: "sample login", docs: null, provider: false },
+  signIn: { command: "sample login", docs: null, provider: false, steps: true as const },
 };
 
 export function mockSetup(agents: Agent[]): SetupSource {
@@ -86,6 +86,15 @@ export function mockSetup(agents: Agent[]): SetupSource {
           ...(action === "signIn" && { link: "https://example.org/sign-in" }),
         },
       });
+      if (action === "signIn")
+        emit({
+          name: "agents.setupStep",
+          data: {
+            run: id,
+            step: 1,
+            ask: { kind: "line", question: "Paste the sample code", secret: true },
+          },
+        });
       if (action === "install") setTimeout(() => finish(id), 1500);
       return ok(run);
     },

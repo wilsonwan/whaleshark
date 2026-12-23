@@ -25,6 +25,10 @@ enum class SetupKey(val wire: String) {
     UP("up"),
     DOWN("down"),
     ENTER("enter"),
+    LEFT("left"),
+    RIGHT("right"),
+    TAB("tab"),
+    ESCAPE("escape"),
 }
 
 enum class SetupState {
@@ -304,13 +308,15 @@ fun setupStart(agent: String, action: SetupAction, provider: String?, apiKey: Bo
         },
     )
 
-fun setupInput(run: String, text: String) =
+/** [raw] is whether the text is typed without Enter after it. */
+fun setupInput(run: String, text: String, raw: Boolean = false) =
     SessionCall(
         SessionMethods.setupInput,
         buildJsonObject {
             require(uuid.matches(run) && validSetupInput(text))
             put("run", run)
             put("text", text)
+            if (raw) put("raw", true)
         },
     )
 
@@ -321,6 +327,18 @@ fun setupInput(run: String, key: SetupKey) =
             require(uuid.matches(run))
             put("run", run)
             put("key", key.wire)
+        },
+    )
+
+/** Chooses the option at [choice], from 0, of the question in [step]. */
+fun setupInput(run: String, choice: Int, step: Long) =
+    SessionCall(
+        SessionMethods.setupInput,
+        buildJsonObject {
+            require(uuid.matches(run) && choice in 0..<Limits.MAX_SETUP_OPTIONS && step >= 0)
+            put("run", run)
+            put("choice", choice)
+            put("step", step)
         },
     )
 

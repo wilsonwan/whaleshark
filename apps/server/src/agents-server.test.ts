@@ -156,7 +156,7 @@ describe("Claude Code signed out", () => {
         message: signedOutMessage,
       }),
     ]);
-    expect(signedOutMessage).toMatch(/sign in to Claude Code/i);
+    expect(signedOutMessage).toMatch(/not signed in to Claude Code/i);
     const project = await addProject(client);
     expect(
       await refusal(client.client.call("sessions.start", { project, agent: "claudecode" })),

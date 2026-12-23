@@ -8,13 +8,13 @@ Pi, OpenCode, GitHub Copilot CLI and Grok Build. Each has its own account, price
 Open **Settings**, then **Agents**. With more than one computer, choose one at the top. Each has its
 own list.
 
-| It says             | What to do                                                         |
-| ------------------- | ------------------------------------------------------------------ |
-| **Not installed**   | Press **Install**.                                                 |
-| **Signed out**      | Press **Sign in**, then **Start**. Open the sign-in page it shows. |
-| **Needs an update** | Press **Update**.                                                  |
-| **Ready**           | Nothing. It can work.                                              |
-| **Unknown**         | Press **Check again**.                                             |
+| It says             | What to do                                         |
+| ------------------- | -------------------------------------------------- |
+| **Not installed**   | Press **Install**.                                 |
+| **Signed out**      | Press **Sign in**, then **Open the sign-in page**. |
+| **Needs an update** | Press **Update**.                                  |
+| **Ready**           | Nothing. It can work.                              |
+| **Unknown**         | Press **Check again**.                             |
 
 An install asks nothing and needs no administrator password. You can leave the page: it goes on, and
 every app that is connected shows it. With more than one, the next waits for the one before it. Pi
@@ -24,10 +24,15 @@ uses.
 If an install fails, it says why. Press **Try again** when you have done what it says. **Details**
 shows the command and what the installer wrote.
 
-Some sign-ins give you a code in the browser. Copy it into the field **Type into**, and press
-**Send**.
+A sign-in shows only what you have to do: open a page, **Copy** a code that the page asks for, paste
+a code or key that you got, or choose from a few buttons. It closes when the agent is ready. If the
+agent asks something that Whaleshark does not know, open **Show details** and answer it there.
 
-Pi and OpenCode can use several companies. They ask you to choose a **Provider** first.
+Pi and OpenCode can use several companies. They first ask which provider you use.
+
+A sign-in page of OpenAI for OpenCode ends at an address that starts with `http://127.0.0.1`. If the
+agent runs on another computer, that page does not open. Copy its address and paste it into
+Whaleshark.
 
 ## Choose a model
 
