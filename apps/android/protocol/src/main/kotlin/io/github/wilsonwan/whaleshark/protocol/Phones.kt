@@ -41,6 +41,71 @@ object Phones {
         )
     }
 
+    /** The devices of a server's list. [byHand] are connected without a line that it wrote. */
+    class Lists(private val listed: List<Listed>, private val byHand: List<ByHand>) {
+        /** The names of the phones that are connected now, the latest first. */
+        val connected: List<String>
+            get() {
+                val here = byHand.mapNotNull { it.key }.toSet()
+                val known = listed.mapNotNull { it.key }.toSet()
+                return listed
+                    .filter { (it.connected || it.key in here) && it.device != "computer" }
+                    .sortedWith(
+                        compareByDescending<Listed> { it.lastConnectedAt ?: 0 }.thenBy { it.name }
+                    )
+                    .map { it.name } +
+                    byHand
+                        .filter { it.key == null || it.key !in known }
+                        .distinctBy { it.key ?: it.id }
+                        .map { it.name }
+                        .sorted()
+            }
+    }
+
+    class Listed
+    internal constructor(
+        val name: String,
+        val lastConnectedAt: Long?,
+        val connected: Boolean,
+        val key: String?,
+        val device: String?,
+    )
+
+    class ByHand internal constructor(val id: Long, val name: String, val key: String?)
+
+    private const val MAX_NAME = 64
+
+    private fun readLists(data: Fields) =
+        Lists(
+            data.array("phones").mapIndexed { index, value ->
+                val phone = Fields(readObject(value, data.at("phones[$index]")), "phones[$index]")
+                Listed(
+                    phone.text("name", MAX_NAME),
+                    phone.nullable("lastConnectedAt", ::readCount),
+                    phone.boolean("connected"),
+                    phone.optional("key", ::readString),
+                    phone.optional("device", ::readString),
+                )
+            },
+            data.optional("byHand", ::readArray).orEmpty().mapIndexed { index, value ->
+                val phone = Fields(readObject(value, data.at("byHand[$index]")), "byHand[$index]")
+                ByHand(
+                    phone.count("id"),
+                    phone.text("name", MAX_NAME),
+                    phone.optional("key", ::readString),
+                )
+            },
+        )
+
+    val subscribe = SessionMethod("phones.subscribe", ::readLists)
+
+    /** Asks for the phones that a server which announced [FEATURE] lets in, and for each change. */
+    fun subscribe(): SessionCall<Lists> = SessionCall(subscribe, buildJsonObject {})
+
+    /** The phones after a change, or null when the event is about something else. */
+    fun readChanged(event: Event): Lists? =
+        if (event.name == "phones.changed") readLists(Fields(event.data, "data")) else null
+
     /** [problem] says to the person why the device is not let in, and is null when it is. */
     class LetIn(val problem: String?)
 

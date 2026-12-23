@@ -83,6 +83,22 @@ class ForgeOverviewTest {
             subIssues = null,
         )
 
+    @Test
+    fun theMarkOfAnIssueSaysWhetherItIsOpenAndHowItWasClosed() {
+        fun mark(state: String, reason: String? = null) =
+            issue(1, "someone").copy(state = state, stateReason = reason).kind().let {
+                it.words to it.color
+            }
+        assertEquals("Open" to ColorTokens.githubOpen, mark("open"))
+        assertEquals("Open" to ColorTokens.githubOpen, mark("open", "reopened"))
+        assertEquals("Closed" to ColorTokens.githubMerged, mark("closed", "completed"))
+        assertEquals("Closed" to ColorTokens.githubMerged, mark("closed"))
+        assertEquals(
+            "Closed as not planned" to ColorTokens.githubMerged,
+            mark("closed", "not-planned"),
+        )
+    }
+
     private fun run(status: String, result: String?) =
         ForgeRun(
             id = "1",

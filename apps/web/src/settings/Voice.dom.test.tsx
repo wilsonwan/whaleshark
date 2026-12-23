@@ -439,8 +439,15 @@ describe("Dictation page", () => {
       await user.click(button("A cloud service"));
       expect(screen.queryByRole("region", { name: /^Models/ })).toBeNull();
       line("Holds the key and talks to the service");
-      line("Until OpenAI has a key and is allowed, the model on workstation is used.");
+      line(
+        "OpenAI has no key on workstation yet. Until it has one, the model on workstation is used.",
+      );
       await choose(user, /^build-linux/);
+      line(
+        "OpenAI has no key on build-linux yet. Until it has one, the model on workstation is used.",
+      );
+      await user.click(button("Set it up"));
+      expect(document.activeElement).toBe(button("Add key"));
       expect(readSavedSetting("dictation.cloudComputer")).toBe(build);
       expect(readSavedSetting("dictation.modelComputer")).toBeNull();
       await user.click(button("Add key"));
@@ -452,8 +459,17 @@ describe("Dictation page", () => {
       expect(ask.textContent).toContain(
         "build-linux sends your recorded audio and the words of your word list to OpenAI to be transcribed, with the key saved on build-linux.",
       );
+      await user.click(button("Cancel"));
+      line(
+        "You have not allowed sending what you dictate to OpenAI yet. Until you do, the model on workstation is used.",
+      );
+      await user.click(button("Set it up"));
+      expect(document.activeElement).toBe(button("Allow…"));
+      await user.keyboard("{Enter}");
+      await screen.findByRole("dialog", { name: "Send dictation to OpenAI?" });
       await user.click(button("Allow"));
       expect(consent).toHaveBeenCalledExactlyOnceWith({ provider: "openai", given: true });
+      expect(screen.queryByRole("button", { name: "Set it up" })).toBeNull();
       line("Sound goes to build-linux, and from there to OpenAI.");
       expect(elsewhere).not.toHaveBeenCalled();
 
@@ -463,7 +479,9 @@ describe("Dictation page", () => {
       await user.click(button("A cloud service"));
       expect(computer().textContent).toBe("build-linux");
       await choose(user, /^The computer of the session/);
-      line("Until OpenAI has a key and is allowed, the model on workstation is used.");
+      line(
+        "OpenAI has no key on the computer of the session yet. Until it has one, the model on workstation is used.",
+      );
       await user.click(button("A model on a computer"));
       await choose(user, /^The computer of the session/);
       line("Sound goes to the computer of the session and no further.");

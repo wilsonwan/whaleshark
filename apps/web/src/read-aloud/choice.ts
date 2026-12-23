@@ -121,8 +121,14 @@ export function useCloudVoice(entry: ServiceState): ReadAloudCloudVoice {
 }
 
 /** Whether a service can read: a key, consent, and a model where it needs one. */
-export const serviceReady = (entry: ServiceState) =>
-  entry.keySet && entry.consented && (!entry.hasModels || cloudVoice(entry).model !== null);
+/** What a service needs next before it can read, or null when it can. */
+export function missingForService(entry: ServiceState) {
+  if (!entry.keySet) return "key";
+  if (!entry.consented) return "consent";
+  return entry.hasModels && cloudVoice(entry).model === null ? "model" : null;
+}
+
+export const serviceReady = (entry: ServiceState) => missingForService(entry) === null;
 
 /** What a reading asks the player for. */
 export interface VoiceRequest {

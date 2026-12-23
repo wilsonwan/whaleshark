@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
@@ -112,6 +113,12 @@ class SessionActions(
     random: () -> Double = Math::random,
     log: (String) -> Unit = {},
 ) {
+    suspend fun phones(connection: Connected) =
+        withContext(dispatcher) {
+            if (Phones.FEATURE !in connection.features) client.disconnected()
+            else client.call(Phones.subscribe(), writeOn = connection)
+        }
+
     suspend fun pullRequest(connection: Connected, id: String, eligible: () -> Boolean) =
         withContext(dispatcher) {
             if (!eligible() || client.online !== connection) client.disconnected()

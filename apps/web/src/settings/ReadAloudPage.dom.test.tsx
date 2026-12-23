@@ -64,9 +64,11 @@ test("a key is asked for and then consent, and only then the lists are read", as
   await choose("Service", "Groq");
   expect(
     within(page).getByText(
-      "Nothing is read aloud until Groq has a key, is allowed and has a model.",
+      "Groq has no key on workstation yet. Until it has one, nothing is read aloud.",
     ),
   ).toBeTruthy();
+  await press("Set it up");
+  expect(document.activeElement?.textContent).toBe("Add key");
   expect(within(page).queryByRole("combobox", { name: "Voice" })).toBeNull();
   expect(
     within(page).getByRole<HTMLButtonElement>("button", { name: "Play a sample" }).disabled,
@@ -93,6 +95,11 @@ test("dictation's key is used with nothing to press, and a separate one can be a
   await choose("Service", "Groq");
   expect(within(page).getByText("Uses the key from dictation")).toBeTruthy();
   expect(within(page).getByText("Not allowed")).toBeTruthy();
+  expect(
+    within(page).getByText(
+      "You have not allowed sending answers to Groq yet. Until you do, nothing is read aloud.",
+    ),
+  ).toBeTruthy();
   expect(within(page).queryByRole("button", { name: "Remove key" })).toBeNull();
   await press("Add separate key");
   const asked = await screen.findByRole("dialog", { name: "Add the Groq key" });

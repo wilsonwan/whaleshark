@@ -172,7 +172,11 @@ class DictationPageTest : ShellFixture() {
         tag("dictate-with-cloud").performScrollTo().performClick()
         flush()
         tag("service-openai").assertIsSelected()
-        tag("dictates-m").assertTextEquals("OpenAI needs a key here. Until then the model is used.")
+        val name = shell.machines.value!!.single().name
+        tag("dictates-m")
+            .assertTextEquals(
+                "OpenAI has no key on $name yet. Until it has one, the model on $name is used."
+            )
         tag("cloud-key").assertExists()
         tag("service-groq").performScrollTo().performClick()
         flush()
@@ -214,8 +218,11 @@ class DictationPageTest : ShellFixture() {
         flush()
         tag("service-groq").performScrollTo().performClick()
         flush()
+        val name = shell.machines.value!!.single().name
         tag("dictates-m")
-            .assertTextEquals("Groq needs your consent here. Until then the model is used.")
+            .assertTextEquals(
+                "You have not allowed sending what you dictate to Groq yet. Until you do, the model on $name is used."
+            )
         tag("borrowed-key").assertTextEquals("Uses the key from read aloud.")
         tag("cloud-key").assertDoesNotExist()
         tag("cloud-save").assertIsNotEnabled()

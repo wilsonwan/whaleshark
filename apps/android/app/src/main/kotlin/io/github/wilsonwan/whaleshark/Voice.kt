@@ -48,6 +48,18 @@ internal val providerNames =
         "custom" to "Custom",
     )
 
+/** The one thing the provider needs next on [machine], and what happens until it is there. */
+private fun CloudProvider.missingWords(name: String, machine: String): String {
+    val until = "the model on $machine is used."
+    return when {
+        !keySet -> "$name has no key on $machine yet. Until it has one, $until"
+        !consented ->
+            "You have not allowed sending what you dictate to $name yet. Until you do, $until"
+        else ->
+            "$name has no model on $machine yet. Set one in the desktop app. Until it has one, $until"
+    }
+}
+
 /** A cloud provider takes speech only with a key and consent on that server. */
 internal fun CloudProvider.usable() = keySet && consented && (id != "custom" || model != null)
 
@@ -362,8 +374,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
                 "This server has no key for a service. Its model is used."
             provider == null -> "This server has no $name. Its model is used."
             provider.usable() -> "Uses ${provider.model ?: "the standard model"} of $name."
-            !provider.keySet -> "$name needs a key here. Until then the model is used."
-            else -> "$name needs your consent here. Until then the model is used."
+            else -> provider.missingWords(name, machine.name)
         },
         Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             .testTag("dictates-${machine.entry.id}"),
@@ -380,7 +391,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
                 }
             }
         }
-    if (engines && provider != null && !provider.usable())
+    if (engines && provider != null && !(provider.keySet && provider.consented))
         key(provider.id) {
             CloudSetup(provider, name, machine.name) { key ->
                 scope.launch {

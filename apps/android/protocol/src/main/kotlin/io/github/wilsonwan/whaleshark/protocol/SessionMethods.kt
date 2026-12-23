@@ -294,6 +294,7 @@ object SessionMethods {
                 dictationConsent,
                 Phones.arrived,
                 Phones.introduce,
+                Phones.subscribe,
                 notifications,
                 schedule,
                 createSchedule,

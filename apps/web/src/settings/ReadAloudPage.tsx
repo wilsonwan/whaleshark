@@ -1,5 +1,5 @@
 import type { ReadAloudCloud, ReadAloudState } from "@whaleshark/protocol";
-import { useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { downloadPercent, formatSize } from "../dictation";
 import {
   chosenConnection,
@@ -14,7 +14,7 @@ import {
 import {
   chooseVoice,
   serviceNames,
-  serviceReady,
+  missingForService,
   shownService,
   speedLabel,
   speeds,
@@ -36,6 +36,7 @@ import { Revealed } from "../ui/Revealed";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select, type SelectItem } from "../ui/Select";
 import { Switch } from "../ui/Switch";
+import { MissingLine } from "./CloudRows";
 import { CloudVoice } from "./CloudVoice";
 import { ComputerRow, notConnectedHere } from "./ComputerRow";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
@@ -104,14 +105,22 @@ function whereTextGoes(
   kind: VoiceChoice["kind"],
   computer: string,
   service: ServiceState | undefined,
-): string {
+): ReactNode {
   if (kind === "device") return "Text goes to the voice you choose on this device.";
   if (kind === "model") return `Text goes to ${computer} and no further.`;
   if (!service) return `Text goes to ${computer}, and from there to the service.`;
   const name = serviceNames[service.id];
-  return serviceReady(service)
-    ? `Text goes to ${computer}, and from there to ${name}, which may cost money.`
-    : `Nothing is read aloud until ${name} has a key, is allowed${service.hasModels ? " and has a model" : ""}.`;
+  const missing = missingForService(service);
+  if (!missing) return `Text goes to ${computer}, and from there to ${name}, which may cost money.`;
+  return (
+    <MissingLine
+      missing={missing}
+      name={name}
+      machine={computer}
+      sends="answers"
+      until="nothing is read aloud"
+    />
+  );
 }
 
 export function ReadAloudPage() {
@@ -161,11 +170,11 @@ export function ReadAloudPage() {
             }}
           />
         )}
-        <p className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
+        <div className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
           {kind !== "device" && places.value === null
             ? notConnectedHere
             : whereTextGoes(kind, places.sentence, service)}
-        </p>
+        </div>
       </SettingsGroup>
       <SettingsGroup title="Voice">
         {kind === "device" ? (

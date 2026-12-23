@@ -3,6 +3,7 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
+import { revealSetting } from "./reveal";
 import { SettingsRow } from "./SettingsGroup";
 
 /** What a service says of its key. */
@@ -113,6 +114,46 @@ export function ConsentRow({
         )
       }
     />
+  );
+}
+
+const missingRows = { address: "Address", model: "Model", key: "Key", consent: "Consent" };
+export type MissingPart = keyof typeof missingRows;
+
+/** The one thing a service needs next, what happens until it is there, and a way to its row. */
+export function MissingLine({
+  missing,
+  name,
+  machine,
+  sends,
+  until,
+}: {
+  missing: MissingPart;
+  /** The service's. */
+  name: string;
+  machine: string;
+  /** What goes to the service once the person allows it. */
+  sends: string;
+  until: string;
+}) {
+  return (
+    <>
+      <span className="block">
+        {missing === "consent"
+          ? `You have not allowed sending ${sends} to ${name} yet. Until you do, ${until}.`
+          : `${name} has no ${missing} on ${machine} yet. Until it has one, ${until}.`}
+      </span>
+      <Button
+        size="small"
+        className="mt-1.5"
+        onClick={(event) => {
+          const page = event.currentTarget.closest<HTMLElement>('[role="dialog"]');
+          revealSetting(() => page, missingRows[missing]);
+        }}
+      >
+        Set it up
+      </Button>
+    </>
   );
 }
 

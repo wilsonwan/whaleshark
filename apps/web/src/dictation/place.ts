@@ -110,16 +110,17 @@ export function shownProvider(
   );
 }
 
-/** Whether a provider can take a dictation: a model, a key and consent, and for Custom an address. */
-export function cloudReady(cloud: CloudSettings, provider: CloudProvider) {
+/** What a provider needs next before it can take a dictation, or null when it can. */
+export function missingForCloud(cloud: CloudSettings, provider: CloudProvider) {
   const entry = cloud.providers.find((item) => item.id === provider);
-  return (
-    !!entry?.model &&
-    entry.keySet &&
-    entry.consented &&
-    (provider !== "custom" || !!cloud.customAddress)
-  );
+  if (provider === "custom" && !cloud.customAddress) return "address";
+  if (!entry?.model) return "model";
+  if (!entry.keySet) return "key";
+  return entry.consented ? null : "consent";
 }
+
+export const cloudReady = (cloud: CloudSettings, provider: CloudProvider) =>
+  missingForCloud(cloud, provider) === null;
 
 export interface SpeechMachine extends Reached {
   name: string;

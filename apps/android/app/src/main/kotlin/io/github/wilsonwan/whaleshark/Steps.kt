@@ -65,25 +65,29 @@ internal fun stepsLine(steps: List<TimelineItem>, waiting: Set<String> = emptySe
             .partition { it.id in waiting }
             .let { (waits, others) -> waits.runs() to others.runs() }
     val byStatus = others.groupBy { it.status }
-    val done = others.filter { it.status == ToolStatus.DONE || it.status == ToolStatus.FAILED }
     val wanted = newest(waits, waits = true)
     val said = buildList {
-        done.map { it.tool }.groupBy { it.kind }.values.mapTo(this, ::counted)
+        byStatus[ToolStatus.DONE]
+            .orEmpty()
+            .map { it.tool }
+            .groupBy { it.kind }
+            .values
+            .mapTo(this, ::counted)
         for (status in listOf(ToolStatus.DECLINED, ToolStatus.CANCELLED)) byStatus[status]?.let {
             add(counted(it.size, status.name.lowercase()))
         }
         if (wanted != null) add(wanted.replaceFirstChar(Char::lowercase))
     }
+    val failed = byStatus[ToolStatus.FAILED]?.let { counted(it.size, "failed") }
     val title =
         said.joinToString(", ").ifEmpty {
-            newest(byStatus[ToolStatus.RUNNING].orEmpty(), waits = false) ?: "Thought"
+            failed ?: newest(byStatus[ToolStatus.RUNNING].orEmpty(), waits = false) ?: "Thought"
         }
-    val failed = byStatus[ToolStatus.FAILED].orEmpty().size
     return ToolLine(
         title.replaceFirstChar(Char::uppercase),
         "",
-        if (failed > 0) "$failed failed" else "",
-        problem = failed > 0,
+        failed.orEmpty().takeIf { said.isNotEmpty() }.orEmpty(),
+        problem = failed != null,
     )
 }
 
