@@ -1,7 +1,9 @@
-import { hubMethods, serverIdSchema, type Params } from "@whaleshark/protocol";
+import { hubMethods, savedSettings, serverIdSchema, type Params } from "@whaleshark/protocol";
 import type { Kept } from "../saved-settings";
 
 const setting = "hub.computer";
+const reachSetting = "hub.reach";
+const leftOutSetting = "hub.reachOut";
 const storageKey = "whaleshark.hub";
 
 /** A computer by the id of its server, with the name that a person knows it by. */
@@ -10,13 +12,15 @@ export type NamedComputer = Params<"hub.remove">;
 interface Notes {
   /** The hub that the person chose or confirmed in this app. */
   here: string | null;
+  /** The hub through which the person let devices reach computers, chosen or confirmed in this app. */
+  reach: string | null;
   members: NamedComputer[];
   removed: NamedComputer[];
   /** The computers that have not taken off an earlier hub yet. */
   left: { hub: string; computers: NamedComputer[] } | null;
 }
 
-const noNotes: Notes = { here: null, members: [], removed: [], left: null };
+const noNotes: Notes = { here: null, reach: null, members: [], removed: [], left: null };
 
 export interface ChosenHub {
   /** The computer that is chosen on any device of the person, or null. */
@@ -25,6 +29,16 @@ export interface ChosenHub {
   used: string | null;
   /** The computers that have not taken off an earlier hub yet. */
   left: readonly NamedComputer[];
+  reach: Reach;
+}
+
+/** Reaching computers through the hub, for all of them on any device of the person. */
+export interface Reach {
+  isOn: boolean;
+  /** Whether this app does it too. Another device's choice alone never makes it so. */
+  isUsed: boolean;
+  /** The computers that a person left out. */
+  leftOut: readonly string[];
 }
 
 const readId = (value: unknown) => serverIdSchema.safeParse(value).data ?? null;
@@ -35,11 +49,12 @@ const readNamed = (value: unknown): NamedComputer[] =>
 
 function readNotes(value: unknown): Notes {
   if (typeof value !== "object" || value === null) return noNotes;
-  const { here, members, removed, left } = value as Record<string, unknown>;
+  const { here, reach, members, removed, left } = value as Record<string, unknown>;
   const { hub, computers } = (left ?? {}) as Record<string, unknown>;
   const earlier = readId(hub);
   return {
     here: readId(here),
+    reach: readId(reach),
     members: readNamed(members),
     removed: readNamed(removed),
     left: earlier === null ? null : { hub: earlier, computers: readNamed(computers) },
@@ -74,7 +89,15 @@ export function createHubChoice(kept: Kept, storage: () => Storage = () => local
   function read(): ChosenHub {
     const computer = readId(kept.get(setting)?.value);
     if (notes.here !== computer) note({ here: null });
-    return { computer, used: notes.here, left: notes.left?.computers ?? [] };
+    const isOn = savedSettings[reachSetting].read(kept.get(reachSetting)?.value) ?? false;
+    const leftOut = savedSettings[leftOutSetting].read(kept.get(leftOutSetting)?.value) ?? [];
+    if (!isOn || notes.reach !== notes.here) note({ reach: null });
+    return {
+      computer,
+      used: notes.here,
+      left: notes.left?.computers ?? [],
+      reach: { isOn, isUsed: notes.reach !== null, leftOut },
+    };
   }
 
   function look() {
@@ -85,21 +108,40 @@ export function createHubChoice(kept: Kept, storage: () => Storage = () => local
   }
 
   const stop = kept.onChange((name) => {
-    if (name === setting || name === "") look();
+    if (name === "" || [setting, reachSetting, leftOutSetting].includes(name)) look();
   });
 
   return {
     state: () => state,
 
-    /** The person chose a computer in this app, or null to turn the hub off. */
+    /**
+     * The person chose a computer in this app, or null to turn the hub off. A new hub leads to the
+     * computers where the earlier one did in this app, or where the choice that is confirmed says so.
+     */
     choose(computer: string | null) {
+      const { reach, computer: before } = read();
+      const leads =
+        computer !== null && reach.isOn && (reach.isUsed || (computer === before && !notes.here));
       note({
         here: computer,
+        reach: leads ? computer : null,
         members: [],
         ...(notes.left?.hub === computer && { left: null }),
       });
       kept.change(setting, computer);
+      if (!leads && reach.isOn) kept.change(reachSetting, false);
       look();
+    },
+
+    /** The person lets devices reach the computers through the hub that this app uses, or ends that. */
+    letReach(isOn: boolean) {
+      note({ reach: isOn ? notes.here : null });
+      kept.change(reachSetting, isOn);
+      look();
+    },
+    leaveOut(computer: string, isOut: boolean) {
+      const others = state.reach.leftOut.filter((one) => one !== computer);
+      kept.change(leftOutSetting, isOut ? [...others, computer] : others);
     },
 
     /** The computers that joined and those a person removed, as the hub last told them. */

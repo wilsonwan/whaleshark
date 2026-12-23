@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ListedComputer } from "@whaleshark/protocol";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { linux } from "../platform";
 import { findWay, joinedEntry, type JoinDeps, type Keys } from "./join";
 import { OwnSshFiles } from "./own-files";
@@ -102,6 +102,25 @@ test("runs nothing where no address answers, no host key is known, or OpenSSH is
     way: { state: "unreachable", message },
     runs: [],
   });
+});
+
+test("the hub leads there only where no address answers, with the same host keys", async () => {
+  const askpass = { program: "/run/ws/askpass", socket: "/run/ws/askpass.sock", token: "t" };
+  const end = vi.fn();
+  const hubWays: JoinDeps["hubWays"] = {
+    leadsTo: (computer): computer is string => computer === kiln.id,
+    open: () => ({ askpass, end }),
+  };
+  const connect = async () => "timeout" as const;
+  const { way, runs } = await run([[255, denied], [0]], both, { hubWays, connect });
+  expect(way).toEqual({ state: "access", host: "192.0.2.7", port: 22, own: true });
+  for (const args of runs) {
+    expect(args).toContain("ProxyCommand='/run/ws/askpass' lead stream");
+    expect(args.some((arg) => arg.startsWith("HostKeyAlias="))).toBe(true);
+  }
+  expect(end).toHaveBeenCalledTimes(2);
+  const direct = await run([[0]], both, { hubWays });
+  expect(direct.runs.flat().join(" ")).not.toContain("ProxyCommand");
 });
 
 test("the connection keeps the host keys and says whose key it uses", () => {

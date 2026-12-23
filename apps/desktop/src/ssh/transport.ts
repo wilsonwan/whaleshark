@@ -37,6 +37,8 @@ export interface OpenOptions {
   shared: boolean;
   /** Runs the command as the administrator there, where the program can do that unasked. */
   root?: boolean;
+  /** Lets the hub lead to the computer, which did not answer at its address. */
+  throughHub?: boolean;
 }
 
 /** How a command is run on a computer. Everything after that is the same for each. */
@@ -54,6 +56,12 @@ export interface Transport {
   startProblem(code: string | undefined): string;
   /** Why the server did not answer. */
   explain(printed: Printed, code: number | null): Promise<TransportFailure>;
+  /** Whether nothing answered at the address of the computer, and the hub leads to it now. */
+  hasHubWay?(printed: Printed, code: number | null): boolean;
+  /** Why the computer itself refused through the hub. Undefined when the hub did not reach it. */
+  explainThroughHub?(printed: Printed, code: number | null): TransportFailure | undefined;
+  /** The computer answered, by the way that was opened last. */
+  answered?(): void;
   /** Why a setup script did not run, or undefined when the exit code is the script's own. */
   explainSetup(printed: Printed, code: number, person: boolean): string | undefined;
 }

@@ -104,6 +104,17 @@ export interface DesktopMachines {
   device?(): Promise<{ name: string; key: string } | undefined>;
   /** Connects to a computer of the list where this app gets in. Absent from older apps. */
   join?(listed: ListedComputer, way: JoinWay): Promise<JoinResult>;
+  /**
+   * Lets the hub lead to the computers that this app does not reach itself, or ends that with null.
+   * Connections that are open stay. Absent from older apps.
+   */
+  setHubWay?(way: HubWay | null): void;
+}
+
+/** A connection to the hub, and the servers of the computers that it leads to while connected. */
+export interface HubWay {
+  hub: string;
+  computers: readonly string[];
 }
 
 /**
@@ -306,7 +317,7 @@ export function readMachines(
     if (typeof method !== "function") return undefined;
     raw[name] = (...args) => (method as (...args: unknown[]) => unknown).apply(source, args);
   }
-  const { check, device, join, trustedWay } = source;
+  const { check, device, join, trustedWay, setHubWay } = source;
   return {
     ...(typeof device === "function" &&
       typeof join === "function" && {
@@ -346,6 +357,10 @@ export function readMachines(
           return { outcome: "skipped" as const, detail: unreadableResultText };
         }
       },
+    }),
+    ...(typeof setHubWay === "function" && {
+      setHubWay: (way: HubWay | null) =>
+        void (setHubWay as (way: unknown) => unknown).call(source, way),
     }),
     list: async () => {
       try {

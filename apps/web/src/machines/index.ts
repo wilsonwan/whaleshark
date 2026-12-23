@@ -10,5 +10,12 @@ export {
 } from "./computer";
 export { MachinesProvider, useMachines, useMachinesStore } from "./context";
 export { sshAddress } from "./distinct";
-export type { DesktopMachines, JoinResult, JoinWay, MachineSummary, TrustedWay } from "./interface";
+export type {
+  DesktopMachines,
+  HubWay,
+  JoinResult,
+  JoinWay,
+  MachineSummary,
+  TrustedWay,
+} from "./interface";
 export { inSentence, localMachine, useMachineName, useSessionMachine } from "./name";

@@ -250,6 +250,7 @@ describe("the machines bridge", () => {
       storeProblem: vi.fn(() => null),
       device: vi.fn(() => ({ name: "studio", key: "key" })),
       join: vi.fn(async () => ({ state: "no-access" as const })),
+      setHubWay: vi.fn(),
     } satisfies Machines;
     installMachinesBridge(ipc, window, machines);
     const send = (channel: string, event: unknown, ...args: unknown[]) =>
@@ -297,6 +298,8 @@ describe("the machines bridge", () => {
     expect(machines.disconnect).toHaveBeenCalledWith("b");
     expect(machines.retry).toHaveBeenCalledWith("c");
     expect(machines.choose).toHaveBeenCalledWith("d");
+    send(machinesChannels.setHubWay, own, { hub: "e", computers: [] });
+    expect(machines.setHubWay).toHaveBeenCalledWith({ hub: "e", computers: [] });
     changed()([]);
     expect(webContents.send).toHaveBeenCalledWith(machinesChannels.changed, []);
   });
@@ -326,6 +329,7 @@ describe("the machines bridge", () => {
       machinesChannels.disconnect,
       machinesChannels.retry,
       machinesChannels.choose,
+      machinesChannels.setHubWay,
     ]) {
       expect(send(channel, event, "x")).toBeUndefined();
     }

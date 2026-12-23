@@ -5,6 +5,7 @@ import type { HostKey, ListedComputer } from "@whaleshark/protocol";
 import { platformFor, type Platform } from "../platform";
 import { FakeSocket } from "../fake-socket";
 import {
+  checkGapMs,
   checkTimeoutMs,
   ServerConnection,
   connectionNumbers,
@@ -13,6 +14,7 @@ import {
 } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
+import { HubWays } from "./hub-ways";
 import type { FindWay, Way } from "./join";
 import type { KnownKeys } from "./known-keys";
 import { MachineRegistry, type RegistryOptions } from "./machines";
@@ -60,6 +62,7 @@ interface Options {
   knownKeys?: KnownKeys;
   target?: RegistryOptions["target"];
   files?: OwnSshFiles;
+  hubWays?: RegistryOptions["hubWays"];
 }
 
 function setup(options: Options = {}) {
@@ -113,6 +116,7 @@ function setup(options: Options = {}) {
     ...(options.knownKeys && { knownKeys: options.knownKeys }),
     ...(options.target && { target: options.target }),
     ...(options.files && { files: options.files }),
+    ...(options.hubWays && { hubWays: options.hubWays }),
     deviceName: () => "Bellows",
   });
   const pageStates: ConnectionState[] = [];
@@ -1542,4 +1546,42 @@ describe("joining a computer of the list", () => {
       key: new OwnSshFiles(folder).publicKey(),
     });
   });
+});
+
+test("a computer that waits connects as soon as the hub leads to it, and no other", async () => {
+  const [lamp, desk] = ["1", "2"].map((digit) => `${digit.repeat(8)}-7a3b-4d69-9c1e-0b2a4d6f8e10`);
+  const use = vi.fn(() => [lamp!]);
+  const t = setup({
+    entries: [
+      machine(1, { serverId: lamp }),
+      machine(2, { serverId: desk }),
+      machine(3, { serverId: lamp, connectAtStart: false }),
+    ],
+    hubWays: { use, ledTo: [] },
+  });
+  const outcome = { state: "unavailable" as const, message: "Connection timed out" };
+  for (let round = 0; round < 4; round++) {
+    for (const index of [1, 2]) t.last(id(index)).events.failed({ message: "", outcome });
+    await vi.advanceTimersByTimeAsync(8_000);
+  }
+  for (const index of [1, 2]) t.last(id(index)).events.failed({ message: "", outcome });
+  await vi.advanceTimersByTimeAsync(checkGapMs);
+  const before = [1, 2, 3].map((index) => t.count(id(index)));
+  const way = { hub: "local", computers: [lamp] };
+  t.machines.setHubWay(way);
+  expect(use).toHaveBeenCalledWith(way);
+  expect([1, 2, 3].map((index) => t.count(id(index)))).toEqual([before[0]! + 1, before[1], 0]);
+  t.machines.setHubWay(way);
+  expect(t.count(id(1))).toBe(before[0]! + 1);
+});
+
+test("remembers the computers that the hub led to for the next start", () => {
+  const lamp = "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10";
+  const ways = () =>
+    new HubWays({ prompts: { lead: vi.fn() }, log: () => {}, connection: vi.fn() });
+  const t = setup({ entries: [machine(1, { serverId: lamp })], hubWays: ways() });
+  t.machines.setHubWay({ hub: "local", computers: [lamp] });
+  const next = ways();
+  setup({ hubWays: next });
+  expect(next.ledTo).toEqual([lamp]);
 });

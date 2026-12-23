@@ -2,6 +2,7 @@ import {
   hubFeature,
   hubMcpFeature,
   hubMethods,
+  hubReachFeature,
   maxComputerAddresses,
   maxHostKeys,
   type HubState,
@@ -11,7 +12,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop";
-import type { MachineSummary, TrustedWay } from "../machines";
+import type { HubWay, MachineSummary, TrustedWay } from "../machines";
 import type { HubChoice, NamedComputer } from "./choice";
 
 /** The hub tries its own SSH server with the new key before it answers. */
@@ -30,6 +31,8 @@ export interface HubPicture {
   old: ReadonlySet<string>;
   /** The connected computers that can use MCP servers of a hub, and run them as the hub. */
   withMcp: ReadonlySet<string>;
+  /** The connected computers that a hub can lead to, and that lead to others as the hub. */
+  withReach: ReadonlySet<string>;
   joining: ReadonlySet<string>;
   problems: ReadonlyMap<string, JoinProblem>;
 }
@@ -41,6 +44,7 @@ interface Followed {
   state?: HubState;
   isOld: boolean;
   hasMcp: boolean;
+  hasReach: boolean;
 }
 
 interface Talking extends Followed {
@@ -62,6 +66,16 @@ export interface HubComputersOptions {
   trustedWay: (connection: string) => Promise<TrustedWay | undefined>;
   /** The person's computers that this app has no connection to. */
   others: () => readonly ListedComputer[];
+  settings: {
+    /** Whether a connected computer has every setting as this app has it. */
+    isSame: (connection: string) => boolean;
+    subscribe: (listener: () => void) => () => void;
+  };
+  /**
+   * Tells the app which computers the hub leads to now: none while it is not connected, and null
+   * when this app does not use it for that.
+   */
+  setHubWay: (way: HubWay | null) => void;
 }
 
 const noKey: JoinProblem = {
@@ -88,6 +102,8 @@ export function createHubComputers({
   onMachines,
   trustedWay,
   others,
+  settings,
+  setHubWay,
 }: HubComputersOptions) {
   const followed = new Map<string, Followed>();
   const listeners = new Set<() => void>();
@@ -95,6 +111,9 @@ export function createHubComputers({
   const problems = new Map<string, JoinProblem>();
   /** The two connections that each computer was last joined over. */
   const tried = new Map<string, string>();
+  /** The connection over which each computer was last asked to be reached through the hub. */
+  const askedToReach = new Map<string, number>();
+  let way = "";
   let picture = draw();
 
   const rowOf = ({ machine }: Followed) => machines().find(({ id }) => id === machine);
@@ -133,6 +152,9 @@ export function createHubComputers({
       withMcp: new Set(
         [...followed.values()].flatMap((one) => (one.hasMcp && rowOf(one)?.serverId) || []),
       ),
+      withReach: new Set(
+        [...followed.values()].flatMap((one) => (one.hasReach && rowOf(one)?.serverId) || []),
+      ),
       joining: new Set(joining),
       problems: new Map(problems),
     };
@@ -154,7 +176,46 @@ export function createHubComputers({
       problems.clear();
       tried.clear();
     } else if (hub) joinAll(used, hub, open);
+    reachAll(open);
     publish();
+  }
+
+  /**
+   * Switches it on at the hub and at every computer that has the settings as they are here, once for
+   * each connection: a computer that ends it later does so because another device says so.
+   */
+  function reachAll(open: ReadonlyMap<string, Talking>) {
+    const { used, reach } = choice.state();
+    const hub = used === null ? undefined : open.get(used);
+    if (used === null || !reach.isUsed) askedToReach.clear();
+    else
+      for (const [id, one] of open) {
+        const { hub: theirs, reach: asHub, reachHere } = one.state;
+        const part = id === used ? asHub : reachHere;
+        if (!one.hasReach || theirs !== used || !part || part.on) continue;
+        if (reach.leftOut.includes(id) || !settings.isSame(one.machine)) continue;
+        if (askedToReach.get(id) === one.connection) continue;
+        askedToReach.set(id, one.connection);
+        void ask(one, "hub.reach", { hub: used, on: true });
+      }
+    const row = machines().find(({ serverId }) => serverId === used);
+    if (reach.isUsed && !row) return;
+    const led = hub?.state.reach?.on ? hub.state.reach.computers : [];
+    const next: HubWay | null =
+      reach.isUsed && row
+        ? { hub: row.id, computers: led.filter((id) => !reach.leftOut.includes(id)) }
+        : null;
+    if (JSON.stringify(next) === way) return;
+    way = JSON.stringify(next);
+    setHubWay(next);
+  }
+
+  function stopReaching(which: (computer: string) => boolean) {
+    const { used } = choice.state();
+    if (used === null) return;
+    for (const [id, one] of talking())
+      if (which(id) && one.hasReach && one.state.hub === used)
+        void ask(one, "hub.reach", { hub: used, on: false });
   }
 
   function joinAll(id: string, hub: Talking, open: ReadonlyMap<string, Talking>) {
@@ -268,7 +329,7 @@ export function createHubComputers({
   }
 
   function follow(machine: string, server: DesktopServer): () => void {
-    const one: Followed = { machine, server, isOld: false, hasMcp: false };
+    const one: Followed = { machine, server, isOld: false, hasMcp: false, hasReach: false };
     let isStateSeen = false;
     followed.set(machine, one);
 
@@ -289,6 +350,7 @@ export function createHubComputers({
       const knowsHub = state.state === "connected" && state.features.includes(hubFeature);
       one.isOld = next !== undefined && !knowsHub;
       one.hasMcp = state.state === "connected" && state.features.includes(hubMcpFeature);
+      one.hasReach = state.state === "connected" && state.features.includes(hubReachFeature);
       if (knowsHub) void subscribe();
       look();
     }
@@ -320,7 +382,7 @@ export function createHubComputers({
     };
   }
 
-  const stops = [choice.subscribe(look), onMachines(look)];
+  const stops = [choice.subscribe(look), onMachines(look), settings.subscribe(look)];
 
   return {
     choice,
@@ -345,6 +407,22 @@ export function createHubComputers({
 
     changeMcp,
 
+    /** Lets devices reach the computers through the hub that is used here, or ends that for all. */
+    letReach(isOn: boolean) {
+      askedToReach.clear();
+      choice.letReach(isOn);
+      if (!isOn) stopReaching(() => true);
+      look();
+    },
+
+    /** Leaves one computer out of that, or takes it in again. */
+    leaveOut(computer: string, isOut: boolean) {
+      askedToReach.delete(computer);
+      choice.leaveOut(computer, isOut);
+      if (isOut) stopReaching((id) => id === computer);
+      look();
+    },
+
     /**
      * Makes a computer the hub, in place of an earlier one, or turns the hub off for null. What a
      * person removed from the earlier hub stays away from the next one too.
@@ -366,6 +444,7 @@ export function createHubComputers({
       }
       problems.clear();
       tried.clear();
+      askedToReach.clear();
       choice.choose(computer);
       look();
     },

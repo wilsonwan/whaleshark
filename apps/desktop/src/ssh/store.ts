@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { linux, type Platform } from "../platform";
 import { join } from "node:path";
-import { pinnedKeysSchema, type HostKey } from "@whaleshark/protocol";
+import { maxHubMembers, pinnedKeysSchema, type HostKey } from "@whaleshark/protocol";
 import { checkEntry, isServerId, maxEntries, type MachineEntry } from "./entry";
 
 export const storeFileName = "machines.json";
@@ -37,6 +37,8 @@ export interface StoreData {
   /** The id the server of this computer told. */
   localServerId?: string;
   known?: KnownComputer[];
+  /** The ids of the servers that the hub last led to. */
+  ledTo?: readonly string[];
 }
 
 export interface StoreRead {
@@ -81,6 +83,7 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     "chosen-machine": chosen,
     "local-server": localServerId,
     known,
+    "led-to": ledTo,
   } = value as Record<string, unknown>;
   if (!Array.isArray(machines) || machines.length > maxEntries) return undefined;
   if (chosen !== undefined && typeof chosen !== "string") return undefined;
@@ -104,6 +107,7 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     ...(Array.isArray(known) && {
       known: known.flatMap((one) => readKnown(one, platform) ?? []).slice(-maxKnown),
     }),
+    ...(Array.isArray(ledTo) && { ledTo: ledTo.filter(isServerId).slice(0, maxHubMembers) }),
   };
 }
 
@@ -112,6 +116,7 @@ export function serializeStore(data: StoreData): string {
   if (data.chosen !== undefined) body["chosen-machine"] = data.chosen;
   if (data.localServerId !== undefined) body["local-server"] = data.localServerId;
   if (data.known?.length) body.known = data.known.slice(-maxKnown);
+  if (data.ledTo?.length) body["led-to"] = data.ledTo;
   return JSON.stringify(body) + "\n";
 }
 

@@ -11,6 +11,7 @@ import {
   describeIssue,
   isMethodName,
   methods,
+  hubReachFeature,
   phoneDoorFeature,
   type ConnectionEnd,
   type Hello,
@@ -85,6 +86,8 @@ export const maxUnackedBytes = 8 * 1024 * 1024;
 
 export interface Carrier {
   readonly live?: boolean;
+  /** Whether the hub leads to the server, once connected. */
+  readonly isThroughHub?: boolean;
   write(bytes: Uint8Array): void;
   unsentBytes(): number;
   /** Closes the carrier at once. */
@@ -156,6 +159,7 @@ export interface ServerConnectionOptions {
   backoff?: Backoff;
   /** The app's machines share one, so a connection's number is unique across them. */
   nextConnection?: () => number;
+  /** Forwarded ports go over this connection. */
   portForwardStreams?: boolean;
   drawVisual?: DrawVisual;
   /** What an `unavailable` state says when the server sent no hello in time. */
@@ -309,12 +313,20 @@ export class ServerConnection {
     return client?.features.includes("portForwardStreams") ? client : undefined;
   }
 
-  /** Leads to the SSH server for phones on the server's computer. */
   /** Whether this connection carries the streams of forwarded ports. */
   get portForwardStreams(): boolean {
     return this.#options.portForwardStreams === true;
   }
 
+  /** Leads to the SSH server of a computer that joined this one as its hub. */
+  get openComputer(): ClientConnection["openComputer"] | undefined {
+    const client = this.forwardClient;
+    return client?.features.includes(hubReachFeature)
+      ? (computer, endpoint) => client.openComputer(computer, endpoint)
+      : undefined;
+  }
+
+  /** Leads to the SSH server for phones on the server's computer. */
   get openPhones(): ClientConnection["openPhones"] | undefined {
     const client = this.forwardClient;
     return client?.features.includes(phoneDoorFeature)
@@ -773,9 +785,7 @@ export class ServerConnection {
         browserAct: browser.act,
         grownItems: true,
         visualCheck: draw && ((params, signal) => this.#checkVisual(attempt, draw, params, signal)),
-        portForwardStreams: this.#options.portForwardStreams
-          ? { schedule: (work) => setImmediate(work) }
-          : undefined,
+        portForwardStreams: { schedule: (work) => setImmediate(work) },
         write: (bytes) => attempt.carrier?.write(bytes),
         unsentBytes: () => attempt.carrier!.unsentBytes(),
         close: () => attempt.carrier?.close(),
@@ -855,6 +865,7 @@ export class ServerConnection {
       server: { name: hello.app.name, version: hello.app.version },
       protocol: hello.protocol,
       features: [...attempt.client.features],
+      ...(attempt.carrier?.isThroughHub && { throughHub: true }),
     });
   }
 

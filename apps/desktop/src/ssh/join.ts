@@ -1,8 +1,9 @@
 import type { ListedComputer } from "@whaleshark/protocol";
 import type { Platform } from "../platform";
 import { tcpConnect } from "./check";
-import { sshArguments, sshEnvironment } from "./command";
+import { sshArguments, sshEnvironment, type Askpass } from "./command";
 import { connectionName, entryHost, newMachineId, type MachineEntry } from "./entry";
+import type { HubWays } from "./hub-ways";
 import { classifyFailure, sshFailedExit } from "./failure";
 import type { OpenSshCheck } from "./openssh";
 import type { OwnSshFiles } from "./own-files";
@@ -35,12 +36,13 @@ export interface JoinDeps {
   home: string;
   signal?: AbortSignal;
   connect?: typeof tcpConnect;
+  hubWays?: Pick<HubWays, "leadsTo" | "open">;
 }
 
 /**
  * Tries the addresses that answer, best first, with each of the keys and without a question to the
  * person. Behind an address of another network there can be another computer, so it goes on after
- * one that shows other host keys.
+ * one that shows other host keys. When none answers, the hub can lead to the computer.
  */
 export async function findWay(listed: ListedComputer, keys: Keys, deps: JoinDeps): Promise<Way> {
   const { files, platform } = deps;
@@ -53,12 +55,17 @@ export async function findWay(listed: ListedComputer, keys: Keys, deps: JoinDeps
     ),
   );
   const open = listed.addresses.filter((_, index) => answers[index] === "open");
+  const [first] = listed.addresses;
+  const isThroughHub = !open.length && !!first && deps.hubWays?.leadsTo(listed.id) === true;
   let found: Way = { state: "unreachable" };
-  for (const { address, port } of open) {
+  for (const { address, port } of isThroughHub ? [first] : open) {
     const host = entryHost(address);
     for (const kind of keys) {
       const entry = joinedEntry(newMachineId(), listed, { host, port, own: kind === "own" });
+      const lead = isThroughHub ? deps.hubWays?.open(listed.id) : undefined;
+      if (isThroughHub && !lead) return found;
       const command = sshArguments(entry, undefined, {
+        lead: lead?.askpass,
         platform,
         home: deps.home,
         extraArgs: deps.extraArgs,
@@ -66,8 +73,9 @@ export async function findWay(listed: ListedComputer, keys: Keys, deps: JoinDeps
         command: "true",
       });
       const result = command.ok
-        ? await tryOnce(ssh.program ?? "ssh", command.args, entry, deps)
+        ? await tryOnce(ssh.program ?? "ssh", command.args, entry, deps, lead?.askpass)
         : "unreachable";
+      lead?.end();
       files.forget(entry.id);
       if (result === "access") return { state: "access", host, port, own: kind === "own" };
       if (result === "no-access") found = { state: "no-access", host, port };
@@ -85,11 +93,12 @@ async function tryOnce(
   args: readonly string[],
   entry: MachineEntry,
   { env, platform, spawn, signal }: JoinDeps,
+  lead: Askpass | undefined,
 ): Promise<"access" | "no-access" | "other-key" | "unreachable"> {
   const run = await runLimited(program, args, {
     timeoutMs: tryLimitMs,
     maxBytes: tryMaxBytes,
-    env: sshEnvironment(env, undefined, platform),
+    env: sshEnvironment(env, undefined, platform, lead),
     platform,
     spawn,
     signal,

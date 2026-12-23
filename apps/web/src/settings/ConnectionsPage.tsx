@@ -89,8 +89,10 @@ interface Row {
 }
 
 /** How the app gets to a computer, from what it already holds. */
-function wayTo({ entry, local, name }: Row): string | null {
-  if (entry) return entry.host ? `${sshAddress(entry)}, over SSH` : null;
+function wayTo({ entry, local, name, state }: Row): string | null {
+  const isThroughHub = state.state === "connected" && state.throughHub;
+  if (entry?.host) return `${sshAddress(entry)}, ${isThroughHub ? "through the hub" : "over SSH"}`;
+  if (entry) return null;
   return local && name !== thisComputer ? thisComputer : null;
 }
 

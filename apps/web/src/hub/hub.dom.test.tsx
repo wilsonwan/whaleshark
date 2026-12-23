@@ -1,3 +1,4 @@
+import { hubFeature, otherComputersFeature } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { ownKept, writeSavedSetting } from "../saved-settings";
@@ -119,4 +120,54 @@ test("says what a hub with MCP servers sees, and names an earlier one that ran s
   expect(before.getByText(/^2 MCP servers ran there for your other computers/)).toBeTruthy();
   await user.click(before.getByRole("button", { name: "Show them" }));
   expect(await screen.findByRole("dialog", { name: "MCP servers" })).toBeTruthy();
+});
+
+test("one switch reaches the computers through the hub, and one of them can be left out", async () => {
+  const { user, page, computers } = await openHub(["Shelf", "Desk"]);
+  await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  await row("Desk").findByText("Reaches the hub");
+  const reach = page.getByRole("switch", { name: "Reach my computers through the hub" });
+  expect(page.queryByRole("switch", { name: "Desk" })).toBeNull();
+  expect(
+    page.getByText("The SSH server of each computer can then be reached from the hub"),
+  ).toBeTruthy();
+  await user.click(reach);
+  const desk = await page.findByRole("switch", { name: "Desk" });
+  await waitFor(() => expect(computers[1]!.of("hub.reach")).toHaveLength(1), { timeout: 3000 });
+  await act(async () => computers[0]!.tell({ reach: { on: true, computers: [idOf(2)] } }));
+  expect(page.getByText("Can be reached through the hub")).toBeTruthy();
+  await user.click(desk);
+  expect(page.getByText("Left out")).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: /sure|Reach/ })).toBeNull();
+});
+
+test("asks before it uses a way that another device switched on", async () => {
+  const { user, page, computers } = await openHub(["Shelf", "Desk"]);
+  await act(async () => {
+    ownKept.write("hub.reach", true, { at: 5, count: 0, by: "another-device" });
+    ownKept.write("hub.computer", idOf(1), { at: 5, count: 0, by: "another-device" });
+  });
+  expect(page.getByText(/^It also leads your devices to your computers/)).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Use it in this app" }));
+  expect(await page.findByRole("switch", { name: "Desk" })).toBeTruthy();
+  await act(async () =>
+    ownKept.write("hub.reach", false, { at: 6, count: 0, by: "another-device" }),
+  );
+  expect(page.queryByRole("switch", { name: "Desk" })).toBeNull();
+  await act(async () =>
+    ownKept.write("hub.reach", true, { at: 7, count: 0, by: "another-device" }),
+  );
+  expect(page.queryByRole("switch", { name: "Desk" })).toBeNull();
+  await user.click(page.getByRole("button", { name: "Use it in this app" }));
+  expect(await page.findByRole("switch", { name: "Desk" })).toBeTruthy();
+  expect(computers[1]!.of("hub.reach")).not.toContainEqual({ hub: idOf(1), on: false });
+});
+
+test("a hub with an earlier version says to update it", async () => {
+  const { user, page, computers } = await openHub(["Shelf", "Desk"]);
+  await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  await act(async () => computers[0]!.connect([hubFeature, otherComputersFeature]));
+  const reach = page.getByRole("switch", { name: "Reach my computers through the hub" });
+  expect(reach.getAttribute("aria-disabled")).toBe("true");
+  expect(page.getByText("Update the server on the hub first")).toBeTruthy();
 });

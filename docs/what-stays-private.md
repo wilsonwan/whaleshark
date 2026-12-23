@@ -15,7 +15,8 @@ your own computers.
   and public host keys, and no password or private key.
 - If you choose [a hub](hub.md), your computers hand the titles and short texts of their notices to it.
   It is one of your own computers, and it cannot open the others. An MCP server that you put on the hub
-  makes the hub see what agents send to it and what it returns.
+  makes the hub see what agents send to it and what it returns. When the hub leads the desktop app to
+  your computers, it sees which device reaches which computer, when and how much, and never what.
 - The private half of the phone's key stays on the phone. The desktop app's own key stays in its data folder.
 - Whaleshark collects no usage statistics and sends no crash reports.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The

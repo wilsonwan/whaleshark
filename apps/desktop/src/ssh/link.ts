@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { ServerConnection, sshBackoff, type Backoff } from "../server-connection";
 import type { AskpassServer } from "./askpass-server";
 import { noAnswerMessage, sshCarrier } from "./carrier";
+import type { HubWays } from "./hub-ways";
 import { endsWithApp, sshEnvironment } from "./command";
 import { checkStep, configTarget } from "./check";
 import { findWay, type FindWay } from "./join";
@@ -41,6 +42,7 @@ export interface SshLinkOptions {
   backoff?: Backoff;
   /** Without them, no connection from the list can be made. */
   files?: OwnSshFiles;
+  hubWays?: HubWays;
 }
 
 export interface SshLinks {
@@ -108,6 +110,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         home: options.home ?? homedir(),
         log: options.log,
         knownKeys: known,
+        hubWays: options.hubWays,
         trust: options.files && ((target) => options.files!.trust(target)),
       });
       const connection = new ServerConnection({
@@ -140,6 +143,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         extraArgs: options.extraArgs,
         home: options.home ?? homedir(),
         signal: queries.signal,
+        hubWays: options.hubWays,
       }),
     check: (entry, step) =>
       checkStep(entry, step, {

@@ -15,7 +15,7 @@ test.each(["{", "7", '{"here":7,"members":{},"left":{"hub":"x"}}', "null"])(
   "begins anew with notes it cannot read: %s",
   (text) => {
     storage.setItem("whaleshark.hub", text);
-    expect(create().state()).toEqual({ computer: null, used: null, left: [] });
+    expect(create().state()).toMatchObject({ computer: null, used: null, left: [] });
   },
 );
 
@@ -31,5 +31,5 @@ test("choosing the earlier hub again leaves nothing to clean up", () => {
   choice.choose(null);
   expect(create().state().left).toEqual([{ computer: idOf(1), name: "Shelf" }]);
   choice.choose(idOf(1));
-  expect(create().state()).toEqual({ computer: idOf(1), used: idOf(1), left: [] });
+  expect(create().state()).toMatchObject({ computer: idOf(1), used: idOf(1), left: [] });
 });

@@ -54,6 +54,18 @@ export interface Place extends NamedComputer {
   isMember: boolean;
 }
 
+/** The names of the computers that joined the hub or could, by their ids. */
+function namesOf(hub: string, known: readonly NamedComputer[], state: HubState | undefined) {
+  const names = new Map(
+    [...(state?.members ?? []), ...known].map(({ computer, name }) => [computer, name]),
+  );
+  names.delete(hub);
+  for (const { computer } of state?.removed ?? []) names.delete(computer);
+  return names;
+}
+
+const byName = (a: NamedComputer, b: NamedComputer) => a.name.localeCompare(b.name);
+
 /** Every known computer that is not the hub itself and was not removed from it, by name. */
 export function placesOf(
   hub: string,
@@ -63,19 +75,59 @@ export function placesOf(
 ): Place[] {
   const state = picture.states.get(hub);
   const members = new Map(state?.members?.map((member) => [member.computer, member]));
-  const names = new Map(
-    [...members.values(), ...known].map(({ computer, name }) => [computer, name]),
-  );
-  names.delete(hub);
-  for (const { computer } of state?.removed ?? []) names.delete(computer);
-  return [...names]
+  return [...namesOf(hub, known, state)]
     .map(([computer, name]) => ({
       computer,
       name,
       isMember: members.has(computer),
       ...standing(computer, state, members.get(computer), picture, ago),
     }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort(byName);
+}
+
+/** Whether devices reach a computer through the hub. */
+export interface ReachedPlace extends NamedComputer {
+  text: string;
+  /** Absent where a person can change nothing about it here. */
+  isOn?: boolean;
+}
+
+export function reachedPlaces(
+  hub: string,
+  known: readonly NamedComputer[],
+  picture: HubPicture,
+  leftOut: readonly string[],
+): ReachedPlace[] {
+  return [...namesOf(hub, known, picture.states.get(hub))]
+    .map(([computer, name]) => ({
+      computer,
+      name,
+      ...reaching(computer, picture.states.get(hub), picture, leftOut.includes(computer)),
+    }))
+    .sort(byName);
+}
+
+function reaching(
+  computer: string,
+  hub: HubState | undefined,
+  { states, old, withReach }: HubPicture,
+  isOut: boolean,
+): Pick<ReachedPlace, "text" | "isOn"> {
+  const state = states.get(computer);
+  const here = state?.reachHere;
+  if (old.has(computer) || (state && !withReach.has(computer)))
+    return { text: "Update its server to reach it through the hub" };
+  if (isOut) return { text: "Left out", isOn: false };
+  if (here?.state === "no-ssh")
+    return { text: "It has no SSH server, so it cannot be reached like this" };
+  const says = (text: string) => ({ text, isOn: true });
+  if (hub?.reach?.computers.includes(computer)) return says("Can be reached through the hub");
+  if (!hub) return says("The hub is not connected");
+  if (!hub.members?.some((member) => member.computer === computer))
+    return says("Follows when it has joined the hub");
+  if (!state) return says("Not on the hub now. It follows when it is next connected.");
+  if (!here?.on || here.state === "new" || here.state === "open") return says("Connecting…");
+  return says(here.message ?? "The hub cannot lead to it now");
 }
 
 function standing(

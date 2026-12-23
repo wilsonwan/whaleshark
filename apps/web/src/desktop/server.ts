@@ -41,6 +41,8 @@ export type MachineState = (
       features: string[];
       /** Set once this connection dropped something this app cannot read, as from a newer server. */
       dropped?: true;
+      /** The computer did not answer at its address, so the hub leads to it. */
+      throughHub?: true;
     }
   | { state: "not-running"; connectedBefore: boolean }
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
@@ -183,6 +185,7 @@ export function readState(value: unknown): MachineState | undefined {
         protocol: state.protocol,
         features: [...features],
         ...(state.dropped === true ? { dropped: true as const } : {}),
+        ...(state.throughHub === true ? { throughHub: true as const } : {}),
         socket,
         machine,
       };
