@@ -21,6 +21,8 @@ private const val REFUSAL = 5
 internal const val SIGN_IN_ID = 6
 internal const val HUB_ID = 7
 private const val HUB_STOPPED = 8
+internal const val READ_ALOUD_ID = 9
+internal const val READING = "read-aloud"
 private const val GROUP = "sessions"
 private const val BACKGROUND = "background"
 private const val AUTOMATIONS = "automations"
@@ -151,6 +153,7 @@ internal class Notices(
         channel(AUTOMATIONS, "Failed automations", NotificationManager.IMPORTANCE_DEFAULT)
         channel(BACKGROUND, "Background connection", NotificationManager.IMPORTANCE_LOW)
         channel(HUB, "Connection to the hub", NotificationManager.IMPORTANCE_LOW)
+        channel(READING, "Read aloud", NotificationManager.IMPORTANCE_LOW)
         val active = manager.activeNotifications.sortedBy { it.postTime }
         for (item in active) {
             if (item.id == STOPPED) item.tag?.let(stopped::add)
@@ -196,7 +199,7 @@ internal class Notices(
         if (children.isNotEmpty() || active.any { it.id == SUMMARY }) summary()
     }
 
-    private fun tap(key: NoticeDestination? = null): PendingIntent {
+    fun tap(key: NoticeDestination? = null): PendingIntent {
         val intent =
             Intent()
                 .setClassName(context, TAP)

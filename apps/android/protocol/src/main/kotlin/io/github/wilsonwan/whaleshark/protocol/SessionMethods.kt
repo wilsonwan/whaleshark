@@ -128,6 +128,19 @@ object SessionMethods {
     val dictationConfigure = SessionMethod("dictation.configure") { Unit }
     val dictationSetKey = SessionMethod("dictation.setKey") { Unit }
     val dictationConsent = SessionMethod("dictation.consent") { Unit }
+    val readAloudSubscribe = SessionMethod("readAloud.subscribe", ::readReadAloudState)
+    val readAloudDownload = SessionMethod("readAloud.download") { Unit }
+    val readAloudCancelDownload = SessionMethod("readAloud.cancelDownload") { Unit }
+    val readAloudDeleteModel = SessionMethod("readAloud.deleteModel") { Unit }
+    val readAloudConfigure = SessionMethod("readAloud.configure") { Unit }
+    val readAloudSetKey = SessionMethod("readAloud.setKey") { Unit }
+    val readAloudRemoveKey = SessionMethod("readAloud.removeKey") { Unit }
+    val readAloudConsent = SessionMethod("readAloud.consent") { Unit }
+    val readAloudCloudModels = SessionMethod("readAloud.cloudModels", ::readCloudModels)
+    val readAloudCloudVoices = SessionMethod("readAloud.cloudVoices", ::readCloudVoices)
+    val readAloudStart = SessionMethod("readAloud.start", ::readStartedReading)
+    val readAloudNext = SessionMethod("readAloud.next", ::readReadPiece)
+    val readAloudStop = SessionMethod("readAloud.stop") { Unit }
     val notifications = SessionMethod("notifications.subscribe", ::readStanding)
     val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
     val setupProviders = SessionMethod("agents.setupProviders", ::readSetupProviders)
@@ -298,6 +311,19 @@ object SessionMethods {
                 dictationConfigure,
                 dictationSetKey,
                 dictationConsent,
+                readAloudSubscribe,
+                readAloudDownload,
+                readAloudCancelDownload,
+                readAloudDeleteModel,
+                readAloudConfigure,
+                readAloudSetKey,
+                readAloudRemoveKey,
+                readAloudConsent,
+                readAloudCloudModels,
+                readAloudCloudVoices,
+                readAloudStart,
+                readAloudNext,
+                readAloudStop,
                 Phones.arrived,
                 Phones.introduce,
                 Phones.subscribe,

@@ -43,6 +43,7 @@ class ManifestTest {
                 "android.permission.ACCESS_NETWORK_STATE",
                 "android.permission.FOREGROUND_SERVICE",
                 "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+                "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
                 "android.permission.POST_NOTIFICATIONS",
                 "android.permission.POST_PROMOTED_NOTIFICATIONS",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
@@ -77,6 +78,9 @@ class ManifestTest {
         assertEquals("receiver", component("NoticeDismissed").tagName)
         assertEquals("receiver", component("InstallResult").tagName)
         assertEquals("receiver", component("HubWake").tagName)
+        val reading = component("ReadAloudService")
+        assertEquals("service", reading.tagName)
+        assertEquals("mediaPlayback", reading.getAttributeNS(ANDROID, "foregroundServiceType"))
         val purposes =
             mapOf(
                 "WatchService" to

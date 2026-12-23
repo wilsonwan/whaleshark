@@ -181,6 +181,7 @@ class SessionActions(
     private val dispatcher = worker.limitedParallelism(1)
     private val owner = scope + dispatcher
     val dictation = DictationCalls(client, dispatcher)
+    val readAloud = ReadAloudCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random, log)
     private val requests = RequestDetailsStore(client, owner, timelines)
     private val starting = AtomicBoolean()

@@ -132,6 +132,8 @@ internal suspend fun parseMarkdown(
     return reader.blocks(root).ifEmpty { listOf(MarkdownBlock.Prose(AnnotatedString(source))) }
 }
 
+/** Marks where a link or picture leads, in a text that spells it out after its caption. */
+internal const val TARGET = "target"
 private const val MAX_INDENT_LEVELS = 8
 
 private class MarkdownReader(
@@ -330,8 +332,10 @@ private class MarkdownReader(
         }
         if (image || !url.isWebAddress()) {
             caption()
+            val start = length
             append(" ")
             address(url) { append(url) }
+            addStringAnnotation(TARGET, "", start, length)
         } else address(url) { caption() }
     }
 

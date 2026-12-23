@@ -298,6 +298,7 @@ internal fun Conversation(
         else if (from < top.floatValue) list.dispatchRawDelta(grown)
     }
     ShowVisuals(visuals)
+    val lastAnswer = if (works) null else rows.lastOrNull { it.isAnswer }?.key
     Box(Modifier.fillMaxSize()) {
         MessageText {
             LazyColumn(
@@ -357,6 +358,8 @@ internal fun Conversation(
                                                 connected,
                                             )
                                 },
+                                rememberSpeech(machine.machineId, store.session, row),
+                                row.key == lastAnswer,
                             ) {
                                 if (near && !page.snapshot.detached)
                                     list.requestScrollToItem(counted(page))

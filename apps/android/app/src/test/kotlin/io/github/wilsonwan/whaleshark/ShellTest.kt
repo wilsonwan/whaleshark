@@ -90,6 +90,11 @@ open class ScriptedApp : EndingApp() {
 
     var latestRelease: () -> String = { throw java.io.IOException("offline") }
 
+    internal val speakers = FakeSpeakers()
+
+    override fun createReadAloudPlayer() =
+        ReadAloudPlayer(scope, { speakers }, speakers.turn) { readAloudSettings.choice.speed }
+
     internal open val running = "1.0.0"
 
     override fun createUpdates(scope: kotlinx.coroutines.CoroutineScope) =

@@ -22,6 +22,7 @@ import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
@@ -77,6 +78,7 @@ internal class ProtocolSession(
         listOfNotNull(
             "dictation",
             "dictation-engines",
+            READ_ALOUD,
             "favorites",
             GROWN_ITEMS,
             Phones.FEATURE,

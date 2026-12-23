@@ -53,7 +53,7 @@ internal val quietText: TextStyle
 internal val lineLimit: Int
     @Composable get() = if (LocalDensity.current.fontScale > 1.3f) 4 else 1
 
-/** One grey line between the messages that opens what stands behind it. */
+/** One grey line between the messages, with an arrow when it [opens] what stands behind it. */
 @Composable
 internal fun QuietLine(
     text: String,
@@ -61,6 +61,7 @@ internal fun QuietLine(
     label: String = text,
     icon: ImageVector? = null,
     hidden: Boolean = true,
+    opens: Boolean = true,
     end: @Composable RowScope.() -> Unit = {},
     open: () -> Unit,
 ) {
@@ -86,7 +87,13 @@ internal fun QuietLine(
             style = quietText,
         )
         end()
-        Icon(LineIcons.chevronRight, contentDescription = null, Modifier.size(16.dp), tint = muted)
+        if (opens)
+            Icon(
+                LineIcons.chevronRight,
+                contentDescription = null,
+                Modifier.size(16.dp),
+                tint = muted,
+            )
     }
 }
 

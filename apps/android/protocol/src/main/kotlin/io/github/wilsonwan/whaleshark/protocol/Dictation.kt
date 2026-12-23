@@ -87,10 +87,12 @@ sealed interface DictationEvent : KnownEvent {
     ) : Recording
 }
 
+/** In Unicode code points. */
+const val MAX_CUSTOM_ADDRESS_LENGTH = 2048
 private val recordingId = Regex("[A-Za-z0-9-]+")
 private val modelId = Regex("[a-z][a-z0-9.-]*")
 private val providers = cloudProviders.toSet()
-private val cloudModel = Regex("[A-Za-z0-9._/:-]{1,200}")
+internal val cloudModel = Regex("[A-Za-z0-9._/:-]{1,200}")
 
 private fun Fields.dictation() =
     text("dictation", Limits.MAX_DICTATION_ID_LENGTH).also {
@@ -107,7 +109,7 @@ private fun Fields.allowEmpty(key: String, max: Int) =
         if (it.codePointCount(0, it.length) > max) invalid(at(key), "text too long")
     }
 
-private fun readDownload(f: Fields): DictationDownload =
+internal fun readDownload(f: Fields): DictationDownload =
     when (val state = f.string("state")) {
         "absent",
         "ready" -> DictationDownload(state)
@@ -137,7 +139,7 @@ private fun readDictationModel(f: Fields): DictationModel {
 
 private fun readProvider(f: Fields): Pair<String, List<CloudProvider>> {
     f.boolean("cloudFallback")
-    f.orNull("customAddress") { value, path -> readText(value, path, 2048) }
+    f.orNull("customAddress") { value, path -> readText(value, path, MAX_CUSTOM_ADDRESS_LENGTH) }
     readDownload(f.fields("voiceDetection"))
     val offered =
         f.list("providers", max = providers.size) { entry ->
@@ -161,6 +163,16 @@ private fun readProvider(f: Fields): Pair<String, List<CloudProvider>> {
     return provider to offered
 }
 
+internal fun readEngineFailure(engine: Fields): String? =
+    when (engine.string("state")) {
+        "failed" -> engine.allowEmpty("message", Limits.MAX_ENGINE_MESSAGE_LENGTH)
+        "ready",
+        "loading",
+        "stopped",
+        "starting" -> null
+        else -> invalid(engine.at("state"), "invalid engine state")
+    }
+
 internal fun readDictationState(f: Fields): DictationState {
     if (f.string("device") !in setOf("auto", "gpu", "cpu"))
         invalid(f.at("device"), "invalid device")
@@ -174,16 +186,7 @@ internal fun readDictationState(f: Fields): DictationState {
         "none" -> Unit
         else -> invalid(gpu.at("state"), "invalid GPU state")
     }
-    val engine = f.fields("engine")
-    val failure =
-        when (engine.string("state")) {
-            "failed" -> engine.allowEmpty("message", Limits.MAX_ENGINE_MESSAGE_LENGTH)
-            "ready",
-            "loading",
-            "stopped",
-            "starting" -> null
-            else -> invalid(engine.at("state"), "invalid engine state")
-        }
+    val failure = readEngineFailure(f.fields("engine"))
     val cloud = f.optional("cloud") { _, _ -> readProvider(f.fields("cloud")) }
     return DictationState(
         f.model("model"),
@@ -400,7 +403,7 @@ fun configureDictation(change: DictationChange) =
 
 fun configureDictation(cleanUp: Boolean) = configureDictation(DictationChange(cleanUp = cleanUp))
 
-private val keyText = Regex("[!-~]{1,1024}")
+internal val keyText = Regex("[!-~]{1,1024}")
 
 /**
  * [key] is 1 to 1,024 printable ASCII characters without spaces. It is sent once and never read

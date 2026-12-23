@@ -63,6 +63,21 @@ open class WhalesharkApp : Application() {
     internal lateinit var phone: PhoneSettings
     internal lateinit var reading: ReadingSettings
     internal lateinit var voice: VoiceSettings
+    internal lateinit var readAloudSettings: ReadAloudSettings
+    internal val readAloud by lazy {
+        ReadAloud(
+            readAloudSettings,
+            shell.machines,
+            createReadAloudPlayer(),
+            ReadingHold(this) { machines.connections },
+            { PhoneSpeech(this).voice(readAloudSettings.phoneVoice) },
+            scope,
+        )
+    }
+
+    internal open fun createReadAloudPlayer() =
+        ReadAloudPlayer(scope, ::Speakers, PhoneSound(this)) { readAloudSettings.choice.speed }
+
     internal val start by lazy { StartSetting(scope, this) }
     internal val sharing by lazy { Sharing(this, scope) }
     internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
@@ -94,7 +109,9 @@ open class WhalesharkApp : Application() {
             ReleaseArchives(buildVersion)::gone
         else { _ -> false }
 
-    private fun occupied() = shell.machines.value.orEmpty().any { it.sessions?.occupied == true }
+    private fun occupied() =
+        readAloud.player.phase != null ||
+            shell.machines.value.orEmpty().any { it.sessions?.occupied == true }
 
     internal fun lookForUpdates() {
         scope.launch { updates.start() }
@@ -187,6 +204,7 @@ open class WhalesharkApp : Application() {
         scope.launch { keptChoices.load() }
         reading = ReadingSettings(scope, this, shared = shared)
         voice = VoiceSettings(scope, this, shared = shared)
+        readAloudSettings = ReadAloudSettings(scope, this, shared = shared)
         val prompts = PromptQueue()
         machines = createMachines(prompts)
         shell =
@@ -238,6 +256,7 @@ open class WhalesharkApp : Application() {
             phone.load()
             reading.load()
             voice.load()
+            readAloudSettings.load()
             shared.followAll(scope, shell.machines)
             hub.load()
         }

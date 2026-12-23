@@ -25,6 +25,17 @@ should be and what must stay as it is.
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
 
+## Listen to an answer
+
+On the phone, press **Read aloud** below the last answer. For an earlier one, hold its text and choose
+**Read aloud**. The first time, **Settings**, then **Read aloud** opens, where you choose a voice.
+
+- A bar at the top goes back, pauses, goes on to the next paragraph, changes the speed and stops.
+- It goes on when you open another page, leave the app or lock the phone. The lock screen has the same
+  buttons, and never shows what is read.
+- It pauses for a call and for the sound of another app.
+- Code is left out, unless you turn off **Skip code blocks** in the settings.
+
 ## Answer the agent
 
 Sometimes a session needs you. It waits until you answer. On the desktop the request is a card in the

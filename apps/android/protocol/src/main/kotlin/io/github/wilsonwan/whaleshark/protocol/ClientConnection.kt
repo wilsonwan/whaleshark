@@ -87,6 +87,7 @@ internal typealias OutsideLock = () -> Unit
 
 private val eventReaders: Map<String, (Fields) -> KnownEvent> =
     dictationReaders +
+        readAloudReaders +
         mapOf<String, (Fields) -> KnownEvent>(
             "notifications.sent" to
                 { data ->

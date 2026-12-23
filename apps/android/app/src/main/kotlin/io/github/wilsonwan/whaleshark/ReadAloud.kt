@@ -1,0 +1,123 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.snapshotFlow
+import io.github.wilsonwan.whaleshark.connection.MachineConnection
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
+import io.github.wilsonwan.whaleshark.protocol.ReadAloudState
+import io.github.wilsonwan.whaleshark.protocol.ReadingVoice
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal const val NOT_HERE =
+    "The computer you chose is not connected here. Connect it, or choose another."
+internal const val CANNOT_READ = "This server cannot read aloud. Update it to use its voice."
+private const val NOTHING_TO_READ = "There is nothing to read."
+private const val DICTATING = "Finish dictating first."
+internal const val SAMPLE =
+    "Here is how replies will sound. The build passed, and two tests were slow."
+internal val sampleTarget = ReadTarget("", "", "sample")
+
+/** After this long without a sound, a reading ends and lets go of the connection. */
+private val LONGEST_PAUSE = 30.minutes
+
+/** Finds the text and the voice, and has [player] read. Use it on the main thread. */
+internal class ReadAloud(
+    val settings: ReadAloudSettings,
+    private val machines: StateFlow<List<Machine>?>,
+    val player: ReadAloudPlayer,
+    private val hold: (MachineConnection?) -> () -> Unit,
+    private val phoneVoice: suspend () -> Voice,
+    scope: CoroutineScope,
+) {
+    init {
+        scope.launch {
+            snapshotFlow { player.phase }
+                .collectLatest { phase ->
+                    if (phase == ReadingPhase.PAUSED || phase == ReadingPhase.FAILED) {
+                        delay(LONGEST_PAUSE)
+                        player.stop()
+                    }
+                }
+        }
+        scope.launch { snapshotFlow { listens }.collect { if (it) player.pause() } }
+    }
+
+    private val all
+        get() = machines.value.orEmpty()
+
+    private val listens
+        get() = all.any { it.sessions?.dictation?.busy == true }
+
+    fun chooseSpeed(speed: Double) {
+        settings.chooseSpeed(speed)
+        player.speedChanged()
+    }
+
+    /** [chooseVoice] is called when no voice is ready to read. */
+    fun read(target: ReadTarget, markdown: String, chooseVoice: () -> Unit) =
+        read(target, chooseVoice) {
+            val skipCode = settings.choice.skipCode
+            withContext(Dispatchers.Default) {
+                spokenParts(parseMarkdown(markdown, pictures = true), skipCode).flatMap {
+                    speechParts(it, ProtocolLimits.MAX_READ_ALOUD_TEXT_LENGTH)
+                }
+            }
+        }
+
+    fun sample(machine: Machine?) =
+        read(sampleTarget.copy(machine = machine?.entry?.id.orEmpty()), {}) { listOf(SAMPLE) }
+
+    private fun read(
+        target: ReadTarget,
+        chooseVoice: () -> Unit,
+        text: suspend () -> List<String>,
+    ) {
+        player.read(target) {
+            if (listens) throw ReadingFailed(DICTATING)
+            val parts = text()
+            if (parts.isEmpty()) throw ReadingFailed(NOTHING_TO_READ)
+            val choice = settings.choice
+            if (choice.with == ReadWith.DEVICE) {
+                val voice = phoneVoice()
+                return@read Prepared(parts, voice, hold(null))
+            }
+            val session = all.find { it.entry.id == target.machine }
+            val machine = choice.machine(all, session)
+            val sessions = machine?.sessions ?: throw ReadingFailed(NOT_HERE)
+            val connected = machine.connected()
+            when {
+                connected == null -> throw ReadingFailed("${machine.name} is not connected.")
+                READ_ALOUD !in connected.features -> throw ReadingFailed(CANNOT_READ)
+            }
+            val voice = readyVoice(choice, state(sessions, connected))
+            if (voice == null) {
+                chooseVoice()
+                null
+            } else Prepared(parts, ServerVoice(sessions, voice), hold(machine.connection))
+        }
+    }
+
+    private suspend fun state(sessions: MachineSessions, on: MachineState.Connected) =
+        when (val reply = sessions.actions.readAloud.subscribe(on)) {
+            is SessionResult.Success -> reply.value
+            is SessionResult.Failure -> throw ReadingFailed(reply.message.dictationMessage())
+        }
+}
+
+/** The voice chosen, or null while it cannot read. */
+internal fun readyVoice(choice: ReadAloudChoice, state: ReadAloudState): ReadingVoice? =
+    if (choice.with == ReadWith.CLOUD)
+        state.cloud?.let(choice::shown)?.takeIf(choice::ready)?.let(choice::voice)
+    else {
+        val voice = state.voices.find { it.id == choice.modelVoice } ?: state.voices.firstOrNull()
+        voice?.takeIf { state.model.download.state == "ready" }?.let { ReadingVoice.Model(it.id) }
+    }

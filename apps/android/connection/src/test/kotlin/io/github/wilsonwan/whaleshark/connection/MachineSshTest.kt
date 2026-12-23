@@ -177,6 +177,7 @@ class MachineSshTest {
                 listOf(
                     "dictation",
                     "dictation-engines",
+                    "read-aloud",
                     "favorites",
                     "grown-items",
                     "phones",

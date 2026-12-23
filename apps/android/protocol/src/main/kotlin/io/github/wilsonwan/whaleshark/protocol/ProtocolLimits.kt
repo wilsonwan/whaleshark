@@ -16,6 +16,17 @@ object ProtocolLimits {
     const val MAX_DICTATION_END_MESSAGE_LENGTH = 300
     const val MAX_DICTATION_ID_LENGTH = 64
     const val MAX_PCM_LENGTH = 42_668
+    const val READ_ALOUD_SAMPLE_RATE = 24_000
+    /** In UTF-16 code units. */
+    const val MAX_READ_ALOUD_TEXT_LENGTH = 20_000
+    const val MAX_READ_ALOUD_PIECES = 2000
+    const val MAX_READ_ALOUD_AUDIO_LENGTH = 3_840_000
+    const val MAX_READ_ALOUD_VOICES = 64
+    const val MAX_READ_ALOUD_ID_LENGTH = 64
+    const val MAX_READ_ALOUD_TEXT_FIELD_LENGTH = 100
+    const val MAX_CLOUD_VOICES = 1000
+    /** In UTF-16 code units. */
+    const val MAX_CLOUD_VOICE_LENGTH = 200
     const val MAX_SETUP_TEXT_BYTES = 256 * 1024
     const val MAX_SETUP_LOG_BYTES = 32 * 1024
     const val MAX_SETUP_OUTPUT_BYTES = 64 * 1024
