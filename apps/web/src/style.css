@@ -34,7 +34,6 @@
 }
 
 @theme inline {
-  --color-project-fg: var(--project-fg);
   --color-github-closed: var(--github-closed);
   --color-github-merged: var(--github-merged);
   --color-github-open: var(--github-open);

@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
-import { projectColours } from "../projects/tile";
 
 const stylesheet = readFileSync(new URL("./tokens.css", import.meta.url), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
@@ -234,7 +233,7 @@ const thumbPairs = [
   ["--accent-fg", "--accent"],
 ] as const;
 
-const projectTiles = Array.from({ length: projectColours }, (_, index) => `--project-${index + 1}`);
+const projectTiles = Array.from({ length: 12 }, (_, index) => `--project-${index + 1}`);
 
 describe("contrast", () => {
   test("WCAG contrast is computed correctly", () => {

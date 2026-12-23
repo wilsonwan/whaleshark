@@ -101,9 +101,7 @@ function CardContent({
           <Revealed text={text} />
         </bdi>
       </span>
-      <Fact
-        icon={<ProjectIcon project={session.project} name={project} size="size-3.5" quiet awake />}
-      >
+      <Fact icon={<ProjectIcon project={session.project} name={project} size="size-3.5" />}>
         <Revealed text={project} />
       </Fact>
       {machine && (
