@@ -282,15 +282,10 @@ internal fun LinkedSheet(
                 GitHubSignInButton(machine.gitHub, "links-sign-in")
             }
         if (links != null && !online) Notice { MessageLine("Not connected to ${machine.name}.") }
-        val pull = remember { PullState() }
         val refresh =
             if (links != null && online) Refresh(book.refreshing) { book.refresh(force = true) }
             else null
-        PullArea(
-            pull,
-            refresh,
-            Modifier.weight(1f, fill = false).fillMaxWidth().topScroll(null, pull, refresh),
-        ) {
+        PullArea(refresh, Modifier.weight(1f, fill = false).fillMaxWidth()) {
             val pieces = remember(links) { links?.pieces().orEmpty() }
             if (pieces.isEmpty()) NoLinks(book, online, machine.name)
             else
