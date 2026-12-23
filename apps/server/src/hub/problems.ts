@@ -18,6 +18,8 @@ export function linkProblem(
       return { message: "The hub does not take notices from this computer any more." };
     case "not-running":
       return { message: "Whaleshark is not running on the hub. Start it there." };
+    case "busy":
+      return { message: "The hub is busy with this computer. It tries again by itself." };
     case "no-program":
       return {
         message: "The SSH programs are missing on this computer. Install the OpenSSH client there.",

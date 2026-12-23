@@ -1,4 +1,4 @@
-export const hubTakeStates = ["taken", "gone", "not-running", "invalid"] as const;
+export const hubTakeStates = ["taken", "gone", "not-running", "busy", "invalid"] as const;
 export type HubTakeState = (typeof hubTakeStates)[number];
 
 export const hubTakeLine = (state: HubTakeState) => `WHALESHARK-HUB 1 ${state}\n`;

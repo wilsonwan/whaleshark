@@ -1042,7 +1042,7 @@ When the setting changes, each server cleans up by itself once it hears of it. A
 
 ### Handing over
 
-The line of a computer lets its key run one program, `hub-take`, with the id of that line. It has no shell, forwarding or terminal. The program ignores the command it was asked for, reads one line `{"notices":[…]}` of at most 256 KiB, gives it to the server with `hub.take`, and prints one line: `WHALESHARK-HUB 1` and `taken`, `gone`, `not-running` or `invalid`. The hub knows the sender by the id from the line and by nothing in the message.
+The line of a computer lets its key run one program, `hub-take`, with the id of that line. It has no shell, forwarding or terminal. The program ignores the command it was asked for, reads one line `{"notices":[…]}` of at most 256 KiB, gives it to the server with `hub.take`, and prints one line: `WHALESHARK-HUB 1` and `taken`, `gone`, `not-running`, `busy` or `invalid`. It is `busy` when four of these programs already run for that line. The hub knows the sender by the id from the line and by nothing in the message.
 
 A notice is a [notification](#session-notifications) with a `title`, a `project` and a `text`, each one line of visible text and each absent when there is none. An ended notice has the `id`, the `session` or `schedule`, and `ended`: that session or automation has nothing left to tell.
 

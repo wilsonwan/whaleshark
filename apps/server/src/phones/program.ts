@@ -2,6 +2,8 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { findRunningBundle } from "../bundle/install.ts";
 import { nodeFileName } from "../bundle/manifest.ts";
+import { exitCode } from "../exit.ts";
+import { hubTakeLine } from "../hub/program.ts";
 import { defaultDataDir } from "../paths.ts";
 import { programDir } from "../service.ts";
 
@@ -49,11 +51,35 @@ function word(path: string): string {
 }
 
 /** Throws a RangeError for a path that the line cannot hold. */
-function keyCommand(name: string, { node, entry, dataDir }: PhoneProgram, id: string): string {
+function start(name: string, { node, entry, dataDir }: PhoneProgram, id: string): string {
   const option = dataDir === undefined ? "" : ` --data-dir ${word(dataDir)}`;
-  return `sh -c 'exec ${word(node)} ${word(entry)} ${name} ${id}${option}'`;
+  return `exec ${word(node)} ${word(entry)} ${name} ${id}${option}`;
 }
 
-export const pairCommand = (program: PhoneProgram, id: string) => keyCommand("pair", program, id);
-export const hubTakeCommand = (program: PhoneProgram, id: string) =>
-  keyCommand("hub-take", program, id);
+/** How many programs one computer that joined the hub can run there at once. */
+export const maxHubPrograms = 4;
+
+/**
+ * Prints the process group of each process that has `id` among its arguments. The SSH server
+ * starts every command in a group of its own, so a group is one command, whatever shells it uses.
+ */
+const groupsWith = (id: string, platform: NodeJS.Platform): string =>
+  platform === "linux"
+    ? `grep -lsF ${id} /proc/[0-9]*/cmdline | while IFS=/ read -r _ _ p _; do ` +
+      `read -r s </proc/$p/stat && set -- \${s##*\\)} && echo $3; done 2>/dev/null`
+    : `ps -Aww -o pgid= -o args= | grep -F ${id} | while read -r g _; do echo $g; done`;
+
+export const pairCommand = (program: PhoneProgram, id: string) =>
+  `sh -c '${start("pair", program, id)}'`;
+
+/** Free of double quotes, because earlier versions do not know a line with one as their own. */
+export function hubTakeCommand(
+  program: PhoneProgram,
+  id: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const count = `n=$(${groupsWith(id, platform)} | sort -u | wc -l)`;
+  const refuse = `{ echo ${hubTakeLine("busy").trim()}; exit ${exitCode.failed}; }`;
+  const run = start("hub-take", program, id);
+  return `sh -c '${count}; [ $n -ge 1 ] && [ $n -le ${maxHubPrograms} ] || ${refuse}; ${run}'`;
+}
