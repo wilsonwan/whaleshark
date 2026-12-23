@@ -33,9 +33,11 @@ internal enum class TextSize(val label: String, val scale: Float) {
 }
 
 /** Monospaced families every Android phone has. */
-internal enum class CodeFont(val label: String, val family: FontFamily) {
-    MONOSPACE("Monospace", FontFamily.Monospace),
-    TYPEWRITER("Typewriter", FontFamily(Typeface.create("serif-monospace", Typeface.NORMAL))),
+internal enum class CodeFont(val label: String, val typeface: Typeface) {
+    MONOSPACE("Monospace", Typeface.MONOSPACE),
+    TYPEWRITER("Typewriter", Typeface.create("serif-monospace", Typeface.NORMAL));
+
+    val family = FontFamily(typeface)
 }
 
 /** The places after Sessions, which stays first and shown, in the order the person chose. */

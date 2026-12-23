@@ -1,0 +1,418 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
+import io.github.wilsonwan.whaleshark.protocol.TerminalState
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+
+private const val DARK_BELOW = 0.5f
+private const val SELECTED = 0.3f
+private val terminalCorner = 16.dp
+
+@Composable
+internal fun TerminalRoute(
+    machine: Machine,
+    sessions: MachineSessions,
+    id: String,
+    active: Boolean,
+    back: () -> Unit,
+) {
+    val epoch = machine.directory().cursor?.epoch
+    val terminals = retain(sessions, id, epoch) { SessionTerminals(sessions, id) }
+    RetainedEffect(terminals) { onRetire { terminals.leave() } }
+    val connection = sessions.link.state.collectAsState().value as? Connected
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(terminals, active, lifecycle, connection) {
+        fun observe() =
+            terminals.observe(
+                active && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                connection,
+            )
+        val observer = LifecycleEventObserver { _, _ -> observe() }
+        lifecycle.addObserver(observer)
+        observe()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            terminals.observe(false, connection)
+        }
+    }
+    TerminalScreen(terminals, sessions.name.takeIf { connection == null }, back)
+}
+
+/** [awayFrom] names the computer while there is no connection to it. */
+@Composable
+internal fun TerminalScreen(terminals: SessionTerminals, awayFrom: String?, back: () -> Unit) {
+    val shown = terminals.shown
+    val context = LocalContext.current
+    var keyboard by remember(shown) { mutableStateOf(false) }
+    var link by remember(shown) { mutableStateOf<String?>(null) }
+    val runs = shown?.typing == true
+    val look = terminalLook()
+    Page(
+        "Terminal",
+        back,
+        Modifier.testTag("terminals"),
+        menu = terminalMenu(terminals, awayFrom == null) { keyboard = true },
+        actions =
+            listOf(
+                HeaderAction(
+                    LineIcons.plus,
+                    "New terminal",
+                    "terminal-new",
+                    enabled = terminals.listed && !terminals.starting,
+                    onClick = terminals::start,
+                )
+            ),
+        detail = shown?.let { { TerminalName(it.record) } },
+        bottom = if (runs) ({ TerminalKeyRow(shown) }) else null,
+    ) {
+        if (terminals.records.size > 1) TerminalTabs(terminals, shown?.record)
+        Notes(terminals, awayFrom)
+        when {
+            shown == null -> NoTerminal(terminals, awayFrom == null)
+            shown.record.state == TerminalState.LOST ->
+                Quiet(
+                    LineIcons.terminal,
+                    "This terminal was lost when the terminal host stopped.",
+                    Modifier.weight(1f),
+                )
+            else ->
+                key(shown) {
+                    Box(
+                        Modifier.weight(1f)
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, top = 8.dp, end = 8.dp)
+                            .background(look.ground, RoundedCornerShape(terminalCorner))
+                            .padding(8.dp)
+                            .onSizeChanged { shown.roomChanged() }
+                    ) {
+                        shown.drawing.Show(
+                            look,
+                            shown.kept,
+                            typing = runs,
+                            keyboard = keyboard && runs,
+                            TerminalActs(
+                                tapped = {
+                                    keyboard = true
+                                    shown.take()
+                                },
+                                keyboardShown = { if (!it) keyboard = false },
+                                paste = { shown.paste(context.copiedText()) },
+                                openLink = { link = it },
+                            ),
+                            Modifier.fillMaxSize().testTag("terminal-screen"),
+                        )
+                    }
+                }
+        }
+    }
+    link?.let { address -> LinkDialog(address) { link = null } }
+    shown?.pasting?.let { text ->
+        PasteDialog(text, { shown.paste(text, sure = true) }) { shown.pasting = null }
+    }
+    terminals.closing?.let { record ->
+        CloseDialog(record, { terminals.close(record, sure = true) }) { terminals.closing = null }
+    }
+}
+
+private fun Context.copiedText() =
+    getSystemService(ClipboardManager::class.java)
+        .primaryClip
+        ?.takeIf { it.itemCount > 0 }
+        ?.getItemAt(0)
+        ?.coerceToText(this)
+        ?.toString()
+        .orEmpty()
+
+@Composable
+private fun terminalMenu(
+    terminals: SessionTerminals,
+    online: Boolean,
+    type: () -> Unit,
+): List<MenuEntry> {
+    val shown = terminals.shown ?: return emptyList()
+    val context = LocalContext.current
+    val reading = LocalReading.current
+    val sizes = TextSize.entries
+    fun size(label: String, tag: String, larger: Boolean) =
+        sizes.getOrNull(reading.code.ordinal + if (larger) 1 else -1).let { next ->
+            MenuEntry(
+                label,
+                if (larger) LineIcons.aArrowUp else LineIcons.aArrowDown,
+                divided = larger,
+                enabled = next != null,
+                tag = tag,
+            ) {
+                next?.let(reading::code)
+            }
+        }
+    val typing = shown.typing && shown.ready
+    return listOf(
+        MenuEntry(
+            "Show keyboard",
+            LineIcons.keyboard,
+            enabled = typing,
+            tag = "terminal-keyboard",
+            act = type,
+        ),
+        MenuEntry(
+            "Paste",
+            LineIcons.clipboardPaste,
+            enabled = typing,
+            tag = "terminal-paste",
+        ) {
+            shown.paste(context.copiedText())
+        },
+        size("Larger text", "terminal-larger", larger = true),
+        size("Smaller text", "terminal-smaller", larger = false),
+        MenuEntry(
+            "Close terminal",
+            LineIcons.x,
+            divided = true,
+            enabled = online,
+            alert = true,
+            tag = "terminal-close",
+        ) {
+            terminals.close(shown.record)
+        },
+    )
+}
+
+@Composable
+private fun TerminalName(record: TerminalRecord) =
+    Text(
+        fileLabel(listOfNotNull(record.name, record.title).joinToString(" · ")),
+        Modifier.testTag("terminal-name"),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        inlineContent = marks,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodySmall,
+    )
+
+@Composable
+private fun TerminalTabs(terminals: SessionTerminals, shown: TerminalRecord?) =
+    Row(
+        Modifier.horizontalScroll(rememberScrollState())
+            .padding(start = 12.dp, top = 6.dp, end = 12.dp),
+        Arrangement.spacedBy(6.dp),
+    ) {
+        for (record in terminals.records) key(record.id) {
+            val name = record.name.marked()
+            val ended = if (record.state == TerminalState.RUNNING) null else "Ended"
+            Chip(
+                listOfNotNull(name, ended).joinToString(" · "),
+                "terminal-${record.id}",
+                label =
+                    listOfNotNull(name, "agent".takeIf { record.byAgent }, record.end)
+                        .joinToString(", "),
+                icon =
+                    if (record.byAgent)
+                        ({
+                            Icon(LineIcons.bot, contentDescription = null, Modifier.size(16.dp))
+                        })
+                    else null,
+                selected = record.id == shown?.id,
+            ) {
+                terminals.select(record)
+            }
+        }
+    }
+
+/** What the person has to know of the terminal, above its screen. */
+@Composable
+private fun Notes(terminals: SessionTerminals, awayFrom: String?) {
+    val shown = terminals.shown
+    val end = shown?.record?.takeIf { it.state == TerminalState.EXITED }?.end
+    if (end != null) Note("Process $end")
+    if (awayFrom != null)
+        Note(
+            "Not connected to ${awayFrom.marked()}." +
+                if (shown == null) "" else " The terminal goes on when the connection is back."
+        )
+    if (awayFrom != null) return
+    terminals.notice?.let { Note(it.marked(), problem = true) }
+    if (shown != null)
+        terminals.failure?.let {
+            SlimLine(it.marked(), "Try again", "terminal-start-again", announced = true) {
+                if (terminals.listed) terminals.start() else terminals.list()
+            }
+        }
+    shown?.failure?.let {
+        SlimLine(
+            it.marked(),
+            "Try again",
+            "terminal-again",
+            announced = true,
+            onClick = shown::retry,
+        )
+    }
+}
+
+@Composable
+private fun Note(text: String, problem: Boolean = false) =
+    Text(
+        text,
+        Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)
+            .testTag(if (problem) "terminal-problem" else "terminal-note")
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        color =
+            if (problem) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+
+@Composable
+private fun ColumnScope.NoTerminal(terminals: SessionTerminals, online: Boolean) {
+    val failure = terminals.failure
+    val text =
+        when {
+            !online -> return
+            failure != null -> failure.marked()
+            terminals.starting -> "Starting terminal…"
+            !terminals.listed -> "Listing terminals…"
+            else -> "No terminal is open."
+        }
+    Column(
+        Modifier.weight(1f).fillMaxWidth(),
+        Arrangement.Center,
+        Alignment.CenterHorizontally,
+    ) {
+        Quiet(LineIcons.terminal, text)
+        if (failure != null && !terminals.tooOld)
+            Action("Try again", "terminal-start-again") {
+                if (terminals.listed) terminals.start() else terminals.list()
+            }
+        else if (failure == null && terminals.listed && !terminals.starting)
+            Action("New terminal", "terminal-first", onClick = terminals::start)
+    }
+}
+
+@Composable
+private fun PasteDialog(text: String, paste: () -> Unit, dismiss: () -> Unit) {
+    val lines = text.trimEnd('\r', '\n').lines().size
+    AlertDialog(
+        onDismissRequest = dismiss,
+        modifier = Modifier.testTag("terminal-paste-dialog"),
+        title = { Text(if (lines == 1) "Paste and run this line?" else "Paste $lines lines?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (lines > 1) Text("The terminal may run each line at once.")
+                Text(
+                    remember(text) {
+                        text.lines().joinToString("\n") { it.marked() }.take(SHOWN_PASTE)
+                    },
+                    Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()),
+                    style = codeStyle(),
+                )
+            }
+        },
+        confirmButton = {
+            Action("Paste", "terminal-paste-confirm", look = Look.FILLED, onClick = paste)
+        },
+        dismissButton = { Action("Cancel", "terminal-paste-cancel", onClick = dismiss) },
+    )
+}
+
+private const val SHOWN_PASTE = 4000
+
+@Composable
+private fun CloseDialog(record: TerminalRecord, close: () -> Unit, dismiss: () -> Unit) =
+    AlertDialog(
+        onDismissRequest = dismiss,
+        modifier = Modifier.testTag("terminal-close-dialog"),
+        title = { Text("Close ${record.name.marked()}?") },
+        text = { Text("Its shell and anything running in it will be stopped.") },
+        confirmButton = {
+            Action("Close", "terminal-close-confirm", look = Look.DANGER, onClick = close)
+        },
+        dismissButton = { Action("Cancel", "terminal-close-cancel", onClick = dismiss) },
+    )
+
+/** The app's own colours for the ones that programs name, so that each reads on the ground. */
+@Composable
+private fun terminalLook(): TerminalLook {
+    val colors = LocalWhalesharkColors.current
+    val ground = LocalLookColors.current.page
+    val reading = LocalReading.current
+    val textSize = codeStyle().fontSize
+    return remember(colors, ground, reading.font, textSize) {
+        val dark = ground.luminance() < DARK_BELOW
+        val palette =
+            listOf(
+                if (dark) ColorTokens.bgWindow else ColorTokens.textPrimary,
+                ColorTokens.statusError,
+                ColorTokens.statusDone,
+                ColorTokens.statusApprBadgeFg,
+                ColorTokens.accent,
+                ColorTokens.synKw,
+                ColorTokens.usageGrok,
+                if (dark) ColorTokens.textPrimary else ColorTokens.textMuted,
+                ColorTokens.textSubtle,
+                ColorTokens.diffDelFg,
+                ColorTokens.diffAddFg,
+                ColorTokens.highlightIcon,
+                ColorTokens.accentHover,
+                ColorTokens.ultracode2,
+                ColorTokens.ultracode4,
+                ColorTokens.textPrimary,
+            )
+        TerminalLook(
+            reading.font.typeface,
+            textSize,
+            ground,
+            colors[ColorTokens.textPrimary],
+            colors[ColorTokens.accent].copy(alpha = SELECTED).compositeOver(ground),
+            palette.map { colors[it] },
+        )
+    }
+}

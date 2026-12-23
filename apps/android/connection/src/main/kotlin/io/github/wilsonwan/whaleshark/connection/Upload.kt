@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.DATA_KIND
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.encodeFrame
 import java.io.IOException
@@ -85,7 +86,7 @@ class Upload(
                 }
                 context.ensureActive()
                 if (last && source.read() != -1) throw IOException()
-                encodeFrame(0x02, body)
+                encodeFrame(DATA_KIND, body)
             }
             coroutineContext.ensureActive()
             write(frame, last)

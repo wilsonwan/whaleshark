@@ -131,6 +131,11 @@ internal class MachineSessions(
 
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
+    var terminalDrawings: TerminalDrawings = connectBotDrawings
+
+    /** The terminal that each session's page showed last. */
+    val shownTerminals = mutableMapOf<String, String>()
+
     /** Which of the two lists the page with the files opens on. */
     var filesShowChanges = true
 

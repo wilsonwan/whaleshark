@@ -107,6 +107,18 @@ Press a picture to open it. Pinch or press twice to zoom, and swipe for the next
 message. You can share it or save it to the phone. A picture from the web stays a link, because
 loading it would tell the website that you read the message.
 
+## Use the terminal on the phone
+
+1. In the menu of the session, choose **Terminal**. It shows the same terminals as the desktop, with
+   what they printed before. The first time, a new one starts in the folder of the session.
+2. Tap the terminal to open the keyboard. The row above it has the keys that a phone lacks. **Ctrl**
+   and **Alt** hold for the next key, so for Ctrl+C press **Ctrl**, then **c**.
+3. Press and hold to select and copy. **Paste** is in the menu, and asks first when the text has more
+   than one line.
+
+**+** opens another terminal. The menu makes the text larger or smaller, and closes the terminal. If
+the connection is lost, the terminal goes on when it is back.
+
 ## Worktrees
 
 A worktree is a second copy of your project, with its own branch in Git. Use one when two agents work

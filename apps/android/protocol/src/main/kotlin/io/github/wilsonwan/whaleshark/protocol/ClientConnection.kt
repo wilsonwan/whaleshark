@@ -73,6 +73,10 @@ sealed interface KnownEvent {
 
     data class ClonesChanged(val clones: List<Clone>) : KnownEvent
 
+    data class TerminalsChanged(val change: TerminalChange) : KnownEvent
+
+    data class TerminalRedrawn(val snapshot: TerminalOutput.Snapshot) : KnownEvent
+
     /** A known event named [name] could not be read at [path] and was left out. */
     data class LeftOut(val name: String, val path: String) : KnownEvent
 }
@@ -88,6 +92,7 @@ internal typealias OutsideLock = () -> Unit
 private val eventReaders: Map<String, (Fields) -> KnownEvent> =
     dictationReaders +
         readAloudReaders +
+        terminalReaders +
         mapOf<String, (Fields) -> KnownEvent>(
             "notifications.sent" to
                 { data ->
@@ -135,6 +140,7 @@ class ClientConnection(
     private val waiting = HashMap<Long, Pending>()
     private val listeners = mutableListOf<(KnownEvent) -> Unit>()
     private val eventMessageListeners = mutableListOf<(Event) -> Unit>()
+    private val outputListeners = mutableListOf<(TerminalOutput) -> Unit>()
     private val requestListeners = mutableListOf<(Request) -> Unit>()
     private val mutableState = MutableStateFlow<ConnectionState>(ConnectionState.AwaitingHello)
     private var opened = false
@@ -171,6 +177,18 @@ class ClientConnection(
      */
     fun addRequestListener(listener: (Request) -> Unit) {
         synchronized(lock) { requestListeners.add(listener) }
+    }
+
+    /**
+     * Called inside [receive] for the output of attached terminals, in stream order with the events
+     * and the replies. Without a listener the data frames are skipped; with one, a data frame that
+     * is not valid ends the connection.
+     */
+    fun addOutputListener(listener: (TerminalOutput) -> Unit) {
+        synchronized(lock) {
+            outputListeners.add(listener)
+            decoder?.readsData = true
+        }
     }
 
     /** Answers a request of the server. Nothing is sent once the connection has ended. */
@@ -273,6 +291,12 @@ class ClientConnection(
                                     "a frame of ${error.length} bytes is over the limit of ${error.limit} bytes"
                             )
                     }
+                is DecodeResult.Data -> {
+                    val output =
+                        readOutputBytes(result.body)
+                            ?: return protocolErrorLocked("a data frame is invalid")
+                    terminalOutput(output)
+                }
                 is DecodeResult.Message ->
                     when (val parsed = parseMessage(result.body)) {
                         is ParsedMessage.UnknownType -> continue
@@ -281,6 +305,11 @@ class ClientConnection(
                     }
             }
         }
+    }
+
+    private fun terminalOutput(output: TerminalOutput): OutsideLock {
+        val listeners = outputListeners.toList()
+        return { listeners.forEach { it(output) } }
     }
 
     private fun handle(message: Message): OutsideLock? {
@@ -376,7 +405,10 @@ class ClientConnection(
                     }
                 val listeners = listeners.toList()
                 val messageListeners = eventMessageListeners.toList()
+                val redraw =
+                    (known as? KnownEvent.TerminalRedrawn)?.let { terminalOutput(it.snapshot) }
                 return {
+                    redraw?.invoke()
                     if (known != null) listeners.forEach { it(known) }
                     messageListeners.forEach { it(message) }
                 }
@@ -393,7 +425,10 @@ class ClientConnection(
                 LEFT_OUT_EVENT,
                 JsonObject(mapOf("name" to JsonPrimitive(name), "path" to JsonPrimitive(path))),
             )
+        val redraw =
+            if (name == TERMINAL_RESYNC) terminalOutput(TerminalOutput.Unreadable) else null
         return {
+            redraw?.invoke()
             listeners.forEach { it(KnownEvent.LeftOut(name, path)) }
             messageListeners.forEach { it(marker) }
         }

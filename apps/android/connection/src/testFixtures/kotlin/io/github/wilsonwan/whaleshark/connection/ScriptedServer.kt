@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.DATA_KIND
 import io.github.wilsonwan.whaleshark.protocol.DecodeResult
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
@@ -13,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
+import io.github.wilsonwan.whaleshark.protocol.encodeFrame
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
 import java.io.IOException
@@ -151,6 +153,14 @@ class ScriptedServer {
         @Synchronized
         fun send(vararg messages: Message) {
             out(messages.map(::encodeMessage).reduce(ByteArray::plus))
+        }
+
+        /** Sends output of the terminal that is attached as [transfer], a number below 128. */
+        @Synchronized
+        fun print(transfer: Int, text: String) {
+            out(
+                encodeFrame(DATA_KIND, byteArrayOf(0, 0, 0, transfer.toByte()) + text.toByteArray())
+            )
         }
 
         fun hangUp() = hangUp.invoke()

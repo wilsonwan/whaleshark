@@ -54,6 +54,12 @@ export const projects: readonly Project[] = [
     source: "https://github.com/connectbot/cbssh",
   },
   {
+    name: "ConnectBot Terminal",
+    artifacts: ["org.connectbot:termlib"],
+    ...apache,
+    source: "https://github.com/connectbot/termlib",
+  },
+  {
     name: "Dagger",
     artifacts: ["com.google.dagger"],
     ...apache,
@@ -170,6 +176,15 @@ export const projects: readonly Project[] = [
     artifacts: ["asia.hombre:kyber-jvm"],
     ...apache,
     source: "https://github.com/ronhombre/KyberKotlin",
+  },
+  {
+    name: "libvterm",
+    artifacts: ["org.connectbot:termlib"],
+    licence: "MIT",
+    source: "https://github.com/connectbot/termlib",
+    texts: ["libvterm.txt"],
+    inside: true,
+    note: "Built into ConnectBot Terminal.",
   },
   {
     name: "libyuv",
