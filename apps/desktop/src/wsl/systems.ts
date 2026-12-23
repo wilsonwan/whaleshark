@@ -12,6 +12,8 @@ export interface LinuxSystem {
   first: boolean;
   /** Nobody has opened it yet, so it has no user but its administrator. */
   unopened: boolean;
+  /** Where Windows keeps the file that is the system's disk. */
+  folder?: string;
 }
 
 export const wslKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
@@ -54,11 +56,13 @@ export function parseSystems(text: string): LinuxSystem[] {
     if (!systemId.test(id) || typeof name !== "string" || !name || madeByPrograms.test(name))
       continue;
     if (values.get("version") !== 2 || (values.get("state") ?? 1) !== 1) continue;
+    const folder = values.get("basepath");
     systems.push({
       id,
       name,
       first: id === first,
       unopened: values.get("runoobe") === 1 && (values.get("defaultuid") ?? 0) === 0,
+      ...(typeof folder === "string" && { folder }),
     });
   }
   return systems.toSorted(

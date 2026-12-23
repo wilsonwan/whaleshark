@@ -25,6 +25,9 @@ if [ -z "$XDG_RUNTIME_DIR" ]; then
 fi
 `;
 
+/** What an installation needs, in KiB. */
+export const neededFree = 716_800;
+
 const space = `parent=$program
 while [ ! -d "$parent" ]; do
   parent=$(dirname "$parent") || exit 4
@@ -148,7 +151,7 @@ if [ -e "$program" ] || [ -L "$program" ]; then
 fi
 ` +
   space +
-  `if [ "$free" -lt 716800 ]; then printf 'SPACE %s %s\\n' "$free" "$program"; exit 1; fi
+  `if [ "$free" -lt ${neededFree} ]; then printf 'SPACE %s %s\\n' "$free" "$program"; exit 1; fi
 mkdir -p "$program" && safe "$program" && mkdir "$stage" || exit 4
 ln -sT "$$" "$stage/.active" || exit 4
 trap cleanup EXIT
