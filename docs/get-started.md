@@ -23,7 +23,8 @@ one Linux system, choose one under **Linux system**.
 - If the app says that systemd is off, press **Turn it on**. This restarts that Linux system, so save
   your work in it first. Windows does not restart.
 - When you close the app, agents that are working finish first. Then the server stops. Automations do
-  not run while the app is closed or Windows sleeps.
+  not run while the app is closed or Windows sleeps, and
+  [your phone](connect-your-phone.md#a-windows-computer) cannot connect.
 
 Do you have a Linux computer as well? You can [connect to it](connect-a-computer.md) instead.
 

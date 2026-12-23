@@ -18,9 +18,9 @@ test("a phone gets Tailscale's address first, then the network this computer is 
     "192.168.1.20",
   );
   expect(found).toEqual([
-    { address: "100.101.102.103", tailnet: true },
-    { address: "192.168.1.20", tailnet: false },
-    { address: "10.0.0.9", tailnet: false },
+    { address: "100.101.102.103", adapter: "Tailscale", tailnet: true },
+    { address: "192.168.1.20", adapter: "WLAN", tailnet: false },
+    { address: "10.0.0.9", adapter: "Ethernet 2", tailnet: false },
   ]);
 });
 

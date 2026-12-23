@@ -1,5 +1,4 @@
-import { windowsProgram, type Platform } from "../platform";
-import { runLimited, type Spawn } from "../ssh/run-limited";
+import { askScript, permissionRefused, runPowerShell, type PowerShellOptions } from "./powershell";
 
 /** Microsoft's installer of WSL. The size and the checksum are those GitHub lists for the file. */
 export const wslInstaller = {
@@ -13,8 +12,7 @@ export const elevated = {
   done: 0,
   /** Also what `msiexec` and `dism` end with then. */
   restart: 3010,
-  /** Windows calls it this when the person says no. */
-  refused: 1223,
+  refused: permissionRefused,
   changedFile: 10,
   installer: 11,
   feature: 12,
@@ -62,61 +60,26 @@ exit 0
 `;
 }
 
-const encoded = (script: string) => Buffer.from(script, "utf16le").toString("base64");
-const powershell = ["-NoLogo", "-NoProfile", "-NonInteractive"];
-
-/** Shows the question of Windows for permission, and gives the exit code of the script. */
-export const askScript = (script: string) => `$ErrorActionPreference = 'Stop'
-$shell = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\\v1.0\\powershell.exe')
-$start = New-Object System.Diagnostics.ProcessStartInfo
-$start.FileName = $shell
-$start.Arguments = '${powershell.join(" ")} -WindowStyle Hidden -EncodedCommand ${encoded(script)}'
-$start.Verb = 'runas'
-$start.UseShellExecute = $true
-$start.WindowStyle = 'Hidden'
-try { $process = [System.Diagnostics.Process]::Start($start) } catch { exit ${elevated.refused} }
-$process.WaitForExit()
-exit $process.ExitCode
-`;
-
 const factsScript = `$ErrorActionPreference = 'Stop'
 $computer = Get-CimInstance Win32_ComputerSystem
 $processor = Get-CimInstance Win32_Processor | Select-Object -First 1
 [Console]::WriteLine("$($computer.HypervisorPresent) $($processor.VirtualizationFirmwareEnabled)")
 `;
 
-interface Options {
-  env: NodeJS.ProcessEnv;
-  platform: Platform;
-  spawn: Spawn;
-}
-
-/** The exit code, or undefined when PowerShell did not run to its end. */
-async function run(script: string, timeoutMs: number, { env, platform, spawn }: Options) {
-  const program = windowsProgram(env, "WindowsPowerShell", "v1.0", "powershell.exe");
-  if (!program) return;
-  const result = await runLimited(program, [...powershell, "-EncodedCommand", encoded(script)], {
-    env,
-    platform,
-    spawn,
-    timeoutMs,
-    maxBytes: 4096,
-    stdout: "complete",
-  });
-  return result.kind === "done" ? result : undefined;
-}
-
 /**
  * Whether the computer's firmware has virtualisation off. While a hypervisor runs, the firmware's
  * own answer means nothing. Undefined when Windows did not say.
  */
-export async function virtualisationOff(options: Options): Promise<boolean | undefined> {
+export async function virtualisationOff(options: PowerShellOptions): Promise<boolean | undefined> {
   const facts = /^(True|False) (True|False)\s*$/.exec(
-    (await run(factsScript, 60_000, options))?.output ?? "",
+    (await runPowerShell(factsScript, 60_000, options))?.output ?? "",
   );
   return facts ? facts[1] === "False" && facts[2] === "False" : undefined;
 }
 
-export async function installWindowsPart(installer: string | undefined, options: Options) {
-  return (await run(askScript(elevatedScript(installer)), 1_800_000, options))?.exitCode;
+export async function installWindowsPart(
+  installer: string | undefined,
+  options: PowerShellOptions,
+) {
+  return (await runPowerShell(askScript(elevatedScript(installer)), 1_800_000, options))?.exitCode;
 }

@@ -77,6 +77,18 @@ export const linuxChannels = {
   restartWindows: "linux:restart-windows",
 } as const;
 
+/** Phones on the way to the server in Linux, through this Windows computer. */
+export const linuxPhonesChannels = {
+  state: "linux-phones:state",
+  changed: "linux-phones:changed",
+  /** Invoke: what Windows needs from the person first. */
+  needs: "linux-phones:needs",
+  /** Invoke: opens the way for a code. Windows may ask for permission. */
+  prepare: "linux-phones:prepare",
+  /** The code is no longer shown. */
+  done: "linux-phones:done",
+} as const;
+
 export const mcpSignInChannels = {
   start: "mcp-sign-in:start",
   cancel: "mcp-sign-in:cancel",

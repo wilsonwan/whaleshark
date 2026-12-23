@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { logsFolderName } from "@whaleshark/server-release";
 import { browsers } from "./browser/views";
 import { windowsUpdate } from "./update/windows";
@@ -46,6 +47,7 @@ import {
   installSetupBridge,
   installMachinesBridge,
   installPromptsBridge,
+  installLinuxPhonesBridge,
   installServerBridge,
 } from "./server-bridge";
 import { checkWhenBack, networkOf } from "./back";
@@ -58,7 +60,10 @@ import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
 import { plainText } from "./ssh/text";
 import { MachineStore } from "./ssh/store";
+import { doorPort } from "./wsl/door";
+import { Firewall } from "./wsl/firewall";
 import { LinuxHere } from "./wsl/local";
+import { LinuxPhones } from "./wsl/phones";
 import { watchEnd } from "./smoke-end";
 import { noteEnd, notePassed } from "./smoke-timing";
 import { socketCarrier } from "./socket-carrier";
@@ -162,6 +167,15 @@ const linux =
         },
       })
     : undefined;
+const linuxPhones =
+  linux &&
+  new LinuxPhones({
+    linux,
+    connection: linux.connection,
+    firewall: new Firewall(process.execPath, doorPort, { env: process.env, platform, spawn }),
+    folder: app.getPath("userData"),
+    log,
+  });
 const localServer = platform.localServer || !!linux;
 const store = new UpdateStore(app.getPath("userData"));
 const updater =
@@ -269,6 +283,7 @@ app.on("will-quit", () => {
   forwards.close();
   registry.close();
   links.close();
+  linuxPhones?.close();
   linux?.close();
   prompts.close();
 });
@@ -372,6 +387,7 @@ async function openWindow() {
         return canceled ? undefined : filePaths[0];
       },
     );
+    if (linuxPhones) installLinuxPhonesBridge(ipcMain, window, linuxPhones);
   }
   app.on(
     "before-quit",

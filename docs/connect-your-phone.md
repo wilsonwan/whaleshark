@@ -1,14 +1,17 @@
 # Connect your phone
 
-The phone app does the same work as the desktop app. It connects straight to the Linux computer, so
-the desktop app does not have to run, or even exist.
+The phone app does the same work as the desktop app.
+
+**Do agents run on your Windows computer?** Then go to
+[A Windows computer](#a-windows-computer).
+
+The phone connects straight to a Linux computer, so the desktop app does not have to run, or even
+exist.
 
 You need Android 14 or later, and a Linux computer with an SSH server.
 [Prepare the Linux computer](connect-a-computer.md#1-prepare-the-linux-computer) shows how to turn
 it on and find the user name, the address and the fingerprint. The phone must be on the same
 network, or both must use [Tailscale](connect-a-computer.md#from-outside-your-home).
-
-A phone cannot reach a server that runs in Linux on a Windows computer yet.
 
 ## 1. Add the computer
 
@@ -78,3 +81,49 @@ let running work finish first.
   come on time.
 
 Then start a session, as in [Get started](get-started.md#start-a-session).
+
+## A Windows computer
+
+This is new. It was tried on a test computer with Windows Server, but not yet with a real phone and a
+person's own computer.
+
+You need no terminal, and nothing from step 1 to 3 above. The phone must be on the same network as
+the computer, or both must use [Tailscale](https://tailscale.com/download).
+
+**The phone can connect only while Whaleshark is open on the computer**, and the computer is awake.
+
+1. On the computer, open **Settings**, then **Connections**, and press **Add a phone**.
+2. Read what the phone will be able to do, and press **Continue**. Add only your own phone.
+3. Press **Yes** when Windows asks for permission. This lets phones through the firewall of Windows,
+   to Whaleshark only.
+4. Wait for the code. The first time, Linux gets an SSH server for phones, which takes a minute or
+   two.
+5. On the phone, press **Scan a code** in **Getting started**. Later, use **Menu**, then **Add a
+   connection**, then **Scan a code**.
+6. Both show a number. When it is the same, press **Let in** on the computer.
+
+Then go on with [step 4](#4-agents-permissions-a-project-and-notifications).
+
+### When Windows counts your network as public
+
+Windows calls each network private or public, and keeps other devices out on a public one. Many home
+networks are marked as public by mistake. **Add a phone** says so when it matters. At home, do one of
+these:
+
+- **Make the network private.** In the settings of Windows, open **Network & internet**, then your
+  Wi-Fi or Ethernet network, and choose **Private network**. This is the better choice, because it
+  counts for this network only.
+- **Choose "Phones on this network may connect too"** in **Add a phone**. This then holds for every
+  public network that the computer joins, also the one in a café. Others there can reach the door for
+  phones, but only a phone that you let in gets through it.
+
+### What this changes, and how to undo it
+
+- The door for phones is open only while a code is shown or a phone is let in. When you remove the last
+  phone under **Connections**, the door closes and the SSH server for phones goes from Linux. An SSH
+  server that you had yourself stays as it is.
+- The rules in the firewall of Windows stay, also after you remove Whaleshark, because removing them
+  needs an administrator. They name only the Whaleshark program, so they let nothing in without it.
+  To delete them, press Start and open **Windows Defender Firewall with Advanced Security**, choose
+  **Inbound Rules**, and delete those that start with **Whaleshark phones**. If phones are still let
+  in, they cannot connect until you press **Add a phone** again.

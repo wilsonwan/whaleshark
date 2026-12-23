@@ -4,6 +4,8 @@ import type { NetworkInterfaceInfo } from "node:os";
 
 export interface DoorAddress {
   address: string;
+  /** What Windows calls the network adapter. */
+  adapter: string;
   tailnet: boolean;
 }
 
@@ -25,6 +27,7 @@ export function doorAddresses(interfaces: Interfaces, first?: string): DoorAddre
         .filter(({ address, internal }) => !internal && isIPv4(address))
         .map(({ address }) => ({
           address,
+          adapter: name,
           tailnet: /^Tailscale/i.test(name) && tailnetRange.test(address),
         })),
     )

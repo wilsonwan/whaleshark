@@ -1,9 +1,11 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PairingCode } from "@whaleshark/protocol";
+import type { DesktopPhones, PhonesDoor } from "../desktop";
 import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
+import { BeforePhone } from "./BeforePhone";
 import { PairingQr } from "./PairingQr";
 import type { Pairing, PairingStep, PhonesSource } from "./source";
 
@@ -140,6 +142,18 @@ function PortForm({ onPort }: { onPort: (port: number) => void }) {
 
 const grouped = (number: string) => `${number.slice(0, 3)} ${number.slice(3)}`;
 
+const makingText = {
+  permission: "Windows asks for permission. Press Yes there…",
+  linux: "Getting Linux ready. The first time takes a minute or two…",
+  check: "Checking the way for the phone…",
+};
+
+/** Set when the phone comes in through this Windows computer. */
+interface Windows {
+  phones: DesktopPhones;
+  step?: PhonesDoor["step"];
+}
+
 interface View {
   title: string;
   body: ReactNode;
@@ -153,12 +167,18 @@ function viewOf(
     answer: (letIn: boolean) => void;
     answering: boolean;
     again: (port?: number) => void;
-    byHand: () => void;
+    /** Missing where only a code can let a phone in. */
+    byHand?: () => void;
     close: () => void;
+    making: string;
   },
 ): View {
   const title = "Add a phone";
-  const byHand = <Button onClick={tools.byHand}>Add by hand</Button>;
+  const byHand = tools.byHand ? (
+    <Button onClick={tools.byHand}>Add by hand</Button>
+  ) : (
+    <Button onClick={tools.close}>Close</Button>
+  );
   const over = (text: string): View => ({
     title,
     body: <p role="status">{text}</p>,
@@ -182,7 +202,7 @@ function viewOf(
   });
   switch (now.step) {
     case "making":
-      return { title, body: <p role="status">Making a code…</p> };
+      return { title, body: <p role="status">{tools.making}</p> };
     case "code":
       return {
         title,
@@ -192,6 +212,7 @@ function viewOf(
             <div className="flex justify-center py-2">
               <PairingQr code={now.code} />
             </div>
+            {now.note ? <p className="wrap-anywhere">{now.note}</p> : null}
             <Details code={now.code} />
             <GuideLink page="docs/connect-your-phone.md">How to connect your phone</GuideLink>
           </>
@@ -287,11 +308,13 @@ function viewOf(
 function Steps({
   pairing,
   name,
+  windows,
   onAgain,
   onClose,
 }: {
   pairing: Pairing;
   name: string;
+  windows?: Windows;
   onAgain: (port?: number) => void;
   onClose: () => void;
 }) {
@@ -318,8 +341,9 @@ function Steps({
       void pairing.answer(letIn).finally(() => setAnswering(false));
     },
     again: onAgain,
-    byHand: () => setByHand(true),
+    byHand: windows ? undefined : () => setByHand(true),
     close: onClose,
+    making: windows?.step ? makingText[windows.step] : "Making a code…",
   });
   return (
     <Dialog open title={view.title} onOpenChange={onClose} footer={view.footer}>
@@ -352,21 +376,29 @@ function OldServer({ name, onClose }: { name: string; onClose: () => void }) {
 export function PhoneDialog({
   source,
   name,
+  windows,
   onClose,
 }: {
   source: PhonesSource;
   name: string;
+  windows?: Windows;
   onClose: () => void;
 }) {
   const [pairing, setPairing] = useState<Pairing>();
   const [asked, setAsked] = useState<{ port?: number }>({});
+  const phones = windows?.phones;
+  const [withPublic, setWithPublic] = useState<boolean>();
+  const agreed = !phones || withPublic !== undefined;
   const [old] = useState(() => {
     const status = source.status();
     return status.status === "unavailable" && status.reason === "old-server";
   });
   useEffect(() => {
-    if (old) return;
-    const made = source.pair(asked.port);
+    if (old || !agreed) return;
+    const made = source.pair({
+      ...asked,
+      ...(phones && { door: { phones, withPublic: withPublic === true } }),
+    });
     const close = () => made.close();
     setPairing(made);
     window.addEventListener("pagehide", close);
@@ -374,14 +406,21 @@ export function PhoneDialog({
       window.removeEventListener("pagehide", close);
       close();
     };
-  }, [source, asked, old]);
+  }, [source, asked, old, agreed, phones, withPublic]);
   if (old) return <OldServer name={name} onClose={onClose} />;
+  if (phones && !agreed)
+    return <BeforePhone phones={phones} onAgree={setWithPublic} onClose={onClose} />;
   if (!pairing) return null;
   return (
     <Steps
       pairing={pairing}
       name={name}
-      onAgain={(port) => setAsked(port === undefined ? {} : { port })}
+      windows={windows}
+      onAgain={(port) => {
+        setWithPublic(undefined);
+        if (phones) setPairing(undefined);
+        setAsked(port === undefined ? {} : { port });
+      }}
       onClose={onClose}
     />
   );

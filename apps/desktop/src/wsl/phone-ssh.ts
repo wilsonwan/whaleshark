@@ -35,7 +35,7 @@ ClientAliveInterval 30
 DisableForwarding yes
 HostKey ${phoneSshFolder}/host_key
 KbdInteractiveAuthentication no
-LoginGraceTime 30
+LoginGraceTime 15
 PasswordAuthentication no
 PermitRootLogin no
 PermitTTY no

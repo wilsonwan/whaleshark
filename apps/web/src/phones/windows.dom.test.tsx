@@ -1,0 +1,202 @@
+import { act, screen, within } from "@testing-library/react";
+import type { PairedPhone, PairingChange } from "@whaleshark/protocol";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { readDesktop, type DesktopLinux, type DesktopPhones, type PhonesDoor } from "../desktop";
+import { openSettings } from "../shell";
+import { renderApp } from "../test/app";
+import { connectedState, fakeServer, result, sourceOf } from "../test/server";
+import { restoreRealTimers } from "../test/timers";
+import { sampleCode, samplePhones } from "./mock-source";
+
+afterEach(() => restoreRealTimers());
+
+const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+const door = { port: 28222, addresses: [{ address: "192.168.1.20", tailnet: false }] };
+
+async function connections(first: PhonesDoor = { open: false }) {
+  const told = new Set<(state: PhonesDoor) => void>();
+  const windows = {
+    state: vi.fn(async () => first),
+    onChange: (listener: (state: PhonesDoor) => void) => {
+      told.add(listener);
+      return () => told.delete(listener);
+    },
+    needs: vi.fn<DesktopPhones["needs"]>(async () => ({ permission: true })),
+    prepare: vi.fn<DesktopPhones["prepare"]>(async () => ({ door })),
+    done: vi.fn(),
+  } satisfies DesktopPhones;
+  const linux: DesktopLinux = {
+    state: async () => ({ systems: [{ id: "{1}", name: "Ubuntu" }], chosen: "{1}" }),
+    onChange: () => () => {},
+    choose: () => {},
+    folder: async () => undefined,
+    enableSystemd: async () => ({ ok: true }),
+    setUp: () => {},
+    restartWindows: async () => false,
+    phones: windows,
+  };
+  const state = connectedState(1, "0.7.0", ["phones", "phoneDoor"]);
+  const fake = fakeServer(state);
+  const { user } = renderApp({
+    source: sourceOf(fake),
+    desktop: {
+      platform: "windows",
+      localServer: true,
+      linux,
+      server: fake.server,
+    },
+  });
+  act(() => openSettings("connections"));
+  await screen.findByRole("dialog", { name: "Connections" });
+  await flush();
+  const asked = (method: string) => fake.requests.filter((one) => one.method === method);
+  return {
+    user,
+    fake,
+    windows,
+    asked,
+    tell: (next: PhonesDoor) =>
+      act(() => {
+        for (const listener of told) listener(next);
+      }),
+    list: (phones: PairedPhone[]) =>
+      act(async () => fake.replyTo("phones.subscribe", result({ phones }))),
+    change: (change: PairingChange) =>
+      act(async () =>
+        fake.emit({
+          kind: "event",
+          connection: 1,
+          name: "phones.pairing",
+          data: { pairing: 1, change },
+        }),
+      ),
+    begin: async () => {
+      await user.click(screen.getByRole("button", { name: "Add a phone" }));
+      await flush();
+    },
+  };
+}
+
+const dialog = () => within(screen.getByRole("dialog", { name: "Add a phone" }));
+const press = (name: string) => dialog().getByRole("button", { name });
+
+test("says what a phone can do before Windows asks, and then shows a code for this computer", async () => {
+  const { user, fake, windows, asked, tell, list, begin, change } = await connections();
+  await list([]);
+  await begin();
+  expect(dialog().getByText(/start Windows programs. Add only your own phone/)).toBeTruthy();
+  expect(dialog().getByText(/only while Whaleshark is open/)).toBeTruthy();
+  expect(dialog().getByText(/Windows asks for permission next/)).toBeTruthy();
+  expect(dialog().queryByRole("checkbox")).toBeNull();
+  expect(windows.prepare).not.toHaveBeenCalled();
+  expect(asked("phones.pair")).toEqual([]);
+
+  let ready!: (reply: Awaited<ReturnType<DesktopPhones["prepare"]>>) => void;
+  windows.prepare.mockReturnValueOnce(new Promise((resolve) => (ready = resolve)));
+  await user.click(press("Continue"));
+  expect(windows.prepare).toHaveBeenCalledWith(false);
+  for (const [step, text] of [
+    ["permission", /Press Yes there/],
+    ["linux", /Getting Linux ready/],
+    ["check", /Checking the way/],
+  ] as const) {
+    tell({ open: false, step });
+    expect(dialog().getByRole("status").textContent).toMatch(text);
+  }
+  await act(async () => ready({ door, note: "Strong Wall may be in the way." }));
+  tell({ open: true });
+  expect(asked("phones.pair")[0]?.params).toEqual({ door });
+  await act(async () => fake.replyTo("phones.pair", result(sampleCode())));
+  expect(dialog().getByRole("img")).toBeTruthy();
+  expect(dialog().getByText("Strong Wall may be in the way.")).toBeTruthy();
+  expect(dialog().queryByRole("button", { name: "Add by hand" })).toBeNull();
+  await change({ state: "asked", name: "Pixel 11", number: "042917" });
+  expect(screen.getByText("042 917")).toBeTruthy();
+  await change({ state: "connected", name: "Pixel 11" });
+  expect(windows.done).not.toHaveBeenCalled();
+  await user.click(press("Done"));
+  expect(windows.done).toHaveBeenCalledTimes(1);
+});
+
+test("a network that is not private is let in only when the person chooses it", async () => {
+  const { user, windows, begin, list } = await connections();
+  await list([]);
+  windows.needs.mockResolvedValue({ permission: false, network: "public" });
+  await begin();
+  expect(dialog().getByText(/Windows counts the network you are on as public/)).toBeTruthy();
+  expect(dialog().queryByText(/asks for permission/)).toBeNull();
+  const choice = dialog().getByRole("checkbox", { name: /Phones on this network may connect too/ });
+  expect(choice.getAttribute("aria-checked")).toBe("false");
+  expect(dialog().getByText(/Choose this at home, not in a café/)).toBeTruthy();
+  await user.click(choice);
+  expect(dialog().getByText(/asks for permission/)).toBeTruthy();
+  windows.prepare.mockResolvedValueOnce({ message: "Windows did not get permission." });
+  await user.click(press("Continue"));
+  expect(windows.prepare).toHaveBeenCalledWith(true);
+  expect(dialog().getByRole("alert").textContent).toBe("Windows did not get permission.");
+  await user.click(press("Try again"));
+  await flush();
+  expect(windows.done).toHaveBeenCalledTimes(1);
+  expect(windows.needs).toHaveBeenCalledTimes(2);
+  await user.click(press("Continue"));
+  expect(windows.prepare).toHaveBeenLastCalledWith(false);
+});
+
+test("says why nothing can come in, and looks again", async () => {
+  const { user, windows, begin, list } = await connections();
+  await list([]);
+  windows.needs.mockResolvedValueOnce({ message: "Ask the people who manage it." });
+  await begin();
+  expect(dialog().getByRole("alert").textContent).toBe("Ask the people who manage it.");
+  await user.click(press("Try again"));
+  expect(await dialog().findByRole("button", { name: "Continue" })).toBeTruthy();
+});
+
+test("closing the dialog while Windows asks closes the way again", async () => {
+  const { user, windows, begin, list, asked } = await connections();
+  await list([]);
+  await begin();
+  let ready!: (reply: Awaited<ReturnType<DesktopPhones["prepare"]>>) => void;
+  windows.prepare.mockReturnValueOnce(new Promise((resolve) => (ready = resolve)));
+  await user.click(press("Continue"));
+  await user.click(press("Close"));
+  expect(windows.done).toHaveBeenCalledTimes(1);
+  await act(async () => ready({ door }));
+  expect(asked("phones.pair")).toEqual([]);
+});
+
+test("the list says when its phones can connect, and why they cannot", async () => {
+  const { list, tell } = await connections({ open: true });
+  await list(samplePhones());
+  expect(screen.getByText(/They can connect only while Whaleshark is open/)).toBeTruthy();
+  tell({ open: false, problem: "The firewall no longer lets phones in." });
+  expect(screen.getByRole("alert").textContent).toBe("The firewall no longer lets phones in.");
+  expect(screen.queryByText(/They can connect only/)).toBeNull();
+});
+
+test("the reader takes only well formed answers", async () => {
+  const raw = {
+    state: async (): Promise<unknown> => ({ open: "yes", step: "dance", problem: 3 }),
+    onChange: () => () => {},
+    needs: vi.fn(async (): Promise<unknown> => ({ permission: true, network: "moon" })),
+    prepare: vi.fn(async (): Promise<unknown> => undefined),
+    done: () => {},
+  };
+  const rest = Object.fromEntries(
+    ["state", "onChange", "choose", "folder", "enableSystemd", "setUp", "restartWindows"].map(
+      (name) => [name, () => {}],
+    ),
+  );
+  const phones = readDesktop({ linux: { ...rest, phones: raw } }).linux!.phones!;
+  expect(await phones.state()).toEqual({ open: false });
+  expect(await phones.needs()).toEqual({ permission: true });
+  raw.needs.mockRejectedValueOnce(new Error("gone"));
+  expect(await phones.needs()).toHaveProperty("message");
+  expect(await phones.prepare(false)).toHaveProperty("message");
+  raw.prepare.mockResolvedValueOnce({ door: { port: 1, addresses: [{ address: "a" }, null] } });
+  expect(await phones.prepare(false)).toEqual({
+    door: { port: 1, addresses: [{ address: "a", tailnet: false }] },
+  });
+  const without = { ...rest, phones: { ...raw, done: undefined } };
+  expect(readDesktop({ linux: without }).linux!.phones).toBeUndefined();
+});
