@@ -1,6 +1,8 @@
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { useEffect, useMemo, useState } from "react";
+import { savedSettings } from "@whaleshark/protocol";
 import { RotateCw } from "lucide-react";
+import { useSavedSetting } from "../saved-settings";
 import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions";
 import { useMachineName } from "../machines/name";
 import { useMinuteClock } from "../sessions";
@@ -25,7 +27,7 @@ import { connectionId } from "./usage";
 import { append, request, type Page } from "./report-requests";
 import type { Query, Report } from "./report";
 
-const metrics = (["Cost", "Tokens", "Limits"] as const).map((value) => ({ value, label: value }));
+const metrics = savedSettings["usage.figures"].values.map((value) => ({ value, label: value }));
 const periods = [
   { value: "1", label: "24h" },
   { value: "7", label: "7d" },
@@ -260,8 +262,8 @@ export function UsageWorkspace() {
     state = useSourceState(),
     connection = useConnection(),
     name = useMachineName();
-  const [metric, setMetric] = useState<Metric>("Limits"),
-    [days, setDays] = useState<Days>("7"),
+  const [metric, setMetric] = useSavedSetting("usage.figures");
+  const [days, setDays] = useState<Days>("7"),
     [machine, choose] = useState(""),
     [agent, filter] = useState(""),
     [refresh, reload] = useState(0);
@@ -289,7 +291,7 @@ export function UsageWorkspace() {
   );
   return (
     <div className="@container min-h-0 flex-1 overflow-auto">
-      <div className="mx-auto flex w-full max-w-320 flex-col gap-6 px-4 pt-3 pb-12 @xl:px-8">
+      <div className="mx-auto flex w-full max-w-372 flex-col gap-6 px-4 pt-3 pb-12 @xl:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SegmentedControl
             aria-label="Usage figures"

@@ -267,9 +267,14 @@ export function UsageCharts({
                 </span>
               </li>
             ))}
-          {idle.size > 0 && (
-            <li className="text-small text-muted">{counted(idle.size, "agent")} without use</li>
-          )}
+          {[...idle].map((id) => (
+            <li key={id} className="flex items-center gap-2.5">
+              <span aria-hidden className="w-6 shrink-0" />
+              <AgentMark agent={id} />
+              <span className="min-w-0 flex-1 truncate">{agentName(id)}</span>
+              <span className="font-medium">{showTokens ? amount(0) : dollars(0n)}</span>
+            </li>
+          ))}
         </ul>
         {reports.some((r) => !r.trend && r.totals.turns > 0) && (
           <p className="mt-3 text-small text-muted">Some connections did not report history.</p>

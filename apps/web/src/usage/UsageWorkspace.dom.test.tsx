@@ -38,6 +38,7 @@ test("Usage hides the account until requested, requires reset confirmation, sepa
   const { user } = renderApp({ source });
   const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
   await click("Usage");
+  await click("Limits");
   await click("Reset");
   expect(await screen.findByRole("button", { name: "Confirm reset" })).toBeTruthy();
   await click("Cancel");
@@ -106,6 +107,7 @@ test("the same signed-in plan on two connected machines renders one card and one
     );
   }
   await user.click(screen.getByRole("button", { name: "Usage" }));
+  await user.click(screen.getByRole("button", { name: "Limits" }));
   expect(
     await screen.findByRole("button", { name: /Codex.*workstation.*build-linux.*1 reset/ }),
   ).toBeTruthy();
@@ -154,6 +156,7 @@ test("Claude shows reported credit types, filters expired grants across refreshe
   mock.mockResolvedValue(limits("a"));
   const { user } = renderApp({ source });
   await user.click(screen.getByRole("button", { name: "Usage" }));
+  await user.click(screen.getByRole("button", { name: "Limits" }));
   expect(await screen.findAllByText("1 weekly reset")).toHaveLength(2);
   expect(mock).toHaveBeenCalledWith({ includeScopedCredits: true });
   expect(screen.getAllByText("2 Fable resets")).toHaveLength(2);
@@ -228,6 +231,7 @@ test("Claude offers one confirmed reset per kind and spends the chosen kind's ha
   const { user } = renderApp({ source });
   const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
   await click("Usage");
+  await click("Limits");
   expect(await screen.findAllByText("2 Fable resets")).toHaveLength(2);
   expect(screen.getAllByText(/Expires in/)).toHaveLength(3);
   expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
@@ -309,6 +313,22 @@ test("with several machines the price dialog saves the overrides to the machine 
 afterEach(() => {
   restoreRealTimers();
   vi.unstubAllEnvs();
+});
+
+test("Usage opens on the cost the first time, and later on the figures shown last", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const { user } = renderApp({ source });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  const chosen = () =>
+    within(screen.getByRole("group", { name: "Usage figures" })).getByRole("button", {
+      pressed: true,
+    }).textContent;
+  await click("Usage");
+  expect(chosen()).toBe("Cost");
+  await click("Tokens");
+  await click("Automations");
+  await click("Usage");
+  expect(chosen()).toBe("Tokens");
 });
 
 test("reset times use the local date and duration, never assuming capacity returned", () => {

@@ -169,6 +169,9 @@ export const savedSettings = {
   ),
   "forge.issues": everywhere(oneOf(["assigned", "mine", "everything"], "assigned")),
 
+  /** The figures the Usage page showed last. */
+  "usage.figures": everywhere(oneOf(["Cost", "Tokens", "Limits"], "Cost")),
+
   "ask.archive": everywhere(yesNo(true)),
   "ask.deleteAutomation": everywhere(yesNo(true)),
   "ask.stopAgent": everywhere(yesNo(true)),
