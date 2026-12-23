@@ -1,7 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
+import { cx } from "../ui/classes";
+import { count } from "../ui/count";
 import { Select } from "../ui/SearchSelect";
-import { agentColor, agentShares, agentName, trends } from "./dashboard";
+import { agentShares, agentName, idleAgents, trends } from "./dashboard";
+import { Bar } from "./Bar";
 import {
   combine,
   dollars,
@@ -11,20 +14,15 @@ import {
   type Report,
   type Figures,
 } from "./report";
+import { LineMark, UsageGraph } from "./UsageGraph";
 
-type Line = [string, number[]];
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
-function dot(background: string) {
-  return <span className="inline-block size-2 rounded-full" style={{ background }} />;
-}
-function LineMark({ agent }: { agent: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 align-[-3px]">
-      {dot(agentColor(agent))}
-      <AgentMark agent={agent} />
-    </span>
-  );
-}
+const columns =
+  "grid grid-cols-1 gap-x-12 gap-y-8 @3xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] @3xl:grid-rows-[auto_auto_1fr]";
+const mainColumn = "min-w-0 @3xl:row-span-3";
+const totalsLook =
+  "grid grid-cols-1 gap-x-4 gap-y-5 @2xs:grid-cols-2 @xl:grid-cols-3 @3xl:grid-cols-2";
+
 function value(f: Figures, showTokens: boolean) {
   return showTokens
     ? compact.format(tokens(f))
@@ -38,192 +36,71 @@ function axis(n: number, showTokens: boolean) {
     : "$" +
         n.toLocaleString(undefined, { maximumFractionDigits: n < 1 ? 4 : 2, notation: "compact" });
 }
-function points(values: number[]) {
-  return Array.from({ length: 535 }, (_, i) => {
-    const pos = (i * (values.length - 1)) / 534,
-      index = Math.floor(pos),
-      v = values[index]!;
-    return v + ((values[index + 1] ?? v) - v) * (pos - index);
-  });
+const counted = (n: number, thing: string) => count(n) + " " + thing + (n === 1 ? "" : "s");
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+function Heading({ children }: { children: ReactNode }) {
+  return <h2 className="text-ui font-semibold">{children}</h2>;
 }
-function Graph({
-  lines,
-  dates,
-  showTokens,
-}: {
-  lines: Line[];
-  dates: number[];
-  showTokens: boolean;
-}) {
-  const [cursor, hover] = useState<number>();
-  const chart = useRef<SVGSVGElement>(null);
-  const previous = useRef(new Map<string, number[]>());
-  const high = Math.max(0, ...lines.flatMap(([, v]) => v));
-  const unit = 10 ** Math.floor(Math.log10(high || 1));
-  const ceiling = high ? (Math.ceil(((high * 1.04) / unit) * 2) * unit) / 2 : 1;
-  const last = dates.length - 1;
-  const label = (index: number) =>
-    new Date(dates[index]!).toLocaleString(
-      undefined,
-      last === 23 ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short" },
-    );
-  useLayoutEffect(() => {
-    const svg = chart.current;
-    if (!svg) return;
-    const paths = lines.map(([id, values], i) => {
-      const end = points(values.map((v) => 198 - (190 * v) / ceiling));
-      return {
-        id,
-        end,
-        start: previous.current.get(id),
-        area: svg.querySelectorAll("path")[i * 2]!,
-        line: svg.querySelectorAll("path")[i * 2 + 1]!,
-      };
-    });
-    const start = performance.now();
-    let frame = 0;
-    function animate(now: number) {
-      const t = Math.max(0, Math.min(1, (now - start) / 440)),
-        u = t * t * (3 - 2 * t);
-      for (const path of paths) {
-        const row = path.end.map((v, i) => v * u + (path.start?.[i] ?? 198) * (1 - u));
-        previous.current.set(path.id, row);
-        const d = row
-          .map((v, i) => (i ? "L" : "M") + ((i * 900) / 534).toFixed(1) + " " + v.toFixed(2))
-          .join("");
-        path.area.setAttribute("d", d + " L900 198 H0 Z");
-        path.line.setAttribute("d", d);
-      }
-      if (t < 1) frame = requestAnimationFrame(animate);
-    }
-    animate(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? start + 500 : start);
-    return () => cancelAnimationFrame(frame);
-  }, [lines, ceiling]);
-  return (
-    <>
-      <div className="usage-legend mt-2 flex flex-wrap gap-x-5 gap-y-1 text-small">
-        {lines.map(([id, row]) => (
-          <span className="flex items-center gap-2" key={id}>
-            <LineMark agent={id} /> <span>{agentName(id)}</span>
-            <small>
-              {axis(
-                row.reduce((a, b) => a + b, 0),
-                showTokens,
-              )}
-            </small>
-          </span>
-        ))}
-      </div>
-      <div
-        className="usage-graph"
-        onPointerLeave={() => hover(undefined)}
-        onPointerMove={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          hover(
-            Math.max(
-              0,
-              Math.min(last, Math.round((last * (event.clientX - rect.left)) / rect.width)),
-            ),
-          );
-        }}
-      >
-        {[0, 1, 2, 3, 4].map((i) => (
-          <div className="usage-guide" key={i} style={{ top: 4 + i * 23.75 + "%" }}>
-            <small>{axis(((4 - i) * ceiling) / 4, showTokens)}</small>
-          </div>
-        ))}
-        <svg
-          ref={chart}
-          viewBox="0 0 900 200"
-          width="100%"
-          height="100%"
-          preserveAspectRatio="none"
-          role="img"
-          aria-label={showTokens ? "Tokens by agent" : "Cost by agent"}
-        >
-          {lines.map(([id]) => (
-            <g key={id}>
-              <path fill={agentColor(id)} opacity=".055" />
-              <path
-                fill="none"
-                stroke={agentColor(id)}
-                strokeWidth="1.8"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            </g>
-          ))}
-        </svg>
-        <div className="flex justify-between">
-          {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-            <small key={f}>{label(Math.round(last * f))}</small>
-          ))}
-        </div>
-        {cursor !== undefined && cursor <= last && (
-          <div className="usage-cursor" style={{ left: (cursor / last) * 100 + "%" }}>
-            <div style={cursor > last / 2 ? { right: 6 } : { left: 6 }}>
-              {label(cursor)}
-              {lines.map(([id, v]) => (
-                <div key={id}>
-                  <LineMark agent={id} /> {agentName(id)} · {axis(v[cursor]!, showTokens)}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-    </>
-  );
-}
+
 const mix = [
   { key: "input", label: "Input", color: "var(--usage-input)" },
   { key: "output", label: "Output", color: "var(--usage-output)" },
   { key: "cacheRead", label: "Cache read", color: "var(--usage-cache-read)" },
   { key: "cacheWrite", label: "Cache write", color: "var(--usage-cache-write)" },
 ] as const;
+const ringGap = 0.8;
 
 function TokenMix({ total }: { total: Figures }) {
   const size = tokens(total);
-  const ring = useRef<HTMLDivElement>(null);
-  const previous = useRef<number[]>([]);
   const parts = mix.map(({ key }) =>
     size ? Number((BigInt(total[key]) * 10000n) / size) / 100 : 0,
   );
-  useLayoutEffect(() => {
-    const node = ring.current;
-    if (!node) return;
-    const from = previous.current;
-    let id = 0;
-    const start = performance.now();
-    function paint(time: number) {
-      const t = Math.max(0, Math.min(1, (time - start) / 440)),
-        u = t * t * (3 - 2 * t);
-      let angle = 0;
-      previous.current = parts.map((p, i) => u * p + (1 - u) * (from[i] ?? 0));
-      const stops = previous.current.map(
-        (p, i) => mix[i]!.color + " " + angle + "% " + (angle += p) + "%",
-      );
-      node!.style.background =
-        "conic-gradient(" + stops.join(",") + ",var(--bg-fill-strong) " + angle + "% 100%)";
-      if (t < 1) id = requestAnimationFrame(paint);
-    }
-    paint(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? start + 500 : start);
-    return () => cancelAnimationFrame(id);
-  }, [parts]);
   return (
-    <article>
-      <h3>Token mix</h3>
-      <div className="usage-mix">
-        <div ref={ring} className="usage-ring">
-          <span>{compact.format(size)}</span>
+    <article className="min-w-0">
+      <Heading>Token mix</Heading>
+      <div className="mt-4 flex flex-wrap items-center gap-6">
+        <div className="relative grid size-28 shrink-0 place-items-center">
+          <svg aria-hidden viewBox="0 0 40 40" className="absolute inset-0 size-full -rotate-90">
+            {size === 0n && (
+              <circle cx="20" cy="20" r="17.5" className="fill-none stroke-line" strokeWidth="5" />
+            )}
+            {mix.map(({ key, color }, i) => (
+              <circle
+                key={key}
+                cx="20"
+                cy="20"
+                r="17.5"
+                fill="none"
+                stroke={color}
+                strokeWidth="5"
+                pathLength="100"
+                className="transition-[stroke-dasharray,stroke-dashoffset] duration-400"
+                strokeDasharray={
+                  parts[i]! >= 100
+                    ? "100 0"
+                    : (parts[i] ? Math.max(0.4, parts[i] - ringGap) : 0) + " 100"
+                }
+                strokeDashoffset={-sum(parts.slice(0, i))}
+              />
+            ))}
+          </svg>
+          <span className="font-semibold">{compact.format(size)}</span>
         </div>
-        <div className="grow">
+        <div className="grid min-w-36 flex-1 gap-2.5">
           {mix.map(({ key, label, color }, i) => (
-            <div key={key} className="usage-entry" title={BigInt(total[key]).toLocaleString()}>
-              <span>
-                {dot(color)} {label}
-              </span>
-              {parts[i]!.toFixed(1)}%
+            <div
+              key={key}
+              className="flex items-center gap-2.5"
+              title={BigInt(total[key]).toLocaleString()}
+            >
+              <span
+                aria-hidden
+                className="size-2.5 shrink-0 rounded-mark"
+                style={{ background: color }}
+              />
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              <span className="font-medium">{parts[i]!.toFixed(1)}%</span>
             </div>
           ))}
         </div>
@@ -231,29 +108,102 @@ function TokenMix({ total }: { total: Figures }) {
     </article>
   );
 }
+
+function Figure({ label, title, children }: { label: string; title: string; children: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5" title={title}>
+      <span className="text-small text-muted">{label}</span>
+      <strong className="text-heading">{children}</strong>
+    </div>
+  );
+}
 function Totals({ total }: { total: Figures }) {
   const savings = total.cacheSavingsMicros;
   const figures = [
-    { label: "Output", count: BigInt(total.output) },
-    { label: "Uncached input", count: BigInt(total.input) + BigInt(total.cacheWrite) },
-    { label: "Cached input", count: BigInt(total.cacheRead) },
-    { label: "Total tokens processed", count: tokens(total) },
+    { label: "Output", size: BigInt(total.output) },
+    { label: "Uncached input", size: BigInt(total.input) + BigInt(total.cacheWrite) },
+    { label: "Cached input", size: BigInt(total.cacheRead) },
+    { label: "Total tokens processed", size: tokens(total) },
   ];
   return (
-    <article className="usage-totals" aria-label="Totals">
-      <div title="What cache reads would have cost at the input price, less what they cost. Counts models with a known price.">
-        <small>Cache savings</small>
-        <strong>{savings === undefined ? "Not reported" : dollars(BigInt(savings))}</strong>
-      </div>
-      {figures.map(({ label, count }) => (
-        <div key={label} title={count.toLocaleString()}>
-          <small>{label}</small>
-          <strong>{compact.format(count)}</strong>
-        </div>
+    <article className={totalsLook} aria-label="Totals">
+      <Figure
+        label="Cache savings"
+        title="What cache reads would have cost at the input price, less what they cost. Counts models with a known price."
+      >
+        {savings === undefined ? "Not reported" : dollars(BigInt(savings))}
+      </Figure>
+      {figures.map(({ label, size }) => (
+        <Figure key={label} label={label} title={size.toLocaleString()}>
+          {compact.format(size)}
+        </Figure>
       ))}
     </article>
   );
 }
+
+function Breakdown({
+  reports,
+  showTokens,
+  by,
+  group,
+}: {
+  reports: Report[];
+  showTokens: boolean;
+  by: Query["by"];
+  group: (by: Query["by"]) => void;
+}) {
+  const shares = agentShares(reports);
+  const rows = reports.flatMap((r) => r.rows);
+  const amount = (f: Figures) =>
+    showTokens ? Number(tokens(f)) : Number(f.reportedCostMicros) + Number(f.estimatedCostMicros);
+  const max = Math.max(1, ...rows.map(amount));
+  return (
+    <article className="min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <Heading>Breakdown</Heading>
+        <div className="max-w-48 min-w-0">
+          <Select
+            aria-label="Breakdown"
+            value={by}
+            onValueChange={group}
+            items={[
+              { value: "model", label: "Model" },
+              { value: "project", label: "Project" },
+              { value: "session", label: "Session" },
+            ]}
+          />
+        </div>
+      </div>
+      <div className="mt-2 grid max-h-80 grid-cols-1 gap-4 overflow-auto">
+        {rows.map((row, i) => {
+          const name =
+            "model" in row
+              ? (row.model ?? "Default")
+              : "project" in row
+                ? projectLabel(row)
+                : row.title || "Untitled session";
+          return (
+            <div key={JSON.stringify([name, i])}>
+              <div className="flex items-center gap-2.5">
+                {"agent" in row && <AgentMark agent={row.agent} />}
+                <span className="min-w-0 flex-1 truncate" title={name}>
+                  {name}
+                </span>
+                <span className="font-medium">{value(row, showTokens)}</span>
+              </div>
+              <Bar
+                share={amount(row) / max}
+                agent={"agent" in row ? row.agent : shares.length === 1 ? shares[0]!.id : undefined}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </article>
+  );
+}
+
 export function UsageCharts({
   reports,
   dates,
@@ -267,22 +217,20 @@ export function UsageCharts({
   by: Query["by"];
   group: (by: Query["by"]) => void;
 }) {
-  const shares = agentShares(reports);
   const total = combine(reports.map((r) => r.totals));
   const sessions = reports.every((r) => r.sessions !== undefined)
-    ? reports.reduce((sum, r) => sum + (r.sessions ?? 0), 0)
+    ? reports.reduce((n, r) => n + (r.sessions ?? 0), 0)
     : undefined;
+  const idle = idleAgents(reports);
   const lines = trends(reports, dates.length, showTokens).filter(
-    ([, v]) => showTokens || v.some((n) => n > 0) || total.priced === "reported",
+    ([id, v]) =>
+      !idle.has(id) && (showTokens || v.some((n) => n > 0) || total.priced === "reported"),
   );
-  const rows = reports.flatMap((r) => r.rows);
-  const amount = (f: Figures) =>
-    showTokens ? Number(tokens(f)) : Number(f.reportedCostMicros) + Number(f.estimatedCostMicros);
-  const max = Math.max(1, ...rows.map(amount));
+  const amount = (n: number) => axis(n, showTokens);
   return (
-    <>
-      <article>
-        <small>
+    <div className={columns}>
+      <article className={mainColumn}>
+        <div className="text-small text-muted">
           {showTokens
             ? "Tokens processed"
             : total.priced === "reported"
@@ -290,74 +238,70 @@ export function UsageCharts({
               : total.priced === "mixed"
                 ? "Reported + estimated cost"
                 : "Estimated API cost"}
-        </small>
-        <div className="text-[28px] font-semibold tracking-tight">{value(total, showTokens)}</div>
+        </div>
+        <div className="text-[calc(34px*var(--ui-scale))] leading-tight font-semibold tracking-tight">
+          {value(total, showTokens)}
+        </div>
         {sessions !== undefined && (
-          <small>
-            {sessions.toLocaleString()} {sessions === 1 ? "session" : "sessions"}
-          </small>
+          <div className="text-small text-muted">{counted(sessions, "session")}</div>
         )}
-        {lines.length > 0 && <Graph lines={lines} dates={dates} showTokens={showTokens} />}
+        {lines.length > 0 && (
+          <UsageGraph
+            name={showTokens ? "Tokens by agent" : "Cost by agent"}
+            lines={lines}
+            dates={dates}
+            amount={amount}
+          />
+        )}
+        <ul className="mt-4 grid grid-cols-1 gap-3">
+          {lines
+            .map(([id, row]) => ({ id, size: sum(row) }))
+            .sort((a, b) => b.size - a.size)
+            .map(({ id, size }) => (
+              <li key={id} className="flex items-center gap-2.5">
+                <LineMark agent={id} />
+                <AgentMark agent={id} />
+                <span className="min-w-0 flex-1 truncate">{agentName(id)}</span>
+                <span className="font-medium">
+                  {showTokens ? amount(size) : dollars(BigInt(Math.round(size * 1e6)))}
+                </span>
+              </li>
+            ))}
+          {idle.size > 0 && (
+            <li className="text-small text-muted">{counted(idle.size, "agent")} without use</li>
+          )}
+        </ul>
         {reports.some((r) => !r.trend && r.totals.turns > 0) && (
-          <small>Some connections did not report history.</small>
+          <p className="mt-3 text-small text-muted">Some connections did not report history.</p>
         )}
       </article>
       <Totals total={total} />
-      <div className="usage-lower">
-        <TokenMix total={total} />
-        <article>
-          <div className="flex items-center justify-between">
-            <h3>Breakdown</h3>
-            <Select
-              aria-label="Breakdown"
-              className="w-auto"
-              value={by}
-              onValueChange={group}
-              items={[
-                { value: "model", label: "Model" },
-                { value: "project", label: "Project" },
-                { value: "session", label: "Session" },
-              ]}
-            />
-          </div>
-          <div className="max-h-64 overflow-auto">
-            {rows.map((row, i) => {
-              const name =
-                "model" in row
-                  ? (row.model ?? "Default")
-                  : "project" in row
-                    ? projectLabel(row)
-                    : row.title || "Untitled session";
-              return (
-                <div key={JSON.stringify([name, i])}>
-                  <div className="usage-entry">
-                    <span className="flex min-w-0 max-w-3/4 items-center gap-2">
-                      {"agent" in row && <AgentMark agent={row.agent} />}
-                      <span className="truncate" title={name}>
-                        {name}
-                      </span>
-                    </span>
-                    {value(row, showTokens)}
-                  </div>
-                  <div className="usage-track">
-                    <span
-                      style={{
-                        width: (amount(row) / max) * 100 + "%",
-                        background:
-                          "agent" in row
-                            ? agentColor(row.agent)
-                            : shares.length === 1
-                              ? agentColor(shares[0]!.id)
-                              : undefined,
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </article>
+      <TokenMix total={total} />
+      <Breakdown reports={reports} showTokens={showTokens} by={by} group={group} />
+    </div>
+  );
+}
+
+function Blank({ className }: { className: string }) {
+  return <div className={cx("rounded-row bg-fill", className)} />;
+}
+
+/** Takes the room the charts will take, so that nothing moves when they come. */
+export function UsageChartsPending() {
+  return (
+    <div aria-hidden className={columns}>
+      <div className={mainColumn}>
+        <Blank className="h-20 w-40" />
+        <Blank className="mt-6 mb-9 h-56" />
+        <Blank className="mt-4 h-5" />
       </div>
-    </>
+      <div className={totalsLook}>
+        {[0, 1, 2, 3, 4].map((i) => (
+          <Blank key={i} className="h-13" />
+        ))}
+      </div>
+      <Blank className="h-36" />
+      <Blank className="h-32" />
+    </div>
   );
 }

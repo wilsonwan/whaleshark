@@ -3,6 +3,7 @@ import { CircleDollarSign } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSourceState, type MachineSettings, type SessionSource } from "../sessions";
 import { Dialog } from "../ui/Dialog";
+import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/SearchSelect";
 import { range } from "./dashboard";
 import { machineSettings, PriceOverrides } from "./PriceOverrides";
@@ -81,11 +82,7 @@ export function PriceDialog({ machines }: { machines: readonly PriceMachine[] })
     <Dialog
       size="large"
       title="Price overrides"
-      trigger={
-        <button aria-label="Price overrides" className="usage-action">
-          <CircleDollarSign size={15} />
-        </button>
-      }
+      trigger={<IconButton label="Price overrides" icon={<CircleDollarSign />} />}
     >
       <PriceEditor machines={machines} />
     </Dialog>

@@ -1,10 +1,14 @@
-import { Eye, EyeOff, ChevronRight } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
+import type { LimitWindow } from "@whaleshark/protocol";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
+import { cx } from "../ui/classes";
+import { Bar } from "./Bar";
 import { duration, usable } from "./LimitStop";
-import { agentColor, agentName, planName, windowName, type Plan } from "./dashboard";
+import "./workspace.css";
+import { agentName, planName, windowName, type Plan } from "./dashboard";
 import { isLow, leftOf } from "./tightest";
 const date = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
@@ -58,6 +62,7 @@ function creditLabel(kind: Credit["kind"], count: number) {
     (count === 1 ? "" : "s")
   );
 }
+const entryLook = "mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1";
 type Spend = (plan: Plan, handle?: string) => Promise<string>;
 function ResetAction({
   plan,
@@ -82,9 +87,9 @@ function ResetAction({
   return (
     <Dialog
       trigger={
-        <button className="usage-action" aria-label={label} disabled={!plan.current || blocked}>
+        <Button size="small" aria-label={label} disabled={!plan.current || blocked}>
           Reset
-        </button>
+        </Button>
       }
       title={title}
       description={
@@ -205,94 +210,184 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
   const available = credits(plan, now);
   const blocked = pending || attempt === plan.at || !limits.account;
   const chosen = available.some((c) => c.handle);
+  const resets = limits.windows.filter((w) => usable(w.resetsAt));
   return (
-    <article className="usage-detail">
+    <article className="border-t border-line pt-6">
       <div className="flex flex-wrap items-center gap-2">
         <AgentMark agent={agent} />
-        <strong>{agentName(agent)}</strong>
-        <small
-          className="capitalize"
-          title={
-            agent === "copilot" && limits.plan ? "Estimated from monthly AI credits" : undefined
-          }
-        >
-          {planName(agent, limits.plan)}
-        </small>
-        <small className="ml-auto">{plan.names.join(", ")}</small>
+        <h2 className="text-title">{agentName(agent)}</h2>
+        <PlanName plan={plan} />
+        <span className="text-small text-muted @xl:ml-auto">{plan.names.join(", ")}</span>
       </div>
       {account && <AccountLabel account={account} />}
-      {limits.windows.some((w) => usable(w.resetsAt)) && (
-        <>
-          <h3>Automatic resets</h3>
-          {limits.windows
-            .filter((w) => usable(w.resetsAt))
-            .map((w) => (
-              <div key={w.id} className="usage-entry">
+      <div className="mt-6 grid grid-cols-1 gap-x-12 gap-y-6 @3xl:grid-cols-2">
+        {resets.length > 0 && (
+          <section className="min-w-0">
+            <h3 className="font-semibold">Automatic resets</h3>
+            {resets.map((w) => (
+              <div key={w.id} className={entryLook}>
                 <span>{windowName(agent, w)}</span>
-                <time>{exact(w.resetsAt)}</time>
+                <time className="text-muted">{exact(w.resetsAt)}</time>
               </div>
             ))}
-        </>
-      )}
-      {available.length > 0 && (
-        <>
-          <h3>Reset credits</h3>
-          {available.map(({ kind, count, batches, handle }) => (
-            <div key={kind} className="usage-entry usage-credit">
-              <span>{creditLabel(kind, count)}</span>
-              {batches.map(
-                ([expiry, n]) =>
-                  usable(expiry) && (
-                    <small key={expiry}>
-                      {batches.length > 1 ? n + " × " : ""}Expires in {duration(expiry - now)} ·{" "}
-                      {exact(expiry)}
-                    </small>
-                  ),
-              )}
-              {plan.reading.entry.spendReset && handle && (
+          </section>
+        )}
+        {available.length > 0 && (
+          <section className="min-w-0">
+            <h3 className="font-semibold">Reset credits</h3>
+            {available.map(({ kind, count, batches, handle }) => (
+              <div key={kind} className="usage-credit mt-3">
+                <span>{creditLabel(kind, count)}</span>
+                {batches.map(
+                  ([expiry, n]) =>
+                    usable(expiry) && (
+                      <small key={expiry} className="text-small text-muted">
+                        {batches.length > 1 ? n + " × " : ""}Expires in {duration(expiry - now)} ·{" "}
+                        {exact(expiry)}
+                      </small>
+                    ),
+                )}
+                {plan.reading.entry.spendReset && handle && (
+                  <ResetAction
+                    plan={plan}
+                    title={"Use a " + creditName(kind) + " reset?"}
+                    label={"Reset with a " + creditName(kind) + " reset"}
+                    kind={creditName(kind)}
+                    onSpend={(target) => spend(target, handle)}
+                    blocked={blocked}
+                  >
+                    <div>
+                      {creditName(kind, true)} resets {count} → {count - 1}
+                    </div>
+                  </ResetAction>
+                )}
+              </div>
+            ))}
+            {plan.reading.entry.spendReset && !chosen && (
+              <div className="mt-3">
                 <ResetAction
                   plan={plan}
-                  title={"Use a " + creditName(kind) + " reset?"}
-                  label={"Reset with a " + creditName(kind) + " reset"}
-                  kind={creditName(kind)}
-                  onSpend={(target) => spend(target, handle)}
-                  blocked={blocked}
+                  title={"Reset " + agentName(agent) + " limits?"}
+                  onSpend={spend}
+                  blocked={blocked || !limits.banked}
                 >
+                  {limits.windows
+                    .filter((w) => w.percentUsed !== null)
+                    .map((w) => (
+                      <div key={w.id}>
+                        {windowName(agent, w)} · {Math.round((100 - w.percentUsed!) * 10) / 10}% →
+                        100% left
+                      </div>
+                    ))}
                   <div>
-                    {creditName(kind, true)} resets {count} → {count - 1}
+                    Credits {limits.banked} → {(limits.banked ?? 1) - 1}
                   </div>
                 </ResetAction>
-              )}
-            </div>
-          ))}
-          {plan.reading.entry.spendReset && !chosen && (
-            <div className="usage-entry">
-              <ResetAction
-                plan={plan}
-                title={"Reset " + agentName(agent) + " limits?"}
-                onSpend={spend}
-                blocked={blocked || !limits.banked}
-              >
-                {limits.windows
-                  .filter((w) => w.percentUsed !== null)
-                  .map((w) => (
-                    <div key={w.id}>
-                      {windowName(agent, w)} · {Math.round((100 - w.percentUsed!) * 10) / 10}% →
-                      100% left
-                    </div>
-                  ))}
-                <div>
-                  Credits {limits.banked} → {(limits.banked ?? 1) - 1}
-                </div>
-              </ResetAction>
-            </div>
-          )}
-        </>
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+      {(pending || notice) && (
+        <p role="status" className="mt-4 text-small text-muted">
+          {pending ? "Reset pending…" : notice}
+        </p>
       )}
-      {(pending || notice) && <small role="status">{pending ? "Reset pending…" : notice}</small>}
     </article>
   );
 }
+
+function PlanName({ plan: { agent, limits } }: { plan: Plan }) {
+  return (
+    <span
+      className="text-small text-muted capitalize"
+      title={agent === "copilot" && limits.plan ? "Estimated from monthly AI credits" : undefined}
+    >
+      {planName(agent, limits.plan)}
+    </span>
+  );
+}
+
+function WindowLeft({
+  agent,
+  window: w,
+  now,
+}: {
+  agent: string;
+  window: LimitWindow;
+  now: number;
+}) {
+  const left = leftOf(w);
+  return (
+    <span className="block">
+      <span className="flex flex-wrap items-center gap-2">
+        <span>{windowName(agent, w)}</span>
+        <span className="ml-auto text-small text-muted" title={exact(w.resetsAt)}>
+          {usable(w.resetsAt) && w.resetsAt > now ? "↻ " + duration(w.resetsAt - now) : null}
+        </span>
+        {left !== null && (
+          <span className={cx("font-medium", isLow(left) && "text-appr-badge-fg")}>
+            {left}% left
+          </span>
+        )}
+      </span>
+      {left !== null && <Bar share={left / 100} agent={agent} />}
+    </span>
+  );
+}
+
+function PlanCard({
+  plan,
+  now,
+  chosen,
+  onChoose,
+}: {
+  plan: Plan;
+  now: number;
+  chosen: boolean;
+  onChoose: () => void;
+}) {
+  const { agent, limits } = plan;
+  const groups = credits(plan, now);
+  const balance = groups.reduce((sum, c) => sum + c.count, 0);
+  return (
+    <button
+      type="button"
+      aria-pressed={chosen}
+      onClick={onChoose}
+      className={cx(
+        "flex min-w-0 flex-col gap-3.5 rounded-card border p-4 text-left transition-colors",
+        chosen ? "border-line-strong bg-fill" : "border-line hover:bg-hover",
+      )}
+    >
+      <span className="flex items-center gap-2">
+        <AgentMark agent={agent} />
+        <strong className="font-semibold">{agentName(agent)}</strong>
+        <PlanName plan={plan} />
+      </span>
+      {limits.windows.map((w) => (
+        <WindowLeft key={w.id} agent={agent} window={w} now={now} />
+      ))}
+      <span className="mt-auto flex flex-wrap items-end justify-between gap-2 text-small text-muted">
+        <span>{plan.names.join(", ")}</span>
+        {!plan.current ? (
+          <span>Previous reading</span>
+        ) : balance > 0 ? (
+          <span className="ml-auto flex flex-wrap justify-end gap-x-3">
+            {groups.map(({ kind, count }) => (
+              <span key={kind}>{creditLabel(kind, count)}</span>
+            ))}
+          </span>
+        ) : !limits.credits && !!limits.banked ? (
+          <span>{creditLabel("full", limits.banked)}</span>
+        ) : null}
+      </span>
+    </button>
+  );
+}
+
+const plansLook = "grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-3";
+
 export function AccountPlans({
   plans,
   now,
@@ -306,88 +401,30 @@ export function AccountPlans({
   const chosen = plans.find((p) => p.key === key) ?? plans[0];
   if (!chosen) return null;
   return (
-    <>
-      <div className="usage-plans">
-        {plans.map((plan) => {
-          const { agent, limits } = plan;
-          const groups = credits(plan, now);
-          const balance = groups.reduce((sum, c) => sum + c.count, 0);
-          return (
-            <div key={plan.key} className="relative flex min-w-0">
-              <button
-                aria-pressed={plan === chosen}
-                onClick={() => select(plan.key)}
-                className="usage-plan w-full"
-              >
-                <span className="flex items-center gap-2">
-                  <AgentMark agent={agent} />
-                  <strong>{agentName(agent)}</strong>
-                  <small
-                    className="capitalize"
-                    title={
-                      agent === "copilot" && limits.plan
-                        ? "Estimated from monthly AI credits"
-                        : undefined
-                    }
-                  >
-                    {planName(agent, limits.plan)}
-                  </small>
-                  <ChevronRight size={14} className="ml-auto" />
-                </span>
-                {limits.windows.map((w) => {
-                  const left = leftOf(w);
-                  return (
-                    <span key={w.id} className="mt-3 block">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span>{windowName(agent, w)}</span>
-                        <small className="ml-auto" title={exact(w.resetsAt)}>
-                          {usable(w.resetsAt) && w.resetsAt > now
-                            ? "↻ " + duration(w.resetsAt - now)
-                            : null}
-                        </small>
-                        {left !== null && (
-                          <span
-                            style={{
-                              color: isLow(left) ? "var(--status-appr-badge-fg)" : undefined,
-                            }}
-                          >
-                            {left}% left
-                          </span>
-                        )}
-                      </span>
-                      {left !== null && (
-                        <span className="usage-track">
-                          <span
-                            style={{
-                              width: left + "%",
-                              background: agentColor(agent),
-                            }}
-                          />
-                        </span>
-                      )}
-                    </span>
-                  );
-                })}
-                <span className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-3">
-                  <small>{plan.names.join(", ")}</small>
-                  {!plan.current ? (
-                    <small>Previous reading</small>
-                  ) : balance > 0 ? (
-                    <small className="ml-auto flex flex-wrap justify-end gap-x-3">
-                      {groups.map(({ kind, count }) => (
-                        <span key={kind}>{creditLabel(kind, count)}</span>
-                      ))}
-                    </small>
-                  ) : !limits.credits && !!limits.banked ? (
-                    <small>{creditLabel("full", limits.banked)}</small>
-                  ) : null}
-                </span>
-              </button>
-            </div>
-          );
-        })}
+    <div className="grid grid-cols-1 gap-6">
+      <div className={plansLook}>
+        {plans.map((plan) => (
+          <PlanCard
+            key={plan.key}
+            plan={plan}
+            now={now}
+            chosen={plan === chosen}
+            onChoose={() => select(plan.key)}
+          />
+        ))}
       </div>
       <AccountDetail key={chosen.key} plan={chosen} now={now} onSpend={onSpend} />
-    </>
+    </div>
+  );
+}
+
+/** Takes the room the first accounts will take, so that nothing moves when they come. */
+export function AccountPlansPending() {
+  return (
+    <div aria-hidden className={plansLook}>
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="h-52 rounded-card bg-fill" />
+      ))}
+    </div>
   );
 }
