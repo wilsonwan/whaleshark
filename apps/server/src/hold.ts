@@ -1,0 +1,118 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { join } from "node:path";
+import type { Readable } from "node:stream";
+import { setTimeout } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { ClientConnection } from "@whaleshark/protocol";
+import { serverApp } from "./app.ts";
+import { errorLine } from "./attach.ts";
+import { exitCode } from "./exit.ts";
+import { resolveDataDir, socketPathFor } from "./paths.ts";
+
+const answerMs = 5_000;
+
+export interface HoldTimes {
+  checkMs: number;
+  /** How long after the last sign of an agent at work the hold ends. */
+  idleMs: number;
+}
+
+export const holdTimes: HoldTimes = { checkMs: 5_000, idleMs: 60_000 };
+
+/** Whether an agent works on the server. False as well when no server answers. */
+export async function agentWorks(socketPath: string): Promise<boolean> {
+  const socket = connect(socketPath);
+  const client = new ClientConnection({
+    app: { name: "whaleshark-hold", version: serverApp.version },
+    write: (bytes) => {
+      if (!socket.destroyed) socket.write(bytes);
+    },
+    close: () => socket.destroy(),
+  });
+  socket.on("data", (chunk: Buffer) => client.receive(chunk));
+  socket.on("error", () => {});
+  socket.on("close", () => client.streamClosed());
+  const limit = AbortSignal.timeout(answerMs);
+  limit.addEventListener("abort", () => client.close(), { once: true });
+  client.open();
+  try {
+    await client.ready;
+    const { entities } = await client.call("directory.subscribe", {});
+    return entities.some((entity) => entity.kind === "session" && entity.data.state === "working");
+  } catch {
+    return false;
+  } finally {
+    client.close();
+    socket.destroy();
+  }
+}
+
+/** The newest hold names itself in a file, and an older one ends when it reads another name. */
+export function claimHold(dataDir: string) {
+  const path = join(dataDir, "hold");
+  const name = `${process.pid}-${randomBytes(8).toString("hex")}`;
+  const made = `${path}.${name}`;
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  writeFileSync(made, name, { mode: 0o600 });
+  renameSync(made, path);
+  const held = () => {
+    try {
+      return readFileSync(path, "utf8") === name;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    held,
+    release: () => {
+      if (held()) rmSync(path, { force: true });
+    },
+  };
+}
+
+/** Resolves once `input` has ended and no agent has worked for `idleMs`, or a newer hold began. */
+export async function hold(
+  dataDir: string,
+  input: Readable,
+  works: () => Promise<boolean>,
+  { checkMs, idleMs }: HoldTimes = holdTimes,
+): Promise<void> {
+  const claim = claimHold(dataDir);
+  let open = true;
+  const ended = () => {
+    open = false;
+  };
+  input.once("end", ended);
+  input.once("error", ended);
+  input.once("close", ended);
+  input.resume();
+  let needed = performance.now();
+  while (claim.held()) {
+    if (open || (await works())) needed = performance.now();
+    else if (performance.now() - needed >= idleMs) break;
+    await setTimeout(checkMs);
+  }
+  claim.release();
+}
+
+export async function runHold(args: readonly string[]): Promise<void> {
+  let given: string | undefined;
+  try {
+    given = parseArgs({ args: [...args], options: { "data-dir": { type: "string" } }, strict: true })
+      .values["data-dir"];
+  } catch (error) {
+    process.stderr.write(
+      errorLine(`hold: ${(error as Error).message} (usage: hold [--data-dir <path>])`),
+    );
+    process.exitCode = exitCode.usage;
+    return;
+  }
+  // The session that started it may hang up, and it goes on until no agent works.
+  process.on("SIGHUP", () => {});
+  const dataDir = resolveDataDir(given);
+  const socketPath = socketPathFor(dataDir);
+  await hold(dataDir, process.stdin, () => agentWorks(socketPath));
+  process.exit(0);
+}

@@ -1,5 +1,6 @@
 import { connect, type Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
+import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { exitCode } from "./exit.ts";
 import { maxSocketPathBytes, resolveDataDir, socketPathFor } from "./paths.ts";
@@ -77,14 +78,27 @@ export function relay(socket: Socket, input: Readable, output: Writable): Promis
   });
 }
 
-type ParsedArgs = { dataDir: string | undefined } | { error: string };
+type ParsedArgs = { dataDir: string | undefined; wait: boolean } | { error: string };
+
+/** How long `--wait` gives a server that is starting to open its socket. */
+export const attachWaitMs = 8_000;
+const attachRetryMs = 200;
+
+export async function connectWaiting(path: string, waitMs: number): Promise<Connection> {
+  const until = performance.now() + waitMs;
+  for (;;) {
+    const connection = await connectSocket(path);
+    if (connection.kind !== "not-running" || performance.now() >= until) return connection;
+    await setTimeout(attachRetryMs);
+  }
+}
 
 function parseAttachArgs(args: readonly string[]): ParsedArgs {
-  let values: { "data-dir"?: string };
+  let values: { "data-dir"?: string; wait?: boolean };
   try {
     ({ values } = parseArgs({
       args: [...args],
-      options: { "data-dir": { type: "string" } },
+      options: { "data-dir": { type: "string" }, wait: { type: "boolean" } },
       strict: true,
       allowPositionals: false,
     }));
@@ -93,7 +107,7 @@ function parseAttachArgs(args: readonly string[]): ParsedArgs {
   }
   const dataDir = values["data-dir"];
   if (dataDir === "") return { error: "The option --data-dir needs a path." };
-  return { dataDir };
+  return { dataDir, wait: values.wait ?? false };
 }
 
 export async function runAttach(args: readonly string[]): Promise<void> {
@@ -113,7 +127,10 @@ export async function runAttach(args: readonly string[]): Promise<void> {
     process.exitCode = exitCode.usage;
     return;
   }
-  const connection = await connectSocket(socketPathFor(resolveDataDir(parsed.dataDir)));
+  const connection = await connectWaiting(
+    socketPathFor(resolveDataDir(parsed.dataDir)),
+    parsed.wait ? attachWaitMs : 0,
+  );
   process.stdout.write(statusLine(connection));
   if (connection.kind !== "ok") {
     process.exitCode = connection.kind === "not-running" ? exitCode.notRunning : exitCode.unusable;

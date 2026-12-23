@@ -22,6 +22,9 @@ Commands:
   uninstall                   Stop the user service and remove it.
   status [--data-dir <path>]  Report the user service and whether a server answers.
   attach [--data-dir <path>]  Join standard input and output to the server's socket.
+                              With --wait, give a server that starts time to open it.
+  hold [--data-dir <path>]    Run until standard input ends and no agent works. The Windows
+                              app keeps its Linux system open with it.
   pair [--data-dir <path>] <id>
                               Ask to let a phone in. A one-time key runs it over SSH.
   rollback [--dry-run] [--json]
