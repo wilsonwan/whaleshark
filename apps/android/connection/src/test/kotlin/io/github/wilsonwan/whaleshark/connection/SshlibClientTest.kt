@@ -2,11 +2,15 @@ package io.github.wilsonwan.whaleshark.connection
 
 import java.io.IOException
 import java.net.ConnectException
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NoRouteToHostException
 import java.net.ServerSocket
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.net.StandardSocketOptions
 import java.net.UnknownHostException
+import java.nio.channels.SocketChannel
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import kotlin.random.Random
@@ -232,6 +236,17 @@ class SshlibClientTest {
     @Test
     fun theSntrupHybridKeyExchangeIsUsedWhenItIsAllTheServerOffers() =
         assertKeyExchange(BuiltinDHFactories.sntrup761x25519, "sntrup761x25519-sha512")
+
+    @Test
+    fun aSmallRequestDoesNotWaitForTheAnswerToTheOneBefore() {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            SocketChannel.open().use { channel ->
+                channel.connectAtOnce(InetSocketAddress(server.inetAddress, server.localPort))
+                assertTrue(channel.isConnected)
+                assertTrue(channel.getOption(StandardSocketOptions.TCP_NODELAY))
+            }
+        }
+    }
 
     @Test
     fun aClosedPortIsRefused() = runBlocking {

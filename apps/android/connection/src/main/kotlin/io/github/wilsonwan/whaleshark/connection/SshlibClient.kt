@@ -6,6 +6,7 @@ import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NoRouteToHostException
+import java.net.StandardSocketOptions
 import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
@@ -110,6 +111,12 @@ internal fun unreachableKind(failure: IOException): UnreachableKind =
         else -> UnreachableKind.Unreachable
     }
 
+/** By default, TCP holds a small write back until the one before it is acknowledged. */
+internal fun SocketChannel.connectAtOnce(address: InetSocketAddress) {
+    setOption(StandardSocketOptions.TCP_NODELAY, true)
+    connect(address)
+}
+
 private class SocketNotOpened(val kind: UnreachableKind) : Exception(kind.name)
 
 private class SocketTransport(private val channel: SocketChannel) : Transport {
@@ -183,7 +190,7 @@ private class SocketTransport(private val channel: SocketChannel) : Transport {
                     runInterruptible(Dispatchers.IO) {
                         SocketChannel.open().also {
                             opened = it
-                            it.connect(InetSocketAddress(host, address.port))
+                            it.connectAtOnce(InetSocketAddress(host, address.port))
                         }
                     }
                     return SocketTransport(checkNotNull(opened))
