@@ -52,8 +52,8 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: node scripts/check-doc-links.ts
-  test-server-1:
-    name: "Tests: server 1 of 3"
+  test-1:
+    name: "Tests: 1 of 6"
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
@@ -63,16 +63,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
-      - run: pnpm test --area=server --shard=1/3
+      - run: pnpm test --shard=1/6
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: failed-records-server-1
+          name: failed-records-tests-1
           path: dist/failed-records
           retention-days: 7
           if-no-files-found: ignore
-  test-server-2:
-    name: "Tests: server 2 of 3"
+  test-2:
+    name: "Tests: 2 of 6"
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
@@ -82,16 +82,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
-      - run: pnpm test --area=server --shard=2/3
+      - run: pnpm test --shard=2/6
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: failed-records-server-2
+          name: failed-records-tests-2
           path: dist/failed-records
           retention-days: 7
           if-no-files-found: ignore
-  test-server-3:
-    name: "Tests: server 3 of 3"
+  test-3:
+    name: "Tests: 3 of 6"
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
@@ -101,16 +101,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
-      - run: pnpm test --area=server --shard=3/3
+      - run: pnpm test --shard=3/6
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: failed-records-server-3
+          name: failed-records-tests-3
           path: dist/failed-records
           retention-days: 7
           if-no-files-found: ignore
-  test-web:
-    name: "Tests: web"
+  test-4:
+    name: "Tests: 4 of 6"
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
@@ -120,23 +120,49 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
-      - run: pnpm test --area=web
-  test-rest:
-    name: "Tests: desktop, scripts and packages"
-    needs: changes
-    if: needs.changes.outputs.test == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/install
-      - run: pnpm test --area=rest
+      - run: pnpm test --shard=4/6
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: failed-records-rest
+          name: failed-records-tests-4
+          path: dist/failed-records
+          retention-days: 7
+          if-no-files-found: ignore
+  test-5:
+    name: "Tests: 5 of 6"
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - run: pnpm test --shard=5/6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failed-records-tests-5
+          path: dist/failed-records
+          retention-days: 7
+          if-no-files-found: ignore
+  test-6:
+    name: "Tests: 6 of 6"
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - run: pnpm test --shard=6/6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failed-records-tests-6
           path: dist/failed-records
           retention-days: 7
           if-no-files-found: ignore
@@ -514,11 +540,12 @@ jobs:
       [
         changes,
         links,
-        test-server-1,
-        test-server-2,
-        test-server-3,
-        test-web,
-        test-rest,
+        test-1,
+        test-2,
+        test-3,
+        test-4,
+        test-5,
+        test-6,
         windows,
         wsl-servers,
         wsl,
