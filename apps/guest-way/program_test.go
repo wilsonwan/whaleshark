@@ -208,14 +208,20 @@ func inThisProcess(t *testing.T, net *tailnet) (*running, *way) {
 	orders, input := io.Pipe()
 	answers, output := io.Pipe()
 	speaker := &speaker{to: output, unread: edition.unread, lost: func() {}}
-	end := func(reason why) { t.Errorf("it ended: %s", reason) }
+	ran := make(chan struct{})
+	end := func(reason why) {
+		select {
+		case <-ran:
+		default:
+			t.Errorf("it ended: %s", reason)
+		}
+	}
 	w := &way{
 		edition: edition, folder: folder, speaker: speaker, end: end, orders: make(chan order), done: make(chan func()),
 	}
 	w.visitors = newVisitors(speaker, func() { end(brokenRule) })
 	p := newRunning(t, input)
 	go p.read(answers)
-	ran := make(chan struct{})
 	go func() {
 		w.run(orders)
 		close(ran)
