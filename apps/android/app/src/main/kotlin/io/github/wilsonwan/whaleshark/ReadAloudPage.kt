@@ -224,7 +224,7 @@ private fun ComputerRow(
                     it.name,
                     when {
                         it.connected() != null -> null
-                        loads(it.sessions?.link?.state?.value) -> CONNECTING
+                        loads(it.state()) -> CONNECTING
                         else -> "Not connected"
                     },
                 )
