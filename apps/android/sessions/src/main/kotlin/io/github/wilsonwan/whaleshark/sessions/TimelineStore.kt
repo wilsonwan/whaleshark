@@ -2,6 +2,9 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.BackOff
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.AppErrors
+import io.github.wilsonwan.whaleshark.protocol.AppOperation
+import io.github.wilsonwan.whaleshark.protocol.AppWork
 import io.github.wilsonwan.whaleshark.protocol.Cursor
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
@@ -196,6 +199,8 @@ internal constructor(
     private var connection: MachineState.Connected? = null
     private var subscription: Job? = null
     private var page: Job? = null
+    /** Runs while the person sees nothing of the session yet. */
+    private var opening: AppWork? = null
     private var subscribed = false
     private var awaitingReply = false
     private var pageBoundary: Long? = null
@@ -238,6 +243,7 @@ internal constructor(
 
     internal fun connect(next: MachineState.Connected?) {
         if (connection === next || left || mode == Mode.CLOSED) return
+        opening?.end(AppErrors.CONNECTION_LOST)
         cancelWork()
         connection = next
         subscribed = false
@@ -254,6 +260,8 @@ internal constructor(
     private fun cancelSubscription() {
         subscription?.cancel()
         subscription = null
+        opening?.cancel()
+        opening = null
         awaitingReply = false
         clearEvents()
     }
@@ -285,6 +293,8 @@ internal constructor(
         if (subscription != null) return
         if (owner.cancelRelease(session) === connection) subscribed = true
         mutable.value = mutable.value.copy(current = false)
+        if (mutable.value.cursor == null && mutable.value.items.isEmpty())
+            opening = client.measure(AppOperation.OPEN_SESSION, session)
         subscription =
             owner.scope.launch(start = CoroutineStart.LAZY) {
                 while (isActive && connection === client.online && connection != null) {
@@ -296,12 +306,14 @@ internal constructor(
                                 session,
                                 mutable.value.cursor,
                                 owner.readsWhole(connection),
-                            )
+                            ),
+                            work = opening,
                         )
                     if (!isActive || connection !== client.online) return@launch
                     awaitingReply = false
                     when (reply) {
                         is Failure -> {
+                            opening = null
                             clearEvents()
                             if (
                                 reply.code == ErrorCodes.NOT_FOUND ||
@@ -337,6 +349,8 @@ internal constructor(
                                         current = mode == Mode.FOLLOWING,
                                         problem = mutable.value.pageFailure,
                                     )
+                                opening?.end()
+                                opening = null
                                 subscription = null
                                 return@launch
                             }

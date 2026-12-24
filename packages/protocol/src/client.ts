@@ -170,6 +170,8 @@ export const maxUploadTransfer = 2_147_483_647;
 export interface CallOptions {
   /** Aborting it drops the call: it rejects at once with the signal's reason, and its reply is ignored. */
   signal?: AbortSignal;
+  /** The work this call is a part of, as `formatTrace` writes it. */
+  trace?: string;
 }
 
 interface PendingCall {
@@ -306,7 +308,7 @@ export class ClientConnection {
   ): Promise<Result<M>> {
     if (!this.#opened) return Promise.reject(new Error("Open the connection before calling"));
     if (this.#end) return Promise.reject(new CallError({ kind: "ended", end: this.#end }));
-    const { signal } = options;
+    const { signal, trace } = options;
     if (signal?.aborted) return Promise.reject(signal.reason);
     const id = this.#nextId++;
     return new Promise<Result<M>>((resolve, reject) => {
@@ -337,7 +339,14 @@ export class ClientConnection {
           const bytes = encodeMessage({ type: "request", id, method, params: parsed.data });
           if (bytes.length > maxBrowserMessageBytes) throw new BrowserReadError();
           this.#write(bytes);
-        } else this.#send({ type: "request", id, method, params });
+        } else
+          this.#send({
+            type: "request",
+            id,
+            method,
+            params,
+            ...(trace !== undefined && { trace }),
+          });
       } catch (error) {
         this.#pending.delete(id);
         release();

@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
+import { formatTrace } from "@whaleshark/protocol";
 import { osReason } from "../exit.ts";
 import { hubChanged } from "../record/hub.ts";
+import { record } from "../record/index.ts";
 import type { SessionClock } from "../timeline.ts";
 import { openLineToHub, telling, type NoLine, type startSsh, type Way } from "./courier.ts";
 import { maxCalls } from "./mcp-counter.ts";
@@ -58,6 +60,7 @@ export class HubLine {
   #idle: unknown;
   #last = 0;
   #told: HubServer[] | undefined;
+  #takesTraces = false;
 
   constructor(options: HubLineOptions) {
     this.#options = options;
@@ -96,7 +99,9 @@ export class HubLine {
     this.#end("new");
   }
 
-  async ask(request: HubQuestion, signal: AbortSignal): Promise<Outcome> {
+  async ask(asked: HubQuestion, signal: AbortSignal): Promise<Outcome> {
+    const { link } = record;
+    const request = asked.do === "call" && link ? { ...asked, trace: formatTrace(link) } : asked;
     const bytes = Buffer.byteLength(JSON.stringify({ ...request, id: 0x7fff_ffff }));
     if (bytes > maxRequestBytes)
       return { failure: `The hub takes at most ${maxRequestBytes / 1024} KiB in one call.` };
@@ -137,7 +142,12 @@ export class HubLine {
       if (!question) return;
       question.id = this.#last = (this.#last + 1) % 0x7fff_ffff;
       this.#running.set(question.id, question);
-      this.#send({ ...question.request, id: question.id });
+      const { request, id } = question;
+      this.#send(
+        request.do === "call" && !this.#takesTraces
+          ? { ...request, id, trace: undefined }
+          : { ...request, id },
+      );
     }
   }
 
@@ -226,6 +236,7 @@ export class HubLine {
 
   #take(reply: HubReply): void {
     if (reply.is === "servers") {
+      this.#takesTraces = reply.traces === true;
       if (isDeepStrictEqual(reply.servers, this.#told)) return;
       this.#told = reply.servers;
       return this.#options.servers(reply.servers);

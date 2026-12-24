@@ -20,6 +20,10 @@ export interface Node {
 }
 
 const isTurn = ({ operation }: RecordedSpan) => operation === "invoke_agent";
+const isShortInApp = (span: RecordedSpan) =>
+  span.operation.startsWith("app_") &&
+  span.attributes["error.type"] === undefined &&
+  (lengthOf(span) ?? 0) < worthMs;
 const turnId = /^[0-9a-f]{6,16}$/;
 const traceStart = /^[0-9a-f]{17,32}$/;
 const sessionStart = /^(?:session-\d+|[0-9a-f]{8}(?:-[0-9a-f-]{0,27})?)$/;
@@ -46,8 +50,10 @@ export function story(recording: Recording, id: string, now: number): Found {
     const turn = name === "turn_usage" && span ? byId.get(span) : undefined;
     if (turn) turn.attributes = { ...turn.attributes, ...attributes };
   }
-  const node = (span: RecordedSpan): Node => {
-    const children = (childrenOf.get(span.id) ?? []).map(node);
+  const node = (span: RecordedSpan, listed?: ReadonlySet<string>): Node => {
+    const children = (childrenOf.get(span.id) ?? [])
+      .filter((child) => !isTurn(child) || !listed?.has(child.id))
+      .map((child) => node(child, listed));
     return {
       span,
       ms: lengthOf(span) ?? Math.max(0, now - span.start - span.slept),
@@ -78,7 +84,9 @@ export function story(recording: Recording, id: string, now: number): Found {
       return {
         kind: "session",
         id: session,
-        nodes: own.filter((span) => isTurn(span) || !inside(span)).map(node),
+        nodes: own
+          .filter((span) => isTurn(span) || (!inside(span) && !isShortInApp(span)))
+          .map((span) => node(span, members)),
       };
     }
   }
@@ -97,7 +105,8 @@ export function story(recording: Recording, id: string, now: number): Found {
   if (traceStart.test(wanted)) {
     const inTrace = spans.filter(({ trace }) => trace.startsWith(wanted));
     const tops = inTrace.filter(({ parent }) => !parent || !byId.has(parent));
-    if (tops.length > 0) return { kind: "work", id: tops[0]!.id, nodes: tops.map(node) };
+    if (tops.length > 0)
+      return { kind: "work", id: tops[0]!.id, nodes: tops.map((top) => node(top)) };
   }
   return { kind: "none" };
 }

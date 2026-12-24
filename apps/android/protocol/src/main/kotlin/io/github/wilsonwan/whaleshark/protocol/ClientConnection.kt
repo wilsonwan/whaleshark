@@ -204,7 +204,7 @@ class ClientConnection(
      * Sends a request with the next id, from 0, and returns the reply's `result`. Throws a
      * [CallException] with the reply's error, when the connection ends first, or at once when
      * [MAX_WAITING_CALLS] calls already wait. Cancelling drops the waiting call; its reply is
-     * ignored.
+     * ignored. The request carries the trace of a [Traced] in the caller's context.
      */
     suspend fun call(
         method: String,
@@ -220,7 +220,8 @@ class ClientConnection(
                     waiting.size >= MAX_WAITING_CALLS -> CallFailure.TooManyWaiting
                     else -> {
                         val id = nextId++
-                        val request = Request(id, method, params)
+                        val trace = continuation.context[Traced]?.trace
+                        val request = Request(id, method, params, trace)
                         enqueue(encodeMessage(request))
                         waiting[id] = Pending(method, request.secret, continuation)
                         id

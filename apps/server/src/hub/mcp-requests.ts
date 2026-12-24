@@ -22,6 +22,8 @@ const requestSchema = z.discriminatedUnion("do", [
     arguments: z.custom<Record<string, unknown>>(
       (value) => typeof value === "object" && value !== null && !Array.isArray(value),
     ),
+    /** The work of the computer that this is a part of. Only for a hub that said `traces`. */
+    trace: z.string().max(64).optional(),
   }),
   z.strictObject({ do: z.literal("cancel"), id: number }),
   z.strictObject({ do: z.literal("end"), session: number }),

@@ -17,6 +17,7 @@ import {
   methods,
   preamble,
   protocolMajor,
+  readTrace,
   serverFeatures,
   type EventData,
   type EventName,
@@ -359,10 +360,11 @@ export class ServerConnection {
     }
     if (method === "browser.announce" && this.#reader.lastMessageBytes > maxBrowserMessageBytes)
       return this.#replyError(id, browserFailure(errorCode.invalidParams));
+    const trace = readTrace(request.trace);
     const params = methods[method].params.safeParse(request.params ?? {});
     if (!params.success) {
       record
-        .start("call", { "whaleshark.method": method }, { root: true })
+        .start("call", { "whaleshark.method": method }, trace ? { parent: trace } : { root: true })
         .end({ "error.type": errorCode.invalidParams });
       if (method === "browser.announce")
         return this.#replyError(id, browserFailure(errorCode.invalidParams));
@@ -398,6 +400,7 @@ export class ServerConnection {
       subscriptions: () => this.subscriptions,
       transfers: this.#transferPort,
       phone: this.phone,
+      client: this.#client(),
       afterReply: (callback) => afterReply.push(callback),
     };
     const failed = (error?: unknown) => {
@@ -434,7 +437,7 @@ export class ServerConnection {
     const span = record.start(
       "call",
       { "whaleshark.method": method, "whaleshark.app": known("whaleshark.app", this.#app) },
-      { root: true },
+      trace ? { parent: trace, keep: true } : { root: true },
     );
     let result: unknown;
     try {

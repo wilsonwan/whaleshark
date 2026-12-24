@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import { minSecretLength, type McpServer } from "@whaleshark/protocol";
+import { minSecretLength, readTrace, type McpServer } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
 import { osReason } from "../exit.ts";
@@ -9,6 +9,7 @@ import { GivenSecrets } from "../given-secrets.ts";
 import { commandEnvironment, startCommand } from "../mcp/command.ts";
 import type { Resolve } from "../mcp/http.ts";
 import type { McpList } from "../mcp/list.ts";
+import { record } from "../record/index.ts";
 import type { SessionClock } from "../timeline.ts";
 import { HttpSlots } from "../tools/http-transport.ts";
 import { maxPayload, RelayBudget } from "../tools/relay-buffers.ts";
@@ -47,7 +48,7 @@ export interface CounterOptions {
 
 type Asked = Extract<McpRequest, { server: string }>;
 type Reply =
-  | { is: "servers"; servers: Pick<McpServer, "id" | "name" | "status">[] }
+  | { is: "servers"; servers: Pick<McpServer, "id" | "name" | "status">[]; traces: true }
   | { is: "tools" | "result"; id: number; result: Record<string, unknown> }
   | { is: "failed"; id: number; message: string };
 
@@ -212,7 +213,7 @@ class Customer {
     const text = JSON.stringify(list);
     if (text === this.#told) return;
     this.#told = text;
-    void this.#write({ is: "servers", servers: list });
+    void this.#write({ is: "servers", servers: list, traces: true });
   }
 
   #refuse(what: string): void {
@@ -258,7 +259,9 @@ class Customer {
         return;
       }
       if (this.#shared.shares.used(server.id, this.#computer)) this.#shared.used();
-      await open.session.call(request.tool, request.arguments, signal, reply);
+      await record.run(readTrace(request.trace), () =>
+        open.session.call(request.tool, request.arguments, signal, reply),
+      );
     } finally {
       open.running--;
       open.usedAt = this.#shared.clock.now();

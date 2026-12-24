@@ -30,7 +30,8 @@ import type { ConnectionState } from "./server-state";
 function setup({
   random = () => 0,
   drawVisual,
-}: { random?: () => number; drawVisual?: DrawVisual } = {}) {
+  isThroughHub = false,
+}: { random?: () => number; drawVisual?: DrawVisual; isThroughHub?: boolean } = {}) {
   const sockets: FakeSocket[] = [];
   const states: ConnectionState[] = [];
   const events: ServerEvent[] = [];
@@ -47,6 +48,7 @@ function setup({
       return {
         write: (bytes) => socket.write(bytes),
         unsentBytes: () => socket.unsent,
+        isThroughHub,
         close: () => {
           socket.closed = true;
         },
@@ -112,6 +114,7 @@ describe("hello and states", () => {
         "github-repositories",
         "hub",
         "hub-mcp",
+        "record",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",
@@ -843,3 +846,71 @@ test.each(["reload", "switch"])(
     expect(await first).toMatchObject({ outcome: "failure" });
   },
 );
+
+describe("the record of the app's side", () => {
+  const added = (socket: FakeSocket) =>
+    socket
+      .requests()
+      .flatMap(({ method, params }) =>
+        method === "record.add"
+          ? (params as { entries: Record<string, unknown>[] }).entries.map(
+              ({ operation, step, error }) => [operation, step, error].filter(Boolean).join(" "),
+            )
+          : [],
+      );
+
+  test("failed connections are kept, and handed over with the one that worked", async () => {
+    const { last, sockets } = setup();
+    last().events.failed({ code: "ECONNREFUSED", message: "" });
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    last().accept();
+    await vi.advanceTimersByTimeAsync(helloTimeoutMs + 2 * firstWaitMs);
+    expect(sockets).toHaveLength(3);
+    last().hello(protocolMajor, "2.0.0", ["record"]);
+    await settle();
+    expect(added(last())).toEqual([
+      "app_step attach not_running",
+      "app_connect not_running",
+      "app_step attach",
+      "app_step hello timeout",
+      "app_connect timeout",
+      "app_step attach",
+      "app_step hello",
+      "app_connect",
+    ]);
+  });
+
+  test("a connection through the hub says so", async () => {
+    const { last } = setup({ isThroughHub: true });
+    last().hello(protocolMajor, "2.0.0", ["record"]);
+    await settle();
+    const [request] = last().requests();
+    const { entries } = request!.params as { entries: Record<string, unknown>[] };
+    expect(entries.map(({ throughHub }) => throughHub)).toEqual([undefined, undefined, true]);
+  });
+
+  test("a server that takes none is not asked, and a later one gets it", async () => {
+    const { last } = setup();
+    last().hello();
+    await settle();
+    expect(last().requests()).toEqual([]);
+    last().end();
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    last().hello(protocolMajor, "2.0.0", ["record"]);
+    await settle();
+    expect(added(last()).filter((name) => name === "app_connect")).toHaveLength(2);
+  });
+
+  test("a request carries the trace of the page, and nothing else in its place", async () => {
+    const { connection, last } = setup();
+    last().hello();
+    await settle();
+    const trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    void connection.request("ping", {}, { trace });
+    void connection.request("ping", {}, { trace: "zebrafish" });
+    expect(last().requests()).toEqual([
+      expect.objectContaining({ method: "ping", trace }),
+      expect.not.objectContaining({ trace: expect.anything() as unknown }),
+    ]);
+  });
+});

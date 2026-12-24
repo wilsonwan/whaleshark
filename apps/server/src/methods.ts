@@ -68,7 +68,8 @@ import { clientProject, Projects } from "./projects.ts";
 import { ProjectRemovals } from "./project-removal.ts";
 import { RawLog } from "./raw-log.ts";
 import { genAi } from "./record/genai.ts";
-import { known, record } from "./record/index.ts";
+import { known, record, type Attributes } from "./record/index.ts";
+import { recordHandlers } from "./record/handlers.ts";
 import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
@@ -127,6 +128,8 @@ export interface Call {
   transfers: Transfers;
   /** The id of the phone whose connection this is. */
   phone?: string;
+  /** What the record says of the client. */
+  client?: Attributes;
   /** Runs `callback` right after this call's reply is written, and never if it is not. */
   afterReply(callback: () => void): void;
 }
@@ -1164,6 +1167,7 @@ function serverHandlers(
       const agents = join(parts.dataDir, agentRecordsFolder);
       return { ports: await listSessionPorts({ folder: path, agents }) };
     },
+    ...recordHandlers(parts.dataDir),
     "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),

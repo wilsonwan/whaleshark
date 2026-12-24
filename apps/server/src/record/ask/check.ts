@@ -2,6 +2,7 @@ import type { OperationName } from "../operations.ts";
 import {
   counts,
   failures,
+  isConnecting,
   keyOf,
   timings,
   type Failure,
@@ -80,7 +81,9 @@ export function check(recording: Recording, range: Range, before: Range): Check 
     const { operation } = failure.subject;
     const why = alwaysTold.has(operation)
       ? "server"
-      : ownWorkOfAgents.has(operation) || forThePerson.has(failure.error)
+      : ownWorkOfAgents.has(operation) ||
+          isConnecting(failure.subject) ||
+          forThePerson.has(failure.error)
         ? null
         : was === 0
           ? "new"
@@ -103,7 +106,8 @@ function slowerThings(recording: Recording, range: Range, before: Range): Slower
   const found: Slower[] = [];
   for (const [key, { subject, lengths, slowest }] of timings(recording, range)) {
     const was = earlier.get(key)?.lengths;
-    if (!was || lengths.count < fewest.now || was.count < fewest.before) continue;
+    if (isConnecting(subject) || !was || lengths.count < fewest.now || was.count < fewest.before)
+      continue;
     const grew = (part: number, least: number) =>
       lengths.at(part) >= was.at(part) * clearlySlower &&
       lengths.at(part) - was.at(part) >= leastSlowerMs &&

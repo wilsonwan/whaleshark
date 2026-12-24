@@ -22,9 +22,14 @@ data class Hello(val protocol: Long, val features: List<String>, val app: AppInf
 /**
  * [params] is empty when the request has none. A received request's [params] may be any JSON value,
  * as the package reads it; a request this client sends carries an object. They can hold keys and
- * codes, so the text form leaves them out.
+ * codes, so the text form leaves them out. A received [trace] that cannot be read is null.
  */
-data class Request(val id: Long, val method: String, val params: JsonElement) : Message {
+data class Request(
+    val id: Long,
+    val method: String,
+    val params: JsonElement,
+    val trace: Trace? = null,
+) : Message {
     internal val secret: Boolean
         get() =
             method == "sessions.answer" &&
@@ -209,6 +214,10 @@ private fun readRequest(fields: Fields) =
         id = fields.count("id"),
         method = fields.string("method"),
         params = fields.json["params"] ?: JsonObject(emptyMap()),
+        trace =
+            (fields.json["trace"] as? JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.let { Trace.read(it.content) },
     )
 
 private fun readReply(fields: Fields): Reply {
@@ -264,6 +273,7 @@ fun encodeMessage(message: Message): ByteArray {
                     put("id", message.id)
                     put("method", message.method)
                     put("params", message.params)
+                    message.trace?.let { put("trace", it.toString()) }
                 }
             is Reply.Success ->
                 buildJsonObject {

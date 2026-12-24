@@ -48,6 +48,13 @@ export function toolWord(attributes: Attributes): string {
 
 const spaced = (name: string | null) => (name ?? "other").replaceAll("_", " ");
 
+const connecting: Readonly<Record<string, string>> = {
+  reach: "reach the computer",
+  sign_in: "sign in with SSH",
+  attach: "find the server there",
+  hello: "greet the server",
+};
+
 export function subjectWord({ operation, name }: Subject): string {
   switch (operation) {
     case "server_run":
@@ -76,6 +83,14 @@ export function subjectWord({ operation, name }: Subject): string {
       return `git ${name ?? "other"}`;
     case "mcp":
       return `MCP server ${name ?? "other"}`;
+    case "app_open_session":
+      return "app: open a session";
+    case "app_send":
+      return "app: send a message";
+    case "app_connect":
+      return "app: connect";
+    case "app_step":
+      return `app: connect, ${connecting[name ?? ""] ?? "another step"}`;
     case "event_loop_stall":
       return "the server stood still";
     case "first_output":
@@ -89,10 +104,13 @@ export function subjectWord({ operation, name }: Subject): string {
   }
 }
 
-export const spanWord = (span: RecordedSpan) =>
-  span.operation === "execute_tool" && span.attributes["whaleshark.command.kind"]
-    ? `tool: ${toolWord(span.attributes)}`
-    : subjectWord(subjectOf(span));
+export function spanWord(span: RecordedSpan): string {
+  const { attributes } = span;
+  if (span.operation === "execute_tool" && attributes["whaleshark.command.kind"])
+    return `tool: ${toolWord(attributes)}`;
+  const word = subjectWord(subjectOf(span));
+  return attributes["whaleshark.app.through_hub"] ? `${word} through the hub` : word;
+}
 
 /** Such as `120 ms`, `3.2 s`, `4 min 10 s` and `2 h 5 min`. */
 export function took(ms: number): string {

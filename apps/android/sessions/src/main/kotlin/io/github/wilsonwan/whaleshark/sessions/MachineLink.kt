@@ -7,6 +7,10 @@ import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.connection.serverText
+import io.github.wilsonwan.whaleshark.protocol.AppErrors
+import io.github.wilsonwan.whaleshark.protocol.AppOperation
+import io.github.wilsonwan.whaleshark.protocol.AppRecord
+import io.github.wilsonwan.whaleshark.protocol.AppWork
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
@@ -18,10 +22,13 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionMethod
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
+import io.github.wilsonwan.whaleshark.protocol.Traced
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,6 +39,10 @@ interface MachineLink {
     val events: Flow<Event>
     val terminalOutput: Flow<TerminalOutput>
         get() = emptyFlow()
+
+    /** Null when nothing is measured. */
+    val record: AppRecord?
+        get() = null
 
     suspend fun upload(connection: MachineState.Connected, upload: Upload): JsonObject
 
@@ -59,6 +70,7 @@ class ConnectionLink(private val machine: MachineConnection) : MachineLink {
     override val directory = machine.directory
     override val events = machine.events
     override val terminalOutput = machine.terminalOutput
+    override val record = machine.record
 
     override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
         machine.upload(connection, upload)
@@ -103,18 +115,54 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
     private fun lost() =
         SessionResult.Failure(cutMessage("Lost the connection to ${machine()}."), replyLost = true)
 
+    /** Null when the server takes no such measures. */
+    fun measure(operation: AppOperation, session: String): AppWork? =
+        if (AppRecord.FEATURE in online?.features.orEmpty())
+            link.record?.start(operation, session = session)
+        else null
+
+    /** Is a part of [work] and ends it when it fails. The caller ends it after a success. */
     suspend fun <T> call(
         call: SessionCall<T>,
         waitForSlotOn: MachineState.Connected? = null,
         writeOn: MachineState.Connected? = null,
+        work: AppWork? = null,
     ): SessionResult<T> =
         request(call.method, call.params) {
-            when {
-                writeOn != null -> link.callOn(writeOn, call.method.name, call.params)
-                waitForSlotOn != null -> callWhenFree(call, waitForSlotOn)
-                else -> link.call(call.method.name, call.params)
+            partOf(work) {
+                when {
+                    writeOn != null -> link.callOn(writeOn, call.method.name, call.params)
+                    waitForSlotOn != null -> callWhenFree(call, waitForSlotOn)
+                    else -> link.call(call.method.name, call.params)
+                }
             }
         }
+
+    private suspend fun <T> partOf(work: AppWork?, run: suspend () -> T): T {
+        if (work == null) return run()
+        try {
+            return withContext(Traced(work.id)) { run() }
+        } catch (e: CancellationException) {
+            work.cancel()
+            throw e
+        } catch (e: NotConnectedException) {
+            work.end(AppErrors.CONNECTION_LOST)
+            throw e
+        } catch (e: ConnectionEndedException) {
+            work.end(AppErrors.CONNECTION_LOST)
+            throw e
+        } catch (e: CallException) {
+            work.end(
+                when (val failure = e.failure) {
+                    is CallFailure.Server -> failure.error.code
+                    is CallFailure.Ended -> AppErrors.CONNECTION_LOST
+                    CallFailure.TooManyWaiting,
+                    is CallFailure.Unreadable -> AppErrors.APP_FAILED
+                }
+            )
+            throw e
+        }
+    }
 
     suspend fun upload(connection: MachineState.Connected, upload: Upload) =
         request(SessionMethods.upload) { link.upload(connection, upload) }

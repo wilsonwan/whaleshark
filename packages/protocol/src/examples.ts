@@ -4639,6 +4639,54 @@ const portExamples = {
     ],
   },
 };
+const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
+const recordExamples = {
+  "record.add": {
+    params: [
+      {
+        now: 1782000012000,
+        entries: [
+          {
+            trace: recordTrace,
+            span: "00f067aa0ba902b7",
+            operation: "app_connect",
+            start: 1782000000000,
+            seconds: 10.25,
+            error: "timeout",
+            throughHub: true,
+          },
+          {
+            trace: recordTrace,
+            span: "b7ad6b7169203331",
+            parent: "00f067aa0ba902b7",
+            operation: "app_step",
+            step: "reach",
+            start: 1782000000000,
+            seconds: 0.25,
+          },
+          {
+            trace: "0af7651916cd43dd8448eb211c80319c",
+            span: "53995c3f42cd8ad8",
+            operation: "app_open_session",
+            session: sessionId,
+            start: 1782000011000,
+            seconds: 0.5,
+            cancelled: true,
+          },
+        ],
+      },
+      { now: 0, entries: [] },
+    ],
+    result: [{}, {}],
+  },
+  "record.export": {
+    params: [{ hours: 24 }, { hours: 168 }],
+    result: [
+      { text: '{"whaleshark":"record","format":1}\n', hours: 24 },
+      { text: '{"whaleshark":"record","format":1}\n', hours: 10.5 },
+    ],
+  },
+};
 const imageExamples = {
   "images.read": {
     params: [
@@ -5457,6 +5505,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...requests("images.read", 9400, imageExamples["images.read"].params),
     ...requests("ports.list", 9450, portExamples["ports.list"].params),
+    ...requests("record.add", 9460, recordExamples["record.add"].params),
+    ...requests("record.export", 9465, recordExamples["record.export"].params),
+    {
+      type: "request",
+      id: 9469,
+      method: "ping",
+      trace: `00-${recordTrace}-00f067aa0ba902b7-01`,
+    },
     ...requests("forge.account", 1700, forgeAccount.params),
     ...Object.entries(forgeSignInExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1710 + index * 10, examples.params),
@@ -5622,6 +5678,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...replies(9400, imageExamples["images.read"].result),
     ...replies(9450, portExamples["ports.list"].result),
+    ...replies(9460, recordExamples["record.add"].result),
+    ...replies(9465, recordExamples["record.export"].result),
     refusal(
       1831,
       "same_branch",
@@ -6652,6 +6710,7 @@ export const methodExamples: Record<
   ...linkExamples,
   ...imageExamples,
   ...portExamples,
+  ...recordExamples,
   "forge.account": forgeAccount,
   ...forgeSignInExamples,
   ...forgeExamples,

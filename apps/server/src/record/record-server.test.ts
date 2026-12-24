@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { text as streamText } from "node:stream/consumers";
+import { formatTrace } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
 import {
@@ -122,6 +123,48 @@ test("a session full of secrets, names and paths leaves none of them in the reco
     "The preview",
   ].filter((piece) => text.includes(piece));
   expect(found).toEqual([]);
+});
+
+test("one trace joins what an app did, its call and the turn, and nothing of the app gets in", async () => {
+  const server = await start();
+  const client = await connect();
+  const project = await projectAt(client, folder);
+  const session = await startSession(client, "fake", project);
+  const theirs = { trace: "4bf92f3577b34da6a3ce929d0e0e4736", span: "00f067aa0ba902b7" };
+  const { client: app } = client;
+  await app.call(
+    "sessions.send",
+    { session, text: `tools ${secret}` },
+    { trace: formatTrace(theirs) },
+  );
+  await waitForState(client, session, "done", client.events.length - 1);
+  await app.call("ping", {}, { trace: `zebrafish-${secret}` });
+  const now = Date.now();
+  const entry = { ...theirs, operation: "app_send", session, start: now - 400, seconds: 0.3 };
+  await app.call("record.add", {
+    now,
+    entries: [entry, { ...entry, span: "b7ad6b7169203331", error: mark, step: secret }],
+  });
+  const { text, hours } = await app.call("record.export", { hours: 24 });
+  expect(hours).toBe(24);
+  expect(text).toContain('"what":"app_send"');
+  expect(text).not.toContain(theirs.trace);
+  expect(text).not.toContain(session);
+  await stop(server);
+
+  const [call] = spansOf("call").filter(({ name }) => name === "call sessions.send");
+  expect(call).toMatchObject({ trace: theirs.trace, parent: theirs.span });
+  expect(spansOf("invoke_agent")).toEqual([
+    expect.objectContaining({ trace: theirs.trace, parent: call!.span }),
+  ]);
+  expect(spansOf("app_send").map(({ span, resource }) => [span, resource["service.name"]])).toEqual(
+    [
+      [theirs.span, "whaleshark-server"],
+      ["b7ad6b7169203331", "whaleshark-server"],
+    ],
+  );
+  const written = recordText(recordFolder()) + text;
+  expect([mark, secret].filter((piece) => written.includes(piece))).toEqual([]);
 });
 
 test("the server's program answers from the record while the server runs and after it", async () => {

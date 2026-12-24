@@ -10,6 +10,7 @@ import type { AdapterTools } from "../adapter.ts";
 import { Directory } from "../directory.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { McpList } from "../mcp/list.ts";
+import { record } from "../record/index.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { catalogueOf } from "../tools/find-tools.ts";
@@ -18,7 +19,7 @@ import { firstTools } from "../tools/first-tools.ts";
 import type { startSsh } from "./courier.ts";
 import { maxCalls } from "./mcp-counter.ts";
 import { McpHere, prepareMs } from "./mcp-here.ts";
-import { restMs } from "./mcp-line.ts";
+import { HubLine, restMs, type HubQuestion } from "./mcp-line.ts";
 import { maxReplyBytes } from "./mcp-replies.ts";
 import { hubTakeLine } from "./program.ts";
 
@@ -497,4 +498,41 @@ test("another hub starts with nothing of the one before", async () => {
   expect(here.state).toBeUndefined();
   expect(names(await session())).toEqual(["tickets"]);
   expect(notices).toEqual([]);
+});
+
+test("only a hub that takes it hears what a call is a part of", async () => {
+  const trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+  const asked = async (more: object) => {
+    const line = new HubLine({
+      clock,
+      log: () => {},
+      way: () => ({ folder: root, user: "sam", addresses: [{ address: "192.0.2.1", port: 22 }] }),
+      servers: () => {},
+      changed: () => {},
+      start: (() => {
+        const ssh = new Ssh();
+        started.push(ssh);
+        setImmediate(() => greet(ssh));
+        return ssh;
+      }) as unknown as typeof startSsh,
+    });
+    greet = (ssh) => {
+      ssh.stdout.write(hubTakeLine("open"));
+      ssh.say({ is: "servers", servers: [], ...more });
+    };
+    await line.connect();
+    await new Promise(setImmediate);
+    const question = { do: "call", session: 1, server: "t1", tool: "look_up", arguments: {} };
+    await record.run(record.start("mcp", {}, { parent: { trace, span: "00f067aa0ba902b7" } }), () =>
+      line.ask(question as HubQuestion, new AbortController().signal),
+    );
+    line.reset();
+    return started.at(-1)!.asked.at(-1)!;
+  };
+  record.gather({});
+  expect(await asked({ traces: true })).toMatchObject({
+    trace: expect.stringMatching(`^00-${trace}-[0-9a-f]{16}-01$`) as unknown,
+  });
+  expect(await asked({})).not.toHaveProperty("trace");
+  await record.close();
 });

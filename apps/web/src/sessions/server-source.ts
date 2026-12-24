@@ -13,6 +13,7 @@ import {
 } from "../mcp/source";
 import type { FollowSlots } from "./follow-slots";
 import { FollowedItems, KeptTimelines } from "./kept-timelines";
+import { createMeasuring, endingOf } from "./measuring";
 import { noMachine } from "../desktop/server";
 import { serverClones } from "./server-clones";
 import type {
@@ -38,6 +39,7 @@ import {
   maxGetSessions,
   sessionsStopSubagentParamsSchema,
   settingsEntityId,
+  type AppWork,
 } from "@whaleshark/protocol";
 import type {
   DesktopServer,
@@ -293,6 +295,8 @@ interface Follow {
   seen: Cursor | undefined;
   marked: Cursor | undefined;
   marking: Promise<Outcome<void>> | undefined;
+  /** Measured while the person sees nothing of the session yet. */
+  opening: AppWork | undefined;
 }
 
 const pageOf = ({ items, older }: Result<"timeline.fetch">): TimelinePage => ({
@@ -394,6 +398,10 @@ export function createServerSource(
     });
   }
 
+  const measuring = createMeasuring(
+    () => state,
+    (params) => ask("record.add", params),
+  );
   const schedules = createSchedules(ask);
   const icons = createProjectIcons((params) => ask("projects.icon", params));
   const favorites = createFavorites(ask, browserKey(owner));
@@ -709,9 +717,11 @@ export function createServerSource(
     const { cursor } = follow;
     follow.release?.();
     const params = { session, ...(cursor && { cursor }), ...(misfits > 1 && { whole: true }) };
-    const reply = slots?.start(() => server.request("timeline.subscribe", params));
+    const { opening } = follow;
+    const options = opening && { trace: opening.trace };
+    const reply = slots?.start(() => server.request("timeline.subscribe", params, options));
     follow.release = reply?.cancel;
-    const answered = reply ? reply.result : ask("timeline.subscribe", params);
+    const answered = reply ? reply.result : ask("timeline.subscribe", params, options);
     const newest = answered.then((outcome) =>
       outcome.outcome === "result" && outcome.connection === on && outcome.result.reset
         ? pageOf(outcome.result)
@@ -721,6 +731,10 @@ export function createServerSource(
     void Promise.all([answered, newest]).then(([outcome, page]) => {
       if (follow.newest === newest) follow.newest = undefined;
       if (follows.get(session) !== follow || generation !== follow.generation) return;
+      if (opening) {
+        follow.opening = undefined;
+        setTimeout(() => opening.end(endingOf(outcome)));
+      }
       follow.state = "idle";
       const pending = follow.held;
       follow.held = [];
@@ -774,6 +788,10 @@ export function createServerSource(
 
   function stopFollowing(follow: Follow) {
     follow.generation++;
+    follow.opening?.end(
+      connection === undefined ? { error: "connection_lost" } : { cancelled: true },
+    );
+    follow.opening = undefined;
     follow.release?.();
     follow.state = "idle";
     follow.held = [];
@@ -845,6 +863,7 @@ export function createServerSource(
         tooOld = false;
         subscribe(true);
         followAll();
+        measuring.handOver();
         void listAgents();
         if (slots) clones.disconnect();
         else clones.connect(next.connection);
@@ -1406,7 +1425,8 @@ export function createServerSource(
   }
 
   const send: SessionSource["send"] = async (session, text, delivery, attachments, again) => {
-    const outcome = await call(
+    const sending = measuring.start("app_send", session);
+    const reply = await ask(
       "sessions.send",
       {
         session,
@@ -1415,8 +1435,11 @@ export function createServerSource(
         ...(attachments?.length && { attachments }),
         ...(again && { again }),
       },
-      done,
+      sending && { trace: sending.trace },
     );
+    sending?.end(endingOf(reply));
+    const outcome: Outcome<void> =
+      reply.outcome === "result" ? ok(undefined) : { ok: false, failure: failureOf(reply) };
     if (outcome.ok || outcome.failure.code !== errorCode.notFound || !attachments?.length)
       return outcome;
     const { code, message } = outcome.failure;
@@ -1852,6 +1875,10 @@ export function createServerSource(
           seen: undefined,
           marked: undefined,
           marking: undefined,
+          opening:
+            before || connection === undefined
+              ? undefined
+              : measuring.start("app_open_session", session),
         };
         follows.set(session, follow);
         followTimeline(session, follow);

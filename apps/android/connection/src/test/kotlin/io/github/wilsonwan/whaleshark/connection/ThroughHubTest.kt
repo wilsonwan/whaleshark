@@ -18,6 +18,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -120,6 +124,50 @@ class ThroughHubTest {
         machine.close()
         machine.reaches<MachineState.Idle>()
         assertFalse(ways.isNeededBy(BENCH))
+    }
+
+    private suspend fun measured(machine: MachineConnection): List<JsonObject> {
+        var entries = emptyList<JsonObject>()
+        machine.record.handOver { call ->
+            entries = call.params.getValue("entries").jsonArray.map { it.jsonObject }
+            true
+        }
+        return entries
+    }
+
+    private fun JsonObject.word(name: String) = this[name]?.jsonPrimitive?.content
+
+    @Test
+    fun theWayThroughTheHubIsMeasuredAsOneConnection() = sshTest {
+        val desk = desk()
+        led = desk
+        pin(desk, silentAddress)
+        leads(DESK)
+        val machine = machine(away, silentAddress)
+        machine.start()
+        machine.reaches<MachineState.Connected>()
+        val entries = measured(machine)
+        assertEquals(
+            listOf("reach", "sign_in", "attach", "hello", null),
+            entries.map { it.word("step") },
+        )
+        assertEquals(1, entries.map { it.word("trace") }.toSet().size)
+        assertTrue(entries.none { "error" in it })
+        assertTrue(entries.first().word("seconds")!!.toDouble() >= 0.2)
+        assertEquals("true", entries.last().word("throughHub"))
+    }
+
+    @Test
+    fun aWayThatFailsEverywhereSaysTheReasonOfTheAddress() = sshTest {
+        pin(desk(), silentAddress)
+        leads(DESK)
+        val machine = machine(silentAddress)
+        machine.start()
+        machine.reaches<MachineState.Failed>()
+        val entries = measured(machine)
+        assertEquals(listOf("reach", null), entries.map { it.word("step") })
+        assertEquals(listOf("timeout", "timeout"), entries.map { it.word("error") })
+        assertTrue(entries.none { "throughHub" in it })
     }
 
     @Test

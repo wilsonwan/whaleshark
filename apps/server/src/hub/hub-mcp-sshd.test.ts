@@ -98,7 +98,9 @@ describe.skipIf(withoutSshd)("MCP servers of the hub over SSH", { timeout: 90_00
     for (const { said } of [one, two])
       await expect.poll(() => said.text, { timeout: 15_000 }).toMatch(/"is":"result","id":1/);
     await expect.poll(() => three.said.text, { timeout: 15_000 }).toMatch(/not available/);
-    expect(three.said.text.startsWith(`${opened}{"is":"servers","servers":[]}\n`)).toBe(true);
+    expect(
+      three.said.text.startsWith(`${opened}{"is":"servers","servers":[],"traces":true}\n`),
+    ).toBe(true);
     expect(statSync(join(dataDir, hubSocketName)).mode & 0o777).toBe(0o600);
 
     let left = false;

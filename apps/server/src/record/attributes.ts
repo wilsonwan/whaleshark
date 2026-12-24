@@ -1,4 +1,11 @@
-import { errorCode, methods, requestDetailsSchema, toolStatuses } from "@whaleshark/protocol";
+import {
+  appErrors,
+  appSteps,
+  errorCode,
+  methods,
+  requestDetailsSchema,
+  toolStatuses,
+} from "@whaleshark/protocol";
 import { commandKinds } from "./commands.ts";
 import { genAi, genAiOperations, otherError } from "./genai.ts";
 import { isPublicModel, otherModel } from "./models.ts";
@@ -126,7 +133,6 @@ const ownErrors = [
   "agent_exited",
   "agent_failed",
   "agent_not_started",
-  "connection_failed",
   "conversation_gone",
   "cut_off",
   "hub_failed",
@@ -135,7 +141,6 @@ const ownErrors = [
   "server_exited",
   "signed_out",
   "sqlite_error",
-  "timeout",
   "tool_failed",
   "untrusted_project",
   "usage_limit",
@@ -180,7 +185,7 @@ export const attributes = {
 
   "error.type": {
     type: "one",
-    of: [...protocolErrors, ...ownErrors, ...systemErrors, otherError],
+    of: [...protocolErrors, ...appErrors, ...ownErrors, ...systemErrors, otherError],
     other: otherError,
   },
   "whaleshark.outcome": one(outcomes),
@@ -215,6 +220,8 @@ export const attributes = {
   "whaleshark.app": one(appNames),
   "whaleshark.app.version": version,
   "whaleshark.phone": flag,
+  "whaleshark.app.step": one(appSteps),
+  "whaleshark.app.through_hub": flag,
 
   "whaleshark.short_text": one(["title", "branch_name", "pull_request", "clean_up"]),
   /** How long it waited for its turn before it started. */

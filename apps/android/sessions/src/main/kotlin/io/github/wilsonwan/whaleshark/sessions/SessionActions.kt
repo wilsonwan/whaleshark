@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.sessions
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.protocol.Answer
+import io.github.wilsonwan.whaleshark.protocol.AppOperation
 import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Base
@@ -577,10 +578,14 @@ class SessionActions(
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
             val ids = attachments.takeIf { it.isNotEmpty() }?.map { it.id }
-            return client.call(
-                sendMessage(session, text, delivery, ids, again),
-                writeOn = connection,
-            )
+            val sending = client.measure(AppOperation.SEND, session)
+            return client
+                .call(
+                    sendMessage(session, text, delivery, ids, again),
+                    writeOn = connection,
+                    work = sending,
+                )
+                .also { if (it is Success) sending?.end() }
         }
 
         suspend fun unqueue(session: String, entry: String) =

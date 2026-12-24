@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
@@ -111,6 +112,7 @@ internal class ProtocolSession(
             Hub.FEATURE,
             HubMcp.FEATURE,
             Hub.REACH,
+            AppRecord.FEATURE,
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {
@@ -132,13 +134,20 @@ internal class ProtocolSession(
     val isOpen: Boolean
         get() = client.state.value is ConnectionState.Open && !carrier.hasEnded
 
-    /** Without a [directory] the server sends nothing that was not asked for. */
-    suspend fun start(directory: DirectoryStore?): ConnectionState.Open? {
+    /**
+     * Without a [directory] the server sends nothing that was not asked for. [greeted] is called
+     * after the server's hello.
+     */
+    suspend fun start(
+        directory: DirectoryStore?,
+        greeted: () -> Unit = {},
+    ): ConnectionState.Open? {
         directory?.follow(client)
         client.open()
         val open =
             client.state.first { it != ConnectionState.AwaitingHello } as? ConnectionState.Open
                 ?: return null
+        greeted()
         if (directory != null) subscribe(directory)
         return open.takeIf { client.state.value is ConnectionState.Open }
     }

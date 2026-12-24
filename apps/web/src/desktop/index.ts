@@ -18,6 +18,7 @@ export {
   type DesktopServer,
   localMachine,
   type NotInstalledReason,
+  type RequestOutcome,
   type ServerEventMessage,
   type ServerState,
 } from "./server";

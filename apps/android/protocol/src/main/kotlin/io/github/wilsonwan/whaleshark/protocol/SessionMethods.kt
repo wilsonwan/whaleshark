@@ -256,6 +256,7 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                AppRecord.add,
                 SavedSettings.subscribe,
                 SavedSettings.put,
                 followSettings,

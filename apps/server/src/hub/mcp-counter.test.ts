@@ -550,3 +550,15 @@ test("names and moved addresses that would mislead are refused", async () => {
   expect(again.update({ id: server.id, enabled: false })).toMatchObject({ name: "hub-old" });
   again.oauth.stop();
 });
+
+test("a call may say what it is a part of, and the hub says that it takes that", async () => {
+  const docs = add("docs", http());
+  const lamp = join1(lampId);
+  await lamp.servers();
+  expect(lamp.replies.find(({ is }) => is === "servers")).toMatchObject({ traces: true });
+  lamp.send(
+    { ...call(1, docs), trace: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" },
+    { ...call(2, docs), trace: "not one" },
+  );
+  for (const id of [1, 2]) expect(await lamp.answer(id)).toMatchObject({ is: "result" });
+});

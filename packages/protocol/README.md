@@ -19,13 +19,13 @@ A receiver holds at most one incomplete frame per connection, and its memory gro
 
 Every message is a JSON object with a string `type`. Unknown fields are ignored and dropped.
 
-| `type`    | Sent by                            | Fields                                                                                                                                                            |
-| --------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`   | Both sides, as their first message | `protocol`: the major version, an integer. `features`: at most 256 flag names of 1 to 64 characters. `app`: `name` and `version`, strings of 1 to 100 characters. |
-| `request` | Either negotiated sender           | `id`: an integer from 0 to 2^53 - 1, chosen by the sender. `method`: a method name. `params`: an object, optional, and an empty object when absent.               |
-| `reply`   | The receiver of a request          | `id`: the request's `id`. Exactly one of `result`, an object, or `error`, an object with a string `code` and a string `message`.                                  |
-| `event`   | The server                         | `name`: an event name. `data`: an object.                                                                                                                         |
-| `bye`     | Both sides, as their last message  | `reason`: a string code. `message`: a string for people.                                                                                                          |
+| `type`    | Sent by                            | Fields                                                                                                                                                                                                |
+| --------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`   | Both sides, as their first message | `protocol`: the major version, an integer. `features`: at most 256 flag names of 1 to 64 characters. `app`: `name` and `version`, strings of 1 to 100 characters.                                     |
+| `request` | Either negotiated sender           | `id`: an integer from 0 to 2^53 - 1, chosen by the sender. `method`: a method name. `params`: an object, optional, and an empty object when absent. `trace`: optional, see [The record](#the-record). |
+| `reply`   | The receiver of a request          | `id`: the request's `id`. Exactly one of `result`, an object, or `error`, an object with a string `code` and a string `message`.                                                                      |
+| `event`   | The server                         | `name`: an event name. `data`: an object.                                                                                                                                                             |
+| `bye`     | Both sides, as their last message  | `reason`: a string code. `message`: a string for people.                                                                                                                                              |
 
 - `params`, `result`, `data` and `error` are always JSON objects, never a bare value or an array.
 - Every character count in this file, for feature names as well as for `app.name` and `app.version`, is in Unicode code points, not in UTF-16 code units or bytes.
@@ -180,6 +180,8 @@ The server also treats any message of a known type other than `hello` before the
 | `favorites.remove`        | `agent` and `model`.                                                                              | An empty object. See [Favorite models](#favorite-models).                                                                         |
 | `savedSettings.subscribe` | None.                                                                                             | `settings`, all that the server keeps. See [Keeping settings the same](#keeping-settings-the-same).                               |
 | `savedSettings.put`       | `settings`: at most 500.                                                                          | `refused`: each one not kept, with the reason. See [Keeping settings the same](#keeping-settings-the-same).                       |
+| `record.add`              | `now`, `entries`: at most 100.                                                                    | An empty object. See [The record](#the-record).                                                                                   |
+| `record.export`           | `hours`: 1 to 168.                                                                                | `text`, `hours`. See [The record](#the-record).                                                                                   |
 | `agents.models`           | `agent`: an agent's id. `refresh`: optional, `recent` or `now`.                                   | `models`: the agent's models, each with its thinking levels. See [Models](#models).                                               |
 | `agents.setupProviders`   | `agent`. `action`: `list`, `add` or `remove`. For agents with `signIn.providerMethods`.           | `providers`: each has `id`, an optional `name` for people, `account`, `apiKey` and `removable`.                                   |
 | `agents.setupStart`       | `agent`, `action` and optional `provider`.                                                        | `run`, see [Agent setup](#agent-setup).                                                                                           |
@@ -2430,6 +2432,31 @@ A server that announces `image-read` gives the bytes of a picture that a session
 - A change an older peer must know about before it is used, such as a new frame kind, comes with a new feature flag.
 - The major version goes up only for a change that cannot be made by growth. Within one major version nothing is removed, renamed or narrowed, including the limits above.
 - The preamble, the frame header, `hello` and `bye` keep their shape across every major version, with fields only added. They are how two different majors still read each other's version.
+
+## The record
+
+The server keeps a record of what happened and how long it took, on its own computer. A server that takes what an app measured offers the feature `record`.
+
+A `request` may carry `trace`, a W3C `traceparent` of version 00, such as `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`. The server then writes the call as a part of that piece of work of the app. A value that cannot be read counts as none and does not break the connection. An older server ignores the field.
+
+`record.add` gives the server what the app measured. `now` is the app's clock when it calls, in milliseconds since 1970, and the server moves the times of the entries to its own clock by it. Each entry has these fields:
+
+| Field           | What it holds                                                                                                                                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trace`, `span` | The ids of the piece of work, 32 and 16 lowercase hexadecimal digits.                                                                                                                                                                       |
+| `parent`        | Optional: the `span` of the work it is a part of.                                                                                                                                                                                           |
+| `operation`     | `app_open_session`: until a session is shown. `app_send`: until the server has the message. `app_connect`: until the app is connected. `app_step`: one part of a connection.                                                                |
+| `start`         | When it began, by the app's clock.                                                                                                                                                                                                          |
+| `seconds`       | How long it took, at most a day.                                                                                                                                                                                                            |
+| `step`          | For `app_step`. `reach`: the way to the computer. `sign_in`: SSH lets the app in. `attach`: the server's program answers there. `hello`: the server greets. An app that cannot tell the first three apart sends `attach` for them together. |
+| `session`       | Optional: the session's id.                                                                                                                                                                                                                 |
+| `error`         | Set when it failed: an error code of this protocol, or one of `app_failed`, `connection_failed`, `connection_lost`, `host_key`, `incompatible`, `not_installed`, `not_running`, `sign_in_failed` and `timeout`.                             |
+| `cancelled`     | True when the person called it off.                                                                                                                                                                                                         |
+| `throughHub`    | True when a connection went through the hub.                                                                                                                                                                                                |
+
+The server leaves out an entry with an operation it does not know, one that began more than 7 days ago and all beyond 2,000 in an hour. It writes a word it does not know as "other". With the record switched off it takes the entries and drops them. An app keeps at most 100 entries while no server takes them.
+
+`record.export` returns the record of the last `hours` as `text` to pass on, without ids or names: one JSON object on each line. The returned `hours` are fewer than asked when the text of all of them would not fit in a message. A computer without a record answers `not_found`.
 
 ## Adding a method
 

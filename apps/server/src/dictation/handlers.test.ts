@@ -56,6 +56,7 @@ describe("the dictation methods", () => {
         "hub-reach",
         "image-read",
         "session-ports",
+        "record",
       ],
     });
   });

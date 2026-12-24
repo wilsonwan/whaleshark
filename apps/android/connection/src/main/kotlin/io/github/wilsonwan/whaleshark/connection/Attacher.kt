@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.AppErrors
+import io.github.wilsonwan.whaleshark.protocol.AppStep
 import java.io.IOException
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
@@ -56,11 +58,12 @@ class Attacher(
         person: Boolean,
         name: () -> String = { entry.name },
         road: Road = direct,
+        connecting: Connecting? = null,
     ): Attachment = oneAtATime.withLock {
-        when (val login = signIn(entry, address, person, road = road)) {
+        when (val login = signIn(entry, address, person, road = road, connecting = connecting)) {
             is Login.Refused -> Attachment(login.failure)
             is Login.Ready -> {
-                val attempt = Attempt(entry, address, person, road)
+                val attempt = Attempt(entry, address, person, road, connecting)
                 val result = attempt.attach(login.connection, name)
                 attempt.note(result.classification())
                 Attachment(result, login.key)
@@ -74,8 +77,9 @@ class Attacher(
         person: Boolean,
         required: HostKey? = null,
         road: Road = direct,
+        connecting: Connecting? = null,
     ): Login {
-        val attempt = Attempt(entry, address, person, road)
+        val attempt = Attempt(entry, address, person, road, connecting)
         attempt.note(if (person) "connecting for the person" else "connecting")
         val login =
             try {
@@ -92,6 +96,7 @@ class Attacher(
         private val address: Address,
         private val person: Boolean,
         private val road: Road,
+        private val connecting: Connecting?,
     ) {
         private val lettingIn = LettingPhoneIn(road.client, keys, limits)
 
@@ -101,6 +106,7 @@ class Attacher(
         }
 
         suspend fun run(required: HostKey?): Login {
+            connecting?.enter(AppStep.REACH)
             val stored = withContext(Dispatchers.IO) { knownHosts.find(entry.id, address) }
             if (required != null && required != stored) {
                 return Login.Refused(
@@ -129,6 +135,7 @@ class Attacher(
         }
 
         private suspend fun authenticate(opened: Opened.Connected): Login {
+            connecting?.enter(AppStep.SIGN_IN)
             var withKey: SshConnection? = null
             var kept: SshConnection? = null
             try {
@@ -274,6 +281,7 @@ class Attacher(
         suspend fun attach(connection: SshConnection, name: () -> String): AttachResult {
             var carrier: AttachCarrier? = null
             var attached = false
+            connecting?.enter(AppStep.ATTACH)
             try {
                 val asked = time.markNow()
                 val line =
@@ -304,6 +312,7 @@ class Attacher(
                         timeLeft = limits.statusLine - asked.elapsedNow(),
                     )
                 }
+                if (line == null) connecting?.fail(AppErrors.TIMEOUT)
                 return statusFailure(line)
             } finally {
                 if (!attached) {

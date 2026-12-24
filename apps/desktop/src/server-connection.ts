@@ -2,6 +2,7 @@ import { BrowserShares } from "./browser/shares";
 import { Directory } from "./setup/directory";
 import { isArrayBuffer } from "node:util/types";
 import {
+  AppRecord,
   CallError,
   ClientConnection,
   attachmentsUploadParamsSchema,
@@ -13,6 +14,10 @@ import {
   methods,
   hubReachFeature,
   phoneDoorFeature,
+  readTrace,
+  recordFeature,
+  type AppError,
+  type AppWork,
   type ConnectionEnd,
   type Hello,
   type KnownEvent,
@@ -172,6 +177,8 @@ type Timer = ReturnType<typeof setTimeout>;
 
 interface Attempt {
   browser: BrowserShares;
+  connecting: AppWork;
+  step: AppWork;
   client: ClientConnection;
   carrier?: Carrier;
   connection?: number;
@@ -186,6 +193,21 @@ interface Attempt {
   received: number;
   checking: boolean;
   checkedAt: number;
+}
+
+function connectError(state: StateBody, timedOut: boolean): AppError {
+  switch (state.state) {
+    case "not-running":
+      return "not_running";
+    case "not-installed":
+      return "not_installed";
+    case "incompatible":
+      return "incompatible";
+    case "needs-person":
+      return state.reason === "auth" ? "sign_in_failed" : "host_key";
+    default:
+      return timedOut ? "timeout" : "connection_failed";
+  }
 }
 
 /** The wait before the next attempt after this many failures in a row, at least 1. */
@@ -257,6 +279,7 @@ export class ServerConnection {
   #unacked: number[] = [];
   #unackedBytes = 0;
   #uploads = new Map<number, AbortController>();
+  readonly #record = new AppRecord();
 
   constructor(options: ServerConnectionOptions) {
     this.#options = options;
@@ -668,7 +691,12 @@ export class ServerConnection {
         options.signal instanceof AbortSignal
           ? options.signal
           : undefined;
-      attempt.client.call(method as MethodName, parsed.data as Params<MethodName>, { signal }).then(
+      const trace = (options as { trace?: unknown } | undefined)?.trace;
+      const call = attempt.client.call(method as MethodName, parsed.data as Params<MethodName>, {
+        signal,
+        ...(readTrace(trace) && { trace: trace as string }),
+      });
+      call.then(
         (result) => settle({ outcome: "result", connection, machine, result }),
         (error: unknown) => settle(callOutcome(error, machine)),
       );
@@ -770,9 +798,12 @@ export class ServerConnection {
     this.#triedAt = Date.now();
     if (this.#starting && startEnds.has(this.#state.state)) this.#setState(this.#connecting());
     const browser = new BrowserShares();
+    const connecting = this.#record.start("app_connect");
     const draw = this.#options.drawVisual;
     const attempt: Attempt = {
       browser,
+      connecting,
+      step: this.#record.start("app_step", { of: connecting, step: "attach" }),
       transfers: new Map(),
       timedOut: false,
       timedOutRequests: 0,
@@ -821,6 +852,8 @@ export class ServerConnection {
       {
         connected: () => {
           if (this.#attempt !== attempt) return;
+          attempt.step.end();
+          attempt.step = this.#record.start("app_step", { of: connecting, step: "hello" });
           attempt.helloTimer = setTimeout(() => {
             attempt.timedOut = true;
             attempt.client.close();
@@ -830,7 +863,7 @@ export class ServerConnection {
         failed: (failure) => {
           if (this.#attempt !== attempt) return;
           this.#attempt = undefined;
-          this.#failed(connectFailureState(failure, this.#socket, this.#connectedBefore));
+          this.#failed(attempt, connectFailureState(failure, this.#socket, this.#connectedBefore));
         },
         data: (bytes) => {
           attempt.received++;
@@ -867,6 +900,13 @@ export class ServerConnection {
       features: [...attempt.client.features],
       ...(attempt.carrier?.isThroughHub && { throughHub: true }),
     });
+    attempt.step.end();
+    attempt.connecting.end({ throughHub: attempt.carrier?.isThroughHub === true });
+    void this.#record.handOver(async (params) => {
+      if (!attempt.client.features.includes(recordFeature)) return false;
+      const outcome = await this.#request("record.add", params);
+      return outcome.outcome !== "failure" || outcome.reason === "timeout";
+    });
   }
 
   #onEnd(attempt: Attempt, end: ConnectionEnd): void {
@@ -877,6 +917,7 @@ export class ServerConnection {
     this.directory.reset();
     if (attempt.connection === undefined) {
       this.#failed(
+        attempt,
         endBeforeHelloState(
           end,
           attempt.timedOut,
@@ -900,7 +941,10 @@ export class ServerConnection {
     this.#schedule(startRetryMs);
   }
 
-  #failed(next: StateBody): void {
+  #failed(attempt: Attempt, next: StateBody): void {
+    const error = connectError(next, attempt.timedOut);
+    attempt.step.end({ error });
+    attempt.connecting.end({ error, throughHub: attempt.carrier?.isThroughHub === true });
     if (next.state === "not-running" && this.#starting) return this.#awaitStart();
     if (next.state === "not-installed" && this.#options.startsServer) this.forgetStart();
     this.#setState(next);
