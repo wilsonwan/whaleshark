@@ -72,9 +72,9 @@ export function workAreas(displays: readonly Pick<Display, "workArea">[]): Recta
 /** Without a screen, Electron opens a window at its minimum size, whatever size it is given. */
 export function sizeWithoutScreen(
   window: Pick<BrowserWindow, "setSize">,
-  { width, height }: Pick<BrowserWindowConstructorOptions, "width" | "height">,
+  { width, height }: Pick<Rectangle, "width" | "height"> = defaultSize,
 ) {
-  if (width && height) window.setSize(width, height);
+  window.setSize(width, height);
 }
 
 /**
