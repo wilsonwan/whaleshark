@@ -26,14 +26,14 @@ afterEach(async () => {
   rmSync(folder, { recursive: true });
 });
 
-function android(env: Record<string, string> = {}) {
+function android(env: Record<string, string> = {}, logs: string[] = []) {
   const videoProgram = join(folder, "scrcpy-server");
   writeFileSync(videoProgram, "the program");
   return new Android({
     environment: async () => ({ ANDROID_ADB_SERVER_PORT: String(port), PATH: "", ...env }),
     home: folder,
     clock: systemSessionClock,
-    log: () => {},
+    log: (line) => logs.push(line),
     videoProgram,
   });
 }
@@ -93,10 +93,15 @@ describe("the Android devices of a computer", () => {
     writeFileSync(join(tools, "adb"), `#!/bin/sh\necho "$@" > "${folder}/started"\nexit 1\n`);
     chmodSync(join(tools, "adb"), 0o755);
     expect(await findAdb({}, folder)).toBe(join(tools, "adb"));
-    const failing = watching(android());
-    await until(() => failing.told.length > 0, "the first list");
-    expect(failing.told).toEqual([{ tools: "failed", devices: [] }]);
-    failing.stop();
+    const logs: string[] = [];
+    const broken = android({}, logs);
+    for (let i = 0; i < 2; i++) {
+      const failing = watching(broken);
+      await until(() => failing.told.length > 0, "the first list");
+      expect(failing.told).toEqual([{ tools: "failed", devices: [] }]);
+      failing.stop();
+    }
+    expect(logs).toEqual(["Could not follow Android devices: adb's server did not start"]);
     fake = new FakeAdb();
     await fake.listen();
   });

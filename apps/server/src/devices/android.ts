@@ -52,6 +52,7 @@ const byName = new Intl.Collator("en", { numeric: true });
 export class Android implements DevicePlatform {
   readonly #options: AndroidOptions;
   #adb: Adb | undefined;
+  #loggedProblem: string | undefined;
   readonly video?: DevicePlatform["video"];
 
   constructor(options: AndroidOptions) {
@@ -64,6 +65,12 @@ export class Android implements DevicePlatform {
 
   picture(device: string): Promise<Uint8Array> {
     return this.#reached().run(device, "screencap -p", maxImageBytes);
+  }
+
+  #logOnce(problem: string): void {
+    if (problem === this.#loggedProblem) return;
+    this.#loggedProblem = problem;
+    this.#options.log(problem);
   }
 
   #reached(): Adb {
@@ -146,6 +153,7 @@ export class Android implements DevicePlatform {
         stopTracking = await follow();
       }
       if (isStopped) stopTracking();
+      this.#loggedProblem = undefined;
       return "ready";
     };
     const begin = () => {
@@ -154,7 +162,7 @@ export class Android implements DevicePlatform {
       if (isStopped) return;
       void track()
         .catch((error: unknown): PlatformTools => {
-          this.#options.log(`Could not follow Android devices: ${(error as Error).message}`);
+          this.#logOnce(`Could not follow Android devices: ${(error as Error).message}`);
           return "failed";
         })
         .then((tools) => {
