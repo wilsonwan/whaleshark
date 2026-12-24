@@ -106,7 +106,7 @@ internal class PageCalls : ShadowWebView() {
     @Implementation
     override fun evaluateJavascript(script: String, callback: ValueCallback<String>?) {
         super.evaluateJavascript(script, callback)
-        if (!hanging) callback?.onReceiveValue("0")
+        if (!hanging) callback?.onReceiveValue(answers[script] ?: "0")
     }
 
     @Implementation
@@ -127,6 +127,8 @@ internal class PageCalls : ShadowWebView() {
         /** The height until the page is drawn once, when it differs. */
         var firstHeight: Int? = null
         var hanging = false
+        /** What a page gives for a script, by the script. */
+        val answers = mutableMapOf<String, String>()
         var contentWidth = 0
         /** Whether a page ever loads to its end. */
         var finishes = true
@@ -137,6 +139,7 @@ internal class PageCalls : ShadowWebView() {
             contentHeight = 300
             firstHeight = null
             hanging = false
+            answers.clear()
             contentWidth = 0
             finishes = true
             loaded.clear()

@@ -285,6 +285,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
     }
 
     internal val drawings = ScriptedDrawings()
+    internal var svgs: (ByteArray, PictureRoom) -> DecodedPicture? = { _, _ -> null }
     internal val pages = ScriptedPages()
 
     @Before
@@ -441,6 +442,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
                 .also {
                     it.fetchFirst = { phone.fetchBeforeWorktree }
                     it.terminalDrawings = drawings
+                    it.drawSvg = { svg, room -> svgs(svg, room) }
                     it.browsers = Browsers(pages, backgroundScope)
                 }
         }

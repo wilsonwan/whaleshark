@@ -50,6 +50,6 @@ class ImagesTest {
         refused { read(size = 0) }
         refused { read(size = large) }
         refused { read(size = 3, next = 3) }
-        refused { read(type = "image/svg+xml") }
+        refused { read(type = "image/bmp") }
     }
 }

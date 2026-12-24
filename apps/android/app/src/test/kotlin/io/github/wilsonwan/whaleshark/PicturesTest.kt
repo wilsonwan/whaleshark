@@ -7,6 +7,8 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.ComponentDialog
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.IntSize
+import androidx.core.graphics.createBitmap
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.ByteArrayOutputStream
@@ -185,6 +187,44 @@ class PicturesTest : ShellFixture() {
                 source.getValue(it).jsonPrimitive.content
             },
         )
+    }
+
+    @Test
+    fun anSvgOfAReplyIsShownAsItIsDrawnAndSavedAsThat() = runTest {
+        val svg = "<svg/>".encodeToByteArray()
+        svgs = { bytes, _ ->
+            assertArrayEquals(svg, bytes)
+            DecodedPicture(createBitmap(40, 20), IntSize(400, 200))
+        }
+        val fake =
+            conversation(reply("![the mug](public/mug.svg)")) {
+                imageRead()
+                images["public/mug.svg"] = svg
+            }
+        shown(1)
+        assertEquals("true", fake.asked().single().getValue("svg").jsonPrimitive.content)
+        pictures()[0].performClick()
+        whole("mug.svg")
+        val saved = ByteArrayOutputStream()
+        val place = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val resolver = shadowOf(compose.activity.contentResolver)
+        resolver.registerOutputStreamSupplier(Uri.withAppendedPath(place, "1")) { saved }
+        tap("picture-save")
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithContentDescription("Saved").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("mug.png", pictureFileName("mug.svg", "image/png"))
+        assertArrayEquals(testPng(1, 1).copyOf(8), saved.toByteArray().copyOf(8))
+    }
+
+    @Test
+    fun anSvgThatCannotBeDrawnStaysAsWords() = runTest {
+        conversation(reply("![the mug](mug.svg)")) {
+            imageRead()
+            images["mug.svg"] = "<svg/>".encodeToByteArray()
+        }
+        words("the mug mug.svg")
     }
 
     @Test

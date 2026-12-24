@@ -302,9 +302,12 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         waiting = page.address
     }
 
-    /** Calls [answered] once the page's own thread is free, so never while the page hangs. */
-    fun ask(answered: () -> Unit) {
-        view?.evaluateJavascript("0") { answered() }
+    /**
+     * Calls [answered] with the value of [script] as JSON once the page's own thread is free, so
+     * never while the page hangs.
+     */
+    fun ask(script: String, answered: (String) -> Unit) {
+        view?.evaluateJavascript(script) { answered(it) }
     }
 
     /** Ends the process that draws the page, along with every other page it draws. */

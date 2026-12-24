@@ -47,7 +47,10 @@ private class DrawnPage(context: Context) : WebView(context) {
         get() = computeHorizontalScrollRange()
 }
 
-/** Draws visuals out of sight, one at a time, with the protections and the style of a shown one. */
+/**
+ * Draws visuals and SVG pictures out of sight, one at a time, with the protections and the style of
+ * a shown one.
+ */
 internal class PageDrawing(
     private val context: Context,
     private val visible: StateFlow<Boolean>,
@@ -77,11 +80,60 @@ internal class PageDrawing(
             seen
         }
 
+    private class Drawn(val picture: DecodedPicture?)
+
+    /**
+     * Draws an SVG as large as it fits into [room], or gives null when it cannot be drawn in time.
+     * While the app is not shown it waits, and then starts again.
+     */
+    suspend fun draw(svg: ByteArray, room: PictureRoom): DecodedPicture? =
+        withContext(Dispatchers.Main.immediate) {
+            val page = withContext(worker) { svgPage(svg, room) }
+            var drawn: Drawn? = null
+            while (drawn == null) {
+                visible.first { it }
+                drawn = coroutineScope {
+                    val drawing = async { turn.withLock { Drawn(drawOnce(page)) } }
+                    val leaving = async { visible.first { !it } }
+                    select {
+                        drawing.onAwait { it }
+                        leaving.onAwait { null }
+                    }
+                        .also {
+                            drawing.cancel()
+                            leaving.cancel()
+                        }
+                }
+            }
+            drawn.picture
+        }
+
+    private suspend fun drawOnce(page: ByteArray): DecodedPicture? {
+        busy = true
+        val svg = SvgPage(themed(dark = false), worker)
+        try {
+            val picture = withTimeoutOrNull(drawTime) { svg.draw(page) }
+            if (!svg.frame.answers()) {
+                svg.frame.end()
+                delay(endTime)
+            }
+            return picture
+        } finally {
+            svg.frame.release()
+            busy = false
+        }
+    }
+
+    private fun themed(dark: Boolean): Context {
+        val night = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        return ContextThemeWrapper(context, R.style.Theme_Whaleshark).apply {
+            applyOverrideConfiguration(Configuration().apply { uiMode = night })
+        }
+    }
+
     private suspend fun draw(wanted: VisualCheck, html: String): VisualSeen {
         val dark = wanted.dark ?: context.resources.configuration.isNightModeActive
-        val night = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-        val themed = ContextThemeWrapper(context, R.style.Theme_Whaleshark)
-        themed.applyOverrideConfiguration(Configuration().apply { uiMode = night })
+        val themed = themed(dark)
         val start = visualStart(themed)
         val bytes = withContext(worker) { (start + html).encodeToByteArray() }
         busy = true
@@ -89,7 +141,7 @@ internal class PageDrawing(
         try {
             page.load(bytes, textZoom())
             val fault = withTimeoutOrNull(drawTime) { page.draw() }
-            val hangs = fault == null && !page.answers()
+            val hangs = fault == null && !page.frame.answers()
             if (hangs) page.frame.end()
             if (hangs || fault == VisualEnd.Fault.STOPPED) delay(endTime)
             val end = fault ?: page.drawn ?: VisualEnd.Fault.UNRESPONSIVE
@@ -196,13 +248,13 @@ internal class PageDrawing(
             Canvas(picture).withScale(1 / pixels, 1 / pixels) { frame.draw(this) }
             return picture
         }
-
-        suspend fun answers() =
-            withTimeoutOrNull(answerTime) {
-                suspendCancellableCoroutine { frame.ask { if (it.isActive) it.resume(true) } }
-            } ?: false
     }
 }
+
+private suspend fun PageFrame.answers() =
+    withTimeoutOrNull(answerTime) {
+        suspendCancellableCoroutine { ask("0") { _ -> if (it.isActive) it.resume(true) } }
+    } ?: false
 
 private fun jpeg(picture: Bitmap): ByteArray? = qualities.firstNotNullOfOrNull { quality ->
     ByteArrayOutputStream()

@@ -4,6 +4,7 @@ import {
   errorCode,
   maxImagePageBytes,
   maxReadImageBytes,
+  maxReadSvgBytes,
   type ImageSource,
   type ImagesReadResult,
 } from "@whaleshark/protocol";
@@ -180,6 +181,33 @@ test("a reply gives no file that it does not name, that lies outside the folder 
   for (const address of outside) {
     expect(await code({ kind: "reply", ...reply, address })).toBe(errorCode.outsideFolder);
   }
+});
+
+test("an SVG of a reply is given to a client that asks for one, and only when it can be drawn", async () => {
+  const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><desc>${"a mug ".repeat(60_000)}</desc></svg>`;
+  write(folder, "mug.svg", drawing);
+  write(folder, "torn.svg", "<svg><g></svg>");
+  write(folder, "words.svg", "just words");
+  write(folder, "large.svg", `<svg>${" ".repeat(maxReadSvgBytes)}</svg>`);
+  const names = ["mug.svg", "torn.svg", "words.svg", "large.svg"];
+  const reply = await replied(names.map((name) => `![it](${name})`).join(" "));
+  const read = (address: string, after?: After) =>
+    client.client.call("images.read", {
+      source: { kind: "reply", ...reply, address },
+      svg: true,
+      ...(after && { after }),
+    });
+
+  const first = await read("mug.svg");
+  const last = await read("mug.svg", { version: first.version, offset: first.next! });
+
+  expect(first.mediaType).toBe("image/svg+xml");
+  expect(Buffer.concat([first, last].map(bytesOf)).toString()).toBe(drawing);
+  expect(last.next).toBeNull();
+  expect(await code({ kind: "reply", ...reply, address: "mug.svg" })).toBe(errorCode.invalidParams);
+  expect((await refusal(read("torn.svg"))).code).toBe(errorCode.invalidParams);
+  expect((await refusal(read("words.svg"))).code).toBe(errorCode.invalidParams);
+  expect((await refusal(read("large.svg"))).code).toBe(errorCode.tooLarge);
 });
 
 test("an address counts only where the Markdown gives it to an image or a link", () => {

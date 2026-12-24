@@ -58,10 +58,20 @@ class ImagePage(
     val next: Int?,
 )
 
+private const val SVG = "image/svg+xml"
+
 private fun String.fits() = codePointCount(0, length) <= Limits.MAX_PATH_LENGTH
 
-/** Asks for a page of the image at [source]: its first, or the one at [offset] of [version]. */
-fun readImage(source: ImageSource, version: String? = null, offset: Int = 0) =
+/**
+ * Asks for a page of the image at [source]: its first, or the one at [offset] of [version]. With
+ * [svg] it may be an SVG, which must never be shown as anything but an image.
+ */
+fun readImage(
+    source: ImageSource,
+    version: String? = null,
+    offset: Int = 0,
+    svg: Boolean = false,
+) =
     SessionCall(
         SessionMethods.readImage,
         buildJsonObject {
@@ -101,12 +111,13 @@ fun readImage(source: ImageSource, version: String? = null, offset: Int = 0) =
                     put("offset", offset)
                 }
             }
+            if (svg) put("svg", true)
         },
     )
 
 internal fun readImagePage(fields: Fields): ImagePage {
     val type = fields.string("mediaType")
-    if (type !in imageTypes) invalid(fields.at("mediaType"), "unknown media type")
+    if (type !in imageTypes && type != SVG) invalid(fields.at("mediaType"), "unknown media type")
     val size = fields.count("size")
     if (size !in 1..Limits.MAX_READ_IMAGE_BYTES)
         invalid(fields.at("size"), "expected an image of the allowed size")

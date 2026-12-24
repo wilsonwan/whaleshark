@@ -4982,6 +4982,10 @@ const imageExamples = {
         },
         after: { version: imageVersion, offset: 262_144 },
       },
+      {
+        source: { kind: "reply", session: sessionId, item: "i2", address: "./docs/map.svg" },
+        svg: true,
+      },
     ],
     result: [
       { mediaType: "image/png", version: imageVersion, size: 67, data: imageData, next: null },
@@ -4992,6 +4996,7 @@ const imageExamples = {
         data: imageData,
         next: 262_144,
       },
+      { mediaType: "image/svg+xml", version: imageVersion, size: 67, data: imageData, next: null },
     ],
   },
 };

@@ -24,6 +24,7 @@ class PicturePathsTest {
         assertEquals("/home/mia/map.jpg", picturePath("/home/mia/map.jpg"))
         assertEquals("/home/mia/map.jpg", picturePath("file:///home/mia/map.jpg"))
         assertEquals("C:/work/map.gif", picturePath("file:///C:/work/map.gif"))
+        assertEquals("out/map.svg", picturePath("out/map.svg"))
         assertEquals("100%.png", picturePath("100%.png"))
         assertEquals("%FF.png", picturePath("%FF.png"))
     }
@@ -41,7 +42,6 @@ class PicturePathsTest {
                 "../map.png",
                 "out/%2E%2E/map.png",
                 "out/%00map.png",
-                "drawing.svg",
                 "notes.txt",
                 "",
             )) assertNull(address, picturePath(address))
@@ -131,9 +131,9 @@ class PicturePathsTest {
 
     @Test
     fun aPictureOnTheWebStaysALink() = runTest {
-        val source = "See ![it](https://example.com/a.png) and ![x](drawing.svg)"
+        val source = "See ![it](https://example.com/a.png) and ![x](drawing.pdf)"
         val prose = blocks(source).single() as MarkdownBlock.Prose
-        assertEquals("See it https://example.com/a.png and x drawing.svg", prose.text.text)
+        assertEquals("See it https://example.com/a.png and x drawing.pdf", prose.text.text)
         assertEquals(
             listOf("https://example.com/a.png"),
             prose.text.getStringAnnotations("address", 0, prose.text.length).map { it.item },

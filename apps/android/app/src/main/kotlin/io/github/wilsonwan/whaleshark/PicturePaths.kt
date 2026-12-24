@@ -26,7 +26,8 @@ private fun localPath(address: String): String? {
  * The path of the picture file that the address of a Markdown image names on the computer, or null
  * for every other address, such as one on the web.
  */
-internal fun picturePath(address: String): String? = localPath(address)?.takeIf(::isPictureName)
+internal fun picturePath(address: String): String? =
+    localPath(address)?.takeIf { isPictureName(it) || isSvgName(it) }
 
 /** A file, and the line of it that a link points at. */
 internal data class FilePlace(val path: String, val line: Long? = null)

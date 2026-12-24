@@ -640,6 +640,7 @@ class SessionExamplesTest {
                     },
                     p["after"]?.jsonObject?.str("version"),
                     p["after"]?.jsonObject?.getValue("offset")?.jsonPrimitive?.int ?: 0,
+                    p["svg"]?.jsonPrimitive?.boolean ?: false,
                 )
             }
             "pages.list" -> listPages(session())

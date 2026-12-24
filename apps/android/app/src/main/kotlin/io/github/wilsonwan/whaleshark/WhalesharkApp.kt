@@ -197,6 +197,7 @@ open class WhalesharkApp : Application() {
                 sessions.mcp.signIn.leaveBrowser = { comeToFront() }
                 sessions.closing = { updates.install?.closing == true }
                 sessions.drawing = { drawing.busy }
+                sessions.drawSvg = { svg, room -> drawing.draw(svg, room) }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
                 sessions.dictationEngine = { voice.engine(shell.computer(connection.entry.id)) }
                 sessions.movedSpeech = { voice.movedSpeech(it, sessions.name) }

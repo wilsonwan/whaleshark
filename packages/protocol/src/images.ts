@@ -12,6 +12,11 @@ export const imageReadFeature = "image-read";
 
 /** The largest image `images.read` gives. */
 export const maxReadImageBytes = 10 * mebibyte;
+/** The largest SVG drawing `images.read` gives. */
+export const maxReadSvgBytes = mebibyte;
+
+export const svgMediaType = "image/svg+xml";
+
 /** Small, so that other messages of the connection find their turn between two pages. */
 export const maxImagePageBytes = mebibyte / 4;
 
@@ -60,11 +65,16 @@ export const imagesReadParamsSchema = z.object({
   source: imageSourceSchema,
   /** The page to continue after. It fails with `changed` when the image is another one now. */
   after: z.object({ version: fileVersionSchema, offset: safeCount().min(1) }).optional(),
+  /**
+   * Whether the client can show an SVG drawing, which it may only ever give to an image element or
+   * to something as closed. It counts for a `reply`.
+   */
+  svg: z.boolean().optional(),
 });
 
 export const imagesReadResultSchema = z.object({
-  /** Told from the image's first bytes, never from its name. */
-  mediaType: z.enum(imageMediaTypes),
+  /** Told from what is in the file, never from its name. */
+  mediaType: z.enum([...imageMediaTypes, svgMediaType]),
   version: fileVersionSchema,
   /** The whole image, in bytes. */
   size: safeCount().min(1).max(maxReadImageBytes),
@@ -79,8 +89,9 @@ export type ImagesReadResult = z.output<typeof imagesReadResultSchema>;
 export const imageMethods = {
   /**
    * Reads an image to show it. It fails with `not_found` for what the session does not hold, with
-   * `invalid_params` for a file whose first bytes are not those of a known image type, and with
-   * `too_large` for a larger one than `maxReadImageBytes`.
+   * `invalid_params` for a file that is no image of a known type or a drawing that is damaged or
+   * too complex, and with `too_large` for a larger one than `maxReadImageBytes` or, for an SVG,
+   * `maxReadSvgBytes`.
    */
   "images.read": { params: imagesReadParamsSchema, result: imagesReadResultSchema },
 };

@@ -75,10 +75,12 @@ private fun PictureBox(
     open: () -> Unit,
 ) {
     val spoken = remember(label) { revealHidden(label).text }
+    val ground = MaterialTheme.colorScheme.surfaceContainerHighest
+    val covered = drawing is Drawing.Shown && !drawing.image.hasAlpha
     Box(
         modifier
             .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .then(if (covered) Modifier else Modifier.background(ground))
             .clickable(onClickLabel = "Open", role = Role.Image, onClick = open)
             .semantics { contentDescription = spoken }
             .testTag("picture")
