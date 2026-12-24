@@ -357,8 +357,10 @@ test.each([
     },
   },
   { p: { type: "string", enum: ["x"], oneOf: [{ title: "X", const: "x" }] } },
+  { p: { type: "array", items: {} } },
   { p: { type: "array", items: { type: "object", enum: ["a"] } } },
   { p: { type: "string", enum: Array.from({ length: 17 }, (_, i) => String(i)) } },
+  { p: { type: "string", oneOf: [{ title: "X", const: "x".repeat(65537) }] } },
   Object.fromEntries(Array.from({ length: 9 }, (_, i) => [i, { type: "boolean" }])),
 ])("unsupported or ambiguous form %#: no partial question", (properties) => {
   expect(formOf(form(properties), plainText)).toBeUndefined();

@@ -126,6 +126,20 @@ describe("framing", () => {
     expect(made.drops).toEqual(["a line from the agent over 16 MiB"]);
     expect(made.raw).toContain("(a line over 16 MiB was left out)");
   });
+
+  test("a line over 16 MiB in bytes but within it in characters is dropped too", () => {
+    const made = harness();
+    const within = updateOfSize(maxLineBytes, "é");
+    expect(Buffer.byteLength(within)).toBe(maxLineBytes);
+    made.link.push(`${within}\n`);
+    expect(made.updates).toHaveLength(1);
+    const over = update({ pad: "é".repeat(maxLineBytes / 2 + 1) });
+    expect(over.length).toBeLessThan(maxLineBytes);
+    expect(Buffer.byteLength(over)).toBeGreaterThan(maxLineBytes);
+    made.link.push(`${over}\n`);
+    expect(made.updates).toHaveLength(1);
+    expect(made.drops).toEqual(["a line from the agent over 16 MiB"]);
+  });
 });
 
 describe("what is dropped", () => {
@@ -160,6 +174,13 @@ describe("what is dropped", () => {
       expect(made.written).toEqual([]);
     }
     expect(error).not.toHaveBeenCalled();
+  });
+
+  test("a blank line is ignored", () => {
+    const made = harness();
+    made.link.push("\n   \n");
+    expect(made.drops).toEqual([]);
+    expect(made.raw).toEqual([]);
   });
 
   test("an update the handler cannot handle is dropped and the next one is read", () => {
@@ -261,21 +282,24 @@ describe("requests of the adapter's own", () => {
     ]);
   });
 
-  test("a broken answer is dropped, and the request still waits for a good one, with updates read meanwhile", async () => {
-    const made = harness();
-    const result = made.link.request("session/prompt", {});
-    const [request] = await sent(made, 1);
-    const line = JSON.stringify({ jsonrpc: "2.0", id: request?.id, error: { code: 1 } });
-    made.link.push(`${line}\n${update({ n: 1 })}\n`);
-    expect(made.drops).toEqual([
-      "a line from the agent that is not a request, a response or a notification",
-    ]);
-    expect(made.updates).toHaveLength(1);
-    expect(made.link.unanswered).toBe(1);
-    made.link.push(response(request?.id as number, { stopReason: "end_turn" }));
-    expect(await result).toEqual({ stopReason: "end_turn" });
-    expect(sentRequests(made.written)).toHaveLength(made.written.length);
-  });
+  test.each([{ error: { code: 1 } }, { method: null, result: {} }])(
+    "the broken answer %o is dropped, and the request still waits for a good one, with updates read meanwhile",
+    async (broken) => {
+      const made = harness();
+      const result = made.link.request("session/prompt", {});
+      const [request] = await sent(made, 1);
+      const line = JSON.stringify({ jsonrpc: "2.0", id: request?.id, ...broken });
+      made.link.push(`${line}\n${update({ n: 1 })}\n`);
+      expect(made.drops).toEqual([
+        "a line from the agent that is not a request, a response or a notification",
+      ]);
+      expect(made.updates).toHaveLength(1);
+      expect(made.link.unanswered).toBe(1);
+      made.link.push(response(request?.id as number, { stopReason: "end_turn" }));
+      expect(await result).toEqual({ stopReason: "end_turn" });
+      expect(sentRequests(made.written)).toHaveLength(made.written.length);
+    },
+  );
 
   test("an error answer rejects with the agent's code and message", async () => {
     const made = harness();

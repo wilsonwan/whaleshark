@@ -6,6 +6,7 @@ import {
   compareVersions,
   parseVersion,
   readProgramVersion,
+  minimumVersions,
   readExitCode,
   runProgram,
   removedOrAbsent,
@@ -51,10 +52,21 @@ function alive(pid: number): boolean {
 }
 
 describe("readProgramVersion", () => {
+  test("an older program compares as older and a newer one as newer", async () => {
+    const older = await read(script('echo "2.1.340"')).result;
+    expect(compareVersions(older!, minimumVersions.claudecode)).toBeLessThan(0);
+    const newer = await read(script('echo "2.2.0"')).result;
+    expect(compareVersions(newer!, minimumVersions.claudecode)).toBeGreaterThan(0);
+  });
+
   test("the program gets its arguments and then --version, and the environment it is given", async () => {
     const program = script('[ "$*" = "--bare --version" ] && echo "$FAKE_VERSION"');
     const { result } = read(program, { args: ["--bare"], env: { FAKE_VERSION: "3.4.5" } });
     expect(await result).toEqual([3, 4, 5]);
+  });
+
+  test("a program that prints no version is unreadable", async () => {
+    expect(await read(script('echo "hello"')).result).toBeUndefined();
   });
 
   test("a program that exits with an error is unreadable, whatever it printed", async () => {

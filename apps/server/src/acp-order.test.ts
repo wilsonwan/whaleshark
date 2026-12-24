@@ -7,7 +7,7 @@ import type { AdapterEvent, AdapterTools } from "./adapter.ts";
 import { AcpModes, permissionChoice } from "./acp-modes.ts";
 import { acpAdapter, requestMs } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
-import { agentMode, copilot } from "./copilot.ts";
+import { agentMode, copilot, copilotPolicy } from "./copilot.ts";
 import { grok } from "./grok.ts";
 import { antigravity } from "./antigravity.ts";
 import { conversationHooks, acpTest } from "./test-acp-hooks.ts";
@@ -1592,6 +1592,15 @@ test.each([
   await run.session.close();
 });
 
+test("Copilot refuses a policy with a repeated option, an unreadable value or no list of values", () => {
+  const [second, first] = policy();
+  expect(copilotPolicy([second, first])).toBe(true);
+  expect(copilotPolicy([second, first, second])).toBe(false);
+  const long = { value: "x".repeat(1025), name: "Other" };
+  expect(copilotPolicy([second, { ...first, options: [...first.options, long] }])).toBe(false);
+  expect(copilotPolicy([second, { ...first, type: "boolean" }])).toBe(false);
+});
+
 test("a partial policy update cannot promote ask to full access", async () => {
   const run = await peer(
     ordinary(agentMode, "Interactive", "on"),
@@ -1833,6 +1842,7 @@ const reportPair = (state: object) => updateOf({ sessionUpdate: "config_option_u
 
 test.each([
   ["two earlier reports", [original, original], changedModel, [], ["two"], "switched"],
+  ["no model options", [config("accept-edits")], changedModel, [], ["two"], "switched"],
   ["an invalid model", [pair("unknown", "low")], changedModel, [], ["two", "one"], "refused"],
   ["a reversal after the result", [], changedModel, [original], ["two"], "refused"],
   ["a different model in the result", [], bothChanged, [changedLevel], ["high", "low"], "refused"],

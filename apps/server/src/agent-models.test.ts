@@ -1,6 +1,7 @@
 import {
   encodeMessage,
   maxFrameLength,
+  maxModels,
   type AddedModel,
   type AgentModel,
   type AgentState,
@@ -13,6 +14,7 @@ import {
   agentsWithOtherModels,
   listingFailedText,
   listModelsMs,
+  loggedModelDrops,
   modelsCacheMs,
   recentModelsMs,
 } from "./agent-models.ts";
@@ -244,6 +246,25 @@ describe("listing an agent's models", () => {
     expect(logs.join("\n")).not.toContain("describes");
   });
 
+  test("past the first 10 dropped models of a listing, only their count is logged", async () => {
+    const { models, adapter, listing, logs } = setup();
+    listing.models = [
+      ...Array.from({ length: loggedModelDrops + 3 }, () => model("bad id")),
+      model("good"),
+    ];
+    expect((await models.list(adapter)).map((kept) => kept.id)).toEqual(["good"]);
+    expect(logs).toHaveLength(loggedModelDrops + 1);
+    expect(logs.at(-1)).toBe(
+      "Dropped 3 more models the agent test listed, past the first 10 it logged",
+    );
+  });
+
+  test("a listing that is not a list fails", async () => {
+    const { models, adapter, listing } = setup();
+    listing.models = { models: [] } as unknown as ReportedModel[];
+    expect(await refusal(models.list(adapter))).toMatchObject({ code: "agent_unavailable" });
+  });
+
   test("the largest result fits in one frame", async () => {
     const { models, adapter, listing } = setup();
     const widest = (index: number) =>
@@ -355,5 +376,13 @@ describe("models added by id", () => {
       { id: "bare" },
     ]);
     expect(merged.slice(4).map((added) => added.provider)).toEqual(["Cloud", undefined, undefined]);
+  });
+
+  test("stop at the most models a listing can hold", () => {
+    const listed = Array.from(
+      { length: maxModels },
+      (_, index) => model(`m${index}`) as AgentModel,
+    );
+    expect(withAddedModels(listed, [{ id: "extra" }])).toHaveLength(maxModels);
   });
 });

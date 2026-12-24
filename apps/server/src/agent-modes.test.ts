@@ -71,6 +71,10 @@ describe("the modes of the adapters", () => {
     expect(long.length).toBeLessThan(200);
   });
 
+  test("a mode twice stops the start", () => {
+    expect(problem([agent("ask"), agent("ask")])).toBe("The agent odd offers the mode ask twice");
+  });
+
   test("a mode out of ladder order stops the start", () => {
     expect(problem([agent("full-access"), agent("ask")])).toBe(
       "The agent odd offers the mode ask out of the ladder's order",
@@ -103,6 +107,24 @@ describe("the modes an agent offers now", () => {
     expect(logs).toEqual([
       'Stopped offering the mode accept-edits of the agent one: the agent refused it with "Not on this plan."',
     ]);
+  });
+
+  test("the same mode refused again logs nothing more, and another mode logs its own line", () => {
+    const { modes, logs } = setup();
+    modes.narrow("one", "ask", "No.");
+    modes.narrow("one", "ask", "No again.");
+    expect(logs).toHaveLength(1);
+    modes.narrow("one", "full-access", "No.");
+    expect(logs).toHaveLength(2);
+    expect(modes.offered("one").map((offer) => offer.mode)).toEqual(["accept-edits"]);
+  });
+
+  test("a mode the adapter does not declare, or an agent the server lacks, is ignored without a line", () => {
+    const { modes, logs } = setup();
+    modes.narrow("one", "auto", "No.");
+    modes.narrow("nobody", "ask", "No.");
+    expect(logs).toEqual([]);
+    expect(modes.offered("one")).toHaveLength(3);
   });
 
   test("the text in the log line is quoted and cut", () => {

@@ -290,6 +290,20 @@ describe("failing to open the process of Antigravity", () => {
   const hooks = antigravity;
   const name = hooks.name;
 
+  test("an error answer to initialize fails the turn with the agent's text, and the exit comes after", async () => {
+    const run = await openWith(hooks, { startScript: "startup" });
+    const rejected = failure(run, "default").then((text) => ({
+      text,
+      exitsBefore: exits(run).length,
+    }));
+    expect(await rejected).toEqual({
+      text: "The stand-in cannot start: it was told to fail",
+      exitsBefore: 0,
+    });
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(run.events.some((event) => event.type === "turn-ended")).toBe(false);
+  });
+
   test("a session/new that gets no answer in 30 seconds fails the turn, and the process ends", async () => {
     const clock = new TestClock();
     const run = await openWith(hooks, { startScript: "silent", clock });
@@ -456,6 +470,18 @@ describe("setting the mode of Antigravity", () => {
     await run.session.close();
     expect(await run.session.setMode("full-access")).toMatchObject({ outcome: "failed" });
   });
+
+  test("a model switch is refused with its text, and the operations that do nothing do not throw", async () => {
+    const run = await openWith(acpTest);
+    expect(await run.session.setModel(null, null)).toEqual({
+      outcome: "refused",
+      text: acpTexts.modelSwitch(acpTest.name),
+    });
+    await run.session.compact();
+    run.session.steer("k", "text", []);
+    run.session.answer("k", { kind: "approval", choice: "allow" });
+    expect(run.events).toEqual([]);
+  });
 });
 
 describe("the conversation of Antigravity", () => {
@@ -610,6 +636,25 @@ test("command authority is process-local even without a public command list", as
   const other = await conversation("no-commands");
   await expect(other.session.compact()).rejects.toThrow(/ACP test agent/);
   expect(sent(other, "session/prompt")).toEqual([]);
+});
+
+test("a saturated link leaves unsent work untaken and bounds unresolved receipts after the original reply", async () => {
+  const run = await conversation();
+  await run.session.startTurn("steer", []);
+  await vi.waitFor(() => expect(agentTexts(run)).toContain("ready"), wait);
+  run.session.steer("blocked", "/UNSAFE", []);
+  for (let i = 0; i < 21; i++) run.session.steer(String(i), "same", []);
+  await vi.waitFor(() => expect(sent(run, "session/prompt")).toHaveLength(16), wait);
+  expect(
+    run.events.filter((event) => event.type === "message-pending").map((event) => event.key),
+  ).toEqual(Array.from({ length: 15 }, (_, i) => String(i)));
+  for (let i = 1; i <= 4; i++) writeFileSync(join(run.folder, "step-" + i), "");
+  await vi.waitFor(() => expect(run.raw.join("")).toContain("stopReason"), wait);
+  expect(turnEnds(run)).toHaveLength(0);
+  run.clock.advance(30_000);
+  expect(await turnEnd(run)).toMatchObject({ outcome: "failed" });
+  expect(run.events.filter((event) => event.type === "message-taken")).toHaveLength(0);
+  await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
 });
 
 describe("the ACP tools handover", () => {
@@ -773,10 +818,41 @@ describe("the ACP tools handover", () => {
     expect(sent(run, "session/prompt")).toHaveLength(0);
     expect(sent(run, "session/new")).toHaveLength(1);
   });
+
+  test("invalid declarations are refused and relays require HTTP delivery", () => {
+    const adapter = (extra: Partial<AcpHooks>) =>
+      acpAdapter({ ...acpTest, ...extra }, { versions: acpVersions });
+    expect(adapter({ relayedServers: true }).capabilities.relayedServers).toBe(false);
+    for (const key of ["tools", "relayedServers", "mcpTool", "serverAvailable", "toolArgs"])
+      expect(() => adapter({ [key]: 1 })).toThrow();
+    expect(() => adapter({ toolArgs: ["é".repeat(2046)] })).not.toThrow();
+    expect(() => adapter({ toolArgs: ["é".repeat(2046) + "a"] })).toThrow();
+  });
 });
 
 describe("ACP authentication metadata", () => {
   const hooks = { ...antigravity, authMethod: "silent", authMeta: { headless: true } };
+  test("only a fixed JSON object with a method and at most 1 KiB is accepted", () => {
+    const x = "é".repeat(508);
+    expect(() => acpAdapter({ ...hooks, authMeta: { x } })).not.toThrow();
+    for (const authMeta of [
+      { x: x + "a" },
+      null,
+      [],
+      1,
+      "value",
+      { x: undefined },
+      { x: NaN },
+      { x: () => 1 },
+      new Date(),
+    ]) {
+      expect(() => acpAdapter({ ...hooks, authMeta: authMeta as AcpHooks["authMeta"] })).toThrow();
+    }
+    for (const authMethod of [undefined, "", "x".repeat(1025)])
+      expect(() => acpAdapter({ ...hooks, authMethod })).toThrow();
+    expect(() => acpAdapter({ ...hooks, authMethod: "x".repeat(1024) })).not.toThrow();
+  });
+
   test("the method and its metadata go only in the authentication request", async () => {
     const run = await openWith(hooks, { startScript: "auth-meta" });
     expect(await failure(run, "default")).toBeUndefined();

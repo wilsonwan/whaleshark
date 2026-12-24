@@ -102,6 +102,16 @@ describe("the lists kept per session", () => {
   describe("at most 200 sessions", () => {
     const sessionIds = (count: number) => Array.from({ length: count }, (_, index) => `s-${index}`);
 
+    test("the 201st session's report lets go of the list reported longest ago", () => {
+      const store = new SessionCommands(neverOpen);
+      for (const id of sessionIds(201)) store.report(id, [command(id)], ignore, same);
+      const known = sessionIds(201).filter((id) => store.get(id).known);
+      expect(known).toHaveLength(200);
+      expect(store.get("s-0")).toEqual({ commands: [], known: false });
+      expect(store.get("s-1").known).toBe(true);
+      expect(store.get("s-200").known).toBe(true);
+    });
+
     test("a report counts as the latest, so the next let go is the one after it", () => {
       const store = new SessionCommands(neverOpen);
       for (const id of sessionIds(200)) store.report(id, [command(id)], ignore, same);

@@ -93,6 +93,10 @@ test.each([
   },
 );
 
+test("a cost update cannot attribute token counts across a model change", () => {
+  expect(tracker()(first, "one", "two")).toMatchObject({ input: 3, model: null, cost: null });
+});
+
 test("only complete, consistent, safe token snapshots count", () => {
   for (const key of Object.keys(first))
     for (const value of [undefined, null, -1, 0.5, "1", Number.MAX_SAFE_INTEGER + 1]) {

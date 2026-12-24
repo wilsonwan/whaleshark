@@ -138,6 +138,18 @@ describe("readLoginShellEnvironment", () => {
     );
   });
 
+  test("a shell that prints no environment rejects", async () => {
+    await expect(readWith(shell("exit 0"))).rejects.toThrow(
+      "the login shell's output could not be read",
+    );
+  });
+
+  test("a shell that does not exist rejects with the operating system's reason", async () => {
+    await expect(readWith(join(folder, "missing"))).rejects.toThrow(
+      /^the login shell could not be started: .*ENOENT/,
+    );
+  });
+
   test("output over 4 MiB rejects and ends the shell", async () => {
     const path = shell(`head -c 5242880 /dev/zero | tr "\\0" x\nexec sleep 600`);
     await expect(readWith(path)).rejects.toThrow("the login shell printed more than 4 MiB");

@@ -77,6 +77,41 @@ describe("GitHub Copilot CLI", () => {
     run.session.interrupt();
   });
 
+  test("the simulated Copilot selectors include auto and preserve policy and context tier", async () => {
+    const hooks = copilot;
+    const options = { program: program(["conversation", "resume", "delete", "close", "image"]) };
+    const run = await openWith(hooks, options);
+    const models = await run.adapter.listModels({
+      clean: plainText,
+      env: env(),
+      signal: new AbortController().signal,
+    });
+    expect(models.map((row) => row.id)).toEqual(["one", "two", "three", "four", "auto"]);
+    expect(models.at(-1)?.thinkingLevels).toMatchObject([
+      { id: "low" },
+      { id: "medium" },
+      { id: "high" },
+    ]);
+    expect(existsSync(join(home, ".acp-stand-in"))).toBe(false);
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel("auto", "high")).toEqual({ outcome: "switched" });
+    const since = run.events.length;
+    await run.session.startTurn("models", []);
+    await turnEnd(run, since);
+    expect(agentTexts(run)).toEqual(["one low", "auto high"]);
+    expect(
+      sent(run, "session/set_config_option").map(
+        (line) => JSON.parse(line.slice(14)).params.configId,
+      ),
+    ).toEqual(["model", "reasoning_effort"]);
+    const drift = await openWith(hooks, { ...options, startScript: "model-drift" });
+    await drift.session.startTurn("models", []);
+    await turnEnd(drift);
+    expect(await drift.session.setModel("auto", "high")).toMatchObject({ outcome: "failed" });
+    expect(sent(drift, "session/prompt")).toHaveLength(1);
+  });
+
   test("with the statement a command reaches the adapter and a form is for a person only", async () => {
     const run = await openWith(copilot, { program: program() });
     await run.session.startTurn("ask", []);
@@ -111,6 +146,23 @@ describe("GitHub Copilot CLI", () => {
     expect(run.events.some((e) => e.type === "reference")).toBe(false);
     expect(sent(run, "session/prompt")).toEqual([]);
     expect(run.raw.join("")).not.toContain('"outcome":"selected"');
+  });
+
+  test("permission option ids and values take 1 to 1024 letters, and the mapping must cover every mode", () => {
+    for (const length of [0, 1, 1024, 1025]) {
+      const value = "x".repeat(length);
+      for (const permissionOption of [
+        { id: value, values: { "full-access": "on", ask: "off", auto: "auto" } },
+        { id: "permissions", values: { "full-access": "on", ask: "off", auto: value } },
+      ]) {
+        const make = () => acpAdapter({ ...copilot, permissionOption });
+        if (length === 1 || length === 1024) expect(make).not.toThrow();
+        else expect(make).toThrow("Invalid ACP permission option");
+      }
+    }
+    expect(() =>
+      acpAdapter({ ...copilot, permissionOption: { id: "allow_all", values: { ask: "off" } } }),
+    ).toThrow("Invalid ACP permission option");
   });
 
   test.each([

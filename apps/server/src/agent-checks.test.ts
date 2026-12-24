@@ -192,6 +192,18 @@ test("each agent lists the modes it offers in ladder order, and none it has refu
   expect((await checks.list())[0]?.permissionModes).toEqual([{ mode: "ask", enforcedBy: "agent" }]);
 });
 
+test("a check that finds the state unknown logs one line without its message", async () => {
+  const { adapter, pending } = adapterWith("one");
+  const { checks, logs } = setup([adapter]);
+  const result = checks.get(adapter);
+  await settled();
+  pending[0]?.resolve({ state: "unknown", version: null, message: "unreadable status" });
+  expect(await result).toEqual({ state: "unknown", version: null, message: "unreadable status" });
+  expect(logs).toEqual([
+    "The check of the agent one could not tell whether it can start a session",
+  ]);
+});
+
 test("forget waits for a pending check and shares a fresh check with its own deadline", async () => {
   const { adapter, pending } = adapterWith("one");
   const { clock, checks } = setup([adapter]);

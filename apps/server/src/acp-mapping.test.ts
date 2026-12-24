@@ -8,6 +8,7 @@ import type { AcpHooks, AcpToolCall, AcpToolHook } from "./acp-hooks.ts";
 import {
   AcpMapping,
   maxChangesPerToolCall,
+  maxFinishedToolCalls,
   maxTextUnitsPerItem,
   maxToolCalls,
   promptAnswerEnd,
@@ -451,16 +452,20 @@ describe("the mapping", () => {
           status,
         );
 
-      test.each([["edit", { content: [diff(path, "a\n", "b\n")] }, edit("done")]])(
-        "the details of %s that come only with its end give one item",
-        (kind, details, item) => {
-          const run = start(hooks);
-          run.feed(toolCall("t1", { kind, status: "in_progress" }));
-          expect(run.events).toEqual([]);
-          run.feed(toolUpdate("t1", { status: "completed", ...details }));
-          expect(run.events).toMatchObject([added("1/tool/t1", item)]);
-        },
-      );
+      test.each([
+        ["edit", { content: [diff(path, "a\n", "b\n")] }, edit("done")],
+        [
+          "fetch",
+          { rawInput: { url: "https://example.org/" } },
+          toolItem({ kind: "fetch", url: "https://example.org/", ...noOutput }, "done"),
+        ],
+      ])("the details of %s that come only with its end give one item", (kind, details, item) => {
+        const run = start(hooks);
+        run.feed(toolCall("t1", { kind, status: "in_progress" }));
+        expect(run.events).toEqual([]);
+        run.feed(toolUpdate("t1", { status: "completed", ...details }));
+        expect(run.events).toMatchObject([added("1/tool/t1", item)]);
+      });
 
       test("an edit that fails without a diff is an other with the agent's text", () => {
         const run = start(hooks);
@@ -604,6 +609,23 @@ describe("the mapping", () => {
           toolCall("t1"),
         );
         expect(run.events.map((event) => event.type)).toEqual(["item-added", "item-changed"]);
+      });
+
+      test(`the ids of finished tool calls are kept for ${maxFinishedToolCalls} calls, the oldest forgotten first`, () => {
+        const run = start(hooks);
+        for (let call = 0; call <= maxFinishedToolCalls; call++) {
+          if (call === maxFinishedToolCalls) {
+            run.feed(toolUpdate("t0", { kind: "execute" }));
+            expect(run.events).toHaveLength(maxFinishedToolCalls);
+          }
+          run.feed(toolCall(`t${call}`, { status: "completed" }));
+        }
+        const before = run.events.length;
+        run.feed(toolUpdate(`t${maxFinishedToolCalls}`, { status: "in_progress" }));
+        expect(run.events).toHaveLength(before);
+        run.feed(toolUpdate("t0", { status: "in_progress" }));
+        expect(run.events).toHaveLength(before + 1);
+        expect(run.violations.splice(0)).toEqual(["1/tool/t0 was added twice"]);
       });
 
       test("the output of a tool call keeps its end, within the item budget, and says it was cut", () => {
@@ -930,6 +952,18 @@ describe("the mapping", () => {
         changed("1/text/1", agentItem(name, "\u{1f988}!", false)),
       ]);
     });
+
+    test("two long message ids that differ only at their end are two messages", () => {
+      const run = start(hooks);
+      const long = "m".repeat(300);
+      run.feed(message("a", `${long}1`), message("b", `${long}1`), message("c", `${long}2`));
+      expect(run.events).toEqual([
+        added("1/text/0", agentItem(name, "a", true)),
+        appended("1/text/0", "b"),
+        changed("1/text/0", agentItem(name, "ab", false)),
+        added("1/text/1", agentItem(name, "c", true)),
+      ]);
+    });
   });
 
   describe("how a prompt's answer ends the turn", () => {
@@ -958,6 +992,15 @@ describe("the mapping", () => {
       expect(logs[0]).toContain('"odd\\"');
       expect(logs[0]).toMatch(/"\.\.\.$/);
       expect(logs[0]!.length).toBeLessThan(160);
+    });
+
+    test("a stop reason that is not text is logged as its kind of value", () => {
+      for (const value of [7, null, { big: "x".repeat(1000) }, undefined]) {
+        const logs: string[] = [];
+        expect(answer(value, (line) => logs.push(line)).outcome).toBe("failed");
+        expect(logs).toHaveLength(1);
+        expect(logs[0]!.length).toBeLessThan(160);
+      }
     });
 
     test("an error answer fails the turn with the agent's message, cut to 2,000 characters", () => {
