@@ -475,6 +475,21 @@ class SessionExamplesTest {
                         cloudFallback = p["cloudFallback"]?.jsonPrimitive?.boolean,
                     )
                 )
+            "dictation.deleteModel" -> deleteDictationModel(p.str("model"))
+            "dictation.wordList" -> wordList(p["project"]?.jsonPrimitive?.contentOrNull)
+            "dictation.addTerm" ->
+                addTerm(
+                    p["project"]?.jsonPrimitive?.contentOrNull,
+                    p.str("term"),
+                    p.getValue("heardAs").jsonArray.map { it.jsonPrimitive.content },
+                )
+            "dictation.updateTerm" ->
+                updateTerm(
+                    p.str("id"),
+                    p["term"]?.jsonPrimitive?.content,
+                    p["heardAs"]?.jsonArray?.map { it.jsonPrimitive.content },
+                )
+            "dictation.removeTerm" -> removeTerm(p.str("id"))
             "dictation.recommend" ->
                 recommendDictation(
                     p.getValue("languages").jsonArray.map { it.jsonPrimitive.content }
@@ -856,6 +871,11 @@ class SessionExamplesTest {
                 "dictation.cancel",
                 "dictation.download",
                 "dictation.cancelDownload",
+                "dictation.deleteModel",
+                "dictation.wordList",
+                "dictation.addTerm",
+                "dictation.updateTerm",
+                "dictation.removeTerm",
                 "dictation.configure",
                 "dictation.setKey",
                 "dictation.consent",
@@ -1101,6 +1121,8 @@ class SessionExamplesTest {
                     }
                     is DictationBegin -> compareFields(raw, result)
                     is RecommendedModel -> compareFields(raw, result)
+                    is WordList -> compareFields(raw, result)
+                    is WordListTerm -> compareFields(raw, result)
                     is ReadAloudState -> assertReadAloud(raw, result)
                     is StartedReading -> compareFields(raw, result)
                     is ReadPiece -> {
@@ -1129,6 +1151,14 @@ class SessionExamplesTest {
                             assertEquals(source.str("name"), model.name)
                             assertEquals(source.num("bytes"), model.bytes)
                             assertEquals(source.str("languages"), model.languages)
+                            assertEquals(
+                                source["measured"]
+                                    ?.jsonObject
+                                    ?.get("wordErrors")
+                                    ?.jsonPrimitive
+                                    ?.double,
+                                model.measured?.wordErrors,
+                            )
                             assertEquals(download.str("state"), model.download.state)
                             assertEquals(
                                 download["message"]?.jsonPrimitive?.content,

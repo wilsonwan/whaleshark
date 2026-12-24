@@ -32,7 +32,6 @@ class TabBarRoutesTest {
         assertFalse(showsPlaces("page/settings", fullScreenSessions = false))
         assertFalse(showsPlaces("settings/appearance", fullScreenSessions = false))
         assertFalse(showsPlaces("settings/connection", fullScreenSessions = false))
-        assertFalse(showsPlaces("notification-setup", fullScreenSessions = false))
     }
 
     @Test

@@ -215,7 +215,19 @@ class ModelSheetTest : ConversationFixture() {
         settle()
         assertEquals(1, fake.params("sessions.switchAgent").size)
         assertEquals("p", fake.sent().single().getValue("model").jsonPrimitive.content)
-        tag("short-other-p").assertIsSelected()
+        tag("close-sheet").assertDoesNotExist()
+    }
+
+    @Test
+    fun choosingAModelClosesTheSheetButASettingDoesNot() = runTest {
+        val fake = sheet { threeAgents() }
+        slider.performTouchInput { click(stop(0, 2)) }
+        settle()
+        tag("close-sheet").assertExists()
+        tap("short-fake-b")
+        settle()
+        assertEquals("b", fake.sent().last().getValue("model").jsonPrimitive.content)
+        tag("close-sheet").assertDoesNotExist()
     }
 
     @Test
@@ -238,19 +250,17 @@ class ModelSheetTest : ConversationFixture() {
     private fun top(value: String) = tag(value).getUnclippedBoundsInRoot().top
 
     @Test
-    fun theOrderHoldsUntilAModelIsPickedOnAllModels() = runTest {
+    fun aModelPickedOnAllModelsClosesTheSheetAndComesFirstNextTime() = runTest {
         sheet { threeAgents() }
         tag("short-fake-a").assertIsSelected()
         assertTrue(top("short-fake-a") < top("short-other-p"))
         assertTrue(top("short-other-p") < top("short-fake-b"))
-        tap("short-fake-b")
-        settle()
-        tag("short-fake-b").assertIsSelected()
-        tag("short-fake-a").assertIsNotSelected()
-        assertTrue(top("short-fake-a") < top("short-fake-b"))
         tap("all-models")
         settle()
         tap("model-id-astra-1")
+        settle()
+        tag("close-sheet").assertDoesNotExist()
+        tap("model")
         settle()
         tag("short-fake-astra-1").assertIsSelected()
         assertTrue(top("short-fake-astra-1") < top("short-other-p"))

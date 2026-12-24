@@ -50,7 +50,8 @@ internal fun McpImportPage(
     val sessions = machine.sessions ?: return
     val book = sessions.mcp
     val search = retain { McpSearch() }
-    val connected = machine.state() is MachineState.Connected
+    val state = machine.state()
+    val connected = state is MachineState.Connected
     val busy = book.busy(McpBook.IMPORT)
     DisposableEffect(book) { onDispose { book.forget(McpBook.IMPORT) } }
     LaunchedEffect(connected) {
@@ -110,7 +111,7 @@ internal fun McpImportPage(
             ) {
                 search.project = it == 1
             }
-            if (!connected) Box(side) { MessageLine("Not connected to ${sessions.name}.") }
+            offline(sessions.name, state)?.let { Box(side) { OfflineLine(it) } }
             book.problem(McpBook.IMPORT)?.let {
                 Column(side) { McpProblem(it, book.machine) }
             }

@@ -33,13 +33,19 @@ class QuietLinesTest : ConversationFixture() {
         putJsonObject("tool", content)
     }
 
-    private fun command(seq: Int, status: String, rev: Int = seq) =
+    private fun command(
+        seq: Int,
+        status: String,
+        rev: Int = seq,
+        output: String = "all passed",
+        exit: Int? = null,
+    ) =
         tool(seq, status, rev) {
             put("kind", "command")
             put("command", "pnpm test")
-            put("output", "all passed")
+            put("output", output)
             put("outputTruncated", false)
-            put("exitCode", JsonNull)
+            put("exitCode", exit)
         }
 
     private fun edit(seq: Int, path: String, kinds: List<String> = listOf("removed", "added")) =
@@ -104,9 +110,10 @@ class QuietLinesTest : ConversationFixture() {
         tag("working").assertTextContains("2m ", substring = true)
     }
 
-    private fun color(words: String): Color {
+    private fun color(words: String, place: SemanticsMatcher? = null): Color {
         val results = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(words, useUnmergedTree = true).performSemanticsAction(
+        val node = hasText(words).let { if (place == null) it else it and place }
+        compose.onNode(node, useUnmergedTree = true).performSemanticsAction(
             SemanticsActions.GetTextLayoutResult
         ) {
             check(it(results))
@@ -126,9 +133,67 @@ class QuietLinesTest : ConversationFixture() {
             publish("s", command(2, "failed"), message, command(4, "cancelled"))
         }
         settle()
-        await(hasText("1 step failed"))
-        assertEquals(ColorTokens.statusError.light, color("1 step failed"))
+        await(hasText("1 failed"))
+        assertEquals(ColorTokens.statusError.light, color("1 failed"))
         assertNotEquals(ColorTokens.statusError.light, color("1 step stopped"))
+    }
+
+    @Test
+    fun whatFailedIsAPartOfItsOwnThatStaysOnOneLine() = runTest {
+        open(1) { publish("s", edit(2, "a.ts"), command(3, "done", exit = 1)) }
+        settle()
+        await(hasTestTag("steps"))
+        tag("steps").assertContentDescriptionEquals("Edited a file, ran a command, 1 failed")
+        val words = compose.onNodeWithText("Edited a file, ran a command", useUnmergedTree = true)
+        words.assertExists()
+        assertNotEquals(ColorTokens.statusError.light, color("Edited a file, ran a command"))
+        assertEquals(ColorTokens.statusError.light, color("1 failed"))
+    }
+
+    @Test
+    fun theOpenedStepsShowWhatFailedAndSmallEditsWithoutBeingAsked() = runTest {
+        val output = (1..20).joinToString("\n") { "line $it" }
+        open(1) {
+            publish(
+                "s",
+                edit(2, "src/pay/client.ts"),
+                command(3, "done", output = output, exit = 1),
+                command(4, "done", output = "fine"),
+            )
+        }
+        settle()
+        await(hasTestTag("steps"))
+        tag("steps").performClick()
+        tag("steps-list").assertIsDisplayed()
+        compose.onNodeWithText("1 file, 2 commands").assertIsDisplayed()
+        tag("steps-summary").assertContentDescriptionEquals("1 failed, 1 line added, 1 removed")
+        compose.onNodeWithText("client.ts  src/pay", useUnmergedTree = true).assertExists()
+        val states = compose.onAllNodesWithTag("disclosure")
+        states[0].assert(hasStateDescription("Expanded"))
+        states[1].assert(hasStateDescription("Expanded"))
+        states[2].assert(hasStateDescription("Collapsed"))
+        compose.onNodeWithContentDescription("added added line").assertExists()
+        await(hasText("line 9\n", substring = true))
+        compose.onNodeWithText("line 8\n", substring = true).assertDoesNotExist()
+        tag("show-output").performScrollTo().performClick()
+        await(hasText(output))
+        states[1].performScrollTo().performClick()
+        compose.onNodeWithText(output).assertDoesNotExist()
+    }
+
+    @Test
+    fun addedLinesAreGreenAndRemovedLinesRed() = runTest {
+        open(1) { publish("s", edit(2, "a.ts", List(9) { "added" } + "removed")) }
+        settle()
+        await(hasTestTag("changes"))
+        assertEquals(ColorTokens.diffAddFg.light, color("+9"))
+        assertEquals(ColorTokens.diffDelFg.light, color("−1"))
+        tag("steps").performClick()
+        for (place in listOf("steps-summary", "disclosure")) {
+            val inside = hasAnyAncestor(hasTestTag(place))
+            assertEquals(ColorTokens.diffAddFg.light, color("+9", inside))
+            assertEquals(ColorTokens.diffDelFg.light, color("−1", inside))
+        }
     }
 
     @Test

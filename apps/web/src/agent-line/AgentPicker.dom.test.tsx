@@ -158,6 +158,7 @@ describe("the model and thinking pickers of a session", () => {
     expect(source.setModel).toHaveBeenLastCalledWith("a", "large-2", "high");
     await chooseModel(user, "Large model Default");
     expect(source.setModel).toHaveBeenLastCalledWith("a", "large", "high");
+    await openPicker(user);
     effortSlider()!.focus();
     await user.keyboard("{ArrowLeft}");
     expect(source.setModel).toHaveBeenLastCalledWith("a", "large", "medium");
@@ -168,6 +169,7 @@ describe("the model and thinking pickers of a session", () => {
 
     const calls = source.setModel.mock.calls.length;
     await chooseModel(user, "Small model");
+    await openPicker(user);
     await user.click(agentButton("sample-ready"));
     expect(source.setModel).toHaveBeenCalledTimes(calls);
     expect(source.switchAgent).not.toHaveBeenCalled();
@@ -176,11 +178,12 @@ describe("the model and thinking pickers of a session", () => {
     await chooseModel(user, "Large model Default");
     expect(await screen.findByText("The model large is not available to you.")).toBeTruthy();
     expect(picker().textContent).toBe("Small model");
-    expect(chosen()).toEqual(["Small model"]);
     expect(picker().disabled).toBe(false);
+    await openPicker(user);
+    expect(chosen()).toEqual(["Small model"]);
   });
 
-  test("are disabled while a switch runs, show what the source reports after, and give focus back to the model chosen by keyboard", async () => {
+  test("close on a model chosen by keyboard, are disabled while the switch runs, show what the source reports after, and get focus back", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "done", model: "large", mode: "ask" })],
     });
@@ -192,12 +195,10 @@ describe("the model and thinking pickers of a session", () => {
     screen.getByRole("button", { name: "Small model" }).focus();
     await user.keyboard("{Enter}");
     expect(picker().disabled).toBe(true);
-    expect(modelRows().map((row) => row.disabled)).toEqual([true, true]);
-    expect(effortSlider()!.hasAttribute("disabled")).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(picker().textContent).toBe("Large model");
-    await user.click(screen.getByRole("button", { name: "Large model Default" }));
-    effortSlider()!.focus();
-    await user.keyboard("{ArrowRight}");
+    await user.click(picker());
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(source.setModel).toHaveBeenCalledExactlyOnceWith("a", "small", null);
     act(() =>
       source.put({ sessions: [session("a", { state: "done", model: "small", mode: "ask" })] }),
@@ -208,10 +209,7 @@ describe("the model and thinking pickers of a session", () => {
     await act(async () => pending.resolve(done()));
     expect(picker().textContent).toBe("Small model");
     expect(picker().disabled).toBe(false);
-    expect(effortSlider()).toBeNull();
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Small model" })),
-    );
+    await waitFor(() => expect(document.activeElement).toBe(picker()));
   });
 });
 
@@ -256,8 +254,10 @@ describe("the model and thinking pickers of the New session view", () => {
     expect(effort()).toBe("Not set");
     await setHigh(user);
     await chooseModel(user, "Small model");
+    await openPicker(user);
     expect(effortSlider()).toBeNull();
     await chooseModel(user, "Large model Default");
+    await openPicker(user);
     expect(effort()).toBe("Not set");
     await setHigh(user);
     expect(picker().textContent).toBe("Large modelHigh");

@@ -3,6 +3,10 @@ package io.github.wilsonwan.whaleshark.sessions
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.protocol.addTerm as addTermCall
+import io.github.wilsonwan.whaleshark.protocol.removeTerm as removeTermCall
+import io.github.wilsonwan.whaleshark.protocol.updateTerm as updateTermCall
+import io.github.wilsonwan.whaleshark.protocol.wordList as wordListCall
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
@@ -24,7 +28,7 @@ internal constructor(private val client: SessionClient, private val worker: Coro
 
     suspend fun subscribe(source: Connected) = on(source) { subscribeDictation() }
 
-    suspend fun begin(source: Connected, project: String, agent: String?, engine: String? = null) =
+    suspend fun begin(source: Connected, project: String?, agent: String?, engine: String? = null) =
         on(source) {
             beginDictation(project, agent, engine.takeIf { "dictation-engines" in source.features })
         }
@@ -64,4 +68,18 @@ internal constructor(private val client: SessionClient, private val worker: Coro
 
     suspend fun cancelDownload(source: Connected, model: String) =
         on(source) { cancelDictationDownload(model) }
+
+    suspend fun deleteModel(source: Connected, model: String) =
+        on(source) { deleteDictationModel(model) }
+
+    /** The terms of a project, or the person's own without one. */
+    suspend fun wordList(source: Connected, project: String?) = on(source) { wordListCall(project) }
+
+    suspend fun addTerm(source: Connected, project: String?, term: String, heardAs: List<String>) =
+        on(source) { addTermCall(project, term, heardAs) }
+
+    suspend fun updateTerm(source: Connected, id: String, term: String, heardAs: List<String>) =
+        on(source) { updateTermCall(id, term, heardAs) }
+
+    suspend fun removeTerm(source: Connected, id: String) = on(source) { removeTermCall(id) }
 }

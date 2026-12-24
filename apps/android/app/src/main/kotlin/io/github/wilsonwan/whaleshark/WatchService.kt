@@ -111,9 +111,6 @@ internal class WatchOwner(
     var setup by mutableStateOf<SetupFlags?>(null)
         private set
 
-    var connectedOnce by mutableStateOf(false)
-        private set
-
     var watching by mutableStateOf(false)
         private set
 
@@ -262,7 +259,6 @@ internal class WatchOwner(
                 }
             }
             if (connected != null) {
-                connectedOnce = true
                 if (fresh) notices.connected(id)
                 watch.connected(now)
                 if (feed.failed) watch.clear()

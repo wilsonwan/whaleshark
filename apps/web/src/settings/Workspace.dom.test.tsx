@@ -1,3 +1,4 @@
+import type { AgentVariable } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockSource } from "../sessions/mock";
@@ -147,6 +148,45 @@ describe("Projects page", () => {
       await user.click(within(panel).getByRole("button", { name: "Remove OPENROUTER_API_KEY" }));
       expect(secret).toHaveBeenCalledExactlyOnceWith("a", "OPENROUTER_API_KEY", null);
       await waitFor(() => expect(within(panel).queryByText("OPENROUTER_API_KEY")).toBeNull());
+    });
+
+    async function showVariables(env: AgentVariable[]) {
+      const source = createMockSource({
+        projects: [{ ...project("a", "Alpha"), env }],
+        sessions: [],
+      });
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      await user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
+      await user.click(await screen.findByRole("menuitemcheckbox", { name: "Variables" }));
+      const panel = within(await within(dialog).findByRole("group", { name: "Variables" }));
+      return { source, user, panel };
+    }
+
+    test("a secret is kept until the value in its place is saved", async () => {
+      const { source, user, panel } = await showVariables([{ name: "API_TOKEN", secret: true }]);
+      const env = () => source.getState()?.projects[0]?.env;
+      const secret = () => panel.getByRole("switch", { name: "API_TOKEN is secret" });
+      await user.click(secret());
+      await user.click(panel.getByRole("button", { name: "Cancel" }));
+      expect(env()).toEqual([{ name: "API_TOKEN", secret: true }]);
+
+      const setSecret = vi.spyOn(source, "setProjectSecret");
+      await user.click(secret());
+      await user.click(panel.getByLabelText("Value"));
+      await user.paste("plain");
+      await user.click(panel.getByRole("button", { name: "Save" }));
+      expect(await panel.findByText("plain")).toBeTruthy();
+      expect(env()).toEqual([{ name: "API_TOKEN", value: "plain" }]);
+      expect(setSecret).toHaveBeenCalledExactlyOnceWith("a", "API_TOKEN", null);
+    });
+
+    test("says why a variable was not removed", async () => {
+      const { source, user, panel } = await showVariables([{ name: "API_BASE", value: "x" }]);
+      vi.spyOn(source, "setProjectVariables").mockResolvedValue(failed("The disk is full."));
+      await user.click(panel.getByRole("button", { name: "Remove API_BASE" }));
+      expect((await panel.findByRole("alert")).textContent).toBe("The disk is full.");
+      expect(panel.getByText("API_BASE")).toBeTruthy();
     });
 
     test("says that MCP preview is unavailable only while its file is open", async () => {

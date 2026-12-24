@@ -63,7 +63,11 @@ class SettingsScreenTest : ShellFixture() {
         tap("side-sheet-open")
         tap("settings-open")
         settle()
+        fun reach(entry: String) =
+            tag("settings-list").performScrollToNode(hasTestTag("settings-$entry"))
+        reach("mcp")
         text("1 of 2 on").assertExists()
+        reach("appearance")
         text("Automatic").assertExists()
         tag("settings-lock").assertTextContains("Off")
         tag("settings-notifications")
@@ -77,7 +81,7 @@ class SettingsScreenTest : ShellFixture() {
         text("No settings match.").assertExists()
         tap("settings-search-close")
         tag("settings-search").assertDoesNotExist()
-        tag("settings-mcp").assertExists()
+        reach("mcp")
     }
 
     @Test
@@ -319,7 +323,8 @@ class SettingsScreenTest : ShellFixture() {
             ),
             fake.lastChange(),
         )
-        tag("thinking").assertExists()
+        tap("title-writer")
+        settle()
         tag("thinking").performSemanticsAction(SemanticsActions.SetProgress) { check(it(1f)) }
         settle()
         assertEquals(
@@ -334,9 +339,9 @@ class SettingsScreenTest : ShellFixture() {
             ),
             fake.lastChange(),
         )
-        tap("short-other-o")
+        tap("title-writer")
         settle()
-        dismissSheet("Written by")
+        tap("short-other-o")
         settle()
         tag("title-writer").assertTextContains("Agent other · Name o · Think low")
         tap("title-writer")
@@ -601,19 +606,23 @@ class SettingsScreenTest : ShellFixture() {
         assertEquals("other", chosen.getValue("agent").jsonPrimitive.content)
         assertEquals("o", chosen.getValue("model").jsonPrimitive.content)
         assertEquals("low", chosen.getValue("thinkingLevel").jsonPrimitive.content)
+        tap("preset")
+        settle()
         tag("preset-automatic").assertIsNotSelected()
         tag("short-other-o").assertIsSelected()
         tag("thinking").assertExists()
         tap("short-other-q")
+        settle()
+        tap("preset")
         settle()
         text("Set by the agent").assertExists()
         tap("short-other-p")
         settle()
         assertEquals("p", fake.preset().jsonObject.getValue("model").jsonPrimitive.content)
         assertNull(fake.preset().jsonObject["thinkingLevel"]?.jsonPrimitive?.contentOrNull)
-        tap("short-other-o")
+        tap("preset")
         settle()
-        dismissSheet("Model")
+        tap("short-other-o")
         settle()
         tag("preset").assertTextContains("Agent other · Name o · Think low", substring = true)
         tap("preset")
@@ -688,12 +697,12 @@ class SettingsScreenTest : ShellFixture() {
         fake.failNext("settings.update", "invalid_params", "Preset refused.")
         tap("short-fake-b")
         settle()
-        tag("preset-automatic").assertIsSelected()
-        tag("short-fake-b").assertIsNotSelected()
-        dismissSheet("Model")
-        settle()
         tag("preset").assertTextContains("Automatic", substring = true)
         text("Preset refused.").assertExists()
+        tap("preset")
+        settle()
+        tag("preset-automatic").assertIsSelected()
+        tag("short-fake-b").assertIsNotSelected()
     }
 
     @Test

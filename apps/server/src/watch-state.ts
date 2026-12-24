@@ -44,7 +44,7 @@ export interface Watch {
   dropped: number;
   more: boolean;
   missing: boolean;
-  pause?: { reason: string; until: number };
+  pause?: { reason: "rate-limited" | "signed-out" | "unavailable"; until: number };
   stopped?: string;
   retries: number;
   overflow?: boolean;

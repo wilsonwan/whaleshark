@@ -112,7 +112,8 @@ internal fun StartComposer(
     wide: Boolean,
 ) {
     val form = sessions.newSession
-    val connection = machine.state() as? Connected
+    val state = machine.state()
+    val connection = state as? Connected
     val directory = machine.directory()
     val list = remember(directory) { directory.projectList(null) }
     val agents = sessions.agents
@@ -123,12 +124,12 @@ internal fun StartComposer(
     val draft = choices.draft
     val problem = choices.attachmentProblem
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
-    val offline = if (connection == null) "Not connected to ${machine.name}." else null
+    val offline = offline(machine.name, state)
     val agent = choices.agent
     val blocked =
         when {
             busy -> "Starting the session."
-            offline != null -> offline
+            offline != null -> offline.text
             choices.project == null -> "Choose a project."
             !form.worktree.ready ->
                 if (form.worktree.known) "Choose where to work."
@@ -208,7 +209,7 @@ internal fun StartComposer(
         if (options) {
             Notices(room) {
                 DictationNotes(form)
-                offline?.let { MessageLine(it) }
+                offline?.let { OfflineLine(it) }
                 if (connection != null && read == null)
                     LinearProgressIndicator(Modifier.fillMaxWidth().testTag("loading-agents"))
                 if (connection != null) AgentFailures(sessions, connection, agent)

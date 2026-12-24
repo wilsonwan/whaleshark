@@ -156,7 +156,7 @@ internal constructor(
                 waitingUpdate = active?.wait?.id,
                 carried = release?.version,
                 status = status,
-                message = facts.message(status, name),
+                message = facts.message(status, name, attempt?.state, carried),
                 idle = idle.status(observed.target),
                 confirmation = if (exception) confirmation(name) else null,
             )
@@ -564,9 +564,11 @@ internal constructor(
                         if (now && person) hurryUpdate(there.id, check).value()
                         return@open Outcome.HandedOver
                     }
-                    val status = facts.status(machine.currentAttach?.state, carried)
+                    val state = machine.currentAttach?.state
+                    val status = facts.status(state, carried)
                     if (status == Status.CURRENT) return@open Outcome.HandedOver
-                    if (status != Status.OLDER) refuse(facts.message(status, name) ?: CHANGED)
+                    if (status != Status.OLDER)
+                        refuse(facts.message(status, name, state, carried) ?: CHANGED)
                     if (!person && !facts.mayUpdateByItself(carried)) return@open Outcome.Cancelled
                     val cpu = facts.cpu ?: refuse(CHANGED)
                     val answer = handOver(cpu, person, now, there?.id, check).value()

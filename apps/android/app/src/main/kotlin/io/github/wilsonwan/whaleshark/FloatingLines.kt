@@ -12,12 +12,14 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.roundToIntRect
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
+import kotlin.math.roundToInt
 
 private val lineShape = RoundedCornerShape(16.dp)
 private val lineWidth = 560.dp
@@ -26,6 +28,9 @@ private val lineWidth = 560.dp
 internal class FloatingPlace {
     private val feet = mutableStateMapOf<Any, Rect>()
     val announcements = SnackbarHostState()
+
+    /** The place in the window of the lines that offer Undo, while there are any. */
+    var undo by mutableStateOf<Rect?>(null)
 
     /** The place in the window of the highest foot of the shown pages. */
     val foot: Rect?
@@ -51,6 +56,23 @@ internal fun Modifier.keepsLinesAbove(): Modifier {
     return onGloballyPositioned { place.stands(page, it.boundsInWindow(clipBounds = false)) }
 }
 
+/** Ends this part of a page above the lines that offer Undo, so that they cover none of it. */
+@Composable
+internal fun Modifier.endsAboveUndo(): Modifier {
+    val place = LocalFloatingPlace.current ?: return this
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val covered by
+        remember(place) {
+            derivedStateOf {
+                val undo = place.undo
+                if (undo == null || undo.left >= bounds.right || undo.right <= bounds.left) 0
+                else (bounds.bottom - undo.top).roundToInt().coerceAtLeast(0)
+            }
+        }
+    return onGloballyPositioned { bounds = it.boundsInWindow(clipBounds = false) }
+        .padding(bottom = with(LocalDensity.current) { covered.toDp() })
+}
+
 /**
  * Draws [lines] over the pages, above the [bar], the keyboard and the foot of the shown page, and
  * as wide as that foot at most.
@@ -62,7 +84,14 @@ internal fun FloatingLines(place: FloatingPlace, bar: Dp, lines: @Composable () 
     Layout(
         {
             Column(Modifier.widthIn(max = lineWidth)) {
-                lines()
+                Column(
+                    Modifier.onGloballyPositioned {
+                        place.undo =
+                            it.boundsInWindow(clipBounds = false).takeIf { box -> box.height > 0 }
+                    }
+                ) {
+                    lines()
+                }
                 SnackbarHost(place.announcements) { shown ->
                     FloatingLine(Modifier.testTag("announcement")) {
                         Text(

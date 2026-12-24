@@ -28,7 +28,13 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 
 /** The first row of the settings, which leaves the choice to the app. */
-internal class Automatic(val detail: String, val on: Boolean, val choose: () -> Unit)
+internal class Automatic(val detail: String, val on: Boolean, val choose: () -> Unit) {
+    fun then(next: () -> Unit) =
+        Automatic(detail, on) {
+            choose()
+            next()
+        }
+}
 
 internal const val NO_LONGER_OFFERED =
     "The chosen model or thinking level is no longer offered. Choose another."

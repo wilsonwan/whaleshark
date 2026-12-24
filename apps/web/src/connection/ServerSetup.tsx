@@ -244,21 +244,24 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
     (state.state === "not-installed" && state.reason === "old");
   const installed = local ? (running ?? info.current) : info.current;
   const carried = info.version && parseVersion(info.version);
-  const newer =
-    carried &&
-    [running, info.current].some((v) => {
-      const parsed = v && parseVersion(v);
-      return parsed && compareVersions(parsed, carried) > 0;
-    });
+  const against = (one?: string | null) => {
+    const parsed = one && parseVersion(one);
+    return carried && parsed ? compareVersions(parsed, carried) : 0;
+  };
+  const newer = against(running) > 0 || against(info.current) > 0;
   const current = installed && parseVersion(installed);
-  const older = exception || (carried && current && compareVersions(current, carried) < 0);
+  const older = exception || against(installed) < 0 || against(running) < 0;
   const starting = state.state === "connecting" && state.starting;
   const install = local ? state.state === "not-running" : !installed && !exception && !starting;
   const unsupported = info.unsupported;
   const message = unsupported
     ? `Not supported. ${unsupported}`
     : appOlder || newer
-      ? `The server on ${name} is newer than this app. Update this app.`
+      ? exception
+        ? `This app has no newer server for ${name}. Update this app.`
+        : appOlder || against(running ?? info.current) > 0
+          ? `The server on ${name} is newer than this app. Update this app.`
+          : undefined
       : info.missing
         ? `Missing tools. ${info.missing}`
         : install

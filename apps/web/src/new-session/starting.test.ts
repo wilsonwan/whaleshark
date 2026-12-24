@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { PermissionMode } from "../permissions";
 import { noCapabilities, type Agent } from "../sessions";
+import { session } from "../test/sessions";
+import { lastUsed } from "./last-used";
 import { modeToStart, startingChoice, type AgentChoice } from "./starting";
 
 const agent = (id: string, state: Agent["state"] = "ready"): Agent => ({
@@ -49,6 +51,27 @@ test("with nothing picked or set, the first agent that can run is chosen, else t
     fast: false,
   });
   expect(startingChoice([], undefined, unset)).toBe(null);
+});
+
+test("what was used last comes after what is picked and set, while its agent can run", () => {
+  const unset = { choice: null, problem: null };
+  const used = { agent: "b", model: "small", level: "low", fast: false };
+  expect(startingChoice(agents, undefined, unset, used)).toEqual(used);
+  expect(startingChoice(agents, picked, unset, used)).toMatchObject(picked);
+  expect(startingChoice(agents, undefined, { choice: set, problem: null }, used)).toEqual(set);
+  expect(startingChoice(agents, undefined, unset, { ...used, agent: "off" })).toEqual(first);
+});
+
+test("what was used last is what the newest session of a person runs with", () => {
+  const rows = [
+    session("s1", { created: 1, agent: "b", model: "old" }),
+    session("s2", { created: 2, agent: "b", model: "small", thinkingLevel: "low" }),
+    session("s3", { created: 3, model: "large", startedBy: "s2" }),
+    session("s4", { created: 4, model: "large", parent: "s2" }),
+    session("s5", { created: 5, model: "large", schedule: "nightly" }),
+  ];
+  expect(lastUsed(rows)).toEqual({ agent: "b", model: "small", level: "low", fast: false });
+  expect(lastUsed(rows.slice(2))).toBe(null);
 });
 
 describe("the permission level", () => {

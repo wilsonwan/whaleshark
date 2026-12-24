@@ -1,0 +1,280 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.DictationDownload
+import io.github.wilsonwan.whaleshark.protocol.DictationModel
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.ModelMeasures
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+
+class SpeechModelsTest {
+    private fun model(
+        id: String,
+        wordErrors: Double,
+        speed: Double,
+        languages: String = "English",
+    ) =
+        DictationModel(
+            id,
+            id,
+            503_000_000,
+            languages,
+            DictationDownload("ready"),
+            measured = ModelMeasures(wordErrors, speed, speed * 10),
+        )
+
+    private fun String.plain() = replace('\u00A0', ' ')
+
+    @Test
+    fun aModelTellsItsFactsInOneLine() {
+        val model = model("a", 4.0, 25.0, "14 languages")
+        assertEquals(
+            "96% of words · 30 s in 1.2 s · 503 MB · 14 languages",
+            model.facts(false).plain(),
+        )
+        assertEquals(
+            "96% of words · 30 s in 0.1 s · 503 MB · 14 languages",
+            model.facts(true).plain(),
+        )
+        assertEquals("503 MB · 14 languages", model.copy(measured = null).facts(false).plain())
+    }
+
+    @Test
+    fun theBestAreMarkedAndTheOneThatIsGoodAtBothComesFirst() {
+        val slow = model("slow", 3.0, 2.0)
+        val both = model("both", 3.5, 25.0)
+        val fast = model("fast", 6.0, 30.0)
+        val unknown = model("unknown", 1.0, 1.0).copy(measured = null)
+        val all = listOf(unknown, slow, fast, both)
+        assertEquals(
+            mapOf("slow" to "Most accurate", "fast" to "Fastest"),
+            modelMarks(all, onGpu = false),
+        )
+        assertEquals(
+            listOf("both", "slow", "fast", "unknown"),
+            suggestedModels(all, onGpu = false).map { it.id },
+        )
+        assertEquals(emptyMap<String, String>(), modelMarks(listOf(unknown), onGpu = false))
+    }
+
+    @Test
+    fun piecesAreJoinedAsWords() {
+        assertEquals("Hello, world. Bye", joinPieces(listOf("Hello", ", world", " ", ".", "Bye ")))
+    }
+}
+
+class VoicePagesTest : ShellFixture() {
+    private lateinit var fake: FakeMachine
+    private val microphone = TestMicrophone()
+
+    private suspend fun TestScope.open(page: String, state: JsonObject? = null) {
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.features = listOf("dictation", "dictation-engines")
+        if (state != null) fake.dictation.state = JsonObject(fake.dictation.state + state)
+        fake.answers("dictation.wordList") { params ->
+            JsonObject(params + mapOf("terms" to JsonArray(terms), "limit" to JsonPrimitive(500)))
+        }
+        for (method in listOf("addTerm", "updateTerm")) fake.answers("dictation.$method") {
+            term("new", "Minke")
+        }
+        for (method in listOf("removeTerm", "deleteModel", "configure")) fake.answers(
+            "dictation.$method"
+        ) {
+            JsonObject(emptyMap())
+        }
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        shell.machines.value!!.single().sessions!!.microphone = microphone
+        openSettings(page)
+        flush()
+    }
+
+    private var terms = emptyList<JsonObject>()
+
+    private fun term(id: String, term: String, vararg heardAs: String) = buildJsonObject {
+        put("id", id)
+        put("term", term)
+        putJsonArray("heardAs") { for (heard in heardAs) add(heard) }
+        put("updated", 1)
+    }
+
+    private fun TestScope.press(tag: String) {
+        tag(tag).performScrollTo().performClick()
+        flush()
+    }
+
+    private fun TestScope.listed(vararg entries: JsonObject) {
+        terms = entries.toList()
+        val event = Event("dictation.wordListChanged", buildJsonObject { put("project", JsonNull) })
+        backgroundScope.launch { fake.emit(event) }
+        flush()
+    }
+
+    private fun model(id: String, download: String, wordErrors: Double) = buildJsonObject {
+        put("id", id)
+        put("name", id.replaceFirstChar(Char::uppercase))
+        put("languages", "14 languages")
+        put("licence", "test")
+        put("bytes", 503_000_000)
+        put("wordList", true)
+        put("liveText", true)
+        putJsonObject("download") { put("state", download) }
+        putJsonObject("measured") {
+            put("wordErrors", wordErrors)
+            put("cpuSpeed", 25)
+            put("gpuSpeed", 250)
+        }
+    }
+
+    private fun models(vararg models: JsonObject) =
+        JsonObject(mapOf("models" to JsonArray(models.toList())))
+
+    @Test
+    fun dictationIsTriedOnItsPageAndGoesIntoNoMessage() = runTest {
+        open("dictation")
+        tag("trial-words").assertTextEquals("Tap and say something to try it")
+        press("try-dictation")
+        assertEquals(1, microphone.starts)
+        assertNull(fake.params("dictation.begin").single()["project"])
+        tag("trial-words").assertTextEquals("Listening…")
+        backgroundScope.launch { fake.piece("The build is green") }
+        flush()
+        tag("trial-words").assertTextEquals("The build is green")
+        press("try-dictation")
+        assertEquals(1, microphone.releases)
+        assertEquals(1, fake.params("dictation.finish").size)
+        backgroundScope.launch { fake.ended() }
+        flush()
+        tag("trial-words").assertTextEquals("The build is green")
+        tag("try-dictation").assertContentDescriptionEquals("Try dictation")
+    }
+
+    @Test
+    fun leavingThePageTurnsTheMicrophoneOff() = runTest {
+        open("dictation")
+        press("try-dictation")
+        tap("back")
+        flush()
+        assertEquals(1, microphone.releases)
+        assertEquals(1, fake.params("dictation.cancel").size)
+    }
+
+    @Test
+    fun aTrialWithoutItsModelSaysWhatToDownload() = runTest {
+        open("dictation", models(model("nano", "absent", 4.0)))
+        press("try-dictation")
+        tag("trial-words").assertTextEquals("Download Nano to try it.")
+        assertEquals(0, microphone.starts)
+        tag("speech-model").assertTextContains("Not downloaded")
+    }
+
+    @Test
+    fun aSpeechModelIsChosenDownloadedAndDeletedInItsSheet() = runTest {
+        open(
+            "dictation",
+            models(model("nano", "ready", 4.0), model("large", "absent", 3.0)),
+        )
+        press("speech-model")
+        tag("speech-model-nano")
+            .assertIsSelected()
+            .assertTextContains("503\u00A0MB", substring = true)
+        tag("speech-model-large").assertTextContains("Most accurate")
+        press("speech-get-large")
+        assertEquals("large", fake.params("dictation.download").single().string("model"))
+        press("speech-get-nano")
+        assertEquals("nano", fake.params("dictation.deleteModel").single().string("model"))
+        press("speech-model-large")
+        assertEquals("large", fake.params("dictation.configure").single().string("model"))
+    }
+
+    @Test
+    fun aVoiceConversationHasItsOwnPage() = runTest {
+        open("conversation")
+        tag("conversation-pause").assertTextContains("0.9 seconds")
+        press("conversation-pause")
+        press("conversation-pause-1200")
+        assertEquals(1200, app.voice.pauseMs)
+        press("conversation-read")
+        press("conversation-read-first-part")
+        assertTrue(app.voice.firstPart)
+        tag("conversation-read").assertTextContains("Only the first part")
+    }
+
+    @Test
+    fun aWordIsAddedOnlyWhenTheServerCanTakeIt() = runTest {
+        open("word-list")
+        compose.onNodeWithText("No words yet.").assertExists()
+        tap("add-word")
+        press("save-word")
+        compose.onNodeWithText("Use 1 to 64 characters.").assertExists()
+        tag("word").performTextInput(" Minke ")
+        press("add-heard-as")
+        tag("heard-as-0").performTextInput("minke")
+        press("save-word")
+        compose.onNodeWithText("Use something other than the word itself.").assertExists()
+        assertTrue(fake.params("dictation.addTerm").isEmpty())
+        tag("heard-as-0").performTextReplacement("min key")
+        press("save-word")
+        val sent = fake.params("dictation.addTerm").single()
+        assertEquals(JsonNull, sent["project"])
+        assertEquals("Minke", sent.string("term"))
+        assertEquals(
+            listOf("min key"),
+            sent["heardAs"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+        tag("save-word").assertDoesNotExist()
+        listed(term("t", "Minke", "min key"))
+        tag("word-t").assertTextContains("Heard as “min key”")
+    }
+
+    @Test
+    fun aWordThatExistsIsRefusedInItsSheet() = runTest {
+        open("word-list")
+        fake.failNext("dictation.addTerm", "term_exists", "The term exists")
+        tap("add-word")
+        tag("word").performTextInput("Minke")
+        press("save-word")
+        compose.onNodeWithText("This word is already in this list").assertExists()
+        tag("word").assertExists()
+    }
+
+    @Test
+    fun aDeletedWordCanBePutBack() = runTest {
+        terms = listOf(term("t", "Minke", "min key"), term("u", "Beluga"))
+        open("word-list")
+        press("word-t")
+        press("delete-word")
+        assertEquals("t", fake.params("dictation.removeTerm").single().string("id"))
+        listed(term("u", "Beluga"))
+        tag("word-t").assertDoesNotExist()
+        tap("undo-word")
+        flush()
+        assertEquals("Minke", fake.params("dictation.addTerm").single().string("term"))
+        tag("undo-word").assertDoesNotExist()
+    }
+
+    @Test
+    fun theListOfAProjectIsReadAndSearched() = runTest {
+        terms = listOf(term("t", "Minke", "min key"), term("u", "Beluga"))
+        open("word-list")
+        tap("words-search-open")
+        tag("words-search").performTextInput("KEY")
+        flush()
+        tag("word-t").assertExists()
+        tag("word-u").assertDoesNotExist()
+        tag("words-search").performTextReplacement("x")
+        flush()
+        compose.onNodeWithText("No word matches.").assertExists()
+    }
+
+    private fun JsonObject.string(name: String) = getValue(name).jsonPrimitive.content
+}
