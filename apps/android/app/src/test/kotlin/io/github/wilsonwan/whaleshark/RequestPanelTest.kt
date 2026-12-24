@@ -402,6 +402,41 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     @Test
+    fun theFirstLineOfAnEditIsNotCutOff() = runTest {
+        open(0)
+            .showRequest(
+                1,
+                details(37).changed {
+                    putJsonObject("subject") {
+                        put("kind", "edit")
+                        put("changesOmitted", 0)
+                        putJsonArray("changes") {
+                            repeat(3) {
+                                addJsonObject {
+                                    put("change", "modified")
+                                    put("path", "a.kt")
+                                    put("binary", false)
+                                    put("linesOmitted", 0)
+                                    putJsonArray("hunks") {}
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        settle()
+        val names =
+            compose.onAllNodes(
+                hasText("Modified a.kt") and hasAnyAncestor(hasTestTag("request-subject"))
+            )
+        fun pixels(row: Int) =
+            names[row].captureToImage().toPixelMap().let { map ->
+                List(map.width * map.height) { map[it % map.width, it / map.width] }
+            }
+        assertEquals(pixels(1), pixels(0))
+    }
+
+    @Test
     fun editShowsTwoHundredLinesAndServerOmissions() = runTest {
         val machine = open(0)
         for (n in 200..201) {
