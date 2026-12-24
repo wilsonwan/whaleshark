@@ -108,6 +108,7 @@ interface Opened {
 interface OpenChoices {
   env?: Record<string, string>;
   usageSoFar?: AdapterOpenOptions["usageSoFar"];
+  copyOf?: AdapterOpenOptions["copyOf"];
   tools?: AdapterTools;
   model?: string | null;
   thinkingLevel?: string | null;
@@ -141,6 +142,7 @@ async function openSession(
   const session = await adapter.open({
     clean: plainText,
     usageSoFar: choices.usageSoFar,
+    ...(choices.copyOf && { copyOf: choices.copyOf }),
     sessionId: "s1",
     folder: project,
     mode,
@@ -1219,6 +1221,35 @@ test("Claude Code reports only each turn's increments and gives the rounding rem
     { model: "second", input: 1, output: 3, cost: 4 },
   ]);
   expect(run.drops).toEqual([]);
+});
+
+describe("a copy of a conversation", () => {
+  test("has its own reference, knows the original and reports only its own usage", async () => {
+    const original = await openSession("full-access");
+    await turn(original, "mode");
+    await turn(original, "usage-10");
+    const [source] = ofType(original, "reference");
+    const copy = await openSession("full-access", true, {
+      copyOf: { reference: source!.reference },
+      usageSoFar: ofType(original, "usage").at(-1)?.totals,
+    });
+    await turn(copy, "mode");
+    expect(texts(copy.events)[0]).toContain(`resumed: ${source!.reference}`);
+    const [own] = ofType(copy, "reference");
+    expect(own!.reference).toMatch(/^[0-9a-f-]{36}$/);
+    expect(own!.reference).not.toBe(source!.reference);
+    await turn(copy, "usage-15");
+    expect(ofType(copy, "usage")).toMatchObject([{ input: 5, cost: 5 }]);
+  });
+
+  test("of a conversation Claude Code cannot find is reported gone", async () => {
+    const copy = await openSession("full-access", true, {
+      copyOf: { reference: "00000000-0000-4000-8000-000000000009" },
+    });
+    await copy.session.startTurn("mode", []);
+    await vi.waitFor(() => expect(ofType(copy, "conversation-gone")).toHaveLength(1), wait);
+    expect(ofType(copy, "reference")).toEqual([]);
+  });
 });
 
 test("a zeroed first result after a resume leaves the stored totals in place", async () => {

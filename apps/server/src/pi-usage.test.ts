@@ -413,3 +413,35 @@ test.each(["duplicate", "bad envelope"])(
     expect(f.usage()).toMatchObject([{ ...tokens, cost: 1000000 }]);
   },
 );
+
+test("a copied conversation is charged without what its source had used", () => {
+  const f = fixture(undefined, false, undefined, undefined, { reference: "source" });
+  f.pi.start("aside");
+  f.reply(0, { sessionId: "copy", model: initial, thinkingLevel: "medium" });
+  expect(f.commands.map((command) => command.type)).toEqual(["get_state", "get_session_stats"]);
+  f.reply(1, { tokens, cost: 0.5 });
+  f.reply(2, { disposition: "started" });
+  f.reply(3, { sessionId: "copy" });
+  f.send({ type: "turn_end" });
+  f.reply(4, { tokens: { ...tokens, input: 13 }, cost: 0.500002 });
+  f.settle();
+  expect(f.events.find((event) => event.type === "reference")).toEqual({
+    type: "reference",
+    reference: "copy",
+  });
+  const usage = f.events.filter((event) => event.type === "usage");
+  expect(usage.filter((event) => !event.totalsOnly)).toMatchObject([
+    { input: 3, output: 0, cacheRead: 0, cacheWrite: 0, cost: 2 },
+  ]);
+  expect(usage[0]).toMatchObject({ totalsOnly: true, totals: { cost: "0.5" } });
+});
+
+test("a copy whose inherited totals are unknown takes no prompt", () => {
+  const f = fixture(undefined, false, undefined, undefined, { reference: "source" });
+  f.pi.start("aside");
+  f.reply(0, { sessionId: "copy", model: initial, thinkingLevel: "medium" });
+  f.reply(1, {});
+  expect(f.events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" });
+  expect(f.commands).toHaveLength(2);
+  expect(f.closed()).toBe(1);
+});

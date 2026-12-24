@@ -192,7 +192,9 @@ let contextTokens = contextTokensBeforeCompaction;
 appendFileSync(join(process.env.HOME ?? homedir(), startFoldersFile), `${process.cwd()}\n`);
 
 const resumed = argumentValue("--resume");
-const conversation = resumed ?? argumentValue("--session-id") ?? "stand-in-session";
+const copies = sdkArguments.includes("--fork-session");
+const conversation =
+  (copies ? undefined : resumed) ?? argumentValue("--session-id") ?? "stand-in-session";
 const namesConversation = resumed !== undefined || argumentValue("--session-id") !== undefined;
 const isolated =
   started.settingSources.length === 0 &&
@@ -206,7 +208,7 @@ const userOnly = started.settingSources.join(",") === "user";
 const recordFolder = join(process.env.HOME ?? homedir(), ".claude-stand-in");
 const recordPath = join(recordFolder, conversation);
 
-if (resumed !== undefined && !existsSync(recordPath)) {
+if (resumed !== undefined && !existsSync(join(recordFolder, resumed))) {
   process.stderr.write(`No conversation found with session ID: ${resumed}\n`);
   process.exit(1);
 }

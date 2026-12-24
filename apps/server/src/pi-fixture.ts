@@ -10,6 +10,7 @@ export function fixture(
   includeCommands = false,
   choice?: { model: string; thinkingLevel: string },
   usageSoFar?: UsageSoFar,
+  copyOf?: { reference: string },
 ) {
   const events: AdapterEvent[] = [];
   const commands: Fields[] = [];
@@ -36,6 +37,7 @@ export function fixture(
       clean: plainText,
       reference,
       usageSoFar,
+      copyOf,
       ...choice,
       report: (event) => events.push(event),
       log: (line) => logs.push(line),

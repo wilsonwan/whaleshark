@@ -97,6 +97,8 @@ export interface AgentAdapter {
    * for its sessions and gives no `tools` when it opens one.
    */
   readonly tools?: "http";
+  /** Its agent can start a conversation as a copy of another one: it takes `copyOf`. */
+  readonly copies?: true;
   /**
    * Prepares a session. It may start the agent's process now or at the first turn. It rejects with
    * an error whose message is for people when the agent cannot be started.
@@ -191,6 +193,14 @@ export interface AdapterOpenOptions {
    * adapter resumes that conversation; without, it starts a new one.
    */
   reference: string | undefined;
+  /**
+   * The conversation to start as a copy of. Only for an adapter that declares `copies`, and only
+   * without `reference`. The copy knows what the agent has saved of that conversation, also while a
+   * turn runs in it, and that conversation never changes. The adapter reports the copy's own
+   * reference, and `conversation-gone` when there is nothing to copy. `usageSoFar` is what the
+   * copied conversation had used, and the copy reports only what it uses itself.
+   */
+  copyOf?: { reference: string };
   /** Set at creation to suppress the agent's own title generation. */
   initialTitle?: string;
   /** Report only the first written title, even if it arrives after the first turn. */
