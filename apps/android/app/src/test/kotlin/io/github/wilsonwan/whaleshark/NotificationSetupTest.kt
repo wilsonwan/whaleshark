@@ -9,7 +9,6 @@ import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
-import io.github.wilsonwan.whaleshark.connection.SignInNotice
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.File
 import java.text.DateFormat
@@ -24,7 +23,7 @@ import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 
-class NotificationSetupTest : ShellFixture(setupShown = false) {
+class NotificationSetupTest : ShellFixture() {
     private val scenario
         get() = compose.activityRule.scenario
 
@@ -69,53 +68,18 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
     }
 
     @Test
-    fun filteredLinksAndOpenFormsCannotTriggerSetup() = runTest {
-        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
-        fake.connect()
-        load(fake, "192.168.1.2")
-        awaitTag("search")
-        assertNull(shell.machines.value!!.single().sessions)
-        assertFalse(owner.connectedOnce)
-        openSettings("notifications")
-        load(fake)
-        compose.waitForIdle()
-        assertTrue(owner.connectedOnce)
-        tag("notification-settings").assertExists()
-        assertFalse(owner.setup!!.shown)
-        back()
-        back()
-        awaitTag("finish-setup")
-    }
-
-    @Test
-    fun anOpeningConversationKeepsPriorityUntilBack() = runTest {
+    fun theFirstConnectionLeavesTheListInView() = runTest {
+        resume(off)
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("working")))
+        fake.connect()
         load(fake)
-        owner.tap(Opening(NoticeDestination("m", "s1")))
-        awaitTag("home")
-        fake.connect()
-        awaitTag("conversation")
-        assertFalse(owner.setup!!.shown)
-        back()
-        awaitTag("finish-setup")
-        click("finish-setup")
         awaitTag("session-s1")
-    }
-
-    @Test
-    fun addingAMachineKeepsItsPaneBehindSetup() = runTest {
-        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("idle")))
-        fake.connect()
-        supply(fake)
-        tap("add")
-        tag("user").performTextInput("sam")
-        tag("host0").performTextInput("work.example")
-        click("save")
-        awaitTag("trust")
-        tap("cancel")
-        awaitTag("finish-setup")
-        back()
+        tag("session-s1").assertIsDisplayed()
+        tag("notification-settings").assertDoesNotExist()
+        assertFalse(owner.explain.value)
+        scenario.recreate()
         awaitTag("session-s1")
+        tag("notification-settings").assertDoesNotExist()
     }
 
     private fun requestPermission(grant: Boolean) {
@@ -163,87 +127,12 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
     }
 
     @Test
-    fun simultaneousActiveConnectionsWaitForVisibilityAndPromptsThenShowOnce() = runTest {
-        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("working")))
-        supply(fake)
-        val first = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
-        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
-            .write(
-                listOf(
-                    first,
-                    first.copy(
-                        id = "n",
-                        name = "home",
-                        addresses = listOf(Address("home.example", 22)),
-                    ),
-                )
-            )
-        shell.load()
-        awaitTag("home")
-        scenario.moveToState(Lifecycle.State.STARTED)
-        fake.connect()
-        compose.waitForIdle()
-        assertTrue(owner.connectedOnce)
-        assertFalse(owner.setup!!.shown)
-        shell.pendingPermission.value = "n"
-        scenario.moveToState(Lifecycle.State.RESUMED)
-        compose.waitForIdle()
-        tag("finish-setup").assertDoesNotExist()
-        shell.prompts.notice(SignInNotice("office", "Sign in", null))
-        awaitTag("close")
-        shell.pendingPermission.value = null
-        compose.waitForIdle()
-        assertFalse(owner.setup!!.shown)
-        tap("close")
-        awaitTag("finish-setup")
-        assertTrue(owner.setup!!.shown)
-        tag("skip-notifications").assertDoesNotExist()
-        scenario.recreate()
-        awaitTag("skip-setup")
-        assertFalse(owner.explain.value)
-        click("finish-setup")
-        awaitTag("session-s1")
-        assertEquals(0, app.watchStarts)
-        fake.drop()
-        fake.connect()
-        compose.waitForIdle()
-        tag("finish-setup").assertDoesNotExist()
-    }
-
-    @Test
-    fun skipIsPermanentAndTheSessionListDoesNotAskAgain() = runTest {
-        resume(off)
-        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("idle")))
-        fake.connect()
-        load(fake)
-        awaitTag("skip-setup")
-        click("skip-setup")
-        fake.change(session("working"))
-        awaitTag("session-s1")
-        compose.onNodeWithText("not set up", substring = true).assertDoesNotExist()
-        app.watchWall = System.currentTimeMillis() + 365L * 86400000
-        owner.refresh()
-        scenario.recreate()
-        awaitTag("search")
-        tag("skip-setup").assertDoesNotExist()
-        assertTrue(owner.watching)
-        back()
-        menu()
-        tag("allow-background").assertExists()
-    }
-
-    @Test
     fun backAndUpgradeRespectEarlierPermissionAndSettingsCanChangeOnResume() = runTest {
         owner.requested()
         resume(off)
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("working")))
         fake.connect()
         load(fake)
-        awaitTag("finish-setup")
-        tag("request-notifications").assertDoesNotExist()
-        tag("allow-notifications").assertDoesNotExist()
-        back()
         menu()
         compose.onNodeWithText("Notifications are off.", substring = true).assertExists()
         resume(off.copy(rationale = true))
@@ -259,8 +148,6 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         compose.onAllNodesWithText("Done").assertCountEquals(0)
         tag("allow-background").assertExists()
         tag("request-notifications").assertDoesNotExist()
-        back()
-        tag("finish-setup").assertDoesNotExist()
     }
 
     @Test
@@ -354,8 +241,6 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("working")))
         fake.connect()
         load(fake)
-        awaitTag("skip-setup")
-        click("skip-setup")
         awaitTag("refusal-details")
         tap("refusal-details")
         val date = DateFormat.getDateTimeInstance().format(Date(123456789L))
@@ -421,8 +306,6 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("working")))
         fake.connect()
         load(fake)
-        awaitTag("skip-setup")
-        click("skip-setup")
         awaitTag("refusal-details")
     }
 
@@ -467,18 +350,6 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         } finally {
             fresh.onTerminate()
         }
-    }
-
-    @Test
-    fun skipSurvivesProcessRestart() = runTest {
-        resume(off)
-        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("working")))
-        fake.connect()
-        load(fake)
-        awaitTag("skip-setup")
-        click("skip-setup")
-        compose.waitForIdle()
-        afterRestart { assertTrue(it.setup!!.shown) }
     }
 
     @Test
@@ -546,7 +417,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
             data.writeLong(42L)
             data.writeInt(0)
         }
-        assertEquals(SetupFlags(true, false, true, 123L), files.setup())
+        assertEquals(SetupFlags(false, true, 123L), files.setup())
         assertEquals(WatchFlags(true, 123L, 42L), files.flags(50L))
     }
 
@@ -578,7 +449,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         val folder = app.cacheDir
         val files = WatchFiles(folder, 0)
         val file = File(folder, "notification-setup")
-        val flags = SetupFlags(true, true, true, Long.MAX_VALUE, asks = false)
+        val flags = SetupFlags(true, true, Long.MAX_VALUE, asks = false)
         files.save(flags)
         val valid = file.readBytes()
         assertEquals(21, valid.size)

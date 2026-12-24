@@ -22,6 +22,7 @@ import {
   unfoldComputer,
 } from "../test/machines";
 import { renderApp } from "../test/app";
+import { offer, upToDate } from "./ServerSetup";
 import { openConnections, renderNotice } from "../test/connection-notice";
 import { connectedState, fakeServer, onLocal, sessionEntity } from "../test/server";
 
@@ -337,6 +338,19 @@ test("the setup check explains why a machine cannot be installed, and can check 
     expect(api.probe).toHaveBeenLastCalledWith(forgeId);
     unmount();
   }
+});
+test("a server too old to talk to is not called newer as well", async () => {
+  remoteSetup({ ...available, current: "3.0.0" }, { state: "not-installed", reason: "old" });
+  await screen.findByText("This app has no newer server for Forge. Update this app.");
+  expect(screen.queryByText(/is newer than this app/)).toBeNull();
+});
+test("an older server that runs until a restart is called neither newer nor up to date", () => {
+  const messageOf = (running: string, current: string) =>
+    offer({ ...available, current }, sshState(forgeId, connectedState(2, running)), "Forge")
+      .message;
+  expect(messageOf("1.0.0", "3.0.0")).toBeUndefined();
+  expect(messageOf("1.0.0", carriedServer.version)).toBeUndefined();
+  expect(messageOf(carriedServer.version, carriedServer.version)).toBe(upToDate);
 });
 test("a computer from before installs at its button, with the folders under closed details", async () => {
   const result = deferred<SetupReply>();

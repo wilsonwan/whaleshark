@@ -19,17 +19,19 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 
 @Composable
 internal fun SecretSheet(
     request: PendingRequest,
-    connection: Connected?,
+    state: MachineState?,
     agent: String,
     project: String,
     machine: String,
 ) {
     val details = request.sheet ?: return
+    val connection = state as? Connected
     val activity = checkNotNull(LocalActivity.current)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val field = remember(request) { SecretField(activity) }
@@ -108,7 +110,7 @@ internal fun SecretSheet(
                         field.onTextContextMenuItem(android.R.id.paste)
                     }
                 }
-                if (connection == null) MessageLine("Not connected to $machine.")
+                offline(machine, state)?.let { OfflineLine(it) }
                 request.failure?.let { MessageLine(it) }
                 if (request.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Action(

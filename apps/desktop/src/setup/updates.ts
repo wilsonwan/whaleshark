@@ -87,10 +87,11 @@ class ServerUpdate {
     if (!active) return;
     const there = running(state);
     const asks = tooOld(state);
-    const older = asks || (there !== undefined && compare(there, carried) < 0);
+    const { update, result, current } = setup.seen(id) ?? {};
+    const newer = [there, current].some((one) => version(one) && compare(one, carried) > 0);
+    const older = !newer && (asks || (there !== undefined && compare(there, carried) < 0));
     const connected = state.state === "connected";
     if (connected && !older) return;
-    const { update, result } = setup.seen(id) ?? {};
     if (update) {
       const waits = update.state === "wait" || (busy && update.state === "download");
       return waits && (connected || asks)

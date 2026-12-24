@@ -19,7 +19,6 @@ internal data class WatchFlags(
 }
 
 internal data class SetupFlags(
-    val shown: Boolean = false,
     val samsung: Boolean = false,
     val hidden: Boolean = false,
     val acknowledged: Long = 0,
@@ -27,6 +26,9 @@ internal data class SetupFlags(
     /** Whether a notification shows what is asked and how a turn ended. */
     val asks: Boolean = true,
 )
+
+/** Earlier versions open the notifications page unasked while this is false in the file. */
+private const val EARLIER_SETUP_SHOWN = true
 
 internal class WatchFiles(folder: File, private val boot: Int) {
     private val setup = AtomicFile(File(folder, "notification-setup"))
@@ -36,8 +38,8 @@ internal class WatchFiles(folder: File, private val boot: Int) {
             val version = readUnsignedByte()
             require(version in 1..3)
             fun flag() = readUnsignedByte().also { require(it <= 1) } == 1
+            flag()
             SetupFlags(
-                flag(),
                 flag(),
                 flag(),
                 readLong().also { require(it >= 0) },
@@ -49,7 +51,7 @@ internal class WatchFiles(folder: File, private val boot: Int) {
     fun save(flags: SetupFlags) =
         write(setup, 32) {
             writeByte(3)
-            writeBoolean(flags.shown)
+            writeBoolean(EARLIER_SETUP_SHOWN)
             writeBoolean(flags.samsung)
             writeBoolean(flags.hidden)
             writeLong(flags.acknowledged)

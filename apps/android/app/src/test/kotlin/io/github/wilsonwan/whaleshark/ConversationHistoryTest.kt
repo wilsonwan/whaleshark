@@ -48,13 +48,12 @@ abstract class ConversationFixture {
     internal val openedSessions = mutableListOf<String>()
 
     @Before
-    fun completedNotificationSetup() {
+    fun loadedStorage() {
         val app = compose.activity.application as ScriptedApp
         compose.waitUntil(10000) {
             shadowOf(Looper.getMainLooper()).idle()
             app.watch.settingsLoaded && app.shell.machines.value != null
         }
-        compose.runOnIdle { app.watch.updateSetup { copy(shown = true) } }
     }
 
     internal fun row(i: Int, rev: Int = i) = buildJsonObject {
@@ -214,6 +213,11 @@ class ConversationHistoryTest : ConversationFixture() {
         machine.drop()
         settle()
         text("Not up to date").assertIsDisplayed()
+        text("message 1").assertIsDisplayed()
+        machine.disconnect(MachineState.Connecting(person = false))
+        settle()
+        text("Not up to date").assertDoesNotExist()
+        text("Connecting to test…").assertIsDisplayed()
         text("message 1").assertIsDisplayed()
         machine.publish("s", row(2))
         machine.connect()

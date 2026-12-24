@@ -28,6 +28,35 @@ internal fun Machine.shownDirectory(): DirectorySnapshot {
 /** Whether [state] is on its way to a connection that nothing kept from being up yet. */
 internal fun loads(state: MachineState?) = state is MachineState.Connecting
 
+internal enum class Away {
+    ON_ITS_WAY,
+    OFF,
+    FAILED,
+}
+
+/** Why a page cannot reach its computer. */
+internal data class Offline(val text: String, val away: Away) {
+    val color
+        @Composable
+        get() =
+            if (away == Away.FAILED) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+/** Null while the connection works. */
+internal fun offline(name: String, state: MachineState?): Offline? =
+    when (state) {
+        is MachineState.Connected -> null
+        is MachineState.Connecting,
+        is MachineState.Reconnecting -> Offline("Connecting to $name…", Away.ON_ITS_WAY)
+        null,
+        MachineState.Idle -> Offline("Not connected to $name.", Away.OFF)
+        else -> Offline("Not connected to $name.", Away.FAILED)
+    }
+
+@Composable
+internal fun OfflineLine(offline: Offline) = MessageLine(offline.text, color = offline.color)
+
 @Composable
 internal fun clock(period: Long): Long {
     val time by
