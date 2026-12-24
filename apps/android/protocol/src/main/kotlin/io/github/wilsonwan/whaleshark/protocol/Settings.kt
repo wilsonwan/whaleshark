@@ -127,6 +127,7 @@ data class SettingsChange(
     val keepAwake: Boolean? = null,
     val keepRecord: Boolean? = null,
     val worktreeSweep: Boolean? = null,
+    val updateByItself: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     val allowPortForwardStreams: Boolean? = null,
     /** Replaces every agent's preferences. */
@@ -186,6 +187,7 @@ data class SettingsChange(
         keepAwake?.let { put("keepAwake", it) }
         keepRecord?.let { put("keepRecord", it) }
         worktreeSweep?.let { put("worktreeSweep", it) }
+        updateByItself?.let { put("updateByItself", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }

@@ -66,6 +66,7 @@ export interface MachineSettings {
   displayIcon?: string;
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
+  updateByItself?: boolean;
   priceOverrides?: PriceRow[];
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
@@ -113,6 +114,7 @@ export type SettingsChange = {
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
+  | { updateByItself: boolean }
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
   | { titleApi: TitleApi | null }

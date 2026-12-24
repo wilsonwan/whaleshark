@@ -68,6 +68,7 @@ internal class SettingsTargets(
             snoozeUntilLimit = shown(FollowedSetting.SNOOZE_UNTIL_LIMIT).snoozeUntilLimit,
             worktreeSweep = shown(FollowedSetting.WORKTREE_SWEEP).worktreeSweep,
             worktreeIdleDays = shown(FollowedSetting.WORKTREE_IDLE_DAYS).worktreeIdleDays,
+            updateByItself = shown(FollowedSetting.UPDATE_BY_ITSELF).updateByItself,
         )
 
     val saving

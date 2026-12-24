@@ -29,6 +29,8 @@ tools=sha256sum tar gzip
 free=716800
 current=1.2.3
 service=yes
+update=none
+result=none
 `;
 const run = (action: Run["action"]) => ({
   action,
@@ -82,6 +84,30 @@ test.each([
       ? probe.replace(record, field)
       : probe.replace("x86_64", "x86_64\n" + field);
   expect(() => read(text)).toThrow("Could not read");
+});
+test("tells an update that the computer took over and how the last one ended", () => {
+  expect(read()).toMatchObject({ update: null, result: null });
+  const text = probe
+    .replace("update=none", "update=0123456789ab itself wait 2.0.0")
+    .replace("result=none", "result=failed 1.9.0 It did not start.");
+  expect(read(text)).toMatchObject({
+    update: { id: "0123456789ab", by: "itself", state: "wait", version: "2.0.0" },
+    result: { outcome: "failed", version: "1.9.0", problem: "It did not start." },
+  });
+});
+test.each([
+  "update=0123456789ab person later 2.0.0",
+  "update=0123456789ab person wa",
+  "update=",
+  "result=later 2.0.0",
+  "result=failed 2.",
+  "result=failed 2.0.0 \u0000" + "a".repeat(500),
+])("an update that a later version tells in its own way counts as none: %s", (field) => {
+  const known = field.startsWith("update") ? /^update=.*/m : /^result=.*/m;
+  const facts = read(probe.replace(known, field));
+  expect(facts.current).toBe("1.2.3");
+  expect(facts.update).toBeNull();
+  if (!field.startsWith("result=failed 2.0.0 ")) expect(facts.result).toBeNull();
 });
 test("the limits are in bytes; an incomplete current is not an answer", () => {
   const padded = probe + "\n".repeat(65536 - Buffer.byteLength(probe));

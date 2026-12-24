@@ -335,6 +335,21 @@ describe("a rollback", () => {
     ]);
   });
 
+  test("is told as done when its result cannot be written", async () => {
+    addVersion("0.0.1", 3);
+    addVersion("0.0.2", 3);
+    pointCurrent("0.0.2");
+    installUnit();
+    makeDatabase(dbPath(), 3, "newer");
+    mkdirSync(join(program(), ".update-result", "taken"), { recursive: true });
+    expect(await rollback()).toBe(0);
+    expect(current()).toBe("0.0.1");
+    expect(fake.out).toEqual(["Rolled back from 0.0.2 to 0.0.1.", "Service: started"]);
+    expect(fake.err).toEqual([
+      expect.stringMatching(/^The result of the update could not be written: /),
+    ]);
+  });
+
   test("after a migration restores the newest matching backup and keeps the newer database", async () => {
     migratedSetUp();
     writeFileSync(`${dbPath()}-wal`, "");

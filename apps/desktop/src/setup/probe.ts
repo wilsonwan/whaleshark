@@ -5,6 +5,12 @@ import {
   type ServerRelease,
   type BundleArch,
 } from "@whaleshark/server-release";
+import {
+  parseRunningUpdate,
+  parseUpdateResult,
+  type RunningUpdate,
+  type UpdateResult,
+} from "@whaleshark/server-release/update-state";
 import { opendirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { SetupError, type Local, type Result } from "./run";
@@ -29,6 +35,9 @@ export interface Facts extends Versions {
   free: number;
   /** Something there runs the server as a service, or did. */
   service: boolean;
+  /** The update that the computer has taken over and not finished. */
+  update: RunningUpdate | null;
+  result: UpdateResult | null;
 }
 export interface Report extends Versions {
   previous?: string;
@@ -108,10 +117,13 @@ export function parseProbe({ output, code }: Result): Facts {
         "free",
         "current",
         "service",
+        "update",
+        "result",
       ].includes(key) ||
       fields.has(key) ||
-      Buffer.byteLength(value) > 256 ||
-      /[\p{Cc}\uFFFD]/u.test(value)
+      (key !== "update" &&
+        key !== "result" &&
+        (Buffer.byteLength(value) > 256 || /[\p{Cc}\uFFFD]/u.test(value)))
     )
       throw new SetupError(malformed);
     fields.set(key, value);
@@ -130,7 +142,9 @@ export function parseProbe({ output, code }: Result): Facts {
     packages = read("packages"),
     current = read("current"),
     service = read("service"),
-    free = read("free");
+    free = read("free"),
+    update = fields.get("update"),
+    result = fields.get("result");
   const tools = fields.get("tools")?.split(" ").filter(Boolean);
   if (
     (current !== "none" && !version(current)) ||
@@ -139,6 +153,8 @@ export function parseProbe({ output, code }: Result): Facts {
     (linger !== "yes" && linger !== "no" && linger !== "unknown") ||
     (fetch !== "curl" && fetch !== "wget" && fetch !== "none") ||
     (packages !== "none" && !isPackageManager(packages)) ||
+    update === undefined ||
+    result === undefined ||
     !tools ||
     tools.length > 3 ||
     tools.some((tool) => !["tar", "gzip", "sha256sum"].includes(tool)) ||
@@ -159,6 +175,8 @@ export function parseProbe({ output, code }: Result): Facts {
     versions,
     free: Number(free),
     service: service === "yes",
+    update: parseRunningUpdate(update),
+    result: parseUpdateResult(result),
   };
 }
 

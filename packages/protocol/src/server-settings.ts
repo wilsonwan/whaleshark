@@ -136,6 +136,7 @@ export const followedSettings = {
   snoozeUntilLimit: whole,
   worktreeSweep: whole,
   worktreeIdleDays: whole,
+  updateByItself: whole,
   priceOverrides: prices,
   onlyModels,
   agentPreferences,

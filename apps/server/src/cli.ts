@@ -4,6 +4,7 @@ import { findRunningBundle, installBundle } from "./bundle/install.ts";
 import { ExitError, exitCode } from "./exit.ts";
 import { entryPath, resolveDataDir } from "./paths.ts";
 import { runRollback } from "./rollback.ts";
+import { forgetUpdates } from "./self-update/job.ts";
 import { fail, runServer, type ServerSetup } from "./server.ts";
 import {
   defaultServiceContext,
@@ -111,6 +112,7 @@ export async function runCli(argv: readonly string[], setup: ServerSetup): Promi
       process.exitCode = runInstall(entryPath, defaultServiceContext());
       break;
     case "uninstall":
+      forgetUpdates(defaultServiceContext());
       process.exitCode = uninstall(defaultServiceContext());
       break;
     case "status":

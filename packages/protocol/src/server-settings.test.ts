@@ -22,6 +22,7 @@ const values: Pick<SettingsValues, FollowedSetting> = {
   snoozeUntilLimit: false,
   worktreeSweep: true,
   worktreeIdleDays: 30,
+  updateByItself: true,
   priceOverrides: [price, { ...price, agent: "fake", model: "a/b" }],
   onlyModels: { fake: ["b", "a"], other: [] },
   agentPreferences: {

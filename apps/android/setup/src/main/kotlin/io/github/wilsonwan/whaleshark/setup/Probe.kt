@@ -20,6 +20,9 @@ data class Probe(
     val missing: String?,
     /** Whether a Whaleshark server is set up to run there, by whatever means. */
     val service: Boolean,
+    /** The update that the computer has taken over and not finished. */
+    val update: RunningUpdate?,
+    val result: UpdateResult?,
 ) {
     val previous = current?.let { installed ->
         versions.filter { it < installed }.sorted().lastOrNull()
@@ -39,7 +42,11 @@ private val required =
         "free",
         "current",
         "service",
+        "update",
+        "result",
     )
+/** What a later version may write here in a way this one does not know. */
+private val ofUpdates = setOf("update", "result")
 private val tools = listOf("sha256sum", "tar", "gzip")
 private val installCommands =
     mapOf(
@@ -96,9 +103,10 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
             if (
                 key !in required ||
                     key in fields ||
-                    value.encodeToByteArray().size > 256 ||
-                    value.any { it.isISOControl() || it == '\ufffd' } ||
-                    (value.isEmpty() && key != "tools")
+                    (key !in ofUpdates &&
+                        (value.encodeToByteArray().size > 256 ||
+                            value.any { it.isISOControl() || it == '\ufffd' } ||
+                            (value.isEmpty() && key != "tools")))
             )
                 return null
             fields[key] = value
@@ -163,5 +171,7 @@ internal fun parseProbe(text: String, name: String, release: ServerRelease?): Pr
         unsupported?.let(::display),
         missingTools(name, fetch, found, packages)?.let(::display),
         service == "yes",
+        RunningUpdate.parse(fields.getValue("update")),
+        UpdateResult.parse(fields.getValue("result")),
     )
 }

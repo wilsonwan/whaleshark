@@ -85,6 +85,7 @@ export type SettingsValues = {
   promptSuggestions?: boolean;
   keepAwake?: boolean;
   keepRecord?: boolean;
+  updateByItself?: boolean;
 };
 
 /**
@@ -131,6 +132,7 @@ export const settingsUpdateParamsSchema = z
     promptSuggestions: z.boolean().optional(),
     keepAwake: z.boolean().optional(),
     keepRecord: z.boolean().optional(),
+    updateByItself: z.boolean().optional(),
     scope: settingsScopeSchema.optional(),
   })
   .refine(
@@ -161,7 +163,8 @@ export const settingsUpdateParamsSchema = z
       params.onlyModels !== undefined ||
       params.promptSuggestions !== undefined ||
       params.keepAwake !== undefined ||
-      params.keepRecord !== undefined,
+      params.keepRecord !== undefined ||
+      params.updateByItself !== undefined,
     "expected at least one setting",
   );
 

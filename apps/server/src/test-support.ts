@@ -28,6 +28,7 @@ import {
   type Hello,
   type KnownEvent,
   type Message,
+  type ReplyError,
 } from "@whaleshark/protocol";
 import { killProcessGroup } from "./agent-process.ts";
 import { serverArgs, socketPathFor } from "./paths.ts";
@@ -463,11 +464,16 @@ export class RawClient {
 export async function listenFakeServer(
   path: string,
   protocol: number,
-  version = "9.9.9",
+  version: string | (() => string) = "9.9.9",
+  /** The result of a method, or its error when it has a `code`. */
+  answer: (
+    method: string,
+  ) => Record<string, unknown> | Promise<Record<string, unknown>> = () => ({}),
 ): Promise<Server> {
   const server = createServer((socket) => {
     socket.on("error", () => {});
-    const hello: Hello = { type: "hello", protocol, features: [], app: { name: "fake", version } };
+    const app = { name: "fake", version: typeof version === "string" ? version : version() };
+    const hello: Hello = { type: "hello", protocol, features: [], app };
     socket.write(concatBytes(preamble, encodeMessage(hello)));
     const reader = new MessageReader();
     socket.on("data", (chunk: Buffer) => {
@@ -481,7 +487,16 @@ export async function listenFakeServer(
         }
         if (message.type === "hello") reader.helloAccepted();
         if (message.type === "request") {
-          socket.write(encodeMessage({ type: "reply", id: message.id, result: {} }));
+          const { id } = message;
+          void Promise.resolve(answer(message.method)).then((result) =>
+            socket.write(
+              encodeMessage(
+                "code" in result
+                  ? { type: "reply", id, error: result as unknown as ReplyError }
+                  : { type: "reply", id, result },
+              ),
+            ),
+          );
         }
       }
     });

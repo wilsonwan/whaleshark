@@ -221,6 +221,7 @@ private val followedNames =
         FollowedSetting.SNOOZE_UNTIL_LIMIT to "snoozing until a limit resets",
         FollowedSetting.WORKTREE_SWEEP to "removing merged worktrees",
         FollowedSetting.WORKTREE_IDLE_DAYS to "days until a worktree is proposed",
+        FollowedSetting.UPDATE_BY_ITSELF to "updating by itself",
         FollowedSetting.PRICE_OVERRIDES to "prices",
         FollowedSetting.ONLY_MODELS to "models shown",
         FollowedSetting.AGENT_PREFERENCES to "models shown",

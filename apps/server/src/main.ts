@@ -17,6 +17,9 @@ if (command === "attach") {
 } else if (command === "record") {
   const { runRecordCommand } = await import("./record/ask/command.ts");
   await runRecordCommand(args);
+} else if (command === "update") {
+  const { runUpdateCommand } = await import("./self-update/command.ts");
+  await runUpdateCommand(args);
 } else {
   const [
     { checkCacheMs },

@@ -1,0 +1,118 @@
+import type { Server } from "node:net";
+import { join } from "node:path";
+import { errorCode, settingsEntityId } from "@whaleshark/protocol";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { listenFakeServer, temporaryFolder } from "../test-support.ts";
+import { WorkWatch } from "./work.ts";
+
+let root: string;
+let removeRoot: () => Promise<void>;
+let server: Server | undefined;
+let watch: WorkWatch;
+
+beforeEach(async () => {
+  ({ path: root, remove: removeRoot } = await temporaryFolder());
+  watch = new WorkWatch(join(root, "s"));
+});
+
+afterEach(async () => {
+  watch.close();
+  await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)));
+  server = undefined;
+  await removeRoot();
+});
+
+const session = (id: string, state: string, archivedAt: number | null = null) => ({
+  kind: "session",
+  id,
+  seq: 1,
+  data: {
+    project: "p_1",
+    agent: "fake",
+    title: "",
+    state,
+    created: 1,
+    lastActivity: 1,
+    archivedAt,
+  },
+});
+const settings = (updateByItself?: boolean) => ({
+  kind: "settings",
+  id: settingsEntityId,
+  seq: 1,
+  data: { defaultPermissionMode: "ask", defaultProjectTrust: "trusted", updateByItself },
+});
+
+async function serve(
+  answers: { entities?: object[]; reset?: boolean; activity?: Record<string, unknown> },
+  protocol = 1,
+) {
+  let seq = 0;
+  server = await listenFakeServer(join(root, "s"), protocol, "1.0.0", (method) => {
+    if (method === "server.activity") return answers.activity ?? { busy: false };
+    const { entities = [], reset = seq === 0 } = answers;
+    answers.entities = [];
+    return { epoch: "e", seq: ++seq, reset, entities };
+  });
+  return answers;
+}
+
+test("no socket is a server that is stopped", async () => {
+  expect(await watch.look()).toEqual({ kind: "stopped" });
+});
+
+test("a session that works or waits for an answer makes the server busy until it ends", async () => {
+  const answers = await serve({ entities: [session("s_1", "working"), session("s_2", "idle")] });
+  expect((await watch.look()).kind).toBe("busy");
+  expect((await watch.look()).kind).toBe("busy");
+  answers.entities = [session("s_1", "needs-you")];
+  expect((await watch.look()).kind).toBe("busy");
+  answers.entities = [session("s_1", "done")];
+  expect((await watch.look()).kind).toBe("idle");
+  answers.entities = [session("s_2", "working", 5)];
+  expect((await watch.look()).kind).toBe("idle");
+});
+
+test("a new list replaces what was busy before", async () => {
+  const answers = await serve({ entities: [session("s_1", "working")] });
+  expect((await watch.look()).kind).toBe("busy");
+  answers.reset = true;
+  expect((await watch.look()).kind).toBe("idle");
+});
+
+test("other work counts, and a server that cannot tell it counts by its sessions", async () => {
+  const answers = await serve({ activity: { busy: true } });
+  expect((await watch.look()).kind).toBe("busy");
+  answers.activity = { code: errorCode.unknownMethod, message: "No" };
+  expect((await watch.look()).kind).toBe("idle");
+});
+
+test("tells the setting, and nothing when the server does not", async () => {
+  const answers = await serve({ entities: [settings()] });
+  expect(await watch.look()).toMatchObject({ kind: "idle", updateByItself: undefined });
+  answers.entities = [settings(false)];
+  expect(await watch.look()).toMatchObject({ kind: "idle", updateByItself: false });
+});
+
+test("a session it cannot read is never taken for idle", async () => {
+  await serve({ entities: [{ kind: "session", id: "s_1", seq: 1, data: { state: 5 } }] });
+  expect((await watch.look()).kind).toBe("incompatible");
+});
+
+test("another protocol is incompatible", async () => {
+  await serve({}, 2);
+  expect(await watch.look()).toEqual({ kind: "incompatible" });
+});
+
+test("a server that ends the connection is silent, and is asked again after", async () => {
+  await serve({ entities: [session("s_1", "working")] });
+  expect((await watch.look()).kind).toBe("busy");
+  await new Promise((resolve) => {
+    server!.close(resolve);
+    watch.close();
+  });
+  server = undefined;
+  expect((await watch.look()).kind).toBe("stopped");
+  await serve({});
+  expect((await watch.look()).kind).toBe("idle");
+});

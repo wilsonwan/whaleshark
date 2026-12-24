@@ -1,0 +1,249 @@
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { serverReleaseFileName, type ServerRelease } from "./release.ts";
+import {
+  cancelUpdateScript,
+  handOverScript,
+  hurryUpdateScript,
+  probeScript,
+  SetupError,
+  updateCodes,
+  watchUpdateScript,
+  type HandOver,
+} from "./setup.ts";
+
+const version = "2.0.0+test";
+const first = "0123456789ab";
+const second = "ba9876543210";
+const unit = "whaleshark-update.service";
+
+let home: string;
+let release: ServerRelease;
+
+const program = () => join(home, "it's a share", "whaleshark", "server");
+const unitFile = () => join(home, "config", "systemd", "user", unit);
+const job = (run: string) => join(program(), `.update-${run}`);
+const calls = () => readFileSync(join(home, "calls"), "utf8");
+
+function script(name: string, body: string) {
+  writeFileSync(join(home, "bin", name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+}
+
+function run(text: string, env: Record<string, string> = {}) {
+  const { status, stdout, stderr } = spawnSync("sh", ["-s"], {
+    input: text,
+    encoding: "utf8",
+    env: environment(env),
+  });
+  return { status, stdout, stderr };
+}
+
+const environment = (env: Record<string, string> = {}) => ({
+  PATH: `${join(home, "bin")}:/usr/bin:/bin`,
+  HOME: home,
+  XDG_DATA_HOME: join(home, "it's a share"),
+  XDG_CONFIG_HOME: join(home, "config"),
+  ...env,
+});
+
+const handOver = (id: string, options: Partial<HandOver> = {}) =>
+  run(handOverScript(release, "x64", id, { by: "person", now: false, ...options }));
+
+const lines = () =>
+  run(probeScript)
+    .stdout.split("\n")
+    .filter((line) => /^(update|result)=/.test(line));
+
+/** What the service manager would run. */
+const service = (id: string) =>
+  spawnSync("sh", [join(job(id), "run.sh")], { encoding: "utf8", env: { HOME: home } });
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "update-scripts-"));
+  mkdirSync(join(home, "bin"));
+  mkdirSync(program(), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, "calls"), "");
+  script("systemctl", `echo "$*" >> "${home}/calls"\n[ ! -e "${home}/refuse" ] || exit 1`);
+  script("curl", `echo curl >> "${home}/calls"\ncat "${home}/archive"`);
+  script("sleep", "exit 0");
+  const name = serverReleaseFileName(version, "x64");
+  const folder = name.slice(0, -".tar.gz".length);
+  mkdirSync(join(home, "made", folder), { recursive: true });
+  writeFileSync(
+    join(home, "made", folder, "node"),
+    `#!/bin/sh\necho "node $*" >> "${home}/calls"\necho "$PATH" > "${home}/path"\n`,
+    { mode: 0o700 },
+  );
+  execFileSync("tar", ["-czf", join(home, "archive"), "-C", join(home, "made"), folder]);
+  const data = readFileSync(join(home, "archive"));
+  const file = { size: data.length, sha256: createHash("sha256").update(data).digest("hex") };
+  release = {
+    version,
+    files: {
+      "linux-x64": { name, ...file },
+      "linux-arm64": { name: serverReleaseFileName(version, "arm64"), ...file },
+    },
+  };
+});
+
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+describe.skipIf(process.platform !== "linux")("on the computer", () => {
+  test("a hand-over leaves a job and an enabled service, and the probe tells it", () => {
+    expect(lines()).toEqual(["update=none", "result=none"]);
+    expect(handOver(first)).toMatchObject({ status: 0, stdout: "HANDED\n" });
+    expect(lines()).toEqual([`update=${first} person download ${version}`, "result=none"]);
+    expect(readFileSync(unitFile(), "utf8")).toContain(
+      `ExecStart=/bin/sh "${join(job(first), "run.sh")}"`,
+    );
+    expect(calls()).toContain(`--user enable ${unit}`);
+    expect(calls()).toContain(`--user restart ${unit}`);
+    expect(statSync(job(first)).mode & 0o077).toBe(0);
+    expect(statSync(join(job(first), "env")).mode & 0o077).toBe(0);
+  });
+
+  test("the service downloads, checks and starts the updater of the new server", () => {
+    handOver(first);
+    expect(service(first).status).toBe(0);
+    expect(calls()).toContain(`node --disable-sigusr1 lib/main.js update ${job(first)}`);
+    expect(readFileSync(join(home, "path"), "utf8")).toContain(join(home, "bin"));
+    writeFileSync(join(home, "calls"), "");
+    service(first);
+    expect(calls()).not.toContain("curl");
+  });
+
+  test("a download that is not the release ends with the reason and leaves only that", () => {
+    handOver(first);
+    writeFileSync(join(home, "archive"), "something else");
+    expect(service(first).status).toBe(0);
+    expect(calls().match(/^curl$/gm)).toHaveLength(1);
+    expect(lines()).toEqual([
+      "update=none",
+      `result=failed ${version} The download did not match the checksum this app carries. Nothing was installed.`,
+    ]);
+    expect(readdirSync(program())).toEqual([".update-result"]);
+    expect(existsSync(unitFile())).toBe(false);
+  });
+
+  test("files that were cut off or hold more never break the lines of a probe", () => {
+    handOver(first);
+    writeFileSync(join(job(first), "state"), "wa");
+    writeFileSync(join(program(), ".update-result"), "failed 1.0.0 One\ntwo\nthree");
+    expect(lines()).toEqual([`update=${first} person wa ${version}`, "result=failed 1.0.0 One"]);
+    expect(run(probeScript).stdout).not.toContain("two");
+    writeFileSync(join(job(first), "state"), "");
+    writeFileSync(join(program(), ".update-result"), "");
+    expect(lines()).toEqual([`update=${first} person download ${version}`, "result=none"]);
+  });
+
+  test("a download that fails is tried three times", () => {
+    handOver(first);
+    script("curl", `echo curl >> "${home}/calls"\necho 'curl: (6) No such host' >&2\nexit 6`);
+    service(first);
+    expect(calls().match(/^curl$/gm)).toHaveLength(3);
+    expect(lines()[1]).toBe(`result=failed ${version} curl: (6) No such host`);
+  });
+
+  test("an update that stops again and again gives up", () => {
+    handOver(first);
+    for (let start = 0; start < 5; start++) service(first);
+    expect(lines()[0]).toBe(`update=${first} person download ${version}`);
+    service(first);
+    expect(lines()).toEqual([
+      "update=none",
+      `result=failed ${version} The update stopped again and again.`,
+    ]);
+  });
+
+  test("an app that does not know of an update leaves it alone", () => {
+    handOver(first);
+    expect(handOver(second)).toMatchObject({ status: updateCodes.changed, stdout: "CHANGED\n" });
+    expect(lines()[0]).toContain(first);
+    expect(existsSync(job(second))).toBe(false);
+    expect(handOver(second, { replaces: "ffffffffffff" }).status).toBe(updateCodes.changed);
+  });
+
+  test("an update that waits is replaced by an app that knows it, unless its install began", () => {
+    handOver(first);
+    expect(handOver(second, { replaces: first, by: "itself", now: true }).status).toBe(0);
+    expect(lines()[0]).toBe(`update=${second} itself download ${version}`);
+    expect(existsSync(job(first))).toBe(false);
+    expect(existsSync(join(job(second), "now"))).toBe(true);
+    symlinkSync("install", join(job(second), "verdict"));
+    expect(handOver(first, { replaces: second }).status).toBe(updateCodes.changed);
+    expect(lines()[0]).toContain(second);
+  });
+
+  test("a service manager that refuses leaves nothing, and the app has to stay", () => {
+    writeFileSync(join(home, "refuse"), "");
+    expect(handOver(first).status).toBe(updateCodes.notTaken);
+    expect(readdirSync(program())).toEqual([]);
+    expect(existsSync(unitFile())).toBe(false);
+  });
+
+  test("any app can cancel an update, once, and only before its install", () => {
+    handOver(first);
+    service(first);
+    expect(run(cancelUpdateScript(second)).status).toBe(updateCodes.changed);
+    expect(run(cancelUpdateScript(first))).toMatchObject({ status: 0, stdout: "CANCELLED\n" });
+    expect(lines()).toEqual(["update=none", `result=cancelled ${version}`]);
+    expect(readdirSync(program())).toEqual([".update-result"]);
+    expect(existsSync(unitFile())).toBe(false);
+    expect(run(cancelUpdateScript(first)).status).toBe(updateCodes.changed);
+    handOver(second);
+    symlinkSync("install", join(job(second), "verdict"));
+    expect(run(cancelUpdateScript(second)).status).toBe(updateCodes.tooLate);
+    expect(readlinkSync(join(job(second), "verdict"))).toBe("install");
+  });
+
+  test("any app can say not to wait", () => {
+    handOver(first);
+    expect(run(hurryUpdateScript(second)).status).toBe(updateCodes.changed);
+    expect(run(hurryUpdateScript(first))).toMatchObject({ status: 0, stdout: "HURRIED\n" });
+    expect(existsSync(join(job(first), "now"))).toBe(true);
+  });
+
+  test("watching tells each change and ends with the update", async () => {
+    script("sleep", 'exec /bin/sleep "$@"');
+    handOver(first);
+    const child = spawn("sh", ["-s"], { env: environment() });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    const ended = new Promise((resolve) => child.on("close", resolve));
+    child.stdin.end(watchUpdateScript);
+    await expect.poll(() => output, { timeout: 10_000 }).toContain("person download");
+    writeFileSync(join(job(first), "state"), "wait");
+    await expect.poll(() => output, { timeout: 10_000 }).toContain("person wait");
+    writeFileSync(join(program(), ".update-result"), `done ${version} \n`);
+    rmSync(join(program(), ".update"));
+    expect(await ended).toBe(0);
+    expect(output).toContain(`update=none\nresult=done ${version}`);
+  });
+});
+
+test("the scripts take only checked values", () => {
+  for (const bad of ["", "0123456789a", "0123456789abc", "$(touch x)abc", "0123456789a'"]) {
+    expect(() => cancelUpdateScript(bad)).toThrow(SetupError);
+    expect(() => hurryUpdateScript(bad)).toThrow(SetupError);
+    const options = { by: "person", now: false } as const;
+    expect(() => handOverScript(release, "x64", bad, options)).toThrow(SetupError);
+    expect(() =>
+      handOverScript(release, "x64", first, { ...options, replaces: bad || "x" }),
+    ).toThrow(SetupError);
+  }
+});

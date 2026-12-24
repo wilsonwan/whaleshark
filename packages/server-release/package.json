@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/release.ts",
-    "./setup": "./src/setup.ts"
+    "./setup": "./src/setup.ts",
+    "./update-state": "./src/update-state.ts"
   },
   "dependencies": {
     "@whaleshark/protocol": "workspace:*"
