@@ -192,8 +192,8 @@ export class AgentProcess {
     );
     child.stderr?.setEncoding("utf8").on("data", (text: string) => stderr.push(text));
     let destroyTimer: unknown;
-    child.once("exit", (code) => {
-      if (!this.#closing && code !== 0) this.#failed = true;
+    child.once("exit", (code, signal) => {
+      if (signal !== null || (!this.#closing && code !== 0)) this.#failed = true;
       void this.close();
       destroyTimer = this.#clock.setTimeout(() => {
         child.stdout?.destroy();
