@@ -6,10 +6,14 @@ import { ProjectIcon } from "../projects/ProjectIcon";
 import {
   BringingState,
   bringTo,
-  changeable,
+  NameField,
   ProjectComputers,
+  showProject,
+  TrustSelect,
   useBringing,
+  useChangeAll,
   useComputers,
+  useRenaming,
   wayToBring,
 } from "../projects";
 import { RemoveJoinedDialog, RemoveProjectDialog } from "../projects/RemoveProjectDialog";
@@ -17,12 +21,9 @@ import { Clones } from "../projects/Clones";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { projectTrusts, trustNames, type ProjectTrust } from "../permissions";
+import { useEffect, useId, useRef, useState } from "react";
 import {
-  failed,
   joinProjects,
-  type Outcome,
   type JoinedProject,
   type Project,
   projectOn,
@@ -33,8 +34,6 @@ import {
 import { openAddProject, openWordList, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "../ui/Menu";
-import { Select } from "../ui/SearchSelect";
-import { useSelectAction } from "../ui/useSelectAction";
 import { DefaultProjectTrust } from "./MachineSetting";
 import { ProjectsFolder } from "./ProjectsFolder";
 import { chooseScope, ownScope, useScope } from "./scope";
@@ -174,8 +173,6 @@ function JoinedRow({
   isAlone: boolean;
   isRevealed: boolean;
 }) {
-  const root = useSource();
-  const machines = useSourceState()?.machines;
   const computers = useComputers();
   const bringing = useBringing();
   const [isOpen, setOpen] = useState(isRevealed);
@@ -189,15 +186,7 @@ function JoinedRow({
   const coming = bringing.filter((one) => one.key === key);
   const stopped = coming.filter((one) => one.failure);
   const nameOf = (machine: string) => computers.find((one) => one.id === machine)?.name ?? machine;
-  const onAll = async (
-    act: (target: ReturnType<typeof changeable>[number]) => Promise<Outcome<void>>,
-  ): Promise<Outcome<void>> => {
-    const targets = changeable(root, machines, entry);
-    if (!targets.length)
-      return failed(`${on.map(({ name }) => name).join(" and ")} is not connected.`);
-    const outcomes: Outcome<void>[] = await Promise.all(targets.map(act));
-    return outcomes.find(({ ok }) => !ok) ?? outcomes[0]!;
-  };
+  const onAll = useChangeAll(entry);
   const setApart = async (apart: boolean) => {
     const outcome = await onAll(({ project, source }) => source.setProjectApart(project.id, apart));
     setFailure(outcome.ok ? null : outcome.failure.message);
@@ -253,6 +242,7 @@ function JoinedRow({
             </Button>
           }
         >
+          <MenuItem onClick={() => showProject(entry.id)}>Open project</MenuItem>
           <MenuItem disabled={renaming} onClick={startRename}>
             Rename
           </MenuItem>
@@ -345,39 +335,6 @@ function FromOtherComputers({
   );
 }
 
-/** Lets a name be changed in its place, with the focus back on the menu it began in. */
-function useRenaming() {
-  const [renaming, setRenaming] = useState(false);
-  const chosen = useRef(false);
-  const actions = useRef<HTMLButtonElement>(null);
-  const refocus = useRef(false);
-  useLayoutEffect(() => {
-    if (renaming || !refocus.current) return;
-    refocus.current = false;
-    actions.current?.focus();
-  }, [renaming]);
-  return {
-    renaming,
-    actions,
-    startRename: () => {
-      chosen.current = true;
-      setRenaming(true);
-    },
-    setRenaming: (focusBack: boolean) => {
-      refocus.current = focusBack;
-      setRenaming(false);
-    },
-    menuFocus: {
-      onOpenChange: (open: boolean) => {
-        if (open) chosen.current = false;
-      },
-      finalFocus: () => !chosen.current,
-    },
-  };
-}
-
-const trustItems = projectTrusts.map((trust) => ({ value: trust, label: trustNames[trust] }));
-
 function ProjectRow({
   project,
   sessions = 0,
@@ -467,9 +424,12 @@ function ProjectRow({
             }
           >
             {!ofEntry && (
-              <MenuItem disabled={renaming} onClick={startRename}>
-                Rename
-              </MenuItem>
+              <>
+                <MenuItem onClick={() => showProject(project.id)}>Open project</MenuItem>
+                <MenuItem disabled={renaming} onClick={startRename}>
+                  Rename
+                </MenuItem>
+              </>
             )}
             <MenuItem onClick={() => openWordList(project.machine, project.id, source.routeKey)}>
               Word list
@@ -504,113 +464,6 @@ function ProjectRow({
           {trustFailure}
         </p>
       ) : null}
-    </div>
-  );
-}
-
-function TrustSelect({
-  project,
-  trust,
-  nameId,
-  onFailure,
-}: {
-  project: string;
-  trust: ProjectTrust;
-  nameId: string | undefined;
-  onFailure: (message: string | null) => void;
-}) {
-  const source = useSource();
-  const { busy, wrapper, run } = useSelectAction();
-  return (
-    <div ref={wrapper} className="@container w-32 shrink-0">
-      <Select
-        aria-label="Trust"
-        aria-describedby={nameId}
-        aria-busy={busy || undefined}
-        items={trustItems}
-        value={trust}
-        disabled={busy}
-        onValueChange={(next) => {
-          onFailure(null);
-          void run(() => source.setProjectTrust(project, next)).then((outcome) => {
-            if (!outcome.ok) onFailure(outcome.failure.message);
-          });
-        }}
-      />
-    </div>
-  );
-}
-
-function NameField({
-  name,
-  rename,
-  onDone,
-}: {
-  name: string;
-  rename: (name: string) => Promise<Outcome<void>>;
-  onDone: (focusBack: boolean) => void;
-}) {
-  const field = useRef<HTMLInputElement>(null);
-  const failureId = useId();
-  const [failure, setFailure] = useState<string | null>(null);
-  const busy = useRef(false);
-  useLayoutEffect(() => {
-    field.current?.focus();
-    field.current?.select();
-  }, []);
-
-  const focusStayed = () => {
-    const active = document.activeElement;
-    return active === null || active === document.body || active === field.current;
-  };
-
-  async function save(leaving: boolean) {
-    if (busy.current) return;
-    const text = (field.current?.value ?? "").trim();
-    if (text === "" || text === name) {
-      busy.current = true;
-      onDone(!leaving);
-      return;
-    }
-    busy.current = true;
-    const outcome = await rename(text);
-    if (outcome.ok) {
-      onDone(!leaving && focusStayed());
-      return;
-    }
-    busy.current = false;
-    setFailure(outcome.failure.message);
-  }
-
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <input
-        ref={field}
-        aria-label="Project name"
-        aria-describedby={failure === null ? undefined : failureId}
-        defaultValue={name}
-        onChange={() => setFailure(null)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            void save(false);
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            busy.current = true;
-            onDone(true);
-          }
-        }}
-        onBlur={() => void save(true)}
-        className="-my-px h-6 min-w-0 rounded-mark border border-line-strong bg-control px-1 text-ui font-medium text-primary outline-none"
-      />
-      <p
-        id={failureId}
-        role="alert"
-        className="text-small text-error [overflow-wrap:anywhere] empty:hidden"
-      >
-        {failure}
-      </p>
     </div>
   );
 }

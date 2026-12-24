@@ -141,6 +141,7 @@ const bringing = [
   "projects.clone",
   "projects.create",
   "projects.rename",
+  "projects.setChoices",
   "projects.setSecret",
   "projects.setVariables",
   "projects.setWorktreeSettings",

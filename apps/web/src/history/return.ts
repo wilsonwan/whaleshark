@@ -18,6 +18,7 @@ const fieldsOf = {
   usage: [],
   "coming-soon": ["feature"],
   session: ["id"],
+  project: ["id"],
   schedules: ["machine"],
   forge: ["machine", "project", "tab"],
 } as const satisfies Record<View["kind"], readonly string[]>;
@@ -46,6 +47,10 @@ function savePlace() {
 
 function reachable(view: View, state: SourceState | undefined) {
   if (view.kind === "session") return state?.sessions.some(({ id }) => id === view.id);
+  if (view.kind === "project")
+    return state?.projects.some(({ id, sharedKey }) =>
+      [id, `shared:${sharedKey}`].includes(view.id),
+    );
   if (view.kind === "schedules") return state?.machines.some(({ id }) => id === view.machine);
   if (view.kind === "forge" && view.project)
     return state?.projects.some(({ id }) => id === view.project);

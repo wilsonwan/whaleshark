@@ -132,6 +132,7 @@ describe("hello and states", () => {
         "go-on",
         "project-places",
         "skills",
+        "project-choices",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",

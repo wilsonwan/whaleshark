@@ -8,6 +8,7 @@ export {
   getOverlays,
   openAddProject,
   openFirstTalk,
+  openProjectSettings,
   openSettings,
   overlayOpen,
   type SettingsPage,
