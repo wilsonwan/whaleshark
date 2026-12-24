@@ -65,11 +65,9 @@ class ProjectsScreenTest : ShellFixture() {
             fake.directory.snapshot.value.projects().map { it.id },
         )
         tag("project-row-a")
-            .assertContentDescriptionEquals(
-                "Apple, /" + "abc".repeat(60) + "⟨U+000A⟩⟨U+202E⟩, Trusted"
-            )
-        tag("project-row-b").assertContentDescriptionEquals("apple, /b, Not trusted")
-        tag("project-row-p").assertContentDescriptionEquals("Demo, /demo, Asks about trust")
+            .assertContentDescriptionEquals("Apple, /" + "abc".repeat(60) + "⟨U+000A⟩⟨U+202E⟩")
+        tag("project-row-b").assertContentDescriptionEquals("apple, /b")
+        tag("project-row-p").assertContentDescriptionEquals("Demo, /demo")
         assertControls()
         tap("project-row-old")
         tag("project-trust").assertDoesNotExist()
@@ -121,7 +119,7 @@ class ProjectsScreenTest : ShellFixture() {
         testScheduler.runCurrent()
         tag("rename").assertDoesNotExist()
         tap("back")
-        tag("project-row-p").assertContentDescriptionEquals("Work, /demo, Trusted")
+        tag("project-row-p").assertContentDescriptionEquals("Work, /demo")
         assertEquals(2, fake.params("projects.rename").size)
         fake.drop()
         testScheduler.runCurrent()

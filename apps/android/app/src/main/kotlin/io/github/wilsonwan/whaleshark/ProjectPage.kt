@@ -204,15 +204,16 @@ private fun Computers(project: JoinedProject, sheet: ProjectEditor, machines: Li
         NavRow(
             machine.name,
             "project-on-${machine.entry.id}",
-            detail = data.path.marked(),
-            value =
-                if (connected)
-                    listOfNotNull(machine.startMode(data), data.trust?.words)
-                        .joinToString(" · ")
-                        .ifEmpty { null }
-                else "Not connected",
+            detail =
+                listOfNotNull(
+                        data.path.marked(),
+                        data.trust?.takeIf { connected }?.let { "$OWN_SETTINGS: ${it.words}" },
+                    )
+                    .joinToString("\n"),
+            value = if (connected) machine.startMode(data) else "Not connected",
             enabled = connected && data.trust != null,
             leading = { ConnectionIcon(machine.icon) },
+            detailLines = 4,
         ) {
             sheet.error = null
             sheet.trusting = machine.entry.id

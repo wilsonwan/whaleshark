@@ -49,7 +49,7 @@ internal fun Machine.startMode(project: EntityData.Project): String? {
     return (project.startMode ?: settings()?.defaultPermissionMode)?.modeName()
 }
 
-private val ProjectTrust.choice
+internal val ProjectTrust.words
     get() =
         when (this) {
             ProjectTrust.ASK -> "Ask first"
@@ -83,7 +83,7 @@ internal fun ProjectStart(
     PlaceStart(sheet, places, enabled, failed)
     val trust = data.trust
     if (!several && trust != null)
-        StartRow(OWN_SETTINGS, "project-trust", trust.choice, LineIcons.settings, enabled) {
+        StartRow(OWN_SETTINGS, "project-trust", trust.words, LineIcons.settings, enabled) {
             sheet.choosing = StartPart.TRUST
         }
     if (sheet.choosing == StartPart.PERMISSIONS)
@@ -270,7 +270,7 @@ internal fun TrustOptions(
 ) {
     Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
         for (trust in ProjectTrust.entries) Option(
-            trust.choice,
+            trust.words,
             "trust-${trust.wire}",
             trust == current,
             enabled,

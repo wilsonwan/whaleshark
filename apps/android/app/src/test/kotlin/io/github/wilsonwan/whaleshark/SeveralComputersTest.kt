@@ -34,8 +34,8 @@ class SeveralComputersTest : ComputersFixture() {
         tag("project-row-n").assertContentDescriptionEquals("notes, laptop")
         press("project-row-a")
         compose.onNodeWithText(ADDRESS).assertExists()
-        compose.onNodeWithText("/code/atlas").assertExists()
-        compose.onNodeWithText("/src/atlas").assertExists()
+        compose.onNodeWithText("/code/atlas", substring = true).assertExists()
+        compose.onNodeWithText("/src/atlas", substring = true).assertExists()
         assertControls()
         press("project-on-office")
         tag("trust-trusted").assertIsSelected()
@@ -45,8 +45,8 @@ class SeveralComputersTest : ComputersFixture() {
             all.getValue("office").params("projects.setTrust").single()["project"],
         )
         assertTrue(all.getValue("laptop").params("projects.setTrust").isEmpty())
-        compose.onNodeWithText("Not trusted").assertExists()
-        compose.onNodeWithText("Asks about trust").assertExists()
+        compose.onNodeWithText("$OWN_SETTINGS: Not allowed", substring = true).assertExists()
+        compose.onNodeWithText("$OWN_SETTINGS: Ask first", substring = true).assertExists()
     }
 
     @Test
