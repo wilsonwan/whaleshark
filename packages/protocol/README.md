@@ -1644,6 +1644,7 @@ An entry:
 | `oldPath`   | For `changed` only, present exactly when `staged` is `renamed` or `copied`: the path it came from.                                                              |
 | `conflict`  | For `conflicted` only: `both-modified`, `both-added`, `both-deleted`, `added-by-us`, `added-by-them`, `deleted-by-us` or `deleted-by-them`.                     |
 | `submodule` | `true` when the entry is a submodule.                                                                                                                           |
+| `leftOut`   | On an untracked entry only: `true` when the file likely holds a secret. See [Files that likely hold a secret](#files-that-likely-hold-a-secret).                |
 
 - **Order.** Conflicted entries come first, then changed entries with something staged, then the other changed entries, then untracked ones. Each group is sorted by the bytes of its paths. So when the list is cut, what matters most is kept.
 - **Limits.** The list stops at 1,000 entries, or earlier when one more entry would bring the encoded `entries` past 8 MiB. `truncated` is then `true`, and `counts` still count every file Git reported. The largest result is under 9 MiB, and fits one frame.
@@ -1717,7 +1718,7 @@ Stage and unstage are allowed during an operation: staging a conflicted file is 
 | Method                     | Git                                                                                                                                                                                                                                                  | Time limit  |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `git.stage` with `paths`   | `git add --all --pathspec-from-file=- --pathspec-file-nul`, the paths NUL-separated on its input. A deleted file's deletion is staged, and an untracked file is added.                                                                               | 60 seconds  |
-| `git.stage` with `all`     | `git add --all`, run from the repository's top-level folder, so it takes every change in the repository, untracked files included.                                                                                                                   | 60 seconds  |
+| `git.stage` with `all`     | `git add --all`, run from the repository's top-level folder, so it takes every change in the repository, untracked files included, except those that likely hold a secret.                                                                           | 60 seconds  |
 | `git.unstage` with `paths` | `git reset -q --pathspec-from-file=- --pathspec-file-nul`, the paths NUL-separated on its input. The paths go back to what the HEAD holds, and the files in the working folder are left alone. On a branch with no commit yet, they leave the index. | 60 seconds  |
 | `git.unstage` with `all`   | `git reset -q -- .`, run from the repository's top-level folder: the same for every staged path. A merge or another operation in progress stays in progress.                                                                                         | 60 seconds  |
 | `git.commit`               | `git commit --cleanup=whitespace --file=-`, the message on its input, so a line that starts with `#` is kept and no editor opens. The id is read with `git rev-parse HEAD` after Git ends.                                                           | 300 seconds |
@@ -1727,13 +1728,24 @@ Stage and unstage are allowed during an operation: staging a conflicted file is 
 | `git.push`                 | `git -c remote.<remote>.mirror=false push --porcelain <remote> refs/heads/<branch>:refs/heads/<branch>`, with `--set-upstream` when the branch has no upstream yet.                                                                                  | 120 seconds |
 
 - **`git.startBranch`** makes the name from the hint's first words and the server's setting for branch names, without a model. It adds `-2` to `-99` when a local branch or a known remote branch has the name. The changes and what is staged come along. It is refused while an operation is in progress. An older server answers `unknown_method`.
-- **`git.writeMessage`** takes `session` and a boolean `staged`, and changes nothing. It returns `message`, one line of at most 200 characters, and `generated`. The title writer writes it from the changes, the first request of the session and the subjects of the last 10 commits. With `staged` it describes only the index, with `paths` (1 to 1,000) only those files, otherwise every change with untracked files. When no model wrote it, `generated` is false and `message` is the title of the session, which can be empty. Without changes `message` is empty. The server keeps the last text of each session, so asking again about the same changes asks no model. An older server answers `unknown_method`.
+- **`git.writeMessage`** takes `session` and a boolean `staged`, and changes nothing. It returns `message`, one line of at most 200 characters, and `generated`. The title writer writes it from the changes, the first request of the session and the subjects of the last 10 commits. With `staged` it describes only the index, with `paths` (1 to 1,000) only those files, otherwise every change with untracked files. When no model wrote it, `generated` is false and `message` is the title of the session, which can be empty. Without changes `message` is empty. The server keeps the last text of each session, so asking again about the same changes asks no model. An older server answers `unknown_method`. It never reads a file that likely holds a secret.
 - **Paths** travel on Git's input, never on its command line, so 1,000 long paths fit. A path that Git does not know and that matches nothing fails with `git_failed` with Git's reason, and nothing is staged. A path that names a folder holding a change fails with `not_found`, because Git would take every change in the folder. A staged rename is unstaged by naming both its paths. A path Git ignores is never staged, and `all` never stages an ignored file.
 - **The message** is trimmed at both ends; an empty one fails with `invalid_params`, "Write a commit message first." The server never changes or adds to it: no trailer, no footer, no co-author line. What is committed is what is staged. There is no "commit all".
 - **Remote for fetch and push.** The current branch's remote (`branch.<name>.remote`); else `origin` when it exists; else the only remote; else `no_remote`. Push looks at `branch.<name>.pushRemote` and `remote.pushDefault` first when they are set. A remote whose name starts with `-` or holds `=` is never chosen, as Git could read it as an option or split a setting at it.
 - **Push** sends the current branch to the branch of the same name, even when its upstream has another name. It is never forced, with no `--force`, no `+` and no `--force-with-lease`, and it sets a missing upstream. Tags follow the user's configuration.
 - **Pull** is fast-forward only. It never makes a merge commit, never rebases and never stashes, whatever `pull.rebase`, `pull.ff` or `rebase.autoStash` say, and a pull that cannot fast-forward changes nothing. When it fails and the branch is both ahead and behind its upstream, it gives `diverged`. `updated` compares the HEAD before and after.
 - **A failing hook** makes no commit, and the staged files stay staged. The message ends with the hook's last output line.
+
+### Files that likely hold a secret
+
+The server leaves a new file that most likely holds a secret out of `all`, in `git.stage` and in the commit of `pullRequests.publish`, and marks it with `leftOut` in the status. Staging it by its path always works. The writer of a commit text or of a pull request's text never gets the contents of such a file, new or not. When a commit of `all` in `pullRequests.publish` would hold nothing else, no commit is made, and the branch is published as it is.
+
+A file counts by its name, in any case, or by its beginning:
+
+- `.env`, and `.env.*` unless it ends in `.example`, `.sample` or `.template`.
+- `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, and the names `ssh-keygen` gives private keys, such as `id_rsa`.
+- `.npmrc`, `.netrc` and `credentials.json`.
+- Any file that begins with a private key.
 
 ### Errors
 

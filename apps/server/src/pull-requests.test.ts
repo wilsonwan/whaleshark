@@ -526,6 +526,18 @@ fs.writeFileSync(file,"");
   expect((await first).created).toBe(true);
   await wait();
 });
+test("a commit of all files leaves out what likely holds a secret, and with nothing else there is no commit", async () => {
+  const { publish, wait, run } = await setup();
+  write(folder, "new");
+  write(folder, ".env", "KEY=1");
+  await publish({ commit });
+  expect(run("show", "--name-only", "--format=", "HEAD")).toBe("new");
+  expect(run("status", "--porcelain")).toBe("?? .env");
+  const head = run("rev-parse", "HEAD");
+  await publish({ commit });
+  expect(run("rev-parse", "HEAD")).toBe(head);
+  await wait();
+});
 test("a timed out create is recovered after a commit and push", async () => {
   const { gh, clock, answers, publish, wait, get, run } = await setup();
   write(folder, "new");

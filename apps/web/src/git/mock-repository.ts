@@ -34,6 +34,8 @@ export interface MockFile {
   worktree?: FileVersion;
   conflict?: GitConflictName;
   submodule?: boolean;
+  /** A new file that likely holds a secret. */
+  leftOut?: boolean;
 }
 
 export interface MockUpstream {
@@ -195,7 +197,13 @@ function entryOf(standing: Standing): GitStatusEntry {
   const submodule = file.submodule ?? false;
   if (file.conflict)
     return { kind: "conflicted", path: file.path, conflict: file.conflict, submodule };
-  if (untracked) return { kind: "untracked", path: file.path, submodule };
+  if (untracked)
+    return {
+      kind: "untracked",
+      path: file.path,
+      submodule,
+      ...(file.leftOut ? { leftOut: true } : {}),
+    };
   return {
     kind: "changed",
     path: file.path,
@@ -356,6 +364,7 @@ export function stage(repository: MockRepository, change: PathsChange): Outcome<
   const found = targets(repository, change);
   if (!found.ok) return found;
   for (const file of found.value) {
+    if (!("paths" in change) && file.leftOut && file.index === undefined) continue;
     if (file.conflict) delete file.conflict;
     assign(file, "index", file.worktree);
   }
