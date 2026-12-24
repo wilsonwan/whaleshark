@@ -89,6 +89,10 @@ takes you back.
   there are several. **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
 
+After your answer the desktop shows how many other sessions need you, for example **2 more need you ·
+Next**, above the message box. Press it to open the next one, also when that is on another computer.
+It goes away when you write.
+
 ## When the agent fails
 
 The end of the conversation says why the agent stopped. **Details** has the words of the error itself.
