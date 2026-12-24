@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -62,6 +61,12 @@ internal class RepositoryList(private val machine: MachineSessions) {
 
     fun projectOf(repository: RepositoryName, directory: DirectorySnapshot) =
         projects[repository.key]?.takeIf { directory.project(it) != null }
+
+    /** What the computer already told about [repository]. */
+    fun known(repository: RepositoryName) =
+        (listed?.repositories.orEmpty() + found?.second?.repositories.orEmpty()).find {
+            it.repository.key == repository.key
+        }
 
     /** Whether the computer has to be asked for what matches [query]. */
     fun asks(query: String) = query.isNotEmpty() && more && found?.first != query
@@ -132,138 +137,6 @@ internal class RepositoryList(private val machine: MachineSessions) {
 
     private companion object {
         val spaces = Regex("\\s+")
-    }
-}
-
-/** What a person chose to clone, and where. */
-internal class RepositoryForm(private val machine: MachineSessions) {
-    enum class Part {
-        ADDRESS,
-        NAME,
-        PLACE,
-        ALL,
-    }
-
-    val list = RepositoryList(machine)
-    val text = TextFieldState()
-
-    var name by mutableStateOf("")
-        private set
-
-    var parent by mutableStateOf<String?>(null)
-        private set
-
-    var showsWhere by mutableStateOf(false)
-
-    /** Open while the person chooses the folder that the clone goes into. */
-    var choosing by mutableStateOf<FolderBrowser?>(null)
-        private set
-
-    var starting by mutableStateOf(false)
-        private set
-
-    /** The clone that this page shows. */
-    var following by mutableStateOf<String?>(null)
-        private set
-
-    private var problem by mutableStateOf<Pair<Part, String>?>(null)
-
-    fun problem(part: Part) = problem?.takeIf { it.first == part }?.second
-
-    fun forgetProblem() {
-        problem = null
-    }
-
-    fun rename(value: String) {
-        name = value.take(MAX_NAME_INPUT)
-        problem = null
-    }
-
-    fun choosePlace() {
-        choosing = FolderBrowser(machine).also { it.observe() }
-    }
-
-    fun leavePlace(chosen: String? = null) {
-        choosing?.close()
-        choosing = null
-        if (chosen == null) return
-        parent = chosen
-        problem = null
-    }
-
-    fun observe() {
-        choosing?.observe()
-    }
-
-    fun follow(clone: String?) {
-        following = clone
-    }
-
-    /** Where it goes when the person says nothing, or null while that is not known. */
-    fun place(connection: Connected?, home: String?) =
-        parent ?: if (connection?.lists == true) NEW_PROJECTS_FOLDER else home
-
-    /**
-     * [folder] is what the repository's folder is usually called, and [others] are the connections
-     * whose computers get the repository too.
-     */
-    fun clone(
-        connection: Connected,
-        url: String,
-        folder: String,
-        home: String?,
-        others: List<String> = emptyList(),
-    ) {
-        if (starting || following != null) return
-        val typed = name.trim().ifEmpty { null }
-        val chosen = if (connection.lists) typed else typed ?: folder
-        val place = if (connection.lists) parent else parent ?: home
-        if (chosen != null && folderName(chosen) == null) {
-            showsWhere = true
-            problem = Part.NAME to "Choose another name for the folder."
-            return
-        }
-        if (place == null && !connection.lists) {
-            showsWhere = true
-            problem = Part.PLACE to "Choose the folder it goes into."
-            return
-        }
-        starting = true
-        problem = null
-        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                when (
-                    val reply = machine.clones.begin(connection, CloneRequest(url, place, chosen))
-                ) {
-                    is SessionResult.Success -> {
-                        following = reply.value
-                        machine.bringing.list.bring(others, folder, BringWay.Address(url))
-                    }
-                    is SessionResult.Failure -> refused(reply)
-                }
-            } finally {
-                starting = false
-            }
-        }
-    }
-
-    private fun refused(failure: SessionResult.Failure) {
-        val part =
-            when (failure.code) {
-                "invalid_url" -> Part.ADDRESS
-                ErrorCodes.ALREADY_EXISTS -> Part.NAME
-                "not_found",
-                "not_a_folder",
-                "permission_denied",
-                "not_allowed" -> Part.PLACE
-                else -> Part.ALL
-            }
-        if (part == Part.NAME || part == Part.PLACE) showsWhere = true
-        problem = part to failure.projectMessage()
-    }
-
-    private companion object {
-        const val MAX_NAME_INPUT = 255
     }
 }
 
