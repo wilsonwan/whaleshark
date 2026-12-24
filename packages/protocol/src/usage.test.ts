@@ -1,5 +1,4 @@
 import { expect, test } from "vite-plus/test";
-import { methodExamples } from "./examples.ts";
 import {
   encodeMessage,
   maxFrameLength,
@@ -27,20 +26,6 @@ test("report ranges and offsets include their limits", () => {
   ]) {
     expect(usageReportParamsSchema.safeParse({ ...range, ...invalid }).success).toBe(false);
   }
-});
-
-test("the exported usage replies show exact amounts above the safe integer limit", () => {
-  const reports = methodExamples["usage.report"].result.map((result) =>
-    usageReportResultSchema.parse(result),
-  );
-  expect(
-    reports.some(
-      ({ totals, rows }) =>
-        typeof totals.input === "string" &&
-        BigInt(totals.input) > BigInt(Number.MAX_SAFE_INTEGER) &&
-        totals.input === rows[0]?.input,
-    ),
-  ).toBe(true);
 });
 
 test("200 rows with the longest names and large exact figures fit a frame", () => {

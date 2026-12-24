@@ -16,7 +16,7 @@ import { createMotion } from "./motion";
 import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
 import { useWaitingStepsOf, WaitingStepsProvider } from "./waiting";
-import { ArrowDown, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -37,7 +37,8 @@ import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { WorkingIndicator } from "./Items";
 import { createRowKeeper, rowKey } from "./keep-rows";
-import { MessageList, MessageListItem } from "./MessageList";
+import { MessageList, MessageListItem, ownMessages } from "./MessageList";
+import { WayButtons } from "./WayButtons";
 import { RequestButton } from "./RequestButton";
 import { openedPulls, withPulls } from "./opened-pulls";
 import { OpenedPulls, PullsReader } from "./OpenedPulls";
@@ -101,14 +102,18 @@ function seqShown(column: HTMLElement | null, seq: number) {
   return shown;
 }
 
-/** The first row that ends below `top`, a place on the screen. */
+/** The first row that ends below `top`, a place on the screen. A row that is not drawn has none. */
 function rowBelow(column: HTMLElement | null, top: number) {
   const children = column?.children ?? [];
   let low = 0;
   let high = children.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if (children[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1;
+    let drawn = middle;
+    let box = children[drawn]!.getBoundingClientRect();
+    while (box.width === 0 && box.height === 0 && ++drawn < high)
+      box = children[drawn]!.getBoundingClientRect();
+    if (drawn < high && box.bottom <= top) low = drawn + 1;
     else high = middle;
   }
   return children[low];
@@ -268,11 +273,38 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     [motion],
   );
 
+  const own = useMemo(
+    () => ({
+      seqs: ownMessages(items).map((item) => item.seq),
+      notLoaded: view.timeline.hasOlder && !items.some((item) => item.kind === "user"),
+    }),
+    [items, view.timeline.hasOlder],
+  );
+  const ownRef = useRef(own);
+  useLayoutEffect(() => {
+    ownRef.current = own;
+  }, [own]);
+  const [ownAbove, setOwnAbove] = useState<number | "not-loaded" | null>(null);
   const recordAnchor = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
     const top = element.getBoundingClientRect().top;
-    const cut = entryFrom(rowBelow(content.current, top));
+    const row = rowBelow(content.current, top);
+    const cut = entryFrom(row);
+    const firstSeq = cut ? Number(cut.dataset.seq) : Infinity;
+    const { seqs, notLoaded } = ownRef.current;
+    const bottom = top + element.clientHeight;
+    const last = entryFrom(rowBelow(content.current, bottom));
+    const inView = (seq: number) =>
+      seq >= firstSeq &&
+      (!last ||
+        seq < Number(last.dataset.seq) ||
+        (seq === Number(last.dataset.seq) && topOf(last) < bottom));
+    setOwnAbove(
+      !row || seqs.some(inView)
+        ? null
+        : (seqs.find((seq) => seq < firstSeq) ?? (notLoaded ? "not-loaded" : null)),
+    );
     const next = entryFrom(cut?.nextElementSibling);
     // A visual that starts above the view may change its height, so what comes after it is kept.
     const first =
@@ -537,6 +569,22 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     if (shownAt !== undefined) goTo(shownAt);
   });
 
+  const seekingFrom = useRef<number | null>(null);
+  const seekOwn = () => {
+    seekingFrom.current = view.timeline.from;
+    loadOlder();
+  };
+  useLayoutEffect(() => {
+    if (seekingFrom.current === null || view.loadingOlder) return;
+    if (own.notLoaded && view.timeline.from !== seekingFrom.current) {
+      seekOwn();
+      return;
+    }
+    seekingFrom.current = null;
+    const newestOwn = own.seqs[0];
+    if (newestOwn !== undefined) goTo(newestOwn);
+  });
+
   const jumpToLatest = () => {
     const element = scroller.current;
     follow({ kind: "jump" });
@@ -655,26 +703,13 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         />
       </PageHeader>
       {pulls.length > 0 && <PullsReader session={session} onRead={setLinks} />}
-      {followingShown || endInView ? null : (
-        <button
-          type="button"
-          onClick={jumpToLatest}
-          title="Jump to latest"
-          aria-label="Jump to latest"
-          aria-description={dot ? "New activity below" : undefined}
-          className="timeline-jump floating-layer absolute top-2 right-4 z-10 flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-small whitespace-nowrap text-primary @min-[960px]:top-auto @min-[960px]:right-auto @min-[960px]:bottom-4 @min-[960px]:left-[calc(50%+366px)] @min-[1340px]:left-[calc(50%+446px)] hover:bg-hover active:bg-accent-soft motion-safe:active:scale-[0.97]"
-        >
-          <ArrowDown aria-hidden className="size-3.5 stroke-[1.75]" />
-          <span data-label>Jump to latest</span>
-          {dot ? (
-            <span
-              data-new
-              aria-hidden
-              className="absolute -top-0.5 right-1 size-2 rounded-full bg-accent ring-2 ring-elevated"
-            />
-          ) : null}
-        </button>
-      )}
+      <WayButtons
+        toMessage={
+          ownAbove === null ? null : () => (ownAbove === "not-loaded" ? seekOwn() : goTo(ownAbove))
+        }
+        toEnd={followingShown || endInView ? null : jumpToLatest}
+        fresh={dot}
+      />
       <section
         ref={scrollerRef}
         aria-label="Conversation"

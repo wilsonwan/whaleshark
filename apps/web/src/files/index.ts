@@ -10,6 +10,7 @@ export {
   viewerTarget,
 } from "./context";
 export type { FilePictureProps } from "./Viewer";
+export { NamedFile } from "./NamedFile";
 export { useFileMatches } from "./finder";
 export { workingPath } from "./git-path";
 export { createFilesServerSource } from "./server-source";

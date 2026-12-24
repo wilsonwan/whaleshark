@@ -390,7 +390,7 @@ test("build runs lint first, package runs bundle check, and each cache key saves
 test("Windows uses the path decision and the read-only pull request workflow", () => {
   const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
   expect(workflow.split("concurrency:")[0]).toBe(
-    "name: check\non:\n  pull_request:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n",
+    "name: check\non:\n  pull_request:\n    branches: [main]\n  push:\n    branches: [main]\npermissions:\n  contents: read\n",
   );
   expect(workflow.match(/^\s*permissions:/gm)).toHaveLength(1);
   expect(workflow).toContain("      windows: ${{ steps.paths.outputs.windows }}");

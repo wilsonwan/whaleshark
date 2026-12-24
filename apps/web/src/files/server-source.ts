@@ -4,10 +4,9 @@ import { appFailures, failed, ok, type Outcome } from "../sessions";
 import { validPath, validQuery, type FilesSource } from "./source";
 
 export function createFilesServerSource(server: DesktopServer): FilesSource {
-  async function call<M extends "files.list" | "files.read" | "files.find" | "files.search">(
-    method: M,
-    params: Params<M>,
-  ): Promise<Outcome<Result<M>>> {
+  async function call<
+    M extends "files.list" | "files.read" | "files.find" | "files.search" | "files.locate",
+  >(method: M, params: Params<M>): Promise<Outcome<Result<M>>> {
     if ("path" in params && params.path !== undefined && !validPath(params.path))
       return failed("Choose a path inside the working folder.", errorCode.invalidParams);
     const reply = await server.request(method, params);
@@ -35,6 +34,10 @@ export function createFilesServerSource(server: DesktopServer): FilesSource {
         ...(known === undefined ? {} : { known }),
       }),
     find: (session, query) => call("files.find", { target: { session }, query }),
+    locate: async (session, names) => {
+      const reply = await call("files.locate", { target: { session }, names });
+      return reply.ok ? ok(reply.value.paths) : reply;
+    },
     search: async (session, query, options, path) =>
       validQuery(query)
         ? call("files.search", { ...folder(session, path), query, ...options })

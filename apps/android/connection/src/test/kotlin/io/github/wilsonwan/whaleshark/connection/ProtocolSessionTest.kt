@@ -58,6 +58,7 @@ class ProtocolSessionTest {
                     "dictation-recommend",
                     "say-instead",
                     "side-chats",
+                    "file-names",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",

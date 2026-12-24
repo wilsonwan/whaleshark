@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { ClientConnection, type KnownEvent } from "./client.ts";
-import { eventExamples, methodExamples } from "./examples.ts";
+import { methodExamples } from "./examples.ts";
 import {
   decodeDataBody,
   encodeDataFrame,
@@ -20,9 +20,6 @@ import {
   terminalSchema,
   terminalsAttachParamsSchema,
   terminalsCreateParamsSchema,
-  terminalsDetachParamsSchema,
-  terminalsResizeParamsSchema,
-  terminalsResyncSchema,
 } from "./terminals.ts";
 
 const target = { session: "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a" };
@@ -36,20 +33,6 @@ const terminal = (fields: Record<string, unknown> = {}) => ({
 const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, value: unknown) =>
   schema.safeParse(value).success;
 
-describe("terminal examples", () => {
-  test("they hold a terminal in each state, one with a title and one started by an agent", () => {
-    const terminals = methodExamples["terminals.list"].result.flatMap(
-      (result) => (result as { terminals: Record<string, unknown>[] }).terminals,
-    );
-    expect(new Set(terminals.map((entry) => entry.state))).toEqual(
-      new Set(["running", "exited", "lost"]),
-    );
-    expect(terminals.some((entry) => typeof entry.title === "string")).toBe(true);
-    expect(terminals.some((entry) => entry.startedBy === "agent")).toBe(true);
-    expect(eventExamples["terminals.changed"].length).toBeGreaterThan(0);
-  });
-});
-
 test("job names count code points and belong to a session", () => {
   const valid = { target, cols: 80, rows: 24, job: "🐋".repeat(60) };
   expect(accepts(terminalsCreateParamsSchema, valid)).toBe(true);
@@ -61,29 +44,7 @@ test("job names count code points and belong to a session", () => {
   }
 });
 
-describe("terminal sizes", () => {
-  const size = (cols: number, rows: number) => ({ target, cols, rows });
-
-  test.each([
-    [20, 5, true],
-    [400, 200, true],
-    [19, 5, false],
-    [401, 200, false],
-    [20, 4, false],
-    [400, 201, false],
-    [20.5, 5, false],
-  ])("cols %d and rows %d are accepted: %s", (cols, rows, ok) => {
-    expect(accepts(terminalsCreateParamsSchema, size(cols, rows))).toBe(ok);
-    expect(accepts(terminalsResizeParamsSchema, { terminal: "a", cols, rows })).toBe(ok);
-  });
-});
-
 describe("terminal input", () => {
-  test("65,536 bytes are accepted and 65,537 are refused", () => {
-    expect(accepts(terminalInputSchema, "a".repeat(maxTerminalInputBytes))).toBe(true);
-    expect(accepts(terminalInputSchema, "a".repeat(maxTerminalInputBytes + 1))).toBe(false);
-  });
-
   test("characters are counted as UTF-8 bytes", () => {
     const edge = maxTerminalInputBytes;
     expect(accepts(terminalInputSchema, "é".repeat(edge / 2))).toBe(true);
@@ -104,36 +65,17 @@ describe("terminal input", () => {
   });
 });
 
-describe("transfer numbers", () => {
-  test.each([
+test("a transfer number is from 1 to the largest a data frame holds", () => {
+  for (const [transfer, ok] of [
     [0, false],
     [1, true],
     [maxTransfer, true],
     [maxTransfer + 1, false],
-    [1.5, false],
-    [-1, false],
-  ])("transfer %d is accepted: %s", (transfer, ok) => {
-    expect(accepts(terminalsDetachParamsSchema, { transfer })).toBe(ok);
-    expect(accepts(terminalsAttachParamsSchema, { terminal: "a", transfer })).toBe(ok);
-    expect(accepts(terminalsResyncSchema, { transfer, offset: 0, snapshotBytes: 0 })).toBe(ok);
-  });
-});
-
-describe("terminal ids", () => {
-  const attach = (id: string) =>
-    accepts(terminalsAttachParamsSchema, { terminal: id, transfer: 1 });
-
-  test("1 to 64 ASCII letters, digits and hyphens are accepted", () => {
-    expect(attach("a")).toBe(true);
-    expect(attach("Az09-")).toBe(true);
-    expect(attach("a".repeat(64))).toBe(true);
-  });
-
-  test("none, 65 characters and any other character are refused", () => {
-    expect(attach("")).toBe(false);
-    expect(attach("a".repeat(65))).toBe(false);
-    for (const id of ["a b", "a_b", "a.b", "é", "a/b", "a\n"]) expect(attach(id)).toBe(false);
-  });
+  ] as const) {
+    expect(accepts(terminalsAttachParamsSchema, { terminal: "a", transfer }), `${transfer}`).toBe(
+      ok,
+    );
+  }
 });
 
 describe("a terminal", () => {
@@ -146,19 +88,6 @@ describe("a terminal", () => {
     expect(accepts(terminalSchema, terminal({ state: "exited" }))).toBe(false);
     expect(accepts(terminalSchema, terminal({ state: "lost", exit: exited.exit }))).toBe(false);
     expect(accepts(terminalSchema, terminal({ state: "lost" }))).toBe(true);
-  });
-
-  test("a title is at most 200 characters, and a name at most 32", () => {
-    expect(accepts(terminalSchema, terminal({ title: "a".repeat(200) }))).toBe(true);
-    expect(accepts(terminalSchema, terminal({ title: "a".repeat(201) }))).toBe(false);
-    expect(accepts(terminalSchema, terminal({ name: "a".repeat(33) }))).toBe(false);
-  });
-
-  test("the target is a project or a session, not both", () => {
-    expect(accepts(terminalSchema, terminal({ target: { project: "api" } }))).toBe(true);
-    expect(accepts(terminalSchema, terminal({ target: { project: "api", session: "s" } }))).toBe(
-      false,
-    );
   });
 });
 

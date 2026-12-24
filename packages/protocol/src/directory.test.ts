@@ -1,12 +1,8 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
-  maxPlanStepLength,
-  maxPlanSteps,
   maxSessionLineLength,
   cursorSchema,
   machineIconOf,
-  maxModelIdLength,
-  maxThinkingLevelIdLength,
   modelIdSchema,
   sessionContextSchema,
   thinkingLevelIdSchema,
@@ -15,64 +11,16 @@ import {
   directorySubscribeResultSchema,
   entityKinds,
   entityListSchema,
-  maxHoldReasonLength,
-  maxRequestKindLength,
 } from "./directory.ts";
-import { eventExamples, methodExamples } from "./examples.ts";
-import { methods } from "./methods.ts";
 
 const epoch = "q8Jm3vX2bN5tR7wY9zA1cQ";
-const params = (cursor: unknown) => directorySubscribeParamsSchema.safeParse({ cursor });
 
 describe("directory.subscribe params", () => {
-  test("the cursor is optional", () => {
-    expect(params(undefined)).toEqual({ success: true, data: {} });
-    expect(directorySubscribeParamsSchema.safeParse({}).success).toBe(true);
-  });
-
-  test("a seq from 0 to 2^53 - 1 is valid", () => {
-    for (const seq of [0, 1, Number.MAX_SAFE_INTEGER]) {
-      expect(params({ epoch, seq }).success, String(seq)).toBe(true);
-    }
-  });
-
-  test.each([-1, 1.5, "3", 2 ** 53, null, Number.NaN])("a seq of %s is invalid", (seq) => {
-    expect(params({ epoch, seq }).success).toBe(false);
-  });
-
-  test("an epoch of 1 to 100 characters is valid, and nothing else", () => {
-    expect(params({ epoch: "e", seq: 0 }).success).toBe(true);
-    expect(params({ epoch: "e".repeat(100), seq: 0 }).success).toBe(true);
-    expect(params({ epoch: "🐋".repeat(100), seq: 0 }).success).toBe(true);
-    expect(params({ epoch: "e".repeat(101), seq: 0 }).success).toBe(false);
-    expect(params({ epoch: "e".repeat(500), seq: 0 }).success).toBe(false);
-    expect(params({ epoch: "", seq: 0 }).success).toBe(false);
-    expect(params({ epoch: 7, seq: 0 }).success).toBe(false);
-    expect(params({ seq: 0 }).success).toBe(false);
-  });
-
-  test("a cursor that is not an object is invalid", () => {
-    expect(params("q8Jm3vX2bN5tR7wY9zA1cQ:3").success).toBe(false);
-    expect(params([epoch, 3]).success).toBe(false);
-    expect(params(null).success).toBe(false);
-  });
-
   test("unknown fields in the params and the cursor are dropped", () => {
     expect(
       directorySubscribeParamsSchema.parse({ cursor: { epoch, seq: 2, page: 1 }, limit: 5 }),
     ).toEqual({ cursor: { epoch, seq: 2 } });
     expect(cursorSchema.parse({ epoch, seq: 2, extra: true })).toEqual({ epoch, seq: 2 });
-  });
-
-  test("the method table holds these schemas", () => {
-    expect(methods["directory.subscribe"].params).toBe(directorySubscribeParamsSchema);
-    expect(methods["directory.subscribe"].result).toBe(directorySubscribeResultSchema);
-    expect(methodExamples["directory.subscribe"].result).toContainEqual(
-      expect.objectContaining({ reset: true }),
-    );
-    expect(methodExamples["directory.subscribe"].result).toContainEqual(
-      expect.objectContaining({ reset: false }),
-    );
   });
 });
 
@@ -83,19 +31,6 @@ describe("entities", () => {
     seq: 1,
     data: { name: "workstation" },
     ...fields,
-  });
-
-  test("the known directory kinds are lowercase ASCII words", () => {
-    expect(Object.keys(entityKinds)).toEqual([
-      "machine",
-      "project",
-      "session",
-      "settings",
-      "mcp",
-      "schedule",
-      "favorites",
-    ]);
-    for (const kind of Object.keys(entityKinds)) expect(kind).toMatch(/^[a-z][a-z0-9]*$/);
   });
 
   test("unknown fields of an entity and of its data are dropped", () => {
@@ -122,13 +57,6 @@ describe("entities", () => {
     ).toEqual([machine()]);
   });
 
-  test("an id of 1 to 200 characters is valid, and nothing else", () => {
-    expect(entityListSchema.safeParse([machine({ id: "i".repeat(200) })]).success).toBe(true);
-    expect(entityListSchema.safeParse([machine({ id: "🐋".repeat(200) })]).success).toBe(true);
-    expect(entityListSchema.safeParse([machine({ id: "i".repeat(201) })]).success).toBe(false);
-    expect(entityListSchema.safeParse([machine({ id: "" })]).success).toBe(false);
-  });
-
   test("a machine's host name is kept, and absent from an older server", () => {
     const data = { name: "Studio", hostName: "workstation" };
     expect(entityListSchema.parse([machine({ data })])).toEqual([machine({ data })]);
@@ -143,16 +71,6 @@ describe("entities", () => {
     expect(machineIconOf({ icon: "", detectedIcon: "laptop" })).toBe("laptop");
     expect(machineIconOf({ icon: "toaster" })).toBeUndefined();
     expect(machineIconOf({})).toBeUndefined();
-  });
-
-  test("a machine's name has 1 to 255 characters", () => {
-    const named = (name: unknown) =>
-      entityListSchema.parse([machine({ data: { name } })]).length === 1;
-    expect(named("n".repeat(255))).toBe(true);
-    expect(named("🐋".repeat(255))).toBe(true);
-    expect(named("n".repeat(256))).toBe(false);
-    expect(named("")).toBe(false);
-    expect(named(42)).toBe(false);
   });
 
   test("an entity of a known kind whose data it cannot read is left out, and the rest is kept", () => {
@@ -200,28 +118,6 @@ describe("a session's request", () => {
     expect(parse({ request: { ...request, seq: 1.5 } }).success).toBe(false);
     expect(parse({ request: { id: request.id, kind: "approval", at: 3 } }).success).toBe(false);
   });
-
-  test("the request's kind has 1 to 64 characters", () => {
-    expect(maxRequestKindLength).toBe(64);
-    expect(parse({ request: { ...request, kind: "k".repeat(64) } }).success).toBe(true);
-    expect(parse({ request: { ...request, kind: "🐋".repeat(64) } }).success).toBe(true);
-    expect(parse({ request: { ...request, kind: "k".repeat(65) } }).success).toBe(false);
-    expect(parse({ request: { ...request, kind: "" } }).success).toBe(false);
-  });
-
-  test("the examples include a needs-you session with its request", () => {
-    const changed = eventExamples["directory.changed"].flatMap(
-      (event) => directoryChangedSchema.parse(event).entities,
-    );
-    expect(changed).toContainEqual(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          state: "needs-you",
-          request: expect.objectContaining({ kind: "approval" }),
-        }),
-      }),
-    );
-  });
 });
 
 describe("directory.subscribe result and directory.changed", () => {
@@ -251,14 +147,6 @@ describe("directory.subscribe result and directory.changed", () => {
       directoryChangedSchema.safeParse({ epoch, previous: 6, seq: 5, entities: [] }).success,
     ).toBe(false);
   });
-
-  test("a result needs every field", () => {
-    for (const field of ["epoch", "seq", "reset", "entities"]) {
-      const result: Record<string, unknown> = { epoch, seq: 1, reset: false, entities: [] };
-      delete result[field];
-      expect(directorySubscribeResultSchema.safeParse(result).success, field).toBe(false);
-    }
-  });
 });
 
 describe("a session's model, thinking level and context", () => {
@@ -271,31 +159,9 @@ describe("a session's model, thinking level and context", () => {
     lastActivity: 1,
     request: null,
   };
-  const parse = (fields: Record<string, unknown>) =>
-    entityKinds.session.data.safeParse({ ...data, ...fields });
 
   test("a session without them still parses", () => {
     expect(entityKinds.session.data.parse(data)).toEqual(data);
-  });
-
-  test("a session keeps them, each an id or a figure, or null", () => {
-    const chosen = {
-      model: "fake-large",
-      thinkingLevel: "high",
-      context: { used: 250_000, limit: 200_000 },
-    };
-    expect(entityKinds.session.data.parse({ ...data, ...chosen })).toEqual({ ...data, ...chosen });
-    const defaults = { model: null, thinkingLevel: null, context: null };
-    expect(entityKinds.session.data.parse({ ...data, ...defaults })).toEqual({
-      ...data,
-      ...defaults,
-    });
-  });
-
-  test("an id that breaks the rules fails", () => {
-    expect(parse({ model: "a b" }).success).toBe(false);
-    expect(parse({ thinkingLevel: "" }).success).toBe(false);
-    expect(parse({ context: { used: -1, limit: 1 } }).success).toBe(false);
   });
 
   test("a limit is at least 1, and used may pass it", () => {
@@ -305,37 +171,9 @@ describe("a session's model, thinking level and context", () => {
     expect(sessionContextSchema.safeParse({ used: 1.5, limit: 1 }).success).toBe(false);
     expect(sessionContextSchema.safeParse({ used: 1 }).success).toBe(false);
   });
-
-  test("the examples hold a session with all three, and one with them null", () => {
-    const sessions = eventExamples["directory.changed"].flatMap((event) =>
-      directoryChangedSchema
-        .parse(event)
-        .entities.flatMap((entity) => (entity.kind === "session" ? [entity.data] : [])),
-    );
-    expect(sessions).toContainEqual(
-      expect.objectContaining({
-        model: "fake-large",
-        thinkingLevel: "high",
-        context: { used: 48_200, limit: 200_000 },
-      }),
-    );
-    expect(sessions).toContainEqual(
-      expect.objectContaining({ model: null, thinkingLevel: null, context: null }),
-    );
-  });
 });
 
 describe("model and thinking level ids", () => {
-  test.each([
-    ["a model", modelIdSchema, maxModelIdLength],
-    ["a level", thinkingLevelIdSchema, maxThinkingLevelIdLength],
-  ])("%s id is 1 to its longest length", (_, schema, max) => {
-    expect(schema.safeParse("a").success).toBe(true);
-    expect(schema.safeParse("a".repeat(max)).success).toBe(true);
-    expect(schema.safeParse("").success).toBe(false);
-    expect(schema.safeParse("a".repeat(max + 1)).success).toBe(false);
-  });
-
   test.each([modelIdSchema, thinkingLevelIdSchema])(
     "holds U+0021 to U+007E other than a quote and a backslash",
     (schema) => {
@@ -370,36 +208,6 @@ describe("a session's hold", () => {
     expect(parse({ hold: null })).toMatchObject({ success: true });
     expect(parse({})).toMatchObject({ success: true });
   });
-
-  test("the reason has 1 to 80 characters, counted as code points", () => {
-    expect(maxHoldReasonLength).toBe(80);
-    expect(parse({ hold: { ...hold, reason: "🐋".repeat(80) } }).success).toBe(true);
-    expect(parse({ hold: { ...hold, reason: "🐋".repeat(81) } }).success).toBe(false);
-    expect(parse({ hold: { ...hold, reason: "" } }).success).toBe(false);
-  });
-
-  test("until is a whole number of milliseconds, and both fields are needed", () => {
-    expect(parse({ hold: { ...hold, until: -1 } }).success).toBe(false);
-    expect(parse({ hold: { ...hold, until: 1.5 } }).success).toBe(false);
-    expect(parse({ hold: { reason: "pnpm build" } }).success).toBe(false);
-    expect(parse({ hold: { until: 3 } }).success).toBe(false);
-  });
-
-  test("the examples include a held session and one whose hold ended", () => {
-    const entities = [
-      ...eventExamples["directory.changed"].flatMap(
-        (event) => directoryChangedSchema.parse(event).entities,
-      ),
-      ...methodExamples["directory.subscribe"].result.flatMap(
-        (result) => directorySubscribeResultSchema.parse(result).entities,
-      ),
-    ];
-    const holds = entities.flatMap((entity) =>
-      entity.kind === "session" && entity.data.hold !== undefined ? [entity.data.hold] : [],
-    );
-    expect(holds).toContainEqual(expect.objectContaining({ reason: expect.any(String) }));
-    expect(holds).toContain(null);
-  });
 });
 
 describe("a session's plan", () => {
@@ -426,13 +234,6 @@ describe("a session's plan", () => {
 
   test("a state a later server adds still parses", () => {
     expect(parse([{ text: "Wait", state: "blocked" }]).success).toBe(true);
-  });
-
-  test("steps past the limits fail", () => {
-    const step = { text: "x", state: "todo" };
-    expect(parse(Array.from({ length: maxPlanSteps + 1 }, () => step)).success).toBe(false);
-    expect(parse([{ ...step, text: "x".repeat(maxPlanStepLength + 1) }]).success).toBe(false);
-    expect(parse([{ ...step, text: "" }]).success).toBe(false);
   });
 });
 

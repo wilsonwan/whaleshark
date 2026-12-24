@@ -23,6 +23,14 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 
+/** An item in the conversation of a session, and how many pixels of it are above the page. */
+internal data class SessionPlace(
+    val session: String,
+    val item: String,
+    val seq: Long,
+    val above: Int = 0,
+)
+
 internal class MachineSessions(
     val link: MachineLink,
     name: String,
@@ -90,7 +98,13 @@ internal class MachineSessions(
     val selected = MutableStateFlow<String?>(null)
 
     /** Where in a session its conversation goes once it is open. */
-    var place by mutableStateOf<FoundPlace?>(null)
+    var place by mutableStateOf<SessionPlace?>(null)
+
+    /** Where the open conversation is being read, or null at its end. */
+    var reading: SessionPlace? = null
+
+    /** Which one this is of those that the running app made for the connection. */
+    var made = 0
 
     /** What the list shows until the server sent its own. */
     var last: KeptList? = null
@@ -150,6 +164,10 @@ internal class MachineSessions(
 
     /** The side chat of a session, which stays when its sheet is closed. */
     fun sideChat(id: String) = sideChats.getOrPut(id) { SideChatState(this, id) }
+
+    private val fileNames = mutableMapOf<String, NamedFiles>()
+
+    fun namedFiles(id: String) = fileNames.getOrPut(id) { NamedFiles(this, id) }
 
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()

@@ -55,6 +55,7 @@ import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
 import io.github.wilsonwan.whaleshark.protocol.listPorts
+import io.github.wilsonwan.whaleshark.protocol.locateFiles as locateCall
 import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
 import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
@@ -354,6 +355,12 @@ class SessionActions(
     ) =
         withContext(dispatcher) {
             if (beforeCall()) client.call(findFiles(target, query), writeOn = connection) else null
+        }
+
+    /** The file that each of [names] means in the session's folder, or null for none. */
+    suspend fun locateFiles(connection: Connected, session: String, names: List<String>) =
+        withContext(dispatcher) {
+            client.call(locateCall(FileTarget.Session(session), names), writeOn = connection)
         }
 
     suspend fun usageReport(

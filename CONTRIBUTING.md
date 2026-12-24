@@ -16,6 +16,8 @@ Whaleshark has one maintainer. Every change follows the same path:
 2. An AI coding agent implements it in a pull request.
 3. The maintainer reviews the pull request and merges it.
 
+The checks on GitHub run for a pull request into `main`, and again on `main` after the merge.
+
 ## Set up a checkout
 
 Use the Node.js LTS version in `.node-version` and the pnpm version in the root

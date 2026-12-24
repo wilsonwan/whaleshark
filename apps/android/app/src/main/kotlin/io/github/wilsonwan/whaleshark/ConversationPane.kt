@@ -121,6 +121,7 @@ internal fun ConversationDetails(
     several: Boolean = false,
     openSession: (String) -> Unit = {},
 ) {
+    if (sessions != null) ReturnToPlace(sessions, id)
     val holder = rememberSaveableStateHolder()
     val setups = sessions?.setups
     RetainedEffect(setups, id) {
@@ -142,7 +143,7 @@ internal fun ConversationDetails(
     holder.SaveableStateProvider(id) {
         val row = directory.session(id)?.let(directory::sessionRow)
         CompositionLocalProvider(
-            LocalSessionFolder provides rememberSessionFolder(row, sessions, over)
+            LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over)
         ) {
             WithSideChat(id, row, sessions, connected) {
                 ConversationBody(
@@ -163,6 +164,23 @@ internal fun ConversationDetails(
     }
     val visuals = sessions?.visuals?.takeIf { it.store.session == id }
     visuals?.full?.let { full -> key(full) { VisualScreen(visuals, full) } }
+}
+
+/** Goes to where the conversation was being read when Android ended the app. */
+@Composable
+private fun ReturnToPlace(sessions: MachineSessions, id: String) {
+    val before = rememberLeftOff {
+        (sessions.place ?: sessions.reading)
+            ?.takeIf { it.session == id }
+            ?.run { arrayListOf<Any>(session, item, seq, above) }
+    }
+    DisposableEffect(sessions, before) {
+        (before as List<*>?)?.let { (session, item, seq, above) ->
+            sessions.place =
+                SessionPlace(session as String, item as String, seq as Long, above as Int)
+        }
+        onDispose {}
+    }
 }
 
 @Composable
@@ -454,6 +472,7 @@ private fun ConversationBody(
 
 @Composable
 private fun rememberSessionFolder(
+    id: String,
     row: SessionRow?,
     sessions: MachineSessions?,
     openPage: ((String) -> Unit)?,
@@ -461,9 +480,10 @@ private fun rememberSessionFolder(
     val folder = folderOf(row, sessions)
     val toPage by rememberUpdatedState(openPage)
     val opensFiles = openPage != null
-    return remember(folder, sessions, opensFiles) {
+    return remember(folder, sessions, id, opensFiles) {
         SessionFolder(
             folder,
+            sessions?.namedFiles(id),
             if (sessions == null || !opensFiles) null
             else
                 { file ->
