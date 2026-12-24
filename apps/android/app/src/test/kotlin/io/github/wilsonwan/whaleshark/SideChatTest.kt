@@ -261,9 +261,7 @@ class SideChatTest : ConversationFixture() {
                         }
                 },
             )
-        await(hasText("Shipping is free."))
-        text("Shipping is free.").performTouchInput { longClick(centerLeft.copy(x = 4f)) }
-        compose.waitForIdle()
+        holdFirstWord("Shipping is free.")
         tag("ask-aside").performClick()
         repeat(3) { settle() }
         compose.onNode(hasTestTag("excerpt-0") and inSheet).assertTextEquals("Shipping")
