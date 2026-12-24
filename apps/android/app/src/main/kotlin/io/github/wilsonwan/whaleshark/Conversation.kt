@@ -325,10 +325,17 @@ internal fun Conversation(
                 ?.takeIf { session.archivedAt == null }
                 ?.let { { text: String -> it.ask(Excerpt(ExcerptKind.QUOTE, agent, text)) } }
         }
-    Box(Modifier.fillMaxSize()) {
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime
+    val side = LocalSideChat.current?.sheet
+    Box(
+        Modifier.fillMaxSize().pullsUp(side) {
+            !list.canScrollForward && !page.snapshot.detached && keyboard.getBottom(density) == 0
+        }
+    ) {
         MessageText {
             LazyColumn(
-                Modifier.fillMaxSize().testTag("timeline").onGloballyPositioned {
+                Modifier.fillMaxSize().lifts(side).testTag("timeline").onGloballyPositioned {
                     top.floatValue = it.positionInWindow().y
                 },
                 state = list,
@@ -418,6 +425,7 @@ internal fun Conversation(
                 item { Spacer(Modifier.height(0.dp)) }
             }
         }
+        if (side != null) PullHint(side, Modifier.align(Alignment.BottomCenter))
         if (state.detached || !near && !returning) {
             val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
             val enabled = !state.detached || connected

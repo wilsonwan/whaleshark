@@ -35,6 +35,7 @@ import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
@@ -114,6 +115,7 @@ internal class ProtocolSession(
             CONVERSATION_SEARCH,
             SPEECH_RECOMMENDATION,
             SAY_INSTEAD,
+            SIDE_CHATS,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

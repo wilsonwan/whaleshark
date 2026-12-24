@@ -209,6 +209,7 @@ class MachineSshTest {
                     "conversation-search",
                     "dictation-recommend",
                     "say-instead",
+                    "side-chats",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",
