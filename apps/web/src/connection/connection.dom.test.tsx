@@ -435,6 +435,12 @@ describe("a server newer than this app", () => {
     expect(screen.getByText(local)).toBeTruthy();
   });
 
+  test.each(["1.9.0", "2.0.1"])("a server %s is not called newer", async (version) => {
+    const { machines } = start([localSummary()]);
+    await act(async () => machines.set([localSummary(dropped(1, version))]));
+    expect(notices()).toEqual([]);
+  });
+
   test("a server on another connection is named in the notice", async () => {
     const list = [localSummary(), sshSummary(forgeId, "Forge", sshState(forgeId, dropped(4)))];
     const { machines } = start(list);

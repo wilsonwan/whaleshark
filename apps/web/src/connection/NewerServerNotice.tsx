@@ -1,3 +1,4 @@
+import { compareVersions, parseVersion } from "@whaleshark/protocol";
 import { useState } from "react";
 import { useMachines, useMachinesStore } from "../machines/context";
 import type { MachinesStore } from "../machines/store";
@@ -18,6 +19,11 @@ function dismissed(store: MachinesStore) {
   return connections;
 }
 
+function isOlderOrSame(server: string, app?: string) {
+  const [there, here] = [parseVersion(server), app && parseVersion(app)];
+  return !!there && !!here && compareVersions(there, here) <= 0;
+}
+
 export function NewerServerNotice() {
   const store = useMachinesStore();
   const { machines } = useMachines();
@@ -29,6 +35,7 @@ export function NewerServerNotice() {
     machine.active &&
     machine.state.state === "connected" &&
     machine.state.dropped &&
+    !isOlderOrSame(machine.state.server.version, app?.version) &&
     !dismissed(store).has(machine.state.connection)
       ? [{ machine, state: machine.state }]
       : [],

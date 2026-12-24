@@ -55,7 +55,8 @@ internal fun OpeningSession(
 ) {
     val directory = machine.shownDirectory()
     val row = directory.session(id)?.let(directory::sessionRow)
-    val connected = machine.state() is MachineState.Connected
+    val state = machine.state()
+    val connected = state is MachineState.Connected
     Surface(
         Modifier.fillMaxSize().clearAndSetSemantics {},
         color = MaterialTheme.colorScheme.surfaceDim,
@@ -71,7 +72,7 @@ internal fun OpeningSession(
                     menu =
                         if (row == null) emptyList()
                         else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
-                    detail = row?.let { { Place(row, place, connected) } },
+                    detail = row?.let { { Place(row, place, offline(machine.name, state)) } },
                 ) {
                     if (connected) LoadingConversation(row?.waitingRequest?.kind)
                 }
@@ -174,7 +175,11 @@ private fun ConversationBody(
     val row = directory.session(id)?.let(directory::sessionRow)
     var details by rememberSaveable { mutableStateOf(false) }
     var step by rememberSaveable { mutableStateOf<RowAction?>(null) }
-    val linked = sessions?.link?.state?.collectAsState()?.value as? MachineState.Connected
+    val state =
+        sessions?.link?.state?.collectAsState()?.value.takeIf {
+            it !is MachineState.Connected || connected
+        }
+    val linked = state as? MachineState.Connected
     val epoch = directory.cursor?.epoch
     val target =
         if (row != null && sessions != null && linked != null && epoch != null && connected)
@@ -227,7 +232,7 @@ private fun ConversationBody(
                 val session = row.session
                 val name = row.agentName(sessions.agents)
                 if (summary?.kind == "secret" && request != null)
-                    key(request) { SecretSheet(request, connection, name, row.project, machine) }
+                    key(request) { SecretSheet(request, state, name, row.project, machine) }
                 val store = sessions.timeline.collectAsState().value
                 val open = openRequests(store?.takeIf { it.session == id })
                 val asked =
@@ -240,7 +245,7 @@ private fun ConversationBody(
                     controls,
                     session,
                     machine,
-                    connection,
+                    state,
                     room,
                     if (asked) Ask(request, connection, name, open) else null,
                 ) {
@@ -316,7 +321,16 @@ private fun ConversationBody(
                 row?.linked?.takeIf { links != null }?.let { linkedAction(it, ::openLinks) }
             ),
         leading = listToggle,
-        detail = row?.let { { Place(row, machine.takeIf { several }, connected) } },
+        detail =
+            row?.let {
+                {
+                    Place(
+                        row,
+                        machine.takeIf { several },
+                        if (connected) null else offline(machine, state),
+                    )
+                }
+            },
         bottom = box,
     ) {
         if (sessions != null) RowFailure(sessions.rowActions)
@@ -486,7 +500,7 @@ private val TimelineSnapshot.openRequests
     }
 
 @Composable
-private fun Place(row: SessionRow, machine: String?, connected: Boolean) {
+private fun Place(row: SessionRow, machine: String?, offline: Offline?) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },
@@ -501,10 +515,10 @@ private fun Place(row: SessionRow, machine: String?, connected: Boolean) {
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall,
         )
-        if (!connected)
+        if (offline != null && offline.away != Away.ON_ITS_WAY)
             Text(
                 "Not up to date",
-                color = MaterialTheme.colorScheme.error,
+                color = offline.color,
                 maxLines = 1,
                 style = MaterialTheme.typography.bodySmall,
             )
