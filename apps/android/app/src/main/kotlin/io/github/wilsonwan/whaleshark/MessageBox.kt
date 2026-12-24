@@ -123,6 +123,7 @@ internal fun MessageBox(
     permissions: Permissions? = null,
     waiting: (@Composable () -> Unit)? = null,
     textOnly: Boolean = false,
+    unattachable: String? = null,
     middle: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -163,7 +164,14 @@ internal fun MessageBox(
                     Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
                         if (recording) CancelDictation(owner)
                         else if (!textOnly)
-                            Plus(input, attachable, busy, permissions, activate.takeIf { launcher })
+                            Plus(
+                                input,
+                                attachable,
+                                busy,
+                                permissions,
+                                activate.takeIf { launcher },
+                                unattachable,
+                            )
                     }
                     Row(
                         Modifier.padding(messageControlPadding).zIndex(1f),
@@ -222,11 +230,13 @@ private fun Plus(
     busy: Boolean,
     permissions: Permissions?,
     activate: (() -> Unit)?,
+    unattachable: String?,
 ) {
     var requested by remember(input) { mutableStateOf(false) }
     val target = input.attachmentTarget().takeUnless { busy }
     val offers = attachable || permissions != null
-    if (activate != null && !busy && offers)
+    if (unattachable != null && attachable) PlusButton("attach") { input.report(unattachable) }
+    else if (activate != null && !busy && offers)
         PlusButton("attach") {
             requested = true
             activate()

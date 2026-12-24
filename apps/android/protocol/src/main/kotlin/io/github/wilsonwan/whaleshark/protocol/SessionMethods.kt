@@ -628,6 +628,7 @@ fun sendMessage(
     delivery: Delivery? = null,
     attachments: List<String>? = null,
     again: Boolean = false,
+    key: String? = null,
 ) =
     SessionCall(
         SessionMethods.send,
@@ -639,6 +640,7 @@ fun sendMessage(
                 put("attachments", JsonArray(attachments.map(::JsonPrimitive)))
             }
             if (again) put("again", true)
+            if (key != null) put("key", key)
             put("session", entityId(session))
             put("text", text)
         },

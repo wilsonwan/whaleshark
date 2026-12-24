@@ -226,13 +226,10 @@ class QueueStateTest {
         controls.unqueue(connection, "other", entry, QueueAction.EDIT)
         assertFalse(controls.busy(Operation.UNQUEUE))
         controls.draft = Draft("text")
-        controls.send(connection, controls.draft, "other", SendAction.SEND)
-        assertFalse(controls.busy(Operation.SEND))
+        assertFalse(controls.send(connection, controls.draft, "other", SendAction.SEND))
         val current = controls
         machine.selected.value = "other"
-        current.send(connection, current.draft, "fake", SendAction.SEND)
         current.unqueue(connection, "fake", entry, QueueAction.REMOVE)
-        assertFalse(current.busy(Operation.SEND))
         assertFalse(current.busy(Operation.UNQUEUE))
         testScheduler.runCurrent()
         assertTrue(sends.isEmpty() && removals.isEmpty())
@@ -261,7 +258,6 @@ class QueueStateTest {
             }
             "epoch" -> fake.restart()
             "offline" -> fake.drop()
-            "draft" -> controls.draft = Draft("later")
             "version" -> launch { fake.setQueue("s", listOf(queued())) }
             "capabilities" -> {
                 fake.capabilities()
@@ -276,29 +272,20 @@ class QueueStateTest {
         listOf("session", "agent", "connection", "epoch", "offline", "turn", "capabilities")
 
     @Test
-    fun sendAndRemovalRecheckTheirInputsOnTheWorker() = runTest {
-        for (sending in listOf(true, false)) {
-            for (change in replacements + if (sending) "draft" else "version") {
-                open(listOf(queued(files = true)))
-                val original = controls
-                worker.paused = true
-                if (sending) {
-                    controls.draft = rows.single().asDraft()
-                    send()
-                    assertTrue(controls.busy(Operation.SEND))
-                } else {
-                    act(QueueAction.SEND_NOW)
-                    assertTrue(controls.reserved)
-                }
-                testScheduler.runCurrent()
-                changeTarget(change)
-                worker.resume()
-                testScheduler.runCurrent()
-                assertFalse(change, original.reserved)
-                assertFalse(change, original.busy(Operation.SEND))
-                assertTrue(change, sends.isEmpty() && removals.isEmpty())
-                machine.cancel()
-            }
+    fun removalRechecksItsInputsOnTheWorker() = runTest {
+        for (change in replacements + "version") {
+            open(listOf(queued(files = true)))
+            val original = controls
+            worker.paused = true
+            act(QueueAction.SEND_NOW)
+            assertTrue(controls.reserved)
+            testScheduler.runCurrent()
+            changeTarget(change)
+            worker.resume()
+            testScheduler.runCurrent()
+            assertFalse(change, original.reserved)
+            assertTrue(change, sends.isEmpty() && removals.isEmpty())
+            machine.cancel()
         }
     }
 
@@ -395,21 +382,20 @@ class QueueStateTest {
     }
 
     @Test
-    fun aPendingSendEvenAfterClearingTheTextBlocksRecovery() = runTest {
+    fun aMessageOnItsWayDoesNotBlockRecovery() = runTest {
         open()
         val held = fake.hold("sessions.send")
         controls.draft = Draft("sent")
         send()
         testScheduler.runCurrent()
-        controls.draft = Draft()
-        act(QueueAction.EDIT)
-        assertFalse(controls.reserved)
-        assertTrue(removals.isEmpty())
-        held.complete(Unit)
-        testScheduler.runCurrent()
+        assertTrue(controls.draft.empty)
         act(QueueAction.EDIT)
         testScheduler.runCurrent()
         assertEquals("next", controls.draft.text)
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("next", controls.draft.text)
+        assertEquals(1, sends.size)
     }
 
     @Test
@@ -532,7 +518,7 @@ class QueueStateTest {
         send(SendAction.STEER)
         testScheduler.runCurrent()
         assertTrue(sends.isEmpty())
-        assertTrue(controls.sendWritten(connection, SendAction.STEER) { 0 })
+        assertTrue(controls.sendWritten(SendAction.STEER) { 0 })
         testScheduler.runCurrent()
         assertTrue(sends.isEmpty())
         assertEquals(
@@ -607,7 +593,8 @@ class QueueStateTest {
             fake.failNext("sessions.send", "queue_full", "full")
             send(delivery)
             testScheduler.runCurrent()
-            assertSame(draft, controls.draft)
+            assertEquals(draft.text, controls.draft.text)
+            assertEquals(draft.attachments, controls.draft.attachments)
             assertEquals(
                 "The queue is full. Wait for a reply, or remove a queued message.",
                 controls.failure,
@@ -615,9 +602,8 @@ class QueueStateTest {
             val held = fake.hold("sessions.send")
             repeat(2) { send(delivery) }
             testScheduler.runCurrent()
-            controls.input.remove(draft, image)
-            assertSame(draft, controls.draft)
-            controls.draft = draft.edit("more", 10)
+            assertTrue(controls.draft.empty)
+            controls.draft = Draft("more")
             held.complete(Unit)
             testScheduler.runCurrent()
             assertEquals("more", controls.draft.text)
@@ -663,7 +649,7 @@ class QueueStateTest {
         replacement.connect()
         replacement.setQueue("s", listOf(queued()))
         replacement.restart()
-        for (step in listOf("send", "remove", "start")) {
+        for (step in listOf("remove", "start")) {
             var reset = false
             open(
                 link = { link ->
@@ -684,10 +670,7 @@ class QueueStateTest {
                 }
             )
             if (step != "start") worker.paused = true
-            if (step == "send") {
-                controls.draft = Draft("message")
-                send()
-            } else act(QueueAction.SEND_NOW)
+            act(QueueAction.SEND_NOW)
             testScheduler.runCurrent()
             if (step != "start") {
                 reset = true
@@ -730,12 +713,12 @@ class QueueStateTest {
         send()
         testScheduler.runCurrent()
         assertEquals(sendMessage("s", "next", null, listOf("Z", "A")).params, sends.single())
-        controls.draft = controls.draft.edit("later", 10)
+        assertTrue(controls.draft.empty)
+        controls.draft = Draft("later")
         val original = controls
         fake.restart()
         testScheduler.runCurrent()
         assertNotSame(original, controls)
-        assertTrue(controls.busy(Operation.SEND))
         delivered.complete(Unit)
         testScheduler.runCurrent()
         assertEquals("later", controls.draft.text)
@@ -831,10 +814,6 @@ class QueueStateTest {
         assertTrue(controls.canRecover)
         assertNull(controls.failure)
         controls.draft = Draft("keep")
-        send()
-        replaceMachine()
-        assertFalse(controls.busy(Operation.SEND))
-        assertEquals("keep", controls.draft.text)
         assertNull(controls.failure)
         assertTrue(removals.isEmpty())
         assertTrue(sends.isEmpty())
@@ -871,21 +850,11 @@ class QueueStateTest {
 
     @Test
     fun uncertaintyTravelsWithTheRecoveredDraftThroughARestart() = runTest {
-        for (step in listOf("edit", "start", "steer")) {
+        for (step in listOf("edit", "start")) {
             open(listOf(queued(files = true)))
             val entry = rows.single()
             val gate = fake.hold(if (step == "edit") "sessions.unqueue" else "sessions.send")
-            when (step) {
-                "edit" -> act(QueueAction.EDIT)
-                "start" -> act(QueueAction.SEND_NOW)
-                else -> {
-                    act(QueueAction.EDIT)
-                    testScheduler.runCurrent()
-                    fake.play("s", Turn.QUESTION)
-                    testScheduler.runCurrent()
-                    send(SendAction.STEER)
-                }
-            }
+            act(if (step == "edit") QueueAction.EDIT else QueueAction.SEND_NOW)
             testScheduler.runCurrent()
             val original = controls
             fake.restart()
@@ -921,7 +890,7 @@ class QueueStateTest {
     }
 
     @Test
-    fun aFreshTapAfterARejectedOrLostSendUsesAllIdsAndNeverConsumesThemTwice() = runTest {
+    fun aRejectedSendReturnsWithItsFilesAndALostOneWaitsForThePerson() = runTest {
         open(listOf(queued(files = true)))
         act(QueueAction.EDIT)
         testScheduler.runCurrent()
@@ -939,14 +908,13 @@ class QueueStateTest {
         held.complete(Unit)
         testScheduler.runCurrent()
         assertEquals(2, sends.size)
-        assertTrue(controls.failure!!.contains("unknown"))
-        assertEquals(files, controls.draft.attachments)
-        send(SendAction.STEER)
+        assertTrue(controls.draft.empty)
+        assertNull(controls.failure)
+        val message = controls.held.rows(rows).single()
+        assertEquals(UnsentState.UNSURE, message.state)
+        controls.held.again(message)
         testScheduler.runCurrent()
-        assertEquals(
-            sendMessage("s", "next", Delivery.STEER, listOf("Z", "A")).params,
-            sends.last(),
-        )
+        assertEquals(sends[1], sends[2])
         assertEquals(3, sends.size)
         assertTrue(controls.failure!!.contains("reattach missing files"))
         assertEquals(files, controls.draft.attachments)
@@ -996,14 +964,9 @@ class QueueStateTest {
         controls.draft = Draft("one")
         send(SendAction.QUEUE)
         assertFalse(controls.busy(Operation.SEND))
-        worker.paused = true
-        send(SendAction.STEER)
-        testScheduler.runCurrent()
         changeTarget("capabilities")
-        worker.resume()
-        testScheduler.runCurrent()
-        send(SendAction.STEER)
-        send(SendAction.INSTEAD)
+        assertFalse(send(SendAction.STEER))
+        assertFalse(send(SendAction.INSTEAD))
         assertFalse(controls.busy(Operation.SEND))
         assertTrue(sends.isEmpty())
         fake.capabilities("steer")
@@ -1022,8 +985,8 @@ class QueueStateTest {
         fake.connect()
         held.complete(Unit)
         testScheduler.runCurrent()
-        assertTrue(controls.failure!!.contains("unknown"))
-        assertEquals("one", controls.draft.text)
+        assertTrue(controls.draft.empty)
+        assertEquals(UnsentState.UNSURE, controls.held.rows(rows).single().state)
         assertEquals(List(2) { sendMessage("s", "one", Delivery.STEER).params }, sends)
     }
 }

@@ -10,10 +10,11 @@ should be and what must stay as it is.
 
 - Press Shift+Enter for a new line.
 - A message you did not send stays in the box, also after you close the app.
-- When the computer is not connected, "Waiting for connection" stands above the box. On the desktop you
-  can still write and send. The message waits on your device and goes out once by itself when the
-  computer is back, also after you close the app. Until then you can change or remove it. Files can be
-  attached only while the computer is connected.
+- When the computer is not connected, "Waiting for connection" stands above the box. You can still
+  write and send. The message waits on your device and goes out once by itself when the computer is
+  back, also after you close the app. Until then you can change or remove it. Files can be attached
+  only while the computer is connected. On the phone, a message goes out in the background only while
+  the app stays connected there. Otherwise it goes out when you open the app again.
 - Type `@` to name a file, or `/` for a command of the agent.
 - Press **+**, then **Attach files or images** to add a picture or a file.
 - Press **Dictate** to speak instead of type. The first time, you download a speech model. On the
