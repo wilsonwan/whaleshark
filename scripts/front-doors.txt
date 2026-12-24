@@ -35,7 +35,6 @@ commands/native.ts <- pages/visuals.ts
 commands/registry.ts <- browser/Browser.dom.test.tsx
 commands/registry.ts <- composer/Composer.tsx
 commands/registry.ts <- forge/Forge.dom.test.tsx
-commands/registry.ts <- forge/Forge.tsx
 commands/registry.ts <- forge/Writes.dom.test.tsx
 commands/registry.ts <- git/GitActions.dom.test.tsx
 commands/registry.ts <- git/PullRequestSection.dom.test.tsx

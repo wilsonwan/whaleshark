@@ -1,5 +1,4 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { commandById, runCommand } from "../commands/registry";
 import { connectionSummary } from "../connection";
 import { Watch } from "../git/Watch";
 import { currentView, getHistory, replaceView, showView, viewVisit } from "../history/history";
@@ -15,11 +14,11 @@ import {
   type ConnectionStatus,
   type SessionSource,
 } from "../sessions";
-import { Button } from "../ui/Button";
 import { ListDetail } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/SearchSelect";
 import { AllList } from "./AllList";
+import { EmptyForge } from "./EmptyForge";
 import { Item, type WatchLinks } from "./Item";
 import { ReviewLeaveGuard } from "./LeaveGuard";
 import { List } from "./List";
@@ -198,11 +197,7 @@ export function Forge({ view, navigation, directory }: ForgeProps) {
               {!view.item && <div className="w-52">{picker}</div>}
               {notice}
               {problem}
-              {!project && options.length === 0 && (
-                <Button className="m-auto" onClick={() => runCommand(commandById("project.add"))}>
-                  Add project
-                </Button>
-              )}
+              {!project && options.length === 0 && <EmptyForge />}
             </>,
           )
         )}

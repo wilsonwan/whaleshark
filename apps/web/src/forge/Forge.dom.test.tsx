@@ -780,6 +780,25 @@ describe("All projects", () => {
     expect(screen.getByRole("combobox", { name: "Show" }).textContent).toContain("Needs my review");
   });
 
+  test("with nothing on GitHub it says what Forge is for, and adds a project from there", async () => {
+    setup(["alpha", "beta"], {
+      alpha: { pullRequests: async () => failed("No remote.", "no_remote") },
+      beta: { pullRequests: async () => failed("No repository.", "not_a_repository") },
+    });
+    await act(async () => showView(allView));
+    await settle();
+    expect(
+      within(region()).getByText(
+        "Forge shows the PRs, issues and runs of your projects on GitHub. None of them is there yet.",
+      ),
+    ).toBeTruthy();
+    expect(within(region()).queryByText(/left out/)).toBeNull();
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Add one from GitHub" })),
+    );
+    expect(await screen.findByRole("dialog", { name: "Add project" })).toBeTruthy();
+  });
+
   const headings = () =>
     [...forgeColumn("list").querySelectorAll("h3")].map((heading) => heading.textContent);
 

@@ -66,7 +66,7 @@ class ConnectionsPageTest : ShellFixture() {
         openBoth()
         tap("place-BOTS")
         openConnection("a")
-        removeOpenConnection(hasText("Coming soon"))
+        removeOpenConnection(hasTestTag("bots-automations"))
         tag("place-BOTS").assertIsSelected()
         compose.onNodeWithText("Connection settings").assertDoesNotExist()
         assertAlphaIsGone()
