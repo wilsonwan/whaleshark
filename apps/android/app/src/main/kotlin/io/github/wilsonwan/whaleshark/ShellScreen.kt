@@ -284,17 +284,23 @@ internal fun ShellScreen(shell: Shell) {
             place = Place.SESSIONS
         }
     }
-    if (pending != null && source != null) {
+    if (pending != null && currentMachine != null && source != null) {
         val state by source.link.state.collectAsState()
         val activityState by source.link.directory.activity.collectAsState()
-        LaunchedEffect(source, state, activityState, pending, uncovered) {
+        val shown = currentMachine.shownDirectory()
+        LaunchedEffect(source, state, activityState, shown, pending, uncovered) {
             val id = pending ?: return@LaunchedEffect
-            if (!uncovered || source.connection == null || !activityState.current)
-                return@LaunchedEffect
+            if (!uncovered) return@LaunchedEffect
+            val listed = EntityKey("session", id) in shown.entities
+            val current = source.connection != null && activityState.current
+            val refusal = state.refusal().takeUnless { state == MachineState.Idle }
+            if (!listed && !current && refusal == null) return@LaunchedEffect
             pending = null
-            if (EntityKey("session", id) in source.link.directory.snapshot.value.entities)
-                openSession(currentMachine, id)
-            else shell.message.value = "This session no longer exists."
+            if (listed) openSession(currentMachine, id)
+            else
+                shell.message.value =
+                    if (current) "This session no longer exists."
+                    else "${refusal?.about(currentMachine.name)}, so this session cannot be opened."
         }
     }
     val permission =
