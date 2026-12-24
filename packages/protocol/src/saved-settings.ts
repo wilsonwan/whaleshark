@@ -177,6 +177,8 @@ export const savedSettings = {
   "sidebar.width": onDevice(pixels(220, 296)),
   "tools.width": onDevice(pixels(320, 480)),
   "bottom.height": onDevice(pixels(120, 240)),
+  /** Whether long lines of changes go on in the next line. */
+  "changes.wrap": onDevice(yesNo(true)),
   "forge.width": onDevice(pixels(280, 400)),
   "automations.width": onDevice(pixels(280, 400)),
 

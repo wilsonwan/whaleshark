@@ -76,7 +76,7 @@ internal fun FilesRoute(
     DisposableEffect(files, active, lifecycle, connection) {
         fun observe() {
             val shown = active && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            files.observe(shown, connection)
+            files.observe(shown && !changes.showing, connection)
             changes.observe(shown, connection)
         }
         val observer = LifecycleEventObserver { _, _ -> observe() }
@@ -102,12 +102,15 @@ internal fun FilesRoute(
             }
         }
     key(files, changes) {
-        if (changes.work.publishing) PullForm(sessions, changes, title)
-        else
-            FilesScreen(files, title, changes, sessions, links) { request ->
-                if (request != null) sessions.composer?.takeIf { it.id == id }?.suggest(request)
-                back()
-            }
+        when {
+            changes.work.publishing -> PullForm(sessions, changes, title)
+            changes.showing ->
+                ChangesPage(sessions, changes, title, links) { request ->
+                    if (request != null) sessions.composer?.takeIf { it.id == id }?.suggest(request)
+                    back()
+                }
+            else -> FilesScreen(files, title, changes, back)
+        }
     }
 }
 
@@ -116,27 +119,16 @@ internal fun FilesScreen(
     files: SessionFiles,
     title: String,
     changes: SessionChanges? = null,
-    machine: MachineSessions? = null,
-    links: HeaderAction? = null,
-    close: (request: String?) -> Unit,
+    close: () -> Unit,
 ) {
     val book = files.book
     val browser = rememberLazyListState()
     val results = rememberLazyListState()
-    val change = changes?.opening
-    val tabs =
-        changes != null &&
-            book == null &&
-            !files.opensFirst &&
-            files.view == FileView.BROWSE &&
-            change == null
-    val listingChanges = tabs && changes.showing
-    val back = { if (changes?.close() != true && !files.back()) close(null) }
-    BackHandler(change != null || book != null || files.view != FileView.BROWSE) { back() }
+    val back = { if (!files.back()) close() }
+    BackHandler(book != null || files.view != FileView.BROWSE) { back() }
     val context = LocalContext.current
     Page(
         when {
-            change != null -> "Change"
             book != null || files.opensFirst -> "File"
             files.view == FileView.SEARCH -> "Search in files"
             files.view == FileView.FIND -> "Go to file"
@@ -144,24 +136,18 @@ internal fun FilesScreen(
         },
         back,
         Modifier.testTag("files"),
-        menu = if (listingChanges) gitMenu(changes) else emptyList(),
-        bottom =
-            if (listingChanges && machine != null)
-                ({ room -> GitPanel(machine, changes, room) { close(it) } })
-            else null,
         actions =
             listOfNotNull(
-                links?.takeIf { listingChanges },
                 book?.let {
                     HeaderAction(LineIcons.copy, "Copy path", "copy-path") {
                         context
                             .getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("Path", it.path))
                     }
-                },
+                }
             ),
         detail = {
-            val path = change?.path ?: book?.path ?: files.first?.path
+            val path = book?.path ?: files.first?.path
             Text(
                 fileLabel(path ?: title.prefixPoints(100)),
                 if (path == null) Modifier else Modifier.testTag("file-title"),
@@ -173,62 +159,43 @@ internal fun FilesScreen(
             )
         },
     ) {
-        if (change != null) ChangeDiff(changes)
-        else
-            Column(
-                Modifier.padding(horizontal = 12.dp)
-                    .padding(top = if (book != null || files.opensFirst) cornerRoom() else 0.dp)
-            ) {
-                if (tabs)
-                    Segments(
-                        listOf(
-                            Segment("Changes", "tab-changes"),
-                            Segment("All files", "tab-all-files"),
-                        ),
-                        if (changes.showing) 0 else 1,
-                        Modifier.padding(top = 8.dp),
-                    ) {
-                        changes.showing = it == 0
-                    }
-                if (listingChanges) {
-                    if (machine != null) ChangesList(machine, changes)
-                    return@Column
-                }
-                if (book == null && !files.opensFirst)
-                    when (files.view) {
-                        FileView.BROWSE -> {
-                            Row(
-                                Modifier.horizontalScroll(rememberScrollState())
-                                    .padding(top = 8.dp),
-                                Arrangement.spacedBy(8.dp),
-                            ) {
-                                Action("Search", "files-search") { files.show(FileView.SEARCH) }
-                                Action("Go to file", "files-find") { files.show(FileView.FIND) }
-                                Action("Refresh", "files-refresh") {
-                                    files.browse(files.path, true)
-                                }
+        Column(
+            Modifier.padding(horizontal = 12.dp)
+                .padding(top = if (book != null || files.opensFirst) cornerRoom() else 0.dp)
+        ) {
+            if (book == null && !files.opensFirst)
+                when (files.view) {
+                    FileView.BROWSE -> {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                            Arrangement.spacedBy(8.dp),
+                        ) {
+                            Action("Search", "files-search") { files.show(FileView.SEARCH) }
+                            Action("Go to file", "files-find") { files.show(FileView.FIND) }
+                            Action("Refresh", "files-refresh") {
+                                files.browse(files.path, true)
                             }
-                            Breadcrumbs(files)
                         }
-                        else -> Query(files)
+                        Breadcrumbs(files)
                     }
-                files.failure?.let {
-                    Text(
-                        files.message(it),
-                        color = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
-                    )
-                    Action("Try again", "files-retry") { files.retry() }
+                    else -> Query(files)
                 }
-                if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
-                if (book != null) key(book) { FileLines(files, book) }
-                else if (!files.opensFirst)
-                    when (files.view) {
-                        FileView.BROWSE -> Browser(files, browser, changes)
-                        else -> Results(files, results)
-                    }
+            files.failure?.let {
+                Text(
+                    files.message(it),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
+                )
+                Action("Try again", "files-retry") { files.retry() }
             }
+            if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
+            if (book != null) key(book) { FileLines(files, book) }
+            else if (!files.opensFirst)
+                when (files.view) {
+                    FileView.BROWSE -> Browser(files, browser, changes)
+                    else -> Results(files, results)
+                }
+        }
     }
 }
 

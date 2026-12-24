@@ -35,6 +35,7 @@ class DurationSequencer extends BaseSequencer {
 }
 
 const storedButNoSetting = [
+  "apps/web/src/changes/comments.ts",
   "apps/web/src/composer/draft-store.ts",
   "apps/web/src/hub/choice.ts",
   "apps/web/src/layout/layout.ts",

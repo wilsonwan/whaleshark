@@ -1,9 +1,12 @@
-import { Quote, X } from "lucide-react";
+import { MessageSquare, Quote, X } from "lucide-react";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import type { Excerpt, ExcerptKind } from "./excerpts";
 
-const icons: Record<ExcerptKind, typeof Quote> = { quote: Quote };
+const icons: Record<ExcerptKind, typeof Quote> = {
+  quote: Quote,
+  comments: MessageSquare,
+};
 
 export function ExcerptChips({
   excerpts,

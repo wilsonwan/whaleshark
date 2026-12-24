@@ -486,8 +486,6 @@ class WatchServiceTest : ShellFixture() {
         tap("session-files")
         compose.waitForIdle()
         testScheduler.runCurrent()
-        tap("tab-all-files")
-        compose.waitForIdle()
         awaitTag("entry-0")
         fake.setState("done")
         fake.notifySession(notice("1", session = "s1"))

@@ -74,6 +74,7 @@ export const lucideIcons = {
   logIn: "log-in",
   maximize2: "maximize-2",
   messageCircleQuestionMark: "message-circle-question-mark",
+  messageSquare: "message-square",
   messagesSquare: "messages-square",
   mic: "mic",
   monitorSmartphone: "monitor-smartphone",

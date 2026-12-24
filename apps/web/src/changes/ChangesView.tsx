@@ -10,13 +10,14 @@ import {
 import {
   startTransition,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
-import { DiffView, lineCounts, type FileChange } from "../diff";
+import { lineCounts, type FileChange, type Hunk } from "../diff";
 import { errorCode } from "@whaleshark/protocol";
 import { gitStoreFor } from "../git/holder";
 import { diffContent, fileLists, hiddenDiffText, type FileRow } from "../git/model";
@@ -26,6 +27,7 @@ import { createQueue } from "../git/queue";
 import { plainText, splitPath } from "../git/paths";
 import { useGitSource, type BaseFiles, type DiffRequest, type GitDiff } from "../git/source";
 import { shownHunks } from "../requests/model";
+import { useSavedSetting } from "../saved-settings";
 import type { Session } from "../sessions";
 import { pathInside, useSessionFolder } from "../timeline/session-folder";
 import { useEarlier, useFeed } from "../timeline/use-feed";
@@ -35,8 +37,11 @@ import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { ScrollRootContext } from "../ui/keep-in-place";
 import { Select } from "../ui/Select";
+import { CommentBar } from "./CommentBar";
+import { commentsOf, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
 import { Filling, useDrawn } from "./filling";
+import { CommentedDiffs } from "./LineNotes";
 import { changeRanges, rangeLabels, recordedChanges, type ChangeRange } from "./model";
 import { revealed, useReveal, type Reveal } from "./reveal";
 
@@ -51,6 +56,7 @@ interface Shown {
 }
 
 interface Look {
+  comments: SessionComments;
   filling: Filling;
   diffs: DiffBatcher;
   wrap: boolean;
@@ -184,41 +190,46 @@ function Failure({ text, retry }: { text: string; retry: () => void }) {
   );
 }
 
+type DiffLook = Pick<Look, "wrap" | "split" | "comments">;
+
 function ChangeDiffs({
   path,
+  shown,
   changes,
   look,
 }: {
   path: string;
+  shown: string;
   changes: readonly FileChange[];
-  look: Pick<Look, "wrap" | "split">;
+  look: DiffLook;
 }) {
+  const drawn = useMemo(
+    () =>
+      changes.map((change) =>
+        change.binary
+          ? {
+              instead: <p className="px-3 py-1 text-small text-muted">A binary file changed.</p>,
+            }
+          : { hunks: shownHunks(change.hunks), linesOmitted: change.linesOmitted },
+      ),
+    [changes],
+  );
   return (
-    <div className="flex flex-col gap-1">
-      {changes.map((change, index) =>
-        change.binary ? (
-          <p key={index} className="px-3 py-1 text-small text-muted">
-            A binary file changed.
-          </p>
-        ) : (
-          <DiffView
-            key={index}
-            path={path}
-            hunks={shownHunks(change.hunks)}
-            linesOmitted={change.linesOmitted}
-            wrap={look.wrap}
-            split={look.split}
-          />
-        ),
-      )}
-    </div>
+    <CommentedDiffs
+      path={shown}
+      file={path}
+      changes={drawn}
+      comments={look.comments}
+      wrap={look.wrap}
+      split={look.split}
+    />
   );
 }
 
 function shownFromChanges(
   path: string,
   changes: readonly FileChange[],
-  look: Pick<Look, "wrap" | "split">,
+  look: DiffLook,
   folder: string | null,
 ): Shown {
   const { added, removed } = lineCounts(changes.flatMap((change) => change.hunks ?? []));
@@ -230,7 +241,7 @@ function shownFromChanges(
     note: changes.length > 1 ? `${count(changes.length)} edits` : undefined,
     added,
     removed,
-    body: <ChangeDiffs path={path} changes={changes} look={look} />,
+    body: <ChangeDiffs path={path} shown={shown} changes={changes} look={look} />,
   };
 }
 
@@ -396,9 +407,33 @@ function useDiff(
   };
 }
 
+function LinesOfFile({
+  path,
+  hunks,
+  linesOmitted,
+  look,
+}: {
+  path: string;
+  hunks: readonly Hunk[];
+  linesOmitted: number | undefined;
+  look: DiffLook;
+}) {
+  const changes = useMemo(() => [{ hunks, linesOmitted }], [hunks, linesOmitted]);
+  return (
+    <CommentedDiffs
+      path={path}
+      file={plainText(path)}
+      changes={changes}
+      comments={look.comments}
+      wrap={look.wrap}
+      split={look.split}
+    />
+  );
+}
+
 const noChange = <p className="px-3 py-1 text-small text-muted">No changes here now.</p>;
 
-function contentOf(result: GitDiff, path: string, look: Pick<Look, "wrap" | "split">) {
+function contentOf(result: GitDiff, path: string, look: DiffLook) {
   const content = diffContent(result);
   switch (content.kind) {
     case "lines":
@@ -406,12 +441,11 @@ function contentOf(result: GitDiff, path: string, look: Pick<Look, "wrap" | "spl
         added: content.added,
         removed: content.removed,
         body: (
-          <DiffView
-            path={plainText(path)}
+          <LinesOfFile
+            path={path}
             hunks={content.hunks}
             linesOmitted={content.linesOmitted}
-            wrap={look.wrap}
-            split={look.split}
+            look={look}
           />
         ),
       };
@@ -689,7 +723,8 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     if (body.current) watcher.observe(body.current, { childList: true, subtree: true });
     return () => watcher.disconnect();
   }, [reveal]);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useSavedSetting("changes.wrap");
+  const comments = commentsOf(session.id);
   const [split, setSplit] = useState(false);
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
   const [list, setList] = useState(true);
@@ -712,6 +747,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   }));
   const [filling] = useState(() => new Filling());
   const look: Look = {
+    comments,
     filling,
     diffs: diffs.batcher,
     wrap,
@@ -798,6 +834,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           arranged={arranged}
         />
       )}
+      <CommentBar key={session.id} session={session} comments={comments} />
     </div>
   );
 }

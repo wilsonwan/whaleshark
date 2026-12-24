@@ -23,7 +23,9 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** How the words of an [Excerpt] are drawn in the box and written in the message. */
 internal enum class ExcerptKind(val icon: ImageVector, val write: (Excerpt) -> String) {
-    QUOTE(LineIcons.quote, { it.text.lines().joinToString("\n") { line -> "> $line" } })
+    QUOTE(LineIcons.quote, { it.text.lines().joinToString("\n") { line -> "> $line" } }),
+    /** Comments on lines, which name their places themselves. */
+    COMMENTS(LineIcons.messageSquare, { it.text }),
 }
 
 /**

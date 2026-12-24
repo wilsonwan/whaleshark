@@ -31,6 +31,12 @@ class SessionCommitTest : ShellFixture() {
         settle()
     }
 
+    private fun openMenu() {
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("changes-page")))
+            .performClick()
+    }
+
     private fun exists(name: String) =
         compose.onAllNodesWithTag(name).fetchSemanticsNodes().isNotEmpty()
 
@@ -66,8 +72,8 @@ class SessionCommitTest : ShellFixture() {
             files.status(branch = "topic", upstream = files.upstream(ahead = 0))
         files.ahead = true
         openChanges()
-        tag("choose-all").assertIsOn()
-        tag("choose-0").assertIsOn()
+        assertFalse(exists("choose-all"))
+        assertFalse(exists("choose-0"))
         tag("git-next").assertTextEquals("Commit")
         press("git-next")
         tag("git-problem").assertTextEquals("Write a commit message.")
@@ -104,7 +110,10 @@ class SessionCommitTest : ShellFixture() {
         fake.pull()
         files.ahead = true
         openChanges()
+        openMenu()
+        press("choose-files")
         press("choose-1")
+        tag("git-next").assertTextEquals("Commit 2 of 3 files")
         tag("choose-all")
             .assert(
                 SemanticsMatcher.expectValue(
@@ -118,7 +127,7 @@ class SessionCommitTest : ShellFixture() {
         assertEquals(listOf("new.kt", "old.kt", "b.kt"), fake.params("git.stage").single().paths())
         tag("choose-0").assertIsOff()
         tag("git-next").assertTextEquals("Push")
-        press("choose-all")
+        press("choose-0")
         tag("choose-0").assertIsOn()
         tag("git-next").assertTextEquals("Commit")
     }
@@ -197,7 +206,7 @@ class SessionCommitTest : ShellFixture() {
         fake.account("signed-in")
         files.status = files.status(files.changed("a.kt"), branch = "topic")
         openChanges()
-        tap("menu-Files")
+        openMenu()
         press("git-publish")
         val asked = fake.params("pullRequests.generate").single()
         assertEquals(JsonPrimitive(true), asked["includeChanges"])
@@ -223,7 +232,7 @@ class SessionCommitTest : ShellFixture() {
         assertEquals(JsonPrimitive(true), plan["draft"])
         assertEquals(JsonPrimitive(true), plan.getValue("commit").jsonObject["all"])
         assertFalse(exists("pull-form"))
-        tag("files").assertExists()
+        tag("changes-page").assertExists()
     }
 
     @Test
@@ -271,7 +280,7 @@ class SessionCommitTest : ShellFixture() {
         fake.files.status = fake.files.status(branch = "topic")
         openChanges()
         assertFalse(exists("git-next"))
-        tap("menu-Files")
+        openMenu()
         assertFalse(exists("git-publish"))
         tag("git-fetch").assertExists()
     }

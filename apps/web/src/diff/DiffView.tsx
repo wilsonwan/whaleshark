@@ -31,6 +31,22 @@ export interface LineSelection {
   startLine?: number;
 }
 
+export interface ChosenLine {
+  /** Which hunk, and which of its lines, both from 0. */
+  hunk: number;
+  row: number;
+  side: LineSelection["side"];
+  /** Null when the hunk's place in the file is not known. */
+  line: number | null;
+  code: string;
+}
+
+/** Lets the person comment on single lines, and draws what stands below one of them. */
+export interface LineComments {
+  choose: (line: ChosenLine) => void;
+  below: (hunk: number, row: number) => ReactNode;
+}
+
 type SelectLine = (
   hunk: number,
   side: LineSelection["side"],
@@ -70,6 +86,8 @@ function lineButton(
 
 type Annotations = (oldLine: number | undefined, newLine: number | undefined) => ReactNode;
 interface Row {
+  /** Which line of its hunk it is, from 0. */
+  at: number;
   oldLine?: number;
   newLine?: number;
   kind: DiffLineKind;
@@ -100,10 +118,10 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
     let next = hunk.newStart;
     const known = placed(hunk);
     const rows: Row[] = [];
-    for (const line of hunk.lines) {
+    for (const [at, line] of hunk.lines.entries()) {
       if (shown >= limit) break;
       if (!known) {
-        rows.push({ ...line });
+        rows.push({ ...line, at });
         shown++;
         continue;
       }
@@ -111,7 +129,7 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
       const newLine = line.kind === "removed" ? undefined : next++;
       const number = newLine ?? oldLine!;
       widest = Math.max(widest, number);
-      rows.push({ ...line, number, oldLine, newLine });
+      rows.push({ ...line, at, number, oldLine, newLine });
       shown++;
     }
     for (let start = 0; start < rows.length; start += blockSize) {
@@ -237,6 +255,48 @@ const signs: Record<DiffLineKind, { sign: string; className: string }> = {
 const gutterWidths = ["w-[3ch]", "w-[3ch]", "w-[3ch]", "w-[3ch]", "w-[4ch]", "w-[5ch]", "w-[6ch]"];
 const gutterWidth = (widest: number) => gutterWidths[String(widest).length] ?? "w-[7ch]";
 
+function Sign({ kind }: { kind: DiffLineKind }) {
+  return (
+    <span aria-hidden className={cx("w-[2ch] shrink-0", signs[kind].className)}>
+      {signs[kind].sign}
+    </span>
+  );
+}
+
+/** The plus is drawn by the style alone, as a page holds thousands of lines. */
+const commentLook = cx(
+  "relative flex cursor-pointer self-stretch text-left",
+  "after:absolute after:top-0 after:right-0 after:w-[2ch] after:rounded-sm after:bg-accent after:text-center after:text-accent-fg after:opacity-0 after:content-['+']",
+  "group-hover/line:after:opacity-100 focus-visible:after:opacity-100",
+);
+
+function CommentGutter({
+  row,
+  hunk,
+  gutter,
+  choose,
+}: {
+  row: Row;
+  hunk: number;
+  gutter: string;
+  choose: LineComments["choose"];
+}) {
+  const side = row.kind === "removed" ? "old" : "new";
+  const line = row.number ?? null;
+  const name = line === null ? "this line" : `${side === "old" ? "removed " : ""}line ${line}`;
+  return (
+    <button
+      type="button"
+      aria-label={`Comment on ${name}`}
+      onClick={() => choose({ hunk, row: row.at, side, line, code: row.text })}
+      className={commentLook}
+    >
+      <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>{line}</span>
+      <Sign kind={row.kind} />
+    </button>
+  );
+}
+
 function drawnTokens(tokens: CodeToken[] | undefined, text: string): CodeToken[] | undefined {
   if (!tokens) return undefined;
   let joined = "";
@@ -262,9 +322,11 @@ const DiffBlock = memo(function DiffBlock({
   gutter,
   select,
   annotations,
+  comments,
   wrap,
 }: {
   annotations?: Annotations;
+  comments?: LineComments;
   select?: SelectLine;
   wrap: boolean;
   block: Block;
@@ -286,23 +348,31 @@ const DiffBlock = memo(function DiffBlock({
         const line = drawnTokens(tokens?.[index], row.text);
         return (
           <Fragment key={index}>
-            <div data-line={row.kind} className={cx("flex", rowBackground[row.kind])}>
+            <div data-line={row.kind} className={cx("group/line flex", rowBackground[row.kind])}>
               <span
                 className={cx("sticky left-0 flex shrink-0 select-none", rowBackground[row.kind])}
               >
-                {select ? (
+                {comments ? (
+                  <CommentGutter
+                    row={row}
+                    hunk={block.hunkIndex}
+                    gutter={gutter}
+                    choose={comments.choose}
+                  />
+                ) : select ? (
                   <>
                     {lineButton(select, block.hunkIndex, "old", gutter, row.oldLine)}
                     {lineButton(select, block.hunkIndex, "new", gutter, row.newLine)}
+                    <Sign kind={row.kind} />
                   </>
                 ) : (
-                  <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>
-                    {row.number}
-                  </span>
+                  <>
+                    <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>
+                      {row.number}
+                    </span>
+                    <Sign kind={row.kind} />
+                  </>
                 )}
-                <span aria-hidden className={cx("w-[2ch] shrink-0", signs[row.kind].className)}>
-                  {signs[row.kind].sign}
-                </span>
               </span>
               {row.kind === "context" ? null : (
                 <span className="sr-only select-none">{row.kind} </span>
@@ -317,6 +387,7 @@ const DiffBlock = memo(function DiffBlock({
               </span>
             </div>
             {annotations?.(row.oldLine, row.newLine)}
+            {comments?.below(block.hunkIndex, row.at)}
           </Fragment>
         );
       })}
@@ -331,7 +402,11 @@ function SplitSide({
   gutter,
   wrap,
   repeated,
+  hunk,
+  comments,
 }: {
+  hunk: number;
+  comments?: LineComments;
   row: Row | undefined;
   line: number | undefined;
   tokens: CodeToken[] | undefined;
@@ -345,13 +420,19 @@ function SplitSide({
     <div
       data-line={row.kind}
       aria-hidden={repeated || undefined}
-      className={cx("flex min-w-0", rowBackground[row.kind])}
+      className={cx("group/line flex min-w-0", rowBackground[row.kind])}
     >
       <span className={cx("flex shrink-0 select-none", rowBackground[row.kind])}>
-        <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>{line}</span>
-        <span aria-hidden className={cx("w-[2ch] shrink-0", signs[row.kind].className)}>
-          {signs[row.kind].sign}
-        </span>
+        {comments && !repeated ? (
+          <CommentGutter row={row} hunk={hunk} gutter={gutter} choose={comments.choose} />
+        ) : (
+          <>
+            <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>
+              {line}
+            </span>
+            <Sign kind={row.kind} />
+          </>
+        )}
       </span>
       {row.kind === "context" ? null : <span className="sr-only select-none">{row.kind} </span>}
       <span
@@ -371,7 +452,9 @@ const SplitBlock = memo(function SplitBlock({
   lang,
   gutter,
   wrap,
+  comments,
 }: {
+  comments?: LineComments;
   block: Block;
   lang: string | null;
   gutter: string;
@@ -386,23 +469,33 @@ const SplitBlock = memo(function SplitBlock({
         <div className="bg-diff-hunk px-3 whitespace-pre text-diff-hunk-fg">{block.header}</div>
       ) : null}
       {pairs.map((pair, index) => (
-        <div key={index} data-pair className="grid grid-cols-2 divide-x divide-line">
-          {(["old", "next"] as const).map((side) => {
-            const at = pair[side];
-            const row = at === undefined ? undefined : block.rows[at];
-            return (
-              <SplitSide
-                key={side}
-                row={row}
-                line={side === "old" ? row?.oldLine : row?.newLine}
-                tokens={at === undefined ? undefined : tokens?.[at]}
-                gutter={gutter}
-                wrap={wrap}
-                repeated={side === "old" && row?.kind === "context"}
-              />
-            );
-          })}
-        </div>
+        <Fragment key={index}>
+          <div data-pair className="grid grid-cols-2 divide-x divide-line">
+            {(["old", "next"] as const).map((side) => {
+              const at = pair[side];
+              const row = at === undefined ? undefined : block.rows[at];
+              return (
+                <SplitSide
+                  key={side}
+                  hunk={block.hunkIndex}
+                  comments={comments}
+                  row={row}
+                  line={side === "old" ? row?.oldLine : row?.newLine}
+                  tokens={at === undefined ? undefined : tokens?.[at]}
+                  gutter={gutter}
+                  wrap={wrap}
+                  repeated={side === "old" && row?.kind === "context"}
+                />
+              );
+            })}
+          </div>
+          {comments && pair.old !== undefined && pair.old !== pair.next
+            ? comments.below(block.hunkIndex, block.rows[pair.old]!.at)
+            : null}
+          {comments && pair.next !== undefined
+            ? comments.below(block.hunkIndex, block.rows[pair.next]!.at)
+            : null}
+        </Fragment>
       ))}
     </div>
   );
@@ -417,10 +510,12 @@ export const DiffView = memo(function DiffView({
   full = false,
   onSelectLine,
   annotations,
+  comments,
   wrap = false,
   split = false,
 }: {
   annotations?: Annotations;
+  comments?: LineComments;
   /** Shows the old and new lines in two columns. Line selection and annotations are left out. */
   split?: boolean;
   /** Wraps long lines instead of scrolling sideways. */
@@ -480,7 +575,14 @@ export const DiffView = memo(function DiffView({
         <div className={wrap || split ? "w-full" : "w-max min-w-full"}>
           {blocks.map((block) =>
             split ? (
-              <SplitBlock key={block.key} block={block} lang={lang} gutter={gutter} wrap={wrap} />
+              <SplitBlock
+                key={block.key}
+                block={block}
+                lang={lang}
+                gutter={gutter}
+                wrap={wrap}
+                comments={comments}
+              />
             ) : (
               <DiffBlock
                 key={block.key}
@@ -489,6 +591,7 @@ export const DiffView = memo(function DiffView({
                 gutter={gutter}
                 select={selectable ? select : undefined}
                 annotations={annotations}
+                comments={comments}
                 wrap={wrap}
               />
             ),
