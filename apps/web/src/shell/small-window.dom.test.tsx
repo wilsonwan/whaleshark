@@ -45,3 +45,12 @@ test("it opens over the conversation, and goes by Escape, a click beside it, or 
   expect(scrim()).toBeNull();
   expect(screen.getByRole("main", { name: "Main" }).textContent).toContain("Alpha");
 });
+
+test("the tools button is left out where it does nothing", async () => {
+  const { user } = start();
+  expect(screen.getByRole("button", { name: "Tools pane" })).toBeTruthy();
+  await user.click(toggle());
+  await user.click(screen.getByRole("button", { name: "Automations" }));
+  expect(screen.queryByRole("button", { name: "Tools pane" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Bottom pane" })).toBeTruthy();
+});

@@ -1,6 +1,6 @@
 import { ChevronDown, Plus, Sparkles } from "lucide-react";
 import { savedSettings, type ScheduleRun } from "@whaleshark/protocol";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getHistory, goBack, replaceView, showView, type View } from "../history/history";
 import { MachineRecovery, PageMachine } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
@@ -11,7 +11,8 @@ import { useConnection, useSource } from "../sessions";
 import { asksFirst } from "../settings/confirmations";
 import { PageHeader } from "../shell/PageHeader";
 import { Button } from "../ui/Button";
-import { columnFocus, ListDetail } from "../ui/ListDetail";
+import { IconButton } from "../ui/IconButton";
+import { columnFocus, ListDetail, useListBeside } from "../ui/ListDetail";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { Actions, type Action } from "./Actions";
@@ -66,14 +67,12 @@ function showList({ machine }: AutomationsView) {
   else showView({ kind: "schedules", machine });
 }
 
-function Header({ children }: { children?: ReactNode }) {
+function Header() {
   return (
     <>
       <PageHeader
         belongsTo={<PageMachine onChoose={(machine) => showView({ kind: "schedules", machine })} />}
-      >
-        {children}
-      </PageHeader>
+      />
       <div className="flex flex-col gap-2 px-4 empty:hidden">
         <MachineRecovery />
       </div>
@@ -81,6 +80,7 @@ function Header({ children }: { children?: ReactNode }) {
   );
 }
 
+/** Lies in the header above the page, or as one button beside the search where the list is alone. */
 function Creators({
   disabled,
   ask,
@@ -91,37 +91,44 @@ function Creators({
   start: (draft: Draft | undefined, trigger: HTMLElement | null) => void;
 }) {
   const creator = useRef<HTMLButtonElement>(null);
-  return (
-    <>
-      <Menu
-        align="end"
-        wide
-        trigger={
-          <Button
-            ref={creator}
-            aria-label="New automation"
-            title="New automation"
-            disabled={disabled}
-            className="@max-3xl:gap-0 @max-3xl:px-2.5"
-            icon={<Plus className="hidden @max-3xl:block" />}
-          >
-            <span className="flex items-center gap-2 @max-3xl:hidden">
+  const inHeader = useListBeside();
+  const menu = (
+    <Menu
+      align="end"
+      wide
+      trigger={
+        inHeader ? (
+          <Button ref={creator} disabled={disabled}>
+            <span className="flex items-center gap-2">
               New automation
               <ChevronDown aria-hidden className="size-3.5" />
             </span>
           </Button>
-        }
-      >
-        <MenuItem icon={<Plus />} onClick={() => start(undefined, creator.current)}>
-          Blank automation
+        ) : (
+          <IconButton ref={creator} label="New automation" icon={<Plus />} disabled={disabled} />
+        )
+      }
+    >
+      {!inHeader && (
+        <MenuItem icon={<Sparkles />} onClick={ask}>
+          Create with agent
         </MenuItem>
-        <MenuSeparator />
-        <TemplateItems choose={(draft) => start(draft, creator.current)} />
-      </Menu>
+      )}
+      <MenuItem icon={<Plus />} onClick={() => start(undefined, creator.current)}>
+        Blank automation
+      </MenuItem>
+      <MenuSeparator />
+      <TemplateItems choose={(draft) => start(draft, creator.current)} />
+    </Menu>
+  );
+  if (!inHeader) return menu;
+  return (
+    <PageHeader>
+      {menu}
       <Button variant="primary" icon={<Sparkles />} disabled={disabled} onClick={ask}>
         Create with agent
       </Button>
-    </>
+    </PageHeader>
   );
 }
 
@@ -278,11 +285,7 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
   );
   return (
     <>
-      <Header>
-        {!unavailable && rows.size > 0 && (
-          <Creators disabled={creating} ask={askAgent} start={start} />
-        )}
-      </Header>
+      <Header />
       {outdated ? (
         <TooOld className="px-4 py-2">{updateAdvice}</TooOld>
       ) : failed ? (
@@ -323,6 +326,9 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
             list={
               <AutomationList
                 store={store}
+                create={
+                  !unavailable && <Creators disabled={creating} ask={askAgent} start={start} />
+                }
                 rows={[...rows.values()]}
                 chosen={id}
                 previewed={previewed}
