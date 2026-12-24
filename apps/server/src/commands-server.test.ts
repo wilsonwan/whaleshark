@@ -1,9 +1,13 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { addedCommand, fakeCommands } from "./fake-scripts.ts";
 import {
   addProject,
   connect,
+  folder,
+  home,
   known,
   refusal,
   start,
@@ -87,5 +91,30 @@ describe("sessions.commands on the fake agent", () => {
       commands: fakeCommands,
       known: true,
     });
+  });
+
+  test("skills are listed before the agent has started, those of the project only while it is trusted", async () => {
+    const client = await connect();
+    const add = (base: string, name: string) => {
+      const at = join(base, ".fake/skills", name);
+      mkdirSync(at, { recursive: true });
+      writeFileSync(join(at, "SKILL.md"), `---\ndescription: The ${name} one\n---\n`);
+    };
+    add(home, "mine");
+    add(folder, "ours");
+    const skill = (name: string) => ({
+      name,
+      description: `The ${name} one`,
+      hint: null,
+      skill: true,
+    });
+    const list = async (agent: string, target: { project: string } | { session: string }) =>
+      (await client.client.call("skills.list", { agent, target })).skills;
+    const session = await startSession(client, "fake", project);
+    expect(await list("fake", { session })).toEqual([skill("mine"), skill("ours")]);
+    expect(await list("nobody", { project })).toEqual([]);
+    await client.client.call("projects.setTrust", { project, trust: "untrusted" });
+    expect(await list("fake", { project })).toEqual([skill("mine")]);
+    await client.client.call("projects.setTrust", { project, trust: "trusted" });
   });
 });

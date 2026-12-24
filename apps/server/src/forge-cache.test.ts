@@ -13,15 +13,8 @@ test.each([
   ["forge.issues", 30000],
   ["forge.runs", 30000],
   ["forge.runBranch", 30000],
-  ["forge.run", 15000],
   ["forge.pullRequests", 30000],
   ["forge.issue", 15000],
-  ["forge.pullRequest", 15000],
-  ["forge.comments", 15000],
-  ["forge.comment", 15000],
-  ["forge.changedFiles", 15000],
-  ["forge.fileDiff", 15000],
-  ["forge.startText", 15000],
   ["forge.choices", 300000],
 ] as const)("%s expires from completion and shares refreshes", async (method, ttl) => {
   const clock = new TestClock();

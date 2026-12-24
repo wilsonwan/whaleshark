@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, expect, test } from "vite-plus/test";
-import { ChildCoverage, lineCoverage, lineOffsets, ranAt } from "./child-coverage.ts";
+import { ChildCoverage, lineCoverage, lineOffsets } from "./child-coverage.ts";
 
 let root = "";
 
@@ -13,23 +13,6 @@ afterEach(() => {
 
 test("a line is found by its first character that is not blank, and a blank line by none", () => {
   expect(lineOffsets("a\n  b\n\n   \nc")).toEqual([0, 4, -1, -1, 11]);
-});
-
-test("the innermost range around an offset decides whether it ran", () => {
-  const ranges = [
-    { startOffset: 0, endOffset: 100, count: 1 },
-    { startOffset: 10, endOffset: 50, count: 0 },
-    { startOffset: 20, endOffset: 30, count: 2 },
-  ];
-  expect(ranAt([5, 15, 25, 40, 60, 120, -1], ranges)).toEqual([
-    true,
-    false,
-    true,
-    false,
-    true,
-    false,
-    false,
-  ]);
 });
 
 test("a line any started process ran counts as covered, together with what the runner saw", () => {

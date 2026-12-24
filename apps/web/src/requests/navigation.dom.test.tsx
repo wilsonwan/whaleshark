@@ -60,6 +60,14 @@ test("equal waits on different connections count separately, use the full id to 
   expect(currentView(getHistory())).toEqual({ kind: "session", id: "local/same" });
 });
 
+test("after an answer, the next session opens also on another computer", async () => {
+  const { user } = await connectedPair();
+  await openSession("local/same");
+  await user.click(screen.getByRole("button", { name: "Allow" }));
+  await user.click(await screen.findByRole("button", { name: "1 more needs you · Next" }));
+  expect(currentView(getHistory())).toEqual({ kind: "session", id: forgeId + "/same" });
+});
+
 test("a request answered before the next merged frame is skipped on activation", async () => {
   const { there } = await connectedPair();
   const control = button();

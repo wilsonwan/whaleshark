@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { agentIdSchema } from "./agent-identity.ts";
 import { entityIdSchema } from "./directory.ts";
+import { gitTargetSchema } from "./git.ts";
 import { boundedText } from "./messages.ts";
 
 export const maxCommands = 500;
@@ -21,6 +23,8 @@ export const agentCommandSchema = z.object({
   description: boundedText(maxCommandDescriptionLength).nullable(),
   /** What the command's arguments look like, such as `<file>`. */
   hint: boundedText(maxCommandHintLength).nullable(),
+  /** Whether it is a skill, as far as the server knows. */
+  skill: z.literal(true).optional().catch(undefined),
 });
 
 export type AgentCommand = z.output<typeof agentCommandSchema>;
@@ -37,3 +41,17 @@ export const sessionsCommandsResultSchema = z.object({
 });
 
 export type SessionsCommandsResult = z.output<typeof sessionsCommandsResultSchema>;
+
+export const skillsFeature = "skills";
+
+export const skillsListParamsSchema = z.object({
+  agent: agentIdSchema,
+  target: gitTargetSchema,
+});
+
+export const skillsListResultSchema = z.object({
+  /** By name. Each has `skill`. */
+  skills: z.array(agentCommandSchema).max(maxCommands),
+});
+
+export type SkillsListResult = z.output<typeof skillsListResultSchema>;

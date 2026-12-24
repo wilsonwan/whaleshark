@@ -28,6 +28,7 @@ import type {
   GitFolders,
   GitTarget,
   SessionsCommandsResult,
+  SkillsListResult,
   KeptWorktrees,
   ProjectRemoval,
   ProjectRepository,
@@ -439,6 +440,13 @@ export interface MessagePicture {
   id: string;
 }
 
+export type ProjectChoices = Omit<Params<"projects.setChoices">, "project">;
+
+export interface IconChoice {
+  path: string;
+  url: string;
+}
+
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").RoutedForge;
   /** Null while the server cannot sign in to GitHub, as when it is older or not connected. */
@@ -549,6 +557,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   switchAgent: (session: string, agent: string) => Promise<Outcome<void>>;
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
+  /** The skills of the person and of the project, also before the agent has started. */
+  listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
   upload: (
     ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
@@ -690,6 +700,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   /** Whether the project's folder holds something that agents read by themselves. */
   holdsSomethingToTrust: (id: string) => Promise<Outcome<boolean>>;
+  /** Null lets the project follow its computer again. What is left out stays. */
+  setProjectChoices: (id: string, change: ProjectChoices) => Promise<Outcome<void>>;
+  /** The pictures in the project that may be its icon, the best first, each as a `data:` URL. */
+  listProjectIcons: (id: string) => Promise<Outcome<readonly IconChoice[]>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
   /** `changed` names the variables to change or remove; the project's others stay as they are. */
   setProjectVariables: (

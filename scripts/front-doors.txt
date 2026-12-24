@@ -184,7 +184,6 @@ desktop/server.ts <- terminals/source.ts
 desktop/server.ts <- test/machines.ts
 desktop/server.ts <- test/server.ts
 desktop/server.ts <- usage/report.test.ts
-desktop/server.ts <- usage/source.test.ts
 desktop/server.ts <- worktrees/Move.tsx
 dictation/choose.ts <- machines/workspace.ts
 dictation/cloud-actions.ts <- machines/workspace.ts
@@ -629,7 +628,6 @@ new-session/memory.ts <- start/GettingStarted.tsx
 new-session/memory.ts <- test/app.tsx
 new-session/memory.ts <- worktrees/SessionWorktree.tsx
 new-session/models.ts <- agent-line/AgentPicker.tsx
-new-session/models.ts <- agent-line/ModelPickers.tsx
 new-session/models.ts <- agent-line/choices.test.ts
 new-session/models.ts <- agent-line/choices.ts
 new-session/models.ts <- agents/AgentDetail.tsx

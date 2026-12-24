@@ -365,23 +365,17 @@ internal fun GettingStarted(
                 "Add your first project",
                 AnnotatedString(
                     projects.firstOrNull()?.let { "${it.oneLine()} is added." }
-                        ?: "A project is a folder on ${machine?.name} that agents work in. Make a new one, get one from GitHub, or choose one that is there."
+                        ?: "A project is a folder on ${machine?.name} that agents work in. Choose one that is there, get one from GitHub, or make a new one."
                 ),
                 {
                     if (projects.isEmpty())
                         MainAction("Add a project", "start-project", LineIcons.folder) {
-                            machine?.sessions?.projects?.browse()
+                            machine?.sessions?.projects?.add(opensSession = false)
                             open("projects", shown)
                         }
                     else MainAction("Continue", "start-next") { go(1) }
                 },
-                {
-                    if (projects.isEmpty() && connection != null)
-                        QuietAction("From GitHub", "start-from-github") {
-                            machine.sessions?.projects?.browse(AddWay.GITHUB)
-                            open("projects", shown)
-                        }
-                },
+                {},
             ) {
                 machine?.sessions?.let { CloneNotices(it, connection) }
             }

@@ -534,6 +534,8 @@ class SessionExamplesTest {
                 )
             "clones.subscribe" -> subscribeClones()
             "clones.cancel" -> cancelClone(p.str("clone"))
+            "projects.places" -> projectPlaces()
+            "projects.toTrust" -> projectToTrust(p.str("project"))
             "projects.bring" -> {
                 val address = p["address"]?.jsonPrimitive?.content
                 val folder = p["folder"]?.jsonPrimitive?.content
@@ -744,6 +746,7 @@ class SessionExamplesTest {
             "sideChats.restore" -> SideChats.restore(p.str("chat"))
             "sessions.stop" -> stopSession(session())
             "sessions.stopSubagent" -> stopSubagent(session(), p.str("item"))
+            "sessions.stopBackground" -> stopBackground(session(), p.str("id"))
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
             "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
@@ -953,9 +956,12 @@ class SessionExamplesTest {
                 "projects.clone",
                 "clones.subscribe",
                 "projects.repositories",
+                "projects.places",
+                "projects.toTrust",
                 "projects.bring",
                 "projects.setApart",
                 "forge.repositories",
+                "forge.repository",
                 "clones.cancel",
                 "projects.rename",
                 "pullRequests.get",
@@ -1060,6 +1066,7 @@ class SessionExamplesTest {
                 "sessions.markUnread",
                 "sessions.stop",
                 "sessions.stopSubagent",
+                "sessions.stopBackground",
                 "sideChats.open",
                 "sideChats.send",
                 "sideChats.stop",
@@ -1114,17 +1121,11 @@ class SessionExamplesTest {
                     is RepositoryPage ->
                         assertEquals(
                             raw.getValue("repositories").jsonArray.map { it.jsonObject },
-                            result.repositories.map {
-                                JsonObject(
-                                    mapOf(
-                                        "owner" to JsonPrimitive(it.repository.owner),
-                                        "name" to JsonPrimitive(it.repository.name),
-                                        "private" to JsonPrimitive(it.private),
-                                        "description" to JsonPrimitive(it.description),
-                                    )
-                                )
-                            },
+                            result.repositories.map(::listed),
                         )
+                    is ListedRepository -> assertEquals(raw["repository"], listed(result))
+                    is ProjectPlaces -> compareFields(raw, result)
+                    is Boolean -> assertEquals(raw["holds"], JsonPrimitive(result))
                     is Phones.Lists ->
                         assertEquals(
                             Phones.readChanged(Event("phones.changed", raw))!!.connected,
@@ -1510,7 +1511,10 @@ class SessionExamplesTest {
                 "projects.clone",
                 "clones.subscribe",
                 "projects.repositories",
+                "projects.places",
+                "projects.toTrust",
                 "forge.repositories",
+                "forge.repository",
                 "projects.rename",
                 "projects.removal",
                 "projects.remove",
@@ -1591,6 +1595,16 @@ class SessionExamplesTest {
     }
 }
 
+private fun listed(repository: ListedRepository) =
+    JsonObject(
+        mapOf(
+            "owner" to JsonPrimitive(repository.repository.owner),
+            "name" to JsonPrimitive(repository.repository.name),
+            "private" to JsonPrimitive(repository.private),
+            "description" to JsonPrimitive(repository.description),
+        )
+    )
+
 private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
     val refresh = p["refresh"]?.jsonPrimitive?.boolean
     if (name == "forge.account") return forgeAccount(refresh)
@@ -1602,6 +1616,8 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
             p["cursor"]?.jsonPrimitive?.content,
             refresh,
         )
+    if (name == "forge.repository")
+        return gitHubRepository(RepositoryName(p.str("owner"), p.str("name")))
     val t = p.obj("target")
     val target =
         if ("project" in t) FileTarget.Project(t.str("project"))
@@ -1760,6 +1776,7 @@ private val changeKeys =
         "newSessionAgent",
         "titleWriter",
         "titleApi",
+        "projectsFolder",
         "branchPrefix",
         "branchNaming",
         "branchInstructions",
@@ -1802,6 +1819,8 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
                 )
             },
         clearNewSessionAgent = agent is JsonNull,
+        projectsFolder = p["projectsFolder"]?.jsonPrimitive?.contentOrNull,
+        clearProjectsFolder = p["projectsFolder"] == JsonNull,
         branchPrefix = text("branchPrefix"),
         branchNaming =
             text("branchNaming")?.let { wire ->

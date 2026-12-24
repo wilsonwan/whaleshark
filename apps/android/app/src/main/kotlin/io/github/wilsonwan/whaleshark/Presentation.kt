@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 internal data class Status(val words: String, val color: ColorToken) {
@@ -192,15 +193,30 @@ internal fun ago(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): St
         minutes < 60 -> "${minutes}m"
         minutes < 1440 -> "${minutes/60}h"
         minutes < 7 * 1440 -> "${minutes/1440}d"
-        else -> {
-            val date = Instant.ofEpochMilli(at).atZone(zone)
-            val year = Instant.ofEpochMilli(now).atZone(zone).year
-            date.format(
-                DateTimeFormatter.ofPattern(
-                    if (year == date.year) "d MMM" else "d MMM yyyy",
-                    Locale.ENGLISH,
-                )
-            )
-        }
+        else -> dayOf(at, now, zone)
     }
+}
+
+/** Such as "yesterday", "3 days ago" or "last week", and a date for what is longer ago. */
+internal fun daysAgo(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    fun day(time: Long) = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
+    val days = ChronoUnit.DAYS.between(day(at), day(now))
+    return when {
+        days < 1 -> "today"
+        days == 1L -> "yesterday"
+        days < 7 -> "$days days ago"
+        days < 14 -> "last week"
+        else -> dayOf(at, now, zone)
+    }
+}
+
+private fun dayOf(at: Long, now: Long, zone: ZoneId): String {
+    val date = Instant.ofEpochMilli(at).atZone(zone)
+    val year = Instant.ofEpochMilli(now).atZone(zone).year
+    return date.format(
+        DateTimeFormatter.ofPattern(
+            if (year == date.year) "d MMM" else "d MMM yyyy",
+            Locale.ENGLISH,
+        )
+    )
 }

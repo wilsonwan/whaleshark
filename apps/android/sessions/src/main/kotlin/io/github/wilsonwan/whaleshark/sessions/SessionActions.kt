@@ -86,6 +86,7 @@ import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.setTitleKey
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
+import io.github.wilsonwan.whaleshark.protocol.stopBackground as backgroundStop
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.stopSubagent as subagentStop
 import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
@@ -456,13 +457,19 @@ class SessionActions(
     suspend fun folders(connection: Connected, path: String?, hidden: Boolean) =
         withContext(dispatcher) { client.call(listFolders(path, hidden), writeOn = connection) }
 
-    /** Asks about clones and the repositories projects are. */
+    /** Asks about clones, the repositories projects are, and where projects may come from. */
     suspend fun <T> clones(connection: Connected, call: SessionCall<T>) =
         withContext(dispatcher) {
             require(
                 call.method.name.startsWith("clones.") ||
                     call.method.name in
-                        setOf("projects.clone", "projects.repositories", "projects.bring")
+                        setOf(
+                            "projects.clone",
+                            "projects.repositories",
+                            "projects.bring",
+                            "projects.places",
+                            "projects.toTrust",
+                        )
             )
             client.call(call, writeOn = connection)
         }
@@ -709,6 +716,9 @@ class SessionActions(
 
         suspend fun stopSubagent(session: String, item: String) =
             client.call(subagentStop(session, item), writeOn = connection)
+
+        suspend fun stopBackground(session: String, id: String) =
+            client.call(backgroundStop(session, id), writeOn = connection)
 
         suspend fun setModel(
             session: String,

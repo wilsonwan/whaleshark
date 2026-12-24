@@ -67,8 +67,10 @@ import {
   useSourceState,
   type Session,
 } from "../sessions";
+import { ProjectPage } from "../project-page";
+import { showProject } from "../projects";
 import { HeaderTitle } from "../sessions";
-import { SessionLists } from "../sessions/SessionLists";
+import { ProjectSessions, SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";
 import { cx, openInSidebar } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
@@ -424,7 +426,7 @@ function useShownSession() {
   return session ? { session, project: projectName(state, session.project) } : null;
 }
 
-function viewTitle(view: View) {
+function viewTitle(view: Exclude<View, { kind: "project" }>) {
   switch (view.kind) {
     case "forge":
       return "Forge";
@@ -635,10 +637,18 @@ export function Shell({
                   <>
                     <PageTitle
                       title={<HeaderTitle session={shown.session} />}
-                      belongsTo={shown.project}
+                      belongsTo={
+                        <button
+                          type="button"
+                          className="max-w-full truncate rounded-row hover:text-primary"
+                          onClick={() => showProject(shown.session.project)}
+                        >
+                          {shown.project}
+                        </button>
+                      }
                     />
                   </>
-                ) : (
+                ) : view.kind === "project" ? null : (
                   <PageTitle title={viewTitle(view)} />
                 )}
                 <div ref={header.setBelongsTo} className="flex min-w-0 empty:hidden" />
@@ -680,6 +690,13 @@ export function Shell({
               ) : view.kind === "usage" ? (
                 <SourceProvider source={directory ?? scope}>
                   <UsageWorkspace />
+                </SourceProvider>
+              ) : view.kind === "project" ? (
+                <SourceProvider source={directory ?? scope}>
+                  <ProjectPage
+                    view={view}
+                    sessions={(entry) => <ProjectSessions entry={entry} />}
+                  />
                 </SourceProvider>
               ) : view.kind === "coming-soon" ? (
                 <Bots />

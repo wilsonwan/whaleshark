@@ -5,6 +5,7 @@ import { finishOngoing } from "./dictation";
 import { DictationProvider } from "./dictation/source";
 import {
   ready,
+  entryNamed,
   splitId,
   SourceProvider,
   type SessionSource,
@@ -16,7 +17,7 @@ import { TerminalProvider, type TerminalSource } from "./terminals";
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
-import { forgetBoxes, sendUnsent, useFinishBeforeClosing } from "./composer";
+import { forgetBoxes, OfferedPrompt, sendUnsent, useFinishBeforeClosing } from "./composer";
 import { dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
@@ -97,7 +98,13 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
       forge.prune((id) => projects.has(id));
       dropMissingViews(
         (id) => ids.has(id),
-        (view) => !view.project || projects.has(view.project),
+        (view) =>
+          view.kind === "project"
+            ? !!entryNamed(
+                (state?.projects ?? []).filter(({ id }) => projects.has(id)),
+                view.id,
+              )
+            : !view.project || projects.has(view.project),
       );
       if (source.forMachine) {
         for (const row of state?.machines ?? [])
@@ -277,6 +284,7 @@ function AppContent({
                             </Voice>
                           </SourceProvider>
                           <AddProjectDialog />
+                          <OfferedPrompt />
                           <CloneFollower />
                           <BringingFollower />
                           <UnusedProjectSettings />

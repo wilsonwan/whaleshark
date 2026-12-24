@@ -242,6 +242,7 @@ test("Claude shows reported credit types, filters expired grants across refreshe
   );
   await user.click(screen.getByRole("button", { name: "Refresh usage" }));
   expect(await screen.findByText("Weekly · Fable")).toBeTruthy();
+  expect(screen.getByText("Weekly · All models")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
   expect(screen.queryByText("Reset credits")).toBeNull();
   expect(screen.queryByText(/reset$/)).toBeNull();

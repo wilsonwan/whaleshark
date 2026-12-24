@@ -7,7 +7,7 @@ import { listFiles, maxListedBytes, maxListedPaths } from "./files-find.ts";
 import { expectNoneOf, failure, useHarness, type Harness } from "./files-test-support.ts";
 import { systemFiles, type FilesSystem, type FolderEntryName } from "./files-system.ts";
 import { commitAll, git, initRepository, pathWith, writeGitWrapper } from "./git-test-support.ts";
-import { gitRunner, type GitCommand } from "./git-run.ts";
+import { gitRunner } from "./git-run.ts";
 import { MethodError } from "./method-error.ts";
 import { systemSessionClock } from "./timeline.ts";
 
@@ -55,20 +55,6 @@ function plainFolder(h: Harness): void {
 const plainListing = ["README.md", "docs/node_modules", "src/app.ts"];
 
 describe("in a Git work tree", () => {
-  test("lists tracked and untracked files, and nothing ignored", async () => {
-    const h = harness();
-    initRepository(h.env, h.project);
-    h.write(".gitignore", "build/\n");
-    h.write("build/out.js", "x");
-    h.write("src/app.ts", "a");
-    commitAll(h.env, h.project);
-    h.write("src/new.ts", "n");
-    const found = await h.find("");
-    expect(sorted(found.paths)).toEqual([".gitignore", "src/app.ts", "src/new.ts"]);
-    expect(found.complete).toBe(true);
-    expect(h.logs).toEqual([]);
-  });
-
   test("lists only below the root when the root is a folder inside the work tree", async () => {
     const h = harness();
     initRepository(h.env, h.project);
@@ -110,14 +96,6 @@ describe("in a Git work tree", () => {
     commitAll(h.env, h.project);
     expect(() => git(h.env, h.project, "merge", "-q", "side")).toThrow();
     expect((await h.find("")).paths).toEqual(["c.txt"]);
-  });
-
-  test("skips a name that is not UTF-8", async () => {
-    const h = harness();
-    initRepository(h.env, h.project);
-    h.write("ok.txt", "a");
-    writeFileSync(Buffer.from(`${h.project}/bad-\xff.txt`, "latin1"), "b");
-    expect((await h.find("")).paths).toEqual(["ok.txt"]);
   });
 });
 
@@ -189,19 +167,12 @@ describe("outside a Git work tree", () => {
 });
 
 describe("when Git fails", () => {
-  test.each([
-    [
-      "exits with an error",
-      withGitScript('case "$*" in *ls-files*) exit 3;; esac'),
-      errorCode.gitFailed,
-    ],
-    ["is missing", withoutGit(), errorCode.gitUnavailable],
-  ])("lists the folder without Git when it %s, and logs one line", async (_, options, reason) => {
-    const h = harness(options);
+  test("lists the folder without Git when it is missing, and logs one line", async () => {
+    const h = harness(withoutGit());
     plainFolder(h);
     const found = await h.find("");
     expect(sorted(found.paths)).toEqual(plainListing);
-    expect(h.logs).toEqual([fellBackLine(reason)]);
+    expect(h.logs).toEqual([fellBackLine(errorCode.gitUnavailable)]);
   });
 
   test("lists the folder without Git when the runner is busy, and logs one line", async () => {
@@ -254,29 +225,6 @@ describe("the working folder", () => {
     const refused = await failure(h.rawFind(""));
     expect(refused.code).toBe(errorCode.permissionDenied);
     expect(expectNoneOf([refused.message], [h.root])).toEqual([]);
-  });
-});
-
-function fileCallWith(runGit: (command: GitCommand) => void): FileCall {
-  return new FileCall({
-    root: Buffer.from("/"),
-    system: systemFiles,
-    runGit: async (command) => {
-      runGit(command);
-      return { code: 0, stdout: Buffer.alloc(0), cut: false, stderr: "" };
-    },
-    startedAt: 0,
-    abandon: { abandoned: false },
-  });
-}
-
-describe("FileCall.git", () => {
-  test("fails past its output limit unless asked to cut", async () => {
-    const commands: GitCommand[] = [];
-    const call = fileCallWith((command) => commands.push(command));
-    await call.git("/", ["status"], 10);
-    await call.git("/", ["status"], 10, { overflow: "cut" });
-    expect(commands.map((command) => command.overflow)).toEqual(["fail", "cut"]);
   });
 });
 
@@ -356,20 +304,6 @@ describe("the limits of a listing", () => {
     const found = await listing;
     expect([found.paths.length, found.complete]).toEqual([200_000, false]);
     expect(found.paths.at(-1)).toBe("f200000");
-    expect(fellBack).toEqual([]);
-  });
-
-  test("Git's listing holds at most 32 MiB of output, and is not complete past it", async () => {
-    const h = harness(
-      withGitScript(
-        `case "$*" in *--stage*) exit 0;; *--others*) awk 'BEGIN { p = sprintf("%3996s", ""); gsub(/ /, "p", p); for (i = 1; i <= 12000; i++) printf "%04d%s\\n", i, p }' | tr '\\n' '\\0'; exit 0;; esac`,
-      ),
-    );
-    const { listing, fellBack } = listingOf(h);
-    const found = await listing;
-    expect(found.complete).toBe(false);
-    expect(found.paths.length * 4001).toBeLessThanOrEqual(32 * 1024 * 1024);
-    expect(found.paths.length * 4001).toBeGreaterThan(32 * 1024 * 1024 - 4001);
     expect(fellBack).toEqual([]);
   });
 

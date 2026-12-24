@@ -153,8 +153,6 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     carried,
     prepared,
   } = useMemory();
-  const picked = pickedIn({ carried, kept });
-  const insisted = carried.model || prepared.model ? picked.model?.agent : null;
   const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
   const target = state?.machines.find((row) => row.id === source.machineId);
@@ -188,8 +186,14 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   useLayoutEffect(() => {
     if (project) inputs.belongsTo(project);
   }, [inputs, project]);
+  const picked = pickedIn({ carried, kept, prepared }, chosenProject);
+  const insisted = carried.model || prepared.model ? picked.model?.agent : null;
   const agents = list.status === "listed" ? pickable(list.agents, insisted) : [];
-  const preset = usePreset(source, list.status === "listed" ? list.agents : null);
+  const preset = usePreset(
+    source,
+    list.status === "listed" ? list.agents : null,
+    chosenProject?.startAgent,
+  );
   const sessions = state?.sessions;
   const machineId = source.forMachine ? target?.id : undefined;
   const used = useMemo(
@@ -213,7 +217,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const level = listed ? keptLevel(modelEntry, choice?.level ?? null) : (choice?.level ?? null);
   const { mode, note: modeNote } = modeToStart(
     picked.mode,
-    state?.settings?.defaultPermissionMode ?? null,
+    chosenProject?.startMode ?? state?.settings?.defaultPermissionMode ?? null,
     chosenAgent ?? { name: "", modes: null },
   );
   const unpermitted = mode === null ? modeNote : null;
@@ -386,6 +390,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             fieldRef={field}
             key={machine}
             draft={inputs}
+            agent={chosenAgent?.id}
             capabilities={chosenAgent?.capabilities ?? noCapabilities}
             target={project ? { project } : null}
             focusKey={newSessionKey}
@@ -422,9 +427,13 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                         (next.model === null
                           ? agents.find((entry) => entry.id === id)?.name
                           : undefined);
-                      pickModel({ agent: id, ...next, ...(name && { name }) }, state?.settings);
+                      pickModel(
+                        { agent: id, ...next, ...(name && { name }) },
+                        state?.settings,
+                        chosenProject,
+                      );
                     }}
-                    onPickMode={(mode) => pickMode(mode, state?.settings)}
+                    onPickMode={(mode) => pickMode(mode, state?.settings, chosenProject)}
                     ultracode={ultracode}
                     toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
                     disabled={starting}

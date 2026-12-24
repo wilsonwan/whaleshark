@@ -171,6 +171,8 @@ object SessionMethods {
     val clones = SessionMethod("clones.subscribe", ::readClones)
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
+    val projectPlaces = SessionMethod("projects.places", ::readProjectPlaces)
+    val projectToTrust = SessionMethod("projects.toTrust") { it.boolean("holds") }
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
     val titleApiState =
         SessionMethod("titleApi.state") {
@@ -258,6 +260,7 @@ object SessionMethods {
     val markUnread = SessionMethod("sessions.markUnread") { Unit }
     val stop = SessionMethod("sessions.stop") { Unit }
     val stopSubagent = SessionMethod("sessions.stopSubagent") { Unit }
+    val stopBackground = SessionMethod("sessions.stopBackground") { Unit }
     val setMode = SessionMethod("sessions.setMode") { Unit }
     val answer = SessionMethod("sessions.answer") { Unit }
     val fetch =
@@ -333,6 +336,7 @@ object SessionMethods {
                 Forge.signIn,
                 Forge.signInStop,
                 Forge.repositories,
+                Forge.repository,
                 dictationSubscribe,
                 dictationRecommend,
                 dictationBegin,
@@ -381,6 +385,8 @@ object SessionMethods {
                 clones,
                 cancelClone,
                 projectRepositories,
+                projectPlaces,
+                projectToTrust,
                 renameProject,
                 setTrust,
                 setProjectSecret,
@@ -432,6 +438,7 @@ object SessionMethods {
                 markUnread,
                 stop,
                 stopSubagent,
+                stopBackground,
                 setMode,
                 switchAgent,
                 gitStatus,

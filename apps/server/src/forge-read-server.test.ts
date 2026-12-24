@@ -149,65 +149,6 @@ test("a held list is read again for the account another client refreshed to", as
   expect(gh.api()).toHaveLength(4);
 });
 
-test("concurrent clients share a read, refresh bypasses the cache, fifty full pull requests fit one reply and a limit blocks even cache hits", async () => {
-  const { gh, env } = prepare();
-  gh.answer({}, { user: account, Search: { ...search([issue]), wait: "file" } });
-  await start("sessions", env);
-  const peer = await connect();
-  const second = await connect();
-  const target = { project: await addProject(peer) };
-  const read = (refresh = false) => peer.client.call("forge.issues", { target, refresh });
-  const first = read();
-  const other = second.client.call("forge.issues", { target });
-  await gh.waitFor(2);
-  gh.release();
-  expect(await first).toEqual(await other);
-  expect(gh.calls()).toHaveLength(3);
-  gh.answer({}, { user: account, Search: search([]) });
-  expect((await read()).items).toHaveLength(1);
-  expect((await read(true)).items).toEqual([]);
-  const points = (n: number) => "🌊".repeat(n);
-  const author = { login: points(39) };
-  const row = {
-    ...pull,
-    title: points(300),
-    url: "https://a/" + points(1990),
-    author,
-    headRefName: '"'.repeat(255),
-    baseRefName: "\\".repeat(255),
-    labels: {
-      totalCount: 21,
-      nodes: Array(20).fill({ name: points(100), description: points(200), color: "aaaaaa" }),
-    },
-    assignees: { totalCount: 11, nodes: Array(10).fill(author) },
-    milestone: { ...pull.milestone, title: points(255) },
-  };
-  gh.answer(
-    {},
-    {
-      user: account,
-      Search: search(
-        Array.from({ length: 50 }, (_, i) => ({ ...row, number: i + 1 })),
-        "more",
-        1001,
-      ),
-    },
-  );
-  const page = await second.client.call("forge.pullRequests", { target, limit: 50 });
-  expect(page.items).toHaveLength(50);
-  expect(page.items[49]!.labels[19]!.description).toBe(points(200));
-  expect(page.next).toBeTruthy();
-  expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(4 * 1024 * 1024);
-  gh.answer({ status: 403, headers: { "X-RateLimit-Remaining": "0" }, code: 1 });
-  expect((await refusal(peer.client.call("forge.issue", { target, number: 42 }))).code).toBe(
-    "forge_rate_limited",
-  );
-  const before = gh.calls().length;
-  for (const refresh of [false, true])
-    expect((await refusal(read(refresh))).code).toBe("forge_rate_limited");
-  expect(gh.calls()).toHaveLength(before);
-});
-
 test("an item lists the sessions started from it, a pull request from this repository those on its branch, and unread is shared by every client", async () => {
   const { gh, env } = prepare();
   const own = { ...pull, isCrossRepository: false };

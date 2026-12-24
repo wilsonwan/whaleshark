@@ -22,6 +22,7 @@ import {
   maxFindPaths,
   maxHandoverLength,
   maxMessageAttachments,
+  letterIcon,
   maxPagesPerSession,
   maxPageVersions,
   maxSnoozeMs,
@@ -78,6 +79,7 @@ import type {
   SessionSource,
   SourceChange,
   SourceState,
+  IconChoice,
   StartOutcome,
   StartRequest,
   TimelineListener,
@@ -99,7 +101,7 @@ import {
   type FolderTree,
 } from "./mock-folders";
 import { moved, putBack, removedFrom, type Removed } from "./queue-order";
-import { mockUploads, sampleCommands, sampleMatches } from "./mock-inputs";
+import { mockUploads, sampleCommands, sampleMatches, sampleSkills } from "./mock-inputs";
 import type { SearchInside } from "./conversation-search";
 import type { ContextFigure, Project, Session, SessionState } from "./model";
 import {
@@ -213,6 +215,8 @@ export interface MockOptions {
   forgeLinksByNumber?: boolean;
   /** A `data:` URL for each project that has an icon. */
   projectIcons?: Readonly<Record<string, string>>;
+  /** What each project has to choose its icon from. */
+  iconChoices?: Readonly<Record<string, readonly IconChoice[]>>;
   filePaths?: readonly string[];
   /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
   agent?: MockAgent;
@@ -914,6 +918,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       ?.items.findLast((item) => item.kind === "user" || item.kind === "agent-switch");
     const known = entry.state !== "idle" && last?.kind !== "agent-switch";
     return ok({ known, commands: known ? sampleCommands : [] });
+  };
+
+  const listSkills: SessionSource["listSkills"] = async (id) => {
+    const agent = agents.find((entry) => entry.id === id);
+    return ok({ skills: agent?.capabilities.commands ? sampleSkills : [] });
   };
 
   const findFiles: SessionSource["findFiles"] = async (target, query) => {
@@ -1904,6 +1913,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return () => {};
     },
     listCommands,
+    listSkills,
     findFiles,
     upload: uploads.upload,
     uploadRecording: uploads.uploadRecording,
@@ -2079,8 +2089,38 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       publish({ projects: [{ ...rest, ...(apart && { apart }) }] });
       return ok(undefined);
     },
-    projectIcon: (project) => options.projectIcons?.[project] ?? null,
-    watchProjectIcon: () => () => {},
+    projectIcon: (id) => {
+      const chosen = state.projects.find((project) => project.id === id)?.icon;
+      if (chosen === letterIcon) return null;
+      const picture = options.iconChoices?.[id]?.find(({ path }) => path === chosen);
+      return picture?.url ?? options.projectIcons?.[id] ?? null;
+    },
+    watchProjectIcon(id, listener) {
+      const changed = ({ projects }: SourceChange) => {
+        if (projects.some((project) => project.id === id)) listener();
+      };
+      listeners.add(changed);
+      return () => {
+        listeners.delete(changed);
+      };
+    },
+    listProjectIcons: (id) => Promise.resolve(ok(options.iconChoices?.[id] ?? [])),
+    setProjectChoices(id, { startAgent, startMode, icon }) {
+      const project = state.projects.find((candidate) => candidate.id === id);
+      if (!project)
+        return Promise.resolve(
+          failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+        );
+      const next = { ...project };
+      if (startAgent) next.startAgent = startAgent;
+      else if (startAgent === null) delete next.startAgent;
+      if (startMode) next.startMode = startMode;
+      else if (startMode === null) delete next.startMode;
+      if (typeof icon === "string") next.icon = icon;
+      else if (icon === null) delete next.icon;
+      publish({ projects: [next] });
+      return done;
+    },
     renameProject(id, name) {
       const checked = checkName(name);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });

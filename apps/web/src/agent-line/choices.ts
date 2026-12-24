@@ -44,18 +44,12 @@ function describes({ description, provider }: Model) {
   return !!description && !(provider && /^Provider: \S+$/.test(description));
 }
 
-/**
- * The models, after one row for the agent's default when none of them is marked as it. The current
- * model is listed by its id when the listing does not hold it.
- */
-export function modelItems(list: ModelList, current: string | null): SelectItem<string>[] {
+/** The models, after one row for the agent's default when none of them is marked as it. */
+export function modelItems(list: ModelList): SelectItem<string>[] {
   const models = list.status === "listed" ? list.models : [];
   const providers = modelProviders(list);
   return [
     ...(defaultModel(list) ? [] : [{ value: defaultChoice, label: "Agent's default" }]),
-    ...(current === null || models.some((model) => model.id === current)
-      ? []
-      : [{ value: current, label: named(current), disabled: true }]),
     ...models.map((model) => ({
       value: model.id,
       label: named(model.name),
@@ -86,17 +80,12 @@ export function modelProviders(list: ModelList): ReadonlyMap<string, string> {
 }
 
 /** The levels the model offers, with the one that runs when none is chosen marked. */
-export function levelItems(model: Model, current: string | null): SelectItem<string>[] {
-  return [
-    ...(current === null || model.levels.some((level) => level.id === current)
-      ? []
-      : [{ value: current, label: named(current), disabled: true }]),
-    ...model.levels.map((level) => ({
-      value: level.id,
-      label: named(level.name),
-      ...(level.id === model.defaultLevel && { detail: defaultMark }),
-    })),
-  ];
+export function levelItems(model: Model): SelectItem<string>[] {
+  return model.levels.map((level) => ({
+    value: level.id,
+    label: named(level.name),
+    ...(level.id === model.defaultLevel && { detail: defaultMark }),
+  }));
 }
 
 export function keptLevel(model: Model | undefined, level: string | null): string | null {

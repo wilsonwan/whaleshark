@@ -32,6 +32,11 @@ function wanted({ subject, title, asks }: ApprovalDetails): Asked {
   }
 }
 
+/** What a session asks when its card is about several files, or nothing when it is about one. */
+export function filesAsked({ line }: Session): Asked | undefined {
+  if (line?.kind === "request" && line.files !== undefined) return { text: line.text };
+}
+
 export function askedBy(request: Request): Asked {
   const { text, more } = said(request);
   return { text: hideKeys(text), ...(more && { more }) };

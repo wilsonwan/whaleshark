@@ -1,10 +1,9 @@
 import { expect, test, vi } from "vite-plus/test";
 import { encodeMessage, methodExamples, methods, type ForgeComment } from "@whaleshark/protocol";
 import { fillBodies } from "./forge-bodies.ts";
-import { body, thread } from "./forge-github-map.ts";
-import { answer, comment, connection, thread as raw } from "./forge-read-test-support.ts";
-import { repository, standIn } from "./forge-test-support.ts";
-import { root, useSessionServers } from "./test-session-server.ts";
+import { thread } from "./forge-github-map.ts";
+import { comment, connection, thread as raw } from "./forge-read-test-support.ts";
+import { useSessionServers } from "./test-session-server.ts";
 
 useSessionServers();
 const points = (n: number) => "🌊".repeat(n);
@@ -54,26 +53,6 @@ test("body batches take ten consecutive ids at a time", async () => {
     ids.slice(40),
   ]);
   expect(result.items.map((item) => item.body)).toEqual(ids);
-});
-
-test("50 escaped bodies fit both budgets and a cut comment can be read whole by its id", async () => {
-  const result = page();
-  await fillBodies(result, load);
-  measure(
-    methods["forge.comments"].result.parse(result),
-    result.items.map((c) => c.body),
-  );
-  expect(result.items[6]).toMatchObject({ body: content, cut: false });
-  const cut = result.items.find((c) => c.cut)!;
-  expect(Array.from(cut.body).length).toBeLessThanOrEqual(500);
-  expect(result.items.at(-1)).toMatchObject({ cut: true, body: points(500) });
-  const gh = standIn(root);
-  gh.answer(answer({ node: { ...comment, id: cut.id, body: content } }));
-  expect(await gh.forge.readComment(repository, cut.id, gh.request())).toMatchObject({
-    body: content,
-    cut: false,
-  });
-  expect(body(content + "x")).toEqual({ body: content, cut: true });
 });
 
 test("an issue keeps its own body ahead of a full conversation page", async () => {

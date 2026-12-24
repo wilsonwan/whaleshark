@@ -77,6 +77,8 @@ describe("the dictation methods", () => {
         "file-names",
         "go-on",
         "project-places",
+        "skills",
+        "project-choices",
       ],
     });
   });

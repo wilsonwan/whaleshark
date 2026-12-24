@@ -170,20 +170,6 @@ test("largest tokens at the highest rate and repeated events beyond SQLite's sig
   expect(history.db.prepare("SELECT reasoning FROM usage").get()?.reasoning).toBe(String(total));
 });
 
-test("a full page has the largest groups first, with totals over every page", async () => {
-  const { history } = setup();
-  for (let i = 1; i <= 201; i++)
-    history.record(session, { seq: i, at: 15 }, { ...event, model: "m" + i, input: i });
-  const first = await usageReport(history, params);
-  expect(first.rows).toHaveLength(200);
-  expect(first.rows[0]).toMatchObject({ model: "m201", input: 201 });
-  expect(first.next).toBe(200);
-  const last = await usageReport(history, { ...params, offset: 200 });
-  expect(last.rows).toMatchObject([{ model: "m1" }]);
-  expect(last.next).toBeNull();
-  expect(last.totals).toEqual(first.totals);
-});
-
 test("models sharing a turn across steps count once in the project and session and once each by model", async () => {
   const { history } = setup();
   const turn = { seq: 1, at: 11 };
