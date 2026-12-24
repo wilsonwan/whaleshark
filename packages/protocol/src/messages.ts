@@ -59,6 +59,8 @@ export const requestSchema = z.object({
   method: z.string(),
   /** Checked against the method's schema, not here: a wrong value gives `invalid_params`. */
   params: z.unknown().optional(),
+  /** The work of the sender that this is a part of, as `formatTrace` writes it. Else ignored. */
+  trace: z.unknown().optional(),
 });
 
 export const errorSchema = z.object({ code: z.string(), message: z.string() });

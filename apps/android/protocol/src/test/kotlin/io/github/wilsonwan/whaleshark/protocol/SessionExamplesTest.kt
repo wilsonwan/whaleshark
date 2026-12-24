@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -245,6 +246,20 @@ class SessionExamplesTest {
         }
     }
 
+    private fun recordEntry(raw: JsonObject) =
+        RecordEntry(
+            Trace(raw.str("trace"), raw.str("span")),
+            raw["parent"]?.jsonPrimitive?.content,
+            raw.str("operation"),
+            raw.num("start"),
+            raw.getValue("seconds").jsonPrimitive.double,
+            raw["step"]?.jsonPrimitive?.content,
+            raw["session"]?.jsonPrimitive?.content,
+            raw["error"]?.jsonPrimitive?.content,
+            "cancelled" in raw,
+            "throughHub" in raw,
+        )
+
     private fun params(name: String, p: JsonObject): SessionCall<*>? {
         if (name.startsWith("forge.")) return forgeParams(name, p)
         fun session() = p.str("session")
@@ -416,6 +431,11 @@ class SessionExamplesTest {
                     p.getValue("names").jsonArray.map {
                         checkNotNull(FollowedSetting.of(it.jsonPrimitive.content))
                     }
+                )
+            "record.add" ->
+                AppRecord.call(
+                    p.num("now"),
+                    p.getValue("entries").jsonArray.map { recordEntry(it.jsonObject) },
                 )
             "savedSettings.subscribe" -> SavedSettings.subscribe()
             "savedSettings.put" ->
@@ -796,6 +816,7 @@ class SessionExamplesTest {
                 "projects.remove",
                 "settings.update",
                 "settings.follow",
+                "record.add",
                 "savedSettings.subscribe",
                 "savedSettings.put",
                 "titleApi.state",

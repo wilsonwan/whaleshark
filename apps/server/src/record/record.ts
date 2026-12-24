@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
+import type { Trace } from "@whaleshark/protocol";
 import { z } from "zod";
 import { osReason } from "../exit.ts";
 import { checkAttributes, type AttributeName, type Attributes } from "./attributes.ts";
@@ -25,11 +26,18 @@ export interface Span {
   set(attributes: Attributes): void;
   /** Counts once. An `error.type` makes it a failure. */
   end(attributes?: Attributes): void;
+  /** What names it to another computer. Undefined while the record is off. */
+  readonly link: Trace | undefined;
 }
 
+/** What work is a part of: a span of this record, or work that another program measures. */
+export type Parent = Span | Trace;
+
 interface StartOptions {
-  /** Without it, the parent is the span whose `run` this happens in, while that one is open. */
-  parent?: Span | undefined;
+  /** Without it, the parent is the one whose `run` this happens in, while that one is open. */
+  parent?: Parent | undefined;
+  /** Written also when it was quick. */
+  keep?: boolean;
   /** Part of nothing else. */
   root?: boolean;
   /** Milliseconds since 1970, when it began before now. */
@@ -57,7 +65,10 @@ const savedModels = z.object({
   models: z.array(z.string().regex(/^[0-9a-f]{32}$/)).max(1000),
 });
 
-const noSpan: Span = { set() {}, end() {} };
+const noSpan: Span = { set() {}, end() {}, link: undefined };
+
+const isTrace = (parent: Parent | undefined): parent is Trace =>
+  parent !== undefined && "trace" in parent && !(parent instanceof LiveSpan);
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 
@@ -67,6 +78,7 @@ class LiveSpan implements Span {
   readonly start: number;
   readonly steadyStart: number;
   readonly parent: LiveSpan | undefined;
+  readonly #remote: Trace | undefined;
   attributes: Attributes;
   ended = false;
   /** Something that is written belongs to it, so it is written as well. */
@@ -78,18 +90,23 @@ class LiveSpan implements Span {
   constructor(
     operation: OperationName,
     attributes: Attributes,
-    parent: LiveSpan | undefined,
+    parent: LiveSpan | Trace | undefined,
     start: number,
     steadyStart: number,
     finished: (span: LiveSpan) => void,
   ) {
     this.operation = operation;
     this.attributes = attributes;
-    this.parent = parent;
+    if (parent instanceof LiveSpan) this.parent = parent;
+    else this.#remote = parent;
     this.trace = parent?.trace ?? hex(16);
     this.start = start;
     this.steadyStart = steadyStart;
     this.#finished = finished;
+  }
+
+  get link(): Trace {
+    return { trace: this.trace, span: this.id };
   }
 
   get definition(): Operation {
@@ -101,6 +118,15 @@ class LiveSpan implements Span {
     let { parent } = this;
     while (parent?.ended && !parent.written) parent = parent.parent;
     return parent;
+  }
+
+  get writtenParentId(): string | undefined {
+    return this.writtenParent?.id ?? this.#outside?.span;
+  }
+
+  /** The work of another program that it is a part of, itself or through its parents. */
+  get #outside(): Trace | undefined {
+    return this.parent ? this.parent.#outside : this.#remote;
   }
 
   set(attributes: Attributes): void {
@@ -125,7 +151,7 @@ export class Record {
   #now: () => number;
   #steady: () => number;
   #maxPieceBytes: number | undefined;
-  #active = new AsyncLocalStorage<LiveSpan>();
+  #active = new AsyncLocalStorage<LiveSpan | Trace>();
   #held: Held[] = [];
   #lost = 0;
   #quick = new QuickWork();
@@ -189,16 +215,18 @@ export class Record {
     if (this.#state === "off") return noSpan;
     const active = options.root ? undefined : (options.parent ?? this.#active.getStore());
     const parent = active instanceof LiveSpan && !active.ended ? active : undefined;
+    const remote = isTrace(active) ? active : undefined;
     const now = this.#now();
     const start = options.start ?? now;
     const span = new LiveSpan(
       operation,
       attributes,
-      parent,
+      parent ?? remote,
       start,
       this.#steady() - (now - start),
       this.#finish,
     );
+    if (options.keep) span.needed = true;
     const { tracked, announced } = span.definition;
     if (tracked) {
       this.#tracked.add(span);
@@ -222,9 +250,46 @@ export class Record {
     return span;
   }
 
-  /** Runs work whose spans and events belong to a span. */
-  run<T>(span: Span, work: () => T): T {
-    return span instanceof LiveSpan ? this.#active.run(span, work) : work();
+  /** Runs work whose spans and events belong to a span, or to work that another program measures. */
+  run<T>(parent: Parent | undefined, work: () => T): T {
+    return parent instanceof LiveSpan || isTrace(parent) ? this.#active.run(parent, work) : work();
+  }
+
+  /** The work of another program that what runs now is a part of. */
+  get remote(): Trace | undefined {
+    const active = this.#active.getStore();
+    return isTrace(active) ? active : undefined;
+  }
+
+  /** What names the work that runs now to another computer. */
+  get link(): Trace | undefined {
+    const active = this.#active.getStore();
+    return this.#state !== "off" && active instanceof LiveSpan ? active.link : undefined;
+  }
+
+  /** Takes work that another program measured, with its times by this computer's clock. */
+  add(
+    operation: OperationName,
+    attributes: Attributes,
+    work: Trace & { parent?: string | undefined; start: number; end: number },
+  ): void {
+    if (this.#state === "off") return;
+    const { trace, span, parent, start, end } = work;
+    this.#add({
+      kind: "span",
+      entry: {
+        trace,
+        span,
+        ...(parent && { parent }),
+        name: operation,
+        kind: operations[operation].kind,
+        start,
+        end,
+        failed: attributes["error.type"] !== undefined,
+      },
+      attributes,
+    });
+    this.#schedule();
   }
 
   /** Measures work from now until it returned, or until its promise settled. */
@@ -251,7 +316,8 @@ export class Record {
 
   /** What the work that runs now, or what it is part of, says of an attribute. */
   inherited<N extends AttributeName>(name: N): Attributes[N] {
-    let span = this.#active.getStore();
+    const active = this.#active.getStore();
+    let span = active instanceof LiveSpan ? active : undefined;
     while (span && span.attributes[name] === undefined) span = span.parent;
     return span?.attributes[name];
   }
@@ -265,7 +331,7 @@ export class Record {
         name,
         time: this.#now(),
         warns: attributes["error.type"] !== undefined,
-        ...(span instanceof LiveSpan && { trace: span.trace, span: span.id }),
+        ...(span instanceof LiveSpan ? span.link : isTrace(span) ? span : undefined),
       },
       attributes,
     });
@@ -352,7 +418,7 @@ export class Record {
       entry: {
         trace: span.trace,
         span: span.id,
-        ...(parent && { parent: parent.id }),
+        ...(span.writtenParentId && { parent: span.writtenParentId }),
         name: operation,
         kind: definition.kind,
         start: span.start,
@@ -512,7 +578,7 @@ export class Record {
         operation: span.operation,
         trace: span.trace,
         span: span.id,
-        parent: span.writtenParent?.id,
+        parent: span.writtenParentId,
         start: span.start,
         attributes: this.#check(span.attributes),
       })),

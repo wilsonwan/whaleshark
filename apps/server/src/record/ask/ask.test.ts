@@ -435,3 +435,73 @@ test.each(["yesterday", "2026-13-40", "99999d"])("since %s is no time", async (s
   await open().close();
   expect(ask("summary", "--since", since).code).toBe(exitCode.usage);
 });
+
+test("what an app led to is shown below it, and a session lists each turn once", async () => {
+  const record = open();
+  const theirs = { trace: "4bf92f3577b34da6a3ce929d0e0e4736", span: "00f067aa0ba902b7" };
+  const start = now;
+  now += 20;
+  const call = record.start(
+    "call",
+    { "whaleshark.method": "sessions.send" },
+    { parent: theirs, keep: true },
+  );
+  const turn = record.start(
+    "invoke_agent",
+    { [genAi.agent]: "fake", [genAi.conversation]: session },
+    { parent: call },
+  );
+  now += 100;
+  call.end();
+  now += 9000;
+  turn.end();
+  const mine = { [genAi.conversation]: session };
+  record.add("app_send", mine, { ...theirs, start, end: start + 1500 });
+  record.add("app_open_session", mine, {
+    trace: theirs.trace,
+    span: "b7ad6b7169203331",
+    start,
+    end: start + 50,
+  });
+  await record.close();
+  const shown = ask("show", theirs.trace).out!;
+  expect(shown.indexOf("app: send a message")).toBeGreaterThan(-1);
+  expect(shown.indexOf("call sessions.send")).toBeGreaterThan(shown.indexOf("app: send a message"));
+  expect(shown).toContain("turn of the test agent");
+  const { work } = json("show", session);
+  expect(work.map((node: { operation: string }) => node.operation)).toEqual([
+    "app_send",
+    "invoke_agent",
+  ]);
+  expect(work[0].children[0]).toMatchObject({ name: "sessions.send", children: [] });
+});
+
+test("parents that go round in a circle do not hold the answer up", async () => {
+  const record = open();
+  const trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+  const [one, two] = ["00f067aa0ba902b7", "b7ad6b7169203331"] as const;
+  const mine = { [genAi.conversation]: session };
+  record.add("app_send", mine, { trace, span: one, parent: two, start: now, end: now + 2000 });
+  record.add("app_send", mine, { trace, span: two, parent: one, start: now, end: now + 2000 });
+  await record.close();
+  now += 5000;
+  for (const id of [one, session, trace]) expect(ask("show", id).code).toBe(0);
+});
+
+test("a device that cannot reach the server is told, but is no reason to look", async () => {
+  const record = open();
+  const trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+  for (let count = 1; count <= 20; count++)
+    record.add(
+      "app_connect",
+      { "error.type": "timeout" },
+      { trace, span: String(count).padStart(16, "0"), start: now, end: now + 30_000 },
+    );
+  await record.close();
+  now += hour;
+  expect(ask("check").code).toBe(0);
+  const { failures, slowest, times } = json("summary");
+  expect(failures).toMatchObject([{ operation: "app_connect", error: "timeout", count: 20 }]);
+  expect(slowest).toEqual([]);
+  expect(times).toEqual([]);
+});

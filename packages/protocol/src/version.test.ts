@@ -31,6 +31,7 @@ describe("compatibility", () => {
       "github-repositories",
       "hub",
       "hub-mcp",
+      "record",
     ]);
   });
 
@@ -58,6 +59,7 @@ describe("compatibility", () => {
       "github-repositories",
       "hub",
       "hub-mcp",
+      "record",
     ]);
   });
 
@@ -103,6 +105,7 @@ describe("compatibility", () => {
       "hub-reach",
       "image-read",
       "session-ports",
+      "record",
     ]);
   });
 

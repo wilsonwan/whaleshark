@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.connection.UploadQueue
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DATA_KIND
@@ -244,6 +245,7 @@ class FakeMachine(
 
     val calls = mutableListOf<Request>()
     var features = emptyList<String>()
+    override val record = AppRecord()
     val dictation = FakeDictation()
     var setupRuns = emptyList<JsonObject>()
     var setupStart: JsonObject? = null

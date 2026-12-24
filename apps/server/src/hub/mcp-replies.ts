@@ -26,6 +26,8 @@ const result = z.custom<Record<string, unknown>>(
 const replySchema = z.discriminatedUnion("is", [
   z.object({
     is: z.literal("servers"),
+    /** Whether a call may carry a `trace`. A hub of an earlier version ends the line on one. */
+    traces: z.boolean().optional().catch(undefined),
     servers: z
       .array(serverSchema)
       .max(maxMcpServers)

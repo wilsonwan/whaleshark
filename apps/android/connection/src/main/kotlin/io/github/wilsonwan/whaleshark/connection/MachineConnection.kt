@@ -1,5 +1,10 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.AppErrors
+import io.github.wilsonwan.whaleshark.protocol.AppRecord
+import io.github.wilsonwan.whaleshark.protocol.AppStep
+import io.github.wilsonwan.whaleshark.protocol.CallException
+import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
@@ -125,6 +130,11 @@ internal constructor(
 
     /** Nothing answered at the addresses, and the hub did not lead there then. */
     @Volatile private var isHubMissed = false
+
+    private val measured = Channel<Unit>(Channel.CONFLATED)
+
+    /** What the app measured on this computer. The server gets it while connected. */
+    val record = AppRecord(parts.now) { measured.trySend(Unit) }
 
     private sealed interface Command {
         data object Connect : Command
@@ -618,11 +628,15 @@ internal constructor(
     ): Outcome {
         val changed = mutableListOf<NeedsPersonReason.HostKeyChanged>()
         isHubMissed = false
-        val outcome = tryAddresses(person, changed, connected)
+        val connecting = Connecting(record)
+        val outcome = tryAddresses(person, changed, connected, connecting)
         if (outcome is Outcome.Ended) isHubMissed = !lead.leads
         val refused = changed.firstOrNull()
-        return if (refused == null || connected.isCompleted) outcome
-        else Outcome.Refused(AttachResult.NeedsPerson(refused))
+        val told =
+            if (refused == null || connected.isCompleted) outcome
+            else Outcome.Refused(AttachResult.NeedsPerson(refused))
+        connecting.end((told as? Outcome.Refused)?.failure?.recorded())
+        return told
     }
 
     private fun addresses() = (listOfNotNull(lastGood) + entry.addresses).distinct()
@@ -631,19 +645,29 @@ internal constructor(
         person: Boolean,
         changed: MutableList<NeedsPersonReason.HostKeyChanged>,
         connected: CompletableDeferred<Connected>,
+        connecting: Connecting,
     ): Outcome {
         isThroughHub = false
+        connecting.enter(AppStep.REACH)
         val all = addresses()
         val unreachable = mutableMapOf<Address, UnreachableKind>()
         val road = directRoad()
         for (address in if (road.awaitHub == null) all else answering(all, unreachable)) {
             val attachment =
                 attachOtherwise?.invoke(address, person)
-                    ?: attacher.attachVerified(named, address, person, { name }, road)
+                    ?: attacher.attachVerified(named, address, person, { name }, road, connecting)
             val target = attachment.key?.let { VerifiedTarget(identity, entry, address, it) }
             when (val result = attachment.result) {
                 is AttachResult.Attached ->
-                    return converse(result, address, target, changed.toList(), connected, false)
+                    return converse(
+                        result,
+                        address,
+                        target,
+                        changed.toList(),
+                        connected,
+                        false,
+                        connecting,
+                    )
                 is AttachResult.Unreachable -> unreachable[address] = result.kind
                 is AttachResult.Failure -> {
                     val reason = (result as? AttachResult.NeedsPerson)?.reason
@@ -657,7 +681,7 @@ internal constructor(
             lead.need(lead.mayLead)
             isHubMissed = !lead.leads
             if (!isHubMissed)
-                goThroughHub(person, connected)?.let {
+                goThroughHub(person, connected, connecting)?.let {
                     return it
                 }
         }
@@ -728,20 +752,31 @@ internal constructor(
     private suspend fun goThroughHub(
         person: Boolean,
         connected: CompletableDeferred<Connected>,
+        connecting: Connecting,
     ): Outcome? {
         val road = Road(lead.client, throughHub = true)
         var refused: Outcome? = null
         isThroughHub = true
         for (address in pinned()) {
             isHubInDoubt = true
-            val attachment = attacher.attachVerified(named, address, person, { name }, road)
+            val attachment =
+                attacher.attachVerified(named, address, person, { name }, road, connecting)
             val target = attachment.key?.let { VerifiedTarget(identity, entry, address, it) }
             val result = attachment.result
             if (result is AttachResult.Unreachable) break
             isHubInDoubt = false
+            connecting.throughHub = true
             when (result) {
                 is AttachResult.Attached ->
-                    return converse(result, address, target, emptyList(), connected, true)
+                    return converse(
+                        result,
+                        address,
+                        target,
+                        emptyList(),
+                        connected,
+                        true,
+                        connecting,
+                    )
                 is AttachResult.Failure -> {
                     val reason = (result as? AttachResult.NeedsPerson)?.reason
                     if (reason !is NeedsPersonReason.HostKeyChanged)
@@ -773,7 +808,9 @@ internal constructor(
         changed: List<NeedsPersonReason.HostKeyChanged>,
         connected: CompletableDeferred<Connected>,
         throughHub: Boolean,
+        connecting: Connecting,
     ): Outcome {
+        connecting.enter(AppStep.HELLO)
         val carrier = attached.carrier
         val session = ProtocolSession(carrier, { name }, parts.appVersion, visuals = parts.visuals)
         try {
@@ -783,12 +820,23 @@ internal constructor(
                     reader?.join()
                     reader = scope.launch { session.read(mutableEvents, mutableOutput) }
                 }
-                val open = withTimeoutOrNull(attached.timeLeft) { session.start(directory) }
+                var answered = false
+                val open =
+                    withTimeoutOrNull(attached.timeLeft) {
+                        session.start(directory, connecting::stepDone).also { answered = true }
+                    }
                 val outcome =
                     if (open == null) {
                         session.end(SessionEnd.Ended(parts.limits.unansweredMessage(name)))
                         val end = session.awaitEnd()
                         note(address, end.classification())
+                        connecting.fail(
+                            when {
+                                end is SessionEnd.Incompatible -> AppErrors.INCOMPATIBLE
+                                answered -> AppErrors.CONNECTION_FAILED
+                                else -> AppErrors.TIMEOUT
+                            }
+                        )
                         when (end) {
                             is SessionEnd.Incompatible -> Outcome.Ended(end, lasted = false, target)
                             else -> Outcome.Refused(AttachResult.Failed(end.message))
@@ -800,6 +848,8 @@ internal constructor(
                         if (parts.phoneName != null && Phones.NAMES in open.features)
                             launch { session.introduce(parts.phoneName, publicKey()) }
                         note(address, "connected")
+                        connecting.end()
+                        if (AppRecord.FEATURE in open.features) launch { handOver(session) }
                         connected.complete(
                             Connected(
                                 session,
@@ -824,6 +874,21 @@ internal constructor(
             session.end(SessionEnd.Ended(cutMessage("The connection to $name was closed.")))
             carrier.close()
             withContext(NonCancellable) { carrier.awaitEnd() }
+        }
+    }
+
+    private suspend fun handOver(session: ProtocolSession) {
+        for (ended in measured) record.handOver { call ->
+            try {
+                session.call(call.method.name, call.params)
+                true
+            } catch (e: CallException) {
+                e.failure is CallFailure.Server || e.failure is CallFailure.Unreadable
+            } catch (_: NotConnectedException) {
+                false
+            } catch (_: ConnectionEndedException) {
+                false
+            }
         }
     }
 

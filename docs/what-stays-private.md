@@ -32,6 +32,11 @@ your own computers.
 The server keeps a record of what it did and how long that took, so that you can find out why
 something was slow or failed. It is on by default because it never leaves the computer.
 
+The apps add what you waited for there: how long opening a session, sending a message and connecting
+took, and whether it worked. An app gives that only to the computer it was about. What it could not
+give yet, such as a connection that failed, waits in the memory of the app, at most 100 entries, and
+is gone when the app closes.
+
 - **Where:** in the folder `~/.whaleshark/record` on the computer with the server. Only your user can
   read it.
 - **What is in it:** times, sizes, counts, outcomes and error codes, the agent, the model, the kind of

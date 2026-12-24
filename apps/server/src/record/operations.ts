@@ -69,6 +69,11 @@ export const operations = {
     counted: "whaleshark.git.command",
   },
   mcp: { kind: kind.client, named: genAi.mcpMethod, slowMs: 1000, counted: genAi.mcpMethod },
+  /** What an app measured and handed over: from the act of the person until the app showed it. */
+  app_open_session: { kind: kind.client, slowMs: 0 },
+  app_send: { kind: kind.client, slowMs: 0 },
+  app_connect: { kind: kind.client, slowMs: 0 },
+  app_step: { kind: kind.client, named: "whaleshark.app.step", slowMs: 0 },
   event_loop_stall: { kind: kind.internal, slowMs: 0 },
 } as const satisfies Record<string, Operation>;
 

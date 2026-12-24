@@ -223,3 +223,31 @@ test("nothing is kept or written while it is off", async () => {
   await record.close();
   expect(readdirSync(dataDir)).toEqual([]);
 });
+
+test("work that another program measures is a parent, also through a part that was not written", async () => {
+  const record = open();
+  const theirs = { trace: "4bf92f3577b34da6a3ce929d0e0e4736", span: "00f067aa0ba902b7" };
+  const kept = record.start("call", {}, { parent: theirs, keep: true });
+  kept.end();
+  const quick = record.start("call", {}, { parent: theirs });
+  record.run(quick, () => {
+    const slow = record.start("git", {});
+    expect(record.link).toEqual(quick.link);
+    quick.end();
+    now += 1000;
+    slow.end();
+  });
+  record.run(theirs, () => {
+    expect(record.remote).toEqual(theirs);
+    expect(record.link).toBeUndefined();
+    const span = record.start("mcp", {});
+    now += 2000;
+    span.end();
+  });
+  await record.close();
+  expect(readSpans(folder).map(({ name, trace, parent }) => [name, trace, parent])).toEqual([
+    ["call", theirs.trace, theirs.span],
+    ["git", theirs.trace, theirs.span],
+    ["mcp", theirs.trace, theirs.span],
+  ]);
+});

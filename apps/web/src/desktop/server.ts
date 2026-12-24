@@ -78,6 +78,8 @@ export interface RequestOptions {
     from 30 seconds to 10 minutes. 30 seconds when missing or out of that range.
   */
   timeoutMs?: number;
+  /** The work this request is a part of, as a `traceparent`. */
+  trace?: string;
 }
 
 export type InstallResult = ({ ok: true; message?: string } | { ok: false; message: string }) & {

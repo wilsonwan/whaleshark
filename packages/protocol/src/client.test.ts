@@ -95,6 +95,7 @@ describe("client connection", () => {
           "github-repositories",
           "hub",
           "hub-mcp",
+          "record",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

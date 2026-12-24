@@ -4,6 +4,7 @@ import { forgeSignInEvents, forgeSignInMethods } from "./forge-sign-in.ts";
 import { gitHubRepositoryMethods } from "./github-repositories.ts";
 import { imageMethods } from "./images.ts";
 import { portMethods } from "./ports.ts";
+import { recordMethods } from "./record.ts";
 import { linkMethods } from "./links.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
@@ -369,6 +370,7 @@ export const methods = {
   ...linkMethods,
   ...imageMethods,
   ...portMethods,
+  ...recordMethods,
   ...forgeMethods,
   ...forgeSignInMethods,
   ...gitHubRepositoryMethods,

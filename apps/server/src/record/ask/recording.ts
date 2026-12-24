@@ -229,6 +229,7 @@ export function readRecording(dataDir: string, uid: number): Recording | undefin
 
   const found = [...spans.values()].sort((a, b) => a.start - b.start);
   events.sort((a, b) => a.time - b.time);
+  dropLoops(found);
   tellWhenCutOffWasSeen(found, events);
   tellSleep(found, events);
   const oldest = [found[0]?.start, events[0]?.time].filter((time) => time !== undefined);
@@ -238,6 +239,21 @@ export function readRecording(dataDir: string, uid: number): Recording | undefin
     from: oldest.length ? Math.min(...oldest) : undefined,
     skipped,
   };
+}
+
+/** Another program can name any parent, also one that is a part of the work itself. */
+export function dropLoops(spans: readonly RecordedSpan[]) {
+  const byId = new Map(spans.map((span) => [span.id, span]));
+  for (const span of spans) {
+    const passed = new Set([span.id]);
+    for (let up = span.parent; up !== undefined; up = byId.get(up)?.parent) {
+      if (passed.has(up)) {
+        span.parent = undefined;
+        break;
+      }
+      passed.add(up);
+    }
+  }
 }
 
 function tellWhenCutOffWasSeen(spans: readonly FoundSpan[], events: readonly RecordedEvent[]) {

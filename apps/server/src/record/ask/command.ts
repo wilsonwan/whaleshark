@@ -53,6 +53,8 @@ Examples:
   record export --since 3h --out what-happened.jsonl
 
 What the words mean:
+  app: ...                    Measured by the app on another device, which hands it over. What the
+                              app led to on this computer is shown below it.
   usually, slow end           Half of the times were shorter. 19 of 20 times were shorter.
   cut_off                     The server ended before this ended: it was killed or it crashed.
   tool_failed                 The agent's own command or edit failed, such as tests that fail.
@@ -68,6 +70,8 @@ Exit codes:
 JSON: "format" is ${jsonFormat} as long as no field goes away or changes its meaning. "complete" is false
 when the record begins only after "since". "found" of check says the same as its exit code, and
 "why" is null for a failure that is not worth a look. "id" is what show takes.
+
+Work that went through the hub has the same "trace" on both computers. show takes it on each.
 
 This does not say whether the server runs now: ask "status" in place of "record" for that.
 

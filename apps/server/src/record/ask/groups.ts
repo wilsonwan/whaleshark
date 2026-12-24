@@ -35,7 +35,15 @@ const lengthIsTheWorks: ReadonlySet<OperationName> = new Set([
   "agent_process",
 ]);
 
-export const isTimed = ({ operation }: RecordedSpan) => !lengthIsTheWorks.has(operation);
+const reachesTheServer: ReadonlySet<Subject["operation"]> = new Set(["app_connect", "app_step"]);
+
+/** Whether an app tried to reach the server. It fails whenever the device is away or offline. */
+export const isConnecting = ({ operation }: Pick<Subject, "operation">) =>
+  reachesTheServer.has(operation);
+
+export const isTimed = (span: RecordedSpan) =>
+  !lengthIsTheWorks.has(span.operation) &&
+  !(isConnecting(span) && span.attributes["error.type"] !== undefined);
 
 export interface Timing {
   subject: Subject;

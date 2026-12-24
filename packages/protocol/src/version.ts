@@ -5,6 +5,7 @@ import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
+import { recordFeature } from "./record.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 
 /**
@@ -42,6 +43,7 @@ export const supportedFeatures: readonly string[] = [
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,
+  recordFeature,
 ];
 
 /**
@@ -86,6 +88,8 @@ export const androidAppName = "whaleshark-android";
  * `image-read`: it gives images of messages, files and changes with `images.read`.
  * `session-ports`: it lists the ports of a session's programs with `ports.list`, and a stream reaches
  * programs that listen on `::1` only.
+ * `record`: it takes what an app measured with `record.add`, and gives its record with
+ * `record.export`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -119,6 +123,7 @@ export const serverFeatures: readonly string[] = [
   hubReachFeature,
   imageReadFeature,
   sessionPortsFeature,
+  recordFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

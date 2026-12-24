@@ -4,6 +4,7 @@ import { HttpTransport, type HttpOptions } from "./http-transport.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
 import { genAi } from "../record/genai.ts";
 import { known, record, type Attributes, type Span } from "../record/index.ts";
+import { runningTurn } from "../record/turns.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   LinkBuffers,
@@ -264,11 +265,13 @@ export class RelayLink {
       const releaseId = this.#buffers.hold(Buffer.byteLength(JSON.stringify(id)), false);
       if (!releaseId) return refuse(res, id, badLink);
       const stream = this.#stream(res);
+      const { about } = this.#options;
+      const parent = runningTurn(about?.[genAi.conversation]) ?? record.remote;
       const request: Request = {
         span: record.start(
           "mcp",
-          { ...this.#options.about, [genAi.mcpMethod]: known(genAi.mcpMethod, method) },
-          { root: true },
+          { ...about, [genAi.mcpMethod]: known(genAi.mcpMethod, method) },
+          parent ? { parent } : { root: true },
         ),
         method: method === "initialize" || method === "tools/list" ? method : "other",
         progress: message.progress === undefined ? undefined : key(message.progress),
@@ -293,7 +296,11 @@ export class RelayLink {
     } else if (message.method === "notifications/cancelled") {
       if (this.#cancel(this.#client, message)) return res.writeHead(202).end();
     }
-    if (!this.#write(compact, message.kind === "request" ? message.id : undefined, res, replyTo)) {
+    const span = message.kind === "request" ? this.#client.get(message.id)?.span : undefined;
+    const isWritten = record.run(span, () =>
+      this.#write(compact, message.kind === "request" ? message.id : undefined, res, replyTo),
+    );
+    if (!isWritten) {
       if (!res.headersSent) res.writeHead(503).end();
       return;
     }

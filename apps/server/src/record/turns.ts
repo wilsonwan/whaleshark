@@ -64,11 +64,18 @@ function outcomeOf(content: Readonly<Record<string, unknown>>): Outcome | undefi
     : undefined;
 }
 
+const runningTurns = new Map<string, Span>();
+
+/** The turn that runs in a session now. */
+export const runningTurn = (session: string | null | undefined) =>
+  session ? runningTurns.get(session) : undefined;
+
 const tokenTotals = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 });
 
 /** Follows one turn through the events that every agent's adapter reports. */
 export class TurnRecord {
   readonly span: Span;
+  readonly #session: string;
   #of: Attributes;
   #start = record.steady();
   #waits = new Map<string, Span>();
@@ -83,6 +90,7 @@ export class TurnRecord {
   #ended = false;
 
   constructor(options: TurnOptions, parent?: Span) {
+    this.#session = options.session;
     this.#of = {
       [genAi.conversation]: options.session,
       [genAi.agent]: known(genAi.agent, options.agent),
@@ -99,6 +107,7 @@ export class TurnRecord {
       },
       { parent },
     );
+    runningTurns.set(this.#session, this.span);
   }
 
   /** Measures one step on the way to the agent's answer. */
@@ -187,6 +196,7 @@ export class TurnRecord {
   end(outcome: Outcome, error?: Attributes["error.type"]): void {
     if (this.#ended) return;
     this.#ended = true;
+    if (runningTurns.get(this.#session) === this.span) runningTurns.delete(this.#session);
     for (const request of this.#waits.keys()) this.answered(request, "cancelled");
     for (const { span, waited, kind } of this.#tools.values())
       span.end({

@@ -3,7 +3,7 @@ import { genAi } from "../genai.ts";
 import { otherModel } from "../models.ts";
 import { eventNames, operations, type EventName, type OperationName } from "../operations.ts";
 import type { Range } from "./groups.ts";
-import type { RecordedEvent, RecordedSpan, Recording } from "./recording.ts";
+import { dropLoops, type RecordedEvent, type RecordedSpan, type Recording } from "./recording.ts";
 
 const about =
   "What a Whaleshark server did, how long it took and what failed. It has no messages, commands, names, paths or texts of errors. Read it before you pass it on.";
@@ -148,18 +148,4 @@ export function readShared(text: string): Recording | undefined {
   }
   dropLoops(spans);
   return { spans, events, from: timeIn(first.from), skipped };
-}
-
-function dropLoops(spans: readonly RecordedSpan[]) {
-  const byId = new Map(spans.map((span) => [span.id, span]));
-  for (const span of spans) {
-    const passed = new Set([span.id]);
-    for (let up = span.parent; up !== undefined; up = byId.get(up)?.parent) {
-      if (passed.has(up)) {
-        span.parent = undefined;
-        break;
-      }
-      passed.add(up);
-    }
-  }
 }

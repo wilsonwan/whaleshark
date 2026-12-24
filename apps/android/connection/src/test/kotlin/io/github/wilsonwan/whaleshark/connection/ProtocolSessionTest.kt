@@ -61,6 +61,7 @@ class ProtocolSessionTest {
                     "hub",
                     "hub-mcp",
                     "hub-reach",
+                    "record",
                 ),
                 (server.received.first() as Hello).features,
             )
