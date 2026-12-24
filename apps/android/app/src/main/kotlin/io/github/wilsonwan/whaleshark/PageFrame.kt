@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PointF
+import android.graphics.Rect
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Handler
@@ -22,7 +23,11 @@ import androidx.core.view.isEmpty
 import java.io.ByteArrayInputStream
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 private val headers =
     mapOf(
@@ -308,6 +313,18 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
      */
     fun ask(script: String, answered: (String) -> Unit) {
         view?.evaluateJavascript(script) { answered(it) }
+    }
+
+    /** Returns once Android has drawn this where it can be seen. */
+    suspend fun awaitDrawn() {
+        val part = Rect()
+        while (!isAttachedToWindow || !getGlobalVisibleRect(part)) delay(100.milliseconds)
+        suspendCancellableCoroutine { waiting ->
+            viewTreeObserver.registerFrameCommitCallback {
+                if (waiting.isActive) waiting.resume(Unit)
+            }
+            rootView.invalidate()
+        }
     }
 
     /** Ends the process that draws the page, along with every other page it draws. */

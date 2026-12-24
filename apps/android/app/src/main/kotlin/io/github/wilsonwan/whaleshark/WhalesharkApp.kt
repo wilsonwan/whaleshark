@@ -121,6 +121,10 @@ open class WhalesharkApp : Application() {
     private val visible = MutableStateFlow(false)
     internal val drawing by lazy { PageDrawing(this, visible, { lock.locked }, ::visualZoom) }
 
+    private val visualNotes by lazy {
+        VisualNotes({ noBackupFilesDir }, scope, end = ::processEnd)
+    }
+
     /** What a visual in a message has. */
     private fun visualZoom(): Int {
         val phone = Density(this)
@@ -197,6 +201,7 @@ open class WhalesharkApp : Application() {
                 sessions.mcp.signIn.leaveBrowser = { comeToFront() }
                 sessions.closing = { updates.install?.closing == true }
                 sessions.drawing = { drawing.busy }
+                sessions.visualNotes = visualNotes
                 sessions.drawSvg = { svg, room -> drawing.draw(svg, room) }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
                 sessions.dictationEngine = { voice.engine(shell.computer(connection.entry.id)) }

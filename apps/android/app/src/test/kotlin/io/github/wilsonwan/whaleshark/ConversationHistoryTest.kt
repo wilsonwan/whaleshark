@@ -42,6 +42,7 @@ import org.robolectric.annotation.GraphicsMode
 abstract class ConversationFixture {
     @get:Rule val compose = ConversationClock.rule()
     internal lateinit var sessions: MachineSessions
+    internal var visualNotes: VisualNotes? = null
     internal lateinit var focusManager: FocusManager
     internal val visible = mutableStateOf(true)
     internal val openedSessions = mutableListOf<String>()
@@ -82,6 +83,7 @@ abstract class ConversationFixture {
                 StandardTestDispatcher(testScheduler),
                 clock = testScheduler.timeSource,
             )
+        sessions.visualNotes = visualNotes
         sessions.selected.value = "s"
         testScheduler.runCurrent()
         val activity = compose.activity

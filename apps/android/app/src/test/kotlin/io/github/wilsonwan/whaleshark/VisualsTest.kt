@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+import android.app.ApplicationExitInfo.REASON_CRASH_NATIVE
 import android.webkit.WebView
 import androidx.activity.ComponentDialog
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,6 +23,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 private const val FAILED = "This visual did not load."
+private const val STOPPED = "This visual stopped the app last time."
 
 @Config(shadows = [ConversationClock::class, PageCalls::class])
 class VisualsTest : ConversationFixture() {
@@ -374,6 +377,102 @@ class VisualsTest : ConversationFixture() {
             tap("visual-again")
             shows()
         }
+    }
+
+    private fun TestScope.notes(end: ProcessEnd? = null) =
+        VisualNotes(
+            { compose.activity.noBackupFilesDir },
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            main = { it.run() },
+            end = { _, _ -> end },
+        )
+
+    private fun chart(version: Long = 1) = VisualKey("s", "chart", version)
+
+    private suspend fun TestScope.startAfterACrash(): FakeMachine {
+        notes().appears(chart())
+        visualNotes = notes(ProcessEnd(REASON_CRASH_NATIVE, IMPORTANCE_FOREGROUND))
+        return start()
+    }
+
+    @Test
+    fun aVisualThatStoppedTheAppWaitsForShowAndTheRestWorks() = runTest {
+        val fake = startAfterACrash()
+        text(STOPPED).assertIsDisplayed()
+        shows(0)
+        fake.showPage("s", "other", "Other", "two")
+        rest()
+        assertEquals("two", views().single().html())
+        fake.drop()
+        rest()
+        fake.connect()
+        rest()
+        text(STOPPED).assertIsDisplayed()
+        tag("visual-again").assertTextEquals("Show")
+        tap("visual-again")
+        shows(2)
+        text(STOPPED).assertDoesNotExist()
+        rest(1000)
+        assertFalse(notes().stopped(chart()))
+    }
+
+    @Test
+    fun aVisualThatStoppedTheAppWaitsInFullScreenToo() = runTest {
+        startAfterACrash()
+        tap("visual-full-chart")
+        val inFull = hasAnyAncestor(hasTestTag("visual-screen"))
+        compose.onNode(hasTestTag("visual-again") and inFull).performClick()
+        rest(600)
+        shows()
+    }
+
+    @Test
+    fun aNewerVersionOfAVisualThatStoppedTheAppShows() = runTest {
+        val fake = startAfterACrash()
+        fake.showPage("s", "chart", "Newer", "two")
+        rest()
+        assertEquals("two", views().single().html())
+        rest(1000)
+        assertTrue(notes().stopped(chart()))
+        assertFalse(notes().stopped(chart(2)))
+    }
+
+    private fun noted() = compose.activity.noBackupFilesDir.resolve("visual-notes").exists()
+
+    @Test
+    fun aVisualIsNotedUntilItIsDrawnAndWhenItMoves() = runTest {
+        visualNotes = notes()
+        PageCalls.finishes = false
+        PageCalls.contentHeight = 0
+        start()
+        rest(1000)
+        assertTrue(noted())
+        val view = views().single()
+        view.calls.height = 300
+        compose.runOnIdle { shadowOf(view).webViewClient.onPageFinished(view, view.url) }
+        rest(1000)
+        assertFalse(noted())
+        tag("visual-full-chart").performClick()
+        settle()
+        assertTrue(noted())
+        rest(1000)
+        assertFalse(noted())
+    }
+
+    @Test
+    fun aVisualThatNobodySeesIsNotNoted() = runTest {
+        visualNotes = notes()
+        PageCalls.finishes = false
+        PageCalls.contentHeight = 0
+        start()
+        assertTrue(noted())
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        rest()
+        assertFalse(noted())
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        rest()
+        assertTrue(noted())
     }
 
     @Test
