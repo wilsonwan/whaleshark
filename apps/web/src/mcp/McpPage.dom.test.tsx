@@ -481,6 +481,31 @@ test("failed directory sync can be retried on the same connection", async () => 
   source.close();
 });
 
+test("a server typed so far is still there after Escape, until it is saved or discarded", async () => {
+  await mount();
+  click("Add a server");
+  expect(screen.queryByRole("button", { name: "Discard draft" })).toBeNull();
+  type("Server name", "heron");
+  type("Command", "/bin/sample");
+  click("Add argument");
+  type("Argument 1", "--nest");
+  fireEvent.keyDown(input("Command"), { key: "Escape" });
+  await closed();
+  click("Add a server");
+  expect(input("Server name").value).toBe("heron");
+  expect(input("Argument 1").value).toBe("--nest");
+  click("Discard draft");
+  expect(input("Server name").value).toBe("");
+  expect(screen.queryByLabelText("Argument 1")).toBeNull();
+  type("Server name", "heron");
+  type("Command", "/bin/sample");
+  click("Review");
+  click("Confirm and save");
+  await closed();
+  click("Add a server");
+  expect(input("Server name").value).toBe("");
+});
+
 test("classification clears the editor and a pending Add survives closing the dialog", async () => {
   const { change } = await mount();
   const pending = deferred<Outcome<void>>();

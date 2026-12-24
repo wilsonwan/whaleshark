@@ -29,6 +29,7 @@ export function WordListPage() {
   const selected = projects.find((project) => project.id === chosen);
   const project = selected && directory.forMachine ? splitId(selected.id)?.id : selected?.id;
   const selectId = useId();
+  const [action, setAction] = useState<TermAction | null>(null);
   return (
     <SettingsPageBody>
       {source.sample && (
@@ -56,8 +57,8 @@ export function WordListPage() {
           <Terms
             key={selected?.id ?? ""}
             project={project ?? null}
-            name={selected?.name ?? "your words"}
-            selectId={selectId}
+            action={action}
+            setAction={setAction}
             list={
               <Select
                 id={selectId}
@@ -74,19 +75,29 @@ export function WordListPage() {
           />
         </SettingsGroup>
       )}
+      {action && (
+        <TermDialog
+          action={action}
+          close={() => setAction((current) => (current === action ? null : current))}
+          name={selected?.name ?? "your words"}
+          project={project ?? null}
+          refresh={() => source.wordList(project ?? null).refresh()}
+          selectId={selectId}
+        />
+      )}
     </SettingsPageBody>
   );
 }
 
 function Terms({
   project,
-  name,
-  selectId,
+  action,
+  setAction,
   list: choice,
 }: {
   project: string | null;
-  name: string;
-  selectId: string;
+  action: TermAction | null;
+  setAction: (action: TermAction) => void;
   /** The choice of the list. */
   list: ReactNode;
 }) {
@@ -95,7 +106,6 @@ function Terms({
   const result = useSyncExternalStore(list.subscribe, list.snapshot, list.snapshot);
   const { failure, finish } = useTermWrite(project);
   const [filter, setFilter] = useState("");
-  const [action, setAction] = useState<TermAction | null>(null);
 
   const terms = result?.ok ? result.value.terms : undefined;
   const count = terms?.length ?? 0;
@@ -157,16 +167,6 @@ function Terms({
         </div>
       ) : (
         <Words terms={result.value.terms} filter={filter.toLowerCase()} show={setAction} />
-      )}
-      {action && (
-        <TermDialog
-          action={action}
-          close={() => setAction((current) => (current === action ? null : current))}
-          name={name}
-          project={project}
-          refresh={list.refresh}
-          selectId={selectId}
-        />
       )}
     </>
   );

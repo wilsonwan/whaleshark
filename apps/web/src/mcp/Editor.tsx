@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { hubMcpPrefix, maxHubMcpName, type McpServer } from "@whaleshark/protocol";
+import { useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { SegmentedControl } from "../ui/SegmentedControl";
@@ -10,6 +11,7 @@ import type { HubAdd, HubPlace } from "./place";
 import { check, draft, type Draft } from "./draft";
 import { Review, headerRules } from "./Review";
 import type { Change } from "./source";
+import { forgetUnfinishedServer, keepUnfinishedServer, unfinishedServer } from "./unfinished";
 
 export function Editor({
   initial,
@@ -25,7 +27,11 @@ export function Editor({
   send: (action: Change | HubAdd) => void;
   busy: boolean;
 }) {
-  const [d, set] = useState(() => initial ?? draft(old));
+  const source = useSource();
+  const isBlankAtFirst = !initial && !old;
+  const [d, set] = useState(
+    () => initial ?? ((isBlankAtFirst && unfinishedServer(source)) || draft(old)),
+  );
   const [errors, show] = useState<Record<string, string>>({});
   const [review, preview] = useState<ReturnType<typeof check>["review"]>();
   const back = useRef<HTMLButtonElement>(null);
@@ -39,7 +45,9 @@ export function Editor({
   const hub = (chosenPlace ?? (http ? "hub" : "here")) === "hub" ? place?.hub : undefined;
   const given = hub ? { ...d, enabled: true } : d;
   function edit(patch: Partial<Draft>) {
-    set({ ...d, ...patch });
+    const next = { ...d, ...patch };
+    set(next);
+    if (isBlankAtFirst) keepUnfinishedServer(source, next);
     show({});
     preview(undefined);
   }
@@ -291,18 +299,31 @@ export function Editor({
             </p>
           ),
       )}
-      <Button
-        variant="primary"
-        onClick={() => {
-          const { errors, review } = check(given, old);
-          if (hub && d.name.length > maxHubMcpName)
-            errors.name = `Use at most ${maxHubMcpName} characters on the hub.`;
-          show(errors);
-          preview(errors.name === undefined ? review : undefined);
-        }}
-      >
-        Review
-      </Button>
+      <div className="flex flex-col gap-2">
+        <Button
+          variant="primary"
+          onClick={() => {
+            const { errors, review } = check(given, old);
+            if (hub && d.name.length > maxHubMcpName)
+              errors.name = `Use at most ${maxHubMcpName} characters on the hub.`;
+            show(errors);
+            preview(errors.name === undefined ? review : undefined);
+          }}
+        >
+          Review
+        </Button>
+        {isBlankAtFirst && JSON.stringify(d) !== JSON.stringify(draft()) && (
+          <Button
+            onClick={() => {
+              set(draft());
+              show({});
+              forgetUnfinishedServer(source);
+            }}
+          >
+            Discard draft
+          </Button>
+        )}
+      </div>
     </>
   );
 }

@@ -907,6 +907,20 @@ describe("Word list page", () => {
     expect(screen.getByText("🐋".repeat(300))).toBeTruthy();
   });
 
+  test("a word that is being typed stays while the connection is gone, and can be saved afterwards", async () => {
+    const { user, dictation } = await page();
+    await user.click(button("Add a word"));
+    change("Word", "Heron");
+    act(() => dictation.setUnavailable("not-connected"));
+    expect(screen.queryByLabelText("Search words")).toBeNull();
+    expect(input("Word").value).toBe("Heron");
+    act(() => dictation.setUnavailable(null));
+    const add = vi.spyOn(dictation, "addTerm");
+    await user.click(button("Save"));
+    expect(add).toHaveBeenCalledExactlyOnceWith({ project: null, term: "Heron", heardAs: [] });
+    await waitFor(() => expect(screen.queryByLabelText("Word")).toBeNull());
+  });
+
   test("Projects opens the chosen machine's list using the server id", async () => {
     const workspace = createWorkspace({});
     const { user } = renderApp({ workspace });
