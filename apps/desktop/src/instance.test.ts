@@ -3,7 +3,7 @@ import { realpathSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { instanceFor, startInstance } from "./instance";
+import { instanceFor, startInstance, takeOverSwitch } from "./instance";
 import { linux } from "./platform";
 import { startedAgain, windowOptions } from "./window";
 
@@ -36,7 +36,7 @@ function fakeApp() {
   const app = {
     commandLine: {
       appendSwitch: vi.fn(),
-      hasSwitch: () => false,
+      hasSwitch: (_name?: string) => false,
       getSwitchValue: () => "/override",
     },
     getPath: () => "/config",
@@ -86,3 +86,14 @@ test.each(["/home/.whaleshark", "/home/ws"])(
     expect(window.restore).toHaveBeenCalledBefore(window.focus);
   },
 );
+
+test("a start that takes over asks again until the running app has ended", () => {
+  const { app, start } = fakeApp();
+  app.requestSingleInstanceLock.mockReturnValueOnce(false).mockReturnValueOnce(false);
+  expect(start).toThrow("exit 0");
+  app.requestSingleInstanceLock.mockClear();
+  app.commandLine.hasSwitch = (name?: string) => name === takeOverSwitch;
+  start();
+  expect(app.requestSingleInstanceLock).toHaveBeenCalledTimes(2);
+  expect(app.on).toHaveBeenCalledOnce();
+});

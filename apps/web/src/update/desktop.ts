@@ -20,6 +20,7 @@ export const failures = {
   checksum: "The download did not match the release's signed checksum. Nothing was changed.",
   exists: "There is already a file with this version's name beside Whaleshark.",
   download: "Could not finish the update. Nothing was changed.",
+  start: "The new version did not start. Whaleshark goes on with this one.",
 };
 
 export interface UpdateState {
@@ -128,8 +129,7 @@ function valid(value: unknown, linux: boolean, running: string): value is Update
     if (!newer(name, running) || !nonnegative(offerId) || !offerId) return false;
     if (kind === "available") return true;
     if (!canDownload) return false;
-    if (kind === "failed")
-      return reason === "checksum" || reason === "exists" || reason === "download";
+    if (kind === "failed") return ["checksum", "exists", "download", "start"].includes(reason!);
     return kind === "waiting" || kind === "downloading" || kind === "verifying" || kind === "ready";
   }
   if (name !== undefined || offerId !== undefined) return false;

@@ -8,6 +8,8 @@ import { releaseNotes } from "./update/notes";
 import { Requests } from "./update/requests";
 import { Updates } from "./update/controller";
 import { UpdateStore } from "./update/store";
+import { forgetKept, NotStarted } from "./update/images";
+import { ownArguments, Successor } from "./restart";
 import { updateBridge } from "./update/bridge";
 import { Forwards } from "./browser/forwards";
 import { registerPageScheme } from "./page-view";
@@ -80,13 +82,18 @@ import {
   installPermissions,
   windowOptions,
   guardNavigation,
+  placeSwitch,
+  readPlace,
+  restoreState,
   showWindow,
   startedAgain,
+  windowPlace,
 } from "./window";
 import { restartDevExitCode } from "./window-channels";
 import { installWindowControls, reportScreenLock } from "./window-controls";
 
 registerPageScheme();
+const quitLimitMs = 10_000;
 const smoke = process.argv.includes("--smoke");
 if (smoke) app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 const platform = platformFor(
@@ -151,10 +158,22 @@ const windows =
       )
     : undefined;
 const mainWindow = () => BrowserWindow.getAllWindows()[0];
+const successor = new Successor(process.argv, process.env);
+const appImage =
+  app.isPackaged && platform.name === "linux" ? process.env.APPIMAGE || undefined : undefined;
+async function replaceWith(image: string) {
+  const window = mainWindow();
+  if (!window) throw new Error("The app has no window");
+  await successor.start(image, windowPlace(window));
+  setTimeout(() => app.exit(0), quitLimitMs);
+  app.quit();
+}
 const sandboxOff = startInstance(
   app,
   instance,
-  (args) => startedAgain(mainWindow(), args),
+  (args) => {
+    if (!successor.sees(args)) startedAgain(mainWindow(), args);
+  },
   (code) => process.exit(code),
   platform,
   app.isPackaged,
@@ -236,7 +255,12 @@ const updater =
         current.image?.path === copy.image?.path
       );
     },
-    restart: (execPath, token) => {
+    restart: async (execPath, token) => {
+      if (copy.platform === "linux")
+        return replaceWith(execPath).catch((error: unknown) => {
+          log(`The new version did not start: ${String(error)}`);
+          throw new NotStarted();
+        });
       app.relaunch({ execPath, args: token ? ["--update-token=" + token] : [] });
       app.quit();
     },
@@ -360,8 +384,16 @@ function fail(reason: unknown) {
   if (smoke) noteEnd(app.getPath("userData"), `The check failed: ${String(reason)}`);
   app.exit(1);
 }
+function keepNewVersion(image: string) {
+  try {
+    forgetKept(image, process.getuid!());
+  } catch (error) {
+    log(`Could not remove the version before: ${String(error)}`);
+  }
+}
 async function openWindow() {
   await prepared;
+  const place = readPlace(app.commandLine.getSwitchValue(placeSwitch));
   const workArea = screen.getPrimaryDisplay().workAreaSize;
   const window = new BrowserWindow(
     windowOptions(
@@ -383,8 +415,10 @@ async function openWindow() {
       },
       linuxIcon,
       startsHidden,
+      place?.bounds,
     ),
   );
+  if (place) restoreState(window, place.state);
   background?.attach(window);
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
@@ -396,8 +430,17 @@ async function openWindow() {
       app.exit(restartDevExitCode);
       return;
     }
-    const args = process.argv.slice(1).filter((arg) => arg !== `--${backgroundSwitch}`);
-    app.relaunch({ args, ...(copy?.image && { execPath: copy.image.path }) });
+    if (appImage) {
+      replaceWith(appImage).catch((error: unknown) => {
+        log(`Whaleshark could not restart: ${String(error)}`);
+        dialog.showErrorBox(
+          "Whaleshark could not restart",
+          "It goes on as it is. Close it and open it again.",
+        );
+      });
+      return;
+    }
+    app.relaunch({ args: ownArguments(process.argv) });
     app.quit();
   });
   installNotifications(ipcMain, window, {
@@ -510,7 +553,8 @@ async function openWindow() {
     guardNavigation(window.webContents);
     installPermissions(window.webContents, pathToFileURL(file).href);
     await window.loadFile(file);
-    await updater?.loaded(refresh);
+    const settled = (await updater?.loaded(refresh)) ?? true;
+    if (appImage && settled) keepNewVersion(appImage);
   }
 }
 app.whenReady().then(openWindow).catch(fail);

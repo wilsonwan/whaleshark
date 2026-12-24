@@ -237,7 +237,7 @@ export async function applyWindows(
     if (verifyInventorySync(install.payload(version), version, install.key) !== inventory)
       throw new Mismatch();
     recorded(destination);
-    actions.restart(inside(install.payload(version), "Whaleshark.exe"), token);
+    await actions.restart(inside(install.payload(version), "Whaleshark.exe"), token);
   } catch (error) {
     function removeEmptyStage() {
       try {

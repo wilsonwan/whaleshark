@@ -30,13 +30,30 @@ function sameFile(a: string, b: string) {
   return existsSync(b) && readFileSync(a).equals(readFileSync(b));
 }
 
+function markedKeys(lines: string[]) {
+  const start = lines.indexOf("[Desktop Entry]");
+  const group = lines.slice(start + 1);
+  const end = group.findIndex((line) => line.startsWith("["));
+  const keys = group.slice(0, end === -1 ? undefined : end);
+  return start !== -1 && keys.includes(marker) ? keys : undefined;
+}
+
+/** Gives the new path to a copy of the entry that a desktop made to start the app at login. */
+function refreshAtLogin(path: string, program: string) {
+  if (!existsSync(path)) return;
+  const text = readBounded(path, 64 * 1024);
+  if (!markedKeys(text.split(/\r?\n/))) return;
+  const next = text.replace(/^Exec="(?:[^"\\]|\\\\(?:\\\\|["`$]))*"/m, () => `Exec=${program}`);
+  if (next !== text) replace(path, (temporary) => writeFileSync(temporary, next));
+}
+
 export function desktopEntry(
   action: "install" | "refresh",
   home: string,
   env: NodeJS.ProcessEnv,
   icon: string,
 ): string | undefined {
-  const { APPIMAGE: image, XDG_DATA_HOME: data } = env;
+  const { APPIMAGE: image, XDG_DATA_HOME: data, XDG_CONFIG_HOME: config } = env;
   const root = data && isAbsolute(data) ? data : join(home, ".local/share");
   const path = join(root, "applications/whaleshark.desktop");
   const menuIcon = join(root, "icons/hicolor/512x512/apps/whaleshark.png");
@@ -55,13 +72,17 @@ export function desktopEntry(
       .replaceAll("\\", "\\\\")
       .replaceAll("%", "%%");
     const exec = `Exec="${quoted}" %U`;
+    if (action === "refresh")
+      refreshAtLogin(
+        join(
+          config && isAbsolute(config) ? config : join(home, ".config"),
+          "autostart/whaleshark.desktop",
+        ),
+        `"${quoted}"`,
+      );
     try {
-      const lines = readBounded(path, 64 * 1024).split(/\r?\n/);
-      const start = lines.indexOf("[Desktop Entry]");
-      const group = lines.slice(start + 1);
-      const end = group.findIndex((line) => line.startsWith("["));
-      const keys = group.slice(0, end === -1 ? undefined : end);
-      if (start === -1 || !keys.includes(marker)) return unchanged;
+      const keys = markedKeys(readBounded(path, 64 * 1024).split(/\r?\n/));
+      if (!keys) return unchanged;
       if (action === "refresh" && keys.includes(exec) && sameFile(icon, menuIcon)) return;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") return unchanged;

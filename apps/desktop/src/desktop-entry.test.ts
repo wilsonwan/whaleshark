@@ -41,6 +41,20 @@ test("install quotes Exec, writes an icon and refreshes a moved image only after
   run("refresh", image);
   expect(readFileSync(path, "utf8")).toContain('Exec="' + image + '" %U');
 });
+test("refresh gives the new path to the copy that starts the app at login, and to nothing else", () => {
+  const login = join(home, ".config/autostart/whaleshark.desktop");
+  mkdirSync(join(home, ".config/autostart"), { recursive: true });
+  const text = (program: string, mark: string) =>
+    `[Desktop Entry]\nExec=${program} --class=mine %U\nX-KDE-Added=1\n${mark}\n`;
+  writeFileSync(login, text('"/old/a \\\\" b"', "X-Whaleshark-Entry=1"));
+  run("refresh", image);
+  expect(readFileSync(login, "utf8")).toBe(text(`"${image}"`, "X-Whaleshark-Entry=1"));
+  const own = text('"/old"', "X-Other=1");
+  writeFileSync(login, own);
+  run("refresh", image);
+  expect(readFileSync(login, "utf8")).toBe(own);
+  expect(existsSync(path)).toBe(false);
+});
 test("refresh replaces an icon that differs from the packaged one", () => {
   const installed = join(home, "share/icons/hicolor/512x512/apps/whaleshark.png");
   run("install", image);
