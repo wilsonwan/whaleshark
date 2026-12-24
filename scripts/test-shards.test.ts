@@ -10,6 +10,8 @@ import {
   assignShards,
   ciMaxWorkers,
   comparePaths,
+  deepGroup,
+  discoverDeepTestFiles,
   discoverTestFiles,
   inOrderOf,
   loadDurations,
@@ -22,6 +24,7 @@ import {
   resolveCiMaxWorkers,
   resolveWeights,
   shardTotals,
+  testGroupVariable,
   testJobCount,
   updateDurationsFromLog,
 } from "./test-shards.ts";
@@ -76,12 +79,13 @@ test("six jobs share the tests", () => {
   }
 });
 
-test("every test file runs in exactly one job, also a new file in a new folder", () => {
+test("every test file runs in exactly one job or in the second group, also a new file in a new folder", () => {
   const files = discoverTestFiles();
   const inRepository = globSync("**/*.test.{ts,tsx}", {
     exclude: ["**/node_modules/**", "**/dist/**", "scripts/lint/fixtures/**"],
   }).map((file) => normalizeTestPath(file));
-  expect(files).toEqual(inRepository.sort(comparePaths));
+  const second = discoverDeepTestFiles();
+  expect([...files, ...second].sort(comparePaths)).toEqual(inRepository.sort(comparePaths));
 
   const all = [
     ...files,
@@ -100,17 +104,27 @@ test("every test file runs in exactly one job, also a new file in a new folder",
   ).toEqual(all.sort(comparePaths));
 });
 
-test("Vitest selects the files of a job", () => {
+function filesOfVitest(args: readonly string[], env: NodeJS.ProcessEnv = {}): string[] {
   const listed = execFileSync(
     process.execPath,
-    [resolve("node_modules/vite-plus/bin/vp"), "test", "list", "--filesOnly", "--shard=2/6"],
-    { encoding: "utf8" },
+    [resolve("node_modules/vite-plus/bin/vp"), "test", "list", "--filesOnly", ...args],
+    { encoding: "utf8", env: { ...process.env, ...env } },
   );
-  const files = stripVTControlCharacters(listed)
+  return stripVTControlCharacters(listed)
     .split("\n")
-    .flatMap((line) => /(?:^|\s)(\S+\.test\.tsx?)$/.exec(line.trim())?.[1] ?? []);
+    .flatMap((line) => /(?:^|\s)(\S+\.test\.tsx?)$/.exec(line.trim())?.[1] ?? [])
+    .sort(comparePaths);
+}
+
+test("Vitest selects the files of a job", () => {
   const expected = assignShards(discoverTestFiles(), loadDurations(), testJobCount)[1]!;
-  expect(files.sort(comparePaths)).toEqual(expected.sort(comparePaths));
+  expect(filesOfVitest(["--shard=2/6"])).toEqual(expected.sort(comparePaths));
+});
+
+test("Vitest selects the files of the second group", () => {
+  const second = discoverDeepTestFiles();
+  expect(second).not.toEqual([]);
+  expect(filesOfVitest([], { [testGroupVariable]: deepGroup })).toEqual(second);
 });
 
 test("files that run in two projects both keep the order of the paths", () => {

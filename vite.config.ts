@@ -2,6 +2,8 @@ import { defineConfig } from "vite-plus";
 import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 import {
   assignShards,
+  deepGroup,
+  deepTestPatterns,
   domTestPattern,
   inOrderOf,
   loadDurations,
@@ -9,6 +11,7 @@ import {
   normalizeTestPath,
   resolveCiMaxWorkers,
   testFilePatterns,
+  testGroupVariable,
 } from "./scripts/test-shards.ts";
 
 class DurationSequencer extends BaseSequencer {
@@ -44,6 +47,7 @@ const storedButNoSetting = [
 ];
 
 const maxWorkers = resolveCiMaxWorkers(process.env);
+const runsDeepGroup = process.env[testGroupVariable] === deepGroup;
 
 export default defineConfig({
   fmt: { ignorePatterns: ["apps/android/**"] },
@@ -170,21 +174,25 @@ export default defineConfig({
       {
         test: {
           name: "node",
-          include: [...testFilePatterns],
-          exclude: [domTestPattern],
+          include: runsDeepGroup ? deepTestPatterns : [...testFilePatterns],
+          exclude: runsDeepGroup ? [] : [domTestPattern, ...deepTestPatterns],
           setupFiles: ["apps/server/src/test-record-setup.ts"],
           sequence: { groupOrder: 1 },
         },
       },
-      {
-        test: {
-          name: "dom",
-          include: [domTestPattern],
-          environment: "jsdom",
-          setupFiles: ["apps/web/src/test/dom-setup.ts"],
-          sequence: { groupOrder: 0 },
-        },
-      },
+      ...(runsDeepGroup
+        ? []
+        : [
+            {
+              test: {
+                name: "dom",
+                include: [domTestPattern],
+                environment: "jsdom",
+                setupFiles: ["apps/web/src/test/dom-setup.ts"],
+                sequence: { groupOrder: 0 },
+              },
+            },
+          ]),
     ],
   },
 });
