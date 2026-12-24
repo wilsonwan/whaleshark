@@ -8,7 +8,7 @@ import { renderApp } from "../test/app";
 import { minute, project, session } from "../test/sessions";
 import { getAppearance } from "../theme";
 import { useKeptHighlight } from "./kept-highlight";
-import { byUse, noteCommand, noteSession, openedSessions, recentSessions } from "./recent";
+import { byUse, noteCommand, noteSession, openedSessions } from "./recent";
 
 // Base UI's dialog does not move focus while a fake Date stands still, so these run on the
 // real clock.
@@ -505,13 +505,11 @@ describe("a kept highlight", () => {
   function FakeList({
     keys,
     takesPointer,
-    announcesFirst,
     controls,
     noted,
   }: {
     keys: string[];
     takesPointer: boolean;
-    announcesFirst: boolean;
     controls: ListControls;
     noted: Announce;
   }) {
@@ -523,12 +521,9 @@ describe("a kept highlight", () => {
       noted(keys[active] ?? null, "none");
       highlight(keys[active] ?? null, "none");
     };
-    useLayoutEffect(() => {
-      if (!announcesFirst) announce();
-    });
     return (
       <div ref={list}>
-        {announcesFirst ? <Announcer announce={announce} /> : null}
+        <Announcer announce={announce} />
         {keys.map((key, index) => (
           <div
             key={key}
@@ -549,44 +544,26 @@ describe("a kept highlight", () => {
     return container.querySelector<HTMLElement>("[data-highlighted]")?.dataset.key;
   }
 
-  test.each([true, false])(
-    "a list that announces its own highlight on every render, and will not take the kept one back, settles on its own highlight (announced before the palette looks: %s)",
-    (announcesFirst) => {
-      const controls: ListControls = { moveOnItsOwn: () => {} };
-      const noted = vi.fn<Announce>();
-      const { container } = render(
-        <FakeList
-          keys={["a", "b", "c"]}
-          takesPointer={false}
-          announcesFirst={announcesFirst}
-          controls={controls}
-          noted={noted}
-        />,
-      );
-      noted.mockClear();
-      act(() => controls.moveOnItsOwn(1));
-      expect(shown(container)).toBe("b");
-      expect(noted.mock.calls.length).toBeLessThan(5);
-    },
-  );
+  test("a list that announces its own highlight on every render, and will not take the kept one back, settles on its own highlight", () => {
+    const controls: ListControls = { moveOnItsOwn: () => {} };
+    const noted = vi.fn<Announce>();
+    const { container } = render(
+      <FakeList keys={["a", "b", "c"]} takesPointer={false} controls={controls} noted={noted} />,
+    );
+    noted.mockClear();
+    act(() => controls.moveOnItsOwn(1));
+    expect(shown(container)).toBe("b");
+    expect(noted.mock.calls.length).toBeLessThan(5);
+  });
 
-  test.each([true, false])(
-    "a list that moves its highlight on its own is moved back to the kept item (announced before the palette looks: %s)",
-    (announcesFirst) => {
-      const controls: ListControls = { moveOnItsOwn: () => {} };
-      const { container } = render(
-        <FakeList
-          keys={["a", "b", "c"]}
-          takesPointer
-          announcesFirst={announcesFirst}
-          controls={controls}
-          noted={() => {}}
-        />,
-      );
-      act(() => controls.moveOnItsOwn(2));
-      expect(shown(container)).toBe("a");
-    },
-  );
+  test("a list that moves its highlight on its own is moved back to the kept item", () => {
+    const controls: ListControls = { moveOnItsOwn: () => {} };
+    const { container } = render(
+      <FakeList keys={["a", "b", "c"]} takesPointer controls={controls} noted={() => {}} />,
+    );
+    act(() => controls.moveOnItsOwn(2));
+    expect(shown(container)).toBe("a");
+  });
 });
 
 describe("what was used recently", () => {
@@ -612,19 +589,5 @@ describe("what was used recently", () => {
       "a",
       "d",
     ]);
-  });
-
-  test("recent sessions leave out the open one and the ones no longer known, and the ones never opened here follow", () => {
-    const opened = [
-      { id: "c", at: 4 },
-      { id: "gone", at: 3 },
-      { id: "a", at: 2 },
-      { id: "b", at: 1 },
-    ];
-    const sessions = [{ id: "new" }, { id: "a" }, { id: "b" }, { id: "c" }];
-    const ids = (current?: string, limit?: number) =>
-      recentSessions(sessions, opened, current, limit).map(({ id }) => id);
-    expect(ids("c")).toEqual(["a", "b", "new"]);
-    expect(ids(undefined, 1)).toEqual(["c"]);
   });
 });

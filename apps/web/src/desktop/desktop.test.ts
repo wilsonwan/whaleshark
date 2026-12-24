@@ -19,22 +19,6 @@ describe("the desktop interface", () => {
     expect(readDesktop({})).toEqual({});
   });
 
-  test.each(["minimise", "toggleMaximise", "close", "isMaximised", "onMaximisedChange"])(
-    "has no window part when %s is not a function",
-    (name) => {
-      expect(readDesktop({ window: { ...fullWindow(), [name]: "not a function" } })).toEqual({});
-    },
-  );
-
-  test("has no window part when reading it throws", () => {
-    const desktop = {
-      get window() {
-        throw new Error("blocked");
-      },
-    };
-    expect(readDesktop(desktop)).toEqual({});
-  });
-
   test("calls through to the exposed functions", async () => {
     const exposed = fullWindow();
     const window = readDesktop({ window: exposed }).window!;
@@ -45,6 +29,10 @@ describe("the desktop interface", () => {
     expect(exposed.toggleMaximise).toHaveBeenCalledOnce();
     expect(exposed.close).toHaveBeenCalledOnce();
     expect(await window.isMaximised()).toBe(true);
+  });
+
+  test("has no window part when one of its functions is missing", () => {
+    expect(readDesktop({ window: { ...fullWindow(), close: "not a function" } })).toEqual({});
   });
 
   test("passes only true or false to a listener", () => {

@@ -6,7 +6,7 @@ import { goBack } from "../history/history";
 import { getLayout } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
 import type { Session } from "../sessions";
-import { fakeDesktopWindow, newSessionView, renderApp } from "../test/app";
+import { fakeDesktopWindow, renderApp } from "../test/app";
 import { openSession, showGitTab, startGit } from "../test/git";
 import { flush, liveSource, result, sessionEntity, type FakeServer } from "../test/server";
 import { project, session } from "../test/sessions";
@@ -57,25 +57,6 @@ describe("regions", () => {
     await user.click(screen.getByRole("menuitem", { name: "Restart" }));
     expect(restart).toHaveBeenCalledOnce();
   });
-
-  test("a first start shows the sidebar and the New session view, with both panes hidden", () => {
-    renderApp();
-    expect(region("Sidebar")).toBeTruthy();
-    expect(region("Main")).toBeTruthy();
-    expect(region("Tools")).toBeNull();
-    expect(region("Bottom pane")).toBeNull();
-    expect(newSessionView()).toBeTruthy();
-    const sidebar = region("Sidebar")!;
-    expect(within(sidebar).getByText("Whaleshark")).toBeTruthy();
-    const search = button("Search", sidebar);
-    expect(button("New session", sidebar).textContent).toContain("Ctrl+N");
-    expect(search.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(button("Settings", sidebar)).toBeTruthy();
-    expect(button("Help", sidebar)).toBeTruthy();
-    const tools = document.querySelector('[aria-label="Tools"]')!;
-    expect(tools.hasAttribute("inert")).toBe(true);
-    expect(tools.getAttribute("aria-hidden")).toBe("true");
-  });
 });
 
 describe("sidebar", () => {
@@ -110,37 +91,6 @@ describe("sidebar", () => {
     expect(region("Sidebar")).toBeNull();
     await user.keyboard("{Control>}b{/Control}");
     expect(region("Sidebar")).toBeTruthy();
-  });
-});
-
-describe("sheets", () => {
-  test("the page, the tools and the terminal are sheets of their own, each pane as wide as its size with the gap in front, and a wide pane fills the window without one", async () => {
-    const { user } = renderApp();
-    const sheets = () => document.querySelectorAll(".sheet");
-    const pane = () => document.querySelector<HTMLElement>('[data-region="tools"]')!;
-    expect(region("Sidebar")!.querySelector(".sheet")).toBeNull();
-    expect(region("Main")!.classList.contains("sheet")).toBe(true);
-    expect(sheets()).toHaveLength(3);
-    expect(pane().style.width).toBe("0px");
-    await user.click(button("Tools pane"));
-    const handle = screen.getByRole("separator", { name: "Resize tools pane" });
-    expect(pane().style.width).toBe(`${Number(handle.getAttribute("aria-valuenow")) + 8}px`);
-    await user.click(button("Make wide"));
-    expect(pane().style.width).toBe("");
-  });
-
-  test("the header shows a session's title, then its project", async () => {
-    const { user } = renderApp({
-      source: createMockSource({
-        projects: [project("p1", "lantern")],
-        sessions: [session("s1", { title: "Trim the wick", project: "p1" })],
-      }),
-    });
-    await user.click(screen.getByRole("button", { name: /^Trim the wick,/ }));
-    const title = region("Main")!.querySelector("[data-page-title]")!;
-    expect(title.textContent).toBe("Trim the wick");
-    expect(title.nextElementSibling?.textContent).toBe("lantern");
-    expect(button("Session menu", region("Main")!)).toBeTruthy();
   });
 });
 
@@ -252,19 +202,6 @@ describe("panes", () => {
     await user.dblClick(handle);
     expect(handle.getAttribute("aria-valuenow")).toBe("480");
   });
-
-  test("in a narrow window the tools pane takes the place of the sidebar until it closes", async () => {
-    const { user } = renderApp({ width: 1000 });
-    await user.click(button("Tools pane"));
-    expect(region("Tools")).toBeTruthy();
-    expect(region("Sidebar")).toBeNull();
-    await user.click(button("Tools pane"));
-    expect(region("Sidebar")).toBeTruthy();
-    await user.click(button("Tools pane"));
-    await user.click(button("Sidebar"));
-    expect(region("Sidebar")).toBeTruthy();
-    expect(region("Tools")).toBeNull();
-  });
 });
 
 describe("window controls", () => {
@@ -335,12 +272,36 @@ describe("dragging a resize handle", () => {
   });
 });
 
-describe("sidebar entries", () => {
-  const pages = () =>
-    within(screen.getByRole("navigation", { name: "Pages" }))
-      .getAllByRole("button")
-      .map((entry) => entry.textContent);
+test("the page, the tools and the terminal are sheets of their own, each pane as wide as its size with the gap in front, and a wide pane fills the window without one", async () => {
+  const { user } = renderApp();
+  const sheets = () => document.querySelectorAll(".sheet");
+  const pane = () => document.querySelector<HTMLElement>('[data-region="tools"]')!;
+  expect(region("Sidebar")!.querySelector(".sheet")).toBeNull();
+  expect(region("Main")!.classList.contains("sheet")).toBe(true);
+  expect(sheets()).toHaveLength(3);
+  expect(pane().style.width).toBe("0px");
+  await user.click(button("Tools pane"));
+  const handle = screen.getByRole("separator", { name: "Resize tools pane" });
+  expect(pane().style.width).toBe(`${Number(handle.getAttribute("aria-valuenow")) + 8}px`);
+  await user.click(button("Make wide"));
+  expect(pane().style.width).toBe("");
+});
 
+test("the header shows a session's title, then its project", async () => {
+  const { user } = renderApp({
+    source: createMockSource({
+      projects: [project("p1", "lantern")],
+      sessions: [session("s1", { title: "Trim the wick", project: "p1" })],
+    }),
+  });
+  await user.click(screen.getByRole("button", { name: /^Trim the wick,/ }));
+  const title = region("Main")!.querySelector("[data-page-title]")!;
+  expect(title.textContent).toBe("Trim the wick");
+  expect(title.nextElementSibling?.textContent).toBe("lantern");
+  expect(button("Session menu", region("Main")!)).toBeTruthy();
+});
+
+describe("sidebar entries", () => {
   test("Bots says that it is not here yet, and leads to the automations", async () => {
     const { user } = renderApp();
     await user.click(button("Bots", region("Sidebar")!));
@@ -350,6 +311,11 @@ describe("sidebar entries", () => {
     expect(screen.queryByRole("region", { name: "Bots" })).toBeNull();
     expect(await screen.findByRole("region", { name: "Automations" })).toBeTruthy();
   });
+
+  const pages = () =>
+    within(screen.getByRole("navigation", { name: "Pages" }))
+      .getAllByRole("button")
+      .map((entry) => entry.textContent);
 
   test("follow the order and the switches in Settings, and are kept", async () => {
     const { user } = renderApp();

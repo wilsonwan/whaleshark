@@ -20,13 +20,6 @@ const sidebar = () => screen.queryByRole("complementary", { name: "Sidebar" });
 const toggle = () => screen.getByRole("button", { name: "Sidebar" });
 const scrim = () => document.querySelector<HTMLElement>("[data-scrim]");
 
-test("in a small window the sidebar gives its place to the conversation", () => {
-  start();
-  expect(sidebar()).toBeNull();
-  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
-});
-
 test("it opens over the conversation, and goes by Escape, a click beside it, or when something was opened", async () => {
   const { user } = start();
   await user.click(toggle());

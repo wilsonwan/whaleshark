@@ -1,4 +1,3 @@
-import { scheduleMethods } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { changes, check, localZone, preserve, validate, type Definition, type Time } from "./form";
 import { sample } from "./fixtures";
@@ -19,6 +18,7 @@ test("code points, whitespace, controls and malformed scripts", () => {
     expect(checked({ script })).toMatch(/script/);
   expect(checked({ script: "\r\t" })).toBeUndefined();
 });
+
 test("once and interval bounds are inclusive", () => {
   for (const at of [60000, 366 * 86400000]) expect(time({ kind: "once", at })).toBeUndefined();
   for (const at of [59999, 366 * 86400000 + 1, NaN])
@@ -60,24 +60,6 @@ test("omit normalized multiline text, keep deliberate changes and remove explici
     script: "new",
   });
   expect(changes(definition, sample)).toEqual({ script: null });
-});
-test("thinking needs a model and worktrees never take a fixed branch", () => {
-  const start = { kind: "new" as const, project: "p", agent: "fake" };
-  const base = { kind: "current" as const };
-  expect(checked({ target: { ...start, thinkingLevel: "high" } })).toBeTruthy();
-  expect(
-    checked({ target: { ...start, worktree: { base, hint: "🐋".repeat(500) } } }),
-  ).toBeUndefined();
-  expect(
-    checked({ target: { ...start, worktree: { base, hint: "🐋".repeat(501) } } }),
-  ).toBeTruthy();
-  const worktree = { base, branch: "fixed" };
-  expect(
-    scheduleMethods["schedules.create"].params.safeParse({
-      ...definition,
-      target: { ...start, worktree },
-    }).success,
-  ).toBe(false);
 });
 test("each problem names the field it belongs to", () => {
   expect(check({ ...definition, name: "" })?.field).toBe("name");

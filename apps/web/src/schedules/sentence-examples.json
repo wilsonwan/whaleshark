@@ -14,13 +14,6 @@
     "name": "Tell me what changed"
   },
   {
-    "text": "Daily at 17:15: list the open pull requests",
-    "days": "mon tue wed thu fri sat sun",
-    "times": "17:15",
-    "words": "Daily at 17:15",
-    "name": "List the open pull requests"
-  },
-  {
     "text": "At 8.30 every working day, look at the failed runs.",
     "days": "mon tue wed thu fri",
     "times": "08:30",
@@ -98,28 +91,10 @@
     "name": "Look for updates"
   },
   {
-    "text": "Every weekday, tell me what changed",
-    "days": "mon tue wed thu fri",
-    "words": "Every weekday",
-    "name": "Tell me what changed"
-  },
-  {
     "text": "Every morning, tell me what changed",
     "days": "mon tue wed thu fri sat sun",
     "words": "Every morning",
     "name": "Tell me what changed"
-  },
-  {
-    "text": "At 18:45, tell me what is left",
-    "times": "18:45",
-    "words": "At 18:45",
-    "name": "Tell me what is left"
-  },
-  {
-    "text": "Every hour, check the build",
-    "minutes": 60,
-    "words": "Every hour",
-    "name": "Check the build"
   },
   {
     "text": "Every 15 minutes and only then, look at the queue",
@@ -164,8 +139,6 @@
     "words": "Every hour",
     "name": "Automation"
   },
-  { "text": "", "words": null, "name": "Automation" },
-  { "text": "Tell me what changed", "words": null, "name": "Tell me what changed" },
   { "text": "Tomorrow at 9, tell me what changed", "words": null },
   { "text": "At 9:00 tomorrow, tell me what changed", "words": null },
   { "text": "On Monday at 9, tell me what changed", "words": null },

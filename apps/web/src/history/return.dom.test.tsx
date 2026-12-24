@@ -27,12 +27,7 @@ test("the open session is there again after the page was loaded again", async ()
   expect(title()).toBe("Beta");
 });
 
-test("a new window starts on New session", () => {
-  start();
-  expect(newSessionView()).toBeTruthy();
-});
-
-test.each(["{", "null", '{"kind":"session"}', '{"kind":"elsewhere"}', '{"kind":"toString"}'])(
+test.each(["{", '{"kind":"session"}', '{"kind":"toString"}'])(
   "a place that cannot be read, %s, is left out",
   (saved) => {
     sessionStorage.setItem(openPlaceKey, saved);

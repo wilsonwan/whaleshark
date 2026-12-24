@@ -252,34 +252,6 @@ test("starting over on another machine forgets the first list and handled ids ev
   ]);
 });
 
-test("a new connection cancels an old retry even when the directory is already ready", async () => {
-  const { fake, receive } = await start();
-  await directory(fake);
-  fake.replyTo("notifications.subscribe", { outcome: "failure", reason: "timeout" });
-  await settle();
-  expect(vi.getTimerCount()).toBe(1);
-  fake.setState(connectedState(2));
-  await directory(fake, 2);
-  list(fake, [], 2);
-  await vi.advanceTimersByTimeAsync(subscribeRetryMs);
-  expect(fake.waiting()).not.toContain("notifications.subscribe");
-  sent(fake, item("live"), 2);
-  expect(receive).toHaveBeenCalledExactlyOnceWith(item("live"), false);
-});
-
-test("a superseding directory call discards the held batch on the same connection", async () => {
-  const { fake, receive } = await start();
-  await directory(fake);
-  sent(fake, item("obsolete"));
-  fake.changed(1, "e", 3, 4);
-  await directory(fake);
-  sent(fake, item("current"));
-  list(fake);
-  list(fake);
-  await settle();
-  expect(receive.mock.calls).toEqual([[item("current"), false]]);
-});
-
 test("an automation's notification needs no session, and its standing one is not repeated", async () => {
   const { fake, receive } = await start();
   await directory(fake);

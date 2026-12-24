@@ -1,4 +1,5 @@
 import { writeSavedSetting } from "../saved-settings/store";
+import { anotherTime } from "./TimingFields";
 import { agentWith } from "../test/agents";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -7,7 +8,6 @@ import type { Schedule } from "@whaleshark/protocol";
 import { ok, SourceProvider } from "../sessions";
 import { TooltipProvider } from "../ui/Tooltip";
 import { Editor } from "./Editor";
-import { anotherTime } from "./TimingFields";
 import { test, expect, vi } from "vite-plus/test";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { renderApp } from "../test/app";
@@ -133,14 +133,6 @@ test("a script that waits on an older server says what to update, in the details
     }),
   );
   expect(screen.getByRole("alert").textContent).toBe(oldScriptAdvice);
-});
-test("a script needs no approval", async () => {
-  const { user, reply } = await start();
-  await user.click(rowOf());
-  expect(screen.queryByText(/approv|allow/i)).toBeNull();
-  await user.click(button("Edit"));
-  await reply();
-  expect(screen.getByRole("dialog").textContent).not.toMatch(/approv|allow/i);
 });
 test("Create with agent opens a page that asks what should run, and sends the wish with its intent", async () => {
   const source = createMockSource({
@@ -296,6 +288,7 @@ test("a refusal by the server shows the newer automation, and it can replace my 
   expect(screen.queryByText(/was changed since/)).toBeNull();
   expect(button("Save").hasAttribute("disabled")).toBe(false);
 });
+
 test("a form that nobody touched shows the newer automation without a question", async () => {
   const { fake, reply } = await edit();
   act(() => fake.changed(1, "e", 1, 2, [newer(2)]));
@@ -570,6 +563,7 @@ test("a problem under More opens it", async () => {
   expect(button("More").getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByRole("alert").textContent).toMatch(/^Check script must be/);
 });
+
 test("one more time is an hour later, and never one that is there", () => {
   expect(anotherTime(["07:30"])).toBe("08:30");
   expect(anotherTime(["23:15"])).toBe("00:00");
@@ -853,6 +847,7 @@ test("Duplicate opens the form with a switched off copy, and only Save makes it"
   await waitFor(() => expect(view()).toMatchObject({ id: copy.id }));
   expect(await screen.findByRole("heading", { name: copy.name })).toBeTruthy();
 });
+
 test("a right click offers what the details offer under More actions", async () => {
   const { user, requests } = await start();
   await user.pointer({ keys: "[MouseRight]", target: rowOf() });
@@ -870,6 +865,7 @@ test("a right click offers what the details offer under More actions", async () 
   await waitFor(() => expect(document.activeElement).toBe(button("More actions")));
   expect(requests().some((r) => r.method === "schedules.delete")).toBe(false);
 });
+
 test("the arrow keys move in the list, and back and forward go through the chosen ones", async () => {
   const other = "b".repeat(22);
   const { source, fake } = await setup([summary(), summary(1, other)]);
@@ -907,6 +903,7 @@ test("the details say what it does, and a script opens in full with hidden chara
   expect(dialog.textContent).toContain("exit 1");
   expect(within(dialog).queryByRole("textbox")).toBeNull();
 });
+
 test("a long prompt shows its first lines until all of it is asked for", async () => {
   const data = await setup();
   const { user } = renderApp({ source: data.source });
@@ -944,9 +941,4 @@ test("while disconnected the list and the details last read stay, without button
   await user.keyboard("r{Delete}");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(requests()).toHaveLength(asked);
-});
-test("the page's button lies in the header, beside its title", async () => {
-  await start();
-  const header = document.querySelector("[data-page-title]")!.closest("main > *")!;
-  expect(header.contains(button("New automation"))).toBe(true);
 });

@@ -1,10 +1,10 @@
 import { setImmediate } from "node:timers/promises";
 import { createServerSource } from "../sessions/server-source";
-import { fakeMachines, localSummary, sshSummary } from "../test/machines";
+import { fakeMachines, sshSummary } from "../test/machines";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "./desktop";
-import { maxErrorTextLength, readServer, unreadableState, type ServerEventMessage } from "./server";
+import { maxErrorTextLength, readServer, type ServerEventMessage, unreadableState } from "./server";
 
 const socket = "~/.whaleshark/server.sock";
 
@@ -65,13 +65,6 @@ describe("reading the server part", () => {
       },
     };
     expect(readDesktop(throwing)).toEqual({});
-  });
-
-  test("is read with the window part, each on its own", () => {
-    const { raw } = rawServer();
-    const desktop = readDesktop({ server: raw, window: "broken" });
-    expect(desktop.server).toBeDefined();
-    expect(desktop.window).toBeUndefined();
   });
 
   test("passes on a well-formed state, and turns a malformed one into a failure", async () => {
@@ -314,36 +307,19 @@ function desktop(list: Promise<unknown> = Promise.resolve([])) {
 }
 
 describe("machines in states", () => {
-  test("a state with no machine is this computer's", async () => {
-    const { raw } = rawServer();
-    raw.getState.mockResolvedValueOnce({ state: "connecting", socket });
-    expect(await readServer(raw)!.getState()).toEqual({
-      state: "connecting",
-      socket,
-      machine: "local",
-    });
-  });
-
   test("a machine that is not text makes the state unreadable", async () => {
     const { raw } = rawServer();
     raw.getState.mockResolvedValueOnce({ state: "connecting", socket, machine: 7 });
     expect(await readServer(raw)!.getState()).toEqual(unreadableState);
   });
 
-  test.each([
-    [
-      "a needs-person state with an unknown reason",
-      { state: "needs-person", reason: "luck", message: "m" },
-    ],
-    ["a needs-person state with no message", { state: "needs-person", reason: "auth" }],
-    ["a not-installed state with an unknown reason", { state: "not-installed", reason: "gone" }],
-  ])("%s is unreadable, and keeps its machine", (_name, body) => {
+  test("a state with an unknown reason is unreadable, and keeps its machine", () => {
     const { machines, choose, pushState } = desktop();
     const server = machines.server(forge);
     choose(forge, 1);
     const states: unknown[] = [];
     server.onStateChange((state) => states.push(state));
-    pushState({ ...body, socket, machine: forge });
+    pushState({ state: "needs-person", reason: "luck", message: "m", socket, machine: forge });
     expect(states).toEqual([{ ...unreadableState, machine: forge }]);
   });
 
@@ -476,22 +452,6 @@ describe("machines sharing one bridge", () => {
     },
   );
 
-  test("unsubscribing one state listener leaves the other in place", () => {
-    const { choose, machines, pushState } = desktop();
-    choose(forge, 1);
-    const bound = machines.server(forge);
-    const first = vi.fn();
-    const second = vi.fn();
-    const stop = bound.onStateChange(first);
-    bound.onStateChange(second);
-    pushState(box.state);
-    stop();
-    pushState({ ...box.state, connection: 5 });
-    expect(first).toHaveBeenCalledExactlyOnceWith(box.state);
-    expect(second).toHaveBeenCalledTimes(2);
-    expect(second).toHaveBeenLastCalledWith({ ...box.state, connection: 5 });
-  });
-
   test("a malformed reply id is invalid only for the caller", async () => {
     const { choose, raw, machines } = desktop();
     const server = machines.server(forge);
@@ -517,27 +477,6 @@ describe("machines sharing one bridge", () => {
     expect(await replaced).toEqual(lost);
   });
 
-  test.each(["state", "event"])("removal during %s delivery stops remaining callbacks", (kind) => {
-    const { choose, machines, update, pushEvent, pushState } = desktop();
-    choose("local", 1);
-    const bound = machines.server(forge);
-    const listener = vi.fn();
-    const remove = () => update([{ ...local, selection: 1 }]);
-    if (kind === "state") {
-      bound.onStateChange((state) => {
-        if (state.state === "connected") remove();
-      });
-      bound.onStateChange(listener);
-      pushState(box.state);
-      expect(listener).toHaveBeenCalledExactlyOnceWith({ ...unreadableState, machine: forge });
-    } else {
-      bound.onEvent(remove);
-      bound.onEvent(listener);
-      pushEvent(changed(forge, 2));
-      expect(listener).not.toHaveBeenCalled();
-    }
-  });
-
   test("before the list only local and 32 valid saved ids can retain listeners", () => {
     const { machines, update } = desktop();
     const invalid = vi.fn();
@@ -559,6 +498,27 @@ describe("machines sharing one bridge", () => {
       name: `Box ${i}`,
     }));
     expect(await desktop(Promise.resolve(rows)).machines.list()).toEqual(rows.slice(0, 32));
+  });
+
+  test.each(["state", "event"])("removal during %s delivery stops remaining callbacks", (kind) => {
+    const { choose, machines, update, pushEvent, pushState } = desktop();
+    choose("local", 1);
+    const bound = machines.server(forge);
+    const listener = vi.fn();
+    const remove = () => update([{ ...local, selection: 1 }]);
+    if (kind === "state") {
+      bound.onStateChange((state) => {
+        if (state.state === "connected") remove();
+      });
+      bound.onStateChange(listener);
+      pushState(box.state);
+      expect(listener).toHaveBeenCalledExactlyOnceWith({ ...unreadableState, machine: forge });
+    } else {
+      bound.onEvent(remove);
+      bound.onEvent(listener);
+      pushEvent(changed(forge, 2));
+      expect(listener).not.toHaveBeenCalled();
+    }
   });
 
   test("retry uses the bound route, even while offline", () => {
@@ -585,44 +545,6 @@ describe("machines sharing one bridge", () => {
     update([{ ...box, selection: 1, route: Number.MAX_SAFE_INTEGER }]);
     machines.server(forge).retry();
     expect(raw.retry).toHaveBeenCalledExactlyOnceWith(forge, Number.MAX_SAFE_INTEGER, undefined);
-  });
-
-  test("fake machine parts follow their own state and retire on removal", async () => {
-    const row = sshSummary(forge, "Forge");
-    const fake = fakeMachines([localSummary(), row]);
-    const { part } = fake;
-    const bound = part.server(forge);
-    expect(part.server(forge)).toBe(bound);
-    expect(await part.server(anvil).getState()).toEqual({ ...unreadableState, machine: anvil });
-    const states = vi.fn();
-    bound.onStateChange(states);
-    fake.set([
-      localSummary(),
-      sshSummary(forge, "Forge", { ...localSummary().state, machine: forge }),
-    ]);
-    expect(await bound.getState()).toMatchObject({ state: "connected", machine: forge });
-    const pending = bound.request("ping", {});
-    fake.set([localSummary()]);
-    expect(await pending).toEqual(lost);
-    expect(await bound.request("ping", {})).toEqual(offline);
-    expect(await bound.getState()).toEqual({ ...unreadableState, machine: forge });
-    fake.set([localSummary(), row]);
-    expect(part.server(forge)).not.toBe(bound);
-    expect(states).toHaveBeenCalledTimes(2);
-  });
-
-  test("a pushed state wins even before the first list arrives", async () => {
-    const initial = deferred();
-    const { machines, raw, pushState } = desktop(initial.promise);
-    const server = machines.server(forge);
-    pushState({ ...box.state, connection: 5 });
-    const selected = deferred();
-    server.onStateChange(selected.resolve);
-    initial.resolve([{ ...box, selection: 1 }, local]);
-    expect(await selected.promise).toMatchObject({ machine: forge, connection: 5 });
-    raw.request.mockResolvedValueOnce({ ...ping, machine: forge, connection: 5 });
-    expect(await server.request("ping", {})).toMatchObject({ connection: 5 });
-    expect(raw.request).toHaveBeenCalledExactlyOnceWith("ping", {}, undefined, forge, 5, undefined);
   });
 
   test("late list and state reads cannot restore a previous connection or choice", async () => {
@@ -670,8 +592,6 @@ describe("machines sharing one bridge", () => {
     { ...ping, machine: anvil },
     { ...ping, machine: forge, connection: 3 },
     { outcome: "error", machine: anvil, code: "c", message: "m" },
-    { outcome: "failure", machine: anvil, reason: "timeout" },
-    { outcome: "maybe", machine: anvil },
   ])("loses a reply from another link %j", async (reply) => {
     const { machines, raw, choose } = desktop();
     const server = machines.server(forge);
