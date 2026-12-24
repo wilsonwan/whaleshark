@@ -1,6 +1,7 @@
-import { expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import type { BrowserActParams, BrowserReadParams, BrowserReadResult } from "@whaleshark/protocol";
 import {
+  addProject,
   connect,
   known,
   refusal,
@@ -14,14 +15,21 @@ import {
   waitForOpenRequests,
   waitForState,
 } from "../test-session-server.ts";
-import { connectProtocolClient } from "../test-support.ts";
+import { connectProtocolClient, type ServerProcess } from "../test-support.ts";
 
-useSessionServers();
+useSessionServers("all");
+
+let server: ServerProcess;
+let project: string;
+beforeAll(async () => {
+  server = await start();
+  project = await addProject(await connect());
+});
+afterAll(() => stop(server));
 
 test("a fake agent reads through the announcing desktop only while the session is shared", async () => {
-  const server = await start();
   const owner = await connect();
-  const session = await startSession(owner, "fake", undefined, "full-access");
+  const session = await startSession(owner, "fake", project, "full-access");
   const generation = "abc5".repeat(8);
   const params = { session, generation, shared: true };
   const calls: BrowserReadParams[] = [];
@@ -74,14 +82,12 @@ test("a fake agent reads through the announcing desktop only while the session i
   } finally {
     desktop.close();
     other.close();
-    await stop(server);
   }
 }, 60_000);
 
 test("a second turn redacts a supplied secret and withholds its partial suffix", async () => {
-  const server = await start();
   const owner = await connect();
-  const session = await startSession(owner);
+  const session = await startSession(owner, "fake", project);
   const value = "local-answer-641";
   const from = owner.events.length;
   await owner.client.call("sessions.send", { session, text: "tools-secret" });
@@ -124,15 +130,13 @@ test("a second turn redacts a supplied secret and withholds its partial suffix",
     expect(server.stderr().includes(value)).toBe(false);
   } finally {
     desktop.close();
-    await stop(server);
   }
 }, 60_000);
 
 test("a direct MCP action waits for a person on a second connection and cannot cross shares", async () => {
-  const server = await start();
   const owner = await connect();
   const person = await connect();
-  const session = await startSession(owner, "fake", undefined, "ask");
+  const session = await startSession(owner, "fake", project, "ask");
   const generation = "b".repeat(32);
   const document = "c".repeat(32);
   const ref = "d".repeat(32);
@@ -183,6 +187,5 @@ test("a direct MCP action waits for a person on a second connection and cannot c
       expect(server.stderr()).not.toContain(privateValue);
   } finally {
     desktop.close();
-    await stop(server);
   }
 }, 60_000);
