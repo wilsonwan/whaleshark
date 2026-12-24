@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import io.github.wilsonwan.whaleshark.protocol.SKILLS
+import io.github.wilsonwan.whaleshark.saved.SavedPrompt
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +19,17 @@ internal fun commandReply(vararg names: String) = buildJsonObject {
             put("name", name)
             put("hint", "<path>")
             put("description", "Run $name")
+        }
+    }
+}
+
+internal fun skillReply(vararg names: String) = buildJsonObject {
+    putJsonArray("skills") {
+        for (name in names) addJsonObject {
+            put("name", name)
+            put("hint", null as String?)
+            put("description", "About $name")
+            put("skill", true)
         }
     }
 }
@@ -37,7 +50,11 @@ class MessageInputTest {
     private val queries
         get() = fake.params("files.find").map { it.getValue("query").jsonPrimitive.content }
 
-    private suspend fun TestScope.open(commands: Boolean = true, projects: Boolean = true) {
+    private suspend fun TestScope.open(
+        commands: Boolean = true,
+        projects: Boolean = true,
+        skills: Boolean = false,
+    ) {
         val entities =
             if (projects)
                 listOf(
@@ -49,6 +66,7 @@ class MessageInputTest {
             else emptyList()
         fake = FakeMachine(backgroundScope, entities)
         if (commands) fake.capabilities("commands")
+        if (skills) fake.features = listOf(SKILLS)
         fake.connect()
         worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
         owner =
@@ -192,8 +210,7 @@ class MessageInputTest {
         files.complete(Unit)
         delay(150)
         testScheduler.runCurrent()
-        assertTrue(shown.loading)
-        assertEquals("Commands", shown.title)
+        assertNull(field.suggestions)
         assertEquals(listOf("file"), queries)
         commands.complete(Unit)
         testScheduler.runCurrent()
@@ -203,7 +220,7 @@ class MessageInputTest {
     @Test
     fun commandReplyUsesTheLatestWholeWordAndFiltersBeforeTakingFifty() = runTest {
         open()
-        for (text in listOf(" /", "x/", "/a ", "x\n/", "a@b", "@f ", "/a\n")) {
+        for (text in listOf("x/", "/a ", "a@b", "@f ", "/a\n")) {
             edit(text)
             assertNull(field.suggestions)
         }
@@ -220,7 +237,7 @@ class MessageInputTest {
         assertEquals(listOf("/reZ", "/REa") + List(48) { "/xRe$it" }, shown.rows.map { it.label })
         val old = shown
         edit("/none")
-        assertEquals("No command matches.", shown.message)
+        assertNull(field.suggestions)
         field.pick(old, old.rows.first())
         assertEquals("/none", field.value.text)
         edit("/Re tail", TextRange(2))
@@ -232,11 +249,72 @@ class MessageInputTest {
     }
 
     @Test
+    fun aSlashListsSkillsThenPromptsThenTheAgentsOwnCommands() = runTest {
+        open(skills = true)
+        fake.skills = skillReply("core", "review")
+        fake.commands = commandReply("review", "recap")
+        field.prompts =
+            listOf(
+                SavedPrompt("1", "Release", "Write the\nnotes"),
+                SavedPrompt("2", "Tone", "Be brief"),
+            )
+        edit("Please /")
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf("/core", "/review", "Release", "Tone", "/recap"),
+            shown.rows.map { it.label },
+        )
+        assertEquals("Write the notes", shown.rows[2].about)
+        assertEquals(
+            "s",
+            fake
+                .params("skills.list")
+                .single()
+                .getValue("target")
+                .jsonObject
+                .getValue("session")
+                .jsonPrimitive
+                .content,
+        )
+        edit("Please /re now", TextRange(10))
+        assertEquals(listOf("/review", "/core", "Release", "/recap"), shown.rows.map { it.label })
+        field.pick(shown, shown.rows[0])
+        assertEquals(TextFieldValue("Please /review  now", TextRange(15)), field.value)
+        edit("Please /re now", TextRange(10))
+        testScheduler.runCurrent()
+        field.pick(shown, shown.rows[2])
+        assertEquals("Please Write the\nnotes now", field.draft.text)
+        edit("Please /re now", TextRange(10))
+        testScheduler.runCurrent()
+        field.pick(shown, shown.rows[3])
+        assertEquals(TextFieldValue("/recap Please now", TextRange(17)), field.value)
+        edit("see /usr/bin")
+        testScheduler.runCurrent()
+        assertNull(field.suggestions)
+    }
+
+    @Test
+    fun filesFoundBeforeStayWhileTheNextSearchRuns() = runTest {
+        open()
+        fake.foundFiles = fileReply("src/apple.ts", "banana.ts")
+        edit("@a")
+        testScheduler.runCurrent()
+        fake.foundFiles = fileReply("app.ts")
+        edit("@ap")
+        assertEquals(listOf("apple.ts"), shown.rows.map { it.label })
+        assertTrue(shown.loading)
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals(listOf("app.ts"), shown.rows.map { it.label })
+        assertFalse(shown.loading)
+    }
+
+    @Test
     fun dismissalAndReopeningIsolateLateCommandsAndErrors() = runTest {
         open()
         edit("/")
         testScheduler.runCurrent()
-        assertEquals("Commands are listed once the agent has started.", shown.message)
+        assertEquals("No skills found.", shown.message)
         edit("/", TextRange(0))
         assertNull(field.suggestions)
         fake.failNext("sessions.commands", "unsupported", "Still loading")
@@ -398,7 +476,7 @@ class MessageInputTest {
         assertEquals(listOf("ab"), queries)
         assertTrue(shown.incomplete)
         assertEquals(listOf("b\u202e c", "plain"), shown.rows.map { it.label })
-        assertEquals("a\u202e/", shown.rows.first().hint)
+        assertEquals("a\u202e", shown.rows.first().about)
         field.pick(shown, shown.rows.first())
         val prefix = "go\n@\"a\u202e/b\u202e c\" "
         assertEquals(TextFieldValue(prefix + "c!", TextRange(prefix.length)), field.value)

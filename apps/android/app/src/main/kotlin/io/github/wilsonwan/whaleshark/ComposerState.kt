@@ -160,8 +160,13 @@ internal class ComposerState(
         set(value) {
             tooOldToSwitch = false
             if (value == null) machine.drafts.warnings.remove(key)
+            machine.drafts.notes.remove(key)
             error = value
         }
+
+    /** What became of the words in the box, where nothing failed. */
+    val note
+        get() = machine.drafts.notes[key]
 
     fun warnOfLostReply(warning: String) {
         machine.drafts.warnings[key] = warning

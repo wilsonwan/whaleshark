@@ -58,6 +58,7 @@ import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
 import io.github.wilsonwan.whaleshark.protocol.listPorts
+import io.github.wilsonwan.whaleshark.protocol.listSkills
 import io.github.wilsonwan.whaleshark.protocol.locateFiles as locateCall
 import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
 import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
@@ -311,6 +312,9 @@ class SessionActions(
 
     suspend fun commands(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(listCommands(session), writeOn = connection) }
+
+    suspend fun skills(connection: Connected, agent: String, target: FileTarget) =
+        withContext(dispatcher) { client.call(listSkills(agent, target), writeOn = connection) }
 
     suspend fun listing(
         connection: Connected,

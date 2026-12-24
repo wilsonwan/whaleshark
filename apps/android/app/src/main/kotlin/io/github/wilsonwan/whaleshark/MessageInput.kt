@@ -6,102 +6,16 @@ import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.saved.SavedPrompt
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-
-internal data class SuggestionTarget(val files: FileTarget, val agent: String?, val epoch: String)
-
-internal data class Suggestion(
-    val label: String,
-    val insertion: String,
-    val hint: String? = null,
-    val description: String? = null,
-)
-
-internal class Suggestions(
-    val title: String,
-    val rows: List<Suggestion> = emptyList(),
-    val message: String? = null,
-    val incomplete: Boolean = false,
-) {
-    var active by mutableIntStateOf(0)
-        private set
-
-    fun move(step: Int): Boolean {
-        if (rows.isEmpty()) return false
-        active = (active + step).coerceIn(rows.indices)
-        return true
-    }
-
-    val loading
-        get() = rows.isEmpty() && message == null
-}
-
-private fun Char.space() = this in '\t'..'\r' || Character.isSpaceChar(this) || this == '\uFEFF'
-
-private data class Word(val start: Int, val end: Int, val query: String, val command: Boolean)
-
-private fun TextFieldValue.word(): Word? {
-    if (!selection.collapsed) return null
-    val caret = selection.start
-    if (caret > 0 && caret < text.length && Character.isSurrogatePair(text[caret - 1], text[caret]))
-        return null
-    var start = caret
-    while (start > 0 && !text[start - 1].space()) start--
-    if (start == caret) return null
-    if (text[start] == '@') return Word(start, caret, text.substring(start + 1, caret), false)
-    if (start != 0 || text[0] != '/') return null
-    var end = caret
-    while (end < text.length && !text[end].space()) end++
-    return Word(0, end, text.substring(1, end), true)
-}
-
-private fun String.foldCase() = buildString {
-    var index = 0
-    while (index < this@foldCase.length) {
-        val point = this@foldCase.codePointAt(index)
-        appendCodePoint(Character.toLowerCase(Character.toUpperCase(point)))
-        index += Character.charCount(point)
-    }
-}
-
-private fun SessionCommands.matches(query: String): Suggestions {
-    if (!known)
-        return Suggestions("Commands", message = "Commands are listed once the agent has started.")
-    val needle = query.foldCase()
-    val prefix = mutableListOf<AgentCommand>()
-    val other = mutableListOf<AgentCommand>()
-    for (command in commands) {
-        val name = command.name.foldCase()
-        when {
-            name.startsWith(needle) -> prefix.add(command)
-            needle in name -> other.add(command)
-        }
-    }
-    val rows =
-        (prefix + other).take(50).map {
-            Suggestion("/${it.name}", "/${it.name} ", it.hint, it.description)
-        }
-    return Suggestions("Commands", rows, if (rows.isEmpty()) "No command matches." else null)
-}
-
-private fun FoundFiles.matches(): Suggestions {
-    val rows = paths.map { path ->
-        val folder = path.substringBeforeLast('/', "")
-        val mention = if (path.any { it.space() }) "@\"$path\" " else "@$path "
-        Suggestion(
-            path.substringAfterLast('/'),
-            mention,
-            if (folder.isEmpty()) null else "$folder/",
-        )
-    }
-    return Suggestions("Files", rows, if (rows.isEmpty()) "No file matches." else null, !complete)
-}
 
 internal class MessageInput(
     private val machine: MachineSessions,
@@ -220,7 +134,7 @@ internal class MessageInput(
         var word: Word,
         var draft: Draft,
     ) {
-        var commands: SessionResult<SessionCommands>? = null
+        var known: KnownNames? = null
     }
 
     @Volatile private var open: Opening? = null
@@ -243,8 +157,7 @@ internal class MessageInput(
     private fun writeBegun() {
         val sign = begun ?: return
         begun = null
-        if (sign == '/') replace(0, 0, "$sign", " ")
-        else replace(value.selection.min, value.selection.max, "$sign", " ")
+        replace(value.selection.min, value.selection.max, "$sign", " ")
     }
 
     /** Puts [text] where the caret is, on lines of its own. */
@@ -258,6 +171,9 @@ internal class MessageInput(
         change(TextFieldValue(head + tail, TextRange(head.length)))
     }
 
+    /** The saved prompts, which a slash lists too. */
+    var prompts by mutableStateOf(emptyList<SavedPrompt>())
+
     private val listed
         get() =
             machine.connection?.let { connection -> target(connection)?.let { connection to it } }
@@ -269,6 +185,10 @@ internal class MessageInput(
         get() = listed?.let { (connection, target) -> hasSkills(connection, target) } == true
 
     private fun hasSkills(connection: Connected, target: SuggestionTarget) =
+        target.agent != null &&
+            (SKILLS in connection.features || reportsCommands(connection, target))
+
+    private fun reportsCommands(connection: Connected, target: SuggestionTarget) =
         target.files is FileTarget.Session &&
             target.agent != null &&
             machine.agents.agent(connection, target.agent)?.commands == true
@@ -293,7 +213,7 @@ internal class MessageInput(
         if (!focused || !editable() || !machine.scope.isActive || machine.connection !== connection)
             return null
         val current = target(connection) ?: return null
-        return current.takeIf { !word.command || hasSkills(connection, it) }
+        return current.takeIf { !word.slash || prompts.isNotEmpty() || hasSkills(connection, it) }
     }
 
     private fun current(read: Opening) =
@@ -406,54 +326,71 @@ internal class MessageInput(
             old != null &&
                 old.connection === connection &&
                 old.target == target &&
-                old.word.command == word.command
+                old.word.slash == word.slash
         ) {
             val sameQuery = old.word.start == word.start && old.word.query == word.query
-            if (sameQuery || word.command) {
+            if (sameQuery || word.slash) {
                 old.word = word
                 old.draft = draft
                 if (!sameQuery) showCommands(old)
                 return
             }
         } else dismiss()
+        val before = suggestions
         val read = Opening(connection, target, word, draft)
         open = read
-        if (word.command) {
-            val session = target.files as FileTarget.Session
-            suggestions = Suggestions("Commands")
+        if (word.slash) {
+            showCommands(read)
             commandJob =
                 machine.scope.launch {
                     if (!current(read)) return@launch
-                    val result = machine.actions.commands(connection, session.id)
+                    val known = known(connection, target)
                     if (current(read)) {
-                        read.commands = result
+                        read.known = known
                         showCommands(read)
                     }
                 }
         } else if (
             word.query.codePointCount(0, word.query.length) > ProtocolLimits.MAX_FIND_QUERY_LENGTH
         ) {
-            suggestions = Suggestions("Files", message = "No file matches.")
+            suggestions = Suggestions(FILES_TITLE, message = "No file matches.")
         } else {
-            suggestions = Suggestions("Files")
+            suggestions = before.narrowed(word.query)
             if (fileJob?.isActive != true) fileJob = machine.scope.launch { search() }
         }
     }
 
     private fun showCommands(read: Opening) {
+        val known = read.known
         suggestions =
-            when (val result = read.commands) {
-                null -> Suggestions("Commands")
-                is SessionResult.Failure -> Suggestions("Commands", message = result.message)
-                is SessionResult.Success -> result.value.matches(read.word.query)
-            }
+            if (known != null) known.matches(prompts, read.word.query)
+            else if (read.word.query.isEmpty()) Suggestions(SKILLS_TITLE, loading = true) else null
+    }
+
+    private suspend fun known(connection: Connected, target: SuggestionTarget) = coroutineScope {
+        val session = (target.files as? FileTarget.Session)?.id
+        val skills =
+            if (target.agent == null || SKILLS !in connection.features) null
+            else async { machine.actions.skills(connection, target.agent, target.files) }
+        val commands =
+            if (session == null || !reportsCommands(connection, target)) null
+            else async { machine.actions.commands(connection, session) }
+        val listed = skills?.await()
+        val reported = commands?.await()
+        KnownNames(
+            (listed as? SessionResult.Success)?.value.orEmpty(),
+            (reported as? SessionResult.Success)?.value?.commands.orEmpty(),
+            listOf(listed, reported).firstNotNullOfOrNull {
+                (it as? SessionResult.Failure)?.message
+            },
+        )
     }
 
     private suspend fun search() {
         while (true) {
             delay(-nextStart.elapsedNow())
             val read = open ?: return
-            if (!current(read) || read.word.command || suggestions?.loading != true) return
+            if (!current(read) || read.word.slash || suggestions?.loading != true) return
             val result =
                 machine.actions.files(read.connection, read.target.files, read.word.query) {
                     if (open !== read || !nextStart.hasPassedNow()) return@files false
@@ -463,7 +400,8 @@ internal class MessageInput(
             if (current(read)) {
                 suggestions =
                     when (result) {
-                        is SessionResult.Failure -> Suggestions("Files", message = result.message)
+                        is SessionResult.Failure ->
+                            Suggestions(FILES_TITLE, message = result.message)
                         is SessionResult.Success -> result.value.matches()
                     }
                 return
@@ -476,8 +414,7 @@ internal class MessageInput(
         val read = open ?: return
         if (shown !== suggestions || row !in shown.rows || !current(read)) return
         val word = read.word
-        val text = draft.text.replaceRange(word.start, word.end, row.insertion)
         dismiss()
-        change(TextFieldValue(text, TextRange(word.start + row.insertion.length)))
+        change(draft.text.with(word, row))
     }
 }

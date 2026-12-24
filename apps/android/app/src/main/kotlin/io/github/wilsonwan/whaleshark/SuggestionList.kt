@@ -7,55 +7,90 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
+private val SuggestionKind.icon
+    get() =
+        when (this) {
+            SuggestionKind.SKILL -> LineIcons.wandSparkles
+            SuggestionKind.PROMPT -> LineIcons.bookBookmark
+            SuggestionKind.COMMAND -> LineIcons.squareSlash
+            SuggestionKind.FILE -> LineIcons.file
+        }
+
+/** What a word with a slash or an @ can become, as the upper part of the message box. */
 @Composable
-internal fun SuggestionList(input: MessageInput) {
+internal fun SuggestionList(input: MessageInput, most: Dp) {
     val shown = input.suggestions ?: return
+    val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().testTag("suggestions").semantics {
             paneTitle = shown.title
             isTraversalGroup = true
         }
     ) {
-        Text(
-            shown.title,
-            Modifier.semantics {
-                heading()
-                liveRegion = LiveRegionMode.Polite
-            },
-            style = MaterialTheme.typography.titleSmall,
-        )
-        if (shown.loading)
-            LinearProgressIndicator(Modifier.fillMaxWidth().testTag("suggestions-loading"))
-        shown.message?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-        if (shown.rows.isNotEmpty())
-            key(shown) {
+        if (shown.rows.isEmpty()) {
+            val waits = if (shown.loading) Modifier.testTag("suggestions-loading") else Modifier
+            Note(shown.message ?: "Loading…", waits)
+        } else
+            key(shown.title) {
                 val scroll = rememberLazyListState()
-                LaunchedEffect(shown.active) { scroll.scrollToItem(shown.active) }
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 192.dp), state = scroll) {
+                LaunchedEffect(shown, shown.active) { scroll.scrollToItem(shown.active) }
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = most),
+                    state = scroll,
+                    contentPadding = PaddingValues(vertical = 8.dp),
+                ) {
                     itemsIndexed(shown.rows) { index, row ->
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("suggestion-$index")
+                        SuggestionRow(
+                            row,
+                            Modifier.testTag("suggestion-$index")
                                 .focusProperties { canFocus = false }
                                 .selectable(selected = index == shown.active, role = Role.Button) {
                                     input.pick(shown, row)
-                                }
-                                .padding(8.dp)
-                        ) {
-                            Revealed(row.label)
-                            row.hint?.let { Revealed(it) }
-                            row.description?.let { Revealed(it) }
-                        }
+                                },
+                        )
                     }
                 }
             }
-        if (shown.incomplete) Text("Not every file was searched.")
+        if (shown.incomplete) Note("Not every file was searched.")
+        HorizontalDivider(color = colors.outlineVariant)
     }
 }
+
+@Composable
+private fun Note(text: String, modifier: Modifier = Modifier) =
+    Text(
+        text,
+        modifier.padding(horizontal = 20.dp, vertical = 12.dp).semantics {
+            liveRegion = LiveRegionMode.Polite
+        },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+
+@Composable
+private fun SuggestionRow(row: Suggestion, modifier: Modifier) =
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+        Arrangement.spacedBy(16.dp),
+        Alignment.CenterVertically,
+    ) {
+        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+        Icon(row.kind.icon, null, Modifier.size(20.dp), quiet)
+        Column(Modifier.weight(1f)) {
+            Revealed(row.label, 1)
+            row.about?.let {
+                CompositionLocalProvider(LocalContentColor provides quiet) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) { Revealed(it, 1) }
+                }
+            }
+        }
+    }

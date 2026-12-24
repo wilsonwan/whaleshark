@@ -144,7 +144,7 @@ export class Answering {
         .map((field) => field.read().text)
         .filter((text) => text.trim());
       const box = written.length ? this.#messageBox() : undefined;
-      if (box) keepWords(box, written.join("\n"), `${reason} ${keptText}`);
+      if (box) keepWords(box, written.join("\n"), { note: `${reason} ${keptText}` });
     };
     end(this.#fields, closedText);
     if (this.#instead) end([this.#instead], closedApprovalText);

@@ -66,7 +66,7 @@ class PlusSheetTest : ConversationFixture() {
         tag("message").performTextReplacement("Read")
         tap("attach")
         tap("add-skill")
-        assertEquals("/ Read", box)
+        assertEquals("Read /", box)
         assertEquals(1, machine.params("sessions.commands").size)
     }
 

@@ -265,6 +265,7 @@ class FakeMachine(
     var setupRuns = emptyList<JsonObject>()
     var setupStart: JsonObject? = null
     var setupProviders = emptyList<JsonObject>()
+    var skills = buildJsonObject { put("skills", JsonArray(emptyList())) }
     var commands = buildJsonObject {
         put("commands", JsonArray(emptyList()))
         put("known", false)
@@ -1236,6 +1237,7 @@ class FakeMachine(
                         put("generated", files.commitText.isNotEmpty())
                     }
                 )
+            "skills.list" -> return ok(skills)
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)
