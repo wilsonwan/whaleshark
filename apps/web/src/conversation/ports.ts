@@ -4,6 +4,7 @@ import { busyMessage, encodePcm, microphoneFailure } from "../dictation/record";
 import type { DictationEvent, DictationSource } from "../dictation/source";
 import { type Player, type ReadTarget, type VoiceRequest } from "../read-aloud";
 import type { Ears, Mouth, Said, Transcriber, Transcription } from "./conversation";
+import type { Failure } from "../sessions";
 import { readSavedSetting } from "../saved-settings/store";
 
 /** The microphone with the browser engine's echo cancellation. */
@@ -45,6 +46,8 @@ export function dictationTranscriber(
   machine: string,
   params: () => Params<"dictation.begin">,
 ): Transcriber {
+  const problem = ({ code, message }: Failure) =>
+    code === "connection_lost" ? lostText(machine) : message;
   return {
     begin(): Transcription {
       let dictation: string | undefined;
@@ -59,7 +62,10 @@ export function dictationTranscriber(
       const ended = new Promise<string>((done, failed) => {
         settle = { done, failed: (message) => failed(new Error(message)) };
       });
-      void ended.catch(() => {});
+      const unsubscribe = source.subscribe(() => {
+        if (source.state().status === "unavailable") settle?.failed(lostText(machine));
+      });
+      void ended.catch(() => {}).then(unsubscribe);
 
       function onEvent(event: DictationEvent) {
         if (dictation === undefined) return void early.push(event);
@@ -85,9 +91,7 @@ export function dictationTranscriber(
         sending = sending.then(async () => {
           if (cancelled || failure) return;
           const reply = await source.audio({ dictation: id, seq: at, pcm: encodePcm(pcm) });
-          if (!reply.ok)
-            failure ??=
-              reply.failure.code === "connection_lost" ? lostText(machine) : reply.failure.message;
+          if (!reply.ok) failure ??= problem(reply.failure);
         });
       }
 
@@ -115,11 +119,12 @@ export function dictationTranscriber(
           await sending;
           if (failure) throw new Error(failure);
           const finished = await source.finish(dictation!);
-          if (!finished.ok) throw new Error(finished.failure.message);
+          if (!finished.ok) throw new Error(problem(finished.failure));
           return ended;
         },
         cancel() {
           cancelled = true;
+          unsubscribe();
           waiting.length = 0;
           if (dictation !== undefined) void source.cancel(dictation);
         },

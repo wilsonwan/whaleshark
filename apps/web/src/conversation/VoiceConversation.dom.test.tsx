@@ -382,6 +382,28 @@ describe("the ports", () => {
     expect(audio).not.toHaveBeenCalled();
   });
 
+  test("the transcriber fails when the computer that writes the words goes away before they came", async () => {
+    const { source } = dictation();
+    let status = source.state();
+    const listeners = new Set<() => void>();
+    const elsewhere = {
+      ...source,
+      state: () => status,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const transcription = dictationTranscriber(elsewhere, "Workstation", () => ({})).begin();
+    transcription.audio(new Int16Array(4));
+    const text = transcription.finish();
+    await settle();
+    status = { status: "unavailable", reason: "not-connected" };
+    for (const listener of listeners) listener();
+    await expect(text).rejects.toThrow("Lost the connection to Workstation.");
+    expect(listeners.size).toBe(0);
+  });
+
   test("the ears say why the microphone cannot open", async () => {
     const blocked: Microphone = {
       start: async () => {

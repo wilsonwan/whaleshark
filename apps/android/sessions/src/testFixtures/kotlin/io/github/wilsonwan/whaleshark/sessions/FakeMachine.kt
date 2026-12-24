@@ -1634,6 +1634,16 @@ class FakeMachine(
         )
     }
 
+    /** The agent writes [text] in a turn that goes on. */
+    suspend fun write(id: String, text: String) {
+        append(id, "agent") {
+            put("author", "Fake agent")
+            put("model", JsonNull)
+            put("text", text)
+            put("streaming", false)
+        }
+    }
+
     suspend fun play(id: String, turn: Turn) {
         running.add(id)
         when (turn) {

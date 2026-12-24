@@ -17,6 +17,7 @@ class RecordingTest {
         var released = 0
         var closed = 0
         var failure: String? = null
+        var finishing: String? = null
         var last: ShortArray? = null
         val pieces = mutableListOf<String>()
 
@@ -49,7 +50,10 @@ class RecordingTest {
                     actions.dictation,
                     machine.state.value as Connected,
                     {},
-                    { failure = it },
+                    {
+                        finishing = it
+                        failure = it
+                    },
                     { if (it is Text) pieces.add(it.text) },
                     { message, _, _ ->
                         failure = message
@@ -208,24 +212,42 @@ class RecordingTest {
     }
 
     @Test
-    fun microphoneFailureAndDeadlineCancelHeldAudio() = runTest {
-        for (timeout in listOf(true, false)) with(Rig(this)) {
+    fun aMicrophoneThatIsTakenEndsTheDictationWithWhatWasSaidUntilThen() = runTest {
+        for (early in listOf(true, false)) with(Rig(this)) {
+            val gate = machine.hold(if (early) "dictation.begin" else "dictation.audio")
+            begin()
+            repeat(12) { assertTrue(feed(shortArrayOf(1))) }
+            run()
+            fail()
+            run()
+            assertEquals(MICROPHONE_UNAVAILABLE, finishing)
+            assertEquals(1, released)
+            assertEquals(0, closed)
+            gate.complete(Unit)
+            run()
+            assertEquals(12, calls("audio").size)
+            assertEquals(1, calls("finish").size)
+            assertTrue(calls("cancel").isEmpty())
+            recording.receive(Text("d", 0, "until then"))
+            assertEquals(listOf("until then"), pieces)
+            end()
+        }
+    }
+
+    @Test
+    fun deadlineCancelsHeldAudio() = runTest {
+        with(Rig(this)) {
             val gate = machine.hold("dictation.audio")
             begin()
             repeat(12) { assertTrue(feed(shortArrayOf(1))) }
             run()
-            if (timeout) {
-                recording.stop()
-                kotlinx.coroutines.delay(69999)
-                run()
-                assertEquals(0, closed)
-                kotlinx.coroutines.delay(1)
-            } else fail()
+            recording.stop()
+            kotlinx.coroutines.delay(69999)
             run()
-            assertEquals(
-                if (timeout) "Dictation did not finish in time." else MICROPHONE_UNAVAILABLE,
-                failure,
-            )
+            assertEquals(0, closed)
+            kotlinx.coroutines.delay(1)
+            run()
+            assertEquals("Dictation did not finish in time.", failure)
             assertEquals(1, calls("cancel").size)
             assertEquals(0, recording.held)
             gate.complete(Unit)

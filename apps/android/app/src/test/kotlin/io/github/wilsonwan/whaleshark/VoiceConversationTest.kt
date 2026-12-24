@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.snapshots.Snapshot
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -243,6 +245,41 @@ class VoiceConversationTest {
     }
 
     @Test
+    fun listeningPausesWhatIsReadAloudAlsoOnAComputerThatCameLater() = runTest {
+        val t = talk(start = false)
+        val machines = MutableStateFlow<List<Machine>?>(null)
+        val speakers = FakeSpeakers()
+        val player = ReadAloudPlayer(backgroundScope, { speakers }, speakers.turn) { 1.0 }
+        ReadAloud(
+            ReadAloudSettings(),
+            machines,
+            player,
+            { {} },
+            { error("No phone voice") },
+            backgroundScope,
+        )
+        t.run()
+        val entry = MachineEntry("desk", "desk", "sam", listOf(Address("desk.example", 22)))
+        machines.value =
+            listOf(Machine(entry, "desk", null, MutableStateFlow(null), t.machine, null, null))
+        val voice =
+            object : Voice {
+                override fun say(text: String) =
+                    object : Utterance {
+                        override suspend fun next() = Sound(ShortArray(1000), 1000)
+
+                        override suspend fun close() = Unit
+                    }
+            }
+        player.read(ReadTarget("desk", "s", "a1")) { Prepared(listOf("Hello."), voice) }
+        t.run()
+        assertEquals(ReadingPhase.PLAYING, player.phase)
+        t.conversation.start()
+        t.run()
+        assertEquals(ReadingPhase.PAUSED, player.phase)
+    }
+
+    @Test
     fun aRequestIsAnnouncedAndLeftToTaps() = runTest {
         val t = talk(start = false)
         t.fake.play("s", Turn.APPROVAL)
@@ -256,6 +293,32 @@ class VoiceConversationTest {
     }
 
     @Test
+    fun theAnswerIsReadWhenTheTurnEndsAndThenItListensAgain() = runTest {
+        val t = talk()
+        t.speak("run the tests")
+        t.fake.write("s", "All green.")
+        t.run()
+        assertEquals(emptyList<String>(), t.speaker.said)
+        t.fake.play("s", Turn.TOOL)
+        t.run()
+        assertEquals(listOf("All green."), t.speaker.said)
+        kotlinx.coroutines.delay(1_000)
+        t.run()
+        assertEquals(TalkPhase.LISTENING, t.conversation.phase)
+        assertEquals(2, t.mic.starts)
+    }
+
+    @Test
+    fun aRequestInTheMiddleOfTheTurnIsAnnounced() = runTest {
+        val t = talk()
+        t.speak("run the tests")
+        t.fake.play("s", Turn.APPROVAL)
+        t.run()
+        assertEquals(listOf(REQUEST_LINE), t.speaker.said)
+        assertEquals(TalkPhase.WORKING, t.conversation.phase)
+    }
+
+    @Test
     fun aLostConnectionEndsTheConversationWithAReason() = runTest {
         val t = talk(start = false)
         t.fake.play("s", Turn.APPROVAL)
@@ -264,6 +327,19 @@ class VoiceConversationTest {
         t.run()
         t.fake.drop()
         t.run()
+        assertNull(t.composer.conversation)
+        assertEquals(LOST_LINE, t.conversation.note)
+    }
+
+    @Test
+    fun whatTheAgentWroteBeforeTheConnectionWasLostIsNotReadAsItsAnswer() = runTest {
+        val t = talk()
+        t.speak("run the tests")
+        t.fake.write("s", "I will run them now.")
+        t.run()
+        t.fake.drop()
+        t.run()
+        assertEquals(emptyList<String>(), t.speaker.said)
         assertNull(t.composer.conversation)
         assertEquals(LOST_LINE, t.conversation.note)
     }
@@ -340,6 +416,20 @@ class VoiceConversationTest {
         return Talk(t.fake, t.machine, t.composer, t.mic, t.speaker, conversation, t.run) to form
     }
 
+    @Test
+    fun anAnswerOfOnlyCodeIsSaidToBeOnScreen() = runTest {
+        val t = talk()
+        t.speak("show me the script")
+        t.fake.write("s", "```\nls\n```")
+        t.fake.play("s", Turn.TOOL)
+        t.run()
+        assertEquals(listOf(NOTHING_TO_READ_LINE), t.speaker.said)
+        kotlinx.coroutines.delay(1_000)
+        t.run()
+        assertEquals(TalkPhase.LISTENING, t.conversation.phase)
+        assertEquals(2, t.mic.starts)
+    }
+
     private suspend fun Talk.speak(words: String) {
         assertTrue(mic.samples(ShortArray(16 * 400)))
         assertTrue(mic.samples(tone(400, 4000)))
@@ -369,6 +459,17 @@ class VoiceConversationTest {
         t.run()
         assertNull(composer.conversation)
         assertEquals(LEFT_LINE, composer.failure)
+    }
+
+    @Test
+    fun onlyTheAnswerIsReadAndNotTheNotesBeforeIt() = runTest {
+        val t = talk()
+        t.speak("run the tests")
+        t.fake.write("s", "I will run them now.")
+        t.fake.write("s", "All green.")
+        t.fake.play("s", Turn.TOOL)
+        t.run()
+        assertEquals(listOf("All green."), t.speaker.said)
     }
 
     @Test

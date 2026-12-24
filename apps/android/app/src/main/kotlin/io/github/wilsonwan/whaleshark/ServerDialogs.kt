@@ -25,6 +25,8 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlin.time.Duration
+import kotlinx.coroutines.delay
 
 private enum class ServerPage {
     CONFIRM,
@@ -243,6 +245,16 @@ private fun RollbackConfirmation(
         enabled = offer.canRollback && offer.idle == Idle.IDLE,
         onClick = rollback,
     )
+}
+
+@Composable
+internal fun KeepAwake(longest: Duration) {
+    var awake by remember { mutableStateOf(true) }
+    LaunchedEffect(longest) {
+        delay(longest)
+        awake = false
+    }
+    if (awake) KeepAwake()
 }
 
 @Composable

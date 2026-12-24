@@ -59,10 +59,13 @@ internal interface Speaker {
 internal const val STARTED_LINE = "Working on it. I will read the answer when it is done."
 internal const val STOPPED_LINE = "The turn stopped."
 internal const val FAILED_LINE = "The turn failed. The reason is on screen."
+internal const val NOTHING_TO_READ_LINE = "The answer is on screen."
 internal const val REST_ON_SCREEN = "The rest is on screen."
 internal const val LEFT_LINE = "The conversation ended when the session left the screen."
 internal const val SOUND_TAKEN_LINE =
     "The conversation ended because a call or another app took the sound."
+internal const val HEADPHONES_LINE =
+    "The conversation ended because the headphones were disconnected."
 internal const val REQUEST_LINE = "Something waits for you on the screen."
 internal const val LOST_LINE = "The conversation ended because the connection was lost."
 internal const val TYPED_LINE = "The conversation ended because the message box has text."
@@ -354,12 +357,9 @@ internal class VoiceConversation(
         composer.spokenSent++
         phase = TalkPhase.WORKING
         withTimeoutOrNull(TURN_START_MS) {
-            snapshotFlow {
-                composer.session()?.let {
-                    it.running || started && it.state != SessionState.IDLE
-                } == true
+            sessions(composer).first {
+                it != null && (it.running || started && it.state != SessionState.IDLE)
             }
-                .first { it }
         } ?: return
         answer(composer, before, started)
     }
@@ -412,7 +412,8 @@ internal class VoiceConversation(
             }
         val requests =
             machine.scope.launch {
-                snapshotFlow { composer.session()?.request?.id }
+                sessions(composer)
+                    .map { it?.request?.id }
                     .filterNotNull()
                     .distinctUntilChanged()
                     .collect {
@@ -421,21 +422,25 @@ internal class VoiceConversation(
                     }
             }
         merge(
-                snapshotFlow { composer.session()?.running != true },
+                sessions(composer).map { it?.running != true },
                 machine.link.state.map { it !== connection },
             )
             .first { it }
         requests.cancel()
         announce.cancel()
         speaker.stop()
+        if (machine.connection !== connection) return
         val state = composer.session()?.state
         phase = TalkPhase.SPEAKING
-        if (started) awaitTimeline(composer)
+        awaitTimeline(composer, before)
         val text =
             when (state) {
                 SessionState.ERROR -> FAILED_LINE
                 SessionState.STOPPED -> STOPPED_LINE
-                else -> agentText(composer, before)?.let { spokenAnswer(it, firstPart()) }
+                else ->
+                    agentText(composer, before)?.let {
+                        spokenAnswer(it, firstPart()).ifBlank { NOTHING_TO_READ_LINE }
+                    }
             }
         if (!text.isNullOrBlank() && !speaker.say(text)) {
             note = speaker.problem ?: "This phone could not read aloud."
@@ -443,6 +448,9 @@ internal class VoiceConversation(
         }
         if (!text.isNullOrBlank()) delay(AFTER_SPEAKING_MS)
     }
+
+    private fun sessions(composer: ComposerState) =
+        machine.link.directory.snapshot.map { composer.session() }
 
     private fun agentItems(composer: ComposerState) =
         machine.timeline.value
@@ -454,26 +462,32 @@ internal class VoiceConversation(
             .filter { it.content is ItemContent.Agent }
 
     /**
-     * The timeline of a session that was just started may arrive after a quick answer has ended.
+     * The end of a turn may arrive before the last words of its answer, or before the timeline of a
+     * session that was just started.
      */
-    private suspend fun awaitTimeline(composer: ComposerState) {
+    private suspend fun awaitTimeline(composer: ComposerState, before: Long) {
         withTimeoutOrNull(TIMELINE_MS) {
             machine.timeline
                 .filterNotNull()
                 .first { it.session == composer.id }
                 .snapshot
-                .first { agentText(composer, -1) != null }
+                .first {
+                    val written = agentItems(composer).filter { it.seq > before }
+                    written.isNotEmpty() &&
+                        written.none { (it.content as ItemContent.Agent).streaming }
+                }
         }
     }
 
     private fun lastAgentSeq(composer: ComposerState) =
         agentItems(composer).maxOfOrNull { it.seq } ?: -1
 
+    /** The last thing the agent wrote after [after]: its answer, not its notes on the way. */
     private fun agentText(composer: ComposerState, after: Long) =
         agentItems(composer)
             .filter { it.seq > after }
-            .joinToString("\n\n") { (it.content as ItemContent.Agent).text }
-            .takeIf { it.isNotBlank() }
+            .map { (it.content as ItemContent.Agent).text }
+            .lastOrNull { it.isNotBlank() }
 
     /** Has what is said written into the draft. False when the conversation cannot go on. */
     private suspend fun listen(): Boolean {
