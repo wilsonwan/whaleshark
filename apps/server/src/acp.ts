@@ -469,7 +469,10 @@ class AcpSession implements AdapterSession {
       void this.prepare();
     }
     const failure = await this.#opening;
-    if (failure !== undefined) throw new Error(failure.message);
+    if (failure !== undefined) {
+      if (!opening) return;
+      throw new Error(failure.message);
+    }
     const { type } = this.#phase;
     if (type === "closed") return;
     if (type !== "ready") throw new Error(acpTexts.didNotStart(this.#hooks.name));
