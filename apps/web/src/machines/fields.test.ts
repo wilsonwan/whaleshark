@@ -93,6 +93,35 @@ describe("the user", () => {
   });
 });
 
+describe("a user before the host", () => {
+  test("is taken as the user", () => {
+    expect(check({ host: " ada@forge.example " }).entry).toMatchObject({
+      host: "forge.example",
+      user: "ada",
+    });
+    expect(check({ host: "ada@[::1]" }).entry).toMatchObject({ host: "[::1]", user: "ada" });
+    expect(check({ host: "ada@forge", user: "ada" }).entry).toMatchObject({ user: "ada" });
+  });
+
+  test("is refused when the User field says another one", () => {
+    const { errors, entry } = check({ host: "ada@forge", user: "bob" });
+    expect(errors).toEqual({
+      host: "The host names the user ada, but the User field says bob.",
+    });
+    expect(entry).toBeUndefined();
+  });
+
+  test.each(["@forge", "a b@forge", "ada@for ge"])("refuses %s", (host) => {
+    expect(check({ host }).errors).toEqual({ host: messages.host });
+  });
+
+  test("still needs a host, and no dash first", () => {
+    expect(check({ host: "ada@" }).errors).toEqual({ host: messages.hostEmpty });
+    expect(check({ host: "-ada@forge" }).errors).toEqual({ host: messages.hostDash });
+    expect(check({ host: "ada@-x" }).errors).toEqual({ host: messages.hostDash });
+  });
+});
+
 describe("the port", () => {
   test("is optional, and a whole number from 1 to 65535", () => {
     expect(check({ port: "" }).errors).toEqual({});

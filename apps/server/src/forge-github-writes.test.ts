@@ -252,6 +252,20 @@ test("a comment with an uncertain GraphQL reply drops the old page and is never 
   expect(await page("new")).toEqual({ body: "new" });
 });
 
+test("a comment may have happened only when GitHub could have received it", async () => {
+  const fail = (cause: string) => ({
+    code: 1,
+    stderr: `Post "https://api.github.com/graphql": ${cause}\n`,
+  });
+  gh.answer({}, { ...answers, AddComment: fail("dial tcp: lookup api.github.com: no such host") });
+  await expect(add()).rejects.toMatchObject({
+    ...failure,
+    message: expect.stringMatching(/^The computer with the server cannot reach GitHub/),
+  });
+  gh.answer({}, { ...answers, AddComment: fail("read tcp: connection reset by peer") });
+  await expect(add()).rejects.toMatchObject({ ...failure, ...uncertain });
+});
+
 const roundedIssue = JSON.stringify(issue).replace('"number":42', '"number":42.000000000000001');
 
 test("a rounded issue number cannot confirm a patch or a link", async () => {

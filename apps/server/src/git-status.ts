@@ -19,6 +19,7 @@ import {
   type Repository,
   type Run,
 } from "./git-target.ts";
+import { likelySecrets } from "./likely-secrets.ts";
 
 export const maxStatusOutputBytes = 32 * 1024 * 1024;
 
@@ -56,8 +57,19 @@ export async function readStatus(
   const folders = hiddenFolders(folder, repository.root);
   checkExit(output, { folders });
   const status = parseStatus(output.stdout, output.cut, visitPath);
+  await markLeftOut(repository.root, status.entries);
   const operation = await readOperation(run, repository.root, folders);
   return { folder, repository: { root: repository.root, operation, ...status } };
+}
+
+async function markLeftOut(root: string, entries: GitStatusEntry[]) {
+  const untracked = entries.filter((entry) => entry.kind === "untracked");
+  const secrets = await likelySecrets(
+    root,
+    untracked.map((entry) => Buffer.from(entry.path)),
+  );
+  const left = new Set(secrets.map(String));
+  for (const entry of untracked) if (left.has(entry.path)) entry.leftOut = true;
 }
 
 export async function readOperation(

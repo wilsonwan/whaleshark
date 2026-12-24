@@ -55,6 +55,7 @@ class ProtocolSessionTest {
                     "guest-notices",
                     "change-notices",
                     "conversation-search",
+                    "dictation-recommend",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",

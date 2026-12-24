@@ -310,6 +310,29 @@ test("with several machines the price dialog saves the overrides to the machine 
   expect(await dialog.findByText("These prices are the same on all your computers.")).toBeTruthy();
 });
 
+test("typed prices are still there after the dialog closed, until they are discarded or saved", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const { user } = renderApp({ source });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  const model = () => screen.findByRole<HTMLInputElement>("textbox", { name: "Row 1 Model" });
+  const reopen = async () => {
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await click("Price overrides");
+  };
+  await click("Usage");
+  await click("Price overrides");
+  await click("Add override");
+  fireEvent.change(await model(), { target: { value: "Reef" } });
+  await reopen();
+  expect((await model()).value).toBe("Reef");
+  await click("Discard draft");
+  expect(screen.queryByRole("button", { name: "Discard draft" })).toBeNull();
+  await reopen();
+  await screen.findByRole("button", { name: "Add override" });
+  expect(screen.queryByRole("textbox", { name: "Row 1 Model" })).toBeNull();
+});
+
 afterEach(() => {
   restoreRealTimers();
   vi.unstubAllEnvs();

@@ -1,7 +1,7 @@
 import { ChevronRight, FileDiff } from "lucide-react";
 import { showInChanges } from "../changes";
 import { plainText } from "../git/paths";
-import { memo, useState } from "react";
+import { Fragment, memo, useState } from "react";
 import { DiffView, lineCounts, type FileChange } from "../diff";
 import { IconButton } from "../ui/IconButton";
 import { useKeepInPlace } from "../ui/keep-in-place";
@@ -27,6 +27,39 @@ function totals(changes: readonly FileChange[]) {
     removed += lines.removed;
   }
   return { added, removed };
+}
+
+const smallEditLines = 8;
+
+/** Whether the edits are done and few enough lines to be read at a glance. */
+function isSmall(calls: readonly FileCall[]) {
+  let lines = 0;
+  for (const { tool, status } of calls) {
+    if (tool.kind !== "edit" || status !== "done" || tool.changesOmitted) return false;
+    for (const change of tool.changes) {
+      if (change.binary || change.linesOmitted) return false;
+      for (const hunk of change.hunks) lines += hunk.lines.length;
+    }
+  }
+  return lines > 0 && lines <= smallEditLines;
+}
+
+function PathLabel({ path }: { path: string }) {
+  const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return (
+    <>
+      <span className="max-w-full shrink-0 truncate font-code text-meta">
+        <Revealed text={path.slice(at + 1)} />
+      </span>{" "}
+      {at > 0 && (
+        <span dir="rtl" className="min-w-0 truncate font-code text-meta text-muted">
+          <bdi dir="ltr">
+            <Revealed text={path.slice(0, at)} />
+          </bdi>
+        </span>
+      )}
+    </>
+  );
 }
 
 function Counts({ changes }: { changes: readonly FileChange[] }) {
@@ -63,8 +96,9 @@ export function FileActivity({
   const first = calls[0]!;
   const read = first.tool.kind === "read";
   const [initiallyOpen] = useState(full);
+  const [small] = useState(() => isSmall(calls));
   const { open, trigger, panel } = useDisclosure(
-    initiallyOpen || (first.status === "failed" && !quiet),
+    initiallyOpen || (!quiet && (first.status === "failed" || small)),
   );
   const paths = calls.flatMap(({ tool }) =>
     tool.kind === "read" ? [tool.path] : tool.changes.map((change) => change.path),
@@ -85,6 +119,16 @@ export function FileActivity({
   );
   const named = unique.slice(0, read ? 2 : 1);
   const label = named.map((path) => path.split(/[\\/]/).at(-1)).join(", ");
+  const linesShown = small || !initiallyOpen;
+  const edits = calls.flatMap(({ tool }) => (tool.kind === "edit" ? tool.changes : []));
+  const [only] = edits;
+  const rowSaysAll =
+    linesShown &&
+    first.status === "done" &&
+    edits.length === 1 &&
+    !only!.oldPath &&
+    !only!.binary &&
+    only!.hunks.length > 0;
   const lines = calls.reduce(
     (sum, { tool }) =>
       tool.kind === "read" && tool.lines ? sum + tool.lines.last - tool.lines.first + 1 : sum,
@@ -102,9 +146,13 @@ export function FileActivity({
         ) : (
           <span className="sr-only">{read ? "Read" : "Edit"}</span>
         )}
-        <span className="truncate font-code text-meta">
-          <Revealed text={label} />
-        </span>
+        {unique.length === 1 ? (
+          <PathLabel path={shown(unique[0]!)} />
+        ) : (
+          <span className="truncate font-code text-meta">
+            <Revealed text={label} />
+          </span>
+        )}
         {unique.length > named.length && (
           <span className="text-meta text-muted">+{unique.length - named.length}</span>
         )}
@@ -124,9 +172,7 @@ export function FileActivity({
             </span>
           )
         ) : (
-          <Counts
-            changes={calls.flatMap(({ tool }) => (tool.kind === "edit" ? tool.changes : []))}
-          />
+          <Counts changes={edits} />
         )}
       </DisclosureButton>
       <div {...panel} className={cx("my-1 font-code text-meta text-muted", stepPanel)}>
@@ -139,17 +185,35 @@ export function FileActivity({
               </div>
             ) : (
               tool.changes.map((change, i) => (
-                <div
-                  className="flex items-center gap-2"
-                  key={id + ":" + i}
-                  title={changeSubject(change)}
-                >
-                  <span className="wrap-anywhere">
-                    <Revealed text={changeSubject(change, shown)} />
-                  </span>
-                  <Counts changes={[change]} />
-                  {firstEdits.has(id + ":" + i) && <ShowInChanges path={change.path} />}
-                </div>
+                <Fragment key={id + ":" + i}>
+                  {!rowSaysAll && (
+                    <div className="flex items-center gap-2" title={changeSubject(change)}>
+                      <span className="wrap-anywhere">
+                        <Revealed text={changeSubject(change, shown)} />
+                      </span>
+                      <Counts changes={[change]} />
+                      {firstEdits.has(id + ":" + i) && <ShowInChanges path={change.path} />}
+                    </div>
+                  )}
+                  {!change.binary && change.hunks.length > 0 && linesShown && (
+                    <div
+                      data-lines
+                      title={rowSaysAll ? changeSubject(change) : undefined}
+                      className="relative my-1 overflow-hidden rounded-card bg-fill"
+                    >
+                      <DiffView
+                        path={change.path}
+                        hunks={change.hunks}
+                        linesOmitted={change.linesOmitted}
+                      />
+                      {rowSaysAll && (
+                        <span className="absolute top-0 right-1 bg-fill">
+                          <ShowInChanges path={change.path} />
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </Fragment>
               ))
             ),
           )}

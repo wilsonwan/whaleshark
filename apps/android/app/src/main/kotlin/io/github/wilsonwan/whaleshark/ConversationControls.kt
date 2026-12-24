@@ -33,6 +33,7 @@ internal fun rememberTalk(owner: Dictated, begin: () -> Boolean = { false }): ()
     val context = LocalContext.current
     val open = LocalOpenSettings.current
     val voice = LocalVoice.current
+    val reading = LocalReadAloud.current
     fun talk() {
         val connection = owner.machine.connection ?: return
         if (owner.conversation != null) return
@@ -43,21 +44,32 @@ internal fun rememberTalk(owner: Dictated, begin: () -> Boolean = { false }): ()
         val microphone: Microphone =
             owner.machine.microphone
                 ?: AndroidMicrophone(context.applicationContext, echoCancelled = true)
-        val conversation =
-            VoiceConversation(
-                owner,
-                connection,
-                microphone,
-                PhoneSpeaker(context),
-                { voice.pauseMs },
-                { voice.firstPart },
-                { open("dictation") },
-                { activity?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false },
-                { newest() },
-            )
-        owner.conversation = conversation
-        conversation.start()
+        fun inSight() =
+            activity?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false
+        owner.machine.dictation.prepareConversation(
+            owner,
+            connection,
+            owner.machine.speaker?.invoke() ?: PhoneSpeaker(context),
+            reading?.settings?.choice ?: ReadAloudChoice(),
+            ::inSight,
+        ) { speaker ->
+            val conversation =
+                VoiceConversation(
+                    owner,
+                    connection,
+                    microphone,
+                    speaker,
+                    { voice.pauseMs },
+                    { voice.firstPart },
+                    { open("dictation") },
+                    ::inSight,
+                    { newest() },
+                )
+            owner.conversation = conversation
+            conversation.start()
+        }
     }
+    WhenReady(owner, conversation = true, ::talk)
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             if (it) talk()

@@ -338,12 +338,9 @@ export function ComposerPicker({
   const isOpen = ({ provider, rows }: { provider?: string; rows: readonly ModelRow[] }) =>
     provider === undefined ||
     (toggled[provider] ?? (spread?.open || rows.some((row) => row.model === selectedModel)));
-  /** So that choosing a model in one section does not close another. */
-  function keepSections(changes: Readonly<Record<string, boolean>> = {}) {
-    const open = sections?.flatMap((section) =>
-      section.provider === undefined ? [] : [[section.provider, isOpen(section)] as const],
-    );
-    setToggled({ ...Object.fromEntries(open ?? []), ...changes });
+  function setOpened(open: boolean) {
+    setOpenHere(open);
+    controls?.setOpen(open);
   }
   function choose(id: string, next: string | null) {
     const switched = id !== agent?.id;
@@ -391,7 +388,7 @@ export function ComposerPicker({
           aria-pressed={selected}
           title={[owner && agentName(owner), item.name, item.provider].filter(Boolean).join(" · ")}
           onClick={() => {
-            keepSections();
+            setOpened(false);
             choose(item.agent, toChoice(item.model));
           }}
         >
@@ -430,13 +427,7 @@ export function ComposerPicker({
     );
   }
   return (
-    <Popover.Root
-      open={opened}
-      onOpenChange={(open) => {
-        setOpenHere(open);
-        controls?.setOpen(open);
-      }}
-    >
+    <Popover.Root open={opened} onOpenChange={setOpened}>
       <Popover.Trigger
         id={controls?.id}
         disabled={disabled}
@@ -617,7 +608,10 @@ export function ComposerPicker({
                         className={cx(rowButton, "w-full")}
                         disabled={disabled}
                         aria-pressed={model === null}
-                        onClick={() => agent && choose(agent.id, null)}
+                        onClick={() => {
+                          setOpened(false);
+                          if (agent) choose(agent.id, null);
+                        }}
                       >
                         Agent's own choice
                       </button>
@@ -670,7 +664,10 @@ export function ComposerPicker({
                                     aria-label={`${section.provider}, ${section.rows.length} ${section.rows.length === 1 ? "model" : "models"}`}
                                     className="flex w-full min-w-0 items-center gap-1.5 rounded-row px-2 py-1.5 text-left text-meta font-medium text-muted hover:bg-hover"
                                     onClick={() =>
-                                      keepSections({ [section.provider!]: !isOpen(section) })
+                                      setToggled({
+                                        ...toggled,
+                                        [section.provider!]: !isOpen(section),
+                                      })
                                     }
                                   >
                                     <ChevronRight

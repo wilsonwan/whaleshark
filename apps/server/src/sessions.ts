@@ -425,6 +425,10 @@ function worksOn(turn: Turn, now: number) {
   turn.askedAt = undefined;
 }
 
+/** How long the turn worked by now, without the time it waited for the person. */
+const worked = ({ workingSince, askedAt = Infinity }: Turn, now: number) =>
+  Math.max(0, Math.min(now, askedAt) - workingSince);
+
 /** A step that the person's stop cut off, whatever the agent makes of its end. */
 function cutByStop(event: AdapterEvent): AdapterEvent {
   if (event.type !== "item-added" && event.type !== "item-changed") return event;
@@ -4032,7 +4036,7 @@ export class Sessions implements ToolSessions {
             {
               ...this.#childItem(live, parent),
               status: outcome.kind === "interrupted" ? "stopped" : outcome.kind,
-              duration: Math.max(0, now - turn.run.time),
+              duration: worked(turn, now),
               result,
               resultCut: result !== report,
               ...(outcome.kind === "failed" && {

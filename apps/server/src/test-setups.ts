@@ -612,6 +612,10 @@ function rapidHostName(): HostNameSetup {
   };
 }
 
+export function freeSpaceFile(dataDir: string): string {
+  return join(dirname(dataDir), "free-space");
+}
+
 export function programChangedFile(dataDir: string): string {
   return join(dirname(dataDir), "program-changed");
 }
@@ -1268,6 +1272,11 @@ export const testSetups: Record<string, ServerSetup> = {
       return handlers;
     },
     hostName: systemHostName,
+  },
+  // Its disk has as many free bytes as `freeSpaceFile` says.
+  "filling-disk": {
+    ...withFake(() => fakeAdapter),
+    freeSpace: (folder) => Number(readFileSync(freeSpaceFile(folder), "utf8")),
   },
   "bad-catalogue": {
     migrations,

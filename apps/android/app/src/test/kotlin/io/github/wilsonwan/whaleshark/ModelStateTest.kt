@@ -554,9 +554,10 @@ class ModelStateTest {
         open()
         openForm()
         val original = choices
-        choose(ModelChoice("a", "high"))
+        choose(ModelChoice("a", "low"))
         form.start(connection, original)
         assertNull(form.pending)
+        choose(ModelChoice("a", "high"))
         form.chooseModel(connection, "next", choices.choice, ModelChoice())
         choose(ModelChoice("b", "low"))
         assertEquals(ModelChoice("a", "high"), choices.choice)

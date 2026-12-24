@@ -11,6 +11,7 @@ import {
   unansweredText,
 } from "./favorites";
 import { renderApp } from "../test/app";
+import { chooseModel, openPicker, picker } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 import { showView } from "../history/history";
 import { createMockSource, sampleSettings } from "../sessions/mock";
@@ -58,9 +59,11 @@ test("searches, favorites and starts with the selected model, effort, speed and 
     button("codex"),
     button("pi"),
   ]);
-  await user.click(button("Small"));
+  await chooseModel(user, "Small");
+  await openPicker(user);
   expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull();
-  await user.click(button("Large Default"));
+  await chooseModel(user, "Large Default");
+  await openPicker(user);
   expect(button("Fast mode")).toBeTruthy();
   await user.type(screen.getByRole("searchbox"), "large");
   expect(screen.queryByRole("button", { name: "Small" })).toBeNull();
@@ -68,7 +71,8 @@ test("searches, favorites and starts with the selected model, effort, speed and 
   await user.click(button("pi"));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull());
   await user.click(button("Favorite models"));
-  await user.click(button("Large"));
+  await chooseModel(user, "Large");
+  await openPicker(user);
   const effort = await screen.findByRole("slider", { name: "Effort" });
   effort.focus();
   await user.keyboard("{ArrowRight}");
@@ -188,7 +192,7 @@ test("an agent that reports no default has one row for it, selected", async () =
 
 const pickerButton = () => screen.getByRole("button", { name: /^Agent and model, / });
 
-async function openPicker(user: ReturnType<typeof claudeApp>["user"]) {
+async function openAtEffort(user: ReturnType<typeof claudeApp>["user"]) {
   await user.click(
     await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
   );
@@ -204,7 +208,7 @@ async function sent({ user, start }: ReturnType<typeof claudeApp>) {
 
 test("the slider rests on the default level, marked, and nothing is sent", async () => {
   const app = claudeApp([{ ...opus, defaultLevel: "high" }, sonnet]);
-  const effort = await openPicker(app.user);
+  const effort = await openAtEffort(app.user);
   expect(effort.getAttribute("aria-valuetext")).toBe("High, default");
   expect(pickerButton().textContent).toBe("OpusHigh");
   expect(await sent(app)).toMatchObject({ model: null, thinkingLevel: null });
@@ -255,10 +259,13 @@ test("keys move over headings and open rows, and Enter opens a section and picks
   expect(focused()).toBe("Third, 2 models");
   await user.keyboard("{Enter}{End}");
   expect(focused()).toContain("Mini 2");
-  await user.keyboard("{Enter}{Home}");
+  await user.keyboard("{Home}");
   expect(focused()).toBe("First, 4 models");
   await user.keyboard("{ArrowUp}");
   expect(focused()).toBe("Search models");
+  await user.keyboard("{ArrowDown}{End}{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(picker());
   expect(await sent(app)).toMatchObject({ model: "Third/Mini 2" });
 });
 

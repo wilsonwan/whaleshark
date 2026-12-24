@@ -353,6 +353,23 @@ test("disconnect keeps the drawing inert, reconnect lists afresh, and a machine 
   expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull();
   expect(f.params("terminals.create")).toEqual([]);
 });
+test.each([
+  ["stays in the terminal", undefined, () => input()],
+  ["stays where the person went meanwhile", "Search", () => button("Search")],
+] as const)("after a lost connection the keyboard %s", async (_, moved, place) => {
+  const f = await serverPane();
+  await f.attach();
+  expect(document.activeElement).toBe(input());
+  await f.change(0);
+  if (moved) button(moved).focus();
+  await f.change(2);
+  await f.list(2);
+  await act(async () =>
+    f.replyTo("terminals.attach", result({ terminal: record(), offset: 10, snapshotBytes: 0 }, 2)),
+  );
+  await ready();
+  expect(document.activeElement).toBe(place());
+});
 test("focus refits and remote size changes do not echo; exit and hiding stop input", async () => {
   const fit = vi
     .spyOn(FitAddon.prototype, "proposeDimensions")

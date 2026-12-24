@@ -34,6 +34,7 @@ import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
@@ -110,6 +111,7 @@ internal class ProtocolSession(
             GUEST_NOTICES,
             CHANGE_NOTICES,
             CONVERSATION_SEARCH,
+            SPEECH_RECOMMENDATION,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

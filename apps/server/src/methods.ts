@@ -92,6 +92,7 @@ import { Schedules } from "./schedules/schedules.ts";
 import { SavedSettings } from "./saved-settings/index.ts";
 import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
+import { Underway } from "./underway.ts";
 import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
 import { otherComputers } from "./other-computers/index.ts";
 import { ownNetwork } from "./phones/addresses.ts";
@@ -292,7 +293,10 @@ type ConversationHandlers = {
 };
 
 export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
-  const handlers: Handlers & ConversationHandlers = serverHandlers(parts, options, () => handlers);
+  const underway = new Underway();
+  const handlers: Handlers & ConversationHandlers = underway.count(
+    serverHandlers(parts, options, () => handlers, underway),
+  );
   return handlers;
 }
 
@@ -317,6 +321,7 @@ function serverHandlers(
   parts: ServerParts,
   options: HandlerOptions,
   conversation: () => ConversationHandlers,
+  underway: Underway,
 ): Handlers & ConversationHandlers {
   parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
   checkAdapterModes(options.adapters);
@@ -1081,6 +1086,8 @@ function serverHandlers(
           clones,
           dictation.dictation,
           readAloud.readAloud,
+          schedules,
+          underway,
         ].some(({ busy }) => busy) || (await terminals.busy()),
     }),
     ...createTerminalHandlers(terminals),

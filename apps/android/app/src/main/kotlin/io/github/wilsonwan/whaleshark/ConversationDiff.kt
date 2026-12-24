@@ -8,6 +8,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
@@ -20,7 +24,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 @Composable
-internal fun ConversationDiff(edit: Tool.Edit) {
+internal fun ConversationDiff(edit: Tool.Edit, named: Boolean = false) {
     var full by rememberSaveable { mutableStateOf(false) }
     var left = 200
     var more = false
@@ -29,11 +33,15 @@ internal fun ConversationDiff(edit: Tool.Edit) {
             more = true
             break
         }
-        FileHeading(change)
+        if (!named || change.change != ChangeKind.MODIFIED || change.binary) FileHeading(change)
         for (hunk in change.hunks.orEmpty()) {
             val count = minOf(left, hunk.lines.size)
-            Column(Modifier.horizontalScroll(rememberScrollState())) {
-                repeat(count) { DiffText(hunk.lines[it]) }
+            Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                ProvideTextStyle(
+                    if (named) MaterialTheme.typography.bodySmall else LocalTextStyle.current
+                ) {
+                    repeat(count) { DiffText(hunk.lines[it], beyondText = true) }
+                }
             }
             left -= count
             if (count < hunk.lines.size) {
@@ -94,6 +102,7 @@ internal fun DiffText(
     modifier: Modifier = Modifier,
     coordinates: String = "",
     inset: Dp = 0.dp,
+    beyondText: Boolean = false,
 ) {
     val colors = LocalWhalesharkColors.current
     val (prefix, word, background, foreground) =
@@ -116,11 +125,13 @@ internal fun DiffText(
                     .let { if (coordinates.isEmpty()) it.drop(1) else it }
         }
     Row(
-        modifier.background(colors[background]).padding(horizontal = inset).semantics(
-            mergeDescendants = true
-        ) {
-            contentDescription = spoken
-        }
+        modifier
+            .then(
+                if (beyondText) Modifier.backgroundBeyond(colors[background])
+                else Modifier.background(colors[background])
+            )
+            .padding(horizontal = inset)
+            .semantics(mergeDescendants = true) { contentDescription = spoken }
     ) {
         for (piece in pieces) Text(
             piece,
@@ -130,6 +141,13 @@ internal fun DiffText(
             inlineContent = marks,
         )
     }
+}
+
+private const val FAR = 1_000_000f
+
+/** Colours the whole row of the scrolling place it is in, which cuts off what is outside of it. */
+private fun Modifier.backgroundBeyond(color: Color) = drawBehind {
+    drawRect(color, Offset(-FAR, 0f), Size(2 * FAR, size.height))
 }
 
 private data class LineStyle(

@@ -108,6 +108,12 @@ describe("tool lines", () => {
   const end = () => article().querySelector("[data-end]");
   const status = () => article().querySelector("[data-status]")!.getAttribute("data-status");
 
+  test("a running line leaves out what the step waited for an answer", () => {
+    const time = Date.now() - 600_000;
+    draw(toolItem(1, tools.command, "running", { time, waited: 535_000 }));
+    expect(article().textContent).toMatch(/1m\s*0?5s/);
+  });
+
   test("each kind of line shows its verb and subject, and its duration once it ends", () => {
     for (const kind of Object.keys(tools) as Array<keyof typeof tools>) {
       const { rerender, unmount } = draw(toolItem(1, tools[kind], "running"));
@@ -546,13 +552,38 @@ describe("edit cards", () => {
         />,
       );
       const line = screen.getByRole("button", { name: /^Edit/ });
-      expect(line.textContent).toBe("Edittunnel.ts" + (word ?? "+48−12"));
+      expect(line.textContent).toBe("Edittunnel.ts packages/ssh/src" + (word ?? "+48−12"));
       expect(line.querySelector("[data-status]")?.getAttribute("data-status")).toBe(status);
       expect(line.getAttribute("aria-expanded")).toBe(String(status === "failed"));
       if (status !== "failed") await userEvent.click(line);
-      expect(article().textContent).toContain("packages/ssh/src/tunnel.ts+48−12");
+      const heading = "packages/ssh/src/tunnel.ts+48−12";
+      if (status === "done") expect(article().textContent).not.toContain(heading);
+      else expect(article().textContent).toContain(heading);
+      expect(
+        screen.getByRole("button", { name: "Show packages/ssh/src/tunnel.ts in Changes" }),
+      ).toBeTruthy();
       unmount();
     }
+  });
+
+  test("a small edit starts open with its lines, and a long one opens to them", async () => {
+    const edit = (added: number) =>
+      toolItem(1, {
+        kind: "edit",
+        changes: [
+          { change: "modified", path: "src/a.ts", binary: false, hunks: [lines(added, 1)] },
+        ],
+      }) as FileCall;
+    const small = render(<FileActivity calls={[edit(3)]} full={false} />);
+    expect(small.container.querySelector("[data-lines]")).not.toBeNull();
+    small.unmount();
+    const quiet = render(<FileActivity calls={[edit(3)]} full={false} quiet />);
+    expect(quiet.container.querySelector("[data-lines]")).toBeNull();
+    quiet.unmount();
+    const long = render(<FileActivity calls={[edit(30)]} full={false} />);
+    expect(long.container.querySelector("[data-lines]")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /^Edit/ }));
+    expect(long.container.querySelector("[data-lines]")).not.toBeNull();
   });
 
   test("an activity that edits one file twice offers Show in Changes once for it", () => {
@@ -2323,7 +2354,7 @@ describe("the timeline in the app", () => {
       const editing = within(region).getByRole("button", { name: /^Edit ?a.ts/ });
       expect(editing.querySelector("[data-status]")!.getAttribute("data-status")).toBe("running");
       await act(() => vi.advanceTimersByTimeAsync(500));
-      expect(editing.textContent).toBe("Edita.ts+1");
+      expect(editing.textContent).toBe("Edita.ts src+1");
     });
 
     test('the live region says "Command failed" once when a command fails while the session is open', async () => {

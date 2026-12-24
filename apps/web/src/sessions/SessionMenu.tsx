@@ -56,6 +56,7 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
         invoker={() => button.current}
         run={(action, call) => {
           if (action === "archive") actAsRow(id, "archive");
+          else if (action === "pin" || action === "unpin") actAsRow(id, "pin");
           else void rows.run(session, action, showingFailure(call));
         }}
         snooze={(until) => actAsRow(id, "snooze", until)}

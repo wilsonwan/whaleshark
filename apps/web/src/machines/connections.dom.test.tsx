@@ -569,7 +569,7 @@ describe("a client that keeps its own list of connections", () => {
     await user.click(button("Save"));
     expect(screen.getByRole("alert").textContent).toBe("Write failed");
     machines.mocks.save.mockImplementationOnce(async () => {
-      machines.set([sshSummary(forgeId, "Forge", undefined, { selection: 2, route: 1 })]);
+      machines.set([sshSummary(forgeId, "Forge", undefined, { route: 1 })]);
       return { ok: true, id: forgeId };
     });
     await user.click(button("Save"));

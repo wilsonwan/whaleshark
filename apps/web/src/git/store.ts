@@ -20,7 +20,8 @@ import {
   fetchAvailability,
   fetchedText,
   fileLists,
-  isClean,
+  leftOutPaths,
+  nothingToCommit,
   pathsOf,
   pullAvailability,
   pulledText,
@@ -129,6 +130,8 @@ export interface GitStore {
   unstage: (row: FileRow) => Promise<void>;
   stageAll: () => Promise<void>;
   unstageAll: () => Promise<void>;
+  /** Stages the files that all leaves out, with every other change when nothing is staged. */
+  includeLeftOut: () => Promise<void>;
   /** Writes the text of the commit again, also over what the person typed. */
   writeMessage: () => Promise<void>;
   undoWritten: () => void;
@@ -195,7 +198,10 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const before = repository();
     const after = patch.status.status.repository;
     return (
-      !before || !after || before.branch !== after.branch || isClean(before) !== isClean(after)
+      !before ||
+      !after ||
+      before.branch !== after.branch ||
+      nothingToCommit(before) !== nothingToCommit(after)
     );
   }
 
@@ -464,7 +470,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   function followStatus() {
     const repo = repository();
     if (!repo) return;
-    if (isClean(repo)) void compare();
+    if (nothingToCommit(repo)) void compare();
     else if (textWanted) void writeText();
     textWanted = false;
   }
@@ -474,12 +480,14 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const outcome = await source.baseFiles(session);
     if (disposed || stamp !== comparedAt || !outcome.ok) return;
     const { base, files } = outcome.value;
-    set({ differs: base === null || files.length > 0 });
+    const repo = repository();
+    const left = new Set(repo ? leftOutPaths(repo) : []);
+    set({ differs: base === null || files.some(({ path }) => !left.has(path)) });
   }
 
   async function writeText(asked = false) {
     const repo = repository();
-    if (disposed || !repo || isClean(repo) || snapshot.writing || (typed && !asked)) return;
+    if (disposed || !repo || nothingToCommit(repo) || snapshot.writing || (typed && !asked)) return;
     if (!snapshot.writes || source.connection() === null) return;
     const before = edits;
     set({ writing: true, ...(asked && { commitFailure: null }) });
@@ -548,7 +556,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const repo = repository();
     const { message } = snapshot;
     if (disposed || !repo || !canPublish()) return;
-    const clean = isClean(repo);
+    const clean = nothingToCommit(repo);
     const availability = clean ? null : commitAvailability(repo, message, moment());
     if (availability && !availability.enabled) {
       set({ commitFailure: noticeLine(availability.reason, true) });
@@ -769,6 +777,20 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         "stage",
         writable(),
         () => source.stage(session, { all: true }),
+        () => null,
+      );
+    },
+    includeLeftOut: async () => {
+      const repo = repository();
+      const paths = repo ? leftOutPaths(repo) : [];
+      await write(
+        "stage",
+        writable() && paths.length > 0,
+        async () => {
+          const all = repo?.counts.staged === 0 && !nothingToCommit(repo);
+          const others = all ? await source.stage(session, { all: true }) : null;
+          return others && !others.ok ? others : source.stage(session, { paths });
+        },
         () => null,
       );
     },

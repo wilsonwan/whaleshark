@@ -198,7 +198,7 @@ class NoticeAnswersTest {
                 it.getValue("answer").jsonObject.getValue("choice").jsonPrimitive.content
             },
         )
-        assertTrue(manager.activeNotifications.isEmpty())
+        for (id in listOf("s1", "s2")) assertEquals("Working", text(id))
         assertTrue(fake.params("timeline.subscribe").isEmpty())
     }
 
@@ -294,7 +294,190 @@ class NoticeAnswersTest {
         assertTrue(
             encodeMessage(fake.calls.last { it.method == "sessions.answer" }).size < 128 * 1024
         )
+        assertEquals("Working", text())
+        assertFalse(notice().extras.toString().contains(value.takeLast(20)))
+    }
+
+    private fun result(cause: String, serial: String = "result") =
+        notices.show(
+            "m",
+            "name",
+            snapshot,
+            SessionNotice(serial, "s1", cause, null, 2),
+            NoticeDelivery.ALERT,
+            null,
+        )
+
+    private suspend fun TestScope.allow() {
+        open()
+        ask()
+        notices.answer(intent())
+        testScheduler.runCurrent()
+        refresh()
+    }
+
+    @Test
+    fun anAnsweredNoticeShowsTheWorkAndThenTheResultInOnePlace() = runTest {
+        allow()
+        val working = notice()
+        assertEquals("Working", text())
+        assertTrue(working.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        assertTrue(working.actions.isNullOrEmpty())
+        assertEquals("needs-you", working.channelId)
+        assertEquals(
+            "A session is working",
+            working.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT),
+        )
+        assertEquals(setOf(NoticeDestination("m", "s1")), notices.running)
+        result("finished")
+        assertEquals(1, manager.activeNotifications.count { it.id == 1 })
+        assertFalse(notice().extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        assertNotEquals("Working", text())
+        assertTrue(notices.running.isEmpty())
+    }
+
+    @Test
+    fun theNoticeStaysWhenTheRequestIsGoneBeforeTheReply() = runTest {
+        open()
+        ask()
+        val reply = fake.hold("sessions.answer")
+        notices.answer(intent())
+        testScheduler.runCurrent()
+        val row = FakeMachine.session("s1")
+        val data = row.getValue("data").jsonObject + ("state" to JsonPrimitive("working"))
+        fake.change(JsonObject(row + ("data" to JsonObject(data))))
+        repeat(2) {
+            testScheduler.runCurrent()
+            refresh()
+        }
+        assertEquals("Sending…", text())
+        reply.complete(Unit)
+        testScheduler.runCurrent()
+        refresh()
+        assertEquals("Working", text())
+    }
+
+    @Test
+    fun theWorkIsTakenAwayWhenNoResultComes() = runTest {
+        var now = 1_000L
+        open()
+        notices = Notices(app, { true }, elapsed = { now })
+        ask()
+        notices.answer(intent())
+        testScheduler.runCurrent()
+        val row = checkNotNull(snapshot.sessionData("s1"))
+        fun become(state: SessionState) {
+            val key = snapshot.entities.entries.single { it.value.data === row }.key
+            val entity = snapshot.entities.getValue(key)
+            val next = entity.copy(data = row.copy(state = state, request = null))
+            notices.reconcile("m", snapshot.copy(entities = snapshot.entities + (key to next)))
+        }
+        become(SessionState.WORKING)
+        assertNull(notices.due)
+        become(SessionState.IDLE)
+        assertEquals("Working", text())
+        assertEquals(6_000L, notices.due)
+        now = 5_999
+        become(SessionState.IDLE)
+        assertEquals("Working", text())
+        now++
+        become(SessionState.IDLE)
         assertTrue(manager.activeNotifications.isEmpty())
+        assertNull(notices.due)
+    }
+
+    @Test
+    fun theWorkSaysWhatTheAgentDoesAtMostEveryFiveSeconds() = runTest {
+        var now = 1_000L
+        open()
+        notices = Notices(app, { true }, elapsed = { now })
+        ask()
+        notices.answer(intent())
+        testScheduler.runCurrent()
+        suspend fun step(words: String) {
+            val row = FakeMachine.session("s1")
+            val data =
+                row.getValue("data").jsonObject +
+                    ("state" to JsonPrimitive("working")) +
+                    ("line" to
+                        buildJsonObject {
+                            put("kind", "step")
+                            put("text", words)
+                        })
+            fake.change(JsonObject(row + ("data" to JsonObject(data))))
+            testScheduler.runCurrent()
+            refresh()
+        }
+        step("Running pnpm test")
+        assertEquals("Running pnpm test", text())
+        now += 4_999
+        step("Editing one file")
+        assertEquals("Running pnpm test", text())
+        now++
+        step("Editing two files")
+        assertEquals("Editing two files", text())
+        assertTrue(notice().extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+    }
+
+    @Test
+    fun theWorkGoesWhenItsComputerIsNotWatchedOrTheAppStartsAgain() = runTest {
+        allow()
+        notices.retainWork(setOf("m"))
+        assertEquals("Working", text())
+        Notices(app, { true })
+        assertTrue(manager.activeNotifications.none { it.id == 1 })
+    }
+
+    @Test
+    fun workOfAComputerThatIsNotWatchedIsTakenAway() = runTest {
+        allow()
+        notices.retainWork(emptySet())
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    private fun alerts() =
+        notice().groupAlertBehavior != Notification.GROUP_ALERT_SUMMARY &&
+            notice().flags and Notification.FLAG_ONLY_ALERT_ONCE == 0
+
+    @Test
+    fun onlyAFailureSoundsAfterAnAnswer() = runTest {
+        allow()
+        assertFalse(alerts())
+        result("finished")
+        assertFalse(alerts())
+        result("failed", serial = "worse")
+        assertTrue(alerts())
+    }
+
+    @Test
+    fun aFailureSoundsRightAfterTheWork() = runTest {
+        allow()
+        result("failed")
+        assertTrue(alerts())
+    }
+
+    @Test
+    fun aNewRequestTakesThePlaceOfTheWork() = runTest {
+        allow()
+        fake.play("s1", Turn.APPROVAL)
+        testScheduler.runCurrent()
+        val summary = checkNotNull(snapshot.sessionData("s1")?.request)
+        val request = NoticeRequest(summary.id, summary.kind)
+        notices.show(
+            "m",
+            "name",
+            snapshot,
+            SessionNotice("second", "s1", "needs-you", request, 2),
+            NoticeDelivery.ALERT,
+            null,
+        )
+        assertTrue(alerts())
+        refresh()
+        testScheduler.runCurrent()
+        assertEquals("Run: pnpm test", text())
+        assertEquals(2, notice().actions.size)
+        assertEquals("needs-you", notice().channelId)
+        assertEquals(1, manager.activeNotifications.count { it.id == 1 })
     }
 
     @Test
@@ -821,7 +1004,7 @@ class NoticeAnswersTest {
                 else entity
             }
         notices.reconcile("m", snapshot.copy(entities = read))
-        assertEquals(3, manager.activeNotifications.count { it.id == 1 })
+        assertEquals(4, manager.activeNotifications.count { it.id == 1 })
         repeat(24) { index ->
             notices.show(
                 "other-$index",

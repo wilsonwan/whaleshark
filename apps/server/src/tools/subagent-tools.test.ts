@@ -105,6 +105,26 @@ test("only reading is pre-allowed and all four strict bounded tools load on dema
   }
 });
 
+test("the time of a subagent leaves out what it waited for an answer", async () => {
+  const h = scene();
+  const child = await h.child();
+  h.clock.advance(1000);
+  h.opened(child).options.report({
+    type: "request",
+    key: "r",
+    details: { kind: "question", questions },
+  });
+  h.clock.advance(60_000);
+  const request = h.data(child).request!.id;
+  h.sessions.answer({ session: child, request, answer: { kind: "question", answers: null } });
+  h.clock.advance(2000);
+  h.finish(child);
+  expect(h.items().find((item) => item.kind === "subagent")).toMatchObject({
+    status: "done",
+    duration: 3000,
+  });
+});
+
 test("only direct children can be read, sent to and stopped", async () => {
   const h = scene();
   const child = await h.child();
