@@ -394,7 +394,7 @@ internal class WatchOwner(
             sessions.filter { it.target !in notices.running },
             (seen - running.toSet()).size,
             held.map { it.connection.name },
-            held.firstOrNull { it.watch.outage != null }?.connection?.name,
+            held.filter { it.watch.outage != null }.associate { it.id to it.connection.name },
         )
     }
 
