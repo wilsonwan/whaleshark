@@ -1,7 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -199,6 +202,42 @@ class SharingShellTest : ShellFixture() {
         testScheduler.runCurrent()
         assertEquals(1, fake.params("attachments.upload").size)
         assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
+    }
+
+    @Test
+    fun whatIsSharedIsTakenOnceAlsoByTwoWindows() = runTest {
+        val provider = PickProvider()
+        provider.install(app)
+        shadowOf(app.contentResolver).registerInputStreamSupplier(provider.uri) {
+            "pdf".byteInputStream()
+        }
+        openList()
+        val machine = shell.machines.value!!.single()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                repeat(2) { TakeShared(app.sharing, machine) {} }
+            }
+        }
+        compose.runOnIdle {
+            val intent = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, provider.uri)
+            app.sharing.receive(checkNotNull(intent.incoming()))
+        }
+        val form = machine.sessions!!.newSession
+        compose.waitUntil(5000) {
+            compose.waitForIdle()
+            form.waiting.files.isNotEmpty()
+        }
+        assertEquals(1, form.waiting.files.size)
+        assertNull(app.sharing.waiting)
+    }
+
+    @Test
+    fun openingTheAppAgainMakesNoSecondWindow() {
+        val main = ComponentName(app, MainActivity::class.java)
+        assertEquals(
+            ActivityInfo.LAUNCH_SINGLE_TOP,
+            app.packageManager.getActivityInfo(main, 0).launchMode,
+        )
     }
 
     @Test
