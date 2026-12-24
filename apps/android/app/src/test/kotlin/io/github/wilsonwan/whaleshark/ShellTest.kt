@@ -259,9 +259,18 @@ internal fun SemanticsNodeInteractionsProvider.openDetails() {
     onNodeWithTag("menu-Details").performClick()
 }
 
-internal fun SemanticsNodeInteractionsProvider.dismissSheet(title: String) {
-    onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
-        .performSemanticsAction(SemanticsActions.Dismiss)
+/** The sheet that is open. A snack bar is a pane that can be dismissed too, but a live one. */
+internal val openSheet =
+    SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle) and
+        SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss) and
+        SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion)
+
+/** Without a [title] it closes the sheet that is open. */
+internal fun SemanticsNodeInteractionsProvider.dismissSheet(title: String? = null) {
+    val sheet =
+        if (title == null) openSheet
+        else SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title)
+    onNode(sheet).performSemanticsAction(SemanticsActions.Dismiss)
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -300,7 +309,7 @@ abstract class ShellFixture(
         compose.waitUntil(10000) { app.watch.settingsLoaded }
     }
 
-    internal fun dismissSheet(title: String) = compose.dismissSheet(title)
+    internal fun dismissSheet(title: String? = null) = compose.dismissSheet(title)
 
     internal fun openForgeProject(id: String) {
         tap("place-FORGE")

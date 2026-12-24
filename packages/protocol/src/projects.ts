@@ -67,7 +67,7 @@ export const newProjectsFolder = "~/projects";
 export const projectCreationMethods = {
   /**
     Makes a new folder and adds it as a project, with an empty Git repository in it when the server
-    has a Git that works. Without `parent` the folder goes into `newProjectsFolder`, which is made
+    has a Git that works. Without `parent` the folder goes into the folder for new projects, which is made
     when it is missing. Fails with `already_exists` when the name is taken.
   */
   "projects.create": {

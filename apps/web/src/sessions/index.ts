@@ -63,6 +63,7 @@ export {
   type Session,
   type SessionState,
 } from "./model";
+export { showDetails, useAskedDetails } from "./details";
 export { Dot, sentenceOf, states, stateText, TitleText } from "./look";
 export { useMinuteClock } from "./minute-clock";
 export { openSession } from "./open";

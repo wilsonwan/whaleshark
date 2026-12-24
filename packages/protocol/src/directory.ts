@@ -629,6 +629,8 @@ export const entityKinds = {
       titleApi: titleApiSchema.nullable().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
+      /** The folder for new projects. Null for `newProjectsFolder`. Absent from older servers. */
+      projectsFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
       /** How the server forms branch names. Absent from older servers. */

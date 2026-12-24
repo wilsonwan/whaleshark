@@ -152,6 +152,7 @@ export async function runSmoke(
     const session = join(home, smokeSessionName);
     await mkdir(session);
     await writeFile(join(session, "notes.txt"), "Notes for the smoke session");
+    await writeFile(join(session, "AGENTS.md"), "Instructions that make the folder ask for trust");
     if (interrupted) return interruptedCode();
     if (!options.server) {
       const git = testGitEnvironment(userData);

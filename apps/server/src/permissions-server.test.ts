@@ -90,6 +90,7 @@ const defaultSettings = {
   newSessionAgent: null,
   titleWriter: null,
   worktreeFolder: null,
+  projectsFolder: null,
   branchPrefix: "whaleshark/",
   branchNaming: "prefix",
   branchInstructions: "",

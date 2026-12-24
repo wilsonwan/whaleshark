@@ -324,6 +324,7 @@ test("recovery cancels a settings decision after a crash", async () => {
   const next = await connect();
   expect(await entityData(next, "settings", "machine")).toMatchObject({
     worktreeFolder: null,
+    projectsFolder: null,
     branchPrefix: "whaleshark/",
   });
   expect(await timeline(next, session)).toContainEqual(

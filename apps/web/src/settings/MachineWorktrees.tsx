@@ -1,7 +1,7 @@
 import { defaultBranchPrefix } from "@whaleshark/protocol";
 import { useRef, useState } from "react";
 import { PathText, plainText } from "../git";
-import { FolderDialog } from "../projects/AddProjectDialog";
+import { FolderDialog } from "../projects";
 import { useConnection, useSource } from "../sessions";
 import { machineSettingsError } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";

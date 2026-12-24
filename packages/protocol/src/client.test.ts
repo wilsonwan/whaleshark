@@ -112,6 +112,7 @@ describe("client connection", () => {
           "file-names",
           "message-keys",
           "go-on",
+          "project-places",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

@@ -54,7 +54,7 @@ class SideChatTest : ConversationFixture() {
 
     private fun TestScope.openFromMenu() {
         menu()
-        tag("session-side-chat").performClick()
+        tag("session-side-chat").performScrollTo().performClick()
         repeat(3) { settle() }
         tag("side-chat").assertIsDisplayed()
     }

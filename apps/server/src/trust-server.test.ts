@@ -1,5 +1,5 @@
 import { trustWhyText, type ProjectTrust } from "@whaleshark/protocol";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { settingsText } from "./fake-scripts.ts";
@@ -63,6 +63,7 @@ let projects = 0;
 async function newProject(client: ProtocolClient, trust: ProjectTrust = "ask") {
   const path = join(root, `project-${++projects}`);
   mkdirSync(path);
+  writeFileSync(join(path, "AGENTS.md"), "Instructions");
   const { id } = (await client.client.call("projects.add", { path })).project;
   if (trust !== "ask") await client.client.call("projects.setTrust", { project: id, trust });
   return { project: id, path };

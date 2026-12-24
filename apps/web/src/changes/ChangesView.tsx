@@ -29,10 +29,16 @@ import { PathText } from "../git/PathText";
 import { createDiffBatcher, type DiffBatcher } from "../git/diff-batch";
 import { createQueue } from "../git/queue";
 import { plainText, splitPath } from "../git/paths";
-import { useGitSource, type BaseFiles, type DiffRequest, type GitDiff } from "../git/source";
+import {
+  useGitSource,
+  type BaseFiles,
+  type DiffRequest,
+  type GitDiff,
+  type GitStatus,
+} from "../git/source";
 import { shownHunks } from "../requests/model";
 import { useSavedSetting } from "../saved-settings";
-import type { Session } from "../sessions";
+import { agentRunning, type Outcome, type Session } from "../sessions";
 import { pathInside, useSessionFolder } from "../timeline/session-folder";
 import { useEarlier, useFeed } from "../timeline/use-feed";
 import { Button } from "../ui/Button";
@@ -423,23 +429,28 @@ type DiffRead =
 const diffReadsAtOnce = 8;
 const diffFilesPerRequest = 16;
 
+const isFromConnection = (outcome: Outcome<unknown>) => !outcome.ok && !outcome.failure.code;
+
+const sameDiff = (a: DiffRead, b: DiffRead) =>
+  a.kind === "read" && b.kind === "read" && JSON.stringify(a.result) === JSON.stringify(b.result);
+
 function useDiff(
   session: string,
   request: DiffRequest,
-  version: unknown,
+  asOf: object | null,
   diffs: DiffBatcher,
   { seen, drawn }: { seen: boolean; drawn: boolean },
 ) {
-  const [read, setRead] = useState<{ stamp: string; value: DiffRead }>();
+  const [read, setRead] = useState<{ key: string; value: DiffRead }>();
   const [attempt, setAttempt] = useState(0);
   const asked = JSON.stringify(request);
-  const stamp = JSON.stringify([version, asked, attempt]);
+  const key = JSON.stringify([asked, attempt]);
   const inView = useRef(seen);
   useEffect(() => {
     inView.current = seen;
   }, [seen]);
   useEffect(() => {
-    if (!drawn) return;
+    if (!drawn || asOf === null) return;
     let live = true;
     const gone = new AbortController();
     void diffs.read(session, JSON.parse(asked) as DiffRequest, gone.signal).then((outcome) => {
@@ -449,16 +460,24 @@ function useDiff(
         : outcome.failure.code === errorCode.notFound
           ? { kind: "gone" }
           : { kind: "failed", message: outcome.failure.message };
-      if (inView.current) setRead({ stamp, value });
-      else startTransition(() => setRead({ stamp, value }));
+      const show = () =>
+        setRead((before) => {
+          const keeps =
+            before?.key === key &&
+            (sameDiff(before.value, value) ||
+              (before.value.kind === "read" && isFromConnection(outcome)));
+          return keeps ? before : { key, value };
+        });
+      if (inView.current) show();
+      else startTransition(show);
     });
     return () => {
       live = false;
       gone.abort();
     };
-  }, [session, asked, stamp, diffs, drawn]);
+  }, [session, asked, key, asOf, diffs, drawn]);
   return {
-    read: read?.stamp === stamp ? read.value : ({ kind: "reading" } as const),
+    read: read?.key === key ? read.value : ({ kind: "reading" } as const),
     retry: () => setAttempt((n) => n + 1),
   };
 }
@@ -543,7 +562,17 @@ function contentOf(
   }
 }
 
-function RowSection({ session, row, look }: { session: string; row: FileRow; look: Look }) {
+function RowSection({
+  session,
+  row,
+  freshStatus,
+  look,
+}: {
+  session: string;
+  row: FileRow;
+  freshStatus: GitStatus | null;
+  look: Look;
+}) {
   const staged = row.list === "staged";
   const request: DiffRequest = {
     path: row.path,
@@ -555,7 +584,7 @@ function RowSection({ session, row, look }: { session: string; row: FileRow; loo
     <DiffSection
       session={session}
       request={request}
-      version={row.entry}
+      asOf={freshStatus}
       sectionKey={row.key}
       note={staged ? "Staged" : row.entry.kind === "untracked" ? "New" : undefined}
       look={look}
@@ -566,21 +595,21 @@ function RowSection({ session, row, look }: { session: string; row: FileRow; loo
 function DiffSection({
   session,
   request,
-  version,
+  asOf,
   sectionKey,
   note,
   look,
 }: {
   session: string;
   request: DiffRequest;
-  version: unknown;
+  asOf: object | null;
   sectionKey: string;
   note?: string;
   look: Look;
 }) {
   const { filling } = look;
   const { element, seen, drawn } = useDrawn(filling, sectionKey);
-  const { read, retry } = useDiff(session, request, version, look.diffs, { seen, drawn });
+  const { read, retry } = useDiff(session, request, asOf, look.diffs, { seen, drawn });
   const busy = drawn && read.kind === "reading";
   useEffect(() => {
     if (!busy) return;
@@ -607,6 +636,22 @@ function DiffSection({
   return <FileSection file={file} look={look} element={element} />;
 }
 
+function useFolderStatus(session: Session, branch: string | undefined) {
+  const source = useGitSource();
+  const store = gitStoreFor(source, session.id, branch);
+  const readStatus = () => store.getSnapshot().status;
+  const status = useSyncExternalStore(store.subscribe, readStatus, readStatus);
+  const running = agentRunning(session);
+  useEffect(() => store.attach({ showsMessage: false }), [store]);
+  useEffect(() => store.observeSession(running), [store, running]);
+  const last =
+    status.kind === "shown" ? status.status : status.kind === "failed" ? status.lastShown : null;
+  const [known] = useState(last);
+  const freshStatus = status.kind === "shown" && last === known ? null : last;
+  const isRead = status.kind === "failed" || freshStatus !== null;
+  return { store, status, last, freshStatus, isRead };
+}
+
 function Uncommitted({
   session,
   branch,
@@ -620,13 +665,7 @@ function Uncommitted({
   list: boolean;
   arranged: Arranged;
 }) {
-  const source = useGitSource();
-  const store = gitStoreFor(source, session.id, branch);
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  useEffect(() => store.attach(), [store]);
-  const { status } = snapshot;
-  const last =
-    status.kind === "shown" ? status.status : status.kind === "failed" ? status.lastShown : null;
+  const { store, status, last, freshStatus } = useFolderStatus(session, branch);
   const repository = last?.repository;
   const lists = repository ? fileLists(repository) : null;
   const rows = lists ? [...lists.conflicts, ...lists.staged, ...lists.changes] : [];
@@ -652,7 +691,13 @@ function Uncommitted({
       {list ? <FileList files={shown} look={look} /> : null}
       <Scroller>
         {rows.map((row) => (
-          <RowSection key={row.key} session={session.id} row={row} look={look} />
+          <RowSection
+            key={row.key}
+            session={session.id}
+            row={row}
+            freshStatus={freshStatus}
+            look={look}
+          />
         ))}
       </Scroller>
     </div>
@@ -666,34 +711,40 @@ type BaseRead =
 
 function AgainstBase({
   session,
+  branch,
   look,
   list,
   arranged,
 }: {
   session: Session;
+  branch?: string;
   look: Look;
   list: boolean;
   arranged: Arranged;
 }) {
   const source = useGitSource();
+  const { freshStatus, isRead } = useFolderStatus(session, branch);
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<{ key: string; value: BaseRead }>();
   const key = session.id + "\n" + attempt;
   useEffect(() => {
+    if (!isRead) return;
     let live = true;
     void source.baseFiles(session.id).then((outcome) => {
       if (!live) return;
-      setRead({
-        key,
-        value: outcome.ok
-          ? { kind: "read", files: outcome.value }
-          : { kind: "failed", message: outcome.failure.message },
-      });
+      const value: BaseRead = outcome.ok
+        ? { kind: "read", files: outcome.value }
+        : { kind: "failed", message: outcome.failure.message };
+      setRead((before) =>
+        before?.key === key && before.value.kind === "read" && isFromConnection(outcome)
+          ? before
+          : { key, value },
+      );
     });
     return () => {
       live = false;
     };
-  }, [source, session.id, key]);
+  }, [source, session.id, key, isRead, freshStatus]);
   const value: BaseRead = read?.key === key ? read.value : { kind: "reading" };
   const files = value.kind === "read" ? value.files.files : [];
   const keys = files.map((file) => file.path).join("\n");
@@ -735,7 +786,7 @@ function AgainstBase({
               side: "base",
               ...(look.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
             }}
-            version={file.change}
+            asOf={value.files}
             sectionKey={file.path}
             note={
               file.change === "added" ? "New" : file.change === "deleted" ? "Deleted" : undefined
@@ -884,7 +935,13 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           showUncommitted={() => setRange("uncommitted")}
         />
       ) : range === "base" ? (
-        <AgainstBase session={session} look={look} list={list} arranged={arranged} />
+        <AgainstBase
+          session={session}
+          branch={branch}
+          look={look}
+          list={list}
+          arranged={arranged}
+        />
       ) : (
         <Uncommitted
           session={session}
