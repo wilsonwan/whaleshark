@@ -74,22 +74,29 @@ private fun short(text: String, others: Long = 0): String {
     return noticeText(hideKeys(text), SHORT - more.length) + more
 }
 
-private fun RequestDetails.Approval.wanted() =
-    when (val subject = subject) {
-        is ApprovalSubject.Command -> short("Run: " + subject.command.trim())
-        is ApprovalSubject.ToolCall ->
-            short(if (subject.name in title) title else "$title (${subject.name})")
-        is Tool.Edit -> {
-            val deletes =
-                subject.changesOmitted == 0L &&
-                    subject.changes.all { it.change == ChangeKind.DELETED }
-            val paths = subject.changes.map { it.path }.distinct()
-            short(
-                (if (deletes) "Delete: " else "Edit: ") + paths.first(),
-                paths.size - 1 + subject.changesOmitted,
-            )
-        }
+/** What the server says will happen, unless it only says that a command wants to run. */
+internal val RequestDetails.Approval.sentence
+    get() = asks?.takeUnless {
+        subject is ApprovalSubject.Command && it == PLAIN_COMMAND_WORDS
     }
+
+private fun RequestDetails.Approval.wanted() =
+    sentence?.let { short(it) }
+        ?: when (val subject = subject) {
+            is ApprovalSubject.Command -> short("$PLAIN_COMMAND_WORDS " + subject.command.trim())
+            is ApprovalSubject.ToolCall ->
+                short(if (subject.name in title) title else "$title (${subject.name})")
+            is Tool.Edit -> {
+                val deletes =
+                    subject.changesOmitted == 0L &&
+                        subject.changes.all { it.change == ChangeKind.DELETED }
+                val paths = subject.changes.map { it.path }.distinct()
+                short(
+                    (if (deletes) "Delete: " else "Edit: ") + paths.first(),
+                    paths.size - 1 + subject.changesOmitted,
+                )
+            }
+        }
 
 /** How the session's last turn ended, or null from a server that does not say. */
 internal fun EntityData.Session.ending(words: String) =
@@ -105,26 +112,29 @@ private fun inputLines(input: String?): List<String> {
 
 private fun RequestDetails.Approval.preview(): NoticePreview {
     val parts =
-        when (val subject = subject) {
-            is ApprovalSubject.Command -> listOf(subject.command)
-            is ApprovalSubject.ToolCall -> listOf(subject.name) + inputLines(subject.input)
-            is Tool.Edit ->
-                buildList {
-                    val total = subject.changes.size + subject.changesOmitted
-                    add("Edit $total files")
-                    for (change in subject.changes.take(5)) add(change.path)
-                    if (total > 5 || subject.changesOmitted > 0) add("…")
-                }
-        }
+        listOfNotNull(asks) +
+            when (val subject = subject) {
+                is ApprovalSubject.Command -> listOf(subject.command)
+                is ApprovalSubject.ToolCall -> listOf(subject.name) + inputLines(subject.input)
+                is Tool.Edit ->
+                    buildList {
+                        val total = subject.changes.size + subject.changesOmitted
+                        if (asks == null) add("Edit $total files")
+                        for (change in subject.changes.take(5)) add(change.path)
+                        if (total > 5 || subject.changesOmitted > 0) add("…")
+                    }
+            }
     val complete =
         more == null &&
             subject !is Tool.Edit &&
             parts.all { it.complete(PREVIEW) && hideKeys(it) == it } &&
             parts.sumOf { it.points() } + parts.size - 1 <= PREVIEW
+    val reaches = choices.reaches()
     val choices = choices.inWords()
     val buttons = buildList {
         val allow = choices.first { it.allows }
         val label = allow.label
+        val button = reaches?.first()?.button ?: label.startingWith("Allow")
         if (
             complete &&
                 label.complete(LABEL) &&
@@ -136,7 +146,7 @@ private fun RequestDetails.Approval.preview(): NoticePreview {
                                 label.normalizedLabel())
                 }
         )
-            add(NoticeButton(NoticeAction.ALLOW, label.startingWith("Allow"), allow.id))
+            add(NoticeButton(NoticeAction.ALLOW, button, allow.id))
         val deny = choices.first { !it.allows }
         val refusing = noticeText(deny.label, LABEL).startingWith("Deny")
         add(NoticeButton(NoticeAction.DENY, refusing, deny.id))

@@ -484,7 +484,7 @@ internal fun RequestSubject(subject: ApprovalSubject) {
 internal fun RequestDetails.heading() =
     when (this) {
         is RequestDetails.Secret -> label
-        is RequestDetails.Approval -> title
+        is RequestDetails.Approval -> asks ?: title
         is RequestDetails.Trust -> "Trust $folder?"
         is RequestDetails.Questions -> "The agent asked"
     }
@@ -499,10 +499,11 @@ internal fun ItemContent.Request.words(): String {
             RequestOutcome.ANSWERED ->
                 when (details) {
                     is RequestDetails.Approval ->
-                        checkNotNull(choice).let {
-                            (if (it.allows) "Allowed: " else "Denied: ") +
-                                withoutEcho(it.label, it.allows)
-                        }
+                        instead?.let { "Denied: “$it”" }
+                            ?: checkNotNull(choice).let {
+                                (if (it.allows) "Allowed: " else "Denied: ") +
+                                    withoutEcho(it.label, it.allows)
+                            }
                     is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
                     is RequestDetails.Secret -> "Provided"
                     is RequestDetails.Questions -> null
@@ -567,7 +568,11 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
             refused -> LineIcons.x
             else -> LineIcons.check
         }
-    val line = remember(record) { "${record.result()} · ${record.details.brief()}" }
+    val line =
+        remember(record) {
+            val about = record.instead?.let { "“${it.oneLine()}”" } ?: record.details.brief()
+            "${record.result()} · $about"
+        }
     QuietLine(
         line,
         "record",

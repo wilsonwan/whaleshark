@@ -38,6 +38,7 @@ export const lucideIcons = {
   chartColumn: "chart-column",
   chevronDown: "chevron-down",
   circle: "circle",
+  cornerDownRight: "corner-down-right",
   circleAlert: "circle-exclamation-point",
   circleArrowUp: "circle-arrow-up",
   circleCheck: "circle-check",

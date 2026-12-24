@@ -31,6 +31,7 @@ import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
+import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
@@ -112,6 +113,7 @@ internal class ProtocolSession(
             CHANGE_NOTICES,
             CONVERSATION_SEARCH,
             SPEECH_RECOMMENDATION,
+            SAY_INSTEAD,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

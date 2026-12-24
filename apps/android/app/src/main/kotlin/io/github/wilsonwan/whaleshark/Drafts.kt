@@ -9,7 +9,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 
-internal data class DraftKey(val machine: String, val session: String?)
+/** With a [request], the words are what to do instead of it, and are never kept on the phone. */
+internal data class DraftKey(val machine: String, val session: String?, val request: String? = null)
 
 internal class Draft(
     val text: String = "",
@@ -153,6 +154,7 @@ internal class Drafts(
 
     private fun toSave() =
         entries
+            .filterKeys { it.request == null }
             .mapValues { (key, draft) ->
                 SavedDraft(
                     key,

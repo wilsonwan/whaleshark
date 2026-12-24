@@ -57,7 +57,11 @@ class NoticePreviewTest {
             assertEquals(if (seq == 37) 1 else 2, preview.buttons.size)
         }
         assertEquals(
-            listOf("Run: pnpm test", "Edit: src/folders.ts and 1 more", "Use lookup_issue"),
+            listOf(
+                "Run this command? pnpm test",
+                "Edit: src/folders.ts and 1 more",
+                "Use lookup_issue",
+            ),
             shown,
         )
         val trust = details(54) as RequestDetails.Trust
@@ -89,7 +93,7 @@ class NoticePreviewTest {
     fun completeSubjectAndDistinctFirstAllowingLabelAreRequired() {
         val command = ApprovalSubject.Command(whale.repeat(1000))
         val full = preview(command, whale.repeat(30))
-        assertEquals("Run: " + whale.repeat(134) + "…", full.short)
+        assertEquals("Run this command? " + whale.repeat(121) + "…", full.short)
         assertEquals(command.command, full.expanded)
         assertEquals(both, full.ids())
         assertEquals(listOf("Allow " + whale.repeat(30), "Deny No"), full.buttons.map { it.label })
@@ -205,7 +209,7 @@ class NoticePreviewTest {
     fun aKeyIsHiddenAndLeavesAllowToThePanel() {
         val key = "ghp_" + "a1B2".repeat(9)
         val command = preview(ApprovalSubject.Command("push $key"))
-        assertEquals("Run: push ghp_••••••••a1B2", command.short)
+        assertEquals("Run this command? push ghp_••••••••a1B2", command.short)
         assertEquals("push ghp_••••••••a1B2", command.expanded)
         assertEquals(onlyDeny, command.ids())
         val question = Question("Is $key right?", null, emptyList(), false, true)
@@ -220,6 +224,23 @@ class NoticePreviewTest {
         assertEquals("Runs outside the sandbox", request.more)
         assertEquals(listOf(NoticeAction.DENY), request.noticePreview().buttons.map { it.action })
         assertEquals(2, request.copy(more = null).noticePreview().buttons.size)
+    }
+
+    @Test
+    fun aSentenceComesFirstAndTheCommandIsAlwaysThere() {
+        val asked = details(371) as RequestDetails.Approval
+        val preview = asked.noticePreview()
+        assertEquals("Install the package zod?", preview.short)
+        assertEquals("Install the package zod?\npnpm add zod", preview.expanded)
+        assertEquals(listOf("Allow", "Deny"), preview.buttons.map { it.label })
+        val lasting =
+            asked.copy(choices = asked.choices.filter { it.id in listOf("allow-always", "deny") })
+        assertEquals("Always allow", lasting.noticePreview().buttons.first().label)
+        val plain = asked.copy(asks = PLAIN_COMMAND_WORDS).noticePreview()
+        assertEquals("Run this command? pnpm add zod", plain.short)
+        assertEquals("Run this command?\npnpm add zod", plain.expanded)
+        val long = asked.copy(subject = ApprovalSubject.Command("x".repeat(1000))).noticePreview()
+        assertEquals(listOf("Deny"), long.buttons.map { it.label })
     }
 
     @Test

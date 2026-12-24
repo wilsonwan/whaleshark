@@ -80,6 +80,9 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     var announced = false
     var collapsed by mutableStateOf(false)
+    /** The id of the choice that says how far a yes reaches, once one was picked. */
+    var reach by mutableStateOf<String?>(null)
+    val instead = InsteadBox(composer, this)
     private val saved = AnswerKey(machine.machineId, composer.id, composer.epoch, summary)
     var sheet by mutableStateOf<RequestDetails.Secret?>(null)
         private set
@@ -124,7 +127,10 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     }
 
     fun leave(ended: Boolean = false) {
-        if (ended) machine.drafts.answers.forget(saved)
+        if (ended) {
+            machine.drafts.answers.forget(saved)
+            instead.forget()
+        }
         if (ended && !busy && (sheet != null || failure == ENDED_REQUEST))
             composer.failure = ENDED_REQUEST
         dismiss()
@@ -183,6 +189,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     private fun close(notify: Boolean = true) {
         dismiss()
         machine.drafts.answers.forget(saved)
+        instead.forget()
         closed = true
         if (notify) onClosed?.invoke()
         read?.cancel()

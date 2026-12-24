@@ -208,6 +208,7 @@ class MachineSshTest {
                     "change-notices",
                     "conversation-search",
                     "dictation-recommend",
+                    "say-instead",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",
