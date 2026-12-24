@@ -73,7 +73,7 @@ test("five million lines have 5,000 offsets and a middle range reads from the ne
   expect(await logRange(file, index, 5000001, 2, check)).toMatchObject({ lines: [], more: false });
 });
 
-test.each(["🌊", "\x1b]8;;link\x1b\\x", "ghp_example"])(
+test.each(["🌊", "\x1b[31mx\x1b[0m", "\x1b]8;;link\x1b\\x", "ghp_example", "github_pat_demo"])(
   "decoding and cleaning across a block split (%#)",
   async (value) => {
     const expected = value.startsWith("g") ? "***" : value.startsWith("\x1b") ? "x" : value;
@@ -179,6 +179,27 @@ test.each([false, true])(
     }
   },
 );
+
+test("a short file or a zero-length write cannot turn into a complete result", async () => {
+  const index = await write("a\nb\n");
+  await file.truncate(2);
+  await expect(logRange(file, index, 1, 2, check)).rejects.toMatchObject({ code: "forge_failed" });
+  vi.spyOn(file, "write").mockResolvedValue({ bytesWritten: 0, buffer: "" });
+  await expect(write("x")).rejects.toMatchObject({ code: "forge_failed" });
+});
+
+test("the 2,001st ASCII character is cut and cannot match a search", async () => {
+  const text = "a".repeat(2000);
+  const index = await write(text + "\n" + text + "z");
+  expect((await logRange(file, index, 1, 2, check)).lines).toMatchObject([
+    { text, cut: false },
+    { text, cut: true },
+  ]);
+  expect(await logSearch(file, index, "z", check, new TestClock())).toEqual({
+    matches: [],
+    more: false,
+  });
+});
 
 test("a search that takes ten seconds returns no partial matches", async () => {
   const clock = new TestClock();

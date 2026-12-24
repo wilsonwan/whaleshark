@@ -91,6 +91,35 @@ test("only listed files have patches, with the remaining count or a note for tru
   expect(unknown.cut).toBe(true);
 });
 
+test("history, file and patch budgets reserve the other sections and charge headings to the patch", async () => {
+  const commits = Array.from({ length: 10 }, (_, i) => ({
+    subject: "s".repeat(i === 9 ? 172 : 200),
+    body: "b".repeat(1000),
+  }));
+  const files = Array.from({ length: 30 }, (_, i) =>
+    change("a".repeat(191), i < 9 ? "x".repeat(4000) : i === 9 ? "y".repeat(3391) : ""),
+  );
+  const full = await input(files, commits);
+  expect(full.cut).toBe(false);
+  expect(full.text.split("\nCommits\n")[1].split("\nFiles\n")[0]).toHaveLength(12000);
+  expect(full.text.split("\nFiles\n")[1].split("\nPatch\n")[0]).toHaveLength(6000);
+  expect(full.text.split("\nPatch\n")[1]).toHaveLength(39400);
+  const all = await input(files, commits, "r".repeat(2000), "b".repeat(590));
+  expect(all.text).toHaveLength(60000);
+  expect(all.cut).toBe(true);
+  commits[9].subject += "s";
+  const over = await input(files, commits);
+  expect(over.cut).toBe(true);
+  expect(over.text.split("\nCommits\n")[1].split("\nFiles\n")[0]).toHaveLength(12000);
+  commits[9].subject = "s".repeat(172);
+  files[9] = change("a".repeat(191), "y".repeat(3392));
+  expect(await input(files, commits)).toEqual({ ...full, cut: true });
+  files[29] = change("a".repeat(192), "not shown");
+  const fewer = await input(files, commits);
+  expect(fewer.text).toContain("1 more file");
+  expect(fewer.text).not.toContain("not shown");
+});
+
 test("the byte limit counts JSON escapes independently of multibyte characters", async () => {
   for (const escaped of ["", '"'.repeat(2000)]) {
     const commits = Array.from({ length: 10 }, () => ({

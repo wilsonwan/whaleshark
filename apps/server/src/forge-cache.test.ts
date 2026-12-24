@@ -11,6 +11,9 @@ const login = "river";
 
 test.each([
   ["forge.issues", 30000],
+  ["forge.runs", 30000],
+  ["forge.runBranch", 30000],
+  ["forge.pullRequests", 30000],
   ["forge.issue", 15000],
   ["forge.choices", 300000],
 ] as const)("%s expires from completion and shares refreshes", async (method, ttl) => {
@@ -34,20 +37,26 @@ test.each([
   expect(await read()).toBe(5);
 });
 
-test("the least recently used results are dropped at 32 MiB", async () => {
-  const cache = new ForgeCache(new TestClock());
-  cache.signedInAs(login);
-  const load = vi.fn(async () => "x".repeat(1024 * 1024 - 200));
-  const read = (n: number) => cache.read(repository, login, ["forge.issue", n], false, load);
-  for (let i = 0; i < 32; i++) await read(i);
-  await read(0);
-  expect(load).toHaveBeenCalledTimes(32);
-  await read(32);
-  await read(0);
-  expect(load).toHaveBeenCalledTimes(33);
-  await read(1);
-  expect(load).toHaveBeenCalledTimes(34);
-});
+test.each([
+  { limit: 200, length: 1 },
+  { limit: 32, length: 1024 * 1024 - 200 },
+])(
+  "least recently used results are dropped at $limit entries of $length bytes",
+  async ({ limit, length }) => {
+    const cache = new ForgeCache(new TestClock());
+    cache.signedInAs(login);
+    const load = vi.fn(async () => "x".repeat(length));
+    const read = (n: number) => cache.read(repository, login, ["forge.issue", n], false, load);
+    for (let i = 0; i < limit; i++) await read(i);
+    await read(0);
+    expect(load).toHaveBeenCalledTimes(limit);
+    await read(limit);
+    await read(0);
+    expect(load).toHaveBeenCalledTimes(limit + 1);
+    await read(1);
+    expect(load).toHaveBeenCalledTimes(limit + 2);
+  },
+);
 
 test("a read with the previous login never starts", async () => {
   const cache = new ForgeCache(new TestClock());
@@ -57,7 +66,7 @@ test("a read with the previous login never starts", async () => {
   expect(load).not.toHaveBeenCalled();
 });
 
-test.each(["switch", "create"])(
+test.each(["switch", "sign-out", "create", "authentication failure"])(
   "%s clears completed and pending results, even when the account returns",
   async (reason) => {
     const gh = standIn(root);
@@ -81,8 +90,13 @@ test.each(["switch", "create"])(
         { ...input, head: "topic", base: "main" },
         gh.request(),
       );
+    } else if (reason === "authentication failure") {
+      gh.answer({ status: 401, code: 1 });
+      await expect(gh.forge.defaultBranch(repository, gh.request())).rejects.toMatchObject({
+        code: "forge_signed_out",
+      });
     } else {
-      gh.answer({ json: { login: "bay" } });
+      gh.answer(reason === "switch" ? { json: { login: "bay" } } : { code: 4 });
       await account();
     }
     gh.answer({ json: { login } });

@@ -145,6 +145,28 @@ test("pull search keeps every status count and the byte limit on both refs", asy
   );
 });
 
+test("a null rollup means no checks and unknown states make the row unreadable", async () => {
+  const gh = standIn(root);
+  const row = (statusCheckRollup: unknown) => ({
+    ...pull,
+    commits: connection([{ commit: { ...commit, statusCheckRollup } }]),
+  });
+  const runs = (state: string) =>
+    row({
+      contexts: {
+        checkRunCountsByState: [{ state, count: 2 }],
+        statusContextCountsByState: [],
+      },
+    });
+  gh.answer(search([row(null), runs("FAILURE"), runs("FUTURE_STATE")]));
+  const page = await gh.forge.listPullRequests(repository, {}, null, 30, gh.request());
+  expect(page.unreadable).toBe(1);
+  expect(page.items.map((p) => p.checks)).toEqual([
+    { summary: "none", counts: { passed: 0, failed: 0, pending: 0, skipped: 0 } },
+    { summary: "failed", counts: { passed: 0, failed: 2, pending: 0, skipped: 0 } },
+  ]);
+});
+
 test("authors cannot review their own open pull requests", async () => {
   const gh = standIn(root);
   gh.answer(none, {

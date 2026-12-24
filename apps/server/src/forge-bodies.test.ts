@@ -55,6 +55,21 @@ test("body batches take ten consecutive ids at a time", async () => {
   expect(result.items.map((item) => item.body)).toEqual(ids);
 });
 
+test("an issue keeps its own body ahead of a full conversation page", async () => {
+  const schema = methods["forge.issue"].result;
+  const result = schema.parse(methodExamples["forge.issue"].result[0]);
+  const issue = result.issue;
+  Object.assign(issue, fields, {
+    commentPage: page(),
+    subIssueItems: Array(50).fill({ ...issue.parent, title: points(300) }),
+  });
+  await fillBodies(issue, load);
+  expect(issue.body).toBe(content);
+  expect(issue.cut).toBe(false);
+  expect(issue.commentPage.items[7]!.cut).toBe(true);
+  measure(schema.parse(result), [issue.body, ...issue.commentPage.items.map((c) => c.body)]);
+});
+
 test("a thousand thread comments precede conversation bodies, leaving room for all metadata and live links", async () => {
   const schema = methods["forge.pullRequest"].result;
   const result = schema.parse(methodExamples["forge.pullRequest"].result[0]);
