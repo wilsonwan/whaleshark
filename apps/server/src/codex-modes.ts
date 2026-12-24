@@ -10,21 +10,25 @@ const workspace = {
   excludeSlashTmp: true,
 };
 
+/** `reading` is not a mode of a session: Codex only reads, and nobody is asked. */
+export type Access = PermissionMode | "reading";
+
 const sandboxes = {
+  reading: ["read-only", { type: "readOnly", networkAccess: false }],
   ask: ["read-only", { type: "readOnly", networkAccess: false }],
   "accept-edits": ["workspace-write", workspace],
   auto: ["workspace-write", workspace],
   "full-access": ["danger-full-access", { type: "dangerFullAccess" }],
 } as const;
 
-function review(mode: PermissionMode) {
+function review(mode: Access) {
   return {
-    approvalPolicy: mode === "full-access" ? "never" : "on-request",
+    approvalPolicy: mode === "full-access" || mode === "reading" ? "never" : "on-request",
     approvalsReviewer: mode === "auto" ? "auto_review" : "user",
   };
 }
 
-export function threadAccess(mode: PermissionMode) {
+export function threadAccess(mode: Access) {
   const [sandbox] = sandboxes[mode];
   return {
     ...review(mode),
@@ -41,12 +45,12 @@ export function threadAccess(mode: PermissionMode) {
   };
 }
 
-export function turnAccess(mode: PermissionMode) {
+export function turnAccess(mode: Access) {
   return { ...review(mode), sandboxPolicy: sandboxes[mode][1] };
 }
 
 export function accessMismatch(
-  mode: PermissionMode,
+  mode: Access,
   settings: Fields,
   sandbox: unknown,
   clean: TextCleaner,

@@ -106,7 +106,15 @@ export class Files {
     );
   }
 
-  read(params: ParsedParams<"files.read">, maxBytes?: number): Promise<FilesReadResult> {
+  /**
+   * `opened` gets the file's own path in the working folder, after links, before any of its
+   * content is read. What it throws fails the call.
+   */
+  read(
+    params: ParsedParams<"files.read">,
+    maxBytes?: number,
+    opened?: (path: string) => void,
+  ): Promise<FilesReadResult> {
     return this.#call(
       "files.read",
       params.target,
@@ -115,7 +123,7 @@ export class Files {
         timedOutMessage: "The file took longer than 10 seconds to read.",
         unloggedCode: errorCode.notFound,
       },
-      (call) => readFile(call, params, maxBytes),
+      (call) => readFile(call, params, maxBytes, opened),
     );
   }
 

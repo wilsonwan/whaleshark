@@ -103,6 +103,8 @@ export interface AgentAdapter {
   readonly tools?: "http";
   /** Its agent can start a conversation as a copy of another one: it takes `copyOf`. */
   readonly copies?: true;
+  /** Its agent can be held to the server's own tools: it takes `onlyTools`. */
+  readonly onlyTools?: true;
   /**
    * Prepares a session. It may start the agent's process now or at the first turn. It rejects with
    * an error whose message is for people when the agent cannot be started.
@@ -205,6 +207,15 @@ export interface AdapterOpenOptions {
    * copied conversation had used, and the copy reports only what it uses itself.
    */
   copyOf?: { reference: string };
+  /**
+   * The agent may use nothing but the `preAllowed` tools of `tools`: none of its own tools, no
+   * other MCP server, no hook, plugin or extension of the person or the project, whatever `mode`
+   * and the agent's configuration say. Only for an adapter that declares `onlyTools`, and always
+   * with `tools`. `open` then resolves only once the agent is ready for a turn and its own answers
+   * have shown that it holds to this; otherwise it ends the agent and rejects with an
+   * `OnlyToolsError`.
+   */
+  onlyTools?: true;
   /** Set at creation to suppress the agent's own title generation. */
   initialTitle?: string;
   /** Report only the first written title, even if it arrives after the first turn. */
@@ -226,6 +237,15 @@ export interface AdapterOpenOptions {
   env: AgentEnvironment;
   /** Given to every agent process the adapter starts, so that a killed server's are found. */
   processes: AgentProcessRecorder;
+}
+
+export class OnlyToolsError extends Error {
+  constructor(agent: string, reason: string) {
+    super(
+      `Whaleshark could not make sure that ${agent} only reads here, so it did not start it: ${reason}.`,
+    );
+    this.name = "OnlyToolsError";
+  }
 }
 
 /**

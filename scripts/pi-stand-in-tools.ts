@@ -8,6 +8,8 @@ export async function loadExtension(path: string, scenario: string) {
   let access: { url: string; token: string } | undefined;
   const extension = (await import(path)) as { default: typeof register };
   extension.default({
+    getActiveTools: () => [],
+    on() {},
     registerMcpServer(name, { url, headers }) {
       if (name === "occupied" || scenario === "tools-refused") throw new Error("Refused");
       const token = headers.Authorization.slice(7);

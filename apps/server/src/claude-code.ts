@@ -30,7 +30,7 @@ import type {
   ModelSwitch,
   SubagentStop,
 } from "./adapter.ts";
-import { letsThrough } from "./adapter.ts";
+import { letsThrough, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import {
@@ -49,6 +49,7 @@ import {
   runProgram,
 } from "./agent-versions.ts";
 import { claudeCodeCommands, terminalCommands } from "./claude-code-commands.ts";
+import { onlyToolsMode, onlyToolsOptions, onlyToolsProblem } from "./claude-code-only-tools.ts";
 import { ContextReader } from "./claude-code-context.ts";
 import { steerPriority, userContent, UserMessages, type UserContent } from "./claude-code-input.ts";
 import {
@@ -204,6 +205,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     ownMcpServers,
     tools: "http",
     copies: true,
+    onlyTools: true,
     projectMcpFiles: () => [".mcp.json"],
     capabilities: {
       models: true,
@@ -301,9 +303,11 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       open.log(
         `Starting Claude Code ${formatVersion(version)} at ${program.command} for session ${open.sessionId} in the mode ${open.mode}, with the setting sources ${sources}`,
       );
-      return new ClaudeCodeSession(open, program, clock, (advertised) => {
+      const session = new ClaudeCodeSession(open, program, clock, (advertised) => {
         cancelsQueued = advertised;
       });
+      if (open.onlyTools) await session.checkOnlyTools();
+      return session;
     },
     async check({ env, signal }) {
       const program = options.locate(env);
@@ -451,9 +455,11 @@ class ClaudeCodeSession implements AdapterSession {
     const environment = { ...inherited, [backgroundTasksVariable]: "1" };
     this.#conversation = open.reference ?? randomUUID();
     const level = open.thinkingLevel;
+    const only = open.onlyTools && onlyToolsOptions(tools?.preAllowed ?? []);
     const options: Options = {
-      ...((open.ultracode || open.fast) && {
+      ...((open.ultracode || open.fast || only) && {
         settings: {
+          ...(only && only.settings),
           ...(open.ultracode && { ultracode: true }),
           ...(open.fast && { fastMode: true }),
         },
@@ -464,11 +470,12 @@ class ClaudeCodeSession implements AdapterSession {
       includePartialMessages: true,
       ...(open.promptSuggestions && { promptSuggestions: true }),
       ...permissionOptions(open.mode, open.trusted),
+      ...(only && only.options),
       ...(tools && token !== undefined && toolOptions(tools.url, token)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
       hooks: { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
       disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
-      extraArgs: { "thinking-display": "summarized" },
+      extraArgs: { "thinking-display": "summarized", ...(only && only.extraArgs) },
       systemPrompt: { type: "preset", preset: "claude_code" },
       ...(open.model === null ? {} : { model: open.model }),
       ...(level === null ? {} : { effort: level as EffortLevel }),
@@ -507,6 +514,18 @@ class ClaudeCodeSession implements AdapterSession {
       clock,
     });
     this.#finished = this.#run();
+  }
+
+  async checkOnlyTools(): Promise<void> {
+    let problem: string | undefined;
+    try {
+      problem = await onlyToolsProblem(this.#query, this.#preAllowed ?? [], this.#clock);
+    } catch (error) {
+      problem = this.#open.clean.cut(this.#output.scrub(describe(error)), maxErrorLength);
+    }
+    if (problem === undefined) return;
+    await this.close();
+    throw new OnlyToolsError(claudeCodeName, problem);
   }
 
   startTurn(text: string, attachments: readonly AdapterAttachment[]): Promise<void> {
@@ -698,6 +717,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   async setMode(mode: PermissionMode): Promise<ModeSwitch> {
+    if (this.#open.onlyTools) return { outcome: "switched" };
     let result: SwitchResult = { ok: false, error: undefined };
     if (this.#alive()) {
       try {
@@ -738,6 +758,8 @@ class ClaudeCodeSession implements AdapterSession {
     if (!this.#alive() || this.#pending.has(key) || options.signal.aborted) {
       return Promise.reject(abortError());
     }
+    if (this.#open.onlyTools)
+      return Promise.resolve({ behavior: "deny", message: "Only reading is possible here." });
     if (
       preAllowed(this.#preAllowed, toolName, options.mcpServer) ||
       (letsThrough(this.#mode) && preAllowed(this.#asksPerson, toolName, options.mcpServer))
@@ -817,7 +839,12 @@ class ClaudeCodeSession implements AdapterSession {
         },
       );
     }
-    const text = modeMismatch(this.#mode, reported, this.#open.clean);
+    const text = modeMismatch(
+      this.#mode,
+      reported,
+      this.#open.clean,
+      this.#open.onlyTools && onlyToolsMode,
+    );
     if (text === undefined) {
       if (!this.#cancelsQueued) this.#dropSteers();
       for (const write of this.#steersAwaitingInit.splice(0)) write();

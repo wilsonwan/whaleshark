@@ -6,6 +6,14 @@ export type Rule = { action: string; resource: string; effect: "ask" | "allow" |
 
 const unreadable = "Whaleshark could not read OpenCode's permission settings.";
 
+/** OpenCode takes the last rule that fits. */
+export function onlyToolsRules(actions: readonly string[]): Rule[] {
+  return [
+    { action: "*", resource: "*", effect: "deny" },
+    ...actions.map((action): Rule => ({ action, resource: "*", effect: "allow" })),
+  ];
+}
+
 export function permissions(
   mode: PermissionMode,
   config: unknown,

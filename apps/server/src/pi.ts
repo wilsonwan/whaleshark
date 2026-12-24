@@ -4,7 +4,12 @@ import { piBranchName, piTitle } from "./pi-title.ts";
 import { extensionExists, giveTools, piExtension } from "./pi-grant.ts";
 import { PiOutput } from "./pi-output.ts";
 import { listPiModels, piDefaults } from "./pi-models.ts";
-import type { AgentAdapter, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
+import {
+  OnlyToolsError,
+  type AgentAdapter,
+  type AdapterOpenOptions,
+  type AdapterSession,
+} from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { killGraceMs, killProcessGroup, startAgentProcess } from "./agent-process.ts";
 import { PiConversation } from "./pi-conversation.ts";
@@ -50,6 +55,7 @@ export function piAdapter(
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     tools: "http",
     copies: true,
+    onlyTools: true,
     capabilities: {
       models: true,
       compact: true,
@@ -154,6 +160,27 @@ async function startPi(
   });
   let closing: Promise<void> | undefined;
   const controller = new AbortController();
+  const handover =
+    tools && process.extraPipe
+      ? giveTools(
+          process.extraPipe,
+          tools,
+          clock,
+          (name) =>
+            open.report({
+              type: "item-added",
+              key: "mcp-" + name,
+              content: {
+                kind: "notice",
+                text:
+                  "Pi could not register the MCP server " +
+                  name +
+                  ". The name may already be in use.",
+              },
+            }),
+          open.onlyTools && tools.preAllowed,
+        )
+      : Promise.resolve(false);
   const conversation = new PiConversation(
     { ...open, report: output ? (event) => output.report(event) : open.report },
     process.stdin,
@@ -169,21 +196,7 @@ async function startPi(
     tools && {
       output: output!,
       release: tools.release,
-      handover: process.extraPipe
-        ? giveTools(process.extraPipe, tools, clock, (name) =>
-            open.report({
-              type: "item-added",
-              key: "mcp-" + name,
-              content: {
-                kind: "notice",
-                text:
-                  "Pi could not register the MCP server " +
-                  name +
-                  ". The name may already be in use.",
-              },
-            }),
-          )
-        : Promise.resolve(false),
+      handover,
     },
   );
 
@@ -202,6 +215,11 @@ async function startPi(
     await ended;
     clock.clearTimeout(timer);
     await process.close();
+  }
+
+  if (open.onlyTools && !(await handover)) {
+    await close();
+    throw new OnlyToolsError("Pi", "Pi did not show that it uses only the reading tools");
   }
 
   return {
