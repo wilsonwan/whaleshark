@@ -98,6 +98,9 @@ session**, **Not committed** or **Against base branch**. On the phone, choose
 **Changes** in the menu of a session: all changed files are on one page, and tapping the name of a
 file folds it. A changed picture shows before and after.
 
+In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
+folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
+
 If you do not like a change, comment on its line:
 
 1. On the desktop, click the number of the line. On the phone, tap the line.

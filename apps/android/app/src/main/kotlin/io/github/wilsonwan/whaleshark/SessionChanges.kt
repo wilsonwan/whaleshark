@@ -129,7 +129,22 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                 }
     }
 
-    fun folded(path: String) = folds[path] ?: ((files[path]?.lines ?: 0) > MOST_OPEN_LINES)
+    fun folded(path: String) =
+        folds[path] ?: (seen(path) || (files[path]?.lines ?: 0) > MOST_OPEN_LINES)
+
+    /** Whether the person marked the file as seen and it did not change since. */
+    fun seen(path: String) = path in machine.seen.on(machine.machineId, session)
+
+    fun see(path: String, seen: Boolean) {
+        val stamp = files[path]?.stamp ?: return
+        folds.remove(path)
+        machine.seen.keep(machine.machineId, session, path, stamp.takeIf { seen })
+    }
+
+    private fun forgetChanged(path: String, stamp: String?) {
+        val mark = machine.seen.on(machine.machineId, session)[path] ?: return
+        if (mark != stamp) machine.seen.keep(machine.machineId, session, path, null)
+    }
 
     fun fold(path: String, folded: Boolean) {
         folds[path] = folded
@@ -214,7 +229,10 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             val file =
                 if (failed == null) withContext(machine.worker) { reviewed(change) } else null
             if (at != reads || machine.connection !== connection) return
-            if (file != null) files[entry.path] = file
+            if (file != null) {
+                forgetChanged(entry.path, file.stamp)
+                files[entry.path] = file
+            }
             if (failed != null) failures[entry.path] = failed
             current[entry.path] = Unit
         }

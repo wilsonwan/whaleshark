@@ -81,6 +81,8 @@ const colourTokens: Record<string, readonly [light: string, dark: string]> = {
   "--diff-add-fg": ["#146b3e", "#6ee7a8"],
   "--diff-del-bg": ["#fef0f0", "#2c1518"],
   "--diff-del-fg": ["#b42b2b", "#fca5a5"],
+  "--diff-add-word": ["#b9ebcb", "#1f5337"],
+  "--diff-del-word": ["#fbc9c9", "#642a2f"],
   "--diff-hunk-bg": ["#f3f6fb", "#161c28"],
   "--diff-hunk-fg": ["#5a6882", "#7e92b5"],
   "--user-msg-bg": ["#dfeaff", "#1a3050"],
@@ -215,6 +217,8 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
     restingSurfaces.map((surface) => [status, surface] as const),
   ),
   ["--diff-hunk-fg", "--diff-hunk-bg"],
+  ["--text-primary", "--diff-add-word"],
+  ["--text-primary", "--diff-del-word"],
   ...["--diff-add-fg", "--diff-del-fg", ...syntax, "--text-primary", "--text-muted"].flatMap(
     (text) => ["--diff-add-bg", "--diff-del-bg"].map((line) => [text, line] as const),
   ),

@@ -14,6 +14,7 @@ import { highlight, highlightedNow, type CodeToken, type HighlightedCode } from 
 import { cx } from "../ui/classes";
 import { useKeepInPlace, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
+import { type Range, wordsIn } from "./changed-words";
 import { languageForPath } from "./language";
 import { diffLength, hunkHeader, placed, type DiffLineKind, type Hunk } from "./model";
 import { count } from "../ui/count";
@@ -100,6 +101,7 @@ interface Row {
 }
 
 interface Block {
+  hunk: Hunk;
   hunkIndex: number;
   key: string;
   /** The hunk's header, on the first block of each hunk. */
@@ -134,6 +136,7 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
     }
     for (let start = 0; start < rows.length; start += blockSize) {
       blocks.push({
+        hunk,
         hunkIndex,
         key: `${hunkIndex}:${start}`,
         header: start === 0 && known ? hunkHeader(hunk) : null,
@@ -304,17 +307,65 @@ function drawnTokens(tokens: CodeToken[] | undefined, text: string): CodeToken[]
   return joined === text ? tokens : undefined;
 }
 
-function Tokens({ tokens }: { tokens: CodeToken[] }) {
-  return tokens.map((token, index) =>
-    token.className ? (
-      <span key={index} className={token.className}>
-        <Revealed text={token.content} />
-      </span>
-    ) : (
-      <Revealed key={index} text={token.content} />
-    ),
+const wordFill: Record<DiffLineKind, string> = {
+  context: "",
+  added: "bg-diff-add-word",
+  removed: "bg-diff-del-word",
+};
+
+/** The parts of a line in order. A changed one is plain, as its fill is too strong for the colours of code. */
+function partsOf(text: string, tokens: readonly CodeToken[], words: readonly Range[]) {
+  const parts: { text: string; className?: string; isChanged?: true }[] = [];
+  let start = 0;
+  for (const { content, className } of tokens) {
+    const end = start + content.length;
+    let at = start;
+    for (const [from, to] of words) {
+      if (to <= at || from >= end) continue;
+      if (from > at) parts.push({ text: text.slice(at, from), className });
+      if (from >= start) parts.push({ text: text.slice(from, to), isChanged: true });
+      at = Math.min(end, to);
+    }
+    if (at < end) parts.push({ text: text.slice(at, end), className });
+    start = end;
+  }
+  return parts;
+}
+
+function Code({
+  row,
+  tokens,
+  words,
+}: {
+  row: Row;
+  tokens: CodeToken[] | undefined;
+  words: readonly Range[] | undefined;
+}) {
+  const drawn = drawnTokens(tokens, row.text);
+  if (!drawn && !words?.length) return <Revealed text={row.text} />;
+  return partsOf(row.text, drawn ?? [{ content: row.text, className: "" }], words ?? []).map(
+    ({ text, className, isChanged }, index) =>
+      isChanged ? (
+        <span key={index} data-changed="" className={cx("rounded-sm", wordFill[row.kind])}>
+          <Revealed text={text} />
+        </span>
+      ) : className ? (
+        <span key={index} className={className}>
+          <Revealed text={text} />
+        </span>
+      ) : (
+        <Revealed key={index} text={text} />
+      ),
   );
 }
+
+/** The changed words of a block's rows, worked out only once the block comes near the view. */
+const useWords = (block: Block, seen: boolean) =>
+  useMemo(() => {
+    if (!seen) return undefined;
+    const words = wordsIn(block.hunk);
+    return block.rows.map((row) => words(row.at));
+  }, [block, seen]);
 
 const DiffBlock = memo(function DiffBlock({
   block,
@@ -335,6 +386,7 @@ const DiffBlock = memo(function DiffBlock({
 }) {
   const { element, seen } = useSeen<HTMLDivElement>();
   const tokens = useRowTokens(lang, block.rows, seen);
+  const words = useWords(block, seen);
   return (
     <div ref={element} data-highlighted={tokens ? "" : undefined}>
       {block.header ? (
@@ -345,7 +397,6 @@ const DiffBlock = memo(function DiffBlock({
         </div>
       ) : null}
       {block.rows.map((row, index) => {
-        const line = drawnTokens(tokens?.[index], row.text);
         return (
           <Fragment key={index}>
             <div data-line={row.kind} className={cx("group/line flex", rowBackground[row.kind])}>
@@ -383,7 +434,7 @@ const DiffBlock = memo(function DiffBlock({
                   wrap ? "min-w-0 wrap-break-word whitespace-pre-wrap" : "whitespace-pre",
                 )}
               >
-                {line ? <Tokens tokens={line} /> : <Revealed text={row.text} />}
+                <Code row={row} tokens={tokens?.[index]} words={words?.[index]} />
               </span>
             </div>
             {annotations?.(row.oldLine, row.newLine)}
@@ -399,6 +450,7 @@ function SplitSide({
   row,
   line,
   tokens,
+  words,
   gutter,
   wrap,
   repeated,
@@ -410,12 +462,12 @@ function SplitSide({
   row: Row | undefined;
   line: number | undefined;
   tokens: CodeToken[] | undefined;
+  words: readonly Range[] | undefined;
   gutter: string;
   wrap: boolean;
   repeated: boolean;
 }) {
   if (!row) return <div aria-hidden className="min-w-0 bg-sheet" />;
-  const drawn = drawnTokens(tokens, row.text);
   return (
     <div
       data-line={row.kind}
@@ -441,7 +493,7 @@ function SplitSide({
           wrap ? "min-w-0 wrap-break-word whitespace-pre-wrap" : "overflow-hidden whitespace-pre",
         )}
       >
-        {drawn ? <Tokens tokens={drawn} /> : <Revealed text={row.text} />}
+        <Code row={row} tokens={tokens} words={words} />
       </span>
     </div>
   );
@@ -462,6 +514,7 @@ const SplitBlock = memo(function SplitBlock({
 }) {
   const { element, seen } = useSeen<HTMLDivElement>();
   const tokens = useRowTokens(lang, block.rows, seen);
+  const words = useWords(block, seen);
   const pairs = useMemo(() => splitRows(block.rows), [block.rows]);
   return (
     <div ref={element} data-highlighted={tokens ? "" : undefined}>
@@ -482,6 +535,7 @@ const SplitBlock = memo(function SplitBlock({
                   row={row}
                   line={side === "old" ? row?.oldLine : row?.newLine}
                   tokens={at === undefined ? undefined : tokens?.[at]}
+                  words={at === undefined ? undefined : words?.[at]}
                   gutter={gutter}
                   wrap={wrap}
                   repeated={side === "old" && row?.kind === "context"}

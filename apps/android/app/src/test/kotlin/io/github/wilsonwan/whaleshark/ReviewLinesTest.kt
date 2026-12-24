@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.Hunk
 import io.github.wilsonwan.whaleshark.protocol.LineKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class ReviewLinesTest {
@@ -116,5 +117,22 @@ class ReviewLinesTest {
         assertEquals(2000, line.shown.length)
         assertEquals(3000, line.cut)
         assertEquals(5000, line.place.code.length)
+    }
+
+    @Test
+    fun aChangedLineKnowsWhichOfItsWordsChanged() {
+        val lines = file(" let a;", "-return 0;", "+return total;").review()
+        assertEquals(
+            listOf(emptyList(), listOf("0"), listOf("total")),
+            lines.map { line -> line.changed.map { line.shown.substring(it.start, it.end) } },
+        )
+    }
+
+    @Test
+    fun aStampChangesWithTheLinesAndNotWithTheirPlace() {
+        val stamp = file(" a", "-b", "+c").stamp
+        assertEquals(stamp, file(" a", "-b", "+c", start = 40).stamp)
+        assertNotEquals(stamp, file(" a", "+b", "-c").stamp)
+        assertNotEquals(stamp, file(" a", "-b", "+d").stamp)
     }
 }
