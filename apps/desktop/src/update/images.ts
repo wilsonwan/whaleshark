@@ -81,10 +81,15 @@ function putBack(image: LinuxImage, destination: string, attempt: Attempt) {
   renameSync(kept, image.path);
 }
 
+/** Lets the version at `path` start once more before `AppRun` brings the one before it back. */
+export function forgetTry(path: string) {
+  rmSync(keptPath(path) + ".tried", { force: true });
+}
+
 /** Forgets the version that was kept when the one at `path` took its place. */
 export function forgetKept(path: string, uid: number) {
   const kept = keptPath(path);
-  rmSync(kept + ".tried", { force: true });
+  forgetTry(path);
   if (!exists(kept)) return;
   ownedFile(kept, uid);
   unlinkSync(kept);
