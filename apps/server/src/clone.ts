@@ -379,6 +379,7 @@ const takenCodes: ReadonlySet<string> = new Set([errorCode.alreadyExists, errorC
 const cancelled = Symbol("cancelled");
 type Running = Extract<Clone, { state: "running" }>;
 interface Job {
+  ways: CloneWays;
   state: Running;
   pending?: Progress;
   controller: AbortController;
@@ -471,7 +472,10 @@ export class Clones {
     throw taken;
   }
 
-  async start({ url, name: asked, parent: path }: ParsedParams<"projects.clone">) {
+  async start(
+    { url, name: asked, parent: path }: ParsedParams<"projects.clone">,
+    ways: CloneWays = this.#options.ways ?? plainWays,
+  ) {
     const { clock, log } = this.#options;
     const startedAt = clock.now();
     const address = cloneAddress(url);
@@ -500,7 +504,12 @@ export class Clones {
       code: null,
       message: null,
     };
-    const job: Job = { state, controller: new AbortController(), finished: Promise.resolve() };
+    const job: Job = {
+      ways,
+      state,
+      controller: new AbortController(),
+      finished: Promise.resolve(),
+    };
     this.#running.set(id, job);
     log(`Started clone ${id} from ${address.host}`);
     job.finished = this.#run(job, identity(stats));
@@ -605,17 +614,20 @@ export class Clones {
 
   /** Goes the ways to the repository in order, until one works or none is left. */
   async #clone(job: Job) {
-    const { ways = plainWays } = this.#options;
-    const { url } = job.state;
-    const { signal } = job.controller;
+    const { ways, state, controller } = job;
+    const { url } = state;
+    const { signal } = controller;
     const waiting = await untilAborted(ways.of(url), signal);
+    let refused: MethodError | undefined;
     for (let way = waiting.shift(); way; way = waiting.shift()) {
       try {
         return await this.#git(job, way);
       } catch (error) {
         if (signal.aborted || !(error instanceof MethodError)) throw error;
+        if (isRefusal(error)) refused = error;
         if (waiting.length && mayGoAnotherWay(error)) continue;
-        throw (isRefusal(error) && (await untilAborted(ways.refusal(url), signal))) || error;
+        if (!refused || !mayGoAnotherWay(error)) throw error;
+        throw (await untilAborted(ways.refusal(url), signal)) ?? refused;
       }
     }
     throw new Error("There is no way to clone");

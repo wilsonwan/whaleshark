@@ -68,6 +68,12 @@ sealed class RequestDetails(val kind: String) {
         val asks: String? = null,
         /** What a yes allows beyond the subject. Null when the server knows of nothing. */
         val more: String? = null,
+        /** The one file a yes lets the agent read, and nothing more. */
+        val reads: String? = null,
+        /** A yes lets the agent change the files of [subject] as shown, and nothing more. */
+        val edits: Boolean? = null,
+        /** Every file of [reads] or [edits] is outside the session's folder. */
+        val outside: Boolean? = null,
     ) : RequestDetails("approval")
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
@@ -149,6 +155,11 @@ private fun readDetails(f: Fields): RequestDetails =
                 f.optional("more") { value, path ->
                     readText(value, path, Limits.MAX_REQUEST_TITLE_LENGTH)
                 },
+                f.optional("reads") { value, path ->
+                    readText(value, path, Limits.MAX_PATH_LENGTH)
+                },
+                f.optional("edits", ::readBoolean),
+                f.optional("outside", ::readBoolean),
             )
         }
         "question" ->

@@ -907,6 +907,20 @@ describe("Word list page", () => {
     expect(screen.getByText("🐋".repeat(300))).toBeTruthy();
   });
 
+  test("a word that is being typed stays while the connection is gone, and can be saved afterwards", async () => {
+    const { user, dictation } = await page();
+    await user.click(button("Add a word"));
+    change("Word", "Heron");
+    act(() => dictation.setUnavailable("not-connected"));
+    expect(screen.queryByLabelText("Search words")).toBeNull();
+    expect(input("Word").value).toBe("Heron");
+    act(() => dictation.setUnavailable(null));
+    const add = vi.spyOn(dictation, "addTerm");
+    await user.click(button("Save"));
+    expect(add).toHaveBeenCalledExactlyOnceWith({ project: null, term: "Heron", heardAs: [] });
+    await waitFor(() => expect(screen.queryByLabelText("Word")).toBeNull());
+  });
+
   test("Projects opens the chosen machine's list using the server id", async () => {
     const workspace = createWorkspace({});
     const { user } = renderApp({ workspace });
@@ -916,11 +930,15 @@ describe("Word list page", () => {
     const local = vi.spyOn(workspace.tools.get("local")!.dictation, "wordList");
     act(() => openSettings("projects"));
     await screen.findByRole("dialog", { name: "Projects" });
-    const row = document.querySelector<HTMLElement>(`[data-project-id^="${machine}/"]`)!;
-    await user.click(within(row).getByRole("button", { name: /^Actions for / }));
+    const row = document.querySelector<HTMLElement>(`[data-project-id*="${machine}/"]`)!;
+    await user.click(within(row).getByRole("button", { name: /build-linux/ }));
+    await user.click(within(row).getByRole("button", { name: /^Actions for .* on build-linux$/ }));
     await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
     expect(await screen.findByText(/Used first when you dictate in this project on/)).toBeTruthy();
-    const projectId = row.dataset.projectId!.slice(machine.length + 1);
+    const projectId = row.dataset
+      .projectId!.split(" ")
+      .find((id) => id.startsWith(machine))!
+      .slice(machine.length + 1);
     expect(read).toHaveBeenCalledExactlyOnceWith(projectId);
     const write = vi.spyOn(workspace.tools.get(machine)!.dictation, "addTerm");
     await user.click(button("Add a word"));

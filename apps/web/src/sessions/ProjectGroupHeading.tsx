@@ -1,12 +1,12 @@
 import { Ellipsis } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ProjectIcon } from "../projects";
-import { RemoveProjectDialog } from "../projects/RemoveProjectDialog";
+import { RemoveJoinedDialog } from "../projects/RemoveProjectDialog";
 import { openProjectSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
-import { SourceProvider, useSource } from "./data";
-import type { Project } from "./model";
+import { useSource } from "./data";
+import type { JoinedProject } from "./joined";
 
 /** The line above a group of sessions, with what can be done for the group at its end. */
 export function GroupHeading({
@@ -30,26 +30,27 @@ export function GroupHeading({
 }
 
 export function ProjectGroupHeading({
-  project,
+  entry,
   machine,
 }: {
-  project: Project;
+  entry: JoinedProject;
   /** The computer's name, given when another project has the same name. */
   machine: string | undefined;
 }) {
   const root = useSource();
+  const project = entry.projects[0]!;
   const source = root.forMachine?.(project.machine) ?? root;
   const [removing, setRemoving] = useState(false);
   return (
     <GroupHeading
-      icon={<ProjectIcon project={project.id} name={project.name} />}
+      icon={<ProjectIcon project={project.id} name={entry.name} />}
       end={
         <>
           <Menu
             align="end"
             trigger={
               <IconButton
-                label={`Actions for ${project.name}`}
+                label={`Actions for ${entry.name}`}
                 icon={<Ellipsis />}
                 className="opacity-0 group-hover/heading:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
               />
@@ -61,15 +62,11 @@ export function ProjectGroupHeading({
             <MenuSeparator />
             <MenuItem onClick={() => setRemoving(true)}>Remove project…</MenuItem>
           </Menu>
-          {removing && (
-            <SourceProvider source={source}>
-              <RemoveProjectDialog project={project} onClose={() => setRemoving(false)} />
-            </SourceProvider>
-          )}
+          {removing && <RemoveJoinedDialog entry={entry} onClose={() => setRemoving(false)} />}
         </>
       }
     >
-      <bdi>{project.name}</bdi>
+      <bdi>{entry.name}</bdi>
       {machine && (
         <>
           {" on "}

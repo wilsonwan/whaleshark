@@ -47,6 +47,7 @@ import { useMinuteClock } from "./minute-clock";
 import { SessionCard } from "./SessionCard";
 import { useSessionFacts } from "./session-facts";
 import { arrange, folderOwner, sectionOf, sessionOrder, type Section, type Session } from "./model";
+import { joinProjects } from "./joined";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
 import { GroupHeading, ProjectGroupHeading } from "./ProjectGroupHeading";
@@ -341,6 +342,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   }, [archived, sessions, now, showOnly, tree, projects, openId]);
   const listed = useMemo(() => [...arranged.sessions].sort(sessionOrder(sort)), [arranged, sort]);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const entries = useMemo(() => {
+    const all = joinProjects(state?.projects ?? []);
+    return {
+      all,
+      byId: new Map(all.map((entry) => [entry.id, entry])),
+      ofProject: new Map(all.flatMap((entry) => entry.projects.map(({ id }) => [id, entry.id]))),
+    };
+  }, [state?.projects]);
   const { lists, earlier } = useMemo(() => {
     const build = (rows: readonly Session[], group: string): ListEntry[] =>
       treeLines(rows, tree, expanded, openId).map((line) => ({ kind: "row", line, group }));
@@ -354,6 +363,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         now,
         openId,
         unfolded,
+        projectOf: (id) => entries.ofProject.get(id) ?? id,
       },
     );
     return {
@@ -377,6 +387,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     tree,
     expanded,
     openId,
+    entries.ofProject,
   ]);
   const noneArchived = limits && archived.loaded && !archived.more && !archivedRows.length;
   const has: Record<Drawer, boolean> = {
@@ -781,7 +792,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     saveRename: (session, section, text) => saveRename(session.id, section, text),
     cancelRename: (session) => cancelRename(session.id),
   };
-  const projectRows = new Map((state?.projects ?? []).map((project) => [project.id, project]));
   const machineRows = new Map((state?.machines ?? []).map((machine) => [machine.id, machine]));
   const worktreeOf = (session: Session) => folderOwner(session, state?.sessions).worktree;
   const heading = (group: string) => {
@@ -796,16 +806,20 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       );
     const named = groupNames.get(group);
     if (named) return <GroupHeading key={group}>{named}</GroupHeading>;
-    const project = grouping === "project" ? projectRows.get(group) : undefined;
-    if (project) {
-      const shared = state?.projects.some(
-        (other) => other.name === project.name && other.id !== project.id,
+    const entry = grouping === "project" ? entries.byId.get(group) : undefined;
+    if (entry) {
+      const isNameShared = entries.all.some(
+        (other) => other !== entry && other.name === entry.name,
       );
       return (
         <ProjectGroupHeading
           key={group}
-          project={project}
-          machine={shared ? machineRows.get(project.machine)?.name : undefined}
+          entry={entry}
+          machine={
+            isNameShared
+              ? entry.projects.map(({ machine }) => machineRows.get(machine)?.name).join(" and ")
+              : undefined
+          }
         />
       );
     }
@@ -884,7 +898,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           machine={machine}
           facts={facts.get(session.id)}
           worktree={worktreeOf(session)}
-          grouped={grouping === "project" && entry.group === session.project}
+          grouped={grouping === "project" && entry.group === entries.ofProject.get(session.project)}
           now={now}
           current={session.id === openId}
           selected={selection.has(session.id)}

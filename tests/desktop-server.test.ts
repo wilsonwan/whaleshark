@@ -224,6 +224,7 @@ describe("projects through a real server", () => {
         name: "Whale app",
         path: join(realHome, "code", "whale"),
         trust: "ask",
+        sharedKey: "folder:whale",
       },
     ]);
   }, 60_000);

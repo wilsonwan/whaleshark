@@ -22,6 +22,7 @@ import { useHubPlace, useServersBefore, type HubAdd } from "./place";
 import { Review, Text } from "./Review";
 import { stale, uncertain, unsupported, type Action, type Target } from "./source";
 import { ToHub } from "./ToHub";
+import { forgetUnfinishedServer } from "./unfinished";
 import { TooOld } from "../connection";
 
 export function McpPage() {
@@ -345,6 +346,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
   }
   async function addToHub({ method, params }: HubAdd) {
     const answer = await place?.change(place.hub.id, method, params);
+    if (answer && !("message" in answer)) forgetUnfinishedServer(source);
     if (!alive.current || !answer) return stale;
     if ("message" in answer) return answer.message;
     show("Added on the hub. Agents get it the next time they start.");
@@ -366,6 +368,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
     store.set(key, true);
     try {
       const result = await source.changeMcp(target, action);
+      if (result.ok && action.method === "mcp.add") forgetUnfinishedServer(source);
       if (!result.ok && result.failure.code === "uncertain") markLost(source, target, store);
       if (!alive.current || source.getConnection() !== target.connection || signal.aborted)
         return stale;

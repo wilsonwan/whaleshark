@@ -11,7 +11,7 @@ import {
   type TimelineItem,
   type TimelineSubscribeResult,
 } from "@whaleshark/protocol";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { AgentModes } from "./agent-modes.ts";
 import { Directory } from "./directory.ts";
@@ -711,7 +711,12 @@ describe("the methods on a connection", () => {
       if (reply.type !== "reply" || !reply.result) throw new Error("The start failed");
       return (reply.result as { session: { id: string } }).session.id;
     };
-    return { client, call, start, logs, directory };
+    const later = async (method: string, params: unknown) => {
+      const request = id++;
+      client.request(request, method, params);
+      return vi.waitFor(() => replyTo(request, method));
+    };
+    return { client, call, later, start, logs, directory };
   }
 
   test("a cursor with a seq of -1 or an epoch of 500 characters gets invalid_params, and the connection stays open", async () => {
@@ -749,7 +754,7 @@ describe("the methods on a connection", () => {
   });
 
   test("the 101st subscription gets too_many_subscriptions with one log line, and the others stay", async () => {
-    const { client, call, start, logs } = connected();
+    const { client, call, later, start, logs } = connected();
     const sessions = await Promise.all(
       Array.from({ length: maxTimelineSubscriptions + 1 }, () => start()),
     );
@@ -769,7 +774,7 @@ describe("the methods on a connection", () => {
     ]);
     expect(client.connection.subscriptions).toHaveLength(maxTimelineSubscriptions);
     expect(call("timeline.subscribe", { session: sessions[0] })).toMatchObject({ result: {} });
-    expect(call("directory.subscribe", {})).toMatchObject({ result: {} });
+    expect(await later("directory.subscribe", {})).toMatchObject({ result: {} });
     expect(client.connection.subscriptions).toHaveLength(maxTimelineSubscriptions + 1);
   });
 });

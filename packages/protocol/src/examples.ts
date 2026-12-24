@@ -1899,6 +1899,12 @@ const projectsRepositories = {
   result: [{ projects: [{ project: apiId, owner: "ada", name: "tide-tables" }] }, { projects: [] }],
 };
 
+const projectsBring = {
+  params: [{ address: "git@github.com:ada/tide-tables.git" }, { folder: "notes" }],
+  result: [{ project: apiId }, { clone: "246811cc-340b-44c3-a90a-0281ec370647" }],
+};
+const projectsSetApart = { params: [{ project: apiId, apart: true }], result: [{}] };
+
 const cloneId = "246811cc-340b-44c3-a90a-0281ec370647";
 const cloneSource = { url: "git@example.org:ada/api.git", parent: "/home/ada/code", name: "api" };
 const runningClone = {
@@ -2864,6 +2870,19 @@ const widerApproval = {
   choices: [allowOnce, deny],
 };
 
+const readApproval = {
+  kind: "approval",
+  title: "Use a tool",
+  asks: "Read zod.d.ts?",
+  reason: null,
+  subject: { kind: "tool", name: "Read", input: '{"file_path":"/home/ada/types/zod.d.ts"}' },
+  reads: "/home/ada/types/zod.d.ts",
+  outside: true,
+  choices: [{ ...allowOnce, reach: "once" }, deny],
+};
+
+const editsApproval = { ...editApproval, asks: "Edit 2 files?", edits: true };
+
 const toolApproval = {
   kind: "approval",
   title: "Use lookup_issue",
@@ -3224,6 +3243,20 @@ export const itemExamples: readonly unknown[] = [
     kind: "request",
     request: "a7c1d5e9-4f6b-4c8d-9e0f-5a7b9c1d3e4f",
     details: widerApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(374),
+    kind: "request",
+    request: "b7c1d5e9-4f6b-4c8d-9e0f-5a7b9c1d3e4f",
+    details: readApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(375),
+    kind: "request",
+    request: "c8d2e6f0-5a7c-4d9e-8f1a-6b8c0d2e4f5a",
+    details: editsApproval,
     outcome: "open",
   },
   {
@@ -5870,6 +5903,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.clone", 225, projectsClone.params),
     ...requests("forge.repositories", 205, forgeRepositories.params),
     ...requests("projects.repositories", 224, projectsRepositories.params),
+    ...requests("projects.bring", 226, projectsBring.params),
+    ...requests("projects.setApart", 229, projectsSetApart.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
@@ -6054,6 +6089,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(225, projectsClone.result),
     ...replies(205, forgeRepositories.result),
     ...replies(224, projectsRepositories.result),
+    ...replies(226, projectsBring.result),
+    ...replies(229, projectsSetApart.result),
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
@@ -7092,6 +7129,8 @@ export const methodExamples: Record<
   "forge.repositories": forgeRepositories,
   "projects.repositories": projectsRepositories,
   "projects.clone": projectsClone,
+  "projects.bring": projectsBring,
+  "projects.setApart": projectsSetApart,
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,
@@ -7124,6 +7163,14 @@ export const methodExamples: Record<
       apiChoice,
       { branchPrefix: "ada/", scope: "here" },
       { worktreeIdleDays: 30, scope: "everywhere" },
+      {
+        agentPreferences: { codex: { off: true } },
+        onlyModels: {},
+        changed: {
+          agentPreferences: ["codex/off", "codex/env/API_REGION"],
+          onlyModels: ["codex"],
+        },
+      },
     ],
   },
   "settings.follow": { params: [{ names: ["branchPrefix"] }], result: [{}] },

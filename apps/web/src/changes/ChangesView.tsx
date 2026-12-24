@@ -1,15 +1,19 @@
 import {
+  Check,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   Columns2,
+  Eye,
   PanelLeft,
   Space,
   WrapText,
 } from "lucide-react";
 import {
   startTransition,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -44,6 +48,7 @@ import { Filling, useDrawn } from "./filling";
 import { CommentedDiffs } from "./LineNotes";
 import { changeRanges, rangeLabels, recordedChanges, type ChangeRange } from "./model";
 import { revealed, useReveal, type Reveal } from "./reveal";
+import { seenFilesOf, stampOf, useMark, type SeenFiles } from "./seen";
 
 interface Shown {
   key: string;
@@ -52,6 +57,8 @@ interface Shown {
   note?: string;
   added: number | null;
   removed: number | null;
+  /** Names what the file shows. Absent while that is not known. */
+  stamp?: () => string;
   body: ReactNode;
 }
 
@@ -62,9 +69,14 @@ interface Look {
   wrap: boolean;
   split: boolean;
   ignoreWhitespace: boolean;
-  closed: ReadonlySet<string>;
-  toggle: (key: string) => void;
+  range: ChangeRange;
+  seen: SeenFiles;
+  /** Whether the person opened or closed the file, and otherwise nothing. */
+  folds: ReadonlyMap<string, boolean>;
+  fold: (key: string, open: boolean | undefined) => void;
 }
+
+const markKey = ({ range }: Pick<Look, "range">, key: string) => `${range}\n${key}`;
 
 function Counts({ added, removed }: { added: number | null; removed: number | null }) {
   return (
@@ -100,7 +112,21 @@ function FileSection({
   look: Look;
   element: RefObject<HTMLElement | null>;
 }) {
-  const open = !look.closed.has(file.key);
+  const { seen, ignoreWhitespace } = look;
+  const key = markKey(look, file.key);
+  const mark = useMark(seen, key);
+  const view = ignoreWhitespace ? "no whitespace " : "all ";
+  const isOutdated = !!mark?.startsWith(view) && !!file.stamp && mark !== view + file.stamp();
+  const isSeen = mark !== undefined && !isOutdated;
+  useEffect(() => {
+    if (isOutdated) seen.forget(key);
+  }, [isOutdated, seen, key]);
+  const open = look.folds.get(file.key) ?? !isSeen;
+  const marked = useRef(false);
+  useLayoutEffect(() => {
+    if (marked.current) element.current?.scrollIntoView?.({ block: "nearest" });
+    marked.current = false;
+  }, [isSeen, element]);
   return (
     <section
       ref={element}
@@ -109,21 +135,37 @@ function FileSection({
       aria-label={plainText(file.path) + (file.note ? ", " + file.note : "")}
       className="min-w-0 [contain-intrinsic-block-size:auto_24rem] [content-visibility:auto]"
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        title={file.fullPath && plainText(file.fullPath)}
-        onClick={() => look.toggle(file.key)}
-        className="sticky top-0 z-10 flex h-8 w-full items-center gap-1.5 border-b border-line bg-sheet px-3 text-left text-small hover:bg-hover"
-      >
-        <ChevronRight
-          aria-hidden
-          className={cx("size-3 shrink-0 text-muted", open && "rotate-90")}
-        />
-        <FileName path={file.path} />
-        {file.note ? <span className="shrink-0 text-meta text-muted">{file.note}</span> : null}
-        <Counts added={file.added} removed={file.removed} />
-      </button>
+      <div className="sticky top-0 z-10 flex h-8 items-center border-b border-line bg-sheet pr-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          title={file.fullPath && plainText(file.fullPath)}
+          onClick={() => look.fold(file.key, !open)}
+          className="flex h-full min-w-0 flex-1 items-center gap-1.5 px-3 text-left text-small hover:bg-hover"
+        >
+          <ChevronRight
+            aria-hidden
+            className={cx("size-3 shrink-0 text-muted", open && "rotate-90")}
+          />
+          <FileName path={file.path} />
+          {file.note ? <span className="shrink-0 text-meta text-muted">{file.note}</span> : null}
+          <Counts added={file.added} removed={file.removed} />
+        </button>
+        {file.stamp ? (
+          <IconButton
+            label="Seen"
+            tooltip={isSeen ? "Seen" : "Mark as seen"}
+            icon={isSeen ? <Check /> : <Eye />}
+            pressed={isSeen}
+            onPressedChange={(pressed) => {
+              marked.current = pressed;
+              look.fold(file.key, undefined);
+              if (pressed) seen.mark(key, view + file.stamp!());
+              else seen.forget(key);
+            }}
+          />
+        ) : null}
+      </div>
       {open ? file.body : null}
     </section>
   );
@@ -147,27 +189,37 @@ function Scroller({ children }: { children: ReactNode }) {
 
 const sectionId = (key: string) => "changes-" + encodeURIComponent(key);
 
-function FileList({ files }: { files: readonly Shown[] }) {
+function ListedFile({ file, look }: { file: Shown; look: Look }) {
+  const isSeen = useMark(look.seen, markKey(look, file.key)) !== undefined;
+  return (
+    <button
+      type="button"
+      title={plainText(file.fullPath ?? file.path)}
+      onClick={() =>
+        document.getElementById(sectionId(file.key))?.scrollIntoView({ block: "start" })
+      }
+      className={cx(
+        "flex h-7 shrink-0 items-center gap-1 px-3 text-left text-small hover:bg-hover",
+        isSeen && "text-muted",
+      )}
+    >
+      <span className="min-w-0 truncate">
+        <PathText text={splitPath(file.path).name} />
+      </span>
+      {file.note ? <span className="shrink-0 text-meta text-muted">{file.note}</span> : null}
+      {isSeen ? <Check role="img" aria-label="Seen" className="ml-auto size-3 shrink-0" /> : null}
+    </button>
+  );
+}
+
+function FileList({ files, look }: { files: readonly Shown[]; look: Look }) {
   return (
     <nav
       aria-label="Changed files"
       className="flex w-44 shrink-0 flex-col overflow-y-auto border-r border-line py-1"
     >
       {files.map((file) => (
-        <button
-          key={file.key}
-          type="button"
-          title={plainText(file.fullPath ?? file.path)}
-          onClick={() =>
-            document.getElementById(sectionId(file.key))?.scrollIntoView({ block: "start" })
-          }
-          className="flex h-7 shrink-0 items-center gap-1 px-3 text-left text-small hover:bg-hover"
-        >
-          <span className="min-w-0 truncate">
-            <PathText text={splitPath(file.path).name} />
-          </span>
-          {file.note ? <span className="shrink-0 text-meta text-muted">{file.note}</span> : null}
-        </button>
+        <ListedFile key={file.key} file={file} look={look} />
       ))}
     </nav>
   );
@@ -241,6 +293,10 @@ function shownFromChanges(
     note: changes.length > 1 ? `${count(changes.length)} edits` : undefined,
     added,
     removed,
+    stamp: () =>
+      changes
+        .map((one) => one.change + (one.binary ? "" : stampOf(one.hunks, one.linesOmitted)))
+        .join(","),
     body: <ChangeDiffs path={path} shown={shown} changes={changes} look={look} />,
   };
 }
@@ -269,7 +325,7 @@ function Files({
   useEffect(() => setKeys(keys ? keys.split("\n") : []), [keys, setKeys]);
   return (
     <div className="flex min-h-0 flex-1">
-      {list && files.length > 0 ? <FileList files={files} /> : null}
+      {list && files.length > 0 ? <FileList files={files} look={look} /> : null}
       <Scroller>
         {before}
         {files.map((file) => (
@@ -433,13 +489,18 @@ function LinesOfFile({
 
 const noChange = <p className="px-3 py-1 text-small text-muted">No changes here now.</p>;
 
-function contentOf(result: GitDiff, path: string, look: DiffLook) {
+function contentOf(
+  result: GitDiff,
+  path: string,
+  look: DiffLook,
+): Pick<Shown, "added" | "removed" | "stamp" | "body"> {
   const content = diffContent(result);
   switch (content.kind) {
     case "lines":
       return {
         added: content.added,
         removed: content.removed,
+        stamp: () => stampOf(content.hunks, content.linesOmitted),
         body: (
           <LinesOfFile
             path={path}
@@ -459,6 +520,7 @@ function contentOf(result: GitDiff, path: string, look: DiffLook) {
       return {
         added: null,
         removed: null,
+        stamp: () => content.change,
         body: (
           <p className="px-3 py-1 text-small text-muted">
             {content.change === "added" ? "An empty file is added." : "An empty file is deleted."}
@@ -469,6 +531,7 @@ function contentOf(result: GitDiff, path: string, look: DiffLook) {
       return {
         added: null,
         removed: null,
+        stamp: () => `renamed ${content.oldPath}`,
         body: (
           <p className="px-3 py-1 text-small text-muted">
             Renamed from <PathText text={content.oldPath} />, with no changes to its lines.
@@ -531,6 +594,7 @@ function DiffSection({
     note,
     added: shown?.added ?? null,
     removed: shown?.removed ?? null,
+    stamp: shown?.stamp,
     body:
       read.kind === "reading" ? (
         <Status>Reading the diff…</Status>
@@ -585,7 +649,7 @@ function Uncommitted({
   }));
   return (
     <div className="flex min-h-0 flex-1">
-      {list ? <FileList files={shown} /> : null}
+      {list ? <FileList files={shown} look={look} /> : null}
       <Scroller>
         {rows.map((row) => (
           <RowSection key={row.key} session={session.id} row={row} look={look} />
@@ -656,7 +720,7 @@ function AgainstBase({
   }));
   return (
     <div className="flex min-h-0 flex-1">
-      {list ? <FileList files={shown} /> : null}
+      {list ? <FileList files={shown} look={look} /> : null}
       <Scroller>
         <p className="px-3 py-1.5 text-small text-muted">
           Compared with where this branch left <PathText text={base} />, uncommitted edits and new
@@ -693,6 +757,18 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   const [range, setRange] = useState<ChangeRange>(reveal?.range ?? "session");
   const [shownReveal, setShownReveal] = useState<Reveal | null>(null);
   const body = useRef<HTMLDivElement>(null);
+  const [folds, setFolds] = useState<Look["folds"]>(new Map());
+  const fold = useCallback(
+    (key: string, open: boolean | undefined) =>
+      setFolds((now) => {
+        const next = new Map(now);
+        if (open === undefined) next.delete(key);
+        else next.set(key, open);
+        return next;
+      }),
+    [],
+  );
+  const foldAll = (open: boolean) => setFolds(new Map(keys.current.map((key) => [key, open])));
   if (reveal && reveal !== shownReveal) {
     setShownReveal(reveal);
     setRange(reveal.range);
@@ -706,11 +782,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     const show = () => {
       const section = find();
       if (!section) return false;
-      setClosed((now) => {
-        const next = new Set(now);
-        next.delete(decodeURIComponent(section.id.slice("changes-".length)));
-        return next;
-      });
+      fold(decodeURIComponent(section.id.slice("changes-".length)), true);
       section.scrollIntoView?.({ block: "start" });
       section.querySelector("button")?.focus({ preventScroll: true });
       revealed(reveal);
@@ -722,7 +794,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     });
     if (body.current) watcher.observe(body.current, { childList: true, subtree: true });
     return () => watcher.disconnect();
-  }, [reveal]);
+  }, [reveal, fold]);
   const [wrap, setWrap] = useSavedSetting("changes.wrap");
   const comments = commentsOf(session.id);
   const [split, setSplit] = useState(false);
@@ -738,7 +810,6 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
       source,
       batcher: createDiffBatcher(source, createQueue(diffReadsAtOnce), diffFilesPerRequest),
     });
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const keys = useRef<readonly string[]>([]);
   const [arranged] = useState<Arranged>(() => ({
     setKeys: (next) => {
@@ -753,13 +824,10 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     wrap,
     split,
     ignoreWhitespace,
-    closed,
-    toggle: (key) =>
-      setClosed((now) => {
-        const next = new Set(now);
-        if (!next.delete(key)) next.add(key);
-        return next;
-      }),
+    range,
+    seen: seenFilesOf(session.id),
+    folds,
+    fold,
   };
   return (
     <div ref={body} className="flex min-h-0 flex-1 flex-col">
@@ -771,7 +839,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
             value={range}
             onValueChange={(next) => {
               setRange(next);
-              setClosed(new Set());
+              setFolds(new Map());
             }}
           />
         </div>
@@ -802,16 +870,8 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           pressed={wrap}
           onPressedChange={setWrap}
         />
-        <IconButton
-          label="Expand all"
-          icon={<ChevronsUpDown />}
-          onClick={() => setClosed(new Set())}
-        />
-        <IconButton
-          label="Collapse all"
-          icon={<ChevronsDownUp />}
-          onClick={() => setClosed(new Set(keys.current))}
-        />
+        <IconButton label="Expand all" icon={<ChevronsUpDown />} onClick={() => foldAll(true)} />
+        <IconButton label="Collapse all" icon={<ChevronsDownUp />} onClick={() => foldAll(false)} />
       </div>
       {range === "session" || range === "turn" ? (
         <Recorded

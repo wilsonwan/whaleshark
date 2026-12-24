@@ -94,7 +94,10 @@ describe("adding a model", () => {
     };
     expect(
       withSetup({ agentPreferences: { x: preference } }, "x", (current) => removed(current, "new")),
-    ).toEqual({ agentPreferences: { x: { order: ["a1"] } } });
+    ).toEqual({
+      agentPreferences: { x: { order: ["a1"] } },
+      changed: { agentPreferences: ["x/added", "x/hidden", "x/order", "x/startWith"] },
+    });
   });
 });
 
@@ -136,6 +139,11 @@ describe("an agent limited to some models", () => {
   test("is written only when it changes, and leaves the lists of other agents", () => {
     expect(withSetup(choices, "x", (setup) => ({ ...setup, off: true }))).toEqual({
       agentPreferences: { x: { hidden: ["a2"], order: ["b2"], off: true } },
+      changed: { agentPreferences: ["x/off"] },
+    });
+    expect(withSetup(choices, "x", (setup) => ({ ...setup, only: null })).changed).toEqual({
+      agentPreferences: [],
+      onlyModels: ["x"],
     });
     expect(withSetup(choices, "x", (setup) => shown(setup, ["b1"])).onlyModels).toEqual({
       x: ["a1", "a2", "b1"],
@@ -151,6 +159,21 @@ describe("an agent limited to some models", () => {
     expect(agentSetup(older, "x")).toEqual({});
     expect(withSetup(older, "x", (setup) => hidden(setup, ["a1"]))).toEqual({
       agentPreferences: { x: { hidden: ["a1"] } },
+      changed: { agentPreferences: ["x/hidden"] },
     });
   });
+});
+
+test("a change of an agent's variables names only those that differ", () => {
+  const env = [
+    { name: "A", value: "1" },
+    { name: "B", value: "1" },
+    { name: "KEY", secret: true as const },
+  ];
+  const next = [env[0]!, { name: "C", value: "1" }, env[2]!];
+  const { changed } = withSetup({ agentPreferences: { x: { env } } }, "x", (setup) => ({
+    ...setup,
+    env: next,
+  }));
+  expect(changed).toEqual({ agentPreferences: ["x/env/B", "x/env/C"] });
 });

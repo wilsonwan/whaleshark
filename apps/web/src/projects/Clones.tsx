@@ -1,6 +1,5 @@
 import { repositoryAddress } from "@whaleshark/protocol";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { sizeText } from "../composer";
+import { useEffect, useState, type ReactNode } from "react";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { useGitHubSignIn } from "../github";
@@ -21,7 +20,9 @@ import { SettingsGroup } from "../settings/SettingsGroup";
 import { openAddProject } from "../shell";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
-import { Progress } from "../ui/Progress";
+import { NotBrought } from "./NotBrought";
+import { CloneProgress } from "./CloneProgress";
+import { bringAgain, bringingBy, isBroughtBy, stopBringing, useBringing } from "./bringing";
 import {
   beginClone,
   finishClone,
@@ -32,15 +33,6 @@ import {
 import { useOffersRepositories } from "./new-folder";
 import { TooOld } from "../connection";
 
-const phases = {
-  connecting: "Connecting",
-  counting: "Preparing",
-  compressing: "Preparing",
-  receiving: "Downloading",
-  resolving: "Unpacking",
-  "checking-out": "Writing the files",
-};
-
 /** The repository as a person reads it. */
 function cloneLabel(url: string) {
   const address = repositoryAddress(url);
@@ -50,39 +42,6 @@ function cloneLabel(url: string) {
 function onGitHub(url: string) {
   const address = repositoryAddress(url);
   return address !== null && "gitHub" in address && address.gitHub !== null;
-}
-
-function CloneProgress({ job }: { job: Extract<Clone, { state: "running" }> }) {
-  const { phase, percent, received } = job;
-  const [shown, setShown] = useState({ phase, percent, received });
-  const last = useRef(Date.now());
-  useEffect(() => {
-    if (shown.phase === phase && shown.percent === percent && shown.received === received) return;
-    const update = () => {
-      last.current = Date.now();
-      setShown({ phase, percent, received });
-    };
-    const remaining = last.current + 250 - Date.now();
-    if (remaining <= 0) return update();
-    const timer = setTimeout(update, remaining);
-    return () => clearTimeout(timer);
-  }, [phase, percent, received, shown]);
-  return (
-    <div className="flex flex-col gap-1.5">
-      <p className="flex flex-wrap gap-x-2 text-muted">
-        <span role="status">{phases[shown.phase]}</span>
-        <span>
-          {[
-            shown.percent !== null && `${shown.percent}%`,
-            shown.received !== null && sizeText(shown.received),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </span>
-      </p>
-      <Progress aria-label="Clone progress" value={shown.percent} />
-    </div>
-  );
 }
 
 export function CloneNotice() {
@@ -141,6 +100,11 @@ export function CloneItem({
     job.state === "failed" && job.code === "authentication_failed" && onGitHub(job.url) && signIn;
 
   async function again() {
+    const brought = source.machineId && bringingBy(source.machineId, job);
+    if (brought) {
+      source.dismissClone(job.id);
+      return bringAgain(brought);
+    }
     setStarting(true);
     setRefusal(null);
     const begun = await beginClone(source, sameClone(job, serverChooses));
@@ -224,20 +188,30 @@ function useOpenClones() {
 
 function DismissClone({ job }: { job: Clone }) {
   const source = useSource();
+  const dismiss = () => {
+    const brought = source.machineId && bringingBy(source.machineId, job);
+    if (brought) stopBringing(brought);
+    source.dismissClone(job.id);
+  };
   return (
-    <Button size="small" onClick={() => source.dismissClone(job.id)}>
+    <Button size="small" onClick={dismiss}>
       Dismiss
     </Button>
   );
 }
 
-/** The clones in the settings, also those that failed before the app was opened. */
+/**
+  The clones in the settings, also those that failed before the app was opened. One that brings a
+  project from another computer shows itself at that project.
+*/
 export function Clones() {
   const { current } = useClones();
   const source = useSource();
+  const connected = ready(useConnection());
   const machine = inSentence(useMachineName() ?? "this connection");
-  const open = useOpenClones();
-  if (current && !open.length) return null;
+  const bringing = useBringing().filter((entry) => entry.machine === source.machineId);
+  const open = useOpenClones().filter((job) => !bringing.some((entry) => isBroughtBy(entry, job)));
+  if (!open.length && (current || !connected)) return null;
   return (
     <SettingsGroup title={source.forMachine ? "Clones on " + machine : "Clones"}>
       <CloneNotice />
@@ -279,6 +253,7 @@ export function AllCloneNotices({ className }: { className?: string }) {
   return useEachComputer().map((source) => (
     <SourceProvider key={source.routeKey ?? source.machineId ?? "only"} source={source}>
       <CloneNotices className={className} />
+      <NotBrought className={className} />
     </SourceProvider>
   ));
 }

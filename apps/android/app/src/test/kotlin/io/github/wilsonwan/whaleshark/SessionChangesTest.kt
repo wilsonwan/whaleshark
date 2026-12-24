@@ -3,7 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import kotlinx.coroutines.test.*
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -185,6 +185,64 @@ class SessionChangesTest : ShellFixture() {
         menu("git-refresh")
         tag("comment-1").assertTextContains("src/cart.ts, line 2")
         tag("comments-send").assertExists()
+    }
+
+    @Test
+    fun aSeenFileStaysFoldedUntilItChanges() = runTest {
+        val files = oneFile().files
+        openFiles()
+        awaitNode(line("Line 1, added: const a = 1;"))
+        awaitTag("seen-0")
+        tag("seen-0").assertContentDescriptionEquals("Seen, cart.ts").assertIsOff().performClick()
+        settle()
+        tag("seen-0").assertIsOn()
+        compose.onNode(line("Line 1, added: const a = 1;")).assertDoesNotExist()
+        menu("git-refresh")
+        repeat(4) { settle() }
+        tag("seen-0").assertIsOn()
+
+        files.diffs["unstaged:src/cart.ts"] = files.diff("src/cart.ts", listOf("const a = 2;"))
+        menu("git-refresh")
+        awaitNode(line("Line 1, added: const a = 2;"))
+        tag("seen-0").assertIsOff()
+    }
+
+    @Test
+    fun aSeenFileCanBeOpenedAndTakenBack() = runTest {
+        oneFile()
+        openFiles()
+        awaitNode(line("Line 1, added: const a = 1;"))
+        awaitTag("seen-0")
+        tap("seen-0")
+        settle()
+        tap("change-0")
+        settle()
+        compose.onNode(line("Line 1, added: const a = 1;")).assertExists()
+        tag("seen-0").assertIsOn().performClick()
+        settle()
+        tag("seen-0").assertIsOff()
+        compose.onNode(line("Line 1, added: const a = 1;")).assertExists()
+    }
+
+    @Test
+    fun aFileWithNoLinesToShowCannotBeMarked() = runTest {
+        val files = openList().files
+        files.status = files.status(files.changed("image.png"))
+        files.diffs["unstaged:image.png"] = buildJsonObject {
+            putJsonObject("diff") {
+                put("change", "modified")
+                put("path", "image.png")
+                put("binary", true)
+                put("linesOmitted", 0)
+            }
+            put("shown", "binary")
+            put("added", JsonNull)
+            put("removed", JsonNull)
+        }
+        openFiles()
+        awaitFile(0, "image.png, Changed")
+        repeat(4) { settle() }
+        tag("seen-0").assertDoesNotExist()
     }
 
     @Test

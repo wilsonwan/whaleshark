@@ -2,6 +2,7 @@ import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
+  ChangedEntries,
   ModelsRefresh,
   Agent as ProtocolAgent,
   BranchNamingChoice,
@@ -101,6 +102,8 @@ export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 export type SettingsChange = {
   /** Whom a setting that follows the person is changed for. The server decides without it. */
   scope?: SettingsScope;
+  /** The entries of its lists that it changes or removes, where it does not replace them whole. */
+  changed?: ChangedEntries;
 } & (
   | { priceOverrides: PriceRow[] }
   | { agentSettingsAccess: "default" | "widened" }
@@ -644,6 +647,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
   createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;
+  /** Gives the computer a project of another one: it is there, or the clone that brings it. */
+  bringProject: (
+    ...args: [...T, what: Params<"projects.bring">]
+  ) => Promise<Outcome<Result<"projects.bring">>>;
+  /** Keeps a project apart from those with the same folder name on other computers, or joins them. */
+  setProjectApart: (id: string, apart: boolean) => Promise<Outcome<void>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
   /** `changed` names the variables to change or remove; the project's others stay as they are. */

@@ -83,6 +83,8 @@
   --color-diff-add-fg: var(--diff-add-fg);
   --color-diff-del: var(--diff-del-bg);
   --color-diff-del-fg: var(--diff-del-fg);
+  --color-diff-add-word: var(--diff-add-word);
+  --color-diff-del-word: var(--diff-del-word);
   --color-diff-hunk: var(--diff-hunk-bg);
   --color-diff-hunk-fg: var(--diff-hunk-fg);
   --color-user-msg: var(--user-msg-bg);

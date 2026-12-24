@@ -47,7 +47,7 @@ import { PhonesAfterUpdate } from "./phones";
 import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
-import { CloneFollower } from "./projects";
+import { BringingFollower, CloneFollower, UnusedProjectSettings } from "./projects";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
@@ -277,6 +277,8 @@ function AppContent({
                           </SourceProvider>
                           <AddProjectDialog />
                           <CloneFollower />
+                          <BringingFollower />
+                          <UnusedProjectSettings />
                           <PhonesAfterUpdate />
                         </GitHubSignInHost>
                       </SetupProvider>

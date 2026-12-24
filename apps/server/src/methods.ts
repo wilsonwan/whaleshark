@@ -72,6 +72,8 @@ import { SideChatStore } from "./side-chats/store.ts";
 import { sideChatTools } from "./side-chats/tools.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
+import { ProjectBringer } from "./bring-project.ts";
+import { SharedProjects } from "./shared-projects.ts";
 import { projectRepositories } from "./project-repositories.ts";
 import { ProjectIcons } from "./project-icons.ts";
 import { clientProject, Projects } from "./projects.ts";
@@ -238,10 +240,7 @@ export function createProjectHandlers(
 ): {
   projects: Projects;
   folders: Folders;
-  handlers: Pick<
-    Handlers,
-    "folders.list" | "folders.repositories" | "projects.add" | "projects.rename"
-  >;
+  handlers: Pick<Handlers, "folders.list" | "folders.repositories">;
 } {
   const projects = new Projects({
     db: parts.db,
@@ -265,13 +264,6 @@ export function createProjectHandlers(
     handlers: {
       "folders.list": (params) => folders.list(params),
       "folders.repositories": (params) => folders.repositories(params),
-      "projects.add": async (params) => {
-        const path = await folders.checkProjectFolder(params.path);
-        return { project: clientProject(projects.add(path)) };
-      },
-      "projects.rename": (params) => ({
-        project: clientProject(projects.rename(params.id, params.name)),
-      }),
     },
   };
 }
@@ -600,8 +592,9 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const cloneWays = gitHubCloneWays(gitHub, () => forges.request());
   const clones = new Clones({
-    ways: gitHubCloneWays(gitHub, () => forges.request()),
+    ways: cloneWays,
     projects,
     folders,
     runGit,
@@ -611,6 +604,25 @@ function serverHandlers(
     log: parts.log,
   });
   parts.onStop(() => clones.stop());
+  const shared = new SharedProjects({
+    projects,
+    saved,
+    db: parts.db,
+    runGit,
+    clock: sessionClock,
+    log: parts.log,
+  });
+  const bringer = new ProjectBringer({
+    home: parts.home,
+    db: parts.db,
+    projects,
+    shared,
+    folders,
+    clones,
+    gitHub: cloneWays,
+    runGit,
+    clock: sessionClock,
+  });
   const gitTargets = new GitTargets({
     db: parts.db,
     projects,
@@ -889,6 +901,7 @@ function serverHandlers(
   });
   sessions.recover();
   projects.load();
+  shared.start();
   projectVariables.prune();
   sessions.load();
   watches.load();
@@ -1040,8 +1053,13 @@ function serverHandlers(
   hub.useGuests(guestLinks);
   parts.onStop(() => guestLinks.stop());
   guestLinks.start();
+  const toDirectory = directoryHandlers(parts.directory);
   return {
-    ...directoryHandlers(parts.directory),
+    ...toDirectory,
+    "directory.subscribe": (params, call) => {
+      const subscribe = () => toDirectory["directory.subscribe"](params, call);
+      return shared.starting()?.then(subscribe) ?? subscribe();
+    },
     ...notifications.handlers,
     ...handlers,
     "projects.create": async (params) => ({
@@ -1053,10 +1071,20 @@ function serverHandlers(
           runGit,
           clock: sessionClock,
           log: parts.log,
-        }),
+        }).then((project) => shared.joined(project)),
       ),
     }),
+    "projects.add": async (params) => {
+      const project = projects.add(await folders.checkProjectFolder(params.path));
+      return { project: clientProject(await shared.joined(project)) };
+    },
     "projects.clone": (params) => clones.start(params),
+    "projects.bring": (params) => bringer.bring(params),
+    "projects.rename": async (params) => ({ project: clientProject(await shared.rename(params)) }),
+    "projects.setApart": async (params) => {
+      await shared.setApart(params);
+      return {};
+    },
     "clones.subscribe": (_params, call) => {
       call.subscribe(
         "clones",
@@ -1093,6 +1121,7 @@ function serverHandlers(
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       phones.greeted(peer);
+      shared.appConnected();
       const disconnect = setups.connect(peer);
       const leaveSignIn = gitHubSignIn.connect(peer.transfers);
       if (peer.requester) visuals.connect(peer.requester, peer.app ?? "");
@@ -1307,8 +1336,8 @@ function serverHandlers(
     "worktrees.cleanupPlan": () => cleanup.plan(),
     "worktrees.cleanUp": (params) => cleanup.cleanUp(params),
     "projects.icon": (params) => projectIcons.read(params),
-    "projects.setWorktreeSettings": (params) => {
-      projects.setWorktreeSettings(params);
+    "projects.setWorktreeSettings": async (params) => {
+      await shared.setWorktreeSettings(params);
       return {};
     },
     "browser.announce": (params, call) => browser.announce(params, call.requester),

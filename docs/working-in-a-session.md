@@ -67,7 +67,9 @@ takes you back.
   When the title is "Run this command?", Whaleshark is not sure what the command does, so read it.
   Then press **Allow** or **Deny**. The line above the buttons sets how far your yes
   reaches, if the agent offers more than this one time. If you write or say what to do instead, the
-  button becomes **Send**: the agent does not do it, and gets your words.
+  button becomes **Send**: the agent does not do it, and gets your words. On the desktop,
+  files that the agent wants to read, or edit, at the same time are one approval with a tick for each.
+  Remove the tick of a file to refuse it. Each command keeps an approval of its own.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
   there are several. **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
@@ -110,6 +112,9 @@ On the desktop, press **Tools pane** and open **Changes**. Choose what to see: *
 session**, **Not committed** or **Against base branch**. On the phone, choose
 **Changes** in the menu of a session: all changed files are on one page, and tapping the name of a
 file folds it. A changed picture shows before and after.
+
+In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
+folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
 
 If you do not like a change, comment on its line:
 

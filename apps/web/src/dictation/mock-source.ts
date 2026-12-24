@@ -150,7 +150,7 @@ export function sampleDictation(): MachineDictation {
 export interface MockDictationSource extends DictationSource {
   emit: (event: DictationEvent) => void;
   update: (change: Partial<MachineDictation>) => void;
-  setUnavailable: (reason: UnavailableReason) => void;
+  setUnavailable: (reason: UnavailableReason | null) => void;
   failNext: (message: string) => void;
 }
 

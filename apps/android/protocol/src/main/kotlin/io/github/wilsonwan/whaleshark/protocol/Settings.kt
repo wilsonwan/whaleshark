@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -135,6 +136,11 @@ data class SettingsChange(
     /** Replaces every agent's list. Only for a server that gives one. */
     val onlyModels: Map<String, List<String>>? = null,
     val scope: SettingsScope? = null,
+    /**
+     * The entries that this changes or removes, by the setting whose list they are in. The server
+     * keeps its other entries. Only for a server that announces [CHANGED_SETTINGS].
+     */
+    val changed: Map<String, List<String>>? = null,
 ) {
     internal fun json(): JsonObject = buildJsonObject {
         defaultPermissionMode?.let { put("defaultPermissionMode", it.wire) }
@@ -210,7 +216,8 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     change.agentPreferences?.let(::checkAgentPreferences)
     change.onlyModels?.let(::checkOnlyModels)
     val scope = change.scope?.let { mapOf("scope" to JsonPrimitive(it.wire)) }.orEmpty()
-    return SessionCall(SessionMethods.updateSettings, JsonObject(params + scope))
+    val changed = change.changed?.let { mapOf("changed" to changedJson(it)) }.orEmpty()
+    return SessionCall(SessionMethods.updateSettings, JsonObject(params + scope + changed))
 }
 
 internal fun readBoolean(value: JsonElement, path: String): Boolean {
@@ -236,3 +243,6 @@ internal fun readBranchNaming(value: JsonElement, path: String): BranchNaming? {
     val wire = readText(value, path, Limits.MAX_MODE_ID_LENGTH)
     return BranchNaming.entries.find { it.wire == wire }
 }
+
+private fun changedJson(entries: Map<String, List<String>>) =
+    JsonObject(entries.mapValues { (_, names) -> JsonArray(names.map(::JsonPrimitive)) })

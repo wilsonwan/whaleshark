@@ -290,6 +290,7 @@ test("with several machines the price dialog saves the overrides to the machine 
         priceOverrides: [
           { agent: null, model: "Reef", input: 0, output: 1, cacheRead: 2, cacheWrite: 3 },
         ],
+        changed: { priceOverrides: ["/reef"] },
       },
     ],
   ]);

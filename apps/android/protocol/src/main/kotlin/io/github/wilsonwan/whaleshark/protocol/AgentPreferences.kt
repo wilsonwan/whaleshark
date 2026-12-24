@@ -82,6 +82,19 @@ internal fun agentPreferencesJson(preferences: Map<String, AgentPreference>) = b
     }
 }
 
+/** What changing one agent's preference changes, as [SettingsChange.changed] names it. */
+fun changedEntries(
+    agent: String,
+    before: AgentPreference,
+    after: AgentPreference,
+): Map<String, List<String>> = buildMap {
+    val from = before.json()
+    val to = after.json()
+    val fields = (from.keys + to.keys).filter { from[it] != to[it] }
+    put("agentPreferences", fields.map { "$agent/$it" })
+    if (before.only != after.only) put("onlyModels", listOf(agent))
+}
+
 /** Fails when the server would refuse these preferences. */
 fun checkAgentPreferences(preferences: Map<String, AgentPreference>) {
     for (preference in preferences.values) {

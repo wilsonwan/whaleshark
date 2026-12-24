@@ -54,6 +54,7 @@ export const lucideIcons = {
   download: "download",
   ellipsis: "ellipsis",
   ellipsisVertical: "ellipsis-vertical",
+  eye: "eye",
   file: "file",
   folder: "folder",
   funnel: "funnel",

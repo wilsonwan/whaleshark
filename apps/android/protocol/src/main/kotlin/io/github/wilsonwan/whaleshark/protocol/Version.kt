@@ -8,6 +8,9 @@ const val ANDROID_APP_NAME = "whaleshark-android"
 /** Tells the server that this app sends back the fields of `agentPreferences` it does not know. */
 const val AGENT_FIELDS = "agent-fields"
 
+/** A server that announces it takes the names of the entries that a change of a list changes. */
+const val CHANGED_SETTINGS = "changed-settings"
+
 fun compatible(server: Hello): Boolean = server.protocol == PROTOCOL_MAJOR.toLong()
 
 /** The features both sides announced, in the order of [ours]. */

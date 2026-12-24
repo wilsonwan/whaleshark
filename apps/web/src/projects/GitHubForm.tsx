@@ -31,6 +31,10 @@ import { FoldButton } from "../ui/FoldedRow";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
 import { Row } from "../ui/Row";
+import { useAlsoOn } from "./also-on";
+import { AlsoOn, useOtherComputers } from "./AlsoOn";
+import { bringTo } from "./bringing";
+import { ComingTo } from "./ProjectComputers";
 import { CloneItem, CloneNotice } from "./Clones";
 import { beginClone, goToProject, watchClone } from "./followed-clones";
 import { useOffersRepositories } from "./new-folder";
@@ -240,6 +244,7 @@ export function GitHubForm({
 }) {
   const source = useSource();
   const live = ready(useConnection());
+  const alsoOn = useAlsoOn(useOtherComputers());
   const snapshot = useClones();
   const machine = useMachineName() ?? "this connection";
   const { terminal } = usePlaces(source.machineId ?? "local");
@@ -314,6 +319,7 @@ export function GitHubForm({
     setStarting(true);
     const begun = await beginClone(source, checked.input);
     setStarting(false);
+    if (begun.ok) bringTo(alsoOn.chosen, { name: usualName, address: url });
     if (begun.ok) return setFollow({ id: begun.value, revision: source.getClones().revision });
     const refused = problemsOf(begun.failure);
     setProblems(refused);
@@ -378,6 +384,7 @@ export function GitHubForm({
               Starting the clone…
             </p>
           )}
+          {job && <ComingTo address={job.url} />}
           {job?.state !== "failed" && (
             <p className="text-small text-muted">
               You can close this window. The clone goes on, and the project is chosen for a new
@@ -436,6 +443,7 @@ export function GitHubForm({
           </div>
         )}
         <Problem message={problems.form} />
+        <AlsoOn disabled={!canStart} />
         {showsList &&
           (read.refusal ? (
             <div className="flex flex-col gap-2 rounded-card border border-line p-3.5">

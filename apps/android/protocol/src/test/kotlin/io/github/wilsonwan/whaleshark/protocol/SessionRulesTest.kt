@@ -431,6 +431,21 @@ class SessionRulesTest {
     }
 
     @Test
+    fun aRequestSaysWhenItOnlyReadsOrEditsFiles() {
+        fun marked(mark: String) =
+            itemExamples
+                .first { mark in it.toString() }
+                .let { (it.item().content as ItemContent.Request).details }
+                .let { it as RequestDetails.Approval }
+        val read = marked("\"reads\"")
+        assertEquals("/home/ada/types/zod.d.ts", read.reads)
+        assertEquals(listOf(null, true), listOf(read.edits, read.outside))
+        val edit = marked("\"edits\"")
+        assertNull(edit.reads)
+        assertEquals(listOf(true, null), listOf(edit.edits, edit.outside))
+    }
+
+    @Test
     fun onlyARefusalSaysWhatToDoInstead() {
         val refused = itemExamples.first { "instead" in it }
         assertEquals(

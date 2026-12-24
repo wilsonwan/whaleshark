@@ -734,7 +734,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       time: at,
     } as ItemDraft);
     const entry = find(session);
-    if (!entry) return;
+    if (!entry || (entry.state === "needs-you" && openRequest(session, entry.request.id))) return;
     publish({
       sessions: [
         {
@@ -1523,7 +1523,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   function answer(session: string, request: string, given: Answer): Promise<Outcome<void>> {
     const entry = find(session);
     const item = openRequest(session, request);
-    if (entry?.state !== "needs-you" || entry.request.id !== request || !item) {
+    if (entry?.state !== "needs-you" || !item) {
       return Promise.resolve(failed(requestClosedText, errorCode.requestClosed));
     }
     const record = closeRecord(item.details, given);
@@ -1538,6 +1538,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         entry.project,
         given.kind === "trust" && given.trusted ? "trusted" : "untrusted",
       );
+    }
+    const next = timeline(session).items.find(
+      (other) => other.kind === "request" && other.outcome === "open",
+    );
+    if (next?.kind === "request") {
+      const { request: id, details, time: at, seq } = next;
+      publish({ sessions: [{ ...entry, request: { id, kind: details.kind, at, seq } }] });
+      return done;
     }
     setState(session, "working");
     if (!players.get(session)?.resume(request, record)) {
@@ -1655,7 +1663,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
-  function updateSettings({ scope, ...change }: SettingsChange): Promise<Outcome<void>> {
+  function updateSettings({
+    scope,
+    changed: _,
+    ...change
+  }: SettingsChange): Promise<Outcome<void>> {
     if (
       !state.settings ||
       ("allowPortForwardStreams" in change && state.settings.allowPortForwardStreams === undefined)
@@ -1938,6 +1950,28 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         publish({ projects: [project] });
         return ok(project);
       });
+    },
+    async bringProject({ address, folder }) {
+      const here = state.projects.find((project) =>
+        address === undefined
+          ? project.sharedKey === `folder:${folder}`
+          : project.address === address,
+      );
+      if (here) return ok({ project: here.id });
+      if (address === undefined)
+        return failed(
+          `There is no folder ${folder} where projects usually are on this computer.`,
+          errorCode.notFound,
+        );
+      const begun = await this.startClone({ url: address });
+      return begun.ok ? ok({ clone: begun.value }) : begun;
+    },
+    async setProjectApart(id, apart) {
+      const project = state.projects.find((candidate) => candidate.id === id);
+      if (!project) return failed("This project is gone.", errorCode.notFound);
+      const { apart: _before, ...rest } = project;
+      publish({ projects: [{ ...rest, ...(apart && { apart }) }] });
+      return ok(undefined);
     },
     projectIcon: (project) => options.projectIcons?.[project] ?? null,
     watchProjectIcon: () => () => {},

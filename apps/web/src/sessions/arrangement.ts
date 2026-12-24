@@ -98,6 +98,7 @@ export function arrangeList(
     now,
     openId,
     unfolded,
+    projectOf = (id) => id,
   }: {
     grouping: Grouping;
     needsYouFirst: boolean;
@@ -105,6 +106,8 @@ export function arrangeList(
     now: number;
     openId: string | null;
     unfolded: ReadonlySet<string>;
+    /** The group of a project's sessions, the same for the project on every computer. */
+    projectOf?: (id: string) => string;
   },
 ): ArrangedList {
   const waiting: Family[] = [];
@@ -117,7 +120,8 @@ export function arrangeList(
     const of = family.root ?? family.members[0];
     let key = recentGroup;
     if (grouping === "state") key = stateGroup(family);
-    else if (grouping !== "none" && of) key = of[grouping];
+    else if (grouping === "project" && of) key = projectOf(of.project);
+    else if (grouping === "machine" && of) key = of.machine;
     let group = groups.get(key);
     if (!group) groups.set(key, (group = { shown: [], quiet: [] }));
     const folds =

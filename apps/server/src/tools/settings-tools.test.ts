@@ -287,7 +287,7 @@ test.each(["default", "widened"])(
     const denied = [...privateNames, ...(access === "widened" ? [] : protectedNames)];
     expect([...readable, ...denied].sort()).toEqual(
       Object.keys(settingsUpdateParamsSchema.shape)
-        .filter((name) => name !== "scope")
+        .filter((name) => name !== "scope" && name !== "changed")
         .sort(),
     );
     const values: Record<string, unknown> = {

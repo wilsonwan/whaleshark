@@ -61,6 +61,7 @@ describe("the dictation methods", () => {
         "queue-edits",
         "message-keys",
         "changed-variables",
+        "changed-settings",
         "record-receiver",
         "guests",
         "guest-notices",
@@ -69,6 +70,7 @@ describe("the dictation methods", () => {
         "conversation-search",
         "dictation-recommend",
         "say-instead",
+        "shared-projects",
         "side-chats",
       ],
     });

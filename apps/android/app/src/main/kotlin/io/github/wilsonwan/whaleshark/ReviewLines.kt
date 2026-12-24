@@ -26,6 +26,7 @@ internal class ReviewLine(
     val shown: String,
     val cut: Int,
     val inked: List<Inked>,
+    val changed: List<Span>,
 ) : ReviewItem {
     override val key
         get() = place.at
@@ -37,6 +38,8 @@ internal class ReviewedFile(
     val items: List<ReviewItem>,
     /** Null when Git counts no lines in the file, such as in a binary one. */
     val count: LineCounts?,
+    /** Null when the file cannot be marked as seen. */
+    val stamp: String?,
 ) {
     val lines = items.count { it is ReviewLine }
     val digits =
@@ -60,6 +63,7 @@ internal fun reviewed(change: OpenedChange): ReviewedFile {
             for ((index, hunk) in diff.diff.hunks.orEmpty().withIndex()) {
                 var oldComment = false
                 var newComment = false
+                val changed = changedWords(hunk.lines)
                 val rows = diff.diff.copy(hunks = listOf(hunk)).rows(emptyList())
                 for ((row, found) in rows.withIndex()) {
                     val text = found.line.text
@@ -71,11 +75,25 @@ internal fun reviewed(change: OpenedChange): ReviewedFile {
                     if (!removed) newComment = open
                     val line = checkNotNull(if (removed) found.old else found.new)
                     val place = LinePlace(removed, line, text, "$side $index $row")
-                    add(ReviewLine(kind, place, shown, text.length - shown.length, inked))
+                    add(
+                        ReviewLine(
+                            kind,
+                            place,
+                            shown,
+                            text.length - shown.length,
+                            inked,
+                            changed[row],
+                        )
+                    )
                 }
             }
             if (size == before) add(NoLines(side, diff.hidden))
         }
     }
-    return ReviewedFile(change, items, counted(change.sides.map { it.second }))
+    return ReviewedFile(
+        change,
+        items,
+        counted(change.sides.map { it.second }),
+        seenStamp(change.sides),
+    )
 }

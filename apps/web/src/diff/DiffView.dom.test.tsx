@@ -61,6 +61,19 @@ const many = (count: number) => [
 ];
 
 describe("the diff view", () => {
+  test.each([false, true])("fills the words that changed, side by side %s", async (split) => {
+    const lines = ["-const limit = 100;", '+const limit = "none";'];
+    const { container } = render(
+      <DiffView path="a.ts" hunks={[hunk(1, 1, lines)]} split={split} />,
+    );
+    const changed = () =>
+      [...container.querySelectorAll("[data-changed]")].map((part) => part.textContent);
+    expect(changed()).toEqual(["100", '"none"']);
+    if (!split) await highlighted(container);
+    expect(changed()).toEqual(["100", '"none"']);
+    expect(rows(container).map(text)).toEqual(lines.map((line) => line.slice(1)));
+  });
+
   test("shows each hunk under its header, numbering lines from their side, and says added or removed to a screen reader", () => {
     const { container } = render(<DiffView path="a.zorb" hunks={sample} />);
     expect(screen.getAllByText(/^@@/).map((header) => header.textContent)).toEqual([

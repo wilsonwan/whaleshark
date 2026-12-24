@@ -174,6 +174,7 @@ export function routed(
     },
     watchProjectIcon: (whole, listener) =>
       subscribe(whole, ({ source }, id) => source.watchProjectIcon(id, listener)),
+    setProjectApart: (id, apart) => entity(id, (s, key) => s.setProjectApart(key, apart)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
     setProjectVariables: (id, env, changed) =>
@@ -370,6 +371,13 @@ export function routed(
         const result = await s.createProject(input);
         return result.ok ? ok(target.translate.project(result.value)) : result;
       }),
+    bringProject: (machine, what) =>
+      call(machine, async (s, { translate }) => {
+        const brought = await s.bringProject(what);
+        return brought.ok && "project" in brought.value
+          ? ok({ project: translate.key(brought.value.project) })
+          : brought;
+      }),
     retryConnection: (machine) => part(machine)?.source.retryConnection(),
     forgeSignIn: (machine) => part(machine)?.source.forgeSignIn() ?? null,
     setupProviders: (machine, params) => call(machine, (s) => s.setupProviders(params)),
@@ -431,6 +439,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     projectRepositories: () => source.projectRepositories(machine),
     addProject: (path) => source.addProject(machine, path),
     createProject: (input) => source.createProject(machine, input),
+    bringProject: (what) => source.bringProject(machine, what),
     updateSettings: (change) => source.updateSettings(machine, change),
     followSharedSettings: (names) => source.followSharedSettings(machine, names),
     titleApiState: () => source.titleApiState(machine),

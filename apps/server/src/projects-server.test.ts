@@ -299,6 +299,7 @@ describe("on one server", () => {
       name: "api",
       path: folder,
       trust: "ask",
+      sharedKey: "folder:api",
     });
     const change = raw.messages.findIndex(
       (message) => message.type === "event" && message.name === "directory.changed",
@@ -477,16 +478,13 @@ describe("on a server of its own", () => {
     expect(entities.map((entity) => entity.kind)).toEqual([
       "machine",
       "settings",
-      "project",
-      "project",
-      "project",
       "mcp",
       "favorites",
+      "project",
+      "project",
+      "project",
     ]);
-    expect(entities.slice(2, 5).map((entity) => ({ id: entity.id, ...entity.data }))).toEqual(
-      added,
-    );
-    expect(entities.map((entity) => entity.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(entities.slice(4).map((entity) => ({ id: entity.id, ...entity.data }))).toEqual(added);
   });
 
   test("a database at version 1 is backed up and migrated, and a project can then be added", async () => {

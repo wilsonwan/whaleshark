@@ -29,6 +29,7 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
+  changedSettingsFeature,
   changedVariablesFeature,
   conversationSearchFeature,
   GrowingItems,
@@ -311,6 +312,16 @@ const pageOf = ({ items, older }: Result<"timeline.fetch">): TimelinePage => ({
 
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
+const sharing = ({
+  sharedKey,
+  address,
+  apart,
+}: Pick<Project, "sharedKey" | "address" | "apart">): Partial<Project> => ({
+  ...(sharedKey !== undefined && { sharedKey }),
+  ...(address !== undefined && { address }),
+  ...(apart && { apart }),
+});
+
 export function createServerSource(
   server: DesktopServer,
   localServer = true,
@@ -528,6 +539,7 @@ export function createServerSource(
           path,
           trust: data.trust ?? null,
           ...(data.env ? { env: data.env } : {}),
+          ...sharing(data),
         };
         const before = projects.get(project.id);
         if (JSON.stringify(before) === JSON.stringify(project)) continue;
@@ -1331,7 +1343,14 @@ export function createServerSource(
 
   function addedProject({ project }: Result<"projects.add">): Project {
     const { id, name, path, trust } = project;
-    return { machine: state.machine ?? "local", id, name, path, trust: trust ?? null };
+    return {
+      machine: state.machine ?? "local",
+      id,
+      name,
+      path,
+      trust: trust ?? null,
+      ...sharing(project),
+    };
   }
 
   const cleanupPlan: SessionSource["cleanupPlan"] = async (signal) => {
@@ -1910,7 +1929,14 @@ export function createServerSource(
       )
         return failed("The port forwarding setting is unavailable.");
       const error = machineSettingsError(change);
-      return error ? failed(error, "invalid_params") : call("settings.update", change, done);
+      const { changed, ...values } = change;
+      return error
+        ? failed(error, "invalid_params")
+        : call(
+            "settings.update",
+            changed && announces(changedSettingsFeature) ? change : values,
+            done,
+          );
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
     setAgentSecret: (agent, name, value) => call("agents.setSecret", { agent, name, value }, done),
@@ -1986,6 +2012,8 @@ export function createServerSource(
       return call("projects.add", { path }, addedProject);
     },
     createProject: (input) => call("projects.create", input, addedProject),
+    bringProject: (what) => call("projects.bring", what, (brought) => brought, 60_000),
+    setProjectApart: (project, apart) => call("projects.setApart", { project, apart }, done),
     renameProject: (id, name) => {
       const checked = checkName(name);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });

@@ -35,6 +35,7 @@ import {
   type FoundInside,
   openSessionAt,
   type SessionMatch,
+  joinProjects,
 } from "../sessions";
 import { openedSession } from "../sessions/current";
 import { newSessionTitle, TitleText } from "../sessions";
@@ -386,9 +387,9 @@ export function CommandPalette() {
             project: projectName(state, place.session.project),
           })),
         });
-      const projects = (state?.projects ?? [])
-        .filter((project) => holdsWords(project.name, text))
-        .map((project) => projectChoice(state, project));
+      const projects = joinProjects(state?.projects ?? [])
+        .filter(({ name }) => holdsWords(name, text))
+        .map((entry) => projectChoice(state, entry));
       if (projects.length) found.push({ value: "Projects", items: choiceItems(projects) });
       const named = automations.names
         .map((name) => automationChoice(state, name))

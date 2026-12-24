@@ -468,6 +468,16 @@ export const entityKinds = {
          * when there are none, and from older servers.
          */
         env: agentVariablesSchema.optional(),
+        /**
+         * What projects on several computers have in common when they are the same one: the host
+         * and path of their address, or the name of their folder. Absent for one that is with no
+         * other, while it is not known yet, and from older servers.
+         */
+        sharedKey: boundedText(2100).optional(),
+        /** The address of its Git repository, without secrets. Absent when it has none. */
+        address: boundedText(2048).optional(),
+        /** True when the person keeps apart those with this `sharedKey`. */
+        apart: z.literal(true).optional(),
       }),
     ]),
   },

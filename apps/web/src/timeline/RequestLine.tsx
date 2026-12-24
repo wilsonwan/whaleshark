@@ -1,10 +1,20 @@
 import { Check, CircleMinus, Hand } from "lucide-react";
-import { endedWords, requestTitle, type QuestionAnswer, type RequestRecord } from "../requests";
+import {
+  allowedOf,
+  endedTogetherWords,
+  endedWords,
+  filesNamed,
+  type PlacedApproval,
+  type QuestionAnswer,
+  type RequestRecord,
+  requestTitle,
+} from "../requests";
 import { OriginLine, useOrigin } from "../sessions";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
+import { joinedWith } from "./joined-requests";
 import type { RequestItem } from "./model";
 import { useSessionAgent } from "./session-agent";
 
@@ -34,20 +44,48 @@ function Answers({ record }: { record: RequestRecord & { details: { kind: "quest
   );
 }
 
+function Files({ asked }: { asked: readonly PlacedApproval[] }) {
+  return (
+    <ul className="mt-1 flex flex-col gap-1 rounded-card bg-fill px-3 py-2 text-small">
+      {asked.map((item) => {
+        const { name, folder } = filesNamed(item.details);
+        const allowed = allowedOf(item);
+        return (
+          <li key={item.request} className="flex min-w-0 flex-wrap gap-x-1.5 wrap-anywhere">
+            <Revealed text={name} />
+            {folder ? (
+              <span className="text-muted">
+                <Revealed text={folder} />
+              </span>
+            ) : null}
+            {allowed === null ? null : (
+              <span className="ml-auto text-muted">{allowed ? "Allowed" : "Denied"}</span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 const lineClass =
   "flex w-fit max-w-full min-w-0 items-center gap-2 rounded-row py-0.5 text-small text-muted";
 
 /**
   A request that is not the one shown as a card: one that ended, or one that waits its turn. An
-  answered or dismissed question opens to show its answers.
+  answered or dismissed question opens to show its answers, and several requests asked as one to show each.
 */
 export function RequestLine({ item }: { item: RequestItem }) {
   const { open, trigger, panel } = useDisclosure();
   const agent = useSessionAgent()?.name ?? "The agent";
-  const opens =
+  const joined = joinedWith(item);
+  const opensQuestion =
     item.details.kind === "question" &&
     (item.outcome === "answered" || item.outcome === "dismissed");
-  const handler = useOrigin(opens && "answeredBy" in item ? item.answeredBy?.session : undefined);
+  const opens = opensQuestion || joined.length > 0;
+  const handler = useOrigin(
+    opensQuestion && "answeredBy" in item ? item.answeredBy?.session : undefined,
+  );
   if (item.outcome === "open")
     return (
       <article className={lineClass}>
@@ -58,8 +96,8 @@ export function RequestLine({ item }: { item: RequestItem }) {
         <Badge variant="approval">Waiting for you</Badge>
       </article>
     );
-  const words = endedWords(item);
-  const state = mark(item);
+  const words = joined.length ? endedTogetherWords(joined) : endedWords(item);
+  const state = joined.some(allowedOf) ? "answered" : mark(item);
   const Mark = state === "answered" ? Check : CircleMinus;
   const row = (
     <>
@@ -84,6 +122,7 @@ export function RequestLine({ item }: { item: RequestItem }) {
         {handler && <OriginLine label="by" origin={handler} />}
       </div>
       <div {...panel}>
+        {open && joined.length ? <Files asked={joined} /> : null}
         {open && item.details.kind === "question" ? (
           <Answers record={item as RequestRecord & { details: { kind: "question" } }} />
         ) : null}
