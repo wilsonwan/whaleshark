@@ -1,5 +1,5 @@
-import { readdir, realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readdir, readFile, realpath } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 /**
  * What the agents this server knows read by themselves in a folder where they start, in lower case.
@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
  * Codex 0.180, OpenCode, Copilot CLI, Grok, Antigravity and Pi as of December 2026.
  */
 const readByAgents = new Set([
+  "_agent",
+  "_agents",
   ".agent",
   ".agents",
   ".antigravity",
@@ -41,6 +43,7 @@ const readInside: ReadonlyMap<string, ReadonlySet<string>> = new Map([
       "extensions",
       "hooks",
       "instructions",
+      "lsp.json",
       "mcp.json",
       "prompts",
       "skills",
@@ -57,18 +60,49 @@ const lowerNames = async (folder: string) =>
 async function holdsHere(folder: string) {
   const entries = await readdir(folder, { withFileTypes: true });
   let isTop = false;
+  let isLinked = false;
   for (const entry of entries) {
     const name = entry.name.toLowerCase();
-    if (isRead(name)) return { holds: true, isTop };
+    if (isRead(name)) return { holds: true, isTop, isLinked };
     // A linked worktree and a submodule have a file there, and may lie in another repository.
-    if (name === ".git" && entry.isDirectory()) isTop = true;
+    if (name === ".git") {
+      isTop = entry.isDirectory();
+      isLinked = !isTop;
+    }
     const inside = readInside.get(name);
-    if (inside && entry.isSymbolicLink()) return { holds: true, isTop };
+    if (inside && entry.isSymbolicLink()) return { holds: true, isTop, isLinked };
     if (inside && entry.isDirectory())
       for (const inner of await lowerNames(join(folder, entry.name)))
-        if (inside.has(inner)) return { holds: true, isTop };
+        if (inside.has(inner)) return { holds: true, isTop, isLinked };
   }
-  return { holds: false, isTop };
+  return { holds: false, isTop, isLinked };
+}
+
+/** The main checkout of the linked worktree at the folder, or undefined for a submodule. */
+async function mainCheckout(folder: string) {
+  const [, path] = /^gitdir: (.+)$/m.exec(await readFile(join(folder, ".git"), "utf8")) ?? [];
+  if (path === undefined) return undefined;
+  const list = dirname(resolve(folder, path));
+  const git = dirname(list);
+  return basename(list) === "worktrees" && basename(git) === ".git" ? dirname(git) : undefined;
+}
+
+/**
+ * Whether Codex finds hooks for these folders of a linked worktree in the main checkout, where it
+ * looks for them too.
+ */
+async function codexInMainCheckout(worktree: string, folders: readonly string[]) {
+  const main = await mainCheckout(worktree);
+  if (main === undefined) return false;
+  for (const folder of folders) {
+    const there = join(main, relative(worktree, folder));
+    const names = await lowerNames(there).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set<string>();
+      throw error;
+    });
+    if (names.has(".codex")) return true;
+  }
+  return false;
 }
 
 /**
@@ -79,9 +113,11 @@ async function holdsHere(folder: string) {
 export async function holdsSomethingToTrust(folder: string, home: string): Promise<boolean> {
   try {
     const personal = await realpath(home).catch(() => home);
+    const passed: string[] = [];
     for (let at = await realpath(folder); ; at = dirname(at)) {
-      const { holds, isTop } = await holdsHere(at);
-      if (holds) return true;
+      passed.push(at);
+      const { holds, isTop, isLinked } = await holdsHere(at);
+      if (holds || (isLinked && (await codexInMainCheckout(at, passed)))) return true;
       if (isTop || at === dirname(at) || dirname(at) === personal) return false;
     }
   } catch {
