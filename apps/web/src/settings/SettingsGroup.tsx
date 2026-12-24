@@ -90,9 +90,12 @@ export function SettingsRow({
       className="flex flex-col rounded-row transition-colors duration-500 data-found:bg-accent-soft"
     >
       <div
-        className={cx("flex min-h-11 gap-4 px-3.5 py-1.5", list ? "items-start" : "items-center")}
+        className={cx(
+          "flex min-h-11 flex-wrap gap-x-4 gap-y-1.5 px-3.5 py-1.5",
+          list ? "items-start" : "items-center",
+        )}
       >
-        <div className={cx("flex min-w-0 flex-1 flex-col", list && "pt-2.5")}>
+        <div className={cx("flex min-w-28 flex-1 flex-col", list && "pt-2.5")}>
           <span id={id} className="text-ui">
             {name}
           </span>
@@ -106,7 +109,7 @@ export function SettingsRow({
           ))}
           {note}
         </div>
-        <div className="flex shrink-0 items-center">{control(id)}</div>
+        <div className="ml-auto flex max-w-full items-center">{control(id)}</div>
       </div>
       {below ? <div className="px-3.5 pb-2">{below(id)}</div> : null}
       {failure ? (

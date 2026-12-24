@@ -32,7 +32,10 @@ const orders: { value: ModelOrder; label: string }[] = [
   { value: "accuracy", label: "Accuracy" },
   { value: "speed", label: "Speed" },
 ];
-const columns = "grid grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_9rem] items-center gap-x-4 px-3.5";
+const columns = cx(
+  "grid grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_9rem] items-center gap-x-4 px-3.5",
+  "@max-[34rem]:flex @max-[34rem]:flex-wrap @max-[34rem]:gap-y-1.5",
+);
 const processor: Record<SpeedOn, string> = { gpu: "GPU", cpu: "CPU" };
 
 /** The models of one computer, to choose from, get and delete. */
@@ -59,7 +62,7 @@ export function ModelList({
   const measured = state.models.some((model) => model.measured);
   const downloading = state.models.find((model) => model.download.state === "downloading");
   return (
-    <div className="flex flex-col gap-2">
+    <div className="@container flex flex-col gap-2">
       <SettingsGroup
         title={title}
         actions={
@@ -74,7 +77,10 @@ export function ModelList({
         }
       >
         {measured && (
-          <div aria-hidden className={cx(columns, "pt-1.5 text-small text-muted")}>
+          <div
+            aria-hidden
+            className={cx(columns, "pt-1.5 text-small text-muted @max-[34rem]:hidden!")}
+          >
             <span />
             <span>Accuracy</span>
             <span>Speed</span>
@@ -126,7 +132,7 @@ export function ModelList({
 
 function Steps({ name, value }: { name: string; value: { steps: number; text: string } }) {
   return (
-    <span className="flex flex-col gap-1">
+    <span className="flex flex-col gap-1 @max-[34rem]:pl-6.5">
       <span aria-hidden className="flex gap-0.5">
         {Array.from({ length: steps }, (_, index) => (
           <span
@@ -140,7 +146,7 @@ function Steps({ name, value }: { name: string; value: { steps: number; text: st
         ))}
       </span>
       <span className="text-small whitespace-nowrap">
-        <span className="sr-only">{name}: </span>
+        <span className="sr-only @max-[34rem]:not-sr-only">{name}: </span>
         {value.text}
       </span>
     </span>
@@ -212,7 +218,7 @@ function ModelRow({
   return (
     <div role="group" aria-labelledby={nameId} className="flex flex-col py-2">
       <div className={columns}>
-        <div className="flex min-w-0 items-start gap-2.5">
+        <div className="flex min-w-0 items-start gap-2.5 @max-[34rem]:basis-full">
           <Radio.Root
             value={model.id}
             aria-labelledby={nameId}
@@ -240,7 +246,7 @@ function ModelRow({
         {measured ? <Steps name="Accuracy" value={accuracy(measured)} /> : <span />}
         {measured ? <Steps name="Speed" value={speedShown(measured, on)} /> : <span />}
         <div
-          className="flex items-center justify-end gap-1"
+          className="ml-auto flex items-center justify-end gap-1"
           {...(chosen && startsDownload && { [settingNameMark]: getModelSetting })}
         >
           <WhyDisabled reason={blockedBy}>

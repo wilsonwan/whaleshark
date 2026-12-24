@@ -117,6 +117,32 @@ test("the Settings button and the About entry say in words and with a dot when a
   expect(screen.getByText("Version 1.0.1 is available.")).toBeTruthy();
 });
 
+test("Settings opens on About once for each version that is offered or has failed, and the dot stays", async () => {
+  const { desktop, emit } = api();
+  const { user } = renderApp({ desktop });
+  const page = async () => {
+    await user.click(screen.getByRole("button", { name: /^Settings/ }));
+    const chosen = within(await screen.findByRole("navigation", { name: "Settings pages" }))
+      .getAllByRole("button")
+      .find((entry) => entry.getAttribute("aria-current") === "page")!.textContent;
+    await user.keyboard("{Escape}");
+    return chosen;
+  };
+  await screen.findByRole("button", { name: "Settings, update ready" });
+  emit({ version: "1.0.5" });
+  expect(await page()).toBe("About, update ready");
+  expect(await page()).toBe("General");
+  emit({ version: "1.0.5", offerId: 2 });
+  expect(await page()).toBe("General");
+  expect(button("Settings, update ready")).toBeTruthy();
+  emit({ kind: "failed", reason: "download", version: "1.0.5" });
+  expect(await page()).toBe("About, update failed");
+  expect(await page()).toBe("General");
+  emit({ version: "1.0.6" });
+  expect(await page()).toBe("About, update ready");
+  expect(await page()).toBe("General");
+});
+
 test("an update is found, started and followed with the sidebar closed", async () => {
   const { desktop, emit, raw } = api();
   const { user } = renderApp({ desktop });

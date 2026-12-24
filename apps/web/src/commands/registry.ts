@@ -8,7 +8,7 @@ import {
 } from "../forge/navigation";
 import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
-import { waitingUpdate } from "../update";
+import { announceUpdate } from "../update";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
 import { canHaveSideChat, openSideChat, sideChatField } from "../side-chat";
@@ -108,7 +108,7 @@ export const commands: readonly Command[] = [
     words: ["preferences", "options", "appearance"],
     shortcut: "Ctrl+,",
     available: always,
-    run: () => openSettings(waitingUpdate() ? "about" : "general"),
+    run: () => openSettings(announceUpdate() ? "about" : "general"),
   },
   {
     id: "settings.shortcuts",
