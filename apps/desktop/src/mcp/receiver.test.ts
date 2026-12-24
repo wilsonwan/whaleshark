@@ -151,7 +151,7 @@ test("only one well-formed return consumes the receiver", async () => {
   await expect(get(valid)).rejects.toMatchObject({ code: "ECONNREFUSED" });
 });
 
-test("allows the longest code with exactly 8 KiB on the wire", async () => {
+test.each([1, 4096])("allows a %i-byte code with exactly 8 KiB on the wire", async (size) => {
   const returned = receiver.wait(state, issuer, false);
   const prefix =
     "GET " +
@@ -159,26 +159,29 @@ test("allows the longest code with exactly 8 KiB on the wire", async () => {
     "?state=" +
     state +
     "&code=" +
-    "a".repeat(4096) +
+    "a".repeat(size) +
     " HTTP/1.1\r\nHost: " +
     host +
     "\r\nContent-Length: 0\r\nX-Pad: ";
   const input = (bytes: number) => prefix.padEnd(bytes - 4, " ") + "\r\n\r\n";
   expect((await raw(input(8193))).startsWith("HTTP/1.1 404 ")).toBe(true);
   expect((await raw(input(8192))).endsWith(message)).toBe(true);
-  expect((await returned)?.code?.length).toBe(4096);
+  expect((await returned)?.code?.length).toBe(size);
 });
 
-test("discards the provider's error and its description", async () => {
-  const returned = receiver.wait(state, issuer, false);
-  expect(
-    await get(
-      new URLSearchParams({ state, error: "~".repeat(100), error_description: code }).toString(),
-    ),
-  ).toMatchObject({ status: 200, body: message });
-  const value = await returned;
-  expect(Object.keys(value!)).toEqual(["state"]);
-});
+test.each([1, 100])(
+  "discards the provider's %i-character error and its description",
+  async (size) => {
+    const returned = receiver.wait(state, issuer, false);
+    expect(
+      await get(
+        new URLSearchParams({ state, error: "~".repeat(size), error_description: code }).toString(),
+      ),
+    ).toMatchObject({ status: 200, body: message });
+    const value = await returned;
+    expect(Object.keys(value!)).toEqual(["state"]);
+  },
+);
 
 test("simultaneous valid responses get one success", async () => {
   const returned = receiver.wait(state, issuer, false);
@@ -224,6 +227,8 @@ test("cancellation releases an incomplete request and the pending wait", async (
 
 test.each([
   ["code", true],
+  ["code", false],
+  ["error", true],
   ["error", false],
 ])("an answer with %s and no issuer, expected: %s", async (kind, expected) => {
   const returned = receiver.wait(state, issuer, expected);
@@ -235,4 +240,10 @@ test.each([
     state,
     ...(expected ? { issuerMissing: true } : kind === "code" && { code }),
   });
+});
+
+test("an expected issuer that is there is taken", async () => {
+  const returned = receiver.wait(state, issuer, true);
+  expect((await get(String(new URLSearchParams({ state, code, iss: issuer })))).status).toBe(200);
+  expect(await returned).toEqual({ state, code });
 });

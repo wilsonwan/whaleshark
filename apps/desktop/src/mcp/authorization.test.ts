@@ -99,50 +99,57 @@ test("requires a unique exact redirect and state and rejects conflicting OAuth f
   expect(!!authorization({ ...grant, confirmClientSecret: 1 }, redirect)).toBe(false);
 });
 
-const accepts = (change: Partial<ReturnType<typeof reply>>) =>
-  !!authorization({ ...reply(), ...change }, redirect);
-
-test("only the authorization URL accepts the reserved names, and only as they are written", () => {
-  const { tokenEndpoint } = reply();
-  for (const key of [
-    "response_type",
-    "client_id",
-    "redirect_uri",
-    "state",
-    "code_challenge",
-    "code_challenge_method",
-    "resource",
-    "scope",
-  ]) {
-    const url = new URL(reply().authorizationUrl);
-    if (!url.searchParams.has(key)) url.searchParams.set(key, "example");
-    expect(accepts({ authorizationUrl: url.href }), key).toBe(true);
-    url.searchParams.set(key.toUpperCase(), "example");
-    expect(accepts({ authorizationUrl: url.href }), key).toBe(false);
-    for (const name of [key, key.toUpperCase()])
-      expect(accepts({ tokenEndpoint: tokenEndpoint + "?" + name + "=x" }), name).toBe(false);
-  }
+test.each([
+  "response_type",
+  "client_id",
+  "redirect_uri",
+  "state",
+  "code_challenge",
+  "code_challenge_method",
+  "resource",
+  "scope",
+])("only the authorization URL accepts the exact reserved name %s", (key) => {
+  const grant = reply();
+  const url = new URL(grant.authorizationUrl);
+  if (!url.searchParams.has(key)) url.searchParams.set(key, "example");
+  expect(!!authorization({ ...grant, authorizationUrl: url.href }, redirect)).toBe(true);
+  url.searchParams.set(key.toUpperCase(), "example");
+  expect(!!authorization({ ...grant, authorizationUrl: url.href }, redirect)).toBe(false);
+  for (const name of [key, key.toUpperCase()])
+    expect(
+      !!authorization(
+        { ...grant, tokenEndpoint: grant.tokenEndpoint + "?" + name + "=x" },
+        redirect,
+      ),
+    ).toBe(false);
 });
 
-test("neither endpoint accepts a conflicting parameter", () => {
-  const { authorizationUrl, tokenEndpoint } = reply();
-  const names = [
-    "code",
-    "error",
-    "client_secret",
-    "code_verifier",
-    "access_token",
-    "refresh_token",
-    "id_token",
-    "grant_type",
-    "response_mode",
-    "request",
-    "request_uri",
-  ].flatMap((name) => [name, name.toUpperCase()]);
-  const accepted = names.filter(
-    (name) =>
-      accepts({ authorizationUrl: authorizationUrl + "&" + name + "=x" }) ||
-      accepts({ tokenEndpoint: tokenEndpoint + "?" + name + "=x" }),
-  );
-  expect(accepted).toEqual([]);
+test.each([
+  "code",
+  "error",
+  "client_secret",
+  "code_verifier",
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "grant_type",
+  "response_mode",
+  "request",
+  "request_uri",
+])("neither endpoint accepts the conflicting parameter %s", (key) => {
+  const grant = reply();
+  for (const name of [key, key.toUpperCase()]) {
+    expect(
+      !!authorization(
+        { ...grant, authorizationUrl: grant.authorizationUrl + "&" + name + "=x" },
+        redirect,
+      ),
+    ).toBe(false);
+    expect(
+      !!authorization(
+        { ...grant, tokenEndpoint: grant.tokenEndpoint + "?" + name + "=x" },
+        redirect,
+      ),
+    ).toBe(false);
+  }
 });

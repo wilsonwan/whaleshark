@@ -17,9 +17,11 @@ import {
   isolatedView,
   preparePages,
   registerPageScheme,
+  replyStyle,
   restylePage,
   showScheme,
   styledPage,
+  suppressLinks,
   unseenView,
 } from "./page-view";
 
@@ -160,6 +162,7 @@ test("a view of its own gets the same isolated preferences", () => {
 });
 
 test.each([
+  ["another address", { src: "https://example.test/" }],
   ["a page nobody opened", { src: page.replace("0", "f") }],
   ["another session", { src: page, partition: "persist:other" }],
   ["the app's own session", { src: page, partition: "" }],
@@ -193,12 +196,15 @@ test("only the contents made for the page are bound to it", () => {
   expect(bind).toHaveBeenCalledOnce();
 });
 
-test("a page's navigation is cancelled", () => {
-  const guest = attach(host().shell, { src: page })!;
-  const preventDefault = vi.fn();
-  guest.emit("will-frame-navigate", { preventDefault });
-  expect(preventDefault).toHaveBeenCalledOnce();
-});
+test.each(["will-frame-navigate", "will-navigate", "will-redirect"])(
+  "a page's %s is cancelled",
+  (name) => {
+    const guest = attach(host().shell, { src: page })!;
+    const preventDefault = vi.fn();
+    guest.emit(name, { preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+  },
+);
 
 test("a page gets no windows, no local addresses and no Bluetooth device", () => {
   const guest = attach(host().shell, { src: page })!;
@@ -288,4 +294,15 @@ test("a new style and scheme reach a running page without a load", async () => {
   expect(guest.debugger.sendCommand).toHaveBeenLastCalledWith("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-color-scheme", value: "light" }],
   });
+});
+
+test("links do nothing in a page, in the app's own world", async () => {
+  const guest = new Guest();
+  await suppressLinks(guest as unknown as WebContents);
+  expect(guest.executeJavaScriptInIsolatedWorld).toHaveBeenCalledExactlyOnceWith(
+    1001,
+    [{ code: expect.stringContaining("auxclick") }],
+    false,
+  );
+  expect(replyStyle).toContain("overflow-y:hidden!important");
 });

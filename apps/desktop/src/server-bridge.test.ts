@@ -165,6 +165,7 @@ describe("the server bridge", () => {
   const strangers = {
     "another page": { sender: { mainFrame: {} }, senderFrame: {} },
     "a frame inside the page": { sender: "own", senderFrame: { name: "child frame" } },
+    "a frame that is gone": { sender: "own", senderFrame: null },
   };
 
   test.each(Object.entries(strangers))("ignores every message from %s", (_name, stranger) => {
@@ -306,9 +307,15 @@ describe("the machines bridge", () => {
     expect(webContents.send).toHaveBeenCalledWith(machinesChannels.changed, []);
   });
 
-  test("ignores every message from a frame inside the page", () => {
-    const { machines, send, own } = machinesSetup();
-    const event = { ...own, senderFrame: { name: "child frame" } };
+  test.each([
+    ["another page", { sender: { mainFrame: {} }, senderFrame: {} }],
+    ["a frame that is gone", { sender: "own", senderFrame: null }],
+  ])("ignores every message from %s", (_name, stranger) => {
+    const { machines, send, webContents } = machinesSetup();
+    const event = {
+      ...stranger,
+      sender: stranger.sender === "own" ? webContents : stranger.sender,
+    };
     for (const channel of [
       machinesChannels.list,
       machinesChannels.save,
@@ -335,7 +342,7 @@ describe("the machines bridge", () => {
   });
 });
 
-test.each(["render-process-gone", "closed"])(
+test.each(["did-navigate", "render-process-gone", "closed"])(
   "only the initiating main frame can act until %s",
   async (event) => {
     const { path, remove } = await temporaryFolder();

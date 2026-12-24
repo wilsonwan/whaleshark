@@ -32,14 +32,17 @@ function close(on?: "maximised" | "fullscreen" | "minimised", at = bounds) {
 
 describe("the window that was closed last", () => {
   test.each([
+    [undefined, "normal"],
     ["maximised", "maximised"],
     ["fullscreen", "normal"],
+    ["minimised", "normal"],
   ] as const)("opens again where it was: %s", (state, expected) => {
     close(state);
     expect(rememberedPlace(folder, screens)).toEqual({ bounds, state: expected });
   });
 
   test.each([
+    ["its screen is gone", bounds],
     ["its top edge is above the screen", { ...bounds, x: 100, y: -40 }],
     ["only a corner of it shows", { ...bounds, x: 1850 }],
   ])("keeps only its size when %s", (_, at) => {

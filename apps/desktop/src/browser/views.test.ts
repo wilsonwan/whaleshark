@@ -613,49 +613,80 @@ test("share requires an eligible loaded and placed view and a checked command", 
   expect(shared.withdraw).not.toHaveBeenCalled();
 });
 
-test.each(["hide", "cover", "navigate", "off", "disconnect", "quit", "renderer", "replace"])(
-  "a read cannot survive %s, even when its result arrives later",
-  async (reason) => {
-    const { b, wc, read, withdraw } = await shown();
-    const work = defer<typeof latePage>();
-    wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
-    const pending = read();
-    const revoked = !["hide", "cover", "navigate"].includes(reason);
-    const check = expect(pending).rejects.toMatchObject({
-      code: revoked ? "browser_not_shared" : "browser_unavailable",
-    });
-    switch (reason) {
-      case "hide":
-        b.win.emit("hide");
-        break;
-      case "cover":
-        await b.command("place", { rect: null });
-        await b.command("place", { rect });
-        break;
-      case "navigate":
-        wc.emit("did-navigate-in-page", {}, wc.url, true);
-        break;
-      case "off":
-        await b.command("unshare");
-        break;
-      case "disconnect":
-        b.disconnect();
-        break;
-      case "quit":
-        b.close();
-        break;
-      case "renderer":
-        b.win.webContents.emit("render-process-gone");
-        break;
-      case "replace":
-        await b.request({ ...load, text: "http://127.0.0.1:5051/" });
-        break;
-    }
-    expect(withdraw).toHaveBeenCalledTimes(revoked ? 1 : 0);
-    work.resolve(latePage);
-    await check;
-  },
-);
+test.each([
+  "hide",
+  "cover",
+  "navigate",
+  "reload",
+  "abort",
+  "off",
+  "dismiss",
+  "disconnect",
+  "crash",
+  "route",
+  "quit",
+  "renderer",
+  "replace",
+  "evict",
+])("a read cannot survive %s, even when its result arrives later", async (reason) => {
+  const { b, wc, read, withdraw } = await shown();
+  const work = defer<typeof latePage>();
+  wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
+  const controller = new AbortController();
+  const pending = read(controller.signal);
+  const revoked = !["hide", "cover", "navigate", "reload", "abort"].includes(reason);
+  const check = expect(pending).rejects.toMatchObject({
+    code: revoked ? "browser_not_shared" : "browser_unavailable",
+  });
+  switch (reason) {
+    case "hide":
+      b.win.emit("hide");
+      break;
+    case "cover":
+      await b.command("place", { rect: null });
+      await b.command("place", { rect });
+      break;
+    case "navigate":
+      wc.emit("did-navigate-in-page", {}, wc.url, true);
+      break;
+    case "reload":
+      await b.command("reload");
+      break;
+    case "abort":
+      controller.abort();
+      break;
+    case "off":
+      await b.command("unshare");
+      break;
+    case "dismiss":
+      await b.command("dismiss");
+      break;
+    case "disconnect":
+      b.disconnect();
+      break;
+    case "crash":
+      wc.emit("render-process-gone");
+      break;
+    case "route":
+      b.route.abort();
+      break;
+    case "quit":
+      b.close();
+      break;
+    case "renderer":
+      b.win.webContents.emit("render-process-gone");
+      break;
+    case "replace":
+      await b.request({ ...load, text: "http://127.0.0.1:5051/" });
+      break;
+    case "evict":
+      for (let i = 0; i < 4; i++) await b.request({ ...load, session: String(i) });
+      break;
+  }
+  expect(withdraw).toHaveBeenCalledTimes(revoked ? 1 : 0);
+  work.resolve(latePage);
+  await check;
+});
 test("a malformed page cannot advance the read offset", async () => {
   const { wc, read } = await shown();
   wc.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce({
@@ -791,14 +822,15 @@ test.each(["back", "reload", "navigate"] as const)(
   },
 );
 
-test.each(["off", "timer", "manual", "blocked", "route"] as const)(
+test.each(["off", "abort", "hidden", "timer", "manual", "blocked", "route"] as const)(
   "an action interrupted by %s never retries or reports late success",
   async (reason) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { b, wc, act, scroll } = await control();
     const work = defer<boolean>();
     wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
-    const pending = act(scroll);
+    const controller = new AbortController();
+    const pending = act(scroll, controller.signal);
     const check = expect(pending).rejects.toMatchObject({
       code:
         reason === "off" || reason === "route"
@@ -812,6 +844,12 @@ test.each(["off", "timer", "manual", "blocked", "route"] as const)(
     switch (reason) {
       case "off":
         await b.command("unshare");
+        break;
+      case "abort":
+        controller.abort();
+        break;
+      case "hidden":
+        await b.command("place", { rect: null });
         break;
       case "timer":
         await vi.advanceTimersByTimeAsync(5000);
@@ -837,24 +875,30 @@ test.each(["off", "timer", "manual", "blocked", "route"] as const)(
   },
 );
 
-test("an independent navigation cannot complete a scroll during its quiet period", async () => {
-  const { b, wc, act, scroll } = await control();
-  const quiet = defer<boolean>();
-  wc.executeJavaScriptInIsolatedWorld
-    .mockResolvedValueOnce(true)
-    .mockResolvedValueOnce("done")
-    .mockReturnValueOnce(quiet.promise);
-  const action = act(scroll);
-  await tick();
-  expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(3);
-  const check = expect(action).rejects.toMatchObject({ code: "not_found" });
-  wc.url = origin + "/unrelated";
-  wc.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: wc.url });
-  wc.finish();
-  await b.command("place", { rect });
-  quiet.resolve(true);
-  await check;
-});
+test.each(["in-page", "load"] as const)(
+  "an independent %s navigation cannot complete a scroll during its quiet period",
+  async (kind) => {
+    const { b, wc, act, scroll } = await control();
+    const quiet = defer<boolean>();
+    wc.executeJavaScriptInIsolatedWorld
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce("done")
+      .mockReturnValueOnce(quiet.promise);
+    const action = act(scroll);
+    await tick();
+    expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(3);
+    const check = expect(action).rejects.toMatchObject({ code: "not_found" });
+    wc.url = origin + "/unrelated";
+    if (kind === "in-page") wc.emit("did-navigate-in-page", {}, wc.url, true);
+    else {
+      wc.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: wc.url });
+      wc.finish();
+      await b.command("place", { rect });
+    }
+    quiet.resolve(true);
+    await check;
+  },
+);
 
 test("a different isolated document refuses dispatch even at the same address", async () => {
   const { wc, act, scroll } = await control();
@@ -902,6 +946,7 @@ const press = (wc: Guest, input: object = { type: "mouseUp", button: "left" }) =
 const denied = { action: "deny" };
 
 test.each([
+  { type: "mouseUp", button: "left" },
   { type: "mouseUp", button: "middle" },
   { type: "gestureTap" },
   { type: "rawKeyDown", key: "Enter" },
@@ -918,7 +963,7 @@ test.each([
   expect(contents).toHaveLength(1);
 });
 
-test.each(["http://127.0.0.1:9999/", "file:///etc/hosts"])(
+test.each(["http://127.0.0.1:9999/", "https://example.test/", "about:blank", "file:///etc/hosts"])(
   "a pressed link that wants a window at %s is refused like any other link",
   async (url) => {
     const { b, wc } = await shown();
@@ -931,6 +976,7 @@ test.each(["http://127.0.0.1:9999/", "file:///etc/hosts"])(
 );
 
 test.each([
+  ["without a press", () => {}],
   ["after the wrong button", (wc: Guest) => press(wc, { type: "mouseUp", button: "right" })],
   ["after a key that presses nothing", (wc: Guest) => press(wc, { type: "keyDown", key: "a" })],
   ["after the pointer moved", (wc: Guest) => press(wc, { type: "mouseMove" })],
@@ -978,4 +1024,20 @@ test("an agent's click opens no window's address, not even just after a person's
   });
   expect(wc.loadURL).toHaveBeenCalledOnce();
   expect(b.last().state).toBe("loaded");
+});
+
+test("a person's press on such a link while an agent acts ends the action like any other link", async () => {
+  const { wc, act, scroll } = await control();
+  const quiet = defer<boolean>();
+  wc.executeJavaScriptInIsolatedWorld
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce("done")
+    .mockReturnValueOnce(quiet.promise);
+  const action = expect(act(scroll)).rejects.toMatchObject({ code: "not_found" });
+  await tick();
+  press(wc);
+  ask(wc, origin + "/three");
+  await action;
+  expect(wc.loadURL).toHaveBeenLastCalledWith(origin + "/three");
+  quiet.resolve(true);
 });

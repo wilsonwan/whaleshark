@@ -23,21 +23,36 @@ describe("window options", () => {
     });
   });
 
-  test("opens on the screen, except for the smoke check and a start in the background", () => {
+  test("passes the smoke flag to the preload only for the smoke check", () => {
+    expect(
+      windowOptions("/bundle/preload.cjs", true, largeScreen).webPreferences?.additionalArguments,
+    ).toEqual(["--smoke"]);
+  });
+
+  test("disables background throttling only for smoke windows", () => {
+    expect(windowOptions("/p.cjs", true, largeScreen).webPreferences?.backgroundThrottling).toBe(
+      false,
+    );
+    expect(windowOptions("/p.cjs", false, largeScreen).webPreferences).not.toHaveProperty(
+      "backgroundThrottling",
+    );
+  });
+
+  test("opens at 1920 by 1080 with a minimum of 720 by 480", () => {
     const options = windowOptions("/p.cjs", false, largeScreen);
     expect(options).toMatchObject({ frame: false, show: true });
-    expect(windowOptions("/p.cjs", true, largeScreen)).toMatchObject({
-      show: false,
-      webPreferences: { additionalArguments: ["--smoke"], backgroundThrottling: false },
-    });
+    expect(windowOptions("/p.cjs", true, largeScreen).show).toBe(false);
     expect(windowOptions("/p.cjs", false, largeScreen, undefined, undefined, true).show).toBe(
       false,
     );
+    expect([options.width, options.height]).toEqual([1920, 1080]);
+    expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });
 
   test("opens at the size of a smaller work area", () => {
     const options = windowOptions("/p.cjs", false, { width: 1366, height: 728 });
     expect([options.width, options.height]).toEqual([1366, 728]);
+    expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });
 });
 
@@ -92,18 +107,18 @@ test("installed media handlers require the owning window and its main frame", ()
 
 describe("the place of the window across a new start", () => {
   const bounds = { x: -120, y: 40, width: 1111, height: 777 };
-  const window = (on: "maximised" | "fullscreen" | "minimised") => ({
+  const window = (on?: "maximised" | "fullscreen" | "minimised") => ({
     getNormalBounds: () => bounds,
     isMaximized: () => on === "maximised",
     isFullScreen: () => on === "fullscreen",
     isMinimized: () => on === "minimised",
   });
 
-  test.each(["maximised", "fullscreen", "minimised"] as const)(
+  test.each([undefined, "maximised", "fullscreen", "minimised"] as const)(
     "is told and restored: %s",
     (state) => {
       const place = readPlace(windowPlace(window(state)));
-      expect(place).toEqual({ bounds, state });
+      expect(place).toEqual({ bounds, state: state ?? "normal" });
       expect(
         windowOptions("/p.cjs", false, largeScreen, undefined, undefined, false, place!.bounds),
       ).toMatchObject(bounds);
@@ -115,7 +130,7 @@ describe("the place of the window across a new start", () => {
     },
   );
 
-  test.each(["1,2,-3,4,normal", "1,2,3,4,other", "a,2,3,4,normal"])(
+  test.each(["", "1,2,3,4", "1,2,-3,4,normal", "1,2,3,4,other", "a,2,3,4,normal"])(
     "is left out when it cannot be read: %s",
     (text) => expect(readPlace(text)).toBeUndefined(),
   );
