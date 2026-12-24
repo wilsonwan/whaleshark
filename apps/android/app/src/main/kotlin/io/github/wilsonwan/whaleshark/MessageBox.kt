@@ -31,6 +31,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +86,7 @@ private val messageControlPadding = 4.dp
 /** A text longer than this part of the window, or of the pane above the keyboard, scrolls. */
 private const val WINDOW_SHARE = 1f / 3
 private const val PANE_SHARE = 1f / 2
+private val SUGGESTIONS_HEIGHT = 264.dp
 
 /** What stands between the conversation and the message box. It scrolls when it is long. */
 @Composable
@@ -147,6 +149,7 @@ internal fun MessageBox(
         OnBox {
             Column {
                 waiting?.invoke()
+                SuggestionList(input, minOf(SUGGESTIONS_HEIGHT, room * PANE_SHARE))
                 DraftAttachments(input, input.draft, busy || recording)
                 Layout({
                     DraftField(
@@ -249,7 +252,7 @@ private fun Plus(
                 write { begin('@') }
             }
         if (input.listsSkills)
-            PlusRow("Skills", "add-skill", LineIcons.squareSlash) {
+            PlusRow("Skills", "add-skill", LineIcons.wandSparkles) {
                 open = false
                 write { begin('/') }
             }
@@ -375,7 +378,11 @@ internal fun DraftField(
     val typing = retain(input) { mutableStateOf(false) }
     LaunchedEffect(typing, requester) { if (typing.value) requester.requestFocus() }
     DisposableEffect(input) { onDispose { input.focus(false) } }
-    SideEffect { input.validate() }
+    val prompts by LocalSharers.current.settings.prompts.all.collectAsState()
+    SideEffect {
+        input.prompts = prompts
+        input.validate()
+    }
     KeyboardAway {
         if (input.focused && !readOnly) left?.invoke() ?: focus.clearFocus()
     }

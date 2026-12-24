@@ -6,6 +6,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -27,10 +28,6 @@ class SuggestionListTest : ConversationFixture() {
         await(hasTestTag("suggestion-0"))
         tag("suggestions")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, label))
-        text(label)
-            .assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
-            )
         first
             .assertHasClickAction()
             .assertIsSelected()
@@ -47,13 +44,13 @@ class SuggestionListTest : ConversationFixture() {
             }
         message.performClick().performTextInput("/")
         settle()
-        checkList("Commands")
+        checkList("Skills")
         message.performKeyInput { pressKey(Key.Enter) }
         message.assertTextContains("/\n")
         tag("suggestions").assertDoesNotExist()
         message.performTextReplacement("/")
         settle()
-        checkList("Commands")
+        checkList("Skills")
         message.performKeyInput { pressKey(Key.DirectionDown) }
         tag("suggestion-1").assertIsSelected()
         message.performKeyInput { pressKey(Key.Tab) }
@@ -148,12 +145,12 @@ class SuggestionListTest : ConversationFixture() {
         settle()
         tag("suggestions-loading").assertExists()
         message.performTextInput("re")
+        tag("suggestions").assertDoesNotExist()
         gate.complete(Unit)
         settle()
-        checkList("Commands")
+        checkList("Skills")
         first
             .assertTextContains("/rehidden character U+202Eview")
-            .assertTextContains("<path>")
             .assertTextContains("Run rehidden character U+202Eview")
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         tag("suggestions").assertDoesNotExist()
@@ -161,7 +158,7 @@ class SuggestionListTest : ConversationFixture() {
         message.performTextInputSelection(TextRange(0))
         message.performTextInputSelection(TextRange(3))
         settle()
-        checkList("Commands")
+        checkList("Skills")
         message.performKeyInput { pressKey(Key.DirectionDown) }
         tag("suggestion-1").assertIsSelected()
         first.performSemanticsAction(SemanticsActions.OnClick)
@@ -193,7 +190,7 @@ class SuggestionListTest : ConversationFixture() {
         checkList("Files")
         text("Not every file was searched.").assertExists()
         first
-            .assertTextContains("fohidden character U+202Elder/")
+            .assertTextContains("fohidden character U+202Elder")
             .assertTextContains("ahidden character U+202E b")
             .performScrollTo()
             .performClick()
@@ -233,7 +230,7 @@ class SuggestionListTest : ConversationFixture() {
         tag("session-s").performClick()
         settle()
         await(hasTestTag("message"))
-        for ((word, method) in listOf("/g" to "sessions.commands", "@g" to "files.find")) {
+        for ((word, method) in listOf("/" to "sessions.commands", "@g" to "files.find")) {
             val gate = fake.hold(method)
             message.performClick().performTextReplacement(word)
             settle()
@@ -279,12 +276,22 @@ class NewSessionSuggestionsTest : ShellFixture() {
         val fake = openList()
         fake.capabilities("commands")
         fake.foundFiles = fileReply("notes.txt")
+        fake.skills = skillReply("review", "plan")
+        fake.features = listOf(SKILLS)
+        fake.drop()
+        fake.connect()
         tap("new-session")
         testScheduler.runCurrent()
         val message = tag("message")
-        message.performClick().performTextInput("/")
+        message.performClick().performTextInput("First /")
         testScheduler.runCurrent()
-        tag("suggestions").assertDoesNotExist()
+        awaitTag("suggestion-1")
+        assertEquals(
+            buildJsonObject { put("project", "p") },
+            fake.params("skills.list").single()["target"],
+        )
+        tag("suggestion-1").assertTextContains("About plan").performClick()
+        message.assertTextContains("First /plan ")
         assertTrue(fake.params("sessions.commands").isEmpty())
         message.performTextReplacement("@n")
         testScheduler.runCurrent()

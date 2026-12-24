@@ -294,6 +294,8 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is AgentCommand && it.name == "skill" ->
+                                    fields["skill"] ?: JsonPrimitive(false)
                                 value is EntityData.Project && it.name == "apart" ->
                                     fields["apart"] ?: JsonPrimitive(false)
                                 value is GitEntry && it.name == "leftOut" ->
@@ -636,6 +638,7 @@ class SessionExamplesTest {
             "agents.setupProviders" ->
                 if (p.str("action") == "list") setupProviders(p.str("agent")) else null
             "sessions.commands" -> listCommands(session())
+            "skills.list" -> listSkills(p.str("agent"), target())
             "terminals.list" -> if ("target" in p && "watch" in p) listTerminals(target()) else null
             "terminals.create" -> if ("job" in p) null else createTerminal(target(), size())
             "terminals.attach" -> attachTerminal(p.str("terminal"), p.num("transfer"))
@@ -1029,6 +1032,7 @@ class SessionExamplesTest {
                 "agents.setupInput",
                 "agents.setupStop",
                 "sessions.commands",
+                "skills.list",
                 "files.list",
                 "files.read",
                 "files.search",
@@ -1453,6 +1457,10 @@ class SessionExamplesTest {
                             compareFields(raw["voices"], result)
                             continue
                         }
+                        if (method == SessionMethods.skills) {
+                            compareFields(raw["skills"], result)
+                            continue
+                        }
                         if (method == SessionMethods.locateFiles) {
                             assertEquals(
                                 raw.getValue("paths").jsonArray.map {
@@ -1581,6 +1589,7 @@ class SessionExamplesTest {
                 "agents.setupRuns",
                 "agents.setupProviders",
                 "sessions.commands",
+                "skills.list",
                 "files.list",
                 "files.read",
                 "files.search",

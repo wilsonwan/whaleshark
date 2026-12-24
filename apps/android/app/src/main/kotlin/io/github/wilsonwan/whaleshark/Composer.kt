@@ -256,7 +256,6 @@ internal fun Composer(
             WaitingMessages(controls, session, connection, agent, room)
         if (!asking) HeldMessages(controls, queue, room)
         if (connection == null) WaitingForConnection()
-        if (!asking) SuggestionList(controls.input)
         controls.conversation?.let { ConversationBar(it) }
         val growth =
             rememberGrowth(ask?.request to asking, if (asking) PANEL_TIME else COLLAPSE_TIME)
