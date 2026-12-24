@@ -1,11 +1,12 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   maxMessageAttachments,
   type Attachment,
   type SessionsCommandsResult,
 } from "@whaleshark/protocol";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import {
+  type Agent,
   type QueueEntry,
   type StartOutcome,
   type Session,
@@ -28,12 +29,15 @@ import {
 } from "../test/agents";
 import { newSessionView, renderApp } from "../test/app";
 import { requestOf } from "../test/requests";
+import { restoreRealTimers } from "../test/timers";
 import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
-import { getDraft } from "./drafts";
+import { getDraft, unsavedText } from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
-import { fullTextLimit, rowTextLimit, waitingLine } from "./QueueList";
+import { fullTextLimit, rowTextLimit } from "./WaitingRow";
+import { waitingLine } from "./WaitingMessages";
+import { undoTime } from "./removals";
 import { withExcerpts } from "./excerpts";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
@@ -345,15 +349,20 @@ describe("the queue", () => {
   const rowButtons = (row: HTMLElement) =>
     within(row)
       .queryAllByRole("button")
-      .map((element) => element.getAttribute("aria-label"));
+      .map((element) => element.getAttribute("aria-label") ?? element.textContent);
   const altUp = () => fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
 
   type State = "working" | "done" | "stopped" | "error" | "idle";
 
-  function startQueue(entries: readonly QueueEntry[], state: State = "done") {
+  function startQueue(
+    entries: readonly QueueEntry[],
+    state: State = "done",
+    { features, agent = withSteer }: { features?: string[]; agent?: Agent } = {},
+  ) {
     const app = startApp({
       sessions: [session("a", { state }), session("b", { state })],
-      agents: [withSteer],
+      agents: [agent],
+      features,
     });
     app.source.setQueue("a", entries);
     return app;
@@ -367,7 +376,7 @@ describe("the queue", () => {
   test("shows each kind of entry oldest first with its full text on hover, and the actions and waiting line the session's state and the field allow", async () => {
     const longRow = "x".repeat(rowTextLimit + 50);
     const longFull = `${"y".repeat(fullTextLimit)}tail`;
-    const { user, source } = startQueue(
+    const { source } = startQueue(
       [
         queueEntry("s1", "steer", "Go left"),
         queueEntry("f1", "follow-up", "a‮b"),
@@ -379,19 +388,16 @@ describe("the queue", () => {
     );
     await openQueue();
     const [steer, hidden, long, longer, unknown] = rows();
-    expect(steer!.textContent).toContain("Steering:");
     expect(steer!.textContent).toContain("Go left");
     expect(steer!.textContent).toContain("Waiting for the agent");
     expect(rowButtons(steer!)).toEqual([]);
-    expect(hidden!.textContent).toContain("Follow-up:");
-    expect(rowButtons(hidden!)).toEqual(["Edit", "Remove"]);
+    expect(rowButtons(hidden!)).toEqual(["Move, 2 of 5", "Edit", "Send now", "Remove"]);
     expect(hidden!.querySelector("[data-hidden-character='U+202E']")).not.toBeNull();
     expect(within(long!).getByText(`${"x".repeat(rowTextLimit)}…`)).toBeTruthy();
     const description = (row: HTMLElement) =>
       document.getElementById(row.getAttribute("aria-describedby")!)!.textContent;
     expect(description(long!)).toBe(longRow);
     expect(description(longer!)).toBe(`${"y".repeat(fullTextLimit)}…`);
-    expect(unknown!.textContent).toContain("Queued:");
     expect(rowButtons(unknown!)).toEqual([]);
     expect(screen.queryByText(waitingLine)).toBeNull();
 
@@ -399,15 +405,6 @@ describe("the queue", () => {
     expect(tooltip()).toBeNull();
     await hoverForTooltip(within(unknown!).getAllByText("From the future")[0]!);
     expect(tooltip()).not.toBeNull();
-    await user.type(field(), "D");
-    const edit = rowButton(hidden!, "Edit")!;
-    expect(edit.hasAttribute("data-disabled")).toBe(true);
-    await user.click(edit);
-    await hoverForTooltip(edit);
-    expect(screen.getByText(/Empty the field first/)).toBeTruthy();
-    await user.clear(field());
-    expect(edit.hasAttribute("data-disabled")).toBe(false);
-
     const cases: [State, boolean][] = [
       ["done", false],
       ["idle", false],
@@ -421,7 +418,7 @@ describe("the queue", () => {
           sessions: [session("a", { state, queue: { count: 5, version: index + 9 } })],
         }),
       );
-      expect(rowButton(rows()[1]!, "Send now") === null).toBe(state === "working");
+      expect(rowButton(rows()[1]!, "Send now")).not.toBeNull();
       expect(rowButton(rows()[1]!, "Edit")).not.toBeNull();
       expect(screen.queryByText(waitingLine) !== null).toBe(waits);
     }
@@ -446,7 +443,7 @@ describe("the queue", () => {
     ["one computer", ""],
     ["more computers", "0123456789ab/"],
   ])(
-    "with %s, a report and a question of a subagent are one line that can only be removed, and Alt+Up passes them by",
+    "with %s, a report and a question of a subagent are one line that can be moved and removed, and Alt+Up passes them by",
     async (_, machine) => {
       const id = "ac8d0959-0000";
       const word = (entry: string, rest: string) => ({
@@ -465,20 +462,167 @@ describe("the queue", () => {
       const [, report, question] = rows();
       expect(report!.textContent).toBe("Report of Collect the opening hours is waiting");
       expect(question!.textContent).toBe("Question of Collect the opening hours is waiting");
-      expect(rowButtons(report!)).toEqual(["Remove"]);
+      expect(rowButtons(report!)).toEqual(["Move, 2 of 3", "Remove"]);
       await user.click(rowButton(report!, "Remove")!);
       expect(source.unqueue).toHaveBeenLastCalledWith("a", "r1");
       altUp();
-      expect(source.unqueue).toHaveBeenLastCalledWith("a", "f1");
+      expect(editor().value).toBe("Mine");
     },
   );
 
-  test("a failed Edit, Send now or Remove says why and keeps the row; Alt+Up edits the newest follow-up from an empty field only", async () => {
-    const { user, source } = startQueue([
-      queueEntry("f1", "follow-up", "Older"),
-      queueEntry("f2", "follow-up", "Newest"),
-      queueEntry("s1", "steer", "A steer"),
-    ]);
+  const editor = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit the waiting message" });
+  const three = () => [
+    queueEntry("f1", "follow-up", "One"),
+    queueEntry("f2", "follow-up", "Two"),
+    queueEntry("f3", "follow-up", "Three"),
+  ];
+  const texts = () => rows().map((row) => row.querySelector(".truncate")?.textContent ?? "");
+
+  test("a message is changed in its row, which keeps its place, and the box keeps what is in it", async () => {
+    const { user, source } = startQueue(three(), "working");
+    await openQueue();
+    await user.type(field(), "A draft");
+    await user.click(rowButton(rows()[1]!, "Edit")!);
+    expect(document.activeElement).toBe(editor());
+    await user.type(editor(), "!{Escape}");
+    expect(source.editQueued).not.toHaveBeenCalled();
+    await user.click(rowButton(rows()[1]!, "Edit")!);
+    await user.type(editor(), " and a half{Enter}");
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two and a half", []);
+    await waitFor(() => expect(texts()).toEqual(["One", "Two and a half", "Three"]));
+    expect(field().value).toBe("A draft");
+    expect(document.activeElement).toBe(field());
+  });
+
+  test("a change to a message that the agent took meanwhile goes to the box", async () => {
+    const { user, source } = startQueue(three(), "working");
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.type(editor(), " more");
+    act(() => source.setQueue("a", three().slice(1)));
+    await waitFor(() => expect(field().value).toBe("One more"));
+    expect(rows()).toHaveLength(2);
+    expect(screen.getByText(/no longer waiting/)).toBeTruthy();
+  });
+
+  test("opening another session keeps an unsaved change in the box, and one being saved only when it is refused", async () => {
+    const { user, source } = startQueue(three(), "working");
+    await openQueue();
+    const leaveWith = async (more: string) => {
+      await user.click(rowButton(rows()[0]!, "Edit")!);
+      await user.type(editor(), more);
+      await openSession("b");
+      expect(field().value).toBe("");
+    };
+    await leaveWith(" more");
+    await openSession("a");
+    expect(field().value).toBe("One more");
+    expect(screen.getByText(unsavedText)).toBeTruthy();
+    expect(source.editQueued).not.toHaveBeenCalled();
+    await user.clear(field());
+
+    for (const [outcome, kept] of [
+      [ok(undefined), ""],
+      [failure("Too late."), "One again"],
+    ] as const) {
+      const saved = deferred<Outcome<void>>();
+      source.editQueued.mockReturnValueOnce(saved.promise);
+      await leaveWith(" again{Enter}");
+      await act(async () => saved.resolve(outcome));
+      await openSession("a");
+      expect(field().value).toBe(kept);
+    }
+  });
+
+  test("a removed message says so in its own place, and Undo puts it back there", async () => {
+    const { source } = startQueue(three(), "working");
+    await openQueue();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(restoreRealTimers);
+    fireEvent.click(rowButton(rows()[1]!, "Remove")!);
+    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f2");
+    expect(rows()[1]!.textContent).toBe("Removed·Undo");
+    await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+    expect(rows()[1]!.textContent).toBe("Removed·Undo");
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(source.restoreQueued).toHaveBeenCalledExactlyOnceWith("a", "f2");
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    fireEvent.pointerEnter(rows()[0]!);
+    await act(async () => vi.advanceTimersByTime(undoTime * 2));
+    expect(rows()[0]!.textContent).toBe("Removed·Undo");
+    fireEvent.pointerLeave(rows()[0]!);
+    await act(async () => vi.advanceTimersByTime(undoTime));
+    expect(texts()).toEqual(["Two", "Three"]);
+  });
+
+  test("a message that cannot be put back keeps its words in the box", async () => {
+    const { user, source } = startQueue(three(), "working");
+    source.restoreQueued.mockResolvedValueOnce(failure("Too late."));
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Remove")!);
+    await user.click(rowButton(rows()[0]!, "Undo")!);
+    expect(await screen.findByText("Too late.")).toBeTruthy();
+    expect(field().value).toBe("One");
+  });
+
+  test("a message moves by a drag and by the arrow keys", async () => {
+    const { source } = startQueue(three(), "working");
+    await openQueue();
+    const handle = (at: number) => within(rows()[at]!).getByRole("button", { name: /^Move/ });
+    fireEvent.keyDown(handle(0), { key: "ArrowUp" });
+    expect(source.moveQueued).not.toHaveBeenCalled();
+    await act(async () => fireEvent.keyDown(handle(0), { key: "ArrowDown" }));
+    expect(source.moveQueued).toHaveBeenLastCalledWith("a", "f1", "f3");
+    expect(texts()).toEqual(["Two", "One", "Three"]);
+    for (const [at, row] of rows().entries())
+      row.getBoundingClientRect = () => new DOMRect(0, at * 30, 100, 30);
+    fireEvent.pointerDown(handle(2), { button: 0 });
+    await act(async () => fireEvent.pointerMove(window, { clientY: 2 }));
+    expect(texts()).toEqual(["Three", "Two", "One"]);
+    await act(async () => fireEvent.pointerUp(window));
+    expect(source.moveQueued).toHaveBeenLastCalledWith("a", "f3", "f2");
+    source.queue.mockResolvedValueOnce(ok(three()));
+    source.moveQueued.mockResolvedValueOnce(failure("It did not move."));
+    await act(async () => fireEvent.keyDown(handle(0), { key: "ArrowDown" }));
+    expect(await screen.findByText("It did not move.")).toBeTruthy();
+    await waitFor(() => expect(texts()).toEqual(["One", "Two", "Three"]));
+  });
+
+  test("Send now hands a message to the running agent, and is not there for one that takes none", async () => {
+    const { user, source } = startQueue(three(), "working");
+    await openQueue();
+    await user.type(field(), "A draft");
+    await user.click(rowButton(rows()[1]!, "Send now")!);
+    expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "f2");
+    await waitFor(() => expect(rows()[1]!.textContent).toContain("Waiting for the agent"));
+    expect(field().value).toBe("A draft");
+    cleanup();
+    startQueue(three(), "working", { agent: withoutSteer });
+    await openQueue();
+    expect(rowButtons(rows()[0]!)).toEqual(["Move, 1 of 3", "Edit", "Remove"]);
+  });
+
+  test("a server without the new ways gets only what it knows", async () => {
+    startQueue(three(), "working", { features: [] });
+    await openQueue();
+    expect(rowButtons(rows()[0]!)).toEqual(["Edit", "Remove"]);
+    fireEvent.click(rowButton(rows()[0]!, "Remove")!);
+    await waitFor(() => expect(texts()).toEqual(["Two", "Three"]));
+  });
+
+  test("on an older server, a failed Edit, Send now or Remove says why and keeps the row; Alt+Up edits the newest follow-up from an empty field only", async () => {
+    const { user, source } = startQueue(
+      [
+        queueEntry("f1", "follow-up", "Older"),
+        queueEntry("f2", "follow-up", "Newest"),
+        queueEntry("s1", "steer", "A steer"),
+      ],
+      "done",
+      { features: [] },
+    );
     source.unqueue
       .mockResolvedValueOnce(failure("That message was already sent to the agent."))
       .mockResolvedValueOnce(failure("The entry is gone."))
@@ -512,12 +656,16 @@ describe("the queue", () => {
     await waitFor(() => expect(field().value).toBe("Newest"));
   });
 
-  test("Send now takes the entry out and then starts a turn, returning the text when that fails; Remove's row goes when the source reports it", async () => {
-    const { user, source } = startQueue([
-      queueEntry("f1", "follow-up", "Run this now"),
-      queueEntry("f2", "follow-up", "Too late"),
-      queueEntry("f3", "follow-up", "Drop me"),
-    ]);
+  test("on an older server, Send now takes the entry out and then starts a turn, returning the text when that fails; Remove's row goes when the source reports it", async () => {
+    const { user, source } = startQueue(
+      [
+        queueEntry("f1", "follow-up", "Run this now"),
+        queueEntry("f2", "follow-up", "Too late"),
+        queueEntry("f3", "follow-up", "Drop me"),
+      ],
+      "done",
+      { features: [] },
+    );
     await openQueue();
     await user.click(rowButton(rows()[0]!, "Send now")!);
     expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f1");
@@ -531,7 +679,6 @@ describe("the queue", () => {
 
     await user.click(rowButton(rows()[2]!, "Remove")!);
     expect(source.unqueue).toHaveBeenLastCalledWith("a", "f3");
-    expect(rows()).toHaveLength(3);
     act(() => source.setQueue("a", [queueEntry("f2", "follow-up", "Too late")]));
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(screen.queryByText("Drop me")).toBeNull();
@@ -663,7 +810,7 @@ describe("suggestions", () => {
     const { source, user } = startTwo();
     const ask = vi.spyOn(source, "listCommands");
     const find = vi.spyOn(source, "findFiles").mockResolvedValue(files("My Notes/plan.md"));
-    await screen.findByRole("button", { name: /^Add (files|a saved prompt)/ });
+    await screen.findByRole("button", { name: "Add to the message" });
     typeInto("/");
     expect(ask).not.toHaveBeenCalled();
     typeInto("@pl");
@@ -746,7 +893,7 @@ describe("attachments", () => {
     await openSession();
     const input = screen.getByLabelText<HTMLInputElement>("Choose files or images");
     const open = vi.spyOn(input, "click");
-    await user.click(control("Add files, images or a saved prompt"));
+    await user.click(control("Add to the message"));
     await user.click(await screen.findByRole("menuitem", { name: attach }));
     expect(open).toHaveBeenCalledOnce();
     expect(input.multiple).toBe(true);
@@ -951,8 +1098,11 @@ describe("attachments", () => {
   });
 
   const queued = { ...queueEntry("first", "follow-up", "Follow"), attachments: [stored, picture] };
-  test("Edit reserves the field while it takes the entry, puts its ready chips back without uploading, and they block another Edit or Send now", async () => {
-    const { source, user } = startTwo();
+  test("on an older server, Edit reserves the field while it takes the entry, puts its ready chips back without uploading, and they block another Edit or Send now", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a"), session("b")],
+      features: [],
+    });
     const upload = vi.spyOn(source, "upload");
     const waiting = deferred<Outcome<void>>();
     source.unqueue.mockReturnValueOnce(waiting.promise);
@@ -965,7 +1115,7 @@ describe("attachments", () => {
     await screen.findByText("+2 attachments");
     expect(screen.getByText("+1 attachment")).toBeTruthy();
     await user.click(screen.getAllByRole("button", { name: "Edit" })[1]!);
-    await user.click(control("Add files, images or a saved prompt"));
+    await user.click(control("Add to the message"));
     const item = await screen.findByRole("menuitem", { name: attach });
     expect(item.hasAttribute("data-disabled")).toBe(true);
     await user.keyboard("{Escape}");
@@ -977,9 +1127,8 @@ describe("attachments", () => {
     await chip(/dot.png.*ready/);
     await chip(/notes.txt.*ready/);
     await user.clear(messageField());
-    expect(screen.getAllByRole("button", { name: "Edit" })[0]!.hasAttribute("data-disabled")).toBe(
-      true,
-    );
+    await user.click(screen.getAllByRole("button", { name: "Edit" })[0]!);
+    expect(await screen.findByText(/Empty the field first/)).toBeTruthy();
     const sendNow = screen.getAllByRole("button", { name: "Send now" })[0]!;
     expect(sendNow.hasAttribute("data-disabled")).toBe(true);
     await user.click(sendNow);

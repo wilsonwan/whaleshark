@@ -25,6 +25,7 @@ import type {
   AgentAdapter,
   ModeSwitch,
   ModelSwitch,
+  SubagentStop,
 } from "./adapter.ts";
 import { letsThrough, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
@@ -42,6 +43,7 @@ import {
   readProgramVersion,
   readExitCode,
 } from "./agent-versions.ts";
+import { CodexBackground } from "./codex-background.ts";
 import { codexInput, readSkills } from "./codex-input.ts";
 import {
   configuredModels,
@@ -249,6 +251,8 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
 
 type Choice = Pick<AdapterOpenOptions, "model" | "thinkingLevel">;
 
+const backgroundStopMs = 3000;
+
 interface Turn {
   steers?: CodexSteers;
   model?: CodexModel;
@@ -289,6 +293,7 @@ class CodexSession implements AdapterSession {
   #failure: string | undefined;
   #over = false;
   #suggestions: CodexSuggestions | undefined;
+  #background: CodexBackground;
 
   static async start(
     open: AdapterOpenOptions,
@@ -396,6 +401,12 @@ class CodexSession implements AdapterSession {
       scrub: this.#tools && ((line) => this.#tools?.output?.scrub(line) ?? line),
       clock,
     });
+    this.#background = new CodexBackground({
+      clean: open.clean,
+      clock,
+      report: (works) => this.#report({ type: "background", works }),
+      request: (method, params) => this.#request(method, params),
+    });
     if (open.promptSuggestions)
       this.#suggestions = new CodexSuggestions(this.#rpc, {
         report: (text) => this.#report({ type: "prompt-suggestion", text }),
@@ -418,6 +429,15 @@ class CodexSession implements AdapterSession {
     if (problem === undefined) return;
     await this.close();
     throw new OnlyToolsError(codexAuthor, this.#open.clean.cut(problem, maxAgentTextLength));
+  }
+
+  stopBackground(key: string): Promise<SubagentStop> {
+    return this.#background.stop(key);
+  }
+
+  async #endBackground(): Promise<void> {
+    if (await this.#background.stopAll(backgroundStopMs)) return;
+    this.#giveUp("Codex did not end what ran in the background, so Whaleshark closed it.");
   }
 
   stopSuggestions(): void {
@@ -689,6 +709,7 @@ class CodexSession implements AdapterSession {
     this.#mapping.subagents.close();
     this.#limits.close();
     this.#over = true;
+    this.#background.close();
     this.#switching?.confirm();
     this.#clearTurn();
     this.#tools?.end();
@@ -765,6 +786,7 @@ class CodexSession implements AdapterSession {
 
   #notification(method: string, params: unknown): void {
     if (this.#over || this.#failure) return;
+    this.#background.notification(method, params);
     if (method === "account/rateLimits/updated") return this.#limits.update(params);
     if (method === "mcpServer/startupStatus/updated") return this.#tools?.notification(params);
     if (method === "thread/settings/updated") return this.#settings(params);
@@ -1054,6 +1076,7 @@ class CodexSession implements AdapterSession {
     this.#mapping.subagents.close();
     this.#limits.close();
     this.#over = true;
+    this.#background.close();
     this.#switching?.confirm();
     this.#clearTurn();
   }
@@ -1061,6 +1084,7 @@ class CodexSession implements AdapterSession {
   #report(event: AdapterEvent): void {
     if (this.#over) return;
     const ended = event.type === "turn-ended" ? this.#turn : undefined;
+    const stopped = ended !== undefined && ended.interrupt !== "none";
     if (event.type === "turn-ended") {
       if (this.#turn?.interrupt !== "none" || event.outcome === "interrupted")
         this.#mapping.subagents.close();
@@ -1071,6 +1095,7 @@ class CodexSession implements AdapterSession {
     }
     if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
     else this.#open.report(event);
+    if (ended) void (stopped ? this.#endBackground() : this.#background.turnEnded());
     if (ended && !ended.compact && this.#thread && event.type === "turn-ended")
       this.#suggestions?.turnEnded(this.#thread, ended.id, event.outcome === "done");
   }

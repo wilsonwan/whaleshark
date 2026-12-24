@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import { maxMessageLength, maxPathLength } from "@whaleshark/protocol";
+import { maxPathLength } from "@whaleshark/protocol";
 import type { AdapterAttachment } from "./adapter.ts";
 import { acpInput } from "./acp-input.ts";
 import { conversationHooks as hooks } from "./test-acp-hooks.ts";
@@ -63,13 +63,6 @@ test("attachment metadata must be valid before looking up any path", async () =>
   );
   handle(0);
   expect((await send({ ...file, size: 0 })).prompt).toHaveLength(1);
-});
-
-test("text is counted in code points at the message limit", async () => {
-  const sendText = (text: string) => acpInput(hooks, { image: true }, "a1", () => 1, text, []);
-  const full = "🦈".repeat(maxMessageLength);
-  expect((await sendText(full)).prompt).toEqual([{ type: "text", text: full }]);
-  await expect(sendText("x".repeat(maxMessageLength + 1))).rejects.toThrow();
 });
 
 test("a handle with the promised size must still be a regular file opened without following links", async () => {

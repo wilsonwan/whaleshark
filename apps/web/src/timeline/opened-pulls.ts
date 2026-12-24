@@ -1,4 +1,4 @@
-import type { TimelineItem, ToolCall } from "./model";
+import { startsTurn, type TimelineItem, type ToolCall } from "./model";
 import type { TimelineRow } from "./work";
 
 export interface PullAddress {
@@ -44,7 +44,7 @@ export function openedPulls(items: readonly TimelineItem[]): OpenedPullsRow[] {
   const known = new Set<string>();
   let pulls: PullAddress[] = [];
   for (const item of items) {
-    if (item.kind === "user") pulls = [];
+    if (startsTurn(item)) pulls = [];
     if (item.kind !== "tool") continue;
     const opened = openedBy(item).filter((pull) => {
       const key = pullKey(pull);

@@ -91,42 +91,50 @@ A project is a folder that agents work in, on the computer with the server.
   in your Windows folders, such as `Documents`, `Desktop` and `source\repos`. Agents and Git are
   slower in those.
 - **Make a new folder** is for a project that you start from nothing. Type a name and press **Make
-  folder**. The empty folder goes into the folder `projects` in your home folder, or press
-  **Change…** and choose another place. If the computer has Git, the new folder uses it
-  from the start.
-- **Another folder** takes a folder that is already there. On Windows, **Choose a Windows folder…** in
-  the next window takes one that you see in File Explorer. Agents and Git are much slower there than
-  in a folder in Linux, so **From GitHub** is the better start for a big project.
-- **From GitHub** gets a copy of a repository. See [Add a project from GitHub](#add-a-project-from-github).
+  folder**. The empty folder goes into `projects` in your home folder, or press **Change…** and
+  choose another place. If the computer has Git, the new folder uses it from the start.
+- **Another folder or repository** opens **Add project**. See [Add a project](#add-a-project).
 
 The agent can change the files in this folder. Use Git, or keep a copy, so that you can go back.
 
 Then press **Start**.
 
-## Add a project from GitHub
+## Add a project
 
-Press **Add project**, then **From GitHub**. You also find it in the project choice of **New session**,
-and in the command search under "github" or "clone".
+Press **Add project**. You also find it in the project choice of **New session**, and in the command
+search under "github" or "clone". One field takes a folder or a repository, and a new session in it
+opens when it is added.
 
-- The list shows your repositories and those of the organisations and people you work with, the last
-  changed first. Type to search all of them. Press one to clone it.
-- To get any other repository, paste its address, or write `owner/name`, and press **Clone**. The
-  address of a file or a pull request works too, and so does one from another Git host.
-- A repository that is **Already a project** opens in place of a second copy.
-- If you are not signed in to GitHub, press **Sign in** there. A public repository needs no sign-in
-  when you paste its address.
+- Before you type, it shows the folders where agents worked before, then what is in your folder for
+  projects.
+- Type a part of a name to find a folder or one of your repositories on GitHub. If there is no such
+  folder, **Make a new folder** makes it.
+- Type a path, such as `~/work/notes`, for a folder anywhere on the computer, or press **Look
+  elsewhere** and go there. On Windows, **Choose a Windows folder…** there takes one that you see in
+  File Explorer. Agents and Git are much slower there than in a folder in Linux, so a clone is the
+  better start for a big project.
+- Type `owner/name`, or paste an address, for any repository on GitHub. You see what it is, and
+  whether it is private or public. Press it to clone it. An address on another Git host works too.
+- What is **Already a project** opens in place of a second copy.
+- If you are not signed in to GitHub, press **Sign in to GitHub** there. A public repository needs no
+  sign-in.
 
-The copy goes into the folder `projects` in your home folder. Open **Where** to choose another folder
-or name first. You can close the window while it is cloned: the sidebar shows how far it is, with
+New folders and clones go into `projects` in your home folder. To use another one, go to **Settings**,
+**Projects**, **New projects** and press **Change…**. Each computer has its own.
+
+You can close the window while a repository is cloned: the sidebar shows how far it is, with
 **Cancel**, and says why if it fails, with **Try again**. When it is done, the project is chosen for
 your next session.
+
+If the folder holds settings or instructions for agents, Whaleshark asks **Trust this folder?**. Press
+**Trust** only if you know where the folder comes from. A folder without them asks nothing.
 
 A private repository is cloned with the GitHub sign-in of that computer. If GitHub's tool there is
 set to SSH, your SSH key is used.
 
 ## One project on several computers
 
-Connected to more than one computer, you add a project once. Under **Also on**, tick the computers
+Connected to more than one computer, you add a project once. Under **Repositories also on**, tick the computers
 that get it too. Each uses the folder if it is there already, and clones the repository if not. One
 that is off gets it when it is back.
 
@@ -145,7 +153,7 @@ project, choose from which computers. The folders stay.
 2. Write what you want, for example: "Explain what this project does. Do not change anything."
 3. Press **Send**.
 4. If Whaleshark asks **Trust this folder?**, press **Trust** only if you know where the folder
-   comes from. A trusted folder may run its own agent settings and tools.
+   comes from. A trusted folder may run its own agent settings and tools, and tell agents what to do.
 
 To use another agent or change what it may do, press the name of the agent and model.
 

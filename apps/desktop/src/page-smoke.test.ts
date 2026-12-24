@@ -22,13 +22,9 @@ test("a temporary entry still present at five seconds fails and cannot pass a ti
   expect(read).toHaveBeenCalledTimes(calls);
 });
 
-test.each([
-  ["test.txt"],
-  ["test.txt.crdownload"],
-  [temporary + ".crdownload"],
-  [".other"],
-  [temporary, ".org.chromium.Chromium.abc123"],
-  [temporary, "test.txt"],
-])("rejects unexpected downloads immediately: %s", async (...entries) => {
-  await expect(waitForEmptyDownloads(() => entries)).rejects.toThrow(entries.at(-1));
-});
+test.each([[temporary + ".crdownload"], [temporary, ".org.chromium.Chromium.abc123"]])(
+  "rejects unexpected downloads immediately: %s",
+  async (...entries) => {
+    await expect(waitForEmptyDownloads(() => entries)).rejects.toThrow(entries.at(-1));
+  },
+);

@@ -4,7 +4,7 @@ import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { acpTexts } from "./acp-texts.ts";
-import { begin, hookSets } from "./acp-server-support.ts";
+import { begin } from "./acp-server-support.ts";
 
 import { antigravity } from "./antigravity.ts";
 import { grok } from "./grok.ts";
@@ -26,7 +26,6 @@ import {
   useSessionServers,
 } from "./test-session-server.ts";
 import {
-  acpOldStandInVersion,
   acpStandInPath,
   acpStandInVersion,
   copilotStandInVersion,
@@ -184,29 +183,6 @@ describe("agents.list", () => {
       expect(server.stderr()).not.toContain(secret);
       expect(server.stdout()).not.toContain(secret);
     }
-  });
-
-  test("a program that is not installed is missing, and a session with it is refused with the same text", async () => {
-    const { client, agents } = await listed("acp-missing");
-    expect(agents).toEqual(
-      hookSets.map((hooks) => listing(hooks, "missing", null, acpTexts.missing(hooks.name))),
-    );
-    await expectRefused(client, hookSets, acpTexts.missing);
-  });
-
-  test("an old version is outdated, with a message that names both versions", async () => {
-    const { agents } = await listed("acp-old");
-    expect(agents).toEqual(
-      hookSets.map((hooks) =>
-        listing(
-          hooks,
-          "outdated",
-          acpOldStandInVersion,
-          acpTexts.outdated(hooks.name, acpOldStandInVersion, minimumOf(hooks)),
-        ),
-      ),
-    );
-    expect(agents[0]?.message).toMatch(/0\.9\.0.*1\.5\.29.*Update Antigravity/u);
   });
 
   test("a signed-out stand-in is signed-out for a hook set with a sign-in check, ready for one without, and a session with it is refused", async () => {

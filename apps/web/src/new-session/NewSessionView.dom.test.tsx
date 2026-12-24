@@ -1,3 +1,4 @@
+import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { openSettings } from "../shell/overlays";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -8,6 +9,7 @@ import {
   type MachineSettings,
   type Project,
   type Session,
+  appFailures,
   failed,
   ok,
   type Outcome,
@@ -30,6 +32,7 @@ import {
   chooseModel,
   effort,
 } from "../test/composer-picker";
+import { connectedState } from "../test/server";
 import { project, session } from "../test/sessions";
 import { draftFor, resetDrafts, uploaded } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
@@ -144,7 +147,11 @@ describe("the project picker", () => {
     expect(projectPicker().textContent).toContain("alpha");
     await user.click(projectPicker());
     const options = await screen.findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual(["alpha", "beta", "From GitHub"]);
+    expect(options.map((option) => option.textContent)).toEqual([
+      "alpha",
+      "beta",
+      "Add a project…",
+    ]);
     await user.keyboard("{Escape}");
     await show({ kind: "session", id: "s1" });
     await show({ kind: "new" });
@@ -337,10 +344,50 @@ describe("sending", () => {
       project: "p2",
       agent: "b",
       text: "Add a test\nnow",
+      key: expect.any(String),
       mode: "accept-edits",
       model: null,
       thinkingLevel: null,
     });
+  });
+
+  test("a first message longer than the server takes stays in the box, with plain words", async () => {
+    const { user, source } = start();
+    const startSession = vi.spyOn(source, "startSession");
+    await listed();
+    fireEvent.change(field(), { target: { value: "x".repeat(maxMessageLength + 1) } });
+    await user.type(field(), "{Enter}");
+    expect(
+      screen.getByText("This message is too long. Shorten it to 100,000 characters."),
+    ).toBeTruthy();
+    expect(field().value).toHaveLength(maxMessageLength + 1);
+    expect(startSession).not.toHaveBeenCalled();
+  });
+
+  test("a first message without an answer goes again with its key, and not back into a box", async () => {
+    const { user, source } = start();
+    const startSession = vi.spyOn(source, "startSession").mockImplementation(async () => {
+      source.put({ sessions: [session("new")] });
+      return { outcome: "not-sent", session: "new", failure: { message: appFailures.timeout } };
+    });
+    const again = vi.spyOn(source, "send").mockResolvedValue(ok(undefined));
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      live: true,
+      machine: "test machine",
+      tooOld: false,
+      state: connectedState(1, undefined, [messageKeysFeature]),
+    });
+    await listed();
+    await user.type(field(), "Do it{Enter}");
+    await waitFor(() => expect(sessionView()).toBeTruthy());
+    const { key } = startSession.mock.calls[0]![0];
+    expect(key).toMatch(/^[0-9a-f-]{36}$/);
+    await waitFor(() =>
+      expect(again).toHaveBeenCalledExactlyOnceWith("new", "Do it", "start", [], undefined, key),
+    );
+    expect(field().value).toBe("");
+    expect(screen.queryByText(appFailures.timeout)).toBeNull();
   });
 
   test("a start that succeeds opens the session with its composer focused, and the draft is cleared", async () => {
@@ -659,6 +706,7 @@ describe("choosing a worktree", () => {
     await user.click(await screen.findByText("Start without fetching"));
     expect(start.mock.calls[1]?.[0]).toEqual({
       ...original,
+      key: expect.any(String),
       worktree: { base: { ...base, fetch: false } },
     });
     expect(screen.queryByText("Start without fetching")).toBeNull();

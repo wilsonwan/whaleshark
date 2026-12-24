@@ -52,6 +52,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
             ...(item.limit && { limit: item.limit }),
             ...(item.signedOut && { signedOut: item.signedOut }),
             ...(item.untrusted && { untrusted: item.untrusted }),
+            ...(item.why && { why: item.why }),
           }
         : { ...fields, kind: "turn-end", outcome: item.outcome };
     case "request": {
@@ -96,7 +97,12 @@ export function timelineItem(item: ServerItem): TimelineItem {
         versions: item.versions,
       };
     case "notice":
-      return { ...fields, kind: "notice", text: item.text };
+      return {
+        ...fields,
+        kind: "notice",
+        text: item.text,
+        ...(item.startsTurn && { startsTurn: true }),
+      };
     case "subagent":
     case "agent-switch":
       return item;

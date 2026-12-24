@@ -22,6 +22,7 @@ import {
   maxGetSessions,
   maxPageBytes,
   maxSessionQueue,
+  queueRestoreMs,
   maxSettingsBytes,
   maxTitleLength,
   maxWorktreeBranchBytes,
@@ -58,13 +59,13 @@ import {
   modeSwitchMs,
   lateModelSwitchText,
   lateSwitchText,
-  noErrorGiven,
   Sessions,
   type SessionsOptions,
   stopTimeoutMs,
 } from "./sessions.ts";
 import { manyChanges } from "./test-adapters.ts";
 import { memoryDatabase } from "./test-connection.ts";
+import { noErrorGiven } from "./failure-words.ts";
 import { signedOutError } from "./signed-out.ts";
 import { batchMs, largeItemIntervalMs } from "./timeline.ts";
 import {
@@ -89,12 +90,15 @@ function setup(
     limit?: number;
     maxQueued?: number;
     trust?: ProjectTrust;
+    holdsSomethingToTrust?: SessionsOptions["holdsSomethingToTrust"];
+    startsUntrusted?: boolean;
     offered?: readonly OfferedMode[];
     capabilities?: Partial<AgentCapabilities>;
     defaultMode?: PermissionMode;
     reopenMode?: (mode: PermissionMode) => { mode: PermissionMode; text: string } | undefined;
     turnEnded?: (session: string) => void;
     signInSeen?: SessionsOptions["signInSeen"];
+    computerName?: SessionsOptions["computerName"];
     onEnvironment?: () => void;
     prepareTools?: SessionsOptions["prepareTools"];
     variables?: SessionsOptions["variables"];
@@ -126,12 +130,22 @@ function setup(
   const attachments = testAttachments(db, clock, options.attachments);
   const sessions = new Sessions({
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
+    ...(options.computerName && { computerName: options.computerName }),
+    ...(options.holdsSomethingToTrust && {
+      holdsSomethingToTrust: options.holdsSomethingToTrust,
+    }),
     ...(options.signInSeen && { signInSeen: options.signInSeen }),
     ...(options.variables ? { variables: options.variables } : {}),
     ...(options.prepareTools && { prepareTools: options.prepareTools }),
     db,
     directory,
-    adapters: [{ ...test.adapter, reopenMode: options.reopenMode }],
+    adapters: [
+      {
+        ...test.adapter,
+        reopenMode: options.reopenMode,
+        ...(options.startsUntrusted && { startsUntrusted: true }),
+      },
+    ],
     limit: options.limit ?? maxSessions,
     projects,
     modes,
@@ -409,6 +423,28 @@ describe("settling", () => {
       signedOut: { words },
     });
     expect(seen).toEqual(["test signed-out"]);
+  });
+
+  test("a failed turn says why in plain words beside the agent's own, and names the computer", async () => {
+    const { running, report, items } = setup({
+      capabilities: { limitStop: true },
+      computerName: () => "office",
+    });
+    const id = await running();
+    report({ type: "turn-ended", outcome: "failed", error: "ENOSPC: no space left on device" });
+    expect(items(id).at(-1)).toMatchObject({
+      error: "ENOSPC: no space left on device",
+      why: "The agent stopped: the disk of office is full.",
+    });
+    for (const end of [
+      { error: "Something odd happened" },
+      { error: "429 Too Many Requests", limit: { resetsAt: null } },
+      { error: "Not logged in" },
+    ]) {
+      const next = await running();
+      report({ type: "turn-ended", outcome: "failed", ...end });
+      expect(items(next).at(-1)).not.toHaveProperty("why");
+    }
   });
 
   test("a plan limit, another failure and a stop show nothing about the sign-in, and a worked turn does", async () => {
@@ -2768,6 +2804,72 @@ describe("the trust request", () => {
     expect(logs).toContain(`Opened the trust ${item?.request} in session ${id}`);
   });
 
+  test("a folder with nothing to trust asks nothing, and its trust stays undecided", async () => {
+    const looked: string[] = [];
+    const { sending, requestItems, trustOf, storedTrust, last, sessions } = await undecided({
+      holdsSomethingToTrust: async (folder) => {
+        looked.push(folder);
+        return false;
+      },
+    });
+    const id = await sending();
+    expect(new Set(looked)).toEqual(new Set(["/srv/api"]));
+    expect(requestItems(id)).toEqual([]);
+    expect(last().turns).toEqual(["go"]);
+    expect(last().options.trusted).toBe(true);
+    expect([trustOf(), storedTrust()]).toEqual(["ask", "ask"]);
+    expect(sessions.isTrusted(projectId, id)).toBe(true);
+    expect(await sessions.sideChatSource(id).trusted()).toBe(true);
+  });
+
+  test("an agent that runs without what a folder brings along does so while nobody decided", async () => {
+    const { sending, last } = await undecided({
+      holdsSomethingToTrust: async () => false,
+      startsUntrusted: true,
+    });
+    await sending();
+    expect(last().options.trusted).toBe(false);
+    expect(last().turns).toEqual(["go"]);
+  });
+
+  test("something to trust that appears later closes the agent and asks before the next turn", async () => {
+    const folder = { holds: false };
+    const { sending, requestItems, answer, sessions, state, opened, last } = await undecided({
+      holdsSomethingToTrust: async () => folder.holds,
+    });
+    const id = await sending();
+    last().options.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    folder.holds = true;
+    expect(await sessions.sideChatSource(id).trusted()).toBe(false);
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(state(id)).toBe("needs-you");
+    expect(requestItems(id).map((item) => item.outcome)).toEqual(["open"]);
+    expect(sessions.isTrusted(projectId, id)).toBe(false);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.turns).toEqual(["go"]);
+    answer(id, false);
+    await tick();
+    expect(opened).toHaveLength(2);
+    expect(last().options.trusted).toBe(false);
+    expect(last().turns).toEqual(["again"]);
+  });
+
+  test("a turn stopped while the folder is looked at opens nothing", async () => {
+    let answerLook!: (holds: boolean) => void;
+    const { sending, sessions, opened, requestItems, state } = await undecided({
+      holdsSomethingToTrust: () => new Promise((resolve) => (answerLook = resolve)),
+    });
+    const id = await sending();
+    const stopped = sessions.stop({ session: id });
+    answerLook(false);
+    await stopped;
+    expect(opened).toHaveLength(0);
+    expect(requestItems(id)).toEqual([]);
+    expect(state(id)).toBe("stopped");
+  });
+
   test("a project set back to ask while the agent's environment is read is asked again before anything opens", async () => {
     const reset = { armed: true };
     const context = await undecided({
@@ -3626,6 +3728,116 @@ describe("the follow-up queue", () => {
       await ends(context);
       expect(context.last().turns).toEqual(["go", "one"]);
       expect(context.state(id)).toBe("done");
+    });
+  });
+
+  describe("order, sending now and putting back", () => {
+    const texts = (context: Context, id: string) => queueOf(context, id).map(({ text }) => text);
+    const threeQueued = async (context: Context) => {
+      const id = await context.running();
+      for (const text of ["one", "two", "three"]) queueSend(context, id, text);
+      return { id, entries: queueOf(context, id).map((entry) => entry.id) };
+    };
+
+    test("a moved message is sent in its new place, also after a restart", async () => {
+      const context = setup();
+      const { sessions } = context;
+      const { id, entries } = await threeQueued(context);
+      const [one, two, three] = entries as [string, string, string];
+      const states = sessionChanges(context, id);
+      sessions.moveQueued({ session: id, entry: three, before: one });
+      expect(texts(context, id)).toEqual(["three", "one", "two"]);
+      expect(states).toEqual(["working"]);
+      sessions.moveQueued({ session: id, entry: one, before: null });
+      sessions.moveQueued({ session: id, entry: two, before: two });
+      expect(texts(context, id)).toEqual(["three", "two", "one"]);
+      expect(summary(context, id)).toEqual({ count: 3, version: 5 });
+      expect(
+        refusalOf(() => sessions.moveQueued({ session: id, entry: one, before: "gone" })),
+      ).toMatchObject({ code: "not_found" });
+      steerSend(context, id, "steer");
+      const steer = queueOf(context, id).at(-1)!.id;
+      expect(
+        refusalOf(() => sessions.moveQueued({ session: id, entry: steer, before: one })),
+      ).toMatchObject({ code: "already_sent" });
+      await sessions.close();
+      const next = setup({ db: context.db, clock: context.clock });
+      expect(texts(next, id)).toEqual(["steer", "three", "two", "one"]);
+    });
+
+    test("send now hands a waiting message to the running turn, and starts a turn when none runs", async () => {
+      const context = setup();
+      const { sessions } = context;
+      const { id, entries } = await threeQueued(context);
+      const [, two, three] = entries as [string, string, string];
+      sessions.sendQueued({ session: id, entry: two });
+      expect(queueOf(context, id).map(({ kind, text }) => [text, kind])).toEqual([
+        ["one", "follow-up"],
+        ["two", "steer"],
+        ["three", "follow-up"],
+      ]);
+      expect(refusalOf(() => sessions.sendQueued({ session: id, entry: two }))).toMatchObject({
+        code: "already_sent",
+      });
+      const stopping = sessions.stop({ session: id });
+      context.report({ type: "turn-ended", outcome: "interrupted" });
+      await stopping;
+      expect(context.state(id)).toBe("stopped");
+      sessions.sendQueued({ session: id, entry: three });
+      await tick();
+      expect(context.state(id)).toBe("working");
+      expect(userTexts(context, id)).toEqual(["go", "three"]);
+      expect(texts(context, id)).toEqual(["two", "one"]);
+    });
+
+    test("send now is refused while the agent runs and cannot be steered", async () => {
+      const context = setup({ capabilities: { steer: false } });
+      const { id, entries } = await threeQueued(context);
+      expect(
+        refusalOf(() => context.sessions.sendQueued({ session: id, entry: entries[0]! })),
+      ).toMatchObject({ code: "unsupported" });
+      expect(texts(context, id)).toEqual(["one", "two", "three"]);
+    });
+
+    test("removed messages come back to their places in either order", async () => {
+      const context = setup();
+      const { sessions } = context;
+      const { id, entries } = await threeQueued(context);
+      const [one, two] = entries as [string, string, string];
+      for (const back of [
+        [one, two],
+        [two, one],
+      ]) {
+        sessions.unqueue({ session: id, entry: one });
+        sessions.unqueue({ session: id, entry: two });
+        expect(texts(context, id)).toEqual(["three"]);
+        for (const entry of back) sessions.restoreQueued({ session: id, entry });
+        expect(texts(context, id)).toEqual(["one", "two", "three"]);
+      }
+      const { version } = summary(context, id)!;
+      sessions.restoreQueued({ session: id, entry: one });
+      expect(summary(context, id)).toEqual({ count: 3, version });
+    });
+
+    test("a message put back after the turn ended is sent, and one removed too long ago stays away", async () => {
+      const context = setup();
+      const { sessions, clock } = context;
+      const id = await context.running();
+      queueSend(context, id, "one");
+      const entry = queueOf(context, id)[0]!.id;
+      sessions.unqueue({ session: id, entry });
+      await ends(context);
+      expect(context.state(id)).toBe("done");
+      sessions.restoreQueued({ session: id, entry });
+      await tick();
+      expect(userTexts(context, id)).toEqual(["go", "one"]);
+      queueSend(context, id, "two");
+      const late = queueOf(context, id)[0]!.id;
+      sessions.unqueue({ session: id, entry: late });
+      clock.advance(queueRestoreMs + 1);
+      expect(refusalOf(() => sessions.restoreQueued({ session: id, entry: late }))).toMatchObject({
+        code: "not_found",
+      });
     });
   });
 

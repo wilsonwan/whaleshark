@@ -1,0 +1,196 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.annotation.Config
+
+class TogetherPanelTest : ConversationFixture() {
+    private fun tag(name: String) = compose.onNodeWithTag(name)
+
+    private fun FakeMachine.answers() =
+        params("sessions.answer").associate {
+            val answer = it.getValue("answer").jsonObject
+            it.getValue("request").jsonPrimitive.content to
+                (answer["instead"] ?: answer.getValue("choice")).jsonPrimitive.content
+        }
+
+    private suspend fun FakeMachine.ask(
+        seq: Int,
+        from: Int = 374,
+        change: JsonObjectBuilder.() -> Unit = {
+            if (from == 374) put("reads", "/home/ada/types/file-$seq.ts")
+        },
+    ) {
+        val item = example(from)
+        publish(
+            "s",
+            item.changed {
+                put("id", "ask-$seq")
+                put("request", "r$seq")
+                put("seq", seq)
+                put("rev", seq)
+                put("details", item.getValue("details").jsonObject.changed(change))
+            },
+        )
+    }
+
+    private suspend fun FakeMachine.needs(seq: Int) =
+        change(
+            FakeMachine.session("s").sessionData {
+                put("state", "needs-you")
+                putJsonObject("request") {
+                    put("id", "r$seq")
+                    put("kind", "approval")
+                    put("at", 1)
+                    put("seq", seq)
+                }
+            }
+        )
+
+    private suspend fun TestScope.reads(count: Int): FakeMachine {
+        val machine =
+            open(0) {
+                drop()
+                features = listOf(SAY_INSTEAD)
+                connect()
+            }
+        for (seq in 1..count) machine.ask(seq)
+        machine.needs(1)
+        settle()
+        return machine
+    }
+
+    @Test
+    fun eachFileHasATickAndTheButtonCountsThem() = runTest {
+        val machine = reads(3)
+        text("Read 3 files outside the project?").assertExists()
+        tag("file-0")
+            .assertIsOn()
+            .assertTextContains("file-1.ts")
+            .assertTextContains("/home/ada/types")
+        tag("allow-files").assertTextContains("Allow 3")
+        tag("file-1").performClick()
+        settle()
+        tag("file-1").assertIsOff()
+        assertTrue(machine.answers().isEmpty())
+        tag("allow-files").assertTextContains("Allow 2").performClick()
+        settle()
+        assertEquals(
+            mapOf("r1" to "allow-once", "r2" to "deny", "r3" to "allow-once"),
+            machine.answers(),
+        )
+        tag("request").assertDoesNotExist()
+        await(hasContentDescription("You allowed reading 2 files and denied 1"))
+        tag("record").performClick()
+        settle()
+        tag("files-sheet").assertExists()
+        for (name in listOf("file-1.ts", "file-2.ts", "file-3.ts")) compose
+            .onNode(hasText(name) and hasAnyAncestor(hasTestTag("files-sheet")))
+            .assertExists()
+    }
+
+    @Test
+    fun denyRefusesAllAndNoTickLeavesNothingToAllow() = runTest {
+        val machine = reads(2)
+        for (row in 0..1) tag("file-$row").performClick()
+        settle()
+        tag("allow-files").assertIsNotEnabled()
+        tag("deny-files").performClick()
+        settle()
+        assertEquals(mapOf("r1" to "deny", "r2" to "deny"), machine.answers())
+    }
+
+    @Test
+    fun wordsRefuseAllAndGoWithTheLast() = runTest {
+        val machine = reads(3)
+        tag("instead").performTextInput("Use zod")
+        tag("allow-files").assertDoesNotExist()
+        tag("send-instead").performClick()
+        settle()
+        assertEquals(mapOf("r1" to "deny", "r2" to "deny", "r3" to "Use zod"), machine.answers())
+        await(hasContentDescription("You denied reading 3 files: “Use zod”"))
+    }
+
+    @Test
+    fun aCommandAndAWiderYesKeepTheirOwnCards() = runTest {
+        val machine = reads(2)
+        machine.ask(3, 373)
+        machine.ask(4) {
+            put("reads", "/etc/hosts")
+            put("more", "Runs outside the sandbox")
+        }
+        settle()
+        tag("file-2").assertDoesNotExist()
+        tag("allow-files").assertTextContains("Allow 2").performClick()
+        settle()
+        assertEquals(setOf("r1", "r2"), machine.answers().keys)
+        text("Run this command?").assertExists()
+        tag("choice-0").assertExists()
+    }
+
+    @Test
+    fun editsShowWhatWouldChange() = runTest {
+        val machine = open(0)
+        for (seq in 1..2) machine.ask(seq, 375)
+        machine.needs(1)
+        settle()
+        tag("file-0-changes").assertExists()
+        tag("file-1-changes").assertExists()
+        tag("allow-files").assertTextContains("Allow 2")
+    }
+
+    @Test
+    fun aRowThatJoinsWaitsUntilItCouldBeSeen() = runTest {
+        val machine = reads(2)
+        compose.mainClock.autoAdvance = false
+        try {
+            tag("allow-files").performTouchInput { down(center) }
+            machine.ask(3)
+            repeat(3) {
+                testScheduler.runCurrent()
+                compose.mainClock.advanceTimeByFrame()
+            }
+            tag("allow-files").assertTextContains("Allow 3").performTouchInput { up() }
+            compose.mainClock.advanceTimeBy(ANSWER_DELAY - 300)
+            tag("allow-files").performClick()
+            compose.mainClock.advanceTimeBy(100)
+            testScheduler.runCurrent()
+            assertTrue(machine.answers().isEmpty())
+            compose.mainClock.advanceTimeBy(ANSWER_DELAY)
+            tag("allow-files").performClick()
+            compose.mainClock.advanceTimeBy(100)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        settle()
+        assertEquals(setOf("r1", "r2", "r3"), machine.answers().keys)
+    }
+
+    @Test
+    fun anAnswerThatFailedStaysToBeGivenAgain() = runTest {
+        val machine = reads(2)
+        machine.failNext("sessions.answer", "queue_full", "The queue is full.")
+        tag("allow-files").performClick()
+        settle()
+        tag("request").assertExists()
+        text("Read file-1.ts?").assertDoesNotExist()
+        tag("choice-0").assertIsEnabled().performClick()
+        settle()
+        tag("request").assertDoesNotExist()
+        assertEquals(3, machine.params("sessions.answer").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp-mdpi", fontScale = 2f)
+    fun aSmallScreenWithLargeTextReachesEverything() = runTest {
+        reads(3)
+        for (part in listOf("file-0", "file-2", "instead", "deny-files", "allow-files")) tag(part)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+}

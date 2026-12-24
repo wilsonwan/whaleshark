@@ -93,10 +93,17 @@ test.each([
   expect(notificationFor(before, after, now, standing)).toEqual(expected);
 });
 
+test("a turn the agent began by itself wakes nobody who has not seen the last one's end", () => {
+  expect(notificationFor(working, done, now, undefined, true)).toEqual(finished);
+  expect(notificationFor(working, done, now, finished, true)).toBeUndefined();
+  expect(notificationFor(working, session("error"), now, finished, true)).toEqual(failed);
+  expect(notificationFor(working, waiting, now, finished, true)).toEqual(needs);
+});
+
 test("a subagent that ends stops its standing request without a completion notification", () => {
   const child = session("done", { parent: "parent" });
   expect(notificationFor(waiting, child, now, needs)).toBe("end");
-  expect(notificationFor(working, child, now)).toBeUndefined();
+  expect(notificationFor(session("working", { hold }), child, now)).toBeUndefined();
   expect(notificationFor(working, session("done", { startedBy: "launcher" }), now)).toEqual(
     finished,
   );

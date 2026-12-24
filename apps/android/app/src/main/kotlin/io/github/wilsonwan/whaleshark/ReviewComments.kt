@@ -71,13 +71,23 @@ internal fun placeComments(
 
 /** The comments on the lines of a session's changes, until they are sent. */
 @Stable
-internal class ReviewComments(private val machine: MachineSessions, private val session: String) {
+internal class ReviewComments(
+    private val machine: MachineSessions,
+    private val session: String,
+    before: WrittenComment?,
+) {
     private val kept = machine.comments
 
     val waiting
         get() = kept.on(machine.machineId, session)
 
-    var open by mutableStateOf<OpenComment?>(null)
+    var open by
+        mutableStateOf(
+            before?.run {
+                val changed = changes?.let { (id, text) -> LineComment(id, path, place, text) }
+                OpenComment(path, place, changed).also { it.text = text }
+            }
+        )
         private set
 
     /** What was removed last and can still come back. */
@@ -89,6 +99,9 @@ internal class ReviewComments(private val machine: MachineSessions, private val 
 
     var failure by mutableStateOf<String?>(null)
         private set
+
+    val written
+        get() = open?.run { WrittenComment(path, place, text, changes?.let { it.id to it.text }) }
 
     /** Opens the field at [place]. What was being written elsewhere waits. */
     fun start(path: String, place: LinePlace) {

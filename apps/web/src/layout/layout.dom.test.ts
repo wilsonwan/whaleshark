@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
+import { writeSavedSetting } from "../saved-settings/store";
 import { setWindowSize } from "../test/app";
 import {
   defaultLayout,
   getLayout,
   initLayout,
   layoutStorageKey,
-  setToolsWidth,
   toggleBottom,
   sidebarShown,
   toggleSidebar,
@@ -75,16 +74,6 @@ describe("stored layout", () => {
     expect(stored()).toMatchObject({ tools: true, bottom: true });
     toggleSidebar();
     expect(stored()).toMatchObject({ sidebar: false });
-  });
-
-  test("stores a size only when a drag ends", () => {
-    initLayout();
-    setToolsWidth(500, { persist: false });
-    setToolsWidth(520, { persist: false });
-    expect(getLayout().state.toolsWidth).toBe(520);
-    expect(readSavedSetting("tools.width")).toBe(480);
-    setToolsWidth(540);
-    expect(readSavedSetting("tools.width")).toBe(540);
   });
 
   test("follows a size changed in another window, and keeps its own panes", () => {

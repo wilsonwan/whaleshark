@@ -55,7 +55,7 @@ internal fun Modifier.guarded(guard: AnswerGuard): Modifier = motionEventSpy {
 }
     .pointerInput(guard) {
         awaitPointerEventScope {
-            var dropped = false
+            var dropped = !guard.ready
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val others = event.changes.any { it.previousPressed }

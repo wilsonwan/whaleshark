@@ -1,6 +1,5 @@
 import { useScheduleLabel } from "../schedules/Links";
-import { LimitStop } from "../usage";
-import { OriginLine, useOrigin, useSource } from "../sessions";
+import { OriginLine, useOrigin } from "../sessions";
 import type { SessionHold } from "@whaleshark/protocol";
 import { useDesktop } from "../connection";
 import { Revealed } from "../ui/Revealed";
@@ -15,6 +14,7 @@ import {
   Check,
   Copy,
   Reply,
+  BookBookmark,
 } from "lucide-react";
 import { memo, useContext, useState, useEffect, type ReactNode } from "react";
 import { Markdown } from "../markdown";
@@ -29,13 +29,12 @@ import {
   type TurnOutcome,
   type UserMessage,
 } from "./model";
-import { openAgentSettings } from "../agents/open";
+import { FailedEnd, LimitEnd } from "./FailedEnd";
+import { offerPrompt } from "../composer";
 import { AgentSwitchLine } from "./AgentSwitchLine";
-import { useSessionAgent } from "./session-agent";
 import { AskContext, sourceOf } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
-import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { CompactionLine } from "./CompactionLine";
 import { FileActivity } from "./EditCards";
 import { fullTime, messageTime } from "./time";
@@ -151,12 +150,27 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
           <Reply className="size-3.5" />
         </button>
       )}
+      {item.kind === "user" && !item.automatic && !item.from && item.text && (
+        <button
+          type="button"
+          title="Save as prompt"
+          aria-label="Save as prompt"
+          className="rounded-mark p-1 hover:bg-hover hover:text-primary"
+          onClick={() => offerPrompt(item.text)}
+        >
+          <BookBookmark className="size-3.5" />
+        </button>
+      )}
       {status === "failed" && <span role="alert">Could not copy</span>}
     </div>
   );
 }
 
-function AgentMessageView({ item, now }: MessageProps<AgentMessage>) {
+function AgentMessageView({
+  item,
+  now,
+  closing,
+}: MessageProps<AgentMessage> & { closing: boolean }) {
   return (
     <article
       aria-label={item.author}
@@ -166,7 +180,7 @@ function AgentMessageView({ item, now }: MessageProps<AgentMessage>) {
       <div data-body data-quote-body className="conversation-text min-w-0">
         <ReplyText item={item.id} text={item.text} streaming={item.streaming} />
       </div>
-      <MessageMeta item={item} now={now} />
+      {closing && <MessageMeta item={item} now={now} />}
     </article>
   );
 }
@@ -177,56 +191,39 @@ const outcomeIcons: Record<TurnOutcome, ReactNode> = {
   failed: <CircleAlert className="text-error" />,
 };
 
-function LimitEnd({ error, resetsAt }: { error: string; resetsAt: number | null }) {
-  const { open, trigger, panel } = useDisclosure();
+function TurnEndView({ item }: { item: TurnEnd }) {
+  return (
+    <article aria-label={outcomeLabels[item.outcome]} className="flex flex-col gap-1">
+      {item.outcome === "failed" ? <FailedView item={item} /> : <EndLabel outcome={item.outcome} />}
+    </article>
+  );
+}
+
+function FailedView({ item }: { item: Extract<TurnEnd, { outcome: "failed" }> }) {
+  const { id, error, limit, signedOut, untrusted, why } = item;
+  if (limit) return <LimitEnd id={id} error={error} {...limit} />;
+  if (!signedOut && !untrusted) return <FailedEnd id={id} error={error} why={why} />;
   return (
     <>
-      <DisclosureButton
-        {...trigger}
-        className="-mx-1.5 flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-row px-1.5"
-      >
-        <LimitStop resetsAt={resetsAt} />
-      </DisclosureButton>
-      <p {...panel} className="text-small whitespace-pre-wrap text-muted wrap-anywhere">
-        {open ? error : null}
-      </p>
+      <EndLabel outcome="failed" />
+      {signedOut ? (
+        <SignedOutEnd id={id} error={error} {...signedOut} />
+      ) : (
+        <p className="text-small whitespace-pre-wrap text-muted wrap-anywhere">{error}</p>
+      )}
+      {untrusted && <UntrustedEnd id={id} />}
     </>
   );
 }
 
-function TurnEndView({ item }: { item: TurnEnd }) {
-  const agent = useSessionAgent();
-  const source = useSource();
-  const limit = item.outcome === "failed" ? item.limit : undefined;
-  const signedOut = item.outcome === "failed" && !limit ? item.signedOut : undefined;
-  const untrusted = item.outcome === "failed" && item.untrusted;
+function EndLabel({ outcome }: { outcome: TurnOutcome }) {
   return (
-    <article aria-label={outcomeLabels[item.outcome]} className="flex flex-col gap-1">
-      {item.outcome === "failed" && limit ? (
-        <LimitEnd error={item.error} {...limit} />
-      ) : (
-        <p className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
-          <span aria-hidden className="inline-flex">
-            {outcomeIcons[item.outcome]}
-          </span>
-          {outcomeLabels[item.outcome]}
-        </p>
-      )}
-      {signedOut && <SignedOutEnd id={item.id} error={item.error ?? ""} {...signedOut} />}
-      {item.outcome === "failed" && !limit && !signedOut ? (
-        <p className="text-small whitespace-pre-wrap text-muted wrap-anywhere">{item.error}</p>
-      ) : null}
-      {untrusted && <UntrustedEnd id={item.id} />}
-      {item.outcome === "failed" && !limit && !signedOut && !untrusted && agent ? (
-        <button
-          type="button"
-          className="self-start text-small text-muted underline hover:text-primary"
-          onClick={() => openAgentSettings(agent.id, source.machineId)}
-        >
-          Open {agent.name} in Settings
-        </button>
-      ) : null}
-    </article>
+    <p className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
+      <span aria-hidden className="inline-flex">
+        {outcomeIcons[outcome]}
+      </span>
+      {outcomeLabels[outcome]}
+    </p>
   );
 }
 
@@ -256,6 +253,7 @@ export const TimelineEntry = memo(function TimelineEntry({
   inWork = false,
   target = false,
   quiet = false,
+  closing = false,
   now,
 }: {
   item: TimelineItem;
@@ -270,6 +268,8 @@ export const TimelineEntry = memo(function TimelineEntry({
   target?: boolean;
   /** Whether a failed step starts closed. */
   quiet?: boolean;
+  /** Whether it is the last part of an answer. */
+  closing?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;
 }) {
@@ -279,7 +279,7 @@ export const TimelineEntry = memo(function TimelineEntry({
       content = <UserMessageView item={item} now={now} />;
       break;
     case "agent":
-      content = <AgentMessageView item={item} now={now} />;
+      content = <AgentMessageView item={item} now={now} closing={closing} />;
       break;
     case "turn-end":
       content = <TurnEndView item={item} />;

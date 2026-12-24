@@ -72,6 +72,7 @@ object ErrorCodes {
     const val ALREADY_ADDED = "already_added"
     const val ALREADY_EXISTS = "already_exists"
     const val CONFLICT = "conflict"
+    const val TOO_MANY_CLONES = "too_many_clones"
     const val TOO_MANY_PROJECTS = "too_many_projects"
     const val TIMED_OUT = "timed_out"
     const val UNKNOWN_AGENT = "unknown_agent"

@@ -136,6 +136,21 @@ test("pull requests and issues show their state and open their tab", async () =>
   expect(selectedTool()).toBe("PRs");
 });
 
+test("Details in the menu of the session brings the card back", async () => {
+  const { user } = start();
+  await openSession("s1");
+  await user.click(toggle());
+  expect(card()).toBeNull();
+  const details = async () => {
+    await user.click(screen.getByRole("button", { name: "Session menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
+  };
+  await details();
+  await waitFor(() => expect(card()).toBeTruthy());
+  await details();
+  expect(card()).toBeTruthy();
+});
+
 test("the button hides the card for every session, warns while the context is nearly full, and the choice is kept", async () => {
   const { user } = start({ context: { used: 80, limit: 100 } }, undefined, [session("s2")]);
   await openSession("s1");
@@ -219,6 +234,13 @@ test("in a page with no room the button opens the same over the page, the menu h
     await user.click(toggle());
     const popup = await screen.findByRole("dialog", { name: "Session summary" });
     expect(popup.textContent).toContain("This server");
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Session summary" })).toBeNull(),
+    );
+    await user.click(screen.getByRole("button", { name: "Session menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
+    expect(await screen.findByRole("dialog", { name: "Session summary" })).toBeTruthy();
     await user.keyboard("{Escape}");
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Session summary" })).toBeNull(),

@@ -1,3 +1,5 @@
+import { rowsOf } from "./rows-on-page";
+
 const duration = 200;
 const easing = "cubic-bezier(0.2, 0, 0, 1)";
 /** How far a sent message rises when nothing above it has to make room. */
@@ -11,7 +13,7 @@ interface Box {
 }
 
 export interface Before {
-  children: ReadonlySet<Element>;
+  rows: ReadonlySet<Element>;
   boxes: ReadonlyMap<Element, Box>;
 }
 
@@ -92,15 +94,14 @@ export function createMotion(
         for (const part of partsOf(row)) boxes.set(part, boxOf(part));
       }
       stop();
-      return { children: new Set(column.children), boxes };
+      return { rows: new Set(rowsOf(column)), boxes };
     },
 
-    after(column: HTMLElement | null, view: DOMRect, { children, boxes }: Before) {
+    after(column: HTMLElement | null, view: DOMRect, { rows: known, boxes }: Before) {
       if (!column) return;
       const limit = (by: number) => Math.max(-view.height, Math.min(view.height, by));
       const seen = new Set(rowsIn(column, view.top, view.bottom));
-      for (const row of boxes.keys())
-        if (row.parentElement === column && row.isConnected) seen.add(row);
+      for (const row of boxes.keys()) if (column.contains(row)) seen.add(row);
       const rows = [...seen]
         .map((row) => ({ row, box: boxOf(row), was: boxes.get(row) }))
         .sort((a, b) => a.box.top - b.box.top);
@@ -119,7 +120,7 @@ export function createMotion(
       };
       for (const entry of rows) {
         const { row, box, was } = entry;
-        if (!children.has(row)) {
+        if (!known.has(row)) {
           added.push(entry);
           continue;
         }

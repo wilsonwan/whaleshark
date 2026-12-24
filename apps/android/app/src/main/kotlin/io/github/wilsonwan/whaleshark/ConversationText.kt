@@ -209,10 +209,14 @@ internal fun Markdown(source: MarkdownSource, blocks: List<MarkdownBlock>) {
         MarkdownBlocks(
             blocks,
             source.reveal,
+            !source.streaming,
             if (source.streaming) present[0] else null,
             { block ->
                 val picture = all[block]
-                val text = @Composable { RichText(block.text, false, source.reveal, open) }
+                val text =
+                    @Composable {
+                        RichText(block.text, false, source.reveal, !source.streaming, open)
+                    }
                 if (pictures == null || picture == null) text()
                 else
                     ReplyPicture(
@@ -259,6 +263,7 @@ internal fun LinkDialog(url: String, dismiss: () -> Unit) {
 private fun MarkdownBlocks(
     blocks: List<MarkdownBlock>,
     reveal: Boolean,
+    named: Boolean,
     present: Int? = null,
     picture: @Composable (MarkdownBlock.Picture) -> Unit,
     open: (String) -> Unit,
@@ -272,6 +277,7 @@ private fun MarkdownBlocks(
                 block.text,
                 block.heading,
                 reveal,
+                named,
                 open,
                 arrivals.takeIf { present != null && index == blocks.lastIndex },
             )
@@ -287,7 +293,7 @@ private fun MarkdownBlocks(
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MarkdownBlocks(block.body, reveal, picture = picture, open = open)
+                    MarkdownBlocks(block.body, reveal, named, picture = picture, open = open)
                 }
             }
         MarkdownBlock.Rule -> HorizontalDivider()
@@ -333,7 +339,7 @@ private fun MarkdownBlocks(
                         for (cell in cells) Box(
                             Modifier.width(144.dp).padding(top = 4.dp, end = 8.dp, bottom = 4.dp)
                         ) {
-                            RichText(cell, index == 0, reveal, open)
+                            RichText(cell, index == 0, reveal, named, open)
                         }
                     }
                     HorizontalDivider()
@@ -342,12 +348,18 @@ private fun MarkdownBlocks(
     }
 }
 
+private fun AnnotatedString.fileWords(named: Boolean) =
+    getStringAnnotations(FILE, 0, length) +
+        if (named) getStringAnnotations(NAME, 0, length) else emptyList()
+
 /** A file that a tap opens needs no path after its caption. */
-private fun AnnotatedString.withoutPathsOf(folder: SessionFolder): AnnotatedString {
+private fun AnnotatedString.withoutPathsOf(opened: Set<String>): AnnotatedString {
     val captions =
         getStringAnnotations(FILE, 0, length)
-            .filter { folder.place(it.item) != null }
-            .mapTo(HashSet()) { it.end }
+            .filter { it.item in opened }
+            .mapTo(HashSet()) {
+                it.end
+            }
     val paths = getStringAnnotations(TARGET, 0, length).filter { it.start in captions }
     if (paths.isEmpty()) return this
     return buildAnnotatedString {
@@ -365,21 +377,31 @@ private fun RichText(
     original: AnnotatedString,
     title: Boolean,
     reveal: Boolean,
+    named: Boolean,
     open: (String) -> Unit,
     arrivals: Arrivals? = null,
 ) {
     val folder = LocalSessionFolder.current
+    val words = remember(original, named) { original.fileWords(named) }
+    val places =
+        words
+            .mapNotNull { word ->
+                folder.place(word.item, word.tag == FILE)?.let { word.item to it }
+            }
+            .toMap()
+    if (words.isNotEmpty() && folder.files != null)
+        LaunchedEffect(words, folder) { folder.files.want(folder.names(words)) }
     val text =
-        remember(original, reveal, folder) {
-            original.withoutPathsOf(folder).let { if (reveal) markedText(it) else it }
+        remember(original, reveal, places) {
+            original.withoutPathsOf(places.keys).let { if (reveal) markedText(it) else it }
         }
     val color = MaterialTheme.colorScheme.primary
     val formatted =
-        remember(text, color, open, folder) {
+        remember(text, color, open, folder, places, named) {
             val links =
                 text.getStringAnnotations("address", 0, text.length).map { it to open } +
-                    text.getStringAnnotations(FILE, 0, text.length).mapNotNull { link ->
-                        val place = folder.place(link.item) ?: return@mapNotNull null
+                    text.fileWords(named).mapNotNull { link ->
+                        val place = places[link.item] ?: return@mapNotNull null
                         link to { _: String -> folder.open?.invoke(place) ?: Unit }
                     }
             if (links.isEmpty()) text

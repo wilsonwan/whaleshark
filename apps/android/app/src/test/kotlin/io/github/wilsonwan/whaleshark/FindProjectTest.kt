@@ -1,0 +1,613 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+private const val CLONE = "0b2c4f1e-6d3a-4c58-9e7f-1a2b3c4d5e6f"
+private const val SECOND = "1b2c4f1e-6d3a-4c58-9e7f-1a2b3c4d5e6f"
+
+private fun repository(name: String, private: Boolean = false, description: String = "") =
+    buildJsonObject {
+        put("owner", "sample")
+        put("name", name)
+        put("private", private)
+        put("description", description)
+    }
+
+private fun folder(path: String, used: Long? = null) = buildJsonObject {
+    put("path", path)
+    put("used", used)
+}
+
+private fun places(
+    before: List<JsonObject> = emptyList(),
+    usual: String = "~/projects",
+    inUsual: List<JsonObject> = emptyList(),
+    complete: Boolean = true,
+) = buildJsonObject {
+    put("home", "/home")
+    put("before", JsonArray(before))
+    put("usual", usual)
+    put("inUsual", JsonArray(inUsual))
+    put("complete", complete)
+}
+
+private fun page(vararg repositories: JsonObject, next: String? = null) = buildJsonObject {
+    put("repositories", JsonArray(repositories.toList()))
+    put("next", next)
+    put("complete", true)
+}
+
+private fun clone(
+    state: String,
+    id: String = CLONE,
+    name: String = "tide-tables",
+    project: String? = null,
+    code: String? = null,
+    message: String? = null,
+    percent: Int? = null,
+) = buildJsonObject {
+    put("id", id)
+    put("url", "https://github.com/sample/tide-tables.git")
+    put("parent", "/home/projects")
+    put("name", name)
+    put("phase", "receiving")
+    put("percent", percent)
+    put("received", null as Long?)
+    put("startedAt", 1)
+    put("endedAt", if (state == "running") null else 2)
+    put("project", project)
+    put("code", code)
+    put("message", message)
+    put("state", state)
+}
+
+private fun clones(vararg clones: JsonObject) = buildJsonObject {
+    put("clones", JsonArray(clones.toList()))
+}
+
+private suspend fun FakeMachine.tell(vararg clones: JsonObject) =
+    emit(Event(CLONES_CHANGED, clones(*clones)))
+
+class FindProjectTest : ShellFixture() {
+    private val older = listOf(NEW_FOLDER, GITHUB_REPOSITORIES, GITHUB_SIGN_IN)
+    private val features = older + PROJECT_PLACES
+    private val tides = repository("tide-tables", description = "Tide tables for small harbours")
+    private val notes = repository("harbour-notes", private = true)
+
+    /** What a page asks once it shows is answered only after the page was drawn. */
+    private fun TestScope.settle() =
+        repeat(3) {
+            testScheduler.runCurrent()
+            compose.waitForIdle()
+        }
+
+    private fun TestScope.pause() {
+        compose.mainClock.advanceTimeBy(1000)
+        settle()
+    }
+
+    private suspend fun TestScope.connected(
+        vararg entities: JsonObject,
+        features: List<String> = this@FindProjectTest.features,
+    ): FakeMachine {
+        val fake = FakeMachine(backgroundScope, entities.toList())
+        fake.features = features
+        fake.folders[null] = folderResult()
+        fake.answers("projects.places") { places() }
+        fake.answers("projects.toTrust") { buildJsonObject { put("holds", false) } }
+        fake.answers("forge.repositories") { page(tides, notes) }
+        fake.answers("projects.repositories") {
+            buildJsonObject { putJsonArray("projects") {} }
+        }
+        fake.answers("clones.subscribe") { clones() }
+        fake.answers("projects.clone") { buildJsonObject { put("clone", CLONE) } }
+        fake.answers("clones.cancel") { buildJsonObject {} }
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        settle()
+        return fake
+    }
+
+    private suspend fun TestScope.openAdding(
+        vararg entities: JsonObject,
+        features: List<String> = this@FindProjectTest.features,
+        prepare: FakeMachine.() -> Unit = {},
+    ): FakeMachine {
+        val fake = connected(*entities, features = features).apply(prepare)
+        openSettings("projects")
+        awaitTag("projects")
+        tap("add-project")
+        settle()
+        return fake
+    }
+
+    private fun TestScope.type(text: String) {
+        tag("find").performTextReplacement(text)
+        settle()
+    }
+
+    private fun row(name: String) = tag("repository-sample/$name")
+
+    private fun said(text: String) = compose.onNodeWithText(text, substring = true)
+
+    private fun newSessionIn(project: String) {
+        tag("projects").assertDoesNotExist()
+        tag("new-project").assertContentDescriptionEquals("Project: $project")
+    }
+
+    @Test
+    fun withoutTypingTheFoldersOfTheComputerAreOffered() = runTest {
+        val now = System.currentTimeMillis()
+        val fake = openAdding {
+            answers("projects.places") {
+                places(
+                    before =
+                        (1..7).map { folder("/home/code/bay-$it", now - 3 * 86_400_000L) } +
+                            folder("/srv/pier"),
+                    usual = "~/code",
+                    inUsual = listOf(folder("/home/code/quay")),
+                )
+            }
+        }
+        compose.onNodeWithText("Agents worked here before").assertExists()
+        compose.onNodeWithText("~/code").assertExists()
+        tag("found-/home/code/bay-1").assertTextContains("~/code/bay-1 · 3 days ago")
+        tag("found-/home/code/quay").assertTextContains("~/code/quay")
+        tag("found-/srv/pier").assertDoesNotExist()
+        tap("show-all")
+        tag("found-/srv/pier").assertExists()
+        tag("look-elsewhere").assertExists()
+        assertControls()
+        tap("found-/home/code/bay-1")
+        settle()
+        assertEquals(
+            buildJsonObject { put("path", "/home/code/bay-1") },
+            fake.params("projects.add").single(),
+        )
+        assertTrue(fake.params("forge.repositories").isEmpty())
+        newSessionIn("bay-1")
+    }
+
+    @Test
+    fun theComputerIsAskedAgainUntilItHasLookedEverywhere() = runTest {
+        var asked = 0
+        openAdding {
+            answers("projects.places") {
+                asked++
+                if (asked == 1) places(complete = false)
+                else places(before = listOf(folder("/home/bay")))
+            }
+        }
+        compose.onNodeWithText("Looking for folders…").assertExists()
+        compose.mainClock.advanceTimeBy(2000)
+        settle()
+        tag("found-/home/bay").assertExists()
+        compose.onNodeWithText("Looking for folders…").assertDoesNotExist()
+        assertEquals(2, asked)
+    }
+
+    @Test
+    fun aFolderFirstShownWithoutAConnectionCanBeAddedOnceItIsBack() = runTest {
+        val fake = openAdding {
+            answers("projects.places") { places(before = listOf(folder("/home/bay"))) }
+        }
+        fake.drop()
+        type("bay")
+        type("")
+        tag("found-/home/bay").assertIsNotEnabled()
+        fake.connect()
+        settle()
+        tap("found-/home/bay")
+        settle()
+        assertEquals(1, fake.params("projects.add").size)
+        newSessionIn("bay")
+    }
+
+    @Test
+    fun aLostConnectionIsSaidOnce() = runTest {
+        val fake = openAdding { answers("projects.places") { places(complete = false) } }
+        val gate = fake.hold("projects.places")
+        compose.mainClock.advanceTimeBy(2000)
+        settle()
+        fake.drop()
+        gate.complete(Unit)
+        settle()
+        compose.onAllNodesWithText("connection", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Looking for folders…").assertDoesNotExist()
+        compose.onNodeWithText("Not up to date", substring = true).assertExists()
+    }
+
+    @Test
+    fun trustIsAskedOnlyWhereThereIsSomethingToTrust() = runTest {
+        val fake = openAdding {
+            answers("projects.places") { places(before = listOf(folder("/home/bay"))) }
+            answers("projects.toTrust") { buildJsonObject { put("holds", true) } }
+        }
+        tap("found-/home/bay")
+        settle()
+        compose.onNodeWithText("Trust this folder?").assertExists()
+        tag("new-project").assertDoesNotExist()
+        assertControls()
+        fake.failNext("projects.setTrust", "internal", "The disk is full.")
+        tap("trust-new")
+        settle()
+        compose.onNodeWithText("The disk is full.").assertExists()
+        tap("distrust-new")
+        settle()
+        assertEquals(
+            JsonPrimitive("untrusted"),
+            fake.params("projects.setTrust").last()["trust"],
+        )
+        newSessionIn("bay")
+    }
+
+    @Test
+    fun aProjectThatStartsTrustedAsksNothing() = runTest {
+        val fake = openAdding {
+            answers("projects.places") { places(before = listOf(folder("/home/bay"))) }
+            publishProjects = false
+        }
+        tap("found-/home/bay")
+        settle()
+        fake.change(
+            FakeMachine.project(checkNotNull(fake.added), "bay", "/home/bay", trust = "trusted")
+        )
+        settle()
+        assertTrue(fake.params("projects.toTrust").isEmpty())
+        newSessionIn("bay")
+    }
+
+    @Test
+    fun aTypedRepositoryIsLookedUpOnceTheTypingPauses() = runTest {
+        val fake = openAdding {
+            answers("forge.repository") {
+                buildJsonObject {
+                    put("repository", repository("buoy", description = "Finds buoys"))
+                }
+            }
+        }
+        type("sample/bu")
+        type("sample/buoy")
+        said("Clone into ~/projects").assertExists()
+        row("buoy").assertTextContains("Looking it up…")
+        assertTrue(fake.params("forge.repository").isEmpty())
+        pause()
+        assertEquals(JsonPrimitive("buoy"), fake.params("forge.repository").single()["name"])
+        row("buoy").assertTextContains("Finds buoys")
+        compose.onNodeWithText("Public", useUnmergedTree = true).assertExists()
+        row("buoy").performClick()
+        settle()
+        assertEquals(
+            buildJsonObject { put("url", "https://github.com/sample/buoy.git") },
+            fake.params("projects.clone").single(),
+        )
+    }
+
+    @Test
+    fun aRepositoryThatGitHubDoesNotShowCanStillBeCloned() = runTest {
+        val fake = openAdding()
+        fake.failNext("forge.repository", "not_found", "Not found")
+        type("sample/hidden")
+        pause()
+        said("GitHub shows no such repository to office.").assertExists()
+        fake.failNext("projects.clone", "network_failed", "GitHub could not be reached.")
+        row("hidden").performClick()
+        settle()
+        compose.onNodeWithText("GitHub could not be reached.").assertExists()
+        type("sample/hidden2")
+        compose.onNodeWithText("GitHub could not be reached.").assertDoesNotExist()
+        assertEquals(1, fake.params("projects.clone").size)
+    }
+
+    @Test
+    fun aCloneArrivesInANewSession() = runTest {
+        val fake = openAdding()
+        type("tables")
+        pause()
+        row("tide-tables").performClick()
+        settle()
+        fake.tell(clone("running", percent = 42))
+        settle()
+        compose.onNodeWithText("Downloading").assertExists()
+        compose.onNodeWithText("42%").assertExists()
+        fake.tell(clone("done", project = "tides"))
+        settle()
+        tag("following-clone").assertExists()
+        fake.answers("projects.toTrust") { buildJsonObject { put("holds", true) } }
+        fake.change(FakeMachine.project("tides", "tide-tables", "/home/projects/tide-tables"))
+        settle()
+        tag("following-clone").assertDoesNotExist()
+        tap("trust-new")
+        settle()
+        newSessionIn("tide-tables")
+    }
+
+    @Test
+    fun aNameFindsFoldersProjectsAndOwnRepositories() = runTest {
+        val fake =
+            openAdding(FakeMachine.project("h", "Harbour", "/work/harbour")) {
+                answers("projects.places") {
+                    places(
+                        before = listOf(folder("/home/old/harbour-map"), folder("/home/bay")),
+                        inUsual = listOf(folder("/home/projects/new-harbour")),
+                    )
+                }
+            }
+        type("harbour")
+        pause()
+        tag("found-/home/old/harbour-map").assertExists()
+        tag("found-/home/projects/new-harbour").assertExists()
+        tag("found-/home/bay").assertDoesNotExist()
+        row("harbour-notes").assertExists()
+        compose.onNodeWithText("Private", useUnmergedTree = true).assertExists()
+        row("tide-tables").assertExists()
+        tap("found-/work/harbour")
+        settle()
+        assertTrue(fake.params("projects.add").isEmpty())
+        newSessionIn("Harbour")
+    }
+
+    @Test
+    fun theSearchAsksForWhatIsNotLoaded() = runTest {
+        openAdding {
+            answers("forge.repositories") { params ->
+                if ("query" in params) page(repository("tide-clock"))
+                else page(tides, notes, next = "2")
+            }
+        }
+        type("tide")
+        row("tide-tables").assertExists()
+        pause()
+        row("tide-clock").assertExists()
+    }
+
+    @Test
+    fun aRepositoryThatIsAProjectOpensIt() = runTest {
+        val fake =
+            openAdding(FakeMachine.project("tides", "tide-tables", "/tides")) {
+                answers("projects.repositories") {
+                    buildJsonObject {
+                        putJsonArray("projects") {
+                            addJsonObject {
+                                put("project", "tides")
+                                put("owner", "Sample")
+                                put("name", "Tide-Tables")
+                            }
+                        }
+                    }
+                }
+            }
+        type("sample/tide-tables")
+        pause()
+        compose.onNodeWithText("Already a project · Public", useUnmergedTree = true).assertExists()
+        row("tide-tables").performClick()
+        settle()
+        assertTrue(fake.params("projects.clone").isEmpty())
+        newSessionIn("tide-tables")
+    }
+
+    @Test
+    fun aTypedPathShowsTheFoldersItMayMean() = runTest {
+        fun entry(name: String, readable: Boolean = true) = buildJsonObject {
+            put("name", name)
+            put("git", false)
+            put("link", false)
+            put("readable", readable)
+        }
+        val fake = openAdding {
+            folders["/srv"] =
+                folderResult(
+                    "/srv",
+                    null,
+                    entry("bay-old"),
+                    entry("bay"),
+                    entry("pier"),
+                    entry("bay-locked", readable = false),
+                )
+        }
+        type("/srv/bay")
+        compose.onNodeWithText("Looking…").assertExists()
+        pause()
+        tag("found-/srv/bay-old").assertExists()
+        tag("found-/srv/pier").assertDoesNotExist()
+        tag("found-/srv/bay-locked").assertIsNotEnabled()
+        type("/srv/none")
+        compose.onNodeWithText("There is no such folder.").assertExists()
+        type("/srv/bay")
+        tap("found-/srv/bay")
+        settle()
+        assertEquals(JsonPrimitive("/srv/bay"), fake.params("projects.add").single()["path"])
+        assertTrue(fake.params("forge.repositories").isEmpty())
+    }
+
+    @Test
+    fun aTypedFolderShowsItselfAndWhatItHolds() = runTest {
+        openAdding {
+            folders["~/work/"] =
+                folderResult(
+                    "/home/work",
+                    "/home",
+                    buildJsonObject {
+                        put("name", "bay")
+                        put("git", false)
+                        put("link", false)
+                        put("readable", true)
+                    },
+                )
+        }
+        type("~/work/")
+        pause()
+        tag("found-/home/work").assertTextEquals("work", "~/work")
+        tag("found-/home/work/bay").assertTextEquals("bay", "~/work/bay")
+    }
+
+    @Test
+    fun aNameMakesANewFolderInTheUsualPlace() = runTest {
+        val fake = openAdding {
+            answers("projects.places") {
+                places(usual = "~/code", inUsual = listOf(folder("/home/code/taken")))
+            }
+        }
+        for (none in listOf("-x", "..", "taken")) {
+            type(none)
+            tag("make-folder").assertDoesNotExist()
+        }
+        type("My game")
+        compose.onNodeWithText("~/code/My game").assertExists()
+        fake.failNext("projects.create", "already_exists", "Taken")
+        tap("make-folder")
+        settle()
+        said("There is already something named My game in ~/code.").assertExists()
+        tap("make-folder")
+        settle()
+        assertEquals(2, fake.params("projects.create").size)
+        assertEquals(JsonPrimitive("My game"), fake.params("projects.create").last()["name"])
+        newSessionIn("My game")
+    }
+
+    @Test
+    fun aWrongAddressSaysSoAndOffersNothing() = runTest {
+        openAdding()
+        type("https://github.com/settings/keys")
+        said("This GitHub address does not name a repository.").assertExists()
+        compose.onNodeWithText("Clone into", substring = true).assertDoesNotExist()
+        type("https://github.com/other/app/pull/12")
+        tag("repository-other/app").assertExists()
+    }
+
+    @Test
+    fun withoutASignInTheAppsOwnIsOfferedAndTheListFollows() = runTest {
+        val fake = openAdding()
+        fake.failNext("forge.repositories", "forge_signed_out", "gh is not signed in.")
+        fake.failNext("forge.repository", "forge_signed_out", "gh is not signed in.")
+        tag("no-repositories").assertDoesNotExist()
+        type("sample/tide-tables")
+        pause()
+        said("gh is not signed in. You can still clone it.").assertExists()
+        tag("find-project").performScrollToNode(hasTestTag("no-repositories"))
+        tap("repositories-sign-in")
+        tap("github-start")
+        settle()
+        fake.signInChange(
+            fake.forge.example("signIn").getValue("run"),
+            "state" to "signed-in",
+            "login" to "octocat",
+            "git" to "set-up",
+        )
+        settle()
+        tap("github-done")
+        settle()
+        row("tide-tables").assertTextContains("Tide tables for small harbours")
+        assertEquals(JsonPrimitive(true), fake.params("forge.repositories").last()["refresh"])
+    }
+
+    @Test
+    fun aCloneStaysVisibleElsewhereWithCancelAndTryAgain() = runTest {
+        val fake = openAdding(FakeMachine.project())
+        type("sample/tide-tables")
+        pause()
+        row("tide-tables").performClick()
+        settle()
+        fake.tell(clone("running"))
+        settle()
+        tap("back")
+        tag("clone-$CLONE").assertExists()
+        tap("back")
+        tap("place-SESSIONS")
+        tag("clone-$CLONE").assertExists()
+        tap("cancel-clone")
+        settle()
+        assertEquals(
+            CLONE,
+            fake.params("clones.cancel").single().getValue("clone").jsonPrimitive.content,
+        )
+        fake.tell(
+            clone(
+                "failed",
+                name = "tide-tables-2",
+                code = "network_failed",
+                message = "GitHub could not be reached.",
+            )
+        )
+        settle()
+        compose.onNodeWithText("GitHub could not be reached.").assertExists()
+        fake.answers("projects.clone") { buildJsonObject { put("clone", SECOND) } }
+        tap("clone-again")
+        settle()
+        assertNull(fake.params("projects.clone").last()["name"])
+        tag("clone-$CLONE").assertDoesNotExist()
+        fake.tell(clone("running", id = SECOND))
+        settle()
+        tag("clone-$SECOND").assertExists()
+        fake.tell(clone("cancelled", id = SECOND))
+        settle()
+        tag("clone-$SECOND").assertDoesNotExist()
+    }
+
+    @Test
+    fun newSessionLeadsThereAndGoesOnWithTheProject() = runTest {
+        connected(FakeMachine.project())
+        tap("new-session")
+        settle()
+        tap("new-project")
+        tap("new-project-add")
+        settle()
+        type("My game")
+        tap("make-folder")
+        settle()
+        newSessionIn("My game")
+    }
+
+    @Test
+    fun theTextStaysThroughARecreation() = runTest {
+        openAdding()
+        type("My game")
+        compose.activityRule.scenario.recreate()
+        awaitTag("find")
+        tag("find").assertTextContains("My game")
+    }
+
+    @Test
+    fun aServerWithoutPlacesStillTakesNamesAndRepositories() = runTest {
+        val fake = openAdding(features = older)
+        assertTrue(fake.params("projects.places").isEmpty())
+        type("sample/other")
+        pause()
+        assertTrue(fake.params("forge.repository").isEmpty())
+        row("other").assertExists()
+        type("My game")
+        tap("make-folder")
+        settle()
+        assertTrue(fake.params("projects.toTrust").isEmpty())
+        newSessionIn("My game")
+    }
+
+    @Test
+    fun anOlderServerGetsTheAddressAlone() = runTest {
+        val fake = openAdding(features = emptyList())
+        type("game")
+        tag("make-folder").assertDoesNotExist()
+        type("sample/tide-tables")
+        pause()
+        assertTrue(fake.params("forge.repositories").isEmpty())
+        assertTrue(fake.params("projects.repositories").isEmpty())
+        row("tide-tables").performClick()
+        settle()
+        assertEquals(
+            buildJsonObject {
+                put("url", "https://github.com/sample/tide-tables.git")
+                put("parent", "/home")
+                put("name", "tide-tables")
+            },
+            fake.params("projects.clone").single(),
+        )
+    }
+}

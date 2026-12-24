@@ -5,7 +5,7 @@ import { homedir, userInfo } from "node:os";
 import { describeExit, killProcessGroup } from "./agent-process.ts";
 import { phoneVariable } from "./attach.ts";
 import { osReason } from "./exit.ts";
-import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import { isWithin, systemSessionClock, type SessionClock } from "./timeline.ts";
 
 export type AgentEnvironment = Readonly<Record<string, string>>;
 
@@ -206,7 +206,10 @@ export class AgentEnvironments {
   #current(): Promise<AgentEnvironment> {
     if (this.#kept !== undefined) return Promise.resolve(this.#kept);
     if (this.#reading !== undefined) return this.#reading;
-    if (this.#failedAt !== undefined && this.#options.clock.now() - this.#failedAt < retryAfterMs) {
+    if (
+      this.#failedAt !== undefined &&
+      isWithin(this.#options.clock, this.#failedAt, retryAfterMs)
+    ) {
       return Promise.resolve(this.#fallback());
     }
     this.#reading = this.#read().finally(() => {

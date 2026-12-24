@@ -1,3 +1,4 @@
+import { BackgroundPill } from "../background";
 import { ConversationSchedules } from "../schedules";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
@@ -73,7 +74,12 @@ function Conversation({ session }: { session: Session }) {
   return (
     <SummaryPage session={session}>
       <>
-        <Timeline key={session.id} session={session} handle={timeline} />
+        <Timeline
+          key={session.id}
+          session={session}
+          handle={timeline}
+          beside={<BackgroundPill session={session} />}
+        />
         <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
             <Fragment key={session.id}>

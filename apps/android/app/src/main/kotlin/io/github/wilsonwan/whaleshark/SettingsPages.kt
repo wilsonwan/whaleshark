@@ -322,6 +322,16 @@ internal fun NewSessionsPage(
             ) {
                 sheet = "trust"
             }
+        if (!all && targets.sessions.connection?.features?.contains(PROJECT_PLACES) == true)
+            NavRow(
+                "Folder for projects",
+                "projects-folder",
+                "New folders and clones go into it",
+                (settings.projectsFolder ?: NEW_PROJECTS_FOLDER).marked(),
+                enabled = enabled,
+            ) {
+                sheet = "folder"
+            }
         settings.promptSuggestions?.let {
             SwitchRow(
                 "Suggest the next message",
@@ -441,6 +451,7 @@ internal fun NewSessionsPage(
                         }
                     }
                 }
+            "folder" -> ProjectsFolderSheet(targets, close)
             "trust" ->
                 Sheet("Default project trust", close) {
                     Caption(
@@ -459,6 +470,27 @@ internal fun NewSessionsPage(
                     }
                 }
         }
+    }
+}
+
+@Composable
+private fun ProjectsFolderSheet(targets: SettingsTargets, close: () -> Unit) {
+    val connection = targets.sessions.connection ?: return
+    FolderSheet(
+        "Folder for projects",
+        targets.sessions,
+        connection,
+        close,
+        more = {
+            if (targets.settings.projectsFolder != null)
+                Action("Use $NEW_PROJECTS_FOLDER", "projects-folder-usual") {
+                    targets.save(SettingsChange(clearProjectsFolder = true))
+                    close()
+                }
+        },
+    ) {
+        targets.save(SettingsChange(projectsFolder = it))
+        close()
     }
 }
 

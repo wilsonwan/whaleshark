@@ -351,6 +351,7 @@ describe("requests, modes, trust and settings", () => {
       allowPortForwardStreams: true,
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      projectsFolder: null,
     });
     expect(new Set(set.projects.map((entry) => entry.trust))).toEqual(
       new Set(["ask", "trusted", "untrusted"]),
@@ -532,6 +533,7 @@ describe("requests, modes, trust and settings", () => {
       keepRecord: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
+      projectsFolder: null,
     });
     await source.updateSettings({ defaultProjectTrust: "trusted" });
     expect(changes.at(-1)!.settings).toEqual({
@@ -560,6 +562,7 @@ describe("requests, modes, trust and settings", () => {
       keepRecord: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
+      projectsFolder: null,
     });
     const before = source.getState()!.settings;
     await source.updateSettings({ allowPortForwardStreams: false });

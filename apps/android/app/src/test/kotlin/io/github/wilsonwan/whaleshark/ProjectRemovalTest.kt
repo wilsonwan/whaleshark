@@ -89,7 +89,7 @@ class ProjectRemovalTest {
         val projects = machine.projects
         machine.selected.value = "s"
         projects.open("p", fake.epoch)
-        projects.askRemoval(checkNotNull(projects.editor), connection)
+        projects.askRemoval("p")
         testScheduler.runCurrent()
         val dialog = checkNotNull(projects.removal)
         assertEquals(removal(sessions = 1), dialog.shown)
@@ -143,7 +143,7 @@ class ProjectRemovalTest {
         val projects = machine.projects
         projects.open("p", fake.epoch)
         fake.failNext("projects.removal", "not_found", "gone")
-        projects.askRemoval(checkNotNull(projects.editor), checkNotNull(machine.connection))
+        projects.askRemoval("p")
         testScheduler.runCurrent()
         assertNull(projects.removal)
         machine.cancel()

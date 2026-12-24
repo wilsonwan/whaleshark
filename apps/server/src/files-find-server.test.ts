@@ -61,4 +61,16 @@ describe("files.find on the server", () => {
     const project = (await client.client.call("projects.add", { path: plain })).project.id;
     expect((await find(client, { project })).paths).toEqual(["my notes.md", "invoice‮gpj.exe"]);
   });
+
+  test("says which files names mean, as a part of a path, a path and a full path", async () => {
+    const named = join(root, "named");
+    mkdirSync(named);
+    write(named, "src/pay/client.ts", "c");
+    const client = await connect();
+    const project = (await client.client.call("projects.add", { path: named })).project.id;
+    const names = ["client.ts", join(named, "src/pay/client.ts"), "missing.ts"];
+    expect(await client.client.call("files.locate", { target: { project }, names })).toEqual({
+      paths: ["src/pay/client.ts", "src/pay/client.ts", null],
+    });
+  });
 });

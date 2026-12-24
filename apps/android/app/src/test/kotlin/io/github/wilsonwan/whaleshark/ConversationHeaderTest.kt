@@ -42,8 +42,7 @@ class ConversationHeaderTest : ConversationFixture() {
         menu()
         tag("menu-Snooze").performClick()
         tag("snooze-${Snooze.entries.first().name}").assertExists()
-        tag("cancel-row").performClick()
-        menu()
+        tag("menu-back").performClick()
         tag("menu-Details").performClick()
         tag("details").assertExists()
     }
@@ -80,12 +79,15 @@ class ConversationHeaderTest : ConversationFixture() {
     }
 
     @Test
-    fun withoutAConnectionOnlyDetailsRemain() = runTest {
+    fun withoutAConnectionTheActionsWait() = runTest {
         val fake = open(0) { change(conversation()) }
         fake.drop()
         settle()
         menu()
-        tag("menu-Details").assertExists()
-        tag("menu-Pin").assertDoesNotExist()
+        compose
+            .onNode(hasText("Not connected to test.") and hasAnyAncestor(openSheet))
+            .assertExists()
+        tag("menu-Details").assertIsEnabled()
+        tag("menu-Pin").assertIsNotEnabled()
     }
 }

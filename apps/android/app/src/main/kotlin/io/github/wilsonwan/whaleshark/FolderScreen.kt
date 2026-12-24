@@ -4,9 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,38 +15,23 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 
+/** Goes through the folders of a computer to add one. */
 @Composable
 internal fun FolderScreen(
     view: FolderBrowser,
     sessions: MachineSessions,
-    computer: String,
     connection: Connected?,
     directory: DirectorySnapshot,
+    others: List<Machine> = emptyList(),
 ) {
     val projects = sessions.projects
-    if (connection != null) {
-        val ways = AddWay.entries.filter { it != AddWay.NEW || NEW_FOLDER in connection.features }
-        val way = view.way(connection, directory)
-        Segments(
-            ways.map { Segment(it.words, it.tag) },
-            ways.indexOf(way),
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            fit = true,
-            stacks = true,
-        ) {
-            if (!projects.adding) view.choose(ways[it])
-        }
-        when (way) {
-            AddWay.NEW -> return NewFolder(view, projects, connection)
-            AddWay.GITHUB ->
-                return RepositoryScreen(sessions, view, connection, computer, directory)
-            AddWay.EXISTING -> Unit
-        }
-    }
     val listing = view.listing(connection, directory)
     val enabled = connection != null && !projects.adding
     val parent = view.parent
     val home = view.home
+    val toBring = sessions.bringing.list
+    val alsoOn = others.alsoOn(toBring)
+    val sharing = listing != null && view.isRepository(listing.path)
     LazyColumn(
         Modifier.fillMaxWidth().imePadding().testTag("folder-list"),
         contentPadding = PaddingValues(12.dp),
@@ -90,6 +73,7 @@ internal fun FolderScreen(
                 Switch(view.hidden, null, enabled = enabled)
                 Text("Show hidden")
             }
+            if (sharing) AlsoOn(others, toBring, enabled = enabled)
             Action(
                 "Add this folder",
                 "folder-add",
@@ -98,7 +82,11 @@ internal fun FolderScreen(
                 look = Look.FILLED,
             ) {
                 if (listing != null && connection != null)
-                    projects.add(view, connection, listing.path)
+                    projects.addShown(
+                        connection,
+                        listing.path,
+                        if (sharing) alsoOn else emptyList(),
+                    )
             }
             if (view.loading || projects.adding)
                 LinearProgressIndicator(Modifier.testTag("folder-loading"))
@@ -155,51 +143,5 @@ internal fun FolderScreen(
             if (listing.truncated)
                 item { Text("Some folders are not shown. Type a path to open one.") }
         }
-    }
-}
-
-private val AddWay.words
-    get() =
-        when (this) {
-            AddWay.NEW -> "New folder"
-            AddWay.GITHUB -> "From GitHub"
-            AddWay.EXISTING -> "Existing folder"
-        }
-
-private val AddWay.tag
-    get() =
-        when (this) {
-            AddWay.NEW -> "project-new"
-            AddWay.GITHUB -> "project-github"
-            AddWay.EXISTING -> "project-existing"
-        }
-
-@Composable
-private fun NewFolder(view: FolderBrowser, projects: MachineProjects, connection: Connected) {
-    val name = folderName(view.newName.text)
-    Column(
-        Modifier.fillMaxWidth()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            "Makes an empty folder: ${(name?.let { entryPath(NEW_PROJECTS_FOLDER, it) } ?: NEW_PROJECTS_FOLDER).marked()}",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        ProjectField(
-            view.newName,
-            "Name of your project",
-            "new-folder",
-            !projects.adding,
-            view::nameFolder,
-            "Make folder",
-            !projects.adding && name != null && view.newNameError == null,
-            view.newNameError,
-        ) {
-            projects.create(view, connection)
-        }
-        if (projects.adding) LinearProgressIndicator(Modifier.testTag("making-folder"))
     }
 }

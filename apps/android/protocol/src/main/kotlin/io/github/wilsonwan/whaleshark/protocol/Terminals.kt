@@ -53,12 +53,23 @@ sealed interface TerminalOutput {
     data object Unreadable : TerminalOutput
 }
 
+/**
+ * What a terminal shows, the oldest line first. With [cut] older lines can be missing, as the
+ * server gives only the newest ones.
+ */
+data class TerminalText(val lines: List<String>, val cut: Boolean)
+
+/** Feature of servers that give the lines of a terminal as text. */
+const val TERMINAL_READ = "terminal-read"
+
 data class AttachedTerminal(val terminal: TerminalRecord, val snapshotSize: Int)
 
 const val MAX_TERMINAL_INPUT_BYTES = 65_536
 const val MAX_TRANSFER = 4_294_967_295L
 
 private const val MAX_TERMINALS = 32
+private const val MAX_READ_LINES = 1000
+private const val MAX_READ_LENGTH = 64 * 1024
 private const val MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 private val terminalId = Regex("[A-Za-z0-9-]{1,64}")
 
@@ -77,6 +88,18 @@ private fun Fields.transfer(): Long {
 }
 
 private fun Fields.snapshotSize() = within("snapshotBytes", 0..MAX_SNAPSHOT_BYTES)
+
+private fun Fields.printed(): List<String> {
+    val lines = array("lines")
+    if (lines.size > MAX_READ_LINES) invalid(at("lines"), "expected at most $MAX_READ_LINES lines")
+    var left = MAX_READ_LENGTH
+    return lines.mapIndexed { i, line ->
+        readString(line, "${at("lines")}[$i]").also {
+            left -= it.length
+            if (left < 0) invalid(at("lines"), "expected at most $MAX_READ_LENGTH characters")
+        }
+    }
+}
 
 private fun readTerminal(f: Fields): TerminalRecord {
     val target = f.fields("target")
@@ -119,6 +142,10 @@ object TerminalMethods {
         SessionMethod("terminals.attach") { AttachedTerminal(terminal(it), it.snapshotSize()) }
     val detach = SessionMethod("terminals.detach") { Unit }
     val input = SessionMethod("terminals.input") { Unit }
+    val read =
+        SessionMethod("terminals.read") {
+            TerminalText(it.printed(), it.boolean("cut"))
+        }
     val resize = SessionMethod("terminals.resize", ::terminal)
     val close = SessionMethod("terminals.close") { Unit }
 }
@@ -255,6 +282,15 @@ fun typeInTerminal(id: String, text: String) =
             require(validTerminalInput(text))
             terminal(id)
             put("data", text)
+        },
+    )
+
+fun readTerminalText(target: FileTarget, id: String) =
+    SessionCall(
+        TerminalMethods.read,
+        buildJsonObject {
+            fileTarget(target)
+            terminal(id)
         },
     )
 

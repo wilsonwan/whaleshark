@@ -2,7 +2,6 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   addressKey,
   errorCode,
-  newProjectsFolder,
   readAddress,
   writeAddress,
   type ParsedParams,
@@ -30,6 +29,8 @@ interface Options {
   projects: Projects;
   shared: SharedProjects;
   folders: Folders;
+  /** The folder for new projects, which may start with `~/`. */
+  projectsFolder: () => string;
   clones: Pick<Clones, "list" | "start">;
   gitHub: CloneWays;
   runGit: RunGit;
@@ -114,12 +115,12 @@ export class ProjectBringer {
   }
 
   #usualFolders() {
-    const { db, home } = this.#options;
+    const { db, home, projectsFolder } = this.#options;
     const before = db
       .prepare("SELECT DISTINCT path FROM projects ORDER BY rowid DESC")
       .all()
       .map(({ path }) => String(path));
-    return usualFolders({ clones: expandHome(newProjectsFolder, home), before });
+    return usualFolders({ clones: expandHome(projectsFolder(), home), before });
   }
 
   /** Makes the folder a project, or gives undefined for one that cannot be one. */

@@ -23,6 +23,14 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 
+/** An item in the conversation of a session, and how many pixels of it are above the page. */
+internal data class SessionPlace(
+    val session: String,
+    val item: String,
+    val seq: Long,
+    val above: Int = 0,
+)
+
 internal class MachineSessions(
     val link: MachineLink,
     name: String,
@@ -36,6 +44,7 @@ internal class MachineSessions(
     private val recentModels: RecentModels = RecentModels(),
     private val keptChoices: KeptChoices = KeptChoices(),
     val comments: KeptComments = KeptComments(),
+    toBring: ProjectsToBring = ProjectsToBring(),
     val seen: KeptSeen = KeptSeen(),
 ) {
     /** What messages call this connection. */
@@ -89,7 +98,13 @@ internal class MachineSessions(
     val selected = MutableStateFlow<String?>(null)
 
     /** Where in a session its conversation goes once it is open. */
-    var place by mutableStateOf<FoundPlace?>(null)
+    var place by mutableStateOf<SessionPlace?>(null)
+
+    /** Where the open conversation is being read, or null at its end. */
+    var reading: SessionPlace? = null
+
+    /** Which one this is of those that the running app made for the connection. */
+    var made = 0
 
     /** What the list shows until the server sent its own. */
     var last: KeptList? = null
@@ -112,6 +127,7 @@ internal class MachineSessions(
     val setups = AgentSetups(this)
     val gitHub = GitHubSignIn(this)
     val clones = MachineClones(this)
+    val bringing = MachineBringing(this, toBring)
     val mcp = McpBook(this, awake)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
@@ -119,6 +135,7 @@ internal class MachineSessions(
     val icons = ProjectIcons(this)
     val pictures = PictureStore(this)
     val queue = OpenQueue(this)
+    val unsent = UnsentMessages(this)
     val newSession = NewSessionState(this)
 
     /** What was last chosen for a new session on this connection. */
@@ -143,6 +160,15 @@ internal class MachineSessions(
 
     /** The changes of a session, with what was typed for its next commit. */
     fun changes(id: String) = changeViews.getOrPut(id) { SessionChanges(this, id) }
+
+    private val sideChats = mutableMapOf<String, SideChatState>()
+
+    /** The side chat of a session, which stays when its sheet is closed. */
+    fun sideChat(id: String) = sideChats.getOrPut(id) { SideChatState(this, id) }
+
+    private val fileNames = mutableMapOf<String, NamedFiles>()
+
+    fun namedFiles(id: String) = fileNames.getOrPut(id) { NamedFiles(this, id) }
 
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
@@ -191,9 +217,16 @@ internal class MachineSessions(
     fun pendingRequest(id: String, epoch: String) =
         composers[id]?.takeIf { it.epoch == epoch }?.request
 
-    fun composerFor(id: String, epoch: String): ComposerState {
+    /** What the lists show, which is the list of the last time until the server sent one. */
+    fun shownDirectory(): DirectorySnapshot {
+        val directory = link.directory.snapshot.value
+        return last?.until(directory) ?: directory
+    }
+
+    fun composerFor(id: String, epoch: String?): ComposerState {
         val previous = composers[id]
-        if (previous?.epoch == epoch) return previous
+        if (previous != null && previous.epoch == null && epoch != null) previous.follow(epoch)
+        if (previous != null && previous.epoch == epoch) return previous
         previous?.request?.leave()
         return ComposerState(this, id, epoch).also { composers[id] = it }
     }
@@ -203,6 +236,7 @@ internal class MachineSessions(
     }
 
     init {
+        unsent.follow()
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
@@ -214,12 +248,17 @@ internal class MachineSessions(
                 agents.observe(id, snapshot, state as? Connected)
                 projects.observe()
                 val epoch = snapshot.cursor?.epoch
-                fun session(key: String) = snapshot.session(key)?.data as? EntityData.Session
+                val shown = last?.until(snapshot) ?: snapshot
+                fun session(key: String) = shown.session(key)?.data as? EntityData.Session
                 composers.entries.removeAll { (key, controls) ->
                     val row = session(key)
                     val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
-                    val removed = controls.epoch != epoch || row == null && key != id
+                    val known = controls.epoch
+                    val removed = known != null && known != epoch || row == null && key != id
                     if (removed || controls.request?.summary != summary) {
+                        controls.request?.let { old ->
+                            if (summary != null) controls.files.carry(old, summary)
+                        }
                         controls.request?.leave(ended = !removed && key == id && summary == null)
                         if (summary != null && controls.failure == ENDED_REQUEST)
                             controls.failure = null
@@ -242,6 +281,7 @@ internal class MachineSessions(
                     }
                 newSession.updateDirectory(snapshot)
                 clones.observe()
+                bringing.observe()
                 visuals?.let {
                     when {
                         row == null || it.store.session != id -> showVisuals(null)
@@ -249,8 +289,7 @@ internal class MachineSessions(
                         else -> it.observe()
                     }
                 }
-                val controls =
-                    if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
+                val controls = if (id != null && row != null) composerFor(id, epoch) else null
                 if (composer !== controls) {
                     composer?.request?.leave()
                     composer?.input?.focus(false)
@@ -265,12 +304,15 @@ internal class MachineSessions(
                 queue.observe()
                 models.observe()
                 if (
-                    controls != null && row?.state == SessionState.NEEDS_YOU && row.request != null
+                    controls?.epoch != null &&
+                        row?.state == SessionState.NEEDS_YOU &&
+                        row.request != null
                 ) {
                     val request =
                         controls.request
                             ?: PendingRequest(controls, checkNotNull(row.request)).also {
                                 controls.request = it
+                                controls.files.arrive(it)
                             }
                     request.connect(state as? Connected)
                 }

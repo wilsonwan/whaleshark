@@ -42,39 +42,16 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
-import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SetupAction
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
-/** A project by its name, with the connections that have it. */
-internal class StartProject(val name: String, val places: List<Pair<Machine, String>>)
-
-/** Projects of the same name on several connections are one, and the first connection leads. */
-internal fun startProjects(all: List<Pair<Machine, DirectorySnapshot>>): List<StartProject> =
-    all.flatMap { (machine, directory) ->
-            directory
-                .projectList(null)
-                .projects
-                .filter { it.id != null }
-                .groupBy { it.name }
-                .flatMap { (name, same) ->
-                    same.mapIndexed { index, project ->
-                        (name to index) to (machine to checkNotNull(project.id))
-                    }
-                }
-        }
-        .groupBy({ it.first }) { it.second }
-        .map { (key, places) -> StartProject(key.first, places) }
-        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-
 internal class StartActions(
-    /** Moves to another connection, and to the project there when one is named. */
+    /** Moves to another connection, and to the project with that id there. */
     val move: (Machine, project: String?) -> Unit,
     val addProject: () -> Unit,
-    val addFromGitHub: () -> Unit,
     val started: () -> Unit,
     val close: () -> Unit,
     val open: () -> Unit,
@@ -250,10 +227,18 @@ internal fun StartComposer(
                 Arrangement.spacedBy(8.dp),
             ) {
                 ProjectChip(machine, connections, choices.project, !held, actions)
+                val projects =
+                    joinProjects(
+                        connections.map { key(it.entry.id) { it.entry.id to it.directory() } }
+                    )
                 ConnectionChip(connections, machine, enabled = !held) { id ->
+                    val project =
+                        choices.project?.id?.let { here ->
+                            projects.find { it.on(machine.entry.id)?.id == here }
+                        }
                     connections
                         .find { it.entry.id == id }
-                        ?.let { actions.move(it, choices.project?.name) }
+                        ?.let { actions.move(it, project?.on(id)?.id) }
                 }
                 if (choices.project != null) PlaceChip(form.worktree, !held)
             }
@@ -347,14 +332,14 @@ private fun ProjectChip(
     }
     if (open && enabled)
         ProjectSheet(
-            startProjects(
+            joinProjects(
                 connections
-                    .map { key(it.entry.id) { it to it.directory() } }
-                    .sortedBy { it.first !== machine }
+                    .sortedBy { it !== machine }
+                    .map { key(it.entry.id) { it.entry.id to it.directory() } }
             ),
             machine,
+            connections.sortedBy { it !== machine },
             current?.id,
-            connections.size > 1,
             actions,
         ) {
             open = false
@@ -363,10 +348,10 @@ private fun ProjectChip(
 
 @Composable
 private fun ProjectSheet(
-    projects: List<StartProject>,
+    projects: List<JoinedProject>,
     machine: Machine,
+    connections: List<Machine>,
     current: String?,
-    several: Boolean,
     actions: StartActions,
     close: () -> Unit,
 ) {
@@ -379,30 +364,26 @@ private fun ProjectSheet(
             Modifier.weight(1f, fill = false).selectableGroup().testTag("new-project-options"),
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
-            items(found, { "${it.places.first().first.entry.id}/${it.places.first().second}" }) {
-                project ->
-                val here = project.places.find { it.first === machine }
-                val (target, id) = here ?: project.places.first()
+            items(found, { it.id }) { project ->
+                val on = connections.filter { project.on(it.entry.id) != null }
+                val target = on.find { it === machine } ?: on.first()
+                val id = checkNotNull(project.on(target.entry.id)).id
                 Option(
                     project.name,
                     "new-project-$id",
-                    selected = here != null && id == current,
-                    detail = project.places.joinToString { it.first.name }.takeIf { several },
+                    selected = target === machine && id == current,
+                    detail = on.joinToString { it.name }.takeIf { connections.size > 1 },
                     icon = { ProjectMark(target.sessions, id, project.name) },
                 ) {
                     close()
-                    if (here != null) machine.sessions?.newSession?.chooseProject(id)
-                    else actions.move(target, project.name)
+                    if (target === machine) machine.sessions?.newSession?.chooseProject(id)
+                    else actions.move(target, id)
                 }
             }
             item {
                 NavRow("Add a project", "new-project-add", LineIcons.plus) {
                     close()
                     actions.addProject()
-                }
-                NavRow("From GitHub", "new-project-github", LineIcons.gitBranch) {
-                    close()
-                    actions.addFromGitHub()
                 }
             }
         }

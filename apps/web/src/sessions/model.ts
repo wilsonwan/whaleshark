@@ -2,6 +2,7 @@ import { displayTitle } from "./title";
 import type {
   AgentVariable,
   LinksSummary,
+  SessionBackground,
   SessionEntity,
   PullRequestSummary,
   SessionHold,
@@ -100,6 +101,8 @@ interface SessionFields {
   /** The prompt the agent predicts the user sends next. Absent while there is none. */
   suggestion?: string;
   hold: SessionHold | null;
+  /** What its agent runs beside the conversation, and what ended last. Absent while there is none. */
+  background?: readonly SessionBackground[];
   /** What it does, asks or said last. Absent while there is nothing to say, and from older servers. */
   line?: SessionLine;
   /** The agents that ran it before, the latest first. Absent while there are none. */

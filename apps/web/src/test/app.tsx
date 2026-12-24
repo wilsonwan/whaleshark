@@ -24,7 +24,7 @@ import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme";
 
 export { createMockDictationSource, sampleDictation, createMockGitSource, createMockSource };
-export { folder, repo, type TreeFolder } from "../sessions/mock";
+export { file, folder, repo, type FolderTree, type TreeFolder } from "../sessions/mock";
 export { sampleSettings, sideReply, type MockOptions, type MockSource } from "../sessions/mock";
 export { createWorkspace } from "../machines/workspace";
 export { resetToolTabs } from "../shell";

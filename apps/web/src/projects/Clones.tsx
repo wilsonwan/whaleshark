@@ -217,10 +217,7 @@ export function Clones() {
       <CloneNotice />
       {open.map((job) => (
         <CloneItem key={job.id} job={job} className="p-3">
-          <Button
-            size="small"
-            onClick={() => openAddProject("projects", source.machineId, "existing")}
-          >
+          <Button size="small" onClick={() => openAddProject("projects", source.machineId)}>
             Add existing folder…
           </Button>
           <DismissClone job={job} />

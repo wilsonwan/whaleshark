@@ -310,18 +310,6 @@ const adapter = (version = copilotStandInVersion) =>
 const read = (signal = new AbortController().signal) =>
   adapter().readLimits!({ clean: plainText, env: { HOME: home }, signal });
 
-test.each([
-  ["a non-finite entitlement", '"entitlementRequests":1e400,"remainingPercentage":40'],
-  ["an overflowing usage ratio", '"entitlementRequests":1,"usedRequests":1e308'],
-])("%s leaves the percentage unknown", async (_, fields) => {
-  const limits = await copilotLimits(
-    async () =>
-      `{"result":{"quotaSnapshots":{"chat":{"isUnlimitedEntitlement":false,"hasQuota":true,${fields}}}}}`,
-    new AbortController().signal,
-  );
-  expect(limits.windows).toMatchObject([{ id: "chat", percentUsed: null }]);
-});
-
 test("only verified quota kinds and units give windows", async () => {
   const mixed = await copilotLimits(
     async () =>

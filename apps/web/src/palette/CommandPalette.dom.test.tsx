@@ -1,14 +1,16 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import type { Entity, Schedule } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions";
 import { renderApp } from "../test/app";
+import { connectedState, liveSource, onLocal, result } from "../test/server";
 import { minute, project, session } from "../test/sessions";
 import { getAppearance } from "../theme";
 import { useKeptHighlight } from "./kept-highlight";
-import { byUse, noteCommand, noteSession, openedSessions, recentSessions } from "./recent";
+import { byUse, noteCommand, noteSession, openedSessions } from "./recent";
 
 // Base UI's dialog does not move focus while a fake Date stands still, so these run on the
 // real clock.
@@ -505,13 +507,11 @@ describe("a kept highlight", () => {
   function FakeList({
     keys,
     takesPointer,
-    announcesFirst,
     controls,
     noted,
   }: {
     keys: string[];
     takesPointer: boolean;
-    announcesFirst: boolean;
     controls: ListControls;
     noted: Announce;
   }) {
@@ -523,12 +523,9 @@ describe("a kept highlight", () => {
       noted(keys[active] ?? null, "none");
       highlight(keys[active] ?? null, "none");
     };
-    useLayoutEffect(() => {
-      if (!announcesFirst) announce();
-    });
     return (
       <div ref={list}>
-        {announcesFirst ? <Announcer announce={announce} /> : null}
+        <Announcer announce={announce} />
         {keys.map((key, index) => (
           <div
             key={key}
@@ -549,44 +546,26 @@ describe("a kept highlight", () => {
     return container.querySelector<HTMLElement>("[data-highlighted]")?.dataset.key;
   }
 
-  test.each([true, false])(
-    "a list that announces its own highlight on every render, and will not take the kept one back, settles on its own highlight (announced before the palette looks: %s)",
-    (announcesFirst) => {
-      const controls: ListControls = { moveOnItsOwn: () => {} };
-      const noted = vi.fn<Announce>();
-      const { container } = render(
-        <FakeList
-          keys={["a", "b", "c"]}
-          takesPointer={false}
-          announcesFirst={announcesFirst}
-          controls={controls}
-          noted={noted}
-        />,
-      );
-      noted.mockClear();
-      act(() => controls.moveOnItsOwn(1));
-      expect(shown(container)).toBe("b");
-      expect(noted.mock.calls.length).toBeLessThan(5);
-    },
-  );
+  test("a list that announces its own highlight on every render, and will not take the kept one back, settles on its own highlight", () => {
+    const controls: ListControls = { moveOnItsOwn: () => {} };
+    const noted = vi.fn<Announce>();
+    const { container } = render(
+      <FakeList keys={["a", "b", "c"]} takesPointer={false} controls={controls} noted={noted} />,
+    );
+    noted.mockClear();
+    act(() => controls.moveOnItsOwn(1));
+    expect(shown(container)).toBe("b");
+    expect(noted.mock.calls.length).toBeLessThan(5);
+  });
 
-  test.each([true, false])(
-    "a list that moves its highlight on its own is moved back to the kept item (announced before the palette looks: %s)",
-    (announcesFirst) => {
-      const controls: ListControls = { moveOnItsOwn: () => {} };
-      const { container } = render(
-        <FakeList
-          keys={["a", "b", "c"]}
-          takesPointer
-          announcesFirst={announcesFirst}
-          controls={controls}
-          noted={() => {}}
-        />,
-      );
-      act(() => controls.moveOnItsOwn(2));
-      expect(shown(container)).toBe("a");
-    },
-  );
+  test("a list that moves its highlight on its own is moved back to the kept item", () => {
+    const controls: ListControls = { moveOnItsOwn: () => {} };
+    const { container } = render(
+      <FakeList keys={["a", "b", "c"]} takesPointer controls={controls} noted={() => {}} />,
+    );
+    act(() => controls.moveOnItsOwn(2));
+    expect(shown(container)).toBe("a");
+  });
 });
 
 describe("what was used recently", () => {
@@ -613,18 +592,73 @@ describe("what was used recently", () => {
       "d",
     ]);
   });
+});
 
-  test("recent sessions leave out the open one and the ones no longer known, and the ones never opened here follow", () => {
-    const opened = [
-      { id: "c", at: 4 },
-      { id: "gone", at: 3 },
-      { id: "a", at: 2 },
-      { id: "b", at: 1 },
-    ];
-    const sessions = [{ id: "new" }, { id: "a" }, { id: "b" }, { id: "c" }];
-    const ids = (current?: string, limit?: number) =>
-      recentSessions(sessions, opened, current, limit).map(({ id }) => id);
-    expect(ids("c")).toEqual(["a", "b", "new"]);
-    expect(ids(undefined, 1)).toEqual(["c"]);
+describe("the names of automations", () => {
+  const id = "a".repeat(22);
+  const schedule: Schedule = {
+    id,
+    name: "Count the herons",
+    prompt: "Count them.",
+    enabled: false,
+    trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
+    target: { kind: "self", session: "s" },
+    createdBy: { kind: "person" },
+    modeCap: null,
+    nextDueAt: null,
+    createdAt: 1,
+    updatedAt: 2,
+    disabledReason: null,
+  };
+  const row: Entity = {
+    kind: "schedule",
+    id,
+    seq: 1,
+    data: { enabled: false, updatedAt: 2, nextDueAt: null, lastRun: null },
+  };
+
+  async function chooseAutomation() {
+    const { fake, source } = await liveSource({ entities: [row] });
+    const connect = async (connection: number) => {
+      act(() => fake.setState(connectedState(connection, "0.0.0", ["schedule-checks"])));
+      await act(async () =>
+        fake.subscribed(connection, { epoch: "e1", seq: 1, reset: false, entities: [] }),
+      );
+    };
+    await connect(2);
+    const { user } = renderApp({ source });
+    const step = async () => {
+      const dialog = await openPalette(user);
+      await user.paste("open automation…");
+      await user.keyboard("{Enter}");
+      return within(dialog);
+    };
+    const answer = async (outcome: Parameters<typeof fake.replyTo<"schedules.get">>[1]) => {
+      while (fake.waiting().includes("schedules.get"))
+        await act(async () => fake.replyTo("schedules.get", outcome));
+    };
+    return { fake, user, connect, step, answer, palette: await step() };
+  }
+
+  test("are not called missing while they are read, and are read again after a lost connection", async () => {
+    const { fake, connect, answer, palette } = await chooseAutomation();
+    expect(palette.getByText("Searching automations…")).toBeTruthy();
+    expect(palette.queryByText("Nothing to choose")).toBeNull();
+    act(() => fake.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+    await answer({ outcome: "failure", reason: "not_connected" });
+    await connect(3);
+    await answer(result({ schedule }, 3));
+    expect(titles()).toEqual([schedule.name]);
+  });
+
+  test("are read again when the palette opens after a refused read", async () => {
+    const { user, step, answer, palette } = await chooseAutomation();
+    await answer({ outcome: "error", code: "internal", message: "Not now" });
+    expect(palette.getByText("Nothing to choose")).toBeTruthy();
+    await user.keyboard("{Escape}{Escape}");
+    await closed();
+    await step();
+    await answer(result({ schedule }, 2));
+    expect(titles()).toEqual([schedule.name]);
   });
 });

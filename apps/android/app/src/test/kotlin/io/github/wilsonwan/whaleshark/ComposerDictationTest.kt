@@ -633,7 +633,7 @@ class ComposerDictationTest {
 
     private fun Rig.finishAndSend(chosen: SendAction = SendAction.SEND) {
         val connection = checkNotNull(machine.connection)
-        controller.finishAndSend(owner) { owner.sendWritten(connection, chosen) { 7 } }
+        controller.finishAndSend(owner) { owner.sendWritten(chosen) { 7 } }
         run()
     }
 

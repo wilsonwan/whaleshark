@@ -93,8 +93,27 @@ async function open(computers: readonly Computer[], desktop?: Desktop) {
       archivedCount: 0,
     }),
   );
-  const state = { ...here.getState()!, machines };
+  let state = { ...here.getState()!, machines };
+  const told = new Set<Parameters<MockSource["subscribe"]>[0]>();
+  const subscribe = here.subscribe.bind(here);
   here.getState = () => state;
+  here.subscribe = (listener) => {
+    const stop = subscribe(listener);
+    told.add(listener);
+    return () => {
+      told.delete(listener);
+      stop();
+    };
+  };
+  const connect = (name: string, connection: ConnectionStatus) =>
+    act(() => {
+      state = {
+        ...state,
+        machines: state.machines.map((one) => (one.name === name ? { ...one, connection } : one)),
+      };
+      for (const tell of told)
+        tell({ projects: [], sessions: [], removedProjects: [], removedSessions: [] });
+    });
   here.forMachine = (id) => sources[machines.findIndex((machine) => machine.id === id)]!;
   const { user } = renderApp({
     source: here,
@@ -102,7 +121,7 @@ async function open(computers: readonly Computer[], desktop?: Desktop) {
   });
   await act(async () => openSettings("diagnostics"));
   const page = within(await screen.findByRole("dialog", { name: "Diagnostics" }));
-  return { user, page, sources };
+  return { user, page, sources, connect };
 }
 
 const section = (page: ReturnType<typeof within>, name: string) =>
@@ -412,6 +431,28 @@ test("a receiver is set, tested and removed on one computer, and its key is not 
   dialog = await edit("Edit…");
   await press("Stop sending");
   expect(await row().findByRole("button", { name: "Set up…" })).toBeTruthy();
+});
+
+test("a receiver that is being typed stays while the connection is gone, and can be saved afterwards", async () => {
+  const { page, user, sources, connect } = await open([
+    { name: "desk", answer: answers(report()) },
+    { name: "shelf", answer: answers(report()) },
+  ]);
+  const name = "Send the record of shelf to a receiver";
+  const row = within(page.getByText(name).closest<HTMLElement>("[data-setting-name]")!);
+  await user.click(await row.findByRole("button", { name: "Set up…" }));
+  const address = "https://telemetry.example.org";
+  await user.type(await screen.findByLabelText("Address"), address);
+  await user.type(screen.getByLabelText("Key"), "made-up-key");
+  connect("shelf", connection("shelf", { live: false }));
+  expect(page.queryByText(name)).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>("Address").value).toBe(address);
+  expect(screen.getByLabelText<HTMLInputElement>("Key").value).toBe("made-up-key");
+  connect("shelf", sources[1]!.getConnection());
+  const set = vi.spyOn(sources[1]!, "setRecordReceiver");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(set).toHaveBeenCalledExactlyOnceWith({ address, key: "made-up-key" });
+  expect(await page.findByText(`Sent to ${address}`)).toBeTruthy();
 });
 
 test("the receiver says what is wrong, and is left out where the server is too old", async () => {

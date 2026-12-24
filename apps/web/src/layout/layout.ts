@@ -13,6 +13,8 @@ export const centreMinWidth = 400;
 export const overlayBelowWidth = 1000;
 /** Below this window width, in pixels, the sidebar lies over the conversation while it is open. */
 export const sidebarOverBelowWidth = 560;
+/** Below this window width, in pixels, the menu of a session holds the buttons of the panes. */
+export const panesInMenuBelowWidth = 440;
 /** What the centre area keeps beside the tools pane in a window with no room for the sidebar. */
 const centreAlone = 560;
 export const toolsWidths = limitsOf(savedSettings["tools.width"]);
@@ -69,6 +71,8 @@ type SizeName = (typeof sizeNames)[number];
 export const toolsOverlay = (window: WindowSize) => window.width < overlayBelowWidth;
 
 export const sidebarOverlay = (window: WindowSize) => window.width < sidebarOverBelowWidth;
+
+export const panesInMenu = (window: WindowSize) => window.width < panesInMenuBelowWidth;
 
 /** True when the sidebar, the centre area at its minimum and the tools pane at its default fit. */
 function fitsSidebarAndTools(state: LayoutState, window: WindowSize) {

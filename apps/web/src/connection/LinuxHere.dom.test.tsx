@@ -267,8 +267,12 @@ test("Connections says what happens when the app closes, and offers to add a pho
 test("a Windows folder is chosen in the dialog of Windows, with a word about its speed", async () => {
   const { user, linux, fake } = setup(connectedState(1));
   await flush();
-  act(() => openAddProject("start", "local", "existing"));
-  const dialog = within(await screen.findByRole("dialog", { name: "Add project" }));
+  await act(async () => fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] }));
+  act(() => openAddProject("start", "local"));
+  const elsewhere = await screen.findByRole("button", { name: /^Look elsewhere on/ });
+  await waitFor(() => expect(elsewhere.hasAttribute("disabled")).toBe(false));
+  await user.click(elsewhere);
+  const dialog = within(await screen.findByRole("dialog", { name: /^Look elsewhere on/ }));
   const button = dialog.getByRole("button", { name: "Choose a Windows folder…" });
   await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
   await user.click(button);

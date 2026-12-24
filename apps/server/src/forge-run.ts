@@ -19,7 +19,7 @@ import type { ForgeRequest, LogSink } from "./forge.ts";
 import { gitMessage } from "./git-run.ts";
 import { decodeLine } from "./git-target.ts";
 import { MethodError } from "./method-error.ts";
-import type { SessionClock } from "./timeline.ts";
+import { isWithin, type SessionClock } from "./timeline.ts";
 
 const minimum: Version = [2, 45, 0];
 const missing =
@@ -141,6 +141,7 @@ type Operation =
   | "createPullRequest"
   | "defaultBranch"
   | "listRepositories"
+  | "readRepository"
   | "gitProtocol"
   | "checks"
   | "statuses";
@@ -223,7 +224,7 @@ export class MinuteCache<T> {
     onStore?: (value: T) => void,
   ): Promise<T> {
     signal.throwIfAborted();
-    if (!refresh && this.#last && clock.now() - this.#last.at < 60_000) return this.#last.value;
+    if (!refresh && this.#last && isWithin(clock, this.#last.at, 60_000)) return this.#last.value;
     if (!this.#reading) {
       this.#last = undefined;
       const controller = new AbortController();
@@ -689,7 +690,7 @@ function missingMessage(operation: Operation, mutation?: Mutation) {
     return "GitHub has no such job or log, or this sign-in cannot see it.";
   if (operation === "readRun" || operation === "rerunRun" || operation === "cancelRun")
     return "GitHub has no such run, or this sign-in cannot see it.";
-  if (operation === "createIssue" || operation === "issueLabels")
+  if (operation === "createIssue" || operation === "issueLabels" || operation === "readRepository")
     return "GitHub has no such repository, or this sign-in cannot see it.";
   if (
     operation === "commentTarget" ||

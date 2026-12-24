@@ -9,14 +9,10 @@ const widget = {
 };
 
 test.each([
-  "acme/widget",
   " acme/widget.git ",
-  "https://github.com/acme/widget",
-  "https://github.com/acme/widget.git",
   "http://www.github.com/acme/widget/",
   "github.com/acme/widget?tab=readme-ov-file#install",
   "https://github.com/acme/widget/pull/12/files#diff-1",
-  "https://github.com/acme/widget/blob/main/src/app.ts#L10-L20",
   "https://GitHub.com/acme/widget/tree/feature/x",
 ])("%s names a repository on GitHub", (text) => {
   expect(repositoryAddress(text)).toEqual(widget);

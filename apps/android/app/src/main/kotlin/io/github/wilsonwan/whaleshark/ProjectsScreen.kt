@@ -4,30 +4,32 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 internal fun String.marked() = buildString {
     for (char in this@marked) {
@@ -57,153 +59,331 @@ internal fun DirectorySnapshot.projects() =
                 .thenBy { it.id }
         )
 
+/**
+ * The projects of all [machines], or of the one the person chose here. The open page and the ways
+ * to add a project are those of [machine], which [pick] changes.
+ */
 @Composable
 internal fun ProjectsScreen(
     machine: Machine,
+    machines: List<Machine>,
+    pick: (String) -> Unit,
     back: (() -> Unit)?,
     leave: () -> Unit,
-    choose: @Composable () -> Unit = {},
 ) {
-    val state = machine.state()
-    val connection = state as? Connected
-    val directory = machine.directory()
+    val directories = machines.map { key(it.entry.id) { it.entry.id to it.directory() } }
+    val joined = remember(directories) { joinProjects(directories) }
+    val list = rememberLazyListState()
+    val chosen = rememberSaveable { mutableStateOf<String?>(null) }
+    val directory = directories.find { it.first == machine.entry.id }?.second ?: return
     val epoch = directory.cursor?.epoch
     val projects = machine.sessions?.projects
-    val browser = projects?.browser
-    val list = rememberLazyListState()
+    val adder = projects?.adder
+    val sheet = projects?.editor?.takeIf { it.epoch == epoch }
+    val open = sheet?.let { joined.find { one -> one.on(machine.entry.id)?.id == it.id } }
+    if (sheet != null && open != null)
+        key(machine.entry.id, sheet) {
+            ProjectPage(machine, sheet, open, joined, machines, leave)
+        }
+    else if (adder != null) {
+        val trusting = adder.trusting?.let { id -> directory.project(id)?.let { id to it } }
+        val title = if (trusting == null) "Add a project" else "Trust this folder?"
+        val place: @Composable () -> Unit = { PlaceLine("on ${machine.name}", null) }
+        Page(
+            title,
+            leave,
+            Modifier.testTag("projects"),
+            detail = place.takeIf { machines.size == 1 },
+        ) {
+            val connection = machine.state() as? Connected
+            if (connection == null || epoch == null)
+                Column(statusRoom) { ConnectionStatus(machine.state(), epoch != null) }
+            if (trusting != null) {
+                val (id, project) = trusting
+                return@Page TrustStep(projects, id, project, connection != null)
+            }
+            val connected = machines.filter {
+                it === machine || key(it.entry.id) { it.state() } is Connected
+            }
+            ConnectionChip(connected, machine, chipRoom, enabled = !projects.adding) { id ->
+                val other = machines.find { it.entry.id == id }?.sessions?.projects
+                if (other != null && other !== projects) {
+                    projects.addOn(other)
+                    pick(id)
+                }
+            }
+            val others = machines.filter { it !== machine }
+            key(machine.entry.id) {
+                if (adder.looksElsewhere)
+                    FolderScreen(adder.folders, machine.sessions, connection, directory, others)
+                else FindProject(adder, machine, connection, directory, others)
+            }
+        }
+    } else ProjectRows(machine, machines, joined, list, chosen, pick, back)
+}
+
+private val statusRoom = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 4.dp)
+private val chipRoom = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)
+
+@Composable
+private fun ProjectRows(
+    machine: Machine,
+    machines: List<Machine>,
+    joined: List<JoinedProject>,
+    list: LazyListState,
+    chosen: MutableState<String?>,
+    pick: (String) -> Unit,
+    back: (() -> Unit)?,
+) {
+    val several = machines.size > 1
+    val only = if (several) machines.find { it.entry.id == chosen.value } else machine
+    val states = machines.associateWith { key(it.entry.id) { it.state() } }
+    val known = machines.filter { key(it.entry.id) { it.directory() }.cursor != null }
+    fun ready(one: Machine) = states[one] is Connected && one in known
+    val adds = only ?: machine.takeIf(::ready) ?: machines.find(::ready)
     Page(
-        if (browser == null) "Projects" else "Add a project",
-        if (browser == null) back else leave,
+        "Projects",
+        back,
         Modifier.testTag("projects"),
         actions =
-            if (browser != null) emptyList()
-            else
-                listOf(
-                    HeaderAction(
-                        LineIcons.plus,
-                        "Add a project",
-                        "add-project",
-                        connection != null && epoch != null,
-                    ) {
-                        projects?.browse()
-                    }
-                ),
-    ) {
-        if (browser == null) choose()
-        if (connection == null || epoch == null) ConnectionStatus(state, epoch != null)
-        if (browser != null) {
-            FolderScreen(browser, machine.sessions, machine.name, connection, directory)
-        } else {
-            if (epoch != null && projects != null) {
-                val rows = remember(directory) { directory.projects() }
-                val highlighted = projects.highlight
-                val index = rows.indexOfFirst { it.id == highlighted }
-                LaunchedEffect(highlighted, index) { if (index >= 0) list.scrollToItem(index) }
-                CloneNotices(
-                    machine.sessions,
-                    connection,
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-                if (rows.isEmpty() && connection != null) {
-                    Quiet(LineIcons.folder, "No projects on ${machine.name} yet.")
-                }
-                LazyColumn(
-                    Modifier.testTag("project-list"),
-                    list,
-                    PaddingValues(vertical = 8.dp),
+            listOf(
+                HeaderAction(
+                    LineIcons.plus,
+                    "Add a project",
+                    "add-project",
+                    adds != null && ready(adds),
                 ) {
-                    items(rows, key = { it.id }) { project ->
-                        ProjectRow(machine.sessions, project, project.id == highlighted) {
-                            projects.open(project.id, epoch)
-                        }
+                    adds?.sessions?.projects?.add()
+                    adds?.let { pick(it.entry.id) }
+                }
+            ),
+    ) {
+        ConnectionChip(machines, only, chipRoom, all = { chosen.value = null }) {
+            chosen.value = it
+        }
+        if (only != null && !ready(only))
+            Column(statusRoom) { ConnectionStatus(states[only], only in known) }
+        val unknown = machines - known.toSet()
+        if (only == null && unknown.isNotEmpty())
+            Caption(
+                "Projects that are only on ${unknown.joinToString(" or ") { it.name }} show once it is connected.",
+                Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("projects-missing"),
+            )
+        val rows = if (only == null) joined else joined.filter { it.on(only.entry.id) != null }
+        val shownKeys = joined.mapNotNullTo(mutableSetOf()) { it.way?.key }
+        for (one in listOfNotNull(only).ifEmpty { machines }) key(one.entry.id) {
+            one.sessions?.let { sessions ->
+                val connection = states[one] as? Connected
+                val room = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                CloneNotices(sessions, connection, room, one.name.takeIf { several }, apart = true)
+                NotBrought(sessions, connection, room, shownKeys)
+            }
+        }
+        if (rows.isEmpty() && (only?.let(::ready) ?: known.any(::ready)))
+            Quiet(
+                LineIcons.folder,
+                if (only == null) "No projects yet." else "No projects on ${only.name} yet.",
+            )
+        val waiting by toBring(machines).collectAsState()
+        val offered =
+            if (only == null || !several) emptyList()
+            else joined.filter { it.on(only.entry.id) == null && it.way != null }
+        LazyColumn(Modifier.testTag("project-list"), list, PaddingValues(vertical = 8.dp)) {
+            items(rows, key = { it.id }) { project ->
+                val lead =
+                    only
+                        ?: machines
+                            .filter { project.on(it.entry.id) != null }
+                            .let { on ->
+                                on.find(::ready) ?: on.first()
+                            }
+                val data = checkNotNull(project.on(lead.entry.id))
+                val open = {
+                    val epoch = lead.sessions?.link?.directory?.snapshot?.value?.cursor?.epoch
+                    if (epoch != null) {
+                        pick(lead.entry.id)
+                        lead.sessions.projects.open(data.id, epoch)
                     }
+                }
+                if (only != null) ProjectRow(lead.sessions, data, open)
+                else {
+                    val coming = waiting.filter { it.key == project.way?.key }
+                    JoinedRow(lead.sessions, project, data.id, machines, coming, open)
                 }
             }
+            if (only != null && offered.isNotEmpty())
+                item("offers") { Offers(only, offered, machines, waiting) }
         }
     }
-    val sheet = projects?.editor ?: return
-    val data = directory.project(sheet.id) ?: return
-    if (sheet.epoch == epoch)
-        Dialog(onDismissRequest = leave) {
-            Surface(Modifier.testTag("project-sheet")) {
-                Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
-                    Action("Back", "sheet-back", onClick = leave)
-                    Text(data.name.marked(), style = MaterialTheme.typography.titleMedium)
-                    Text(data.path.marked())
-                    val busy = projects.busy(sheet.id)
-                    val enabled = connection != null && !busy
-                    val draft = sheet.rename
-                    if (draft != null) {
-                        val name = projectName(draft.text)
-                        ProjectField(
-                            draft,
-                            "Name",
-                            "rename",
-                            !busy,
-                            sheet::edit,
-                            "Save",
-                            enabled && draft.attempted == null && name != null && name != data.name,
-                            draft.warning("Names", MAX_RENAME_INPUT)
-                                ?: if (name == null)
-                                    "Enter 1 to 100 characters with no control characters."
-                                else null,
-                        ) {
-                            connection?.let { projects.change(sheet, it) }
-                        }
-                    } else {
-                        Action("Rename", "rename-project", enabled = enabled) {
-                            sheet.error = null
-                            sheet.rename = Draft(data.name)
-                        }
-                        data.trust?.let { trust ->
-                            TrustControl(trust, enabled) { choice ->
-                                connection?.let { projects.change(sheet, it, choice) }
-                            }
-                        }
-                        Action(
-                            "Remove project…",
-                            "remove-project",
-                            enabled = enabled,
-                            look = Look.DANGER,
-                        ) {
-                            connection?.let { projects.askRemoval(sheet, it) }
-                        }
-                    }
-                    sheet.error?.let { MessageLine(it) }
-                    if (busy) LinearProgressIndicator()
+}
+
+private val nothingToBring = MutableStateFlow(emptyList<Bringing>())
+
+private fun toBring(machines: List<Machine>): StateFlow<List<Bringing>> =
+    machines.firstNotNullOfOrNull { it.sessions }?.bringing?.list?.all ?: nothingToBring
+
+/** What the other computers of the person have and [machine] does not, to add there. */
+@Composable
+private fun Offers(
+    machine: Machine,
+    offered: List<JoinedProject>,
+    machines: List<Machine>,
+    waiting: List<Bringing>,
+) {
+    val sessions = machine.sessions ?: return
+    val list = sessions.bringing.list
+    val id = machine.entry.id
+    fun coming(project: JoinedProject) = waiting.find {
+        it.machine == id && it.key == project.way?.key
+    }
+    fun add(project: JoinedProject) = project.way?.let { list.bring(listOf(id), project.name, it) }
+    Column(Modifier.testTag("project-offers")) {
+        Group("On your other computers")
+        for (project in offered) key(project.id) {
+            val on = machines.first { project.on(it.entry.id) != null }
+            val coming = coming(project)
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 60.dp)
+                    .padding(horizontal = 20.dp, vertical = 9.dp),
+                Arrangement.spacedBy(13.dp),
+                if (coming == null) Alignment.CenterVertically else Alignment.Top,
+            ) {
+                ProjectMark(
+                    on.sessions,
+                    project.on(on.entry.id)?.id,
+                    project.name,
+                    if (coming == null) Modifier else Modifier.padding(top = 3.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        project.name.marked(),
+                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Caption(project.address?.marked() ?: project.computers(machines))
+                    if (coming != null)
+                        BringingState(sessions, coming, machine.state() is Connected)
                 }
+                if (coming == null)
+                    Action(
+                        "Add",
+                        "offer-${project.id}",
+                        Modifier.semantics {
+                            contentDescription = "Add ${project.name.marked()} on ${machine.name}"
+                        },
+                        look = Look.TONAL,
+                    ) {
+                        add(project)
+                    }
             }
         }
-    projects.removal
-        ?.takeIf { it.id == sheet.id && it.epoch == epoch }
-        ?.let { RemoveProjectDialog(projects, it, data, connection) }
+        val missing = offered.filter { coming(it) == null }
+        if (missing.size > 1)
+            Action("Add all", "offer-all", Modifier.padding(horizontal = 20.dp)) {
+                missing.forEach(::add)
+            }
+    }
+}
+
+private fun JoinedProject.computers(machines: List<Machine>) =
+    machines.filter { on(it.entry.id) != null }.joinToString { it.name }
+
+@Composable
+private fun JoinedRow(
+    sessions: MachineSessions?,
+    project: JoinedProject,
+    id: String,
+    machines: List<Machine>,
+    coming: List<Bringing>,
+    open: () -> Unit,
+) {
+    fun names(some: List<Bringing>) = some.mapNotNull { entry ->
+        machines.find { it.entry.id == entry.machine }?.name
+    }
+    val (failed, waiting) = coming.partition { it.failure != null }
+    val on =
+        listOfNotNull(
+                project.computers(machines),
+                names(waiting).ifEmpty { null }?.let { "Coming to ${it.joinToString()}" },
+            )
+            .joinToString(" · ")
+    val problem = names(failed).ifEmpty { null }?.let { "Not added on ${it.joinToString()}" }
+    RowOfProject(
+        sessions,
+        id,
+        project.name,
+        listOfNotNull(on, problem),
+        open,
+    ) {
+        Text(
+            buildAnnotatedString {
+                append(on)
+                if (problem != null) {
+                    append(" · ")
+                    withStyle(SpanStyle(MaterialTheme.colorScheme.error)) { append(problem) }
+                }
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
 }
 
 @Composable
 private fun ProjectRow(
     sessions: MachineSessions?,
     project: Project,
-    highlighted: Boolean,
     open: () -> Unit,
 ) {
-    val name = project.data.name.marked()
     val path = project.data.path.marked()
     val trust = project.data.trust?.words
+    RowOfProject(
+        sessions,
+        project.id,
+        project.data.name,
+        listOfNotNull(path, trust),
+        open,
+        trust,
+    ) {
+        Text(
+            path,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+/** [words] are what a screen reader says after the name. */
+@Composable
+private fun RowOfProject(
+    sessions: MachineSessions?,
+    id: String,
+    projectName: String,
+    words: List<String>,
+    open: () -> Unit,
+    aside: String? = null,
+    detail: @Composable () -> Unit,
+) {
+    val name = projectName.marked()
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = 60.dp)
-            .background(if (highlighted) colors.secondaryContainer else colors.surfaceBright)
-            .testTag("project-row-${project.id}")
+            .background(colors.surfaceBright)
+            .testTag("project-row-$id")
             .clickable(onClick = open)
             .clearAndSetSemantics {
-                contentDescription = listOfNotNull(name, path, trust).joinToString(", ")
-                selected = highlighted
+                contentDescription = (listOf(name) + words).joinToString(", ")
             }
             .padding(horizontal = 20.dp, vertical = 9.dp),
         Arrangement.spacedBy(13.dp),
     ) {
-        ProjectMark(sessions, project.id, project.data.name, Modifier.padding(top = 3.dp))
+        ProjectMark(sessions, id, projectName, Modifier.padding(top = 3.dp))
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
             Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Text(
@@ -212,44 +392,16 @@ private fun ProjectRow(
                     fontWeight = FontWeight.Medium,
                     style = MaterialTheme.typography.bodyLarge,
                 )
-                if (trust != null)
+                if (aside != null)
                     Text(
-                        trust,
+                        aside,
                         color = colors.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
             }
-            Text(
-                path,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            detail()
         }
     }
-}
-
-@Composable
-private fun TrustControl(current: ProjectTrust, enabled: Boolean, choose: (ProjectTrust) -> Unit) {
-    Text("Trust")
-    Column(Modifier.selectableGroup().semantics { contentDescription = "Trust" }) {
-        for (trust in ProjectTrust.entries) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("trust-${trust.wire}")
-                    .selectable(trust == current, enabled, Role.RadioButton) { choose(trust) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(trust == current, null, enabled = enabled)
-                Text(trust.words)
-            }
-        }
-    }
-    Text(
-        "A trusted project's own agent settings, hooks and MCP servers run when an agent starts there."
-    )
 }
 
 @Composable

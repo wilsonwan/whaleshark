@@ -123,6 +123,9 @@ export function showTerminals(create = false) {
   }
   toggleBottom();
 }
+export function openTerminals() {
+  if (!getLayout().state.bottom) showTerminals();
+}
 export function newTerminal() {
   if (!getLayout().state.bottom) showTerminals(true);
   else if (current?.shown) {

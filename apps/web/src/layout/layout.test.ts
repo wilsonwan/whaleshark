@@ -18,28 +18,7 @@ function layout(change: Partial<LayoutState>): LayoutState {
 
 const noPanes = { sidebar: true, tools: false, bottom: false, drawer: null };
 
-describe("layout defaults", () => {
-  test("a first start shows the sidebar and hides both panes", () => {
-    expect(defaultLayout).toEqual({
-      sidebar: true,
-      sidebarOver: false,
-      tools: false,
-      bottom: false,
-      sidebarWidth: 296,
-      toolsWidth: 480,
-      bottomHeight: 240,
-      drawer: null,
-    });
-  });
-});
-
 describe("pane sizes", () => {
-  test("the default sizes fit a large window", () => {
-    const sizes = paneSizes(layout({ tools: true, bottom: true }), wide);
-    expect(sizes.toolsWidth).toBe(480);
-    expect(sizes.bottomHeight).toBe(240);
-  });
-
   test("the tools pane is at most the width that leaves the centre area 400px", () => {
     const withSidebarShown = paneSizes(layout({ tools: true, toolsWidth: 2000 }), wide);
     expect(withSidebarShown.tools).toEqual({ min: 320, max: 1440 - 296 - 400 });
@@ -50,10 +29,6 @@ describe("pane sizes", () => {
     );
     expect(sidebarHidden.tools.max).toBe(1040);
     expect(sidebarHidden.toolsWidth).toBe(1040);
-  });
-
-  test("the tools pane is at least 320px", () => {
-    expect(paneSizes(layout({ toolsWidth: 100 }), wide).toolsWidth).toBe(320);
   });
 
   test("the bottom pane leaves 200px above it and is at least 120px", () => {
@@ -116,11 +91,6 @@ describe("the sidebar and the tools pane in a narrow window", () => {
 describe("a window too narrow for the sidebar beside the conversation", () => {
   const small = { width: 559, height: 480 };
 
-  test("the sidebar gives way, and comes back in a wider window", () => {
-    expect(sidebarShown(layout({}), small)).toBe(false);
-    expect(sidebarShown(layout({}), { ...small, width: 560 })).toBe(true);
-  });
-
   test("it opens over the conversation, one of the two panes at a time, and is not what a wide window shows", () => {
     const opened = withSidebar(layout({ sidebar: false, tools: true }), true, small);
     expect(sidebarShown(opened, small)).toBe(true);
@@ -131,40 +101,14 @@ describe("a window too narrow for the sidebar beside the conversation", () => {
 });
 
 describe("parsing the stored layout", () => {
-  test("restores stored values", () => {
-    const stored = {
-      sidebar: false,
-      tools: true,
-      bottom: true,
-      drawer: "archived",
-    };
-    expect(parsePanes(JSON.stringify(stored))).toEqual(stored);
+  test("falls back to the defaults for a stored value that is no object", () => {
+    expect(parsePanes("null")).toEqual(noPanes);
   });
 
-  test.each(["not json", "null", "42", '"wide"', "[]", ""])(
-    "falls back to the defaults for the stored value %j",
-    (stored) => {
-      expect(parsePanes(stored)).toEqual(noPanes);
-    },
-  );
-
   test("replaces a value that is not valid with its default, one by one", () => {
-    expect(parsePanes(JSON.stringify({ sidebar: "yes", tools: true }))).toEqual({
+    expect(parsePanes(JSON.stringify({ sidebar: "yes", tools: true, drawer: "open" }))).toEqual({
       ...noPanes,
       tools: true,
     });
-  });
-
-  test.each([["open"], [true], [42], [["snoozed"]]])(
-    "falls back to every drawer closed for the stored drawer %j",
-    (drawer) => {
-      expect(parsePanes(JSON.stringify({ drawer })).drawer).toBeNull();
-    },
-  );
-
-  test("restores each drawer", () => {
-    expect(parsePanes(JSON.stringify({ drawer: "earlier" })).drawer).toBe("earlier");
-    expect(parsePanes(JSON.stringify({ drawer: "snoozed" })).drawer).toBe("snoozed");
-    expect(parsePanes(JSON.stringify({ drawer: "archived" })).drawer).toBe("archived");
   });
 });

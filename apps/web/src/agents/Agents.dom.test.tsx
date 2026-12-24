@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { SetupRun, SetupStep } from "@whaleshark/protocol";
+import type { Entity, SetupRun, SetupStep } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { SourceProvider, noCapabilities, type Agent, type Model, failed } from "../sessions";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
@@ -8,7 +8,7 @@ import { closeSettings, openSettings } from "../shell/overlays";
 import { createWorkspace, renderApp } from "../test/app";
 import { agentButton, openPicker, pickerName } from "../test/composer-picker";
 import { project } from "../test/sessions";
-import { connectedState, fakeServer, liveSource, onLocal, result } from "../test/server";
+import { connectedState, fakeServer, liveSource, onLocal, restart, result } from "../test/server";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { listAgents } from "../new-session";
 import { AgentsPage } from "./Agents";
@@ -293,6 +293,45 @@ test("an older server still shows states and a failed read can be retried", asyn
   expect(screen.getByText("Connect to forge to see its agents.")).toBeTruthy();
   act(() => fake.setState(connectedState(2)));
   expect(fake.waiting()).toContain("agents.setupRuns");
+});
+
+test("a variable half typed on an agent's page outlives a lost connection and can still be saved", async () => {
+  const ready: Agent = { ...target, state: "ready" };
+  const { fake, user } = await pageWith(ready);
+  const settings = {
+    kind: "settings",
+    id: "machine",
+    seq: 2,
+    data: {
+      defaultPermissionMode: "default",
+      defaultProjectTrust: "ask",
+      branchPrefix: "",
+      agentPreferences: { future: { env: [{ name: "REGION", value: "north" }] } },
+    },
+  } as Entity;
+  act(() => fake.changed(1, "e1", 1, 2, [settings]));
+  await user.click(button("Future"));
+  await user.click(screen.getByText("Advanced"));
+  await user.click(button("Edit REGION"));
+  const value = screen.getByRole<HTMLInputElement>("textbox", { name: "Value" });
+  await user.clear(value);
+  await user.type(value, "south");
+
+  act(() => fake.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+  expect(screen.getByRole("textbox", { name: "Value" })).toBe(value);
+  expect(button("Save").disabled).toBe(true);
+  await act(() => restart(fake, [structuredClone(settings)]));
+  while (fake.waiting().includes("agents.list"))
+    await act(async () => fake.replyTo("agents.list", result({ agents: [ready] }, 2)));
+  expect(screen.getByRole("textbox", { name: "Value" })).toBe(value);
+  expect(value.value).toBe("south");
+  await user.click(button("Save"));
+  expect(screen.queryByText("REGION is already set.")).toBeNull();
+  const update = fake.requests.find(({ method }) => method === "settings.update");
+  expect(update?.params).toMatchObject({
+    agentPreferences: { future: { env: [{ name: "REGION", value: "south" }] } },
+  });
+  await user.click(button("Agents on forge"));
 });
 
 const missing: Agent = { ...target, state: "missing" };

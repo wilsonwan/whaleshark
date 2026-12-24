@@ -2,17 +2,25 @@ import {
   Archive,
   ArchiveRestore,
   Clock,
+  Info,
+  Link,
   Mail,
   MailOpen,
   Pencil,
   Pin,
   PinOff,
+  SquareTerminal,
   Sun,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { contextLevel, contextPercent } from "../agent-line";
+import { showToolsTab, toolTabIcons, type ToolTab } from "../shell";
+import { openTerminals } from "../terminals";
+import { cx } from "../ui/classes";
 import { WorktreeItems } from "../worktrees/SessionWorktree";
 import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
 import type { RowAction, SessionSource } from "./data";
+import { showDetails } from "./details";
 import type { Section, Session } from "./model";
 import type { Outcome } from "./project-actions";
 import { mondayAtNine, tomorrowAtNine } from "./time";
@@ -38,6 +46,8 @@ export function RowMenuItems({
   run,
   snooze,
   onRename,
+  enter,
+  places,
   invoker,
   renameKey,
   children,
@@ -49,6 +59,10 @@ export function RowMenuItems({
   run: RunAction;
   snooze: (until: number) => void;
   onRename: () => void;
+  /** Opens the session, unless the menu belongs to its page. */
+  enter: () => void;
+  /** More places, after those of every session. */
+  places?: ReactNode;
   invoker: () => HTMLElement | null;
   renameKey?: string;
   /** The items of the page of the session. */
@@ -60,11 +74,40 @@ export function RowMenuItems({
     disabled: busy,
     onClick: () => run(action, call),
   });
+  const place = (tab: ToolTab) => {
+    const Icon = toolTabIcons[tab];
+    return {
+      icon: <Icon />,
+      onClick: () => {
+        enter();
+        showToolsTab(tab);
+      },
+    };
+  };
+  const linked = session.links
+    ? session.links.pulls + session.links.issues
+    : Number(session.pullRequest !== null);
+  const context = contextPercent(session.context);
   return (
     <>
-      <MenuItem icon={<Pencil />} hint={renameKey} disabled={busy} onClick={onRename}>
-        Rename
+      <MenuItem {...place("changes")}>Changes</MenuItem>
+      <MenuItem {...place("files")}>Files</MenuItem>
+      <MenuItem
+        icon={<SquareTerminal />}
+        onClick={() => {
+          enter();
+          openTerminals();
+        }}
+      >
+        Terminal
       </MenuItem>
+      <MenuItem {...place("browser")}>Browser</MenuItem>
+      {places}
+      <MenuSeparator />
+      <MenuItem {...place("pull-request")} icon={<Link />} end={linked || undefined}>
+        Linked PRs and issues
+      </MenuItem>
+      <MenuItem {...place("subagents")}>Subagents</MenuItem>
       {listed ? (
         session.pinnedAt === null ? (
           <MenuItem icon={<Pin />} {...item("pin", () => source.pin(id))}>
@@ -76,6 +119,18 @@ export function RowMenuItems({
           </MenuItem>
         )
       ) : null}
+      <MenuItem icon={<Pencil />} hint={renameKey} disabled={busy} onClick={onRename}>
+        Rename
+      </MenuItem>
+      {session.unread ? (
+        <MenuItem icon={<MailOpen />} {...item("mark as read", () => source.markRead(id))}>
+          Mark as read
+        </MenuItem>
+      ) : (
+        <MenuItem icon={<Mail />} {...item("mark as unread", () => source.markUnread(id))}>
+          Mark as unread
+        </MenuItem>
+      )}
       {section === "sessions" ? (
         <MenuSubmenu label="Snooze" icon={<Clock />} disabled={busy}>
           {snoozeChoices.map((choice) => (
@@ -94,18 +149,6 @@ export function RowMenuItems({
           Wake now
         </MenuItem>
       ) : null}
-      {children}
-      {session.unread ? (
-        <MenuItem icon={<MailOpen />} {...item("mark as read", () => source.markRead(id))}>
-          Mark as read
-        </MenuItem>
-      ) : (
-        <MenuItem icon={<Mail />} {...item("mark as unread", () => source.markUnread(id))}>
-          Mark as unread
-        </MenuItem>
-      )}
-      <WorktreeItems session={session} invoker={invoker} />
-      {section === "needs-you" ? null : <MenuSeparator />}
       {section === "sessions" || section === "snoozed" ? (
         <MenuItem icon={<Archive />} {...item("archive", () => source.archive(id))}>
           Archive
@@ -116,6 +159,28 @@ export function RowMenuItems({
           Unarchive
         </MenuItem>
       ) : null}
+      <MenuSeparator />
+      {children}
+      <WorktreeItems session={session} invoker={invoker} />
+      <MenuItem
+        icon={<Info />}
+        end={
+          session.context &&
+          context !== null && (
+            <span
+              className={cx(contextLevel(session.context) !== "normal" && "text-appr-badge-fg")}
+            >
+              Context {context}%
+            </span>
+          )
+        }
+        onClick={() => {
+          enter();
+          showDetails(id);
+        }}
+      >
+        Details
+      </MenuItem>
     </>
   );
 }

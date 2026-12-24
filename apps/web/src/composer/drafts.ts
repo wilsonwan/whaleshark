@@ -26,7 +26,8 @@ import {
   type SavedDraft,
   type StartedFrom,
 } from "./draft-store";
-import { joinExcerpts, withExcerpts, type Excerpt } from "./excerpts";
+import { joinExcerpts, type Excerpt } from "./excerpts";
+import { unsentPlaces, writeUnsent } from "./unsent-store";
 
 /** The key the New session composer registers under, which no session's id can equal. */
 export const newSessionKey = "";
@@ -84,12 +85,6 @@ export interface Insertion {
   scroll: number;
 }
 
-export interface Outgoing {
-  text: string;
-  excerpts: readonly Excerpt[];
-  chips: readonly Chip[];
-}
-
 interface DraftState {
   excerpts: readonly Excerpt[];
   issue?: { project: string; number: number };
@@ -97,8 +92,6 @@ interface DraftState {
   from?: StartedFrom;
   /** What the worktree of the new session starts from. */
   base?: SavedDraft["base"];
-  /** The messages on their way, which stay saved until the server has them. */
-  outgoing: readonly Outgoing[];
   spans: readonly Span[];
   copied?: Copied;
   dictation?: Bar;
@@ -122,18 +115,9 @@ function reopened(saved: SavedDraft | null): SavedPart {
 
 const joined = (...texts: (string | undefined)[]) => texts.filter(Boolean).join("\n");
 
-function sentText({ outgoing }: DraftState) {
-  return joined(...outgoing.map((message) => withExcerpts(message.excerpts, message.text)));
-}
-
 function toSave(state: DraftState, project: string | undefined) {
-  const { outgoing, issue, from, base } = state;
-  const [first] = outgoing;
-  const lone = outgoing.length === 1 && !state.text && !state.excerpts.length ? first : undefined;
-  const text = lone ? lone.text : joined(sentText(state), state.text);
-  const excerpts = lone ? lone.excerpts : state.excerpts;
-  const chips = [...outgoing.flatMap((message) => message.chips), ...state.chips];
-  const files = chips.flatMap((chip) =>
+  const { text, excerpts, issue, from, base } = state;
+  const files = state.chips.flatMap((chip) =>
     chip.state === "ready"
       ? [{ file: chip.file, since: chip.since ?? 0 }]
       : chip.state === "gone"
@@ -160,7 +144,6 @@ export class Draft {
   #state: DraftState = {
     spans: [],
     excerpts: [],
-    outgoing: [],
     text: "",
     taking: null,
     chips: [],
@@ -248,18 +231,13 @@ export class Draft {
     this.#stored = raw;
     this.#project = saved?.project ?? this.#project;
     const theirs = reopened(saved);
-    const sent = sentText(mine);
-    const waits = !!sent && (theirs.text === sent || theirs.text.startsWith(sent + "\n"));
-    const text = waits ? theirs.text.slice(sent.length + 1) : theirs.text;
     const kept = mine.chips.filter(({ state }) => state === "uploading" || state === "failed");
     const own = new Map(mine.chips.map((chip) => ["id" in chip.file ? chip.file.id : "", chip]));
     this.#state = {
       ...mine,
       ...theirs,
-      text,
       insertion: undefined,
-      spans: editSpans(mine.spans, mine.text, text),
-      outgoing: waits ? mine.outgoing : [],
+      spans: editSpans(mine.spans, mine.text, theirs.text),
       chips: [
         ...theirs.chips.map((chip) => own.get("id" in chip.file ? chip.file.id : "") ?? chip),
         ...kept,
@@ -341,6 +319,15 @@ export function followDrafts() {
 
 export function machineOf(status: ConnectionStatus) {
   return status.source === "server" ? (status.state.machine ?? "") : "local";
+}
+
+export const changeLeftText = "That message is no longer waiting. Your version is in the box.";
+export const unsavedText = "The message was not changed. Your version is in the box.";
+
+/** Puts words after what stands in the box, and says why they are there. */
+export function keepWords(draft: Draft, words: string, failure: string) {
+  const { text } = draft.read();
+  draft.update({ text: [text, words].filter(Boolean).join("\n"), failure });
 }
 
 export function draftFor(session: string, machine: string) {
@@ -440,6 +427,7 @@ export function deleteMachineDrafts(machine: string) {
   for (const draft of drafts.get(machine)?.values() ?? []) draft.detach();
   closeMachineDrafts(machine);
   for (const place of savedOn(machine)) writeDraft(place, null);
+  for (const place of unsentPlaces()) if (place.machine === machine) writeUnsent(place, []);
 }
 
 /** Where the new session written last is, and the project it was for. */

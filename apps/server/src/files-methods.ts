@@ -1,6 +1,7 @@
 import {
   errorCode,
   type FilesFindResult,
+  type FilesLocateResult,
   type FilesListResult,
   type FilesReadResult,
   type FilesSearchResult,
@@ -9,8 +10,9 @@ import {
 } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { Abandoned, FileCall, filesTimeLimitMs, privateDataPath } from "./files-call.ts";
-import { FileListings } from "./files-find.ts";
+import { type FileListing, FileListings } from "./files-find.ts";
 import { bestMatches } from "./files-find-match.ts";
+import { locate } from "./files-locate.ts";
 import { readImageFile, type ImagePage, type ImageStart } from "./images.ts";
 import { listFolder } from "./files-list.ts";
 import { readFile, readHtmlFile } from "./files-read.ts";
@@ -39,6 +41,7 @@ type FilesMethod =
   | "files.read"
   | "files.search"
   | "files.find"
+  | "files.locate"
   | "show_page";
 
 interface CallSettings {
@@ -179,9 +182,26 @@ export class Files {
   }
 
   find(params: ParsedParams<"files.find">): Promise<FilesFindResult> {
+    return this.#withListing("files.find", params.target, ({ paths, complete }) => ({
+      paths: bestMatches(paths, params.query),
+      complete,
+    }));
+  }
+
+  locate(params: ParsedParams<"files.locate">): Promise<FilesLocateResult> {
+    return this.#withListing("files.locate", params.target, ({ paths }, root) => ({
+      paths: locate(paths, params.names, root),
+    }));
+  }
+
+  #withListing<T>(
+    method: "files.find" | "files.locate",
+    target: GitTarget,
+    use: (listing: FileListing, root: string) => T,
+  ): Promise<T> {
     return this.#call(
-      "files.find",
-      params.target,
+      method,
+      target,
       {
         timeLimitMs: filesTimeLimitMs,
         timedOutMessage: "The folder took longer than 10 seconds to list.",
@@ -191,7 +211,7 @@ export class Files {
         const listing = await this.#listings.get(call, (reason) =>
           this.#options.log(`${subject} listed the folder without Git: ${reason}`),
         );
-        return { paths: bestMatches(listing.paths, params.query), complete: listing.complete };
+        return use(listing, call.root.toString());
       },
     );
   }

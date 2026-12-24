@@ -59,6 +59,8 @@ export interface AgentAdapter {
   readonly name: string;
   ownMcpServers?(home: string): Promise<OwnMcpServers>;
   projectMcpFiles?(): readonly string[];
+  /** Whether it starts in a folder that is not trusted, and leaves out what the folder brings. */
+  readonly startsUntrusted?: boolean;
   /**
    * The permission modes it offers, in ladder order, each once, and at least one. `auto` is
    * offered only with `enforcedBy` `agent`. The server refuses to start when an adapter breaks it.
@@ -294,7 +296,8 @@ export interface AdapterSession {
   readonly replacesProcessOnModeChange?: true;
   /**
    * Starts a turn with the user's text and the message's attachments, in the order sent. The
-   * server calls it only when no turn runs, and with attachments only of the kinds the adapter's
+   * server calls it only when it runs no turn, though the agent may have begun one of its own at
+   * that moment, which the adapter then makes part of this turn. It calls it with attachments only of the kinds the adapter's
    * capabilities have.
    */
   startTurn(text: string, attachments: readonly AdapterAttachment[]): void | Promise<void>;
@@ -305,9 +308,15 @@ export interface AdapterSession {
   compact(): void | Promise<void>;
   /**
    * Asks the running turn to end. The adapter reports the turn's end once the agent ended it. It
-   * makes sure that the agent never acts later on a steered message it has not taken.
+   * makes sure that the agent never acts later on a steered message it has not taken, ends what the
+   * agent runs in the background, and starts no turn of the agent's own until the next `startTurn`.
    */
   interrupt(): void;
+  /**
+   * Stops one thing of the last `background` list by its key, and nothing else. Resolves only on
+   * confirmation or failure, never rejects.
+   */
+  stopBackground?(key: string): Promise<SubagentStop>;
   /** For agents with stopSubagent. Resolves only on confirmation or failure, never rejects. */
   stopSubagent?(key: string): Promise<SubagentStop>;
   /** Stops asking the agent for prompt suggestions, and cancels a request for one that runs. */
@@ -376,6 +385,22 @@ export interface AdapterAttachment {
   path: string;
 }
 
+export type BackgroundEnd = "done" | "failed" | "stopped";
+
+/** Something the agent runs beside the conversation, until `end`. */
+export interface BackgroundWork {
+  /** The adapter's own, unique within the adapter session. */
+  key: string;
+  kind: "command" | "subagent" | "other";
+  /** The command, or what the agent calls it: one line of 1 to 200 characters. */
+  text: string;
+  /** In milliseconds since the epoch. */
+  since: number;
+  /** The key of the subagent's item, where it has one. */
+  subagent?: string;
+  end?: { at: number; how: BackgroundEnd };
+}
+
 export type SubagentStop = { outcome: "stopped" } | { outcome: "failed"; text: string };
 
 export type ModeSwitch =
@@ -435,8 +460,21 @@ export type AdapterEvent =
     }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }
-  /** With `untaken`, the agent's process ended before it took the turn, and `exited` follows. */
-  | ({ type: "turn-ended"; usagePending?: true; untaken?: true } & ReportedTurnEnd)
+  /**
+   * The agent began a turn by itself, because of what it ran in the background: `after` is what
+   * ended, where the adapter knows it. The turn ends as every turn does, with `own`.
+   */
+  | { type: "turn-started"; after?: BackgroundWork }
+  /**
+   * With `untaken`, the agent's process ended before it took the turn, and `exited` follows. With
+   * `own`, it ends a turn that began with `turn-started`, and never one of the server's.
+   */
+  | ({ type: "turn-ended"; usagePending?: true; untaken?: true; own?: true } & ReportedTurnEnd)
+  /**
+   * All that the agent runs in the background, the oldest first, and the few that ended last: each
+   * report replaces the one before. It comes in a turn or between turns.
+   */
+  | { type: "background"; works: readonly BackgroundWork[] }
   /**
    * The reference by which the agent can find its conversation again: an opaque string of 1 to
    * 1,024 characters, reported at most once per adapter session, and only once the agent has
@@ -448,8 +486,18 @@ export type AdapterEvent =
    * reference, fails the running turn and closes the adapter session.
    */
   | { type: "conversation-gone" }
-  /** `details` is checked against the protocol's schema. `key` is unique within the session. */
-  | ({ type: "request"; key: string; personOnly?: true; details: ReportedContent } & RequestContext)
+  /**
+   * `details` is checked against the protocol's schema. `key` is unique within the session. With
+   * `background`, something that runs in the background asks: the request outlives the turn, and may
+   * come while none runs.
+   */
+  | ({
+      type: "request";
+      key: string;
+      personOnly?: true;
+      background?: true;
+      details: ReportedContent;
+    } & RequestContext)
   | { type: "request-withdrawn"; key: string }
   /**
    * The agent refused a mode during the session, with a text for people. The server stops

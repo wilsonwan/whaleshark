@@ -89,6 +89,7 @@ internal class MachineClones(private val machine: MachineSessions) {
         last = clones
         seen = seen + clones.filter { it.state is CloneState.Running }.map { it.id }
         finish()
+        machine.bringing.observe()
     }
 
     private fun finish() {
@@ -97,8 +98,9 @@ internal class MachineClones(private val machine: MachineSessions) {
             if (clone.id !in started) continue
             if (machine.link.directory.snapshot.value.project(done.project) == null) continue
             started -= clone.id
-            if (machine.projects.browser?.repositories?.following == clone.id)
-                machine.projects.goTo(done.project)
+            val connection = machine.connection
+            if (connection != null && machine.projects.adder?.finder?.following == clone.id)
+                machine.scope.launch { machine.projects.arrive(connection, done.project) }
             else if (!machine.drafts.writesNew) machine.newSession.startIn(done.project)
         }
     }

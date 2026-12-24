@@ -1,0 +1,377 @@
+package io.github.wilsonwan.whaleshark
+
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedForge
+import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@Config(shadows = [ConversationClock::class])
+class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
+    private val firstRun = appRun
+
+    @After
+    fun sameRun() {
+        appRun = firstRun
+    }
+
+    private fun TestScope.settle() =
+        repeat(8) {
+            testScheduler.advanceTimeBy(200)
+            flush()
+        }
+
+    private fun TestScope.press(name: String) {
+        tap(name)
+        settle()
+    }
+
+    private fun TestScope.openFromMenu(entry: String) {
+        press("session-s1")
+        openFromConversation(entry)
+    }
+
+    private fun TestScope.openFromConversation(entry: String) {
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation")))
+            .performClick()
+        press(entry)
+    }
+
+    /** Leaves nothing of the app but what Android keeps, and shows the app again. */
+    private fun TestScope.endAndReturn() {
+        val end =
+            object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityDestroyed(activity: Activity) {
+                    appRun = "next to $appRun"
+                    app.drafts.work.removeMachine("m")
+                    app.shell.machines.value =
+                        app.shell.machines.value?.map {
+                            it.sessions?.cancel()
+                            val again =
+                                app.createSessions(
+                                    checkNotNull(it.connection),
+                                    MutableStateFlow(it.project.value),
+                                )
+                            again.made = checkNotNull(it.sessions).made
+                            it.copy(sessions = again)
+                        }
+                }
+
+                override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+
+                override fun onActivityStarted(activity: Activity) = Unit
+
+                override fun onActivityResumed(activity: Activity) = Unit
+
+                override fun onActivityPaused(activity: Activity) = Unit
+
+                override fun onActivityStopped(activity: Activity) = Unit
+
+                override fun onActivitySaveInstanceState(activity: Activity, out: Bundle) = Unit
+            }
+        val before = appRun
+        app.registerActivityLifecycleCallbacks(end)
+        compose.activityRule.scenario.recreate()
+        app.unregisterActivityLifecycleCallbacks(end)
+        assertNotEquals(before, appRun)
+        settle()
+    }
+
+    private suspend fun TestScope.longConversation(): FakeMachine {
+        fun row(i: Int) = buildJsonObject {
+            put("kind", "user")
+            put("id", "u$i")
+            put("seq", i)
+            put("rev", i)
+            put("time", 1)
+            put("text", "message $i")
+        }
+        return FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s1"), FakeMachine.session("s2")),
+                mapOf("s1" to (1..240).map(::row), "s2" to (1..60).map(::row)),
+            )
+            .also { openList(it) }
+    }
+
+    private fun shown(text: String) = compose.onNodeWithText(text).assertIsDisplayed()
+
+    private fun top() = compose.onNodeWithText("message 100").getUnclippedBoundsInRoot().top
+
+    private fun TestScope.readFarBack() {
+        val sessions = checkNotNull(app.shell.machines.value?.single()?.sessions)
+        sessions.place = SessionPlace("s1", "u100", 100, 11)
+        settle()
+        shown("message 101")
+    }
+
+    @Test
+    fun theConversationIsWhereItWasRead() = runTest {
+        longConversation()
+        press("session-s1")
+        shown("message 240")
+        readFarBack()
+        val before = top()
+        endAndReturn()
+        assertEquals(before, top())
+        endAndReturn()
+        assertEquals(before, top())
+        press("jump-latest")
+        shown("message 240")
+        endAndReturn()
+        shown("message 240")
+    }
+
+    @Test
+    fun theConversationUnderAPageIsWhereItWasReadToo() = runTest {
+        longConversation()
+        press("session-s1")
+        readFarBack()
+        val before = top()
+        openFromConversation("session-files")
+        endAndReturn()
+        tag("files").assertIsDisplayed()
+        press("back")
+        assertEquals(before, top())
+    }
+
+    @Test
+    fun theFilesPageHasItsFolderAndItsFile() = runTest {
+        val fake = openList()
+        val lines = (1..200).joinToString("") { "row $it\n" }
+        fake.files.read = { fake.files.page(lines) }
+        openFromMenu("session-files")
+        press("entry-0")
+        endAndReturn()
+        tag("file-part-0").assertTextContains("docs")
+        press("file-root")
+        press("entry-2")
+        tag("file-lines").performScrollToIndex(120)
+        settle()
+        endAndReturn()
+        compose.onNode(isHeading() and hasText("alias")).assertExists()
+        tag("line-121").assertIsDisplayed()
+        tag("line-1").assertDoesNotExist()
+        press("back")
+        tag("file-entries").assertIsDisplayed()
+        tag("file-query").performTextInput("row")
+        settle()
+        endAndReturn()
+        tag("file-query").assertTextContains("row")
+    }
+
+    @Test
+    fun aFileThatIsGoneLeadsBackToItsFolder() = runTest {
+        val fake = openList()
+        openFromMenu("session-files")
+        press("entry-2")
+        fake.failNext("files.read", "not_found", "It is gone.")
+        endAndReturn()
+        compose.onNodeWithText("It is gone.").assertExists()
+        press("back")
+        tag("file-entries").assertIsDisplayed()
+    }
+
+    private suspend fun TestScope.changes(lines: Int = 1): FakeMachine {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"), branch = "topic")
+        for (name in listOf("a.kt", "b.kt")) files.diffs["unstaged:$name"] =
+            files.diff(name, (1..lines).map { "$name $it" })
+        val read = ScriptedForge().answer("pullRequests.get", JsonObject(emptyMap()))
+        fake.answers("pullRequests.get") {
+            JsonObject(
+                read + mapOf("pullRequest" to JsonNull, "suggestedBase" to JsonPrimitive("main"))
+            )
+        }
+        fake.answers("forge.account") {
+            buildJsonObject {
+                put("state", "signed-in")
+                put("login", "octo")
+            }
+        }
+        openFromMenu("session-changes")
+        return fake
+    }
+
+    private fun TestScope.awaitLine(words: String) =
+        compose.waitUntil(10_000) {
+            flush()
+            compose.onAllNodes(hasContentDescription(words)).fetchSemanticsNodes().isNotEmpty()
+        }
+
+    @Test
+    fun aCommitHasItsMessageAndItsFiles() = runTest {
+        val fake = changes()
+        press("commit-ways")
+        press("choose-files")
+        press("choose-1")
+        tag("git-message").performTextInput("Add the first")
+        endAndReturn()
+        tag("choose-1").assertIsOff()
+        tag("git-message").assert(hasText("Add the first"))
+        press("back")
+        endAndReturn()
+        openFromConversation("session-changes")
+        tag("git-message").assert(hasText("Add the first"))
+        press("commit-ways")
+        press("commit-only")
+        val staged = fake.params("git.stage").single().getValue("paths").jsonArray
+        assertEquals(listOf("a.kt"), staged.map { it.jsonPrimitive.content })
+    }
+
+    @Test
+    fun filesThatChangedSinceTheChoiceAreNewAndStayOut() = runTest {
+        val fake = changes()
+        val files = fake.files
+        press("commit-ways")
+        press("choose-files")
+        press("choose-1")
+        tag("git-message").performTextInput("Add the first")
+        files.status = files.status(files.changed("a.kt"), files.changed("c.kt"), branch = "topic")
+        endAndReturn()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        compose.onNodeWithText("New since you chose").assertExists()
+        endAndReturn()
+        tag("choose-1").assertIsOff()
+        files.status =
+            files.status(
+                files.changed("a.kt"),
+                files.changed("b.kt"),
+                files.changed("c.kt"),
+                files.untracked("d.kt"),
+                branch = "topic",
+            )
+        endAndReturn()
+        for ((index, chosen) in listOf(true, false, false, false).withIndex()) {
+            tag("changes").performScrollToNode(hasTestTag("choose-$index"))
+            if (chosen) tag("choose-$index").assertIsOn() else tag("choose-$index").assertIsOff()
+        }
+        press("choose-3")
+        tag("choose-3").assertIsOn()
+        press("commit-ways")
+        press("commit-only")
+        val staged = fake.params("git.stage").single().getValue("paths").jsonArray
+        assertEquals(listOf("a.kt", "d.kt"), staged.map { it.jsonPrimitive.content })
+    }
+
+    @Test
+    fun aChoiceOfAllFilesStillTakesNoNewOne() = runTest {
+        val fake = changes()
+        val files = fake.files
+        press("commit-ways")
+        press("choose-files")
+        files.status = files.status(files.changed("a.kt"), files.changed("c.kt"), branch = "topic")
+        endAndReturn()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+    }
+
+    @Test
+    fun theChangesAreWhereTheyWereReadWithTheCommentBeingWritten() = runTest {
+        changes(lines = 60)
+        val words = "Line 40, added: b.kt 40"
+        awaitLine("Line 1, added: a.kt 1")
+        press("change-0")
+        compose.waitUntil(10_000) {
+            flush()
+            app.shell.machines.value?.single()?.sessions?.changes("s1")?.total != null
+        }
+        tag("changes").performScrollToNode(hasContentDescription(words))
+        compose.onNodeWithContentDescription(words).performClick()
+        settle()
+        tag("comment-field").performTextInput("Name it")
+        settle()
+        endAndReturn()
+        awaitLine(words)
+        compose.onNodeWithContentDescription(words).assertIsDisplayed()
+        tag("comment-field").assert(hasText("Name it"))
+        press("comment-add")
+        tag("comments-send").assertTextEquals("Send 1 comment")
+    }
+
+    @Test
+    fun aPullRequestIsStillBeingWritten() = runTest {
+        val fake = changes()
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("changes-page")))
+            .performClick()
+        press("git-publish")
+        tag("pull-title").performTextReplacement("Mine")
+        endAndReturn()
+        tag("pull-form").assertIsDisplayed()
+        tag("pull-title").assert(hasText("Mine"))
+        tag("pull-body").assert(hasText("Keep the cookie."))
+        assertEquals(1, fake.params("pullRequests.generate").size)
+        systemBack()
+        settle()
+        tag("changes-page").assertIsDisplayed()
+    }
+
+    @Test
+    fun theChosenTerminalIsShown() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        val terminals = ScriptedTerminals(fake)
+        terminals.offer()
+        terminals.add("a", "Terminal 1")
+        terminals.add("b", "Terminal 2")
+        openList(fake)
+        openFromMenu("session-terminal")
+        press("terminal-b")
+        endAndReturn()
+        tag("terminal-b").assertIsSelected()
+    }
+
+    @Test
+    fun theBrowserOpensItsPageAgain() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf(PORT_STREAMS, SESSION_PORTS)
+        fake.answers("ports.list") { buildJsonObject { putJsonArray("ports") {} } }
+        openList(fake)
+        openFromMenu("session-browser")
+        tag("browser-address").performTextReplacement("3000/cart?token=abc#top")
+        tag("browser-address").performImeAction()
+        settle()
+        endAndReturn()
+        assertEquals(2, pages.made.size)
+        assertEquals("load http://localhost:3000/cart", pages.made.last().did.first())
+        tag("browser-address").assertTextEquals("localhost:3000/cart")
+        openMenuOf("browser")
+        press("browser-close")
+        endAndReturn()
+        assertEquals(2, pages.made.size)
+    }
+
+    private fun openMenuOf(page: String) {
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag(page)))
+            .performClick()
+    }
+
+    @Test
+    fun aNewNameIsStillBeingWritten() = runTest {
+        openList()
+        press("session-s1")
+        openFromConversation("menu-Rename")
+        tag("session-title").performTextReplacement("Half a na")
+        endAndReturn()
+        tag("session-title").assert(hasText("Half a na"))
+    }
+}

@@ -249,9 +249,10 @@ export class Updates {
       const offer = await feed.check(abort.signal);
       abort.signal.throwIfAborted();
       if (offer && newer(offer.version, version)) {
+        const checked = Date.now();
         this.offer = offer;
-        this.offered(offer, Date.now());
-        store.keepFound({ version: offer.version, checked: Date.now() });
+        this.offered(offer, checked);
+        store.keepFound({ version: offer.version, checked });
       } else {
         this.change({ kind: "idle", checked: Date.now(), result: "current" });
         store.keepFound(undefined);

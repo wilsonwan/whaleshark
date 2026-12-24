@@ -1,0 +1,377 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
+import io.github.wilsonwan.whaleshark.protocol.hideKeys
+import io.github.wilsonwan.whaleshark.protocol.sessionTitle
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.cardCorner
+
+/** A place of a session that its menu opens. */
+internal enum class SessionView(val label: String, val icon: ImageVector, val tag: String) {
+    CHANGES("Changes", LineIcons.fileDiff, "session-changes"),
+    FILES("Files", LineIcons.folder, "session-files"),
+    TERMINAL("Terminal", LineIcons.terminal, "session-terminal"),
+    BROWSER("Browser", LineIcons.globe, "session-browser"),
+    LINKED("Linked PRs and issues", LineIcons.link, "menu-links"),
+}
+
+private val tiles = SessionView.entries - SessionView.LINKED
+
+/** What the menu shows. Everything but the first opens over it and leads back to it. */
+internal enum class MenuStep(val title: String?) {
+    MAIN(null),
+    RENAME("Rename"),
+    SNOOZE("Snooze"),
+    DETAILS("Details"),
+}
+
+/** What only the menu of the open session has. */
+internal class OpenSessionMenu(
+    val controls: ComposerState?,
+    val nextRequest: NextRequest?,
+    /** Null when the session has no subagents. */
+    val subagents: (() -> Unit)?,
+    /** Null where the agent or the server cannot have one. */
+    val sideChat: (() -> Unit)?,
+)
+
+private val menuRow = 54.dp
+private val tileGap = 8.dp
+
+/**
+ * The menu of a session, in the list and in the session itself. The [target] is null while there is
+ * no connection. It [open]s a place after it closed. What opens it at a [step] other than the first
+ * passes that as [start] too, so that going back closes it.
+ */
+@Composable
+internal fun SessionMenu(
+    row: SessionRow,
+    section: Section,
+    name: String,
+    sessions: MachineSessions?,
+    target: RowTarget?,
+    open: (SessionView) -> Unit,
+    step: MenuStep,
+    go: (MenuStep) -> Unit,
+    inside: OpenSessionMenu? = null,
+    start: MenuStep = MenuStep.MAIN,
+    dismiss: () -> Unit,
+) {
+    val original = target?.row ?: row
+    val actions = target?.machine?.rowActions
+    val enabled =
+        target != null &&
+            target.connection === target.machine.connection &&
+            !target.machine.rowActions.busy(row.id)
+    val agent = target?.let { it.machine.agents.agent(it.connection, row.session.agent) }
+    fun submit(action: RowAction, title: String = "", until: Long? = null) {
+        dismiss()
+        if (target != null) actions?.choose(target, action, title, until, inside != null)
+    }
+    Sheet(step.title ?: original.title, dismiss, heading = false) {
+        val back = { if (start == MenuStep.MAIN) go(MenuStep.MAIN) else dismiss() }
+        BackHandler(step != MenuStep.MAIN, back)
+        step.title?.let { SheetHeader(it, LineIcons.arrowLeft, "Back", "menu-back", back) }
+        when (step) {
+            MenuStep.MAIN ->
+                Main(row, section, name, sessions, target, enabled, open, inside, dismiss) {
+                    when (it) {
+                        RowAction.RENAME -> go(MenuStep.RENAME)
+                        RowAction.SNOOZE -> go(MenuStep.SNOOZE)
+                        null -> go(MenuStep.DETAILS)
+                        else -> submit(it)
+                    }
+                }
+            MenuStep.RENAME ->
+                Rename(original.session.title, enabled) { submit(RowAction.RENAME, it) }
+            MenuStep.SNOOZE ->
+                Rows {
+                    val time = rememberTimeWords()
+                    SheetGroup {
+                        for (choice in Snooze.entries) SheetRow(
+                            choice.label(time),
+                            "snooze-${choice.name}",
+                            opens(enabled) { submit(RowAction.SNOOZE, until = choice.until()) },
+                            height = menuRow,
+                        )
+                    }
+                }
+            MenuStep.DETAILS ->
+                SessionDetails(row, name, sessions, agent, inside?.controls, dismiss)
+        }
+    }
+}
+
+/** It [choose]s null for the details. */
+@Composable
+private fun ColumnScope.Main(
+    row: SessionRow,
+    section: Section,
+    name: String,
+    sessions: MachineSessions?,
+    target: RowTarget?,
+    enabled: Boolean,
+    open: (SessionView) -> Unit,
+    inside: OpenSessionMenu?,
+    dismiss: () -> Unit,
+    choose: (RowAction?) -> Unit,
+) {
+    val original = target?.row ?: row
+    val colors = MaterialTheme.colorScheme
+    fun visit(place: SessionView) {
+        dismiss()
+        open(place)
+    }
+    Column(Modifier.padding(horizontal = 24.dp).semantics(mergeDescendants = true) { heading() }) {
+        Text(
+            revealHidden(original.title),
+            inlineContent = marks,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            "${row.project} · ${row.agentName(sessions?.agents)}",
+            Modifier.padding(top = 2.dp),
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+    Rows {
+        if (target == null) {
+            val state = sessions?.link?.state?.collectAsState()?.value
+            offline(name, state.takeIf { it !is MachineState.Connected })?.let {
+                Column(Modifier.padding(horizontal = 10.dp)) { OfflineLine(it) }
+            }
+        }
+        if (sessions != null) Tiles { visit(it) }
+        SheetGroup {
+            inside?.nextRequest?.let { next ->
+                MenuRow(
+                    "Next request",
+                    LineIcons.needsYou,
+                    "next-request",
+                    next.enabled,
+                    aside = { Aside(next.waiting) },
+                ) {
+                    dismiss()
+                    next.open()
+                }
+            }
+            val linked = row.linked
+            val signIn = sessions?.waitsForSignIn(row) == true
+            if (sessions?.links?.supported == true || sessions != null && linked != null)
+                MenuRow(
+                    SessionView.LINKED.label,
+                    SessionView.LINKED.icon,
+                    SessionView.LINKED.tag,
+                    aside =
+                        if (signIn) ({ Aside("Sign in", warns = true) })
+                        else linked?.let { { Aside("${it.pulls + it.issues}") } },
+                ) {
+                    visit(SessionView.LINKED)
+                }
+            inside?.subagents?.let { show ->
+                MenuRow("Subagents", LineIcons.bot, "menu-subagents") {
+                    dismiss()
+                    show()
+                }
+            }
+            for (action in original.session.choices(section)) {
+                if (action == RowAction.ARCHIVE && row.session.running) continue
+                MenuRow(action.label, action.icon, "menu-${action.label}", enabled) {
+                    choose(action)
+                }
+            }
+            inside?.sideChat?.let { show ->
+                MenuRow("Side chat", LineIcons.messagesSquare, "session-side-chat") {
+                    dismiss()
+                    show()
+                }
+            }
+            val agent = target?.let { it.machine.agents.agent(it.connection, row.session.agent) }
+            val usage = row.contextUsage(agent)
+            MenuRow(
+                "Details",
+                LineIcons.info,
+                "menu-Details",
+                aside =
+                    usage?.let {
+                        { Aside("Context ${it.percent}%", "context", warns = it.nearlyFull) }
+                    },
+            ) {
+                choose(null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.Rows(content: @Composable ColumnScope.() -> Unit) =
+    Column(
+        Modifier.weight(1f, fill = false)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = sheetMargin)
+            .padding(top = 16.dp, bottom = 20.dp),
+        Arrangement.spacedBy(14.dp),
+        content = content,
+    )
+
+@Composable
+private fun Tiles(open: (SessionView) -> Unit) {
+    val inOneLine = if (LocalDensity.current.fontScale > LARGE_TEXT) 2 else tiles.size
+    Column(verticalArrangement = Arrangement.spacedBy(tileGap)) {
+        for (line in tiles.chunked(inOneLine)) Row(
+            horizontalArrangement = Arrangement.spacedBy(tileGap)
+        ) {
+            for (place in line) Tile(place, Modifier.weight(1f)) { open(place) }
+        }
+    }
+}
+
+@Composable
+private fun Tile(place: SessionView, modifier: Modifier, open: () -> Unit) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(cardCorner))
+            .clickable(role = Role.Button, onClick = open)
+            .testTag(place.tag)
+            .rowFill()
+            .heightIn(min = 76.dp)
+            .padding(horizontal = 4.dp, vertical = 12.dp),
+        Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        Alignment.CenterHorizontally,
+    ) {
+        Icon(place.icon, contentDescription = null, Modifier.size(iconSize))
+        Text(
+            place.label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@Composable
+private fun MenuRow(
+    label: String,
+    icon: ImageVector,
+    tag: String,
+    enabled: Boolean = true,
+    aside: (@Composable () -> Unit)? = null,
+    choose: () -> Unit,
+) =
+    SheetRow(
+        label,
+        tag,
+        opens(enabled, choose),
+        height = menuRow,
+        icon = {
+            Icon(
+                icon,
+                contentDescription = null,
+                Modifier.size(iconSize),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        aside = aside,
+    )
+
+@Composable
+private fun Aside(text: String, tag: String = "aside", warns: Boolean = false) =
+    Text(
+        text,
+        Modifier.testTag(tag),
+        color =
+            if (warns) LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+
+@Composable
+private fun ColumnScope.Rename(before: String, enabled: Boolean, save: (String) -> Unit) {
+    var title by
+        rememberSaveable(stateSaver = Saver({ hideKeys(it) }, { it })) {
+            mutableStateOf(before.takeIf(::fitsTitleInput).orEmpty())
+        }
+    var oversized by rememberSaveable { mutableStateOf(!fitsTitleInput(before)) }
+    Column(
+        Modifier.weight(1f, fill = false)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(top = 12.dp, bottom = 20.dp),
+        Arrangement.spacedBy(12.dp),
+    ) {
+        OutlinedTextField(
+            title,
+            {
+                oversized = !fitsTitleInput(it)
+                if (!oversized) title = it
+            },
+            label = { Text("Title") },
+            modifier = Modifier.fillMaxWidth().testTag("session-title"),
+            isError = oversized || sessionTitle(title) == null,
+        )
+        if (oversized)
+            Text(
+                "Enter at most 1,000 characters before trimming. The longer title was not accepted."
+            )
+        else if (sessionTitle(title) == null)
+            Text(
+                "Enter 1 to ${ProtocolLimits.MAX_TITLE_LENGTH} characters after trimming, without control characters or invalid Unicode."
+            )
+        Action(
+            "Save",
+            "save-title",
+            enabled = enabled && !oversized && sessionTitle(title) != null,
+            look = Look.FILLED,
+            modifier = Modifier.align(Alignment.End),
+        ) {
+            save(title)
+        }
+    }
+}
+
+/** Shows [place] of [session], which is open now. It gives the page to go to, if there is one. */
+internal fun MachineSessions.visit(session: SessionRow, place: SessionView): String? {
+    when (place) {
+        SessionView.CHANGES,
+        SessionView.FILES -> {
+            filesShowChanges = place == SessionView.CHANGES
+            return FILES
+        }
+        SessionView.TERMINAL -> return TERMINAL
+        SessionView.BROWSER -> return BROWSER
+        SessionView.LINKED -> links.openAll(session)
+    }
+    return null
+}

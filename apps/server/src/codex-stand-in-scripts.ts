@@ -33,6 +33,8 @@ export interface StandInPlayer {
   writeLine(line: string): Promise<void>;
   notify(method: string, params: Fields): Promise<void>;
   itemId(): string;
+  /** Keeps a command running after the turn, until `ms` passed or the client ends it. */
+  leave(command: string, ms: number, end: (status: string) => Promise<void>): string;
   childThread(id: string, parent?: string): Fields;
   turnObject(
     status: "inProgress" | "completed" | "interrupted" | "failed",
@@ -60,7 +62,6 @@ export const startModes = [
   "mcp-clash",
   "hang-models",
   "fail-models",
-  "hang-steer",
   "live-model",
   "refuse-model",
   "reject-compact",
@@ -70,7 +71,6 @@ export const startModes = [
   "early-compact",
   "hang-compact",
   "startup",
-  "thread-error",
   "other-policy",
   "other-sandbox",
   "mode-refused",
@@ -90,7 +90,6 @@ const limitResetSeconds = 1_765_453_200;
 export const standInModel = "codex-stand-in";
 
 export const startupError = "The stand-in cannot start: its configuration is invalid";
-export const threadError = "The stand-in cannot open a thread";
 export const turnRefusedText = "The stand-in refuses this turn";
 export const notInitializedText = "Not initialized";
 
@@ -113,6 +112,8 @@ export const defaultText = [
 ];
 
 export const closingText = "All done: every kind of item is in the timeline.";
+
+export const backgroundText = "It runs in the background.";
 
 export const commandText = "pnpm test";
 export const commandPieces = ["✓ 10 tests passed\n", "warning: one test was slow\n"];
@@ -311,6 +312,19 @@ async function say(
     for (const piece of pieces) await agentDelta(player, id, piece);
   }
   await item(player, "completed", agentMessage(id, pieces.join("")));
+}
+
+async function leave(player: StandInPlayer, command: string, ms = 600_000): Promise<void> {
+  const id = player.itemId();
+  const body = (finish?: Parameters<typeof commandItem>[3]) => ({
+    ...commandItem(player, id, `/bin/bash -lc '${command}'`, finish),
+    processId,
+    source: "unifiedExecStartup",
+  });
+  const processId = player.leave(command, ms, (status) =>
+    item(player, "completed", body({ status, output: null, exitCode: null })),
+  );
+  await item(player, "started", body());
 }
 
 async function think(player: StandInPlayer, streamed: boolean): Promise<void> {
@@ -1429,6 +1443,27 @@ export const standInScripts: Record<string, StandInScript> = {
       `experimental: ${String(player.client.experimental)}`,
     ];
     await playOne(player, "env", [lines.join("\n")]);
+  },
+
+  async background(player) {
+    await begin(player, "background");
+    await leave(player, "pnpm dev");
+    await leave(player, "pnpm test --watch");
+    await say(player, [backgroundText], true);
+    await finish(player);
+  },
+
+  async "background-short"(player) {
+    await begin(player, "background-short");
+    await leave(player, "sleep 1", 1000);
+    await say(player, [backgroundText], true);
+    await finish(player);
+  },
+
+  async "background-stop"(player) {
+    await begin(player, "background-stop");
+    await leave(player, "pnpm dev");
+    await player.sleep(600_000);
   },
 
   async history(player) {
