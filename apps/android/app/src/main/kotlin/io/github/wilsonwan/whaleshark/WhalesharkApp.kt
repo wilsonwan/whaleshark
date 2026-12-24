@@ -541,6 +541,11 @@ internal class Shell(
 
     suspend fun knock(user: String, pins: Map<Address, HostKey>) = engine.knock(user, pins)
 
+    fun hubLeadsTo(computer: String) = engine.hubWays.leadsTo(computer)
+
+    suspend fun knockThroughHub(computer: ListedComputer, pin: Pair<Address, HostKey>) =
+        engine.knockThroughHub(computer.id, computer.user, pin)
+
     /** Saves [computer] of the list with [pins] for its addresses, and connects to it. */
     suspend fun takeIn(computer: ListedComputer, pins: Map<Address, HostKey>): JoinResult =
         withContext(NonCancellable + Dispatchers.Main.immediate) {

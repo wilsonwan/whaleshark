@@ -6,10 +6,27 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Where SSH to a computer goes. On the one that is [throughHub] nobody is asked about a host key,
+ * and a computer that was not reached is [AttachResult.Unreachable] however it failed. Once
+ * [awaitHub] returns, the address has only [AttachLimits.connectBeforeHub] to answer.
+ */
+internal class Road(
+    val client: SshClient,
+    val throughHub: Boolean = false,
+    val awaitHub: (suspend () -> Unit)? = null,
+)
 
 /**
  * Reaches the server of a machine through its `attach` command over SSH, one attempt to one address
@@ -27,7 +44,7 @@ class Attacher(
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
     private val oneAtATime = Mutex()
-    private val lettingIn = LettingPhoneIn(client, keys, limits)
+    private val direct = Road(client)
 
     /** Calls [PersonPrompts] only with [person]. Cancelling closes what it opened. */
     suspend fun attachTo(entry: MachineEntry, address: Address, person: Boolean): AttachResult =
@@ -38,11 +55,12 @@ class Attacher(
         address: Address,
         person: Boolean,
         name: () -> String = { entry.name },
+        road: Road = direct,
     ): Attachment = oneAtATime.withLock {
-        when (val login = signIn(entry, address, person)) {
+        when (val login = signIn(entry, address, person, road = road)) {
             is Login.Refused -> Attachment(login.failure)
             is Login.Ready -> {
-                val attempt = Attempt(entry, address, person)
+                val attempt = Attempt(entry, address, person, road)
                 val result = attempt.attach(login.connection, name)
                 attempt.note(result.classification())
                 Attachment(result, login.key)
@@ -55,8 +73,9 @@ class Attacher(
         address: Address,
         person: Boolean,
         required: HostKey? = null,
+        road: Road = direct,
     ): Login {
-        val attempt = Attempt(entry, address, person)
+        val attempt = Attempt(entry, address, person, road)
         attempt.note(if (person) "connecting for the person" else "connecting")
         val login =
             try {
@@ -72,9 +91,13 @@ class Attacher(
         private val entry: MachineEntry,
         private val address: Address,
         private val person: Boolean,
+        private val road: Road,
     ) {
+        private val lettingIn = LettingPhoneIn(road.client, keys, limits)
+
         fun note(what: String) {
-            log.note(appVersion, entry, address, what)
+            val way = if (road.throughHub) "through the hub, " else ""
+            log.note(appVersion, entry, address, way + what)
         }
 
         suspend fun run(required: HostKey?): Login {
@@ -153,7 +176,7 @@ class Attacher(
         }
 
         private suspend fun trusts(offered: HostKey): Boolean {
-            if (!person) return false
+            if (!person || road.throughHub) return false
             val question =
                 HostKeyQuestion(entry.id, entry.name, address, offered.type, offered.fingerprint)
             return withTimeoutOrNull(limits.hostKeyAnswer) { prompts.trustHostKey(question) } ==
@@ -169,18 +192,20 @@ class Attacher(
             val settled =
                 try {
                     withTimeoutOrNull(limits.connect) {
-                        client
-                            .connect(address, stored?.type) { offered ->
-                                exchanged = offered
-                                offered == stored
-                            }
-                            .also { result = it }
+                        beforeHub {
+                            road.client
+                                .connect(address, stored?.type) { offered ->
+                                    exchanged = offered
+                                    offered == stored
+                                }
+                                .also { result = it }
+                        }
                     }
                 } catch (e: CancellationException) {
                     closeLate(result)
                     throw e
                 } catch (_: Exception) {
-                    return failed("The SSH connection to $address failed.")
+                    return broken()
                 }
             if (settled == null) closeLate(result)
             return when (settled) {
@@ -189,7 +214,7 @@ class Attacher(
                     val key = exchanged
                     if (key == null || key != stored) {
                         withContext(NonCancellable) { settled.connection.close() }
-                        failed("The SSH connection to $address failed.")
+                        broken()
                     } else Opened.Connected(settled.connection, key)
                 }
                 SshConnectResult.HostKeyRefused -> refusedHostKey(stored, exchanged)
@@ -202,9 +227,31 @@ class Attacher(
                     )
                 SshConnectResult.NoCommonAlgorithm ->
                     failed("$address offers no SSH algorithm this app supports.")
-                SshConnectResult.Failed -> failed("The SSH connection to $address failed.")
+                SshConnectResult.Failed -> broken()
             }
         }
+
+        /** Null when [connect] took so long that the hub is tried instead. */
+        private suspend fun beforeHub(connect: suspend () -> SshConnectResult): SshConnectResult? {
+            val awaitHub = road.awaitHub ?: return connect()
+            return coroutineScope {
+                val connecting = async { connect() }
+                val hub = launch {
+                    delay(limits.connectBeforeHub)
+                    awaitHub()
+                }
+                select<SshConnectResult?> {
+                        connecting.onAwait { it }
+                        hub.onJoin { null }
+                    }
+                    .also { coroutineContext.cancelChildren() }
+            }
+        }
+
+        private fun broken() =
+            if (road.throughHub)
+                Opened.Failed(AttachResult.Unreachable(address, UnreachableKind.Unreachable))
+            else failed("The SSH connection to $address failed.")
 
         private suspend fun closeLate(result: SshConnectResult?) {
             if (result is SshConnectResult.Connected)
@@ -348,7 +395,7 @@ internal fun pinMismatch(address: Address, expected: HostKey, actual: HostKey?) 
 /** A server without the `attach` command fails its start with this status. */
 private const val OLD_SERVER_EXIT_STATUS = 2
 
-private fun AttachResult.classification(): String =
+internal fun AttachResult.classification(): String =
     when (this) {
         is AttachResult.Attached -> "attached"
         is AttachResult.NeedsPerson -> "needs the person: ${reason.classification()}"

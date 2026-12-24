@@ -6,6 +6,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.saved.SettingsStorage
 import io.github.wilsonwan.whaleshark.saved.SharedSettings
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -28,8 +29,9 @@ internal class MemoryStorage(val texts: MutableMap<String, String> = linkedMapOf
 internal suspend fun choice(
     storage: MemoryStorage = MemoryStorage(),
     shared: MemoryStorage = MemoryStorage(),
+    scope: CoroutineScope? = null,
 ): Pair<HubChoice, SharedSettings> {
-    val settings = SharedSettings(shared, null).also { it.load() }
+    val settings = SharedSettings(shared, scope).also { it.load() }
     return HubChoice(storage, settings).also { it.load() } to settings
 }
 

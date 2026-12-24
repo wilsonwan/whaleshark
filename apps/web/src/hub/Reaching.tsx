@@ -1,10 +1,12 @@
+import { useState } from "react";
 import { useMachines } from "../machines";
 import { SettingsGroup, SettingsRow } from "../settings";
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
 import type { HubComputers, HubPicture } from "./computers";
 import { useChosenHub } from "./context";
-import { reachedPlaces, type ReachedPlace } from "./words";
+import { EndsWay } from "./EndsWay";
+import { endsWay, reachedPlaces, throughHub, type ReachedPlace } from "./words";
 
 const name = "Reach my computers through the hub";
 
@@ -18,12 +20,15 @@ export function Reaching({
   computer: string;
   picture: HubPicture;
 }) {
-  useMachines();
+  const { machines } = useMachines();
+  const [ending, setEnding] = useState<{ title: string; text: string; end: () => void }>();
   const { reach } = useChosenHub(hub);
   const isOld = picture.states.has(computer) && !picture.withReach.has(computer);
   const places = reach.isUsed
     ? reachedPlaces(computer, hub.known(), picture, reach.leftOut)
     : undefined;
+  const endOnce = (title: string, text: string | undefined, end: () => void) =>
+    text === undefined ? end() : setEnding({ title, text, end });
   return (
     <SettingsGroup title="When a computer cannot be reached directly">
       <SettingsRow
@@ -38,7 +43,13 @@ export function Reaching({
             aria-labelledby={id}
             checked={reach.isOn}
             disabled={isOld && !reach.isOn}
-            onCheckedChange={(isOn) => hub.letReach(isOn)}
+            onCheckedChange={(isOn) =>
+              isOn
+                ? hub.letReach(true)
+                : endOnce("Switch this off?", endsWay(throughHub(machines)), () =>
+                    hub.letReach(false),
+                  )
+            }
           />
         )}
       />
@@ -54,9 +65,26 @@ export function Reaching({
         <PlaceRow
           key={place.computer}
           place={place}
-          onChange={(isOn) => hub.leaveOut(place.computer, !isOn)}
+          onChange={(isOn) =>
+            isOn
+              ? hub.leaveOut(place.computer, false)
+              : endOnce(
+                  `Leave out ${place.name}?`,
+                  endsWay(throughHub(machines, place.computer)),
+                  () => hub.leaveOut(place.computer, true),
+                )
+          }
         />
       ))}
+      {ending ? (
+        <EndsWay
+          title={ending.title}
+          text={ending.text}
+          action="Switch off"
+          onConfirm={ending.end}
+          onClose={() => setEnding(undefined)}
+        />
+      ) : null}
     </SettingsGroup>
   );
 }

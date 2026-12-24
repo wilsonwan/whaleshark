@@ -91,10 +91,24 @@ internal class HubOwner(
         scope.launch {
             shell.machines.filterNotNull().collect {
                 computers.update(own(it))
+                useWay()
                 refresh()
             }
         }
-        scope.launch { computers.picture.collect { refresh() } }
+        scope.launch {
+            computers.picture.collect {
+                useWay()
+                refresh()
+            }
+        }
+    }
+
+    private fun useWay() {
+        val servers =
+            shell.machines.value.orEmpty().mapNotNull { machine ->
+                machine.serverId?.let { machine.entry.id to it }
+            }
+        app.machines.hubWays.use(computers.picture.value.way, servers.toMap())
     }
 
     private fun own(machines: List<Machine>) = machines.mapNotNull { machine ->

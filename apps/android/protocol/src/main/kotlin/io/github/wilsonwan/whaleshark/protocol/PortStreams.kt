@@ -25,10 +25,8 @@ private const val OPENED = "ok"
 private const val SHARED_BYTES =
     ProtocolLimits.MAX_STREAM_OUTPUT -
         ProtocolLimits.MAX_FORWARD_STREAMS * ProtocolLimits.RESERVED_STREAM_BYTES
-/** What was read and is not yet returned to the server while more waits to be read. */
-private const val RETURNED_AT_ONCE = ProtocolLimits.STREAM_WINDOW / 4
 
-/** The server's [code] for a port it did not connect to. */
+/** The server's [code] for a port or a computer it did not connect to. */
 class PortRefusedException(val code: String) : IOException("The port was refused: $code") {
     companion object {
         const val CONNECT_FAILED = "connect_failed"
@@ -104,7 +102,7 @@ internal fun readStreamFrame(kind: Int, body: ByteArray): StreamFrame? {
             "result" -> StreamFrame.Result(stream, fields.string("code"))
             "credit" -> {
                 val bytes = fields.count("bytes")
-                if (bytes in 1..ProtocolLimits.STREAM_WINDOW)
+                if (bytes in 1..ProtocolLimits.COMPUTER_STREAM_WINDOW)
                     StreamFrame.Credit(stream, bytes.toInt())
                 else StreamFrame.Reset(stream, told = false)
             }
@@ -140,17 +138,32 @@ class PortStreams(
      */
     suspend fun open(session: String, port: Int): PortStream {
         require(port in 1..65535)
+        return open("open", isWide = false) {
+            put("session", entityId(session))
+            put("port", port)
+        }
+    }
+
+    /**
+     * Leads to the SSH server of [computer], for which this connection has to be one to its hub
+     * that announced [Hub.REACH]. Throws as [open] does.
+     */
+    suspend fun openComputer(computer: String): PortStream =
+        open("open-computer", isWide = true) { put("computer", computer) }
+
+    private suspend fun open(
+        type: String,
+        isWide: Boolean,
+        to: JsonObjectBuilder.() -> Unit,
+    ): PortStream {
         val stream =
             synchronized(lock) {
                 if (closed) throw PortClosedException()
-                if (streams.size >= ProtocolLimits.MAX_FORWARD_STREAMS)
+                if (!isWide && ports().size >= ProtocolLimits.MAX_FORWARD_STREAMS)
                     throw PortRefusedException(PortRefusedException.LIMIT_REACHED)
-                Stream(++last).also {
+                Stream(++last, isWide).also {
                     streams[it.id] = it
-                    control("open", it.id) {
-                        put("session", entityId(session))
-                        put("port", port)
-                    }
+                    control(type, it.id, to)
                 }
             }
         try {
@@ -162,6 +175,8 @@ class PortStreams(
             throw e
         }
     }
+
+    private fun ports() = streams.values.filterNot { it.isWide }
 
     private fun control(
         type: String,
@@ -192,16 +207,18 @@ class PortStreams(
 
     /** What the stream may send now. The server cuts a stream that sends more. */
     private fun sendable(stream: Stream): Int {
+        val frame = ProtocolLimits.MAX_STREAM_DATA_BODY - NUMBER_LENGTH
+        val left = stream.window - stream.sent
+        if (stream.isWide) return minOf(left, frame)
         val reserved = ProtocolLimits.RESERVED_STREAM_BYTES
-        val shared = SHARED_BYTES - streams.values.sumOf { maxOf(0, it.sent - reserved) }
-        return minOf(
-            ProtocolLimits.STREAM_WINDOW - stream.sent,
-            shared + maxOf(0, reserved - stream.sent),
-            ProtocolLimits.MAX_STREAM_DATA_BODY - NUMBER_LENGTH,
-        )
+        val shared = SHARED_BYTES - ports().sumOf { maxOf(0, it.sent - reserved) }
+        return minOf(left, shared + maxOf(0, reserved - stream.sent), frame)
     }
 
-    private inner class Stream(val id: Long) : PortStream {
+    /** One that [isWide] leads to a computer. */
+    private inner class Stream(val id: Long, val isWide: Boolean) : PortStream {
+        val window =
+            if (isWide) ProtocolLimits.COMPUTER_STREAM_WINDOW else ProtocolLimits.STREAM_WINDOW
         val opened = CompletableDeferred<String>()
         var sent = 0
         private var held = 0
@@ -237,7 +254,7 @@ class PortStreams(
                 }
                 is StreamFrame.Data -> {
                     held += frame.bytes.size
-                    if (!isOpen || endReceived || held > ProtocolLimits.STREAM_WINDOW) return false
+                    if (!isOpen || endReceived || held > window) return false
                     incoming.trySend(frame.bytes)
                 }
             }
@@ -262,7 +279,7 @@ class PortStreams(
 
         override suspend fun read(): ByteArray? {
             synchronized(lock) {
-                if (taken > 0 && !stopped && (taken == held || taken >= RETURNED_AT_ONCE)) {
+                if (taken > 0 && !stopped && (taken == held || taken >= window / 4)) {
                     val bytes = taken
                     control("credit", id) { put("bytes", bytes) }
                     held -= taken

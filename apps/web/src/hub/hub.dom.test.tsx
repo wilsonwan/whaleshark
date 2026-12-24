@@ -141,6 +141,60 @@ test("one switch reaches the computers through the hub, and one of them can be l
   expect(screen.queryByRole("dialog", { name: /sure|Reach/ })).toBeNull();
 });
 
+test("asks once before it ends a connection that this app has through the hub", async () => {
+  const { user, page, computers, list } = await openHub(["Shelf", "Desk", "Lamp"]);
+  await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  const reach = page.getByRole("switch", { name: "Reach my computers through the hub" });
+  await user.click(reach);
+  await page.findByRole("switch", { name: "Desk" });
+  await act(async () => {
+    computers[1]!.connectThroughHub();
+    list();
+  });
+  const asked = async (name: string) => within(await screen.findByRole("dialog", { name }));
+  const isOn = (name: string) =>
+    page.getByRole("switch", { name }).getAttribute("aria-checked") === "true";
+
+  await user.click(page.getByRole("switch", { name: "Lamp" }));
+  expect(isOn("Lamp")).toBe(false);
+  expect(screen.queryByRole("dialog", { name: "Leave out Lamp?" })).toBeNull();
+  await user.click(page.getByRole("switch", { name: "Desk" }));
+  const one = await asked("Leave out Desk?");
+  expect(
+    one.getByText(
+      "You are connected to Desk through the hub. This ends that connection, and you can switch it on again only when this app reaches Desk directly.",
+    ),
+  ).toBeTruthy();
+  await user.click(one.getByRole("button", { name: "Cancel" }));
+  expect(isOn("Desk")).toBe(true);
+
+  await act(async () => {
+    computers[2]!.connectThroughHub();
+    list();
+  });
+  await user.click(page.getByRole("button", { name: "Choose another computer" }));
+  await user.click(page.getByRole("button", { name: "Choose Lamp" }));
+  const other = await asked("Choose Lamp as the hub?");
+  expect(other.getByText(/^You are connected to Desk and Lamp through the hub\./)).toBeTruthy();
+  await user.click(other.getByRole("button", { name: "Cancel" }));
+  expect(computers[0]!.hub().hub).toBe(idOf(1));
+
+  await user.click(page.getByRole("button", { name: "Turn off the hub" }));
+  const off = await asked("Turn off the hub on all your devices?");
+  expect(off.getByText(/only when this app reaches Desk and Lamp directly\.$/)).toBeTruthy();
+  await user.click(off.getByRole("button", { name: "Cancel" }));
+
+  await user.click(reach);
+  const all = await asked("Switch this off?");
+  expect(
+    all.getByText(/This ends those connections, and you can switch it on again only when/),
+  ).toBeTruthy();
+  expect(reach.getAttribute("aria-checked")).toBe("true");
+  await user.click(all.getByRole("button", { name: "Switch off" }));
+  expect(isOn("Reach my computers through the hub")).toBe(false);
+  expect(page.queryByRole("switch", { name: "Desk" })).toBeNull();
+});
+
 test("asks before it uses a way that another device switched on", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
   await act(async () => {

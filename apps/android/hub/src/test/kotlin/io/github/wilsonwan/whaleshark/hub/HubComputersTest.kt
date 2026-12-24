@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.hub
 
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.HubRoute
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubMcp
@@ -30,9 +31,12 @@ private class Computer(scope: CoroutineScope, val id: String, val name: String) 
     var admission =
         """{"state":"admitted","user":"sam","addresses":[{"address":"10.0.0.9","port":22}]}"""
     var known = true
+    var leadsTo: List<String>? = null
+    var reachHere: Boolean? = null
 
     init {
-        fake.features = listOf(Hub.FEATURE)
+        fake.features = listOf(Hub.FEATURE, Hub.REACH)
+        fake.answers("hub.reach") { json("{}") }
         fake.answers("hub.subscribe") { state() }
         fake.answers("hub.key") { json("""{"key":"$KEY"}""") }
         fake.answers("hub.admit") { json(admission) }
@@ -50,6 +54,10 @@ private class Computer(scope: CoroutineScope, val id: String, val name: String) 
             add(""""hub":${hub?.let { "\"$it\"" }}""")
             link?.let { add(""""link":{"key":"$KEY","state":"$it"}""") }
             if (hub == id) add(""""members":[${members.joinToString(transform = ::row)}]""")
+            leadsTo?.let { ids ->
+                add(""""reach":{"on":true,"computers":[${ids.joinToString { "\"$it\"" }}]}""")
+            }
+            reachHere?.let { add(""""reachHere":{"on":$it,"state":"off"}""") }
             add(""""removed":[${removed.joinToString(transform = ::gone)}]""")
         }
         return json("{${parts.joinToString()}}")
@@ -307,5 +315,84 @@ class HubComputersTest {
         home.kiln.fake.drop()
         testScheduler.runCurrent()
         assertEquals(emptySet<String>(), home.computers.picture.value.withMcp)
+    }
+
+    @Test
+    fun oneSwitchTurnsTheWayThroughTheHubOnWhereverTheSettingsArrived() = runTest {
+        val (choice, shared) = choice(scope = backgroundScope)
+        val home = Home(this, choice)
+        val on = json("""{"hub":"$KILN","on":true}""")
+        val off = json("""{"hub":"$KILN","on":false}""")
+        for (one in home.all) one.reachHere = false
+        home.kiln.reachHere = null
+        for (one in listOf(home.kiln, home.lamp)) {
+            one.fake.keepsSettings()
+            one.fake.connect()
+        }
+        home.update()
+        testScheduler.runCurrent()
+        home.computers.choose(KILN)
+        home.kiln.leadsTo = listOf()
+        home.hears(KILN)
+        testScheduler.runCurrent()
+        assertEquals("off until switched on", 0, home.lamp.calls("hub.reach").size)
+        assertNull(home.computers.picture.value.way)
+        home.computers.letReach(true)
+        testScheduler.runCurrent()
+        assertEquals("not before it has the settings", 0, home.lamp.calls("hub.reach").size)
+        for (one in home.all) shared.follow("at-${one.id}", one.fake)
+        testScheduler.runCurrent()
+        assertEquals(listOf(on), home.lamp.calls("hub.reach"))
+        assertEquals("it is on there", 0, home.kiln.calls("hub.reach").size)
+        repeat(2) { home.lamp.tell() }
+        testScheduler.runCurrent()
+        assertEquals("once for a connection", 1, home.lamp.calls("hub.reach").size)
+        home.desk.fake.keepsSettings()
+        home.desk.fake.connect()
+        testScheduler.runCurrent()
+        assertEquals("one that connects later follows", listOf(on), home.desk.calls("hub.reach"))
+        home.kiln.leadsTo = listOf(LAMP, DESK)
+        home.kiln.tell()
+        testScheduler.runCurrent()
+        assertEquals(
+            HubRoute("at-$KILN", setOf(LAMP, DESK), setOf(KILN)),
+            home.computers.picture.value.way,
+        )
+        home.computers.leaveOut(LAMP, out = true)
+        testScheduler.runCurrent()
+        assertEquals(listOf(on, off), home.lamp.calls("hub.reach"))
+        assertEquals(
+            HubRoute("at-$KILN", setOf(DESK), setOf(KILN, LAMP)),
+            home.computers.picture.value.way,
+        )
+        home.kiln.fake.drop()
+        testScheduler.runCurrent()
+        assertEquals(emptySet<String>(), home.computers.picture.value.way?.computers)
+        home.computers.letReach(false)
+        testScheduler.runCurrent()
+        assertNull(home.computers.picture.value.way)
+        assertEquals(off, home.desk.calls("hub.reach").last())
+    }
+
+    @Test
+    fun theSwitchOfAnotherDeviceDoesNothingHere() = runTest {
+        val (choice, shared) = choice(scope = backgroundScope)
+        val home = Home(this, choice)
+        home.lamp.reachHere = false
+        for (one in home.all) {
+            one.fake.keepsSettings()
+            one.fake.connect()
+            shared.follow("at-${one.id}", one.fake)
+        }
+        home.update()
+        testScheduler.runCurrent()
+        home.computers.choose(KILN)
+        shared[Settings.hubReach] = true
+        home.kiln.leadsTo = listOf(LAMP)
+        home.hears(KILN)
+        testScheduler.runCurrent()
+        assertTrue(choice.state.value.reach.on)
+        assertNull(home.computers.picture.value.way)
+        for (one in home.all) assertEquals(0, one.calls("hub.reach").size)
     }
 }

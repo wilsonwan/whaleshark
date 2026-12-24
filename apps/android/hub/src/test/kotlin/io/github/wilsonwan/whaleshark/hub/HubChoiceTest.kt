@@ -53,6 +53,33 @@ class HubChoiceTest {
     }
 
     @Test
+    fun reachingThroughTheHubIsUsedOnlyOnceItIsWantedOnThisPhone() = runTest {
+        val storage = MemoryStorage()
+        val kept = MemoryStorage()
+        val (choice, shared) = choice(storage, kept)
+        choice.choose(KILN)
+        shared[Settings.hubReach] = true
+        assertEquals(Reach(on = true), choice.state.value.reach)
+        choice.letReach(true)
+        choice.leaveOut(LAMP, out = true)
+        val reach = Reach(on = true, used = true, leftOut = setOf(LAMP))
+        assertEquals(reach, choice(storage, kept).first.state.value.reach)
+        choice.choose(DESK)
+        assertEquals("it goes along to the next hub", reach, choice.state.value.reach)
+        shared[Settings.hub] = KILN
+        assertFalse("not to one from elsewhere", choice.state.value.reach.used)
+        choice.confirm()
+        assertTrue(choice.state.value.reach.used)
+        shared[Settings.hubReach] = false
+        shared[Settings.hubReach] = true
+        assertFalse("another device's off ends it here", choice.state.value.reach.used)
+        choice.letReach(true)
+        choice.choose(null)
+        assertFalse(shared[Settings.hubReach])
+        assertEquals(Reach(leftOut = setOf(LAMP)), choice.state.value.reach)
+    }
+
+    @Test
     fun nothingIsLeftToCleanUpOnceTheEarlierHubIsTheHubAgain() = runTest {
         val (choice, shared) = choice()
         choice.choose(KILN)

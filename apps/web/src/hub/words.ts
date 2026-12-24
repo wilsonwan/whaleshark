@@ -107,6 +107,30 @@ export function reachedPlaces(
     .sort(byName);
 }
 
+/** The names of the computers that this app is connected to through the hub now. */
+export function throughHub(machines: readonly MachineSummary[], computer?: string): string[] {
+  return machines
+    .filter(
+      ({ serverId, state }) =>
+        state.state === "connected" &&
+        state.throughHub === true &&
+        (computer === undefined || serverId === computer),
+    )
+    .map(({ name }) => name);
+}
+
+/** What ending the way to the computers `names` does, or undefined when nothing uses it. */
+export function endsWay(
+  names: readonly string[],
+  again = "switch it on again",
+): string | undefined {
+  if (!names.length) return undefined;
+  const all =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  const ended = names.length === 1 ? "that connection" : "those connections";
+  return `You are connected to ${all} through the hub. This ends ${ended}, and you can ${again} only when this app reaches ${all} directly.`;
+}
+
 function reaching(
   computer: string,
   hub: HubState | undefined,

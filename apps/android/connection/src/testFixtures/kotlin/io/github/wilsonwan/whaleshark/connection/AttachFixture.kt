@@ -81,7 +81,11 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
     fun attacher(limits: AttachLimits = AttachLimits(), client: SshClient = SshlibClient()) =
         Attacher(scope, client, keys, knownHosts, prompts, log, APP_VERSION, limits)
 
-    fun parts(limits: AttachLimits = AttachLimits(), client: SshClient = SshlibClient()) =
+    fun parts(
+        limits: AttachLimits = AttachLimits(),
+        client: SshClient = SshlibClient(),
+        hubWays: HubWays = HubWays(),
+    ) =
         ConnectionParts(
             client,
             keys,
@@ -92,6 +96,7 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
             APP_VERSION,
             limits,
             random = shortestWaits,
+            hubWays = hubWays,
         )
 
     fun pin(server: TestSshServer) {

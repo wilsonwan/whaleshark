@@ -70,6 +70,7 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
         private set
 
     val keys = fixture.keys
+    val hubWays = HubWays()
     private val parts =
         ConnectionParts(
             client = { _, _, _ -> error("The test attaches") },
@@ -82,6 +83,7 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
             phoneName = "Pixel 11",
             now = { NOW },
             random = { shortening },
+            hubWays = hubWays,
         )
 
     fun machine(vararg addresses: Address = arrayOf(HOME)) =

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.hub
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.ConnectionEndedException
 import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.HubRoute
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.connection.cutMessage
@@ -56,8 +57,12 @@ data class HubPicture(
     val old: Set<String> = emptySet(),
     /** The connected computers that can use MCP servers of a hub, and run them as the hub. */
     val withMcp: Set<String> = emptySet(),
+    /** The connected computers that can be reached through a hub, and lead there as the hub. */
+    val withReach: Set<String> = emptySet(),
     val joining: Set<String> = emptySet(),
     val problems: Map<String, JoinProblem> = emptyMap(),
+    /** Where the hub leads this phone, or null while it does not. */
+    val way: HubRoute? = null,
 )
 
 /**
@@ -74,8 +79,12 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
     /** The two connections that each computer was last joined over. */
     private val tried = mutableMapOf<String, Pair<MachineState, MachineState>>()
 
+    /** The connection over which each computer was last asked to be reached through the hub. */
+    private val askedToReach = mutableMapOf<String, MachineState>()
+
     init {
         scope.launch { choice.state.drop(1).collect { look() } }
+        scope.launch { choice.inStep.drop(1).collect { look() } }
     }
 
     fun update(own: List<OwnComputer>) {
@@ -102,9 +111,20 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
                 talking().mapValues { checkNotNull(it.value.state) },
                 open.values.filter { it.old }.mapNotNull { it.own.computer }.toSet(),
                 open.values.filter { it.hasMcp }.mapNotNull { it.own.computer }.toSet(),
+                open.values.filter { it.hasReach }.mapNotNull { it.own.computer }.toSet(),
                 joining,
                 problems,
+                way(),
             )
+    }
+
+    private fun way(): HubRoute? {
+        val hub = choice.state.value.used ?: return null
+        val reach = choice.state.value.reach
+        val one = open.values.find { it.own.computer == hub }
+        if (!reach.used || one == null) return null
+        val leads = one.state?.reach?.takeIf { it.on }?.computers.orEmpty()
+        return HubRoute(one.own.connection, leads - reach.leftOut, reach.leftOut + hub)
     }
 
     private fun look() {
@@ -115,7 +135,51 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
             problems = emptyMap()
             tried.clear()
         } else talking[hub]?.let { joinAll(it, hub, talking - hub) }
+        reachAll(talking)
         publish()
+    }
+
+    /**
+     * Switches it on at the hub and at every computer that has the settings as they are here, once
+     * for each connection: a computer that ends it later does so because another device says so.
+     */
+    private fun reachAll(talking: Map<String, Followed>) {
+        val hub = choice.state.value.used
+        val reach = choice.state.value.reach
+        if (hub == null || !reach.used) return askedToReach.clear()
+        for ((computer, one) in talking) {
+            val state = checkNotNull(one.state)
+            val on = if (computer == hub) state.reach?.on else state.reachHere?.on
+            if (!one.hasReach || state.hub != hub || on != false) continue
+            if (computer in reach.leftOut || !choice.isSame(one.own.connection)) continue
+            val connected = checkNotNull(one.connected)
+            if (askedToReach.put(computer, connected) === connected) continue
+            scope.launch { one.tell(Hub.reach(hub, on = true)) }
+        }
+    }
+
+    private fun stopReaching(which: (computer: String) -> Boolean) {
+        val hub = choice.state.value.used ?: return
+        for ((computer, one) in talking()) if (
+            which(computer) && one.hasReach && one.state?.hub == hub
+        )
+            scope.launch { one.tell(Hub.reach(hub, on = false)) }
+    }
+
+    /** Lets devices reach the computers through the hub that is used here, or ends that for all. */
+    fun letReach(on: Boolean) {
+        askedToReach.clear()
+        choice.letReach(on)
+        if (!on) stopReaching { true }
+        look()
+    }
+
+    /** Leaves one computer out of that, or takes it in again. */
+    fun leaveOut(computer: String, out: Boolean) {
+        askedToReach -= computer
+        choice.leaveOut(computer, out)
+        if (out) stopReaching { it == computer }
+        look()
     }
 
     /** A computer that heard of the change has cleaned up. */
@@ -248,6 +312,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
         }
         problems = emptyMap()
         tried.clear()
+        askedToReach.clear()
         choice.choose(computer)
     }
 
@@ -260,6 +325,9 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
         var old = false
         val hasMcp
             get() = connected?.features.orEmpty().contains(HubMcp.FEATURE)
+
+        val hasReach
+            get() = connected?.features.orEmpty().contains(Hub.REACH)
 
         private var jobs = emptyList<Job>()
 

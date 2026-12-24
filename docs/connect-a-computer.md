@@ -104,4 +104,4 @@ easy way from anywhere. It joins your computers in one private network.
 Do not open the SSH port in your router. You do not need to.
 
 If one computer at home is always on and can be reached from outside, it can also
-[lead the desktop app to the others](hub.md#reach-a-computer-through-the-hub).
+[lead your devices to the others](hub.md#reach-a-computer-through-the-hub).

@@ -189,6 +189,7 @@ test("the export holds the major, the limits, the states and every example of ev
     maxForwardStreams: 64,
     reservedStreamBytes: 2048,
     streamWindow: 64 * 1024,
+    computerStreamWindow: 256 * 1024,
     maxStreamOutput: 256 * 1024,
     maxSessionPorts: 50,
     maxPortProgramLength: 64,

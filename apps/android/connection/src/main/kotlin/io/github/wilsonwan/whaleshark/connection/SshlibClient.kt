@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.PortStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
@@ -42,21 +43,22 @@ private const val READ_BUFFER_BYTES = 64 * 1024
 private const val NO_HOST_KEY_ALGORITHM = "No matching host key algorithm"
 private const val PROBE_NAME = "WHALESHARK_KEEPALIVE"
 
-class SshlibClient : SshClient {
+class SshlibClient internal constructor(private val open: suspend (address: Address) -> SshSocket) :
+    SshClient {
     init {
         Ed25519Verification.install()
     }
+
+    constructor() : this(SocketTransport::open)
 
     override suspend fun connect(
         address: Address,
         hostKeyType: String?,
         trusts: (HostKey) -> Boolean,
     ): SshConnectResult {
-        lateinit var transport: SocketTransport
+        lateinit var transport: SshSocket
         val config = SshClientConfig {
-            transportFactory = TransportFactory {
-                SocketTransport.open(address).also { transport = it }
-            }
+            transportFactory = TransportFactory { open(address).also { transport = it } }
             hostKeyVerifier =
                 object : HostKeyVerifier {
                     override suspend fun verify(key: PublicKey): Boolean =
@@ -117,11 +119,75 @@ internal fun SocketChannel.connectAtOnce(address: InetSocketAddress) {
     connect(address)
 }
 
-private class SocketNotOpened(val kind: UnreachableKind) : Exception(kind.name)
+internal class SocketNotOpened(val kind: UnreachableKind) : Exception(kind.name)
 
-private class SocketTransport(private val channel: SocketChannel) : Transport {
+/** Null when something accepts a TCP connection at [address], which is closed again at once. */
+internal suspend fun knockAt(address: Address): UnreachableKind? =
+    try {
+        SocketTransport.open(address).close()
+        null
+    } catch (e: SocketNotOpened) {
+        e.kind
+    }
+
+/** What SSH runs over. */
+internal interface SshSocket : Transport {
+    val end: ConnectionEnd
+
+    fun abort()
+
+    override suspend fun close() = abort()
+}
+
+/** SSH inside a stream that another connection carries. */
+internal class StreamSocket(private val stream: PortStream) : SshSocket {
+    override val end = ConnectionEnd()
+    private var inbound = ByteBuffer.allocate(0)
+    @Volatile private var closed = false
+
+    override val isConnected
+        get() = !closed
+
+    override suspend fun read(count: Int): ByteArray {
+        val bytes = ByteArray(count)
+        var filled = 0
+        while (filled < count) {
+            if (!inbound.hasRemaining()) {
+                val next = failing { stream.read() }
+                inbound =
+                    ByteBuffer.wrap(
+                        next ?: throw TransportException("The server closed the connection")
+                    )
+            }
+            val taken = minOf(inbound.remaining(), count - filled)
+            inbound.get(bytes, filled, taken)
+            filled += taken
+        }
+        return bytes
+    }
+
+    override suspend fun write(data: ByteArray) = failing { stream.write(data) }
+
+    private inline fun <T> failing(act: () -> T): T =
+        try {
+            act()
+        } catch (e: IOException) {
+            throw TransportException("The connection failed", e)
+        }
+
+    override fun abort() {
+        closed = true
+        try {
+            stream.close()
+        } finally {
+            end.reach()
+        }
+    }
+}
+
+private class SocketTransport(private val channel: SocketChannel) : SshSocket {
     private val inbound = ByteBuffer.allocate(READ_BUFFER_BYTES).flip()
-    val end = ConnectionEnd()
+    override val end = ConnectionEnd()
 
     override val isConnected: Boolean
         get() = channel.isOpen && channel.isConnected
@@ -161,9 +227,7 @@ private class SocketTransport(private val channel: SocketChannel) : Transport {
         }
     }
 
-    override suspend fun close() = abort()
-
-    fun abort() {
+    override fun abort() {
         try {
             channel.close()
         } finally {
@@ -210,7 +274,7 @@ private class SocketTransport(private val channel: SocketChannel) : Transport {
 
 private class SshlibConnection(
     private val client: LibraryClient,
-    private val transport: SocketTransport,
+    private val transport: SshSocket,
 ) : SshConnection {
     override fun abort() = transport.abort()
 

@@ -18,22 +18,41 @@ class MachineConnections
 internal constructor(
     private val scope: CoroutineScope,
     private val make: (entry: MachineEntry, scope: CoroutineScope) -> MachineConnection,
+    private val hubWays: HubWays = HubWays(),
     private val elapsed: (() -> Long)? = null,
 ) {
     constructor(
         scope: CoroutineScope,
         parts: ConnectionParts,
         elapsed: (() -> Long)? = null,
-    ) : this(scope, { entry, own -> MachineConnection(entry, parts, own) }, elapsed)
+    ) : this(
+        scope,
+        { entry, own -> MachineConnection(entry, parts, own) },
+        parts.hubWays,
+        elapsed,
+    ) {
+        parts.hubWays.open = { hub, computer ->
+            (get(hub) ?: throw NotConnectedException()).openComputer(computer)
+        }
+    }
+
+    init {
+        hubWays.onChange = ::settleHub
+    }
 
     private class Held(val connection: MachineConnection, val job: Job) {
         var watching = false
         var kept = 0
+        /** Another one that is held reaches its computer through this one. */
+        var leads = false
         var closed = false
         var closes = 0L
 
+        val held
+            get() = watching || kept > 0
+
         fun closeIfReleased() {
-            if (!watching && kept == 0 && !closed) {
+            if (!held && !leads && !closed) {
                 closed = true
                 closes++
                 connection.close()
@@ -53,6 +72,27 @@ internal constructor(
             link.watching = link.connection in connections
             if (expired && (previously || closing != null)) link.closeIfReleased()
         }
+        settleHub()
+    }
+
+    /**
+     * Holds the connection to the hub, open also while the app is hidden, for as long as needed.
+     */
+    @Synchronized
+    private fun settleHub() {
+        for ((id, link) in held) {
+            val leads =
+                id == hubWays.hub &&
+                    held.any { (other, one) ->
+                        one.held && !one.closed && other != id && hubWays.isNeededBy(other)
+                    }
+            if (leads == link.leads) continue
+            link.leads = leads
+            if (leads) {
+                link.closed = false
+                link.connection.start()
+            } else if (hiddenTooLong()) link.closeIfReleased()
+        }
     }
 
     /**
@@ -63,6 +103,7 @@ internal constructor(
     fun keep(connection: MachineConnection): () -> Unit {
         val link = held.values.find { it.connection === connection } ?: return {}
         link.kept++
+        settleHub()
         var released = false
         return {
             synchronized(this) {
@@ -70,6 +111,7 @@ internal constructor(
                     released = true
                     link.kept--
                     if (hiddenTooLong()) link.closeIfReleased()
+                    settleHub()
                 }
             }
         }

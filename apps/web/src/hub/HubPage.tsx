@@ -14,8 +14,9 @@ import { IconButton } from "../ui/IconButton";
 import type { NamedComputer } from "./choice";
 import type { HubComputers, HubPicture } from "./computers";
 import { useChosenHub, useHub, useHubPicture } from "./context";
+import { EndsWay } from "./EndsWay";
 import { Reaching } from "./Reaching";
-import { asHub, candidates, placesOf, type Place } from "./words";
+import { asHub, candidates, endsWay, placesOf, throughHub, type Place } from "./words";
 
 const another = "Another computer";
 
@@ -59,7 +60,9 @@ function Hub({ hub }: { hub: HubComputers }) {
   const [isShared] = useSavedSetting("sameEverywhere");
   const { computer, used, left } = useChosenHub(hub);
   const picture = useHubPicture(hub);
+  const { machines } = useMachines();
   const [isChanging, setChanging] = useState(false);
+  const [replacing, setReplacing] = useState<{ computer: string; text: string }>();
   if (!isShared)
     return (
       <SettingsGroup label="Shared settings">
@@ -70,6 +73,11 @@ function Hub({ hub }: { hub: HubComputers }) {
   const choose = (id: string) => {
     setChanging(false);
     void hub.choose(id);
+  };
+  const askToChoose = (id: string) => {
+    const text = endsWay(throughHub(machines), "get there again");
+    if (text === undefined) choose(id);
+    else setReplacing({ computer: id, text });
   };
   return (
     <>
@@ -92,8 +100,17 @@ function Hub({ hub }: { hub: HubComputers }) {
         <Candidates
           chosen={computer}
           picture={picture}
-          onChoose={choose}
+          onChoose={askToChoose}
           onCancel={isChanging ? () => setChanging(false) : undefined}
+        />
+      ) : null}
+      {replacing ? (
+        <EndsWay
+          title={`Choose ${hub.nameOf(replacing.computer) ?? another} as the hub?`}
+          text={replacing.text}
+          action="Choose"
+          onConfirm={() => choose(replacing.computer)}
+          onClose={() => setReplacing(undefined)}
         />
       ) : null}
       <McpBefore hub={hub} used={used} picture={picture} />
@@ -308,6 +325,10 @@ function RemoveFromHub({
   const [isRemoving, setRemoving] = useState(false);
   const [hasFailed, setFailed] = useState(false);
   const { reach } = useChosenHub(hub);
+  const { machines } = useMachines();
+  const ends =
+    endsWay(throughHub(machines, computer), "add it again") ??
+    (reach.isUsed ? `Connections to ${name} through the hub end.` : "");
   const remove = async () => {
     setRemoving(true);
     setFailed(false);
@@ -320,7 +341,7 @@ function RemoveFromHub({
       open
       onOpenChange={onClose}
       title={`Remove ${name} from the hub?`}
-      description={`Its notices then reach your phone only while the phone is connected to ${name} itself.${reach.isUsed ? ` Connections to ${name} through the hub end.` : ""}`}
+      description={`Its notices then reach your phone only while the phone is connected to ${name} itself. ${ends}`.trim()}
       footer={
         <>
           <DialogClose>
@@ -480,9 +501,12 @@ function Unclean({
 function TurnOff({ hub }: { hub: HubComputers }) {
   const [isShared] = useSavedSetting("sameEverywhere");
   const { computer, reach } = useChosenHub(hub);
+  const { machines } = useMachines();
   const [isAsking, setAsking] = useState(false);
   if (computer === null || !isShared) return null;
   const name = hub.nameOf(computer) ?? another;
+  const ends =
+    endsWay(throughHub(machines)) ?? (reach.isUsed ? "Connections through the hub end." : "");
   return (
     <div>
       <Button onClick={() => setAsking(true)}>Turn off the hub</Button>
@@ -491,7 +515,7 @@ function TurnOff({ hub }: { hub: HubComputers }) {
           open
           onOpenChange={() => setAsking(false)}
           title="Turn off the hub on all your devices?"
-          description={`Your computers forget the way to ${name}, and ${name} lets them in no more. One that is not connected now does so when it is next connected.${reach.isUsed ? " Connections through the hub end." : ""}`}
+          description={`Your computers forget the way to ${name}, and ${name} lets them in no more. One that is not connected now does so when it is next connected. ${ends}`.trim()}
           footer={
             <>
               <DialogClose>

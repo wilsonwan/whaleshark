@@ -15,13 +15,14 @@ sealed interface MachineState {
     /**
      * The server accepted the hello and the directory is subscribed. [features] are those both
      * sides announced. [changedHostKeys] are the addresses this attempt refused before it reached
-     * the one it uses.
+     * the one it uses. [throughHub] is true when none of them answered and the hub leads there.
      */
     data class Connected(
         val app: AppInfo,
         val features: List<String>,
         val changedHostKeys: List<NeedsPersonReason.HostKeyChanged>,
         val connectionNumber: Long = 0,
+        val throughHub: Boolean = false,
     ) : MachineState
 
     data class Reconnecting(val nextAttemptAt: Long, val lastFailure: String) : MachineState

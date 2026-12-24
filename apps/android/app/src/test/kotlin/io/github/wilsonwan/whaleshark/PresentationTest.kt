@@ -43,6 +43,8 @@ class PresentationTest {
                     MachineState.Connecting(false, starting = true) to
                         Status("The server is starting…", statusWorking),
                     connected to Status("Connected · 1.2.3", statusDone),
+                    connected.copy(throughHub = true) to
+                        Status("Connected through the hub · 1.2.3", statusDone),
                     MachineState.Reconnecting(3001, "down\nagain") to
                         Status("Reconnecting in 3 s · down again", statusWorking),
                     MachineState.NotInstalled(NotInstalledReason.Missing, 0) to
