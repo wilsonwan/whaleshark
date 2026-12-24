@@ -13,7 +13,7 @@ internal fun duration(ms: Long): String {
     }
 }
 
-private const val SHORTEST_SHOWN = 1000L
+internal const val SHORTEST_SHOWN = 1000L
 
 internal val FileChange.subject
     get() = subject(null)
@@ -116,6 +116,15 @@ internal fun ItemContent.ToolRun.line(waits: Boolean = false, folder: String? = 
 }
 
 internal data class OutputLines(val text: String, val hidden: Int)
+
+private const val END_OF_OUTPUT = 12
+
+/** The last lines, where a command says what went wrong, or null when there are no more. */
+internal fun OutputLines.end(): String? {
+    val lines = text.lines()
+    return if (lines.size <= END_OF_OUTPUT) null
+    else lines.takeLast(END_OF_OUTPUT).joinToString("\n")
+}
 
 private fun String.afterEscape(start: Int): Int {
     var i = start

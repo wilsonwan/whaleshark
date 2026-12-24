@@ -70,7 +70,8 @@ private fun newest(
 
 /**
  * What a run of steps did, in the order in which it first did each kind, then what those in
- * [waiting] want to do. What still runs is said only when there is nothing else.
+ * [waiting] want to do. What still runs is said only when there is nothing else. A failed command
+ * counts among those that ran, and other failed steps only as failed.
  */
 internal fun stepsLine(
     steps: List<TimelineItem>,
@@ -83,20 +84,24 @@ internal fun stepsLine(
             .partition { it.id in waiting }
             .let { (waits, others) -> waits.runs() to others.runs() }
     val byStatus = others.groupBy { if (it.failed) ToolStatus.FAILED else it.status }
+    val failures = byStatus[ToolStatus.FAILED].orEmpty()
+    val told = others.filter {
+        it.status == ToolStatus.DONE || it.status == ToolStatus.FAILED && it.tool is Tool.Command
+    }
     val wanted = newest(waits, waits = true, folder)
     val said = buildList {
-        byStatus[ToolStatus.DONE]
-            .orEmpty()
-            .map { it.tool }
-            .groupBy { it.kind }
-            .values
-            .mapTo(this, ::counted)
+        told.map { it.tool }.groupBy { it.kind }.values.mapTo(this, ::counted)
         for (status in listOf(ToolStatus.DECLINED, ToolStatus.CANCELLED)) byStatus[status]?.let {
             add(counted(it.size, status.word))
         }
         if (wanted != null) add(wanted.title.replaceFirstChar(Char::lowercase))
     }
-    val failed = byStatus[ToolStatus.FAILED]?.let { counted(it.size, "failed") }
+    val failed =
+        when {
+            failures.isEmpty() -> null
+            said.isEmpty() -> counted(failures.size, "failed")
+            else -> "${failures.size} failed"
+        }
     val running =
         if (said.isEmpty() && failed == null)
             newest(byStatus[ToolStatus.RUNNING].orEmpty(), waits = false, folder)
@@ -138,8 +143,11 @@ internal val TimelineItem.edit
         (content as? ItemContent.ToolRun)?.takeIf { it.status == ToolStatus.DONE }?.tool
             as? Tool.Edit
 
-internal fun changedFiles(edits: List<TimelineItem>): ChangedFiles {
-    val tools = edits.mapNotNull { it.edit }
+internal fun changedLines(edit: Tool.Edit) = changedFilesOf(listOf(edit)).lines
+
+internal fun changedFiles(edits: List<TimelineItem>) = changedFilesOf(edits.mapNotNull { it.edit })
+
+private fun changedFilesOf(tools: List<Tool.Edit>): ChangedFiles {
     val changes = tools.flatMap { it.changes }
     val whole =
         tools.all { it.changesOmitted == 0L } &&
