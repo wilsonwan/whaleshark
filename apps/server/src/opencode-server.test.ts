@@ -825,6 +825,16 @@ describe("on its own server", () => {
     return { server, client, session };
   }
 
+  test("selecting a writer before the native title arrives keeps the first words", async () => {
+    const { client, session } = await conversation("opencode-writer");
+    await turn(client, session, "no-title");
+    await client.client.call("settings.update", {
+      titleWriter: { agent: "claudecode", model: null, thinkingLevel: null },
+    });
+    await turn(client, session, "native-title");
+    expect((await entityData(client, "session", session)).title).toBe("no-title");
+  });
+
   test("a configured writer supplies the title and OpenCode receives only the first words", async () => {
     const { client, session } = await conversation("opencode-writer");
     await client.client.call("settings.update", {

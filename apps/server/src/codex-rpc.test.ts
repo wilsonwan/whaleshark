@@ -131,6 +131,7 @@ describe("the lines Codex writes", () => {
 describe("a message that is broken", () => {
   test.each([
     ["is not JSON", "this is not json", "a line from Codex that is not JSON"],
+    ["is a number", "5", "a message from Codex that is not an object"],
     [
       "has no method, result or error",
       '{"params":{}}',
