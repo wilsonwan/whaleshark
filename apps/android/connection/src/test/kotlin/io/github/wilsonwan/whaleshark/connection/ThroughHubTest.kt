@@ -221,6 +221,28 @@ class ThroughHubTest {
     }
 
     @Test
+    fun addressesThatDoNotAnswerSayWhyAsWhenTheyAreTriedOneAfterTheOther() = sshTest {
+        val closed = Address("localhost", 1)
+        val wait = AttachLimits(connect = 1.seconds)
+        leads()
+        for ((addresses, kind) in
+            listOf(
+                listOf(away, closed) to UnreachableKind.Refused,
+                listOf(silentAddress, closed) to UnreachableKind.Refused,
+                listOf(closed, silentAddress) to UnreachableKind.TimeOut,
+            )) {
+            val machine = machine(*addresses.toTypedArray(), limits = wait)
+            machine.start()
+            val expected = AttachResult.Unreachable(addresses.last(), kind)
+            assertEquals(expected.message, machine.reaches<MachineState.Failed>().message)
+            val said = phone.log.text()
+            assertTrue(said, said.contains("${addresses.last()}: unreachable: $kind"))
+            machine.close()
+            machine.reaches<MachineState.Idle>()
+        }
+    }
+
+    @Test
     fun aHubThatDoesNotLeadThereAfterAllLeavesTheReasonOfTheAddress() = sshTest {
         pin(desk(), silentAddress)
         leads(DESK)

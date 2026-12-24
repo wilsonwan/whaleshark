@@ -633,9 +633,10 @@ internal constructor(
         connected: CompletableDeferred<Connected>,
     ): Outcome {
         isThroughHub = false
-        var last: AttachResult.Failure? = null
+        val all = addresses()
+        val unreachable = mutableMapOf<Address, UnreachableKind>()
         val road = directRoad()
-        for (address in if (road.awaitHub == null) addresses() else answering()) {
+        for (address in if (road.awaitHub == null) all else answering(all, unreachable)) {
             val attachment =
                 attachOtherwise?.invoke(address, person)
                     ?: attacher.attachVerified(named, address, person, { name }, road)
@@ -643,18 +644,16 @@ internal constructor(
             when (val result = attachment.result) {
                 is AttachResult.Attached ->
                     return converse(result, address, target, changed.toList(), connected, false)
-                is AttachResult.Unreachable -> last = result
+                is AttachResult.Unreachable -> unreachable[address] = result.kind
                 is AttachResult.Failure -> {
                     val reason = (result as? AttachResult.NeedsPerson)?.reason
                     if (reason !is NeedsPersonReason.HostKeyChanged)
                         return Outcome.Refused(result, target)
                     changed.add(reason)
-                    last = result
                 }
             }
         }
-        val direct = last ?: AttachResult.Unreachable(addresses().last(), UnreachableKind.TimeOut)
-        if (direct is AttachResult.Unreachable && changed.isEmpty()) {
+        if (changed.isEmpty()) {
             lead.need(lead.mayLead)
             isHubMissed = !lead.leads
             if (!isHubMissed)
@@ -662,7 +661,9 @@ internal constructor(
                     return it
                 }
         }
-        return Outcome.Refused(direct)
+        return Outcome.Refused(
+            AttachResult.Unreachable(all.last(), unreachable[all.last()] ?: UnreachableKind.TimeOut)
+        )
     }
 
     /** Where nothing answers, the hub does not wait for the full time once it leads there. */
@@ -670,11 +671,13 @@ internal constructor(
         Road(parts.client, awaitHub = (lead::awaitLead).takeIf { lead.mayLead && !isHubInDoubt })
 
     /**
-     * The addresses with the one that answers first in front, without those that do not answer.
-     * None when all the others had their time before the hub.
+     * The addresses of [all] with the one that answers first in front. Those that cannot be reached
+     * go to [unreachable] instead. None when all the others had their time before the hub.
      */
-    private suspend fun answering(): List<Address> {
-        val all = addresses()
+    private suspend fun answering(
+        all: List<Address>,
+        unreachable: MutableMap<Address, UnreachableKind>,
+    ): List<Address> {
         if (all.size == 1) return all
         return coroutineScope {
             val knocks = all.associateWithTo(linkedMapOf()) { async { parts.knock(it) } }
@@ -689,6 +692,13 @@ internal constructor(
                     for ((address, knock) in knocks) knock.onAwait { problem ->
                         knocks -= address
                         if (problem == null) found = listOf(address) + knocks.keys
+                        else {
+                            unreachable[address] = problem
+                            note(
+                                address,
+                                AttachResult.Unreachable(address, problem).classification(),
+                            )
+                        }
                     }
                     hub.onJoin { found = emptyList() }
                     limit.onJoin { found = emptyList() }

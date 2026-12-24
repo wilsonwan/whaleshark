@@ -395,7 +395,7 @@ internal fun pinMismatch(address: Address, expected: HostKey, actual: HostKey?) 
 /** A server without the `attach` command fails its start with this status. */
 private const val OLD_SERVER_EXIT_STATUS = 2
 
-private fun AttachResult.classification(): String =
+internal fun AttachResult.classification(): String =
     when (this) {
         is AttachResult.Attached -> "attached"
         is AttachResult.NeedsPerson -> "needs the person: ${reason.classification()}"
