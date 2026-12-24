@@ -40,7 +40,7 @@ export const maxTextUnitsPerItem = 512 * 1024;
 
 export const maxToolCalls = 1000;
 
-export const maxFinishedToolCalls = 2048;
+const maxFinishedToolCalls = 2048;
 
 export const maxChangesPerToolCall = 100;
 

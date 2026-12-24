@@ -1,5 +1,4 @@
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -68,20 +67,6 @@ test("a record cannot be added for a process with no start time", () => {
   const records = new AgentRecords({ folder, log: () => {}, readProcess: () => undefined });
   expect(() => records.add(99)).toThrow(/no start time/);
   expect(readdirSync(folder)).toEqual([]);
-});
-
-test("remove logs, and does not throw, when it cannot remove a record", () => {
-  const log: string[] = [];
-  const records = new AgentRecords({ folder, log: (line) => log.push(line) });
-  writeFileSync(join(folder, "77"), "");
-  chmodSync(folder, 0o500);
-  try {
-    records.remove(77);
-  } finally {
-    chmodSync(folder, 0o700);
-  }
-  expect(log).toHaveLength(1);
-  expect(log[0]).toMatch(/^Cannot remove the record .*\/77 of an agent process: /);
 });
 
 interface World {

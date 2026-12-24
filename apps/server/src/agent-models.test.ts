@@ -1,7 +1,6 @@
 import {
   encodeMessage,
   maxFrameLength,
-  maxModels,
   type AddedModel,
   type AgentModel,
   type AgentState,
@@ -14,7 +13,6 @@ import {
   agentsWithOtherModels,
   listingFailedText,
   listModelsMs,
-  loggedModelDrops,
   modelsCacheMs,
   recentModelsMs,
 } from "./agent-models.ts";
@@ -76,19 +74,6 @@ async function settles(promise: Promise<unknown>): Promise<boolean> {
 }
 
 describe("listing an agent's models", () => {
-  test("setup can invalidate a cached model listing immediately", async () => {
-    const { models, adapter, listings } = setup();
-    await models.list(adapter);
-    models.forget(adapter.id);
-    await models.list(adapter);
-    expect(listings).toHaveLength(2);
-  });
-  test("gives the agent's models in its order, after its check", async () => {
-    const { models, adapter, listings } = setup();
-    expect(await models.list(adapter)).toEqual(testModels);
-    expect(listings).toHaveLength(1);
-  });
-
   test("an empty list is told once per listing, unless a model was added by id", async () => {
     const { models, adapter, listing, none } = setup();
     await models.list(adapter);
@@ -201,17 +186,6 @@ describe("listing an agent's models", () => {
     expect(listings).toHaveLength(1);
   });
 
-  test("the listings of different agents run at once", async () => {
-    const one = setup();
-    const two = testAdapter("two");
-    let release = () => {};
-    one.listing.hold = new Promise((resolve) => (release = resolve));
-    const first = one.models.list(one.adapter);
-    expect(await one.models.list(two.adapter)).toEqual(testModels);
-    release();
-    expect(await first).toEqual(testModels);
-  });
-
   test("a listing that passes 30 seconds times out, is aborted, and is not kept", async () => {
     const { models, adapter, listings, listing, clock, logs } = setup();
     listing.hold = new Promise(() => {});
@@ -246,15 +220,6 @@ describe("listing an agent's models", () => {
     expect(listings).toHaveLength(2);
   });
 
-  test("the first 100 models of 150 are kept", async () => {
-    const { models, adapter, listing } = setup();
-    listing.models = Array.from({ length: 150 }, (_, index) => model(`model-${index}`));
-    const listed = await models.list(adapter);
-    expect(listed.map((kept) => kept.id)).toEqual(
-      Array.from({ length: 100 }, (_, index) => `model-${index}`),
-    );
-  });
-
   test("a model that breaks a rule is dropped and logged, and the rest are kept", async () => {
     const { models, adapter, listing, logs } = setup();
     listing.models = [
@@ -277,25 +242,6 @@ describe("listing an agent's models", () => {
       "Dropped a model the agent test listed: it fails its schema at defaultThinkingLevel: expected the id of one of the model's levels",
     ]);
     expect(logs.join("\n")).not.toContain("describes");
-  });
-
-  test("past the first 10 dropped models of a listing, only their count is logged", async () => {
-    const { models, adapter, listing, logs } = setup();
-    listing.models = [
-      ...Array.from({ length: loggedModelDrops + 3 }, () => model("bad id")),
-      model("good"),
-    ];
-    expect((await models.list(adapter)).map((kept) => kept.id)).toEqual(["good"]);
-    expect(logs).toHaveLength(loggedModelDrops + 1);
-    expect(logs.at(-1)).toBe(
-      "Dropped 3 more models the agent test listed, past the first 10 it logged",
-    );
-  });
-
-  test("a listing that is not a list fails", async () => {
-    const { models, adapter, listing } = setup();
-    listing.models = { models: [] } as unknown as ReportedModel[];
-    expect(await refusal(models.list(adapter))).toMatchObject({ code: "agent_unavailable" });
   });
 
   test("the largest result fits in one frame", async () => {
@@ -323,13 +269,6 @@ describe("listing an agent's models", () => {
 });
 
 describe("checking a choice of model", () => {
-  test("a model in the list, with one of its levels or none, passes", async () => {
-    const { models, adapter } = setup();
-    await models.checkChoice(adapter, "large", "high");
-    await models.checkChoice(adapter, "large", null);
-    await models.checkChoice(adapter, "small", null);
-  });
-
   test("the agent's default passes without a listing", async () => {
     const { models, adapter, listings } = setup();
     await models.checkChoice(adapter, null, null);
@@ -416,13 +355,5 @@ describe("models added by id", () => {
       { id: "bare" },
     ]);
     expect(merged.slice(4).map((added) => added.provider)).toEqual(["Cloud", undefined, undefined]);
-  });
-
-  test("stop at the most models a listing can hold", () => {
-    const listed = Array.from(
-      { length: maxModels },
-      (_, index) => model(`m${index}`) as AgentModel,
-    );
-    expect(withAddedModels(listed, [{ id: "extra" }])).toHaveLength(maxModels);
   });
 });

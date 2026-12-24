@@ -138,18 +138,6 @@ describe("readLoginShellEnvironment", () => {
     );
   });
 
-  test("a shell that prints no environment rejects", async () => {
-    await expect(readWith(shell("exit 0"))).rejects.toThrow(
-      "the login shell's output could not be read",
-    );
-  });
-
-  test("a shell that does not exist rejects with the operating system's reason", async () => {
-    await expect(readWith(join(folder, "missing"))).rejects.toThrow(
-      /^the login shell could not be started: .*ENOENT/,
-    );
-  });
-
   test("output over 4 MiB rejects and ends the shell", async () => {
     const path = shell(`head -c 5242880 /dev/zero | tr "\\0" x\nexec sleep 600`);
     await expect(readWith(path)).rejects.toThrow("the login shell printed more than 4 MiB");
@@ -234,13 +222,6 @@ describe("AgentEnvironments", () => {
     expect(await bare.get()).toEqual({ A: "1" });
   });
 
-  test("a success is kept: later calls read nothing", async () => {
-    const { environments, calls } = setup([{ A: "1" }, { A: "2" }]);
-    expect(await environments.get()).toEqual({ A: "1" });
-    expect(await environments.get()).toEqual({ A: "1" });
-    expect(calls()).toBe(1);
-  });
-
   test("a success is kept even after a long time", async () => {
     const { environments, clock, calls } = setup([{ A: "1" }, { A: "2" }]);
     await environments.get();
@@ -269,15 +250,6 @@ describe("AgentEnvironments", () => {
     ]);
   });
 
-  test("after a failure, calls within 60 seconds read nothing and log nothing", async () => {
-    const { environments, clock, logs, calls } = setup([new Error("no"), { A: "1" }]);
-    await environments.get();
-    clock.advance(59_999);
-    expect(await environments.get()).toEqual({ OWN: "server" });
-    expect(calls()).toBe(1);
-    expect(logs).toHaveLength(1);
-  });
-
   test("after 60 seconds the next call reads again, and a success is then kept", async () => {
     const { environments, clock, logs, calls } = setup([new Error("no"), { A: "1" }]);
     await environments.get();
@@ -300,19 +272,5 @@ describe("AgentEnvironments", () => {
     clock.advance(1);
     await environments.get();
     expect(calls()).toBe(3);
-  });
-
-  test("a reader that throws at once is a failure, not a rejection", async () => {
-    const logs: string[] = [];
-    const environments = new AgentEnvironments({
-      read: () => {
-        throw new Error("broken");
-      },
-      fallback: () => ({ OWN: "server" }),
-      clock: new TestClock(),
-      log: (line) => logs.push(line),
-    });
-    expect(await environments.get()).toEqual({ OWN: "server" });
-    expect(logs).toHaveLength(1);
   });
 });

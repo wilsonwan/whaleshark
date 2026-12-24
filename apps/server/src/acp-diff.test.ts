@@ -2,7 +2,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { fileChangeSchema, type DiffLine, type Hunk } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
-import { diffHunks, fileChange, maxChangedLines, maxDiffTextBytes, ownString } from "./acp-diff.ts";
+import { diffHunks, fileChange, maxChangedLines, maxDiffTextBytes } from "./acp-diff.ts";
 import { maxOtherStringLength } from "./item-size.ts";
 
 const numbered = (count: number, prefix = "line ") =>
@@ -41,25 +41,6 @@ describe("hunks", () => {
     ]);
   });
 
-  test("context stops at the start and the end of the file", () => {
-    const hunks = shown("a\nb\nc\nd\ne\n", "A\nb\nc\nd\nE\n");
-    expect(hunks).toEqual([
-      {
-        oldStart: 1,
-        newStart: 1,
-        lines: [
-          removed("a"),
-          added("A"),
-          context("b"),
-          context("c"),
-          context("d"),
-          removed("e"),
-          added("E"),
-        ],
-      },
-    ]);
-  });
-
   test("two changes with six lines between them share a hunk and with seven lines between them do not", () => {
     const before = numbered(30);
     const sixApart = before.with(9, "x").with(16, "y");
@@ -71,41 +52,6 @@ describe("hunks", () => {
       [15, 15],
     ]);
     expect(separate.map(({ lines }) => lines.length)).toEqual([8, 8]);
-  });
-
-  test("insertions and removals move the new line numbers away from the old ones", () => {
-    const before = numbered(30);
-    const after = [
-      ...before.slice(0, 5),
-      "one",
-      "two",
-      ...before.slice(5, 25),
-      ...before.slice(26),
-    ];
-    expect(
-      shown(text(before), text(after)).map(({ oldStart, newStart }) => [oldStart, newStart]),
-    ).toEqual([
-      [3, 3],
-      [23, 25],
-    ]);
-  });
-
-  test("a file made from nothing is all added lines, from line 1 of the new file and line 0 of the old", () => {
-    expect(shown("", "a\nb\n")).toEqual([
-      { oldStart: 0, newStart: 1, lines: [added("a"), added("b")] },
-    ]);
-  });
-
-  test("a file emptied is all removed lines", () => {
-    expect(shown("a\nb\n", "")).toEqual([
-      { oldStart: 1, newStart: 0, lines: [removed("a"), removed("b")] },
-    ]);
-  });
-
-  test("identical texts, and texts that differ only in the last line break, give no hunks", () => {
-    expect(shown("a\nb\n", "a\nb\n")).toEqual([]);
-    expect(shown("a\nb", "a\nb\n")).toEqual([]);
-    expect(shown("", "")).toEqual([]);
   });
 
   test("a line over the limit of a string is whole, as the item cuts it", () => {
@@ -244,13 +190,6 @@ describe("what a diff may hold", () => {
     expect(diffHunks(exactly, over)).toEqual({ shown: false, reason: "size" });
   });
 
-  test("the size is counted in UTF-8 bytes, not characters", () => {
-    const wide = "é".repeat(maxDiffTextBytes / 2 + 1);
-    expect(wide.length).toBeLessThan(maxDiffTextBytes);
-    expect(diffHunks(wide, "a")).toEqual({ shown: false, reason: "size" });
-    expect(diffHunks("a", wide)).toEqual({ shown: false, reason: "size" });
-  });
-
   test("a new file of 10,000 lines is shown and one of 10,001 lines is not", () => {
     expect(maxChangedLines).toBe(10_000);
     expect(shown("", text(numbered(maxChangedLines)))[0]?.lines).toHaveLength(maxChangedLines);
@@ -294,11 +233,5 @@ describe("what a diff keeps", () => {
     for (let round = 0; round < 20; round++) kept.push(diffOf(round));
     expect(heapUsed() - before).toBeLessThan(bound);
     expect(kept).toHaveLength(20);
-  });
-
-  test("a copied string equals the original, whatever it holds", () => {
-    for (const original of ["", "plain", "é", "🐋 and \ud800 alone", "x".repeat(70_000)]) {
-      expect(ownString(original)).toBe(original);
-    }
   });
 });

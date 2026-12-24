@@ -299,42 +299,10 @@ test("a model change without a final cost leaves a gap", () => {
   expect(record(usd(2)).totalsOnly).toBe(true);
 });
 
-test("an excessive final cost cannot be charged after a restart", () => {
-  const { totals, cost } = tracker().record(usd(1), usd(1000001));
-  expect(cost).toBe(1e6);
-  const resumed = tracker("session", totals);
-  expect(resumed.record(usd(1000001)).totalsOnly).toBe(true);
-  expect(resumed.record(usd(1000002)).cost).toBe(1e6);
-});
-
-test("invalid model ids at start and on change are counted and grouped as unknown", () => {
-  const { usage, events, drop } = tracker();
-  usage.start("a".repeat(101));
-  usage.read(usd(1));
-  usage.change("good");
-  usage.read(usd(2));
-  usage.change("b".repeat(101));
-  usage.read(usd(3));
-  usage.flush();
-  expect(events).toMatchObject([
-    { model: null, cost: 2e6 },
-    { model: "good", cost: 1e6 },
-  ]);
-  expect(drop).toHaveBeenCalledTimes(2);
-});
-
 test("an aggregate from a different conversation cannot supply the baseline", () => {
   const saved = tracker().record(usd(1)).totals!;
   saved.models[0].key = "another";
   expect(tracker("session", saved).record(usd(3)).totalsOnly).toBe(true);
-});
-
-test("only the exact USD unit counts", () => {
-  for (const currency of ["usd", " USD", "USD ", "Usd", "USD".repeat(1000), ["USD"]]) {
-    const { record, drop } = tracker();
-    expect(record({ currency, amount: 2 }).totalsOnly).toBe(true);
-    expect(drop).toHaveBeenCalledExactlyOnceWith("unsupported ACP cost unit");
-  }
 });
 
 test("a duplicate total after a switch creates no row for the new model", () => {

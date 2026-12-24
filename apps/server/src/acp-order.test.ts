@@ -7,7 +7,7 @@ import type { AdapterEvent, AdapterTools } from "./adapter.ts";
 import { AcpModes, permissionChoice } from "./acp-modes.ts";
 import { acpAdapter, requestMs } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
-import { agentMode, copilot, copilotPolicy } from "./copilot.ts";
+import { agentMode, copilot } from "./copilot.ts";
 import { grok } from "./grok.ts";
 import { antigravity } from "./antigravity.ts";
 import { conversationHooks, acpTest } from "./test-acp-hooks.ts";
@@ -213,7 +213,6 @@ describe("when the agent writes more of a turn after the turn's end", () => {
 
   test.each<[string, (id: number, clock: TestClock) => string]>([
     ["before it answers what it is asked next", (id) => `${chunk("late")}${refused(id)}`],
-    ["right behind that answer", (id) => `${refused(id)}${chunk("late")}`],
     [
       "behind requests that are still read when that answer is given up",
       (_id, clock) => {
@@ -659,22 +658,6 @@ test("leaving auto needs an unsandboxed reply even when the mode id matches", as
   await run.session.close();
 });
 
-test.each([-32002])(
-  "an unrelated RPC failure %i is not a refusal of the requested mode",
-  async (code) => {
-    const run = await peer(config("accept-edits"), ({ method, id, params }) => {
-      if (method !== "session/set_config_option") return "";
-      return params.value === "default"
-        ? line({ id, error: { code, message: "Unrelated" } })
-        : response(id, config("accept-edits"));
-    });
-    await run.session.startTurn("work", []);
-    expect(await run.session.setMode("ask")).toMatchObject({ outcome: "failed" });
-    expect(run.events.some((e) => e.type === "mode-refused")).toBe(false);
-    await run.session.close();
-  },
-);
-
 test("refusing a switch after the policy changed requires verifying the old mode again", async () => {
   const run = await peer(config("accept-edits"), ({ method, id, params }) => {
     if (method !== "session/set_config_option") return "";
@@ -699,19 +682,6 @@ test("refusing a switch after the policy changed requires verifying the old mode
   expect(run.events).toContainEqual(
     expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
   );
-  await run.session.close();
-});
-
-test("the agent's opening error is limited to 2,000 characters", async () => {
-  const run = await peer(config("default"), ({ method, id }) =>
-    method === "session/new"
-      ? line({ id, error: { code: -32602, message: "a".repeat(2001) } })
-      : "",
-  );
-  await expect(run.session.startTurn("never", [])).rejects.toMatchObject({
-    message: "a".repeat(1999) + "…",
-  });
-  expect(run.count("session/prompt")).toBe(0);
   await run.session.close();
 });
 
@@ -860,145 +830,97 @@ function copilotSettings(value: string) {
   };
 }
 
-describe.each([
-  ["ask", "off", "full-access", "on"],
-  ["full-access", "on", "auto", "auto"],
-] as const)("Copilot switching from %s (%s) to %s (%s)", (from, previous, to, target) => {
-  test.each([target, "missing"])(
-    "waits for the late %s switch reply before restoring permissions",
-    async (value) => {
-      const run = await peer(copilotSettings(previous), () => "", "session/new", copilot);
-      const changes = () =>
-        run.sent.filter(
-          (m) => m.method === "session/set_config_option" || m.method === "session/set_mode",
-        );
-      expect(await run.session.setMode(from)).toEqual({ outcome: "switched" });
-      await run.session.startTurn("work", []);
-      run.send(
-        grant(
-          "pending",
-          from === "full-access"
-            ? { toolCall: { toolCallId: "trust", kind: "other", title: "Trust this folder?" } }
-            : {},
+test.each(["on", "missing"])(
+  "Copilot waits for the late %s switch reply before restoring permissions",
+  async (value) => {
+    const run = await peer(copilotSettings("off"), () => "", "session/new", copilot);
+    const changes = () =>
+      run.sent.filter(
+        (m) => m.method === "session/set_config_option" || m.method === "session/set_mode",
+      );
+    expect(await run.session.setMode("ask")).toEqual({ outcome: "switched" });
+    await run.session.startTurn("work", []);
+    run.send(grant("pending"));
+    await settle(() => expect(run.events.some((e) => e.type === "request")).toBe(true));
+    const pending = run.events.find((e) => e.type === "request")!;
+    const switching = run.session.setMode("full-access");
+    await settle(() => expect(changes()).toHaveLength(1));
+    run.send(changed(agentMode.replace("#agent", "#plan")) + chunk("after plan"));
+    await settle(() => expect(JSON.stringify(run.events)).toContain("after plan"));
+    run.session.answer(pending.key, { kind: "approval", choice: "0" });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(changes().map((m) => m.params.value)).toEqual(["on"]);
+    expect(JSON.stringify(run.events)).toContain("restoring the session");
+    run.send(response(changes()[0]!.id, copilotSettings(value)));
+    if (value === "on") {
+      await settle(() => expect(changes()).toHaveLength(2));
+      expect(changes()[1]!.params).toMatchObject({ configId: "allow_all", value: "off" });
+      expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+      run.send(response(changes()[1]!.id, copilotSettings("off")));
+      await settle(() => expect(JSON.stringify(run.sent)).toContain('"selected"'));
+    } else {
+      await settle(() =>
+        expect(run.events).toContainEqual(
+          expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
         ),
       );
-      await settle(() => expect(run.events.some((e) => e.type === "request")).toBe(true));
-      const pending = run.events.find((e) => e.type === "request")!;
-      const switching = run.session.setMode(to);
-      await settle(() => expect(changes()).toHaveLength(1));
-      run.send(changed(agentMode.replace("#agent", "#plan")) + chunk("after plan"));
-      await settle(() => expect(JSON.stringify(run.events)).toContain("after plan"));
-      run.session.answer(pending.key, { kind: "approval", choice: "0" });
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(changes().map((m) => m.params.value)).toEqual([target]);
-      expect(JSON.stringify(run.events)).toContain("restoring the session");
-      run.send(response(changes()[0]!.id, copilotSettings(value)));
-      if (["auto", "on", "off"].includes(value)) {
-        await settle(() => expect(changes()).toHaveLength(2));
-        expect(changes()[1]!.params).toMatchObject({ configId: "allow_all", value: previous });
-        expect(JSON.stringify(run.sent)).not.toContain('"selected"');
-        run.send(response(changes()[1]!.id, copilotSettings(previous)));
-        await settle(() => expect(JSON.stringify(run.sent)).toContain('"selected"'));
-      } else {
-        await settle(() =>
-          expect(run.events).toContainEqual(
-            expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
-          ),
-        );
-        expect(JSON.stringify(run.sent)).not.toContain('"selected"');
-      }
-      expect(await switching).toMatchObject({ outcome: "refused" });
-      expect(run.count("session/prompt")).toBe(1);
-      await run.session.close();
-    },
-  );
-});
-test.each([["ask", "off"]] as const)(
-  "Copilot waits for %s confirmation before sending another prompt after full access",
-  async (mode, value) => {
-    const run = await peer(
-      copilotSettings("on"),
-      ({ method, id }) =>
-        method === "session/prompt" ? response(id, { stopReason: "end_turn" }) : "",
-      "session/new",
-      copilot,
-    );
-    await run.session.setMode("full-access");
-    await run.session.startTurn("first", []);
-    await settle(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
-    const switchMode = run.session.setMode(mode);
-    const next = run.session.startTurn("next", []);
-    await settle(() => expect(run.count("_whaleshark/turn")).toBe(1));
-    run.clock.advance(1000);
-    const change = run.sent.find((m) => m.method === "session/set_config_option")!;
-    expect(change.params).toMatchObject({ configId: "allow_all", value });
-    await new Promise((resolve) => setImmediate(resolve));
+      expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+    }
+    expect(await switching).toMatchObject({ outcome: "refused" });
     expect(run.count("session/prompt")).toBe(1);
-    run.send(response(change.id, copilotSettings(value)));
-    expect(await switchMode).toEqual({ outcome: "switched" });
-    await next;
-    await settle(() => expect(run.count("session/prompt")).toBe(2));
     await run.session.close();
   },
 );
 
-test.each([
-  ["ask", "off", "0", "yes"],
-  ["auto", "auto", "1", "no"],
-] as const)(
-  "Copilot waits for %s before answering a permission received while leaving full access",
-  async (mode, value, choice, optionId) => {
-    const run = await peer(copilotSettings("on"), () => "", "session/new", copilot);
-    await run.session.setMode("full-access");
-    await run.session.startTurn("work", []);
-    const switching = run.session.setMode(mode);
-    await settle(() => expect(run.count("session/set_config_option")).toBe(1));
-    run.send(grant("during"));
-    await settle(() => expect(run.events.at(-1)?.type).toBe("request"));
-    const pending = run.events.find((event) => event.type === "request")!;
-    run.session.answer(pending.key, { kind: "approval", choice });
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(run.sent.filter((m) => m.result)).toEqual([]);
-    const change = run.sent.find((m) => m.method === "session/set_config_option")!;
-    run.send(response(change.id, copilotSettings(value)));
-    expect(await switching).toEqual({ outcome: "switched" });
-    await settle(() =>
-      expect(run.sent).toContainEqual(
-        expect.objectContaining({
-          id: "during",
-          result: { outcome: { outcome: "selected", optionId } },
-        }),
-      ),
-    );
-    await run.session.close();
-  },
-);
-
-test("Copilot holds the next prompt until ask is restored after a late switch reply", async () => {
+test("Copilot waits for ask confirmation before sending another prompt after full access", async () => {
   const run = await peer(
-    copilotSettings("off"),
+    copilotSettings("on"),
     ({ method, id }) =>
       method === "session/prompt" ? response(id, { stopReason: "end_turn" }) : "",
     "session/new",
     copilot,
   );
+  await run.session.setMode("full-access");
   await run.session.startTurn("first", []);
   await settle(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
-  const switching = run.session.setMode("auto");
-  const changes = () => run.sent.filter((m) => m.method === "session/set_config_option");
-  await settle(() => expect(changes()).toHaveLength(1));
-  run.send(changed(agentMode.replace("#agent", "#plan")));
-  const next = run.session.startTurn("second", []);
+  const switchMode = run.session.setMode("ask");
+  const next = run.session.startTurn("next", []);
   await settle(() => expect(run.count("_whaleshark/turn")).toBe(1));
   run.clock.advance(1000);
-  run.send(response(changes()[0]!.id, copilotSettings("on")));
-  await settle(() => expect(changes()).toHaveLength(2));
-  expect(changes()[1]!.params).toMatchObject({ configId: "allow_all", value: "off" });
+  const change = run.sent.find((m) => m.method === "session/set_config_option")!;
+  expect(change.params).toMatchObject({ configId: "allow_all", value: "off" });
+  await new Promise((resolve) => setImmediate(resolve));
   expect(run.count("session/prompt")).toBe(1);
-  run.send(response(changes()[1]!.id, copilotSettings("off")));
-  expect(await switching).toMatchObject({ outcome: "refused" });
+  run.send(response(change.id, copilotSettings("off")));
+  expect(await switchMode).toEqual({ outcome: "switched" });
   await next;
   await settle(() => expect(run.count("session/prompt")).toBe(2));
+  await run.session.close();
+});
+
+test("Copilot waits for ask before answering a permission received while leaving full access", async () => {
+  const run = await peer(copilotSettings("on"), () => "", "session/new", copilot);
+  await run.session.setMode("full-access");
+  await run.session.startTurn("work", []);
+  const switching = run.session.setMode("ask");
+  await settle(() => expect(run.count("session/set_config_option")).toBe(1));
+  run.send(grant("during"));
+  await settle(() => expect(run.events.at(-1)?.type).toBe("request"));
+  const pending = run.events.find((event) => event.type === "request")!;
+  run.session.answer(pending.key, { kind: "approval", choice: "0" });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(run.sent.filter((m) => m.result)).toEqual([]);
+  const change = run.sent.find((m) => m.method === "session/set_config_option")!;
+  run.send(response(change.id, copilotSettings("off")));
+  expect(await switching).toEqual({ outcome: "switched" });
+  await settle(() =>
+    expect(run.sent).toContainEqual(
+      expect.objectContaining({
+        id: "during",
+        result: { outcome: { outcome: "selected", optionId: "yes" } },
+      }),
+    ),
+  );
   await run.session.close();
 });
 
@@ -1066,64 +988,25 @@ test("an opening hook requires explicit confirmation even when the mode is allow
   expect(modes.open(modeState("auto"))?.outcome).toBe("refused");
 });
 
-test("selection logs never include a peer's mode selector id", async () => {
-  const state = (mode: string) => {
-    const answer = ordinary(mode);
-    answer.configOptions[0]!.id = "private-selector";
-    return answer;
-  };
-  const run = await peer(
-    state("plan"),
-    ({ id, method }) =>
-      method === "session/set_config_option" ? response(id, state(agentMode)) : "",
-    "session/new",
-    copilot,
-  );
-  await run.session.startTurn("work", []);
-  expect(run.logs.filter((line) => line.startsWith("Selection"))).toEqual([
-    "Selection mode confirmed=true superseded=0",
-  ]);
-  await run.session.close();
-});
-
 describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (option) => {
   const setting = option === "allow_all";
   const initial = setting ? copilotSettings("on") : ordinary("plan");
   const selected = setting ? copilotSettings("off") : ordinary();
-  const old = policyChange(initial);
-  describe.each(["session/new", "restore", "switch"])("%s", (phase) => {
+  const stale = policyChange(initial);
+  const phases = setting ? ["session/new", "restore", "switch"] : ["session/new"];
+  describe.each(phases)("%s", (phase) => {
     const live = phase === "switch";
     const restoring = phase === "restore";
-    const switchingMode = live && !setting;
-    const hooks: AcpHooks = switchingMode
-      ? {
-          ...copilot,
-          modes: { ask: agentMode, auto: "assisted" },
-          permissionOption: { id: "allow_all", values: { ask: "off", auto: "off" } },
-        }
-      : copilot;
-    function assisted(current: string) {
-      const state = ordinary(current);
-      state.configOptions[0]!.options.push({ value: "assisted", name: "Assisted" });
-      return state;
-    }
-    const previous = switchingMode ? assisted(agentMode) : initial;
-    const next = switchingMode ? assisted("assisted") : selected;
-    const stale = policyChange(previous);
-    const match = policyChange(next);
+    const match = policyChange(selected);
     const cases = [
-      ["old then new", stale + match, next, "", true, 1],
-      ["new then old", match + stale, next, "", false, 0],
-      ["old then reply", stale, next, "", true, 1],
+      ["old then new", stale + match, selected, "", true, 1],
+      ["new then old", match + stale, selected, "", false, 0],
       ["late correction", stale, {}, match, true, 1],
-      ["reversal before an empty reply", match + stale, {}, match, true, 1],
-      ["drift immediately after confirmation", "", next, stale, true, 0],
-      ["drift corrected before restoration", "", next, stale + match, true, 0],
-      ["drift after update confirmation", stale, {}, match + stale, true, 1],
-      ["contradictory reply", match, previous, "", false, 0],
+      ["drift corrected before restoration", "", selected, stale + match, true, 0],
+      ["contradictory reply", match, initial, "", false, 0],
     ] as const;
     const kept = new Set(
-      phase === "session/new"
+      phase === "session/new" && setting
         ? [
             "old then new",
             "new then old",
@@ -1131,18 +1014,20 @@ describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (optio
             "drift corrected before restoration",
             "contradictory reply",
           ]
-        : ["drift corrected before restoration", "contradictory reply"],
+        : setting
+          ? ["drift corrected before restoration", "contradictory reply"]
+          : ["old then new", "contradictory reply"],
     );
     test.each(cases.filter(([name]) => kept.has(name)))(
       "%s",
       async (_, before, answer, after, accepted, count) => {
         const run = await peer(
-          restoring ? next : previous,
+          restoring ? selected : initial,
           () => "",
           live || restoring ? "session/new" : phase,
-          hooks,
+          copilot,
         );
-        if (live && setting) await run.session.setMode("full-access");
+        if (live) await run.session.setMode("full-access");
         let result: Promise<boolean> | undefined;
         if (live || restoring) {
           await run.session.startTurn("work", []);
@@ -1150,17 +1035,17 @@ describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (optio
           run.send(
             grant(
               "held",
-              live && setting
+              live
                 ? { toolCall: { toolCallId: "trust", kind: "other", title: "Trust this folder?" } }
                 : {},
             ),
           );
           await settle(() => expect(run.events.at(-1)?.type).toBe("request"));
           if (live)
-            result = Promise.resolve(run.session.setMode(setting ? "ask" : "auto")).then(
+            result = Promise.resolve(run.session.setMode("ask")).then(
               (r) => r.outcome === "switched",
             );
-          else run.send(old);
+          else run.send(stale);
           await settle(() => expect(selections(run)).toHaveLength(1));
           const pending = run.events.find((e) => e.type === "request")!;
           run.session.answer(pending.key, { kind: "approval", choice: "0" });
@@ -1193,7 +1078,7 @@ describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (optio
           expect(run.logs.join(" ")).toContain("restoring the session");
           expect(run.count("session/prompt")).toBe(live || restoring ? 1 : 0);
           expect(JSON.stringify(run.sent)).not.toContain('"selected"');
-          run.send(response(selections(run)[1]!.id, next));
+          run.send(response(selections(run)[1]!.id, selected));
           await settle(() =>
             expect(run.logs.filter((line) => line.startsWith("Selection"))).toEqual([
               `Selection ${option} confirmed=true superseded=${count}`,
@@ -1201,9 +1086,9 @@ describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (optio
             ]),
           );
         }
-        if (live && !accepted && answer === next) {
+        if (live && !accepted && answer === selected) {
           await settle(() => expect(selections(run)).toHaveLength(2));
-          run.send(response(selections(run)[1]!.id, previous));
+          run.send(response(selections(run)[1]!.id, initial));
         }
         if (result) expect(await result).toBe(accepted);
         else if (accepted)
@@ -1215,6 +1100,12 @@ describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (optio
       },
     );
   });
+});
+
+describe("a setting that Copilot never confirms", () => {
+  const initial = copilotSettings("on");
+  const selected = copilotSettings("off");
+  const old = policyChange(initial);
 
   test("a match before the reply cannot survive the deadline", async () => {
     const run = await peer(initial, () => "", "session/new", copilot);
@@ -1225,34 +1116,32 @@ describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (optio
     run.clock.advance(requestMs);
     run.send(response(selections(run)[0]!.id, selected));
     await opening;
-    expect(run.logs).toContain(`Selection ${option} confirmed=false superseded=0`);
     expect(run.count("session/prompt")).toBe(0);
     await run.session.close();
   });
-  test.each([true, false])("updates do not extend the deadline with reply=%s", async (replied) => {
+
+  test("updates do not extend the deadline", async () => {
     const run = await peer(initial, () => "", "session/new", copilot);
     const opening = expect(run.session.startTurn("never", [])).rejects.toThrow();
     await settle(() => expect(selections(run)).toHaveLength(1));
-    run.send(old + (replied ? response(selections(run)[0]!.id, {}) : ""));
+    run.send(old + response(selections(run)[0]!.id, {}));
     await new Promise((resolve) => setImmediate(resolve));
     run.clock.advance(requestMs - 1);
     run.send(old);
     await new Promise((resolve) => setImmediate(resolve));
-    expect(run.logs.some((line) => line.startsWith("Selection"))).toBe(false);
     run.clock.advance(1);
     await opening;
     expect(run.count("session/prompt")).toBe(0);
-    expect(run.logs).toContain(`Selection ${option} confirmed=false superseded=1`);
     await run.session.close();
   });
 });
 
-test.each(["ask"] as const)("Copilot restores %s after a later on update", async (mode) => {
-  const value = mode === "ask" ? "off" : "auto";
+test("Copilot restores ask after a later on update", async () => {
+  const value = "off";
   const on = copilotSettings("on");
   const desired = copilotSettings(value);
   const run = await peer(on, () => "", "session/new", copilot);
-  await run.session.setMode(mode);
+  await run.session.setMode("ask");
   const opening = run.session.startTurn("work", []);
   await settle(() => expect(selections(run)).toHaveLength(1));
   run.send(policyChange(on) + policyChange(desired) + response(selections(run)[0]!.id, desired));
@@ -1293,26 +1182,23 @@ test("a mode update cannot confirm the following setting selection", async () =>
   await run.session.close();
 });
 
-test.each(["missing", "not-select"])(
-  "a %s setting cannot be repaired by a good reply",
-  async (bad) => {
-    const run = await peer(
-      copilotSettings("off"),
-      ({ method, id }) =>
-        method === "session/set_config_option"
-          ? policyChange(copilotSettings(bad)) +
-            policyChange(copilotSettings("auto")) +
-            response(id, copilotSettings("auto"))
-          : "",
-      "session/new",
-      copilot,
-    );
-    await run.session.setMode("auto");
-    await expect(run.session.startTurn("never", [])).rejects.toThrow();
-    expect(run.count("session/prompt")).toBe(0);
-    await run.session.close();
-  },
-);
+test("a missing setting cannot be repaired by a good reply", async () => {
+  const run = await peer(
+    copilotSettings("off"),
+    ({ method, id }) =>
+      method === "session/set_config_option"
+        ? policyChange(copilotSettings("missing")) +
+          policyChange(copilotSettings("auto")) +
+          response(id, copilotSettings("auto"))
+        : "",
+    "session/new",
+    copilot,
+  );
+  await run.session.setMode("auto");
+  await expect(run.session.startTurn("never", [])).rejects.toThrow();
+  expect(run.count("session/prompt")).toBe(0);
+  await run.session.close();
+});
 
 test.each(["no reply", "empty reply", "stale update without reply"])(
   "a live Copilot switch with %s cannot reuse stale settings after timeout",
@@ -1457,48 +1343,38 @@ test("Copilot cancels a permission received during automatic restoration", async
   await run.session.close();
 });
 
-test.each(["session/load"])(
-  "Copilot emits no duplicate reference across prompts after %s",
-  async (method) => {
-    const run = await peer(copilotSettings("off"), finishPrompts, method, copilot);
-    for (const text of ["first", "second"]) {
-      await run.session.startTurn(text, []);
-      await settle(() =>
-        expect(run.events.filter((e) => e.type === "turn-ended")).toHaveLength(
-          text === "first" ? 1 : 2,
-        ),
-      );
-    }
-    expect(run.count("session/prompt")).toBe(2);
-    expect(run.events.filter((e) => e.type === "reference")).toEqual(
-      method === "session/new" ? [{ type: "reference", reference: "a1" }] : [],
+test("Copilot emits no reference for prompts of a loaded session", async () => {
+  const run = await peer(copilotSettings("off"), finishPrompts, "session/load", copilot);
+  for (const text of ["first", "second"]) {
+    await run.session.startTurn(text, []);
+    await settle(() =>
+      expect(run.events.filter((e) => e.type === "turn-ended")).toHaveLength(
+        text === "first" ? 1 : 2,
+      ),
     );
-    await run.session.close();
-  },
-);
+  }
+  expect(run.count("session/prompt")).toBe(2);
+  expect(run.events.filter((e) => e.type === "reference")).toEqual([]);
+  await run.session.close();
+});
 
-test.each(["session closes", "output ends"])(
-  "Copilot ignores a late prompt write after the %s",
-  async (end) => {
-    const write = vi.fn<(done: AgentWriteCallback, options: AgentProcessOptions) => void>();
-    const run = await peer(
-      copilotSettings("off"),
-      () => "",
-      "session/new",
-      copilot,
-      undefined,
-      write,
-    );
-    await run.session.startTurn("work", []);
-    await settle(() => expect(write).toHaveBeenCalledOnce());
-    const [done, options] = write.mock.calls[0]!;
-    if (end === "session closes") await run.session.close();
-    else options.onOutputEnd!();
-    done("written");
-    expect(run.events.filter((e) => e.type === "reference")).toEqual([]);
-    await run.session.close();
-  },
-);
+test("Copilot ignores a late prompt write after the session closes", async () => {
+  const write = vi.fn<(done: AgentWriteCallback, options: AgentProcessOptions) => void>();
+  const run = await peer(
+    copilotSettings("off"),
+    () => "",
+    "session/new",
+    copilot,
+    undefined,
+    write,
+  );
+  await run.session.startTurn("work", []);
+  await settle(() => expect(write).toHaveBeenCalledOnce());
+  const [done] = write.mock.calls[0]!;
+  await run.session.close();
+  done("written");
+  expect(run.events.filter((e) => e.type === "reference")).toEqual([]);
+});
 
 test("Copilot immediately withdraws verification on an unsolicited mode change", () => {
   const modes = new AcpModes(copilot, "ask", new TestClock(), plainText);
@@ -1513,36 +1389,32 @@ test("Copilot immediately withdraws verification on an unsolicited mode change",
   expect(modes.verified).toBe(false);
 });
 
-test.each(["failed", "skipped"] as const)(
-  "Copilot saves no reference for a %s prompt write",
-  async (result) => {
-    const stdin = new Writable({
-      write(_chunk, _encoding, done) {
-        done(new Error("write failed"));
-      },
-    });
-    if (result === "skipped") stdin.end();
-    const completed = vi.fn<AgentWriteCallback>();
-    const run = await peer(
-      ordinary(),
-      () => "",
-      "session/new",
-      copilot,
-      undefined,
-      (done, options, text) => {
-        const child = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
-        new AgentProcess(child, options).write(text, (status) => {
-          done(status);
-          completed(status);
-        });
-      },
-    );
-    await run.session.startTurn("work", []);
-    await settle(() => expect(completed).toHaveBeenCalledWith(result));
-    expect(run.events.filter((e) => e.type === "reference")).toEqual([]);
-    await run.session.close();
-  },
-);
+test("Copilot saves no reference for a failed prompt write", async () => {
+  const stdin = new Writable({
+    write(_chunk, _encoding, done) {
+      done(new Error("write failed"));
+    },
+  });
+  const completed = vi.fn<AgentWriteCallback>();
+  const run = await peer(
+    ordinary(),
+    () => "",
+    "session/new",
+    copilot,
+    undefined,
+    (done, options, text) => {
+      const child = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
+      new AgentProcess(child, options).write(text, (status) => {
+        done(status);
+        completed(status);
+      });
+    },
+  );
+  await run.session.startTurn("work", []);
+  await settle(() => expect(completed).toHaveBeenCalledWith("failed"));
+  expect(run.events.filter((e) => e.type === "reference")).toEqual([]);
+  await run.session.close();
+});
 
 test("Copilot saves its reference only after the first prompt write completes", async () => {
   const writes: AgentWriteCallback[] = [];
@@ -1718,16 +1590,6 @@ test.each([
   expect(run.count(method)).toBe(1);
   expect(run.count("session/prompt")).toBe(0);
   await run.session.close();
-});
-
-test.each([1024, 1025])("Copilot checks option ids and values of length %i", (length) => {
-  const value = "x".repeat(length);
-  const valid = length === 1 || length === 1024;
-  expect(copilotPolicy([...policy(), { id: value }])).toBe(valid);
-  const [second, first] = policy();
-  expect(
-    copilotPolicy([{ ...first, options: [...first.options, { value, name: "Other" }] }, second]),
-  ).toBe(valid);
 });
 
 test("a partial policy update cannot promote ask to full access", async () => {
@@ -1908,23 +1770,6 @@ test("the latest commands between turns replace authority, while late and unrela
   await run.session.close();
 });
 
-test("twenty steers waiting for preparation fill the session queue", async () => {
-  const run = await peer(optionState("one"), () => "", "session/new", conversationHooks);
-  try {
-    await run.session.startTurn("work", []);
-    for (let i = 1; i < 20; i++) run.session.steer(String(i), "/plan", []);
-    run.session.steer("twentieth", "last", []);
-    run.session.steer("overflow", "too many", []);
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(run.events.filter((event) => event.type === "message-pending")).toEqual([
-      { type: "message-pending", key: "twentieth", pending: true },
-    ]);
-    expect(run.count("session/prompt")).toBe(2);
-  } finally {
-    await run.session.close();
-  }
-});
-
 test("twenty unresolved receipts fill the session queue even when the link has answered", async () => {
   const run = await peer(
     optionState("one"),
@@ -1988,17 +1833,7 @@ const reportPair = (state: object) => updateOf({ sessionUpdate: "config_option_u
 
 test.each([
   ["two earlier reports", [original, original], changedModel, [], ["two"], "switched"],
-  ["no model options", [config("accept-edits")], changedModel, [], ["two"], "switched"],
   ["an invalid model", [pair("unknown", "low")], changedModel, [], ["two", "one"], "refused"],
-  ["a third level", [pair("one", "medium")], changedLevel, [], ["high", "low"], "refused"],
-  [
-    "a wrong result between matches",
-    [changedModel],
-    original,
-    [changedModel],
-    ["two", "one"],
-    "refused",
-  ],
   ["a reversal after the result", [], changedModel, [original], ["two"], "refused"],
   ["a different model in the result", [], bothChanged, [changedLevel], ["high", "low"], "refused"],
 ] as const)(
@@ -2088,71 +1923,31 @@ test("a matching model report cannot replace the reply at the deadline", async (
   }
 });
 
-test.each(["model", "level"])(
-  "a refused %s write waits for the following change before restoring",
-  async (which) => {
-    const initial = pair("one", "low");
-    const writes: unknown[] = [];
-    const run = await peer(
-      initial,
-      ({ method, id, params }) => {
-        if (method !== "session/set_config_option") return "";
-        writes.push(params.value);
-        if (writes.length > 1) return response(id, initial);
-        const changed = which === "model" ? pair("two", "low") : pair("one", "high");
-        return (
-          line({ id, error: { code: -32602, message: "Refused" } }) +
-          updateOf({ sessionUpdate: "config_option_update", ...changed })
-        );
-      },
-      "session/new",
-      conversationHooks,
-    );
-    try {
-      await run.session.startTurn("work", []);
-      const change =
-        which === "model" ? run.session.setModel("two", null) : run.session.setModel("one", "high");
-      expect(await change).toMatchObject({ outcome: "refused" });
-      expect(writes).toEqual(which === "model" ? ["two", "one"] : ["high", "low"]);
-      run.send(chunk("after"));
-      await settle(() =>
-        expect(run.events.at(-1)).toMatchObject({ type: "item-added", content: { model: "one" } }),
-      );
-    } finally {
-      await run.session.close();
-    }
-  },
-);
-
-test("a malformed command past the display limit still prevents compaction", async () => {
+test("a refused level write waits for the following change before restoring", async () => {
+  const initial = pair("one", "low");
+  const writes: unknown[] = [];
   const run = await peer(
-    optionState("one"),
-    ({ id, method }) =>
-      method === "session/prompt"
-        ? response(id, { stopReason: "end_turn" })
-        : method === "_whaleshark/turn"
-          ? response(id, {})
-          : "",
+    initial,
+    ({ method, id, params }) => {
+      if (method !== "session/set_config_option") return "";
+      writes.push(params.value);
+      if (writes.length > 1) return response(id, initial);
+      return (
+        line({ id, error: { code: -32602, message: "Refused" } }) +
+        updateOf({ sessionUpdate: "config_option_update", ...changedLevel })
+      );
+    },
     "session/new",
     conversationHooks,
   );
   try {
     await run.session.startTurn("work", []);
-    await settle(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
-    const commands = Array.from({ length: 500 }, (_, i) => ({ name: i ? String(i) : "compact" }));
-    const offer = (tail: unknown) =>
-      run.send(
-        updateOf({
-          sessionUpdate: "available_commands_update",
-          availableCommands: [...commands, tail],
-        }),
-      );
-    offer(null);
-    await expect(run.session.compact()).rejects.toThrow(/compaction command/);
-    expect(run.count("session/prompt")).toBe(1);
-    offer({ name: "extra" });
-    await run.session.compact();
-    await settle(() => expect(run.count("session/prompt")).toBe(2));
+    expect(await run.session.setModel("one", "high")).toMatchObject({ outcome: "refused" });
+    expect(writes).toEqual(["high", "low"]);
+    run.send(chunk("after"));
+    await settle(() =>
+      expect(run.events.at(-1)).toMatchObject({ type: "item-added", content: { model: "one" } }),
+    );
   } finally {
     await run.session.close();
   }

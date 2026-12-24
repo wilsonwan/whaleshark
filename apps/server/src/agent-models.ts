@@ -26,7 +26,7 @@ export const modelsCacheMs = 10 * 60_000;
 /** The oldest kept list a request that asks for a recent one gets. */
 export const recentModelsMs = 60_000;
 /** How many dropped models of one listing are logged one by one. */
-export const loggedModelDrops = 10;
+const loggedModelDrops = 10;
 
 export const listingFailedText =
   "Whaleshark could not list the agent's models. Try again in a moment.";

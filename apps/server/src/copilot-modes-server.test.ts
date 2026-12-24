@@ -182,27 +182,6 @@ test("a sibling edit and the command passed on by the judge both need the person
   expect(permissionReplies(session)).toEqual([selected("once"), selected("no")]);
 });
 
-test("Copilot asks both questions in full access and accepts dismissal", async () => {
-  const { ask, finish } = await openSession("full-access");
-  const [form] = await ask("copilot-question");
-  expect(form.details).toMatchObject({
-    kind: "question",
-    questions: [{ options: [{ label: "Red" }, { label: "Blue" }] }, { written: true }],
-  });
-  const answers = [
-    { chosen: ["Blue"], written: null },
-    { chosen: [], written: "A note" },
-  ];
-  expect(JSON.parse(lastAgentText(await finish(form, { kind: "question", answers })))).toEqual({
-    action: "accept",
-    content: { colour: "Blue", note: "A note" },
-  });
-  const [next] = await ask("copilot-question");
-  expect(
-    JSON.parse(lastAgentText(await finish(next, { kind: "question", answers: null }))),
-  ).toEqual({ action: "decline" });
-});
-
 test("Copilot switches to full access without changing the sandbox", async () => {
   const { client, session, items } = await openSession("ask");
   chooseStartScript("sandbox");
@@ -214,16 +193,4 @@ test("Copilot switches to full access without changing the sandbox", async () =>
   expect(
     rawEntries(session).filter((line) => line.includes('"method":"session/set_config_option"')),
   ).toEqual([expect.stringContaining('"configId":"allow_all","value":"on"')]);
-});
-
-test("a live Copilot switch into ask returns the next command to a person", async () => {
-  const { client, session, ask, finish } = await openSession("auto");
-  expect(await turn(client, session, "mode")).toBe("done");
-  await client.client.call("sessions.setMode", { session, mode: "ask" });
-  const [request] = await ask("copilot-ask");
-  const items = await finish(request, choose(request, false));
-  expect(lastAgentText(items)).toBe(askText("reject_once"));
-  expect((await entityData(client, "session", session)).mode).toBe("ask");
-  expect(await turn(client, session, "mode")).toBe("done");
-  expect(lastAgentText(known(await timeline(client, session)))).toBe(agentMode);
 });

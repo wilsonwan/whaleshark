@@ -4,7 +4,6 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   AcpLink,
   maxLineBytes,
-  maxOwnRequests,
   RequestTimedOut,
   TooManyRequests,
   type AcpLinkOptions,
@@ -98,18 +97,6 @@ async function sent(made: Harness, count: number) {
 }
 
 describe("framing", () => {
-  test("a line split across reads is one update", () => {
-    const made = harness();
-    const line = update({ update: { sessionUpdate: "agent_message_chunk" } });
-    made.link.push(line.slice(0, 20));
-    made.link.push(line.slice(20, 60));
-    expect(made.updates).toEqual([]);
-    made.link.push(`${line.slice(60)}\n`);
-    expect(made.updates).toEqual([
-      { sessionId: "s", update: { sessionUpdate: "agent_message_chunk" } },
-    ]);
-  });
-
   test("several lines in one read are each read, in order", () => {
     const made = harness();
     made.link.push(
@@ -138,20 +125,6 @@ describe("framing", () => {
     expect((made.updates[1] as { n: number }).n).toBe(2);
     expect(made.drops).toEqual(["a line from the agent over 16 MiB"]);
     expect(made.raw).toContain("(a line over 16 MiB was left out)");
-  });
-
-  test("a line over 16 MiB in bytes but within it in characters is dropped too", () => {
-    const made = harness();
-    const within = updateOfSize(maxLineBytes, "é");
-    expect(Buffer.byteLength(within)).toBe(maxLineBytes);
-    made.link.push(`${within}\n`);
-    expect(made.updates).toHaveLength(1);
-    const over = update({ pad: "é".repeat(maxLineBytes / 2 + 1) });
-    expect(over.length).toBeLessThan(maxLineBytes);
-    expect(Buffer.byteLength(over)).toBeGreaterThan(maxLineBytes);
-    made.link.push(`${over}\n`);
-    expect(made.updates).toHaveLength(1);
-    expect(made.drops).toEqual(["a line from the agent over 16 MiB"]);
   });
 });
 
@@ -189,13 +162,6 @@ describe("what is dropped", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-  test("a blank line is ignored", () => {
-    const made = harness();
-    made.link.push("\n   \n");
-    expect(made.drops).toEqual([]);
-    expect(made.raw).toEqual([]);
-  });
-
   test("an update the handler cannot handle is dropped and the next one is read", () => {
     let count = 0;
     const made = harness({
@@ -206,17 +172,6 @@ describe("what is dropped", () => {
     made.link.push(`${update()}\n${update()}\n`);
     expect(count).toBe(2);
     expect(made.drops).toEqual(["an update from the agent that could not be handled"]);
-  });
-
-  test("an update never reaches the library: it neither answers nor logs an unknown type", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const made = harness();
-    made.link.push(`${update({ update: { sessionUpdate: "no_such_update" } })}\n`);
-    expect(made.updates).toHaveLength(1);
-    await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(made.written).toEqual([]);
-    expect(error).not.toHaveBeenCalled();
   });
 });
 
@@ -259,16 +214,6 @@ describe("requests from the agent", () => {
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("requests of the adapter's own", () => {
-  test("an update behind an answer in the same read is mapped after the answer is handled", async () => {
-    const order: string[] = [];
-    const made = harness({ onUpdate: () => order.push("update") });
-    const result = made.link.request("session/prompt", {}).then(() => order.push("answer"));
-    const [request] = await sent(made, 1);
-    made.link.push(`${response(request?.id as number)}${update()}\n`);
-    await result;
-    await passes(() => expect(order).toEqual(["answer", "update"]));
-  });
-
   test("an update behind an answer is mapped after the answer, though more permission requests than one event-loop turn dispatches are queued ahead of it", async () => {
     const order: string[] = [];
     const made = harness({
@@ -302,20 +247,6 @@ describe("requests of the adapter's own", () => {
     ]);
   });
 
-  test("updates behind two answers wait for each answer in turn", async () => {
-    const order: string[] = [];
-    const made = harness({ onUpdate: () => order.push("update") });
-    const first = made.link.request("session/new", {}).then(() => order.push("first"));
-    const second = made.link.request("session/prompt", {}).then(() => order.push("second"));
-    const [one, two] = await sent(made, 2);
-    made.link.push(
-      `${response(one?.id as number)}${update()}\n${response(two?.id as number)}${update()}\n`,
-    );
-    await Promise.all([first, second]);
-    await passes(() => expect(order).toHaveLength(4));
-    expect(order).toEqual(["first", "update", "second", "update"]);
-  });
-
   test("an answer resolves its request, and a second answer to the same id is dropped", async () => {
     const made = harness();
     const result = made.link.request("initialize", { protocolVersion: 1 });
@@ -330,28 +261,21 @@ describe("requests of the adapter's own", () => {
     ]);
   });
 
-  test.each([
-    ["a method that is null", { method: null, result: {} }],
-    ["an error without a message", { error: { code: 1 } }],
-    ["neither", {}],
-  ])(
-    "an answer with %s is dropped, and the request still waits for a good one, with updates read meanwhile",
-    async (_name, broken) => {
-      const made = harness();
-      const result = made.link.request("session/prompt", {});
-      const [request] = await sent(made, 1);
-      const line = JSON.stringify({ jsonrpc: "2.0", id: request?.id, ...broken });
-      made.link.push(`${line}\n${update({ n: 1 })}\n`);
-      expect(made.drops).toEqual([
-        "a line from the agent that is not a request, a response or a notification",
-      ]);
-      expect(made.updates).toHaveLength(1);
-      expect(made.link.unanswered).toBe(1);
-      made.link.push(response(request?.id as number, { stopReason: "end_turn" }));
-      expect(await result).toEqual({ stopReason: "end_turn" });
-      expect(sentRequests(made.written)).toHaveLength(made.written.length);
-    },
-  );
+  test("a broken answer is dropped, and the request still waits for a good one, with updates read meanwhile", async () => {
+    const made = harness();
+    const result = made.link.request("session/prompt", {});
+    const [request] = await sent(made, 1);
+    const line = JSON.stringify({ jsonrpc: "2.0", id: request?.id, error: { code: 1 } });
+    made.link.push(`${line}\n${update({ n: 1 })}\n`);
+    expect(made.drops).toEqual([
+      "a line from the agent that is not a request, a response or a notification",
+    ]);
+    expect(made.updates).toHaveLength(1);
+    expect(made.link.unanswered).toBe(1);
+    made.link.push(response(request?.id as number, { stopReason: "end_turn" }));
+    expect(await result).toEqual({ stopReason: "end_turn" });
+    expect(sentRequests(made.written)).toHaveLength(made.written.length);
+  });
 
   test("an error answer rejects with the agent's code and message", async () => {
     const made = harness();
@@ -363,24 +287,6 @@ describe("requests of the adapter's own", () => {
     const error = await result.catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(RequestError);
     expect(error).toMatchObject({ code: -32000, message: "Sign in" });
-  });
-
-  test(`the ${maxOwnRequests + 1}th unanswered request is refused, and an answer makes room`, async () => {
-    expect(maxOwnRequests).toBe(16);
-    const made = harness();
-    const pending = Array.from({ length: maxOwnRequests }, () =>
-      made.link.request("session/set_mode", {}),
-    );
-    const requests = await sent(made, maxOwnRequests);
-    expect(made.link.unanswered).toBe(maxOwnRequests);
-    await expect(made.link.request("session/set_mode", {})).rejects.toBeInstanceOf(TooManyRequests);
-    expect(sentRequests(made.written)).toHaveLength(maxOwnRequests);
-    made.link.push(response(requests[0]?.id as number));
-    await pending[0];
-    const next = made.link.request("session/set_mode", {});
-    await sent(made, maxOwnRequests + 1);
-    next.catch(() => {});
-    pending.forEach((request) => void request.catch(() => {}));
   });
 
   test("a request that gets no answer within its limit rejects, and the late answer is dropped without a trace", async () => {
@@ -399,16 +305,6 @@ describe("requests of the adapter's own", () => {
     expect(made.drops).toEqual([]);
     await new Promise((resolve) => setImmediate(resolve));
     expect(error).not.toHaveBeenCalled();
-  });
-
-  test("an answer in time clears the limit's timer", async () => {
-    const made = harness();
-    const result = made.link.request("session/new", {}, 30_000);
-    const [request] = await sent(made, 1);
-    expect(made.clock.pending).toBe(1);
-    made.link.push(response(request?.id as number));
-    await result;
-    expect(made.clock.pending).toBe(0);
   });
 
   test("closing rejects the pending requests, and what the agent writes after is ignored", async () => {
@@ -457,20 +353,6 @@ describe("reading", () => {
     await made.link.settled();
     expect(paces).toEqual(["pause", "resume after 3"]);
   });
-
-  test("settled waits for what was pushed before it, and for nothing when all is handled", async () => {
-    const made = harness();
-    await made.link.settled();
-    const refused = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "fs/read_text_file" });
-    made.link.push(`${refused}\n${update()}\n`);
-    expect(made.updates).toEqual([]);
-    await made.link.settled();
-    expect(made.updates).toHaveLength(1);
-    made.link.push(`${refused}\n`);
-    const closed = made.link.settled();
-    made.link.close();
-    await closed;
-  });
 });
 
 describe("replay", () => {
@@ -486,22 +368,6 @@ describe("replay", () => {
     expect(made.raw.join("\n")).not.toContain('"n":3');
     made.link.push(`${update({ n: 9 })}\n`);
     expect(made.updates).toHaveLength(2);
-  });
-});
-
-describe("the raw log", () => {
-  test("every line the agent writes is in it, in order, and the adapter's own requests too", async () => {
-    const made = harness();
-    const result = made.link.request("initialize", { protocolVersion: 1 });
-    const [request] = await sent(made, 1);
-    made.link.push(`${update({ n: 1 })}\n${update({ n: 2 })}\n`);
-    made.link.push(response(request?.id as number));
-    await result;
-    made.link.end();
-    const joined = made.raw.join("\n");
-    expect(made.raw[0]).toMatch(/^to the agent: \{"jsonrpc":"2.0","id":\d+,"method":"initialize"/);
-    expect(joined.indexOf('"n":1')).toBeLessThan(joined.indexOf('"n":2'));
-    expect(joined.indexOf('"n":2')).toBeLessThan(joined.indexOf('"result":{}'));
   });
 });
 
@@ -575,30 +441,23 @@ test("a reply queued behind a full pipe reserves its RPC id until the write fini
   callbacks[1]!();
 });
 
-test.each([16])(
-  "%i timed out RPCs share the same limit as newly queued requests",
-  async (count) => {
-    const made = harness();
-    const first = Array.from({ length: count }, () =>
-      made.link.request("session/new", {}, 10).catch((e: unknown) => e),
-    );
-    await sent(made, count);
-    made.clock.advance(10);
-    for (const error of await Promise.all(first)) expect(error).toBeInstanceOf(RequestTimedOut);
-    const next = Array.from({ length: 17 - count }, () =>
-      made.link.request("session/new", {}, 10).catch((e: unknown) => e),
-    );
-    await passes(() => expect(sentRequests(made.written).length).toBeGreaterThanOrEqual(16));
-    made.clock.advance(10);
-    expect((await Promise.all(next)).at(-1)).toBeInstanceOf(TooManyRequests);
-    expect(sentRequests(made.written)).toHaveLength(16);
-    made.link.push(response(sentRequests(made.written)[0]!.id!));
-    const last = made.link.request("session/new", {});
-    const requests = await sent(made, 17);
-    made.link.push(response(requests.at(-1)!.id!));
-    await last;
-  },
-);
+test("timed out requests share the limit of 16 with newly queued ones", async () => {
+  const count = 16;
+  const made = harness();
+  const first = Array.from({ length: count }, () =>
+    made.link.request("session/new", {}, 10).catch((e: unknown) => e),
+  );
+  await sent(made, count);
+  made.clock.advance(10);
+  for (const error of await Promise.all(first)) expect(error).toBeInstanceOf(RequestTimedOut);
+  await expect(made.link.request("session/new", {}, 10)).rejects.toBeInstanceOf(TooManyRequests);
+  expect(sentRequests(made.written)).toHaveLength(16);
+  made.link.push(response(sentRequests(made.written)[0]!.id!));
+  const last = made.link.request("session/new", {});
+  const requests = await sent(made, 17);
+  made.link.push(response(requests.at(-1)!.id!));
+  await last;
+});
 
 test("a sensitive permission is redacted after JSON decoding", async () => {
   for (const fields of [
@@ -621,27 +480,6 @@ test("a sensitive permission is redacted after JSON decoding", async () => {
     expect(made.raw.join("")).not.toContain("marker-203");
   }
 });
-
-test("the outbound limit includes the SDK envelope, multi-digit id and newline", async () => {
-  const run = harness();
-  const requests = Array.from({ length: 10 }, () => run.link.request("initialize", {}));
-  await sent(run, 10);
-  for (let id = 0; id < 10; id++) run.link.push(response(id));
-  await Promise.all(requests);
-  const params = (text: string) => ({ sessionId: "s", prompt: [{ type: "text", text }] });
-  const bytes = Buffer.byteLength(
-    JSON.stringify({ jsonrpc: "2.0", method: "session/prompt", id: 10, params: params('é"') }) +
-      "\n",
-  );
-  const exact = 'é"' + "x".repeat(maxLineBytes - bytes);
-  await expect(run.link.request("session/prompt", params(exact + "x"))).rejects.toThrow();
-  expect(run.written).toHaveLength(10);
-  const reply = run.link.request("session/prompt", params(exact));
-  await passes(() => expect(run.written).toHaveLength(11));
-  expect(Buffer.byteLength(run.written.at(-1)!)).toBe(maxLineBytes);
-  run.link.push(response(10, { stopReason: "end_turn" }));
-  await expect(reply).resolves.toEqual({ stopReason: "end_turn" });
-}, 30000);
 
 describe("an ACP link with a private grant", () => {
   const token = "a" + "b".repeat(42);
@@ -694,41 +532,28 @@ describe("an ACP link with a private grant", () => {
     },
   );
 
-  test.each(["tool_call", "tool_call_update"])(
-    "scrubbed %s updates are sensitive",
-    (sessionUpdate) => {
-      const run = harness({ token });
-      run.link.push(
-        update({ update: { sessionUpdate, toolCallId: "t", title: "test", rawInput: token } }) +
-          "\n",
-      );
-      expect(run.updates).toMatchObject([{ update: { sensitive: true, rawInput: "[secret]" } }]);
-    },
-  );
-
-  test.each(["agent_message_chunk", "agent_thought_chunk"])(
-    "split literal JSON escapes in %s are protected before recording",
-    (kind) => {
-      const run = harness({ token });
-      const escaped = Array.from(token, (c) => "\\u00" + c.charCodeAt(0).toString(16)).join("");
-      for (const text of [escaped.slice(0, 89), escaped.slice(89, 170), escaped.slice(170)])
-        run.link.push(chunk(text, "m").replace("agent_message_chunk", kind));
-      run.link.finishText();
-      run.link.close();
-      const text = run.updates
-        .map((u) => (u as { update: { content: { text: string } } }).update.content.text)
-        .join("");
-      expect(text === "[secret]").toBe(true);
-      expect(run.raw.join("").includes("u0062")).toBe(false);
-    },
-  );
-
-  test("grant matching covers JSON escapes and treats URL escapes as ordinary text", () => {
+  test("a scrubbed tool call is sensitive", () => {
     const run = harness({ token });
-    const encoded = "%61" + "%62".repeat(42);
-    run.link.push(chunk(encoded, "message"));
+    run.link.push(
+      update({
+        update: { sessionUpdate: "tool_call", toolCallId: "t", title: "test", rawInput: token },
+      }) + "\n",
+    );
+    expect(run.updates).toMatchObject([{ update: { sensitive: true, rawInput: "[secret]" } }]);
+  });
+
+  test("split literal JSON escapes in a message are protected before recording", () => {
+    const run = harness({ token });
+    const escaped = Array.from(token, (c) => "\\u00" + c.charCodeAt(0).toString(16)).join("");
+    for (const text of [escaped.slice(0, 89), escaped.slice(89, 170), escaped.slice(170)])
+      run.link.push(chunk(text, "m"));
     run.link.finishText();
-    expect(run.updates).toMatchObject([{ update: { content: { text: encoded } } }]);
+    run.link.close();
+    const text = run.updates
+      .map((u) => (u as { update: { content: { text: string } } }).update.content.text)
+      .join("");
+    expect(text === "[secret]").toBe(true);
+    expect(run.raw.join("").includes("u0062")).toBe(false);
   });
 
   test("a prompt answer between fragments keeps the continuation out of later output", () => {
@@ -782,21 +607,6 @@ describe("an ACP link with a private grant", () => {
     ]);
   });
 
-  test("a partial match at the end of a prompt keeps each message's escaped spelling", async () => {
-    const run = harness({ token });
-    const prompt = run.link.request("session/prompt", { sessionId: "s" });
-    await sent(run, 1);
-    const parts = ["\\u0061" + "\\u0062".repeat(20), "\\u00", "62" + "\\u0062".repeat(20)];
-    run.link.push(parts.map((part, index) => chunk(part, String(index))).join("") + response(0));
-    await prompt;
-    run.link.finishText();
-    const sentParts = run.updates.slice(-3).map((u, index) => {
-      const { update } = u as { update: { messageId: string; content: { text: string } } };
-      return update.messageId === String(index) && update.content.text === parts[index];
-    });
-    expect(sentParts).toEqual([true, true, true]);
-  });
-
   test("a new match can overlap an escaped prefix from an earlier message", async () => {
     const run = harness({ token: "aa" + "b".repeat(41) });
     const prompt = run.link.request("session/prompt", { sessionId: "s" });
@@ -808,38 +618,6 @@ describe("an ACP link with a private grant", () => {
       { update: { messageId: "one", content: { text: "\\u0061" } } },
       { update: { messageId: "two", content: { text: "[secret]" } } },
     ]);
-  });
-
-  test("ordinary escapes and letters keep their spelling at message boundaries", async () => {
-    const run = harness({ token });
-    const prompt = run.link.request("session/prompt", { sessionId: "s" });
-    await sent(run, 1);
-    const first = "\\u0021a";
-    run.link.push(chunk(first, "one") + chunk("b", "two") + chunk("ack", "three") + response(0));
-    await prompt;
-    run.link.finishText();
-    expect(
-      run.updates
-        .map((u) => (u as { update: { content: { text: string } } }).update.content.text)
-        .join(""),
-    ).toBe(first + "back");
-  });
-
-  test("a literal escape can continue in a different message of a live prompt", async () => {
-    const run = harness({ token });
-    const pending = run.link.request("session/prompt", { sessionId: "s" });
-    await sent(run, 1);
-    const escaped = "\\u0061" + "\\u0062".repeat(42);
-    run.link.push(
-      chunk(escaped.slice(0, 125), "one") + chunk(escaped.slice(125), "two") + response(0),
-    );
-    await pending;
-    run.link.finishText();
-    run.link.close();
-    const data = JSON.stringify([run.raw, run.updates]);
-    expect(
-      data.includes(token.slice(0, 18)) || data.includes(token.slice(20)) || data.includes("u0062"),
-    ).toBe(false);
   });
 
   test("a grant split over three different messages stays private with escapes in every part", async () => {

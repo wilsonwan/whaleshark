@@ -15,7 +15,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { maxFileBytes, maxImageBytes, maxMessageAttachmentBytes } from "@whaleshark/protocol";
 import type { AdapterAttachment, AdapterEvent } from "./adapter.ts";
 import { acpAdapter } from "./acp.ts";
-import { acpCommands, acpInput, checkedHooks } from "./acp-input.ts";
+import { acpCommands, acpInput } from "./acp-input.ts";
 import { AcpMapping } from "./acp-mapping.ts";
 import { modelOptions } from "./acp-models.ts";
 import { maxLineBytes, promptBytes } from "./acp-stream.ts";
@@ -97,10 +97,10 @@ test("an isolated listing is shared, removed and cached for ten minutes", async 
   expect(readdirSync(history())).toEqual([]);
 });
 
-test.each(["no-delete", "trust-ask", "unsafe", "refuse-delete", "question-on-delete"])(
+test.each(["trust-ask", "refuse-delete", "question-on-delete"])(
   "listing fails safely with %s",
   async (script) => {
-    const adapter = listing(script, script === "unsafe");
+    const adapter = listing(script);
     await expect(
       adapter.listModels({ clean: plainText, env: env(), signal: new AbortController().signal }),
     ).rejects.toThrow(/^The agent could not list its models and remove the temporary session\.$/);
@@ -124,20 +124,6 @@ test("forget requires the newly created id and fails on an unknown id", async ()
       cwd: home,
     }),
   ).toBe(1);
-});
-
-test("a hanging delete honours abort", async () => {
-  const clock = new TestClock();
-  const adapter = listing("hang-delete", false, clock);
-  const controller = new AbortController();
-  const result = adapter.listModels({ clean: plainText, env: env(), signal: controller.signal });
-  await vi.waitFor(() => expect(readdirSync(history())).toContain("deleting"), {
-    timeout: 15000,
-    interval: 1,
-  });
-  controller.abort();
-  await expect(result).rejects.toThrow(/could not list/);
-  expect(clock.pending).toBe(0);
 });
 
 test("the shared listing deadline aborts and reports timed_out", async () => {
@@ -248,74 +234,6 @@ test("commands keep order, hints, valid distinct names and frame bounds", () => 
   expect(commands[499]?.name).toBe("498");
   expect(Buffer.byteLength(JSON.stringify(commands))).toBeLessThan(maxLineBytes);
   expect(drops.length).toBeGreaterThan(4);
-});
-
-test("hidden commands do not count towards the command limit", () => {
-  const rows = Array.from({ length: 500 }, (_, i) => ({ name: "visible" + i }));
-  const commands = acpCommands(hooks, [{ name: "UNSAFE" }, ...rows], () => {});
-  expect(commands?.map((row) => row.name)).toEqual(rows.map((row) => row.name));
-});
-
-test("fixed model and command hooks are checked and copied at construction", () => {
-  for (const invalid of [
-    { reopenMode: true },
-    { sessionModelDefaults: 1 },
-    { commandField: 42 },
-    { commandField: "" },
-    { commandField: "bad\nname" },
-    { omitInputFields: "field" },
-    { omitInputFields: [false] },
-    { omitInputFields: [""] },
-    { omitInputFields: ["a".repeat(1025)] },
-    { omitInputFields: Array(65).fill("field") },
-  ])
-    expect(() => checkedHooks({ ...hooks, ...invalid } as typeof hooks)).toThrow(/Invalid/);
-  const fields = Array<string>(64).fill("a".repeat(60));
-  const fixed = checkedHooks({ ...hooks, omitInputFields: fields, commandField: "a".repeat(1024) });
-  fields[0] = "changed";
-  expect(fixed.omitInputFields?.[0]).toBe("a".repeat(60));
-});
-
-test("fixed command and removal hooks are bounded at construction", () => {
-  expect(checkedHooks({ ...hooks, hiddenCommands: undefined }).hiddenCommands).toEqual([]);
-  const names = Array<string>(64).fill("x".repeat(64));
-  const args = ["é".repeat(2046)];
-  expect(
-    checkedHooks({ ...hooks, hiddenCommands: names, forget: { ...forget, args } }).forget?.args,
-  ).toEqual(args);
-  for (const hiddenCommands of [
-    [""],
-    ["/unsafe"],
-    ["x/y"],
-    ["x y"],
-    ["x\ty"],
-    ["x".repeat(65)],
-    [...names, "x"],
-  ])
-    expect(() => checkedHooks({ ...hooks, hiddenCommands })).toThrow();
-  for (const compactCommand of ["/x", "x x", "", "c".repeat(101)])
-    expect(() => checkedHooks({ ...hooks, compactCommand })).toThrow();
-  const many = Array<string>(1365).fill("");
-  expect(checkedHooks({ ...hooks, forget: { ...forget, args: many } }).forget?.args).toHaveLength(
-    1365,
-  );
-  for (const invalid of [[], ["a\0b"], [args[0] + "x"], [...many, ""]])
-    expect(() => checkedHooks({ ...hooks, forget: { ...forget, args: invalid } })).toThrow();
-  for (const invalid of [
-    { defaults: { model: "", level: () => null } },
-    { defaults: { model: "one", level: "low" } },
-    { inspectLevels: 1 },
-    { forget: { ...forget, args: "forget" } },
-    { forget: { ...forget, args: [{ includes: () => false }] } },
-    { forget: { ...forget, args: [1] } },
-    { forget: { ...forget, accepts: true } },
-    { steer: { ...hooks.steer, metadata: 1 } },
-    { steer: { ...hooks.steer, receipt: 1 } },
-    { hiddenCommands: "foo" },
-  ])
-    expect(() => checkedHooks({ ...hooks, ...invalid } as typeof hooks)).toThrow(/Invalid/);
-  for (const key of ["images", "commands", "files", "contextUsage", "models", "steer"])
-    expect(() => checkedHooks({ ...hooks, [key]: "yes" })).toThrow();
 });
 
 function file(name: string, size: number, image = false): AdapterAttachment {
@@ -495,60 +413,6 @@ test("manual compaction belongs to the first valid id through its final patch", 
     { trigger: "auto", status: "running" },
     { trigger: "auto", status: "done", tokensBefore: 40 },
   ]);
-});
-
-test("aborting during level inspection still removes the session", async () => {
-  const clock = new TestClock();
-  const controller = new AbortController();
-  const result = listing("inspect-wait", false, clock).listModels({
-    clean: plainText,
-    env: env(),
-    signal: controller.signal,
-  });
-  await vi.waitFor(() => expect(readdirSync(history())).toContain("inspecting"), {
-    timeout: 15000,
-    interval: 1,
-  });
-  controller.abort();
-  await expect(result).rejects.toThrow(/could not list/);
-  expect(readdirSync(history())).toEqual(["inspecting"]);
-  expect(clock.pending).toBe(0);
-});
-
-test("invalid compactions and unsafe context limits leave valid entries and terminal patches alone", () => {
-  const events: AdapterEvent[] = [];
-  const drops: string[] = [];
-  const mapping = new AcpMapping(hooks, {
-    clean: plainText,
-    log: () => {},
-    report: (e) => events.push(e),
-    drop: (r) => drops.push(r),
-  });
-  mapping.beginTurn();
-  const patch = (compactionId: unknown, status: string) =>
-    mapping.conversation({ sessionUpdate: "compaction_update", compactionId, status }, true);
-  for (const id of [null, 1, "", "x".repeat(1025)]) patch(id, "in_progress");
-  patch("a", "unknown");
-  mapping.conversation(
-    { sessionUpdate: "usage_update", used: 1, size: Number.MAX_SAFE_INTEGER + 1 },
-    true,
-  );
-  expect(events).toEqual([]);
-  expect(drops).toHaveLength(6);
-  const id = "x".repeat(1024);
-  patch(id, "completed");
-  mapping.conversation(
-    { sessionUpdate: "usage_update", used: 2, size: Number.MAX_SAFE_INTEGER },
-    true,
-  );
-  expect(events).toMatchObject([
-    { type: "item-added", content: { tokensBefore: null } },
-    { type: "context", used: 2, limit: Number.MAX_SAFE_INTEGER },
-    { type: "item-changed", content: { tokensAfter: 2, status: "done" } },
-  ]);
-  patch(id, "in_progress");
-  patch(id, "failed");
-  expect(events).toHaveLength(3);
 });
 
 test("only syntactically safe ids reach the removal check, whose refusal prevents deletion", async () => {

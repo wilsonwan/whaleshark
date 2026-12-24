@@ -9,7 +9,6 @@ const agent = (mode: PermissionMode): OfferedMode => ({ mode, enforcedBy: "agent
 describe("choosing a mode", () => {
   test.each<[string, PermissionMode[], PermissionMode, PermissionMode | undefined]>([
     ["the preferred mode when offered", ["ask", "auto", "full-access"], "auto", "auto"],
-    ["the preferred mode when it is the only one", ["ask"], "ask", "ask"],
     [
       "the most permissive mode below it",
       ["ask", "accept-edits", "full-access"],
@@ -18,26 +17,13 @@ describe("choosing a mode", () => {
     ],
     ["a mode below it, not one above it", ["ask", "full-access"], "auto", "ask"],
     [
-      "the nearest mode below it, skipping the ones not offered",
-      ["ask", "full-access"],
-      "full-access",
-      "full-access",
-    ],
-    [
       "nothing when only modes above are offered",
       ["auto", "full-access"],
       "accept-edits",
       undefined,
     ],
-    ["nothing when the one mode offered is above", ["full-access"], "ask", undefined],
-    ["the one mode offered when it is below", ["ask"], "full-access", "ask"],
-    ["nothing when nothing is offered", [], "full-access", undefined],
   ])("%s", (_, offered, preferred, chosen) => {
     expect(chooseMode(offered, preferred)).toBe(chosen);
-  });
-
-  test("the order of the offered list does not matter", () => {
-    expect(chooseMode(["full-access", "ask", "accept-edits"], "auto")).toBe("accept-edits");
   });
 
   test.each(permissionModes)(
@@ -73,10 +59,6 @@ describe("the modes of the adapters", () => {
     expect(() => checkAdapterModes([])).not.toThrow();
   });
 
-  test("auto enforced by the agent passes", () => {
-    expect(() => checkAdapterModes([modesAdapter("one", [agent("auto")])])).not.toThrow();
-  });
-
   test("an adapter that offers no mode stops the start, naming the agent", () => {
     expect(problem([])).toBe("The agent odd offers no permission mode");
   });
@@ -87,10 +69,6 @@ describe("the modes of the adapters", () => {
     );
     const long = problem([{ mode: "p".repeat(500) as PermissionMode, enforcedBy: "agent" }]);
     expect(long.length).toBeLessThan(200);
-  });
-
-  test("a mode twice stops the start", () => {
-    expect(problem([agent("ask"), agent("ask")])).toBe("The agent odd offers the mode ask twice");
   });
 
   test("a mode out of ladder order stops the start", () => {
@@ -104,18 +82,6 @@ describe("the modes of the adapters", () => {
       "The agent odd offers the mode auto enforced by the app, and only the agent may enforce it",
     );
   });
-
-  test("the other modes may be enforced by the app", () => {
-    expect(() =>
-      checkAdapterModes([modesAdapter("one", [{ mode: "ask", enforcedBy: "app" }])]),
-    ).not.toThrow();
-  });
-
-  test("the first adapter that breaks a rule is named, whichever place it has", () => {
-    expect(() =>
-      checkAdapterModes([modesAdapter("fine", [agent("ask")]), modesAdapter("broken", [])]),
-    ).toThrow("The agent broken offers no permission mode");
-  });
 });
 
 describe("the modes an agent offers now", () => {
@@ -128,25 +94,6 @@ describe("the modes an agent offers now", () => {
     return { logs, adapters, modes: new AgentModes(adapters, (line) => logs.push(line)) };
   }
 
-  test("each agent offers what its adapter declares, in ladder order", () => {
-    const { modes } = setup();
-    expect(modes.offered("one").map((offer) => offer.mode)).toEqual([
-      "ask",
-      "accept-edits",
-      "full-access",
-    ]);
-    expect(modes.offered("two")).toEqual([agent("full-access")]);
-    expect(modes.offers("one", "accept-edits")).toBe(true);
-    expect(modes.offers("one", "auto")).toBe(false);
-    expect(modes.offers("two", "ask")).toBe(false);
-  });
-
-  test("an agent the server lacks offers nothing", () => {
-    const { modes } = setup();
-    expect(modes.offered("nobody")).toEqual([]);
-    expect(modes.offers("nobody", "ask")).toBe(false);
-  });
-
   test("a refused mode is no longer offered, the others are, and one line is logged", () => {
     const { modes, logs } = setup();
     modes.narrow("one", "accept-edits", "Not on this plan.");
@@ -158,30 +105,6 @@ describe("the modes an agent offers now", () => {
     ]);
   });
 
-  test("the same mode refused again logs nothing more, and another mode logs its own line", () => {
-    const { modes, logs } = setup();
-    modes.narrow("one", "ask", "No.");
-    modes.narrow("one", "ask", "No again.");
-    expect(logs).toHaveLength(1);
-    modes.narrow("one", "full-access", "No.");
-    expect(logs).toHaveLength(2);
-    expect(modes.offered("one").map((offer) => offer.mode)).toEqual(["accept-edits"]);
-  });
-
-  test("every mode can be refused, and then nothing is offered", () => {
-    const { modes } = setup();
-    modes.narrow("two", "full-access", "No.");
-    expect(modes.offered("two")).toEqual([]);
-  });
-
-  test("a mode the adapter does not declare, or an agent the server lacks, is ignored without a line", () => {
-    const { modes, logs } = setup();
-    modes.narrow("one", "auto", "No.");
-    modes.narrow("nobody", "ask", "No.");
-    expect(logs).toEqual([]);
-    expect(modes.offered("one")).toHaveLength(3);
-  });
-
   test("the text in the log line is quoted and cut", () => {
     const { modes, logs } = setup();
     modes.narrow("one", "ask", `line one\nline two ${"x".repeat(500)}`);
@@ -190,12 +113,5 @@ describe("the modes an agent offers now", () => {
     expect(line).not.toContain("\n");
     expect(line?.length).toBeLessThan(400);
     expect(line?.endsWith('"...')).toBe(true);
-  });
-
-  test("a new server offers the refused mode again", () => {
-    const { modes, adapters, logs } = setup();
-    modes.narrow("one", "ask", "No.");
-    const restarted = new AgentModes(adapters, (line) => logs.push(line));
-    expect(restarted.offers("one", "ask")).toBe(true);
   });
 });

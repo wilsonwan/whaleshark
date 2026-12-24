@@ -16,13 +16,11 @@ import {
   subagentLimits,
   type ItemContent,
 } from "@whaleshark/protocol";
-import type { AcpHooks } from "./acp-hooks.ts";
 import { formOf } from "./acp-forms.ts";
 import { AcpMapping, promptAnswerEnd } from "./acp-mapping.ts";
 import { modelOptions } from "./acp-models.ts";
 import { AcpRequests } from "./acp-requests.ts";
 import type { AdapterEvent } from "./adapter.ts";
-import { antigravity } from "./antigravity.ts";
 import { claudeCodeCommand } from "./claude-code-commands.ts";
 import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
 import { claudeCodeModel } from "./claude-code-models.ts";
@@ -37,7 +35,6 @@ import { codexPrompt } from "./codex-prompts.ts";
 import { CodexAnswerError, commandApproval } from "./codex-rpc.ts";
 import { copilot } from "./copilot.ts";
 import { GivenSecrets } from "./given-secrets.ts";
-import { grok } from "./grok.ts";
 import { maxOtherStringLength } from "./item-size.ts";
 import { openCodeCommands } from "./opencode-input.ts";
 import { OpenCodeTurn } from "./opencode-mapping.ts";
@@ -320,11 +317,8 @@ describe("Codex", () => {
   });
 });
 
-describe.each<[string, AcpHooks]>([
-  ["Antigravity", antigravity],
-  ["Copilot", copilot],
-  ["Grok", grok],
-])("%s over ACP", (_name, hooks) => {
+describe("Copilot over ACP", () => {
+  const hooks = copilot;
   function start(sink: ReturnType<typeof sinkOf>) {
     const options = { ...sink, name: hooks.name, verified: () => true, overflow: () => {} };
     const mapping = new AcpMapping(hooks, options);

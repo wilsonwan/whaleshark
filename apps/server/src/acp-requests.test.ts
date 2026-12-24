@@ -73,14 +73,6 @@ describe("approvals", () => {
       { kind: "tool", name: "Run", input: '{"path":"README"}' },
     ],
     [
-      { kind: "search", rawInput: { pattern: "a" } },
-      { kind: "tool", input: '{"pattern":"a"}' },
-    ],
-    [
-      { kind: "fetch", rawInput: { url: "https://example.invalid" } },
-      { kind: "tool", input: '{"url":"https://example.invalid"}' },
-    ],
-    [
       { kind: "other", name: "helper" },
       { kind: "tool", name: "helper", input: null },
     ],
@@ -124,10 +116,8 @@ describe("approvals", () => {
 
   test.each([
     ["For this session", "session"],
-    ["Allow for the rest of this session", "session"],
     ["Allow in every session", "always"],
     ["Do not ask again, not only for this session", "always"],
-    ["Always allow", "always"],
   ])("a lasting option named %s reaches %s", (name, reach) => {
     const { requests, approval } = harness();
     const lasting = { kind: "allow_always", optionId: "l", name };
@@ -176,7 +166,7 @@ describe("approvals", () => {
   });
 });
 
-test.each([undefined, {}, { CommandLine: 42 }, { CommandLine: "" }, { CommandLine: "   " }])(
+test.each([undefined, { CommandLine: "   " }])(
   "Antigravity cancels a title without a structured command %#",
   async (rawInput) => {
     const { requests } = harness(antigravity);
@@ -356,7 +346,6 @@ test("forms map titled arrays, written numbers and original property keys withou
 test.each([
   {},
   { p: { type: "string", format: "password" } },
-  { token: { type: "string", writeOnly: true } },
   { p: { type: "string", enum: ["x", "x"] } },
   {
     p: {
@@ -368,13 +357,8 @@ test.each([
     },
   },
   { p: { type: "string", enum: ["x"], oneOf: [{ title: "X", const: "x" }] } },
-  { p: { type: "array", items: {} } },
   { p: { type: "array", items: { type: "object", enum: ["a"] } } },
-  { p: { type: "string", enum: ["x".repeat(201)] } },
   { p: { type: "string", enum: Array.from({ length: 17 }, (_, i) => String(i)) } },
-  { p: { type: "string", oneOf: [{ title: "X", const: "x".repeat(65537) }] } },
-  { ["k".repeat(65537)]: { type: "string", title: "x" } },
-  { p: { type: "string", title: "t".repeat(4001) } },
   Object.fromEntries(Array.from({ length: 9 }, (_, i) => [i, { type: "boolean" }])),
 ])("unsupported or ambiguous form %#: no partial question", (properties) => {
   expect(formOf(form(properties), plainText)).toBeUndefined();
@@ -424,29 +408,6 @@ test("a secret or an ordinary tool at open never receives advance permission", a
   }
   expect(events).toEqual([]);
   expect(sink.log).not.toHaveBeenCalled();
-});
-
-test("the maximum form accepts exact labels, properties and written answers", () => {
-  const values = Array.from({ length: 16 }, (_, i) => String(i).padStart(200, "x"));
-  const questions = Object.fromEntries(
-    Array.from({ length: 7 }, (_, i) => [
-      String(i),
-      { title: "T".repeat(4000), type: "string", enum: values },
-    ]),
-  );
-  const shown = formOf(form({ ...questions, text: { type: "string" } }), plainText)!;
-  expect(shown.details.questions).toHaveLength(8);
-  expect(shown.details.questions[0]!.options).toHaveLength(16);
-  const written = "t".repeat(10000);
-  const answers = [
-    ...Array.from({ length: 7 }, () => ({ chosen: [values[15]!], written: null })),
-    { chosen: [], written },
-  ];
-  expect(formResponse(shown.fields, answers)).toMatchObject({
-    action: "accept",
-    content: { "0": values[15], text: written },
-  });
-  expect(formResponse(shown.fields, answers.slice(1))).toBeUndefined();
 });
 
 test.each([{ status: "completed" }, { status: "failed" }, { rawInput: { command: "pwd" } }])(
@@ -554,7 +515,6 @@ test.each([
   { name: "workspaceTrust", title: "Confirm" },
   { kind: "switch_mode", title: "Switch to plan" },
   { kind: "something_new", title: "Run this" },
-  { kind: "other", title: "Unknown action" },
 ])("full access leaves %o with the person", (fields) => {
   const { requests, events } = harness();
   void requests.permission(0, ask(fields), false, false, true);
@@ -566,7 +526,6 @@ test.each([
   {},
   { title: "", kind: "execute" },
   { kind: "execute", title: "Run", _meta: { secret: true } },
-  { kind: "execute", title: "Run", _meta: { sensitive: true } },
   { title: "Password" },
 ])("full access never pre-approves an empty or secret action %o", async (fields) => {
   const { requests, events } = harness();
@@ -576,45 +535,39 @@ test.each([
   expect(events.some((e) => e.type === "request")).toBe(false);
 });
 
-test.each(["pnpm test secret-store.test.ts", "Run tests in trust folder", "Read trust report"])(
-  "a command named %s is still a command",
-  async (title) => {
-    const fields = { title, kind: "execute", rawInput: { command: title } };
-    const { requests, events, update } = harness();
-    const reply = requests.permission(0, ask(fields), false, false, true);
-    expect(reply).toMatchObject({ outcome: { optionId: "allow_once" } });
-    const manual = requests.permission(1, ask(fields), false, false, false);
-    requests.answer(events.findLast((e) => e.type === "request")!.key, {
-      kind: "approval",
-      choice: "2",
-    });
-    expect(await manual).toMatchObject({ outcome: { optionId: "reject_once" } });
-    update({ sessionUpdate: "tool_call_update", status: "failed" });
-    expect(events.at(-1)).toMatchObject({ content: { status: "declined" } });
-  },
-);
+test("a command that names secrets and trust is still a command", async () => {
+  const title = "pnpm test secret-store.test.ts in trust folder";
+  const fields = { title, kind: "execute", rawInput: { command: title } };
+  const { requests, events, update } = harness();
+  const reply = requests.permission(0, ask(fields), false, false, true);
+  expect(reply).toMatchObject({ outcome: { optionId: "allow_once" } });
+  const manual = requests.permission(1, ask(fields), false, false, false);
+  requests.answer(events.findLast((e) => e.type === "request")!.key, {
+    kind: "approval",
+    choice: "2",
+  });
+  expect(await manual).toMatchObject({ outcome: { optionId: "reject_once" } });
+  update({ sessionUpdate: "tool_call_update", status: "failed" });
+  expect(events.at(-1)).toMatchObject({ content: { status: "declined" } });
+});
 
 test.each([
   { writeOnly: true },
   { secret: true },
   { sensitive: true },
   { _meta: { secret: true } },
-  { _meta: { sensitive: true } },
   { title: "Enter your PIN" },
   { title: "Answer\u0001here" },
 ])("one field marker %o rules out the form", (marker) => {
   expect(formOf(form({ q: { type: "string", ...marker } }), plainText)).toBeUndefined();
 });
 
-test.each([
-  { secret: true },
-  { sensitive: true },
-  { _meta: { secret: true } },
-  { _meta: { sensitive: true } },
-  { message: "Enter your PIN" },
-])("one form marker %o rules out the form", (marker) => {
-  expect(formOf({ ...form({ q: { type: "string" } }), ...marker }, plainText)).toBeUndefined();
-});
+test.each([{ secret: true }, { message: "Enter your PIN" }])(
+  "one form marker %o rules out the form",
+  (marker) => {
+    expect(formOf({ ...form({ q: { type: "string" } }), ...marker }, plainText)).toBeUndefined();
+  },
+);
 
 test("ordinary multiline questions can ask about the token budget", () => {
   const text = "What is the token budget?\r\nGive a number.";

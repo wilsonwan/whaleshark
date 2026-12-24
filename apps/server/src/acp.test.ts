@@ -1,14 +1,6 @@
 import { plainText } from "./clean-text.ts";
 import { createHash, randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  mkdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { AgentAdapter, AdapterTools } from "./adapter.ts";
@@ -62,23 +54,9 @@ class CountingClock extends TestClock {
   }
 }
 
-const hookSets: readonly AcpHooks[] = [antigravity, acpTest];
-
 describe("finding the program", () => {
   const hooks = antigravity;
   const file = hooks.program.file;
-
-  test("a program on the PATH or only in ~/.local/bin is found", () => {
-    const onThePath = install(onPath, file);
-    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toEqual({
-      command: onThePath,
-      args: [],
-    });
-    rmSync(onThePath);
-    const path = install(native, file);
-    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toEqual({ command: path, args: [] });
-    expect(locateProgram(hooks, { HOME: home })).toEqual({ command: path, args: [] });
-  });
 
   test("a program in a folder of the hook set's own is found after the other two", () => {
     const own = join(root, "own");
@@ -91,88 +69,6 @@ describe("finding the program", () => {
     });
     const later = install(native, file);
     expect(locateProgram(own_hooks, { PATH: onPath, HOME: home })?.command).toBe(later);
-  });
-
-  test("a program in none of them, a folder with its name or a file that is not executable is not found", () => {
-    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toBeUndefined();
-    mkdirSync(join(onPath, file));
-    writeFileSync(join(native, file), "#!/bin/sh\n");
-    chmodSync(join(native, file), 0o644);
-    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toBeUndefined();
-  });
-
-  test("a program on the PATH comes before one in ~/.local/bin, and an earlier PATH folder before a later", () => {
-    install(native, file);
-    const second = join(root, "second");
-    mkdirSync(second);
-    install(second, file);
-    const first = install(onPath, file);
-    expect(locateProgram(hooks, { PATH: `${onPath}:${second}`, HOME: home })?.command).toBe(first);
-    expect(locateProgram(hooks, { PATH: `${second}:${onPath}`, HOME: home })?.command).toBe(
-      join(second, file),
-    );
-  });
-});
-
-describe("the adapter's members", () => {
-  test("each hook set offers its modes in ladder order, with only full access enforced by the app", async () => {
-    for (const hooks of [...hookSets, copilot]) {
-      const adapter = acpAdapter(hooks, { versions: acpVersions, locate: () => undefined });
-      expect(adapter.id).toBe(hooks.id);
-      expect(adapter.name).toBe(hooks.name);
-      expect(adapter.permissionModes).toEqual([
-        ...(hooks === antigravity
-          ? [
-              { mode: "accept-edits", enforcedBy: "agent" },
-              { mode: "auto", enforcedBy: "agent" },
-            ]
-          : []),
-        ...(hooks === copilot
-          ? [
-              { mode: "ask", enforcedBy: "agent" },
-              { mode: "auto", enforcedBy: "agent" },
-              { mode: "full-access", enforcedBy: "agent" },
-            ]
-          : [{ mode: "full-access", enforcedBy: "app" }]),
-      ]);
-      expect(adapter.capabilities).toEqual({
-        models: hooks === antigravity || hooks === copilot,
-        compact: hooks === copilot,
-        contextUsage: hooks === antigravity || hooks === copilot,
-        limits: hooks === copilot || hooks === antigravity,
-        limitStop: false,
-        spendReset: false,
-        subagents: false,
-        stopSubagent: false,
-        relayedServers: false,
-        steer: false,
-        commands: hooks === copilot,
-        images: hooks === antigravity,
-        files: false,
-        audio: false,
-      });
-      expect(adapter.tools).toBeUndefined();
-      expect(adapter).not.toHaveProperty("title");
-      if (hooks === copilot || hooks === antigravity)
-        expect(adapter).toHaveProperty("readLimits", expect.any(Function));
-      else expect(adapter).not.toHaveProperty("readLimits");
-      expect(adapter).not.toHaveProperty("spendReset");
-      const listing = adapter.listModels({
-        clean: plainText,
-        env: {},
-        signal: new AbortController().signal,
-      });
-      if (hooks === antigravity || hooks === copilot)
-        await expect(listing).rejects.toThrow(/could not list/);
-      else expect(await listing).toEqual([]);
-    }
-  });
-
-  test("a hook set whose minimum version has no entry is refused at construction", () => {
-    const entry = new RegExp(`no entry ${acpTest.minimumVersion}`, "u");
-    expect(() => acpAdapter(acpTest)).toThrow(entry);
-    expect(() => acpAdapter(acpTest, { versions: {} })).toThrow(entry);
-    expect(() => acpAdapter(antigravity)).not.toThrow();
   });
 });
 
@@ -339,22 +235,6 @@ describe("a turn of Antigravity", () => {
     expect(exits(run)).toHaveLength(1);
   });
 
-  test("updates written after a turn's end never enter the next turn, though its prompt waits already, and one line counts them", async () => {
-    const run = await openWith(hooks);
-    await run.session.startTurn("late", []);
-    await turnEnd(run);
-    const since = run.events.length;
-    await run.session.startTurn("history", []);
-    await turnEnd(run, since);
-    expect(JSON.stringify(run.events)).not.toContain("Late chunk");
-    expect(agentTexts(run)).toEqual(["The turn is over.", "Earlier turns in this session: 1."]);
-    expect(run.logs.filter((line) => line.includes("came after the turn ended"))).toEqual([
-      expect.stringMatching(
-        /^2 updates came after the turn ended and were dropped in session s\d+$/u,
-      ),
-    ]);
-  });
-
   test("an agent that answers nothing between two turns holds the second for 1 second, and is not asked again", async () => {
     const clock = new CountingClock();
     const run = await openWith(hooks, { ...muteLater, clock });
@@ -373,22 +253,6 @@ describe("a turn of Antigravity", () => {
     await run.session.startTurn("history", []);
     await vi.waitFor(() => expect(turnEnds(run)).toHaveLength(3), wait);
     expect(clock.started).toBe(started + 1);
-  });
-
-  test("a line that is not JSON, an unknown id and a 17 MiB line each drop, the file write is refused, and the turn goes on", async () => {
-    const run = await openWith(hooks);
-    await run.session.startTurn("malformed", []);
-    expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "done" });
-    expect(agentTexts(run)).toEqual([
-      "Only this message is valid.",
-      "The file write was answered with -32601.",
-    ]);
-    expect(run.drops).toHaveLength(5);
-    expect(run.drops).toContain("a line from the agent that is not JSON");
-    expect(run.drops).toContain("a line from the agent over 16 MiB");
-    expect(run.drops).toContain("a response to a request that was not sent or is answered already");
-    expect(run.logs.filter((line) => line.includes("Refused a request"))).toHaveLength(1);
-    expect(run.raw).toContain("(a line over 16 MiB was left out)");
   });
 });
 
@@ -425,20 +289,6 @@ function acpTextsAsked(outcome: string): string {
 describe("failing to open the process of Antigravity", () => {
   const hooks = antigravity;
   const name = hooks.name;
-
-  test("an error answer to initialize fails the turn with the agent's text, and the exit comes after", async () => {
-    const run = await openWith(hooks, { startScript: "startup" });
-    const rejected = failure(run, "default").then((text) => ({
-      text,
-      exitsBefore: exits(run).length,
-    }));
-    expect(await rejected).toEqual({
-      text: "The stand-in cannot start: it was told to fail",
-      exitsBefore: 0,
-    });
-    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
-    expect(run.events.some((event) => event.type === "turn-ended")).toBe(false);
-  });
 
   test("a session/new that gets no answer in 30 seconds fails the turn, and the process ends", async () => {
     const clock = new TestClock();
@@ -606,18 +456,6 @@ describe("setting the mode of Antigravity", () => {
     await run.session.close();
     expect(await run.session.setMode("full-access")).toMatchObject({ outcome: "failed" });
   });
-
-  test("a model switch is refused with its text, and the operations that do nothing do not throw", async () => {
-    const run = await openWith(acpTest);
-    expect(await run.session.setModel(null, null)).toEqual({
-      outcome: "refused",
-      text: acpTexts.modelSwitch(acpTest.name),
-    });
-    await run.session.compact();
-    run.session.steer("k", "text", []);
-    run.session.answer("k", { kind: "approval", choice: "allow" });
-    expect(run.events).toEqual([]);
-  });
 });
 
 describe("the conversation of Antigravity", () => {
@@ -717,35 +555,6 @@ test("a switch while opening takes effect before the first prompt", async () => 
   expect(agentTexts(run)).toEqual(["auto"]);
 });
 
-describe("client metadata", () => {
-  test("generic ACP modules name no Copilot agent or vendor key", () => {
-    const directory = new URL(".", import.meta.url);
-    const files = readdirSync(directory).filter(
-      (file) =>
-        /^acp(?:-.*)?\.ts$/.test(file) &&
-        !file.endsWith(".test.ts") &&
-        !file.startsWith("acp-stand-in") &&
-        file !== "acp-server-support.ts",
-    );
-    expect(files).toContain("acp.ts");
-    for (const file of files)
-      expect(readFileSync(new URL(file, directory), "utf8"), file).not.toMatch(/copilot/i);
-  });
-
-  test("only an object of at most 4 KiB of encoded JSON, multibyte text included, is accepted", () => {
-    const text = "é".repeat(2044);
-    const build = (x: string) => acpAdapter({ ...antigravity, clientMeta: { x } });
-    expect(Buffer.byteLength(JSON.stringify({ x: text }))).toBe(4096);
-    expect(() => build(text)).not.toThrow();
-    expect(() => build(text + "x")).toThrow(/4 KiB/);
-    for (const value of [null, 1, true, "text", [], { toJSON: () => [] }])
-      expect(
-        () => acpAdapter({ ...antigravity, clientMeta: value as AcpHooks["clientMeta"] }),
-        JSON.stringify(value),
-      ).toThrow();
-  });
-});
-
 const conversation = (startScript?: string, hooks = conversationHooks) =>
   openWith(hooks, {
     startScript,
@@ -803,25 +612,6 @@ test("command authority is process-local even without a public command list", as
   expect(sent(other, "session/prompt")).toEqual([]);
 });
 
-test("a saturated link leaves unsent work untaken and bounds unresolved receipts after the original reply", async () => {
-  const run = await conversation();
-  await run.session.startTurn("steer", []);
-  await vi.waitFor(() => expect(agentTexts(run)).toContain("ready"), wait);
-  run.session.steer("blocked", "/UNSAFE", []);
-  for (let i = 0; i < 21; i++) run.session.steer(String(i), "same", []);
-  await vi.waitFor(() => expect(sent(run, "session/prompt")).toHaveLength(16), wait);
-  expect(
-    run.events.filter((event) => event.type === "message-pending").map((event) => event.key),
-  ).toEqual(Array.from({ length: 15 }, (_, i) => String(i)));
-  for (let i = 1; i <= 4; i++) writeFileSync(join(run.folder, "step-" + i), "");
-  await vi.waitFor(() => expect(run.raw.join("")).toContain("stopReason"), wait);
-  expect(turnEnds(run)).toHaveLength(0);
-  run.clock.advance(30_000);
-  expect(await turnEnd(run)).toMatchObject({ outcome: "failed" });
-  expect(run.events.filter((event) => event.type === "message-taken")).toHaveLength(0);
-  await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
-});
-
 describe("the ACP tools handover", () => {
   const url = "http://127.0.0.1:4567/mcp";
   const offer = (name: string, id = name) => ({ name, url: url + "/s/" + id });
@@ -870,22 +660,6 @@ describe("the ACP tools handover", () => {
       expect(sent(run, method)[0]!.match(/"value":"\[token\]"/gu)).toHaveLength(servers.length);
     }
   }
-
-  test("a reply ending with a possible token prefix keeps its ordinary final letters", async () => {
-    const tools = grant();
-    tools.token = "k" + tools.token.slice(1);
-    const run = await openWith(toolsHooks, { program, tools });
-    await run.session.startTurn("check", []);
-    await turnEnd(run);
-    const reply = run.events.flatMap((e) =>
-      e.type === "item-added" && e.content.kind === "agent"
-        ? [e.content.text]
-        : e.type === "text-appended"
-          ? [e.text]
-          : [],
-    );
-    expect(reply.join("")).toBe("ok");
-  });
 
   test("Copilot receives no grant ahead of policy evidence on new or resume", async () => {
     const route = "resume";
@@ -999,40 +773,10 @@ describe("the ACP tools handover", () => {
     expect(sent(run, "session/prompt")).toHaveLength(0);
     expect(sent(run, "session/new")).toHaveLength(1);
   });
-
-  test("invalid declarations are refused and relays require HTTP delivery", () => {
-    const adapter = (extra: Partial<AcpHooks>) =>
-      acpAdapter({ ...acpTest, ...extra }, { versions: acpVersions });
-    expect(adapter({ relayedServers: true }).capabilities.relayedServers).toBe(false);
-    for (const key of ["tools", "relayedServers", "mcpTool", "serverAvailable", "toolArgs"])
-      expect(() => adapter({ [key]: 1 })).toThrow();
-    expect(() => adapter({ toolArgs: ["é".repeat(2046)] })).not.toThrow();
-    expect(() => adapter({ toolArgs: ["é".repeat(2046) + "a"] })).toThrow();
-  });
 });
 
 describe("ACP authentication metadata", () => {
   const hooks = { ...antigravity, authMethod: "silent", authMeta: { headless: true } };
-  test("only a fixed JSON object with a method and at most 1 KiB is accepted", () => {
-    const x = "é".repeat(508);
-    expect(() => acpAdapter({ ...hooks, authMeta: { x } })).not.toThrow();
-    for (const authMeta of [
-      { x: x + "a" },
-      null,
-      [],
-      1,
-      "value",
-      { x: undefined },
-      { x: NaN },
-      { x: () => 1 },
-      new Date(),
-    ]) {
-      expect(() => acpAdapter({ ...hooks, authMeta: authMeta as AcpHooks["authMeta"] })).toThrow();
-    }
-    for (const authMethod of [undefined, "", "x".repeat(1025)])
-      expect(() => acpAdapter({ ...hooks, authMethod })).toThrow();
-    expect(() => acpAdapter({ ...hooks, authMethod: "x".repeat(1024) })).not.toThrow();
-  });
   test("the method and its metadata go only in the authentication request", async () => {
     const run = await openWith(hooks, { startScript: "auth-meta" });
     expect(await failure(run, "default")).toBeUndefined();

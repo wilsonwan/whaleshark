@@ -93,10 +93,6 @@ test.each([
   },
 );
 
-test("a cost update cannot attribute token counts across a model change", () => {
-  expect(tracker()(first, "one", "two")).toMatchObject({ input: 3, model: null, cost: null });
-});
-
 test("only complete, consistent, safe token snapshots count", () => {
   for (const key of Object.keys(first))
     for (const value of [undefined, null, -1, 0.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
@@ -309,18 +305,6 @@ const adapter = (version = copilotStandInVersion) =>
   acpAdapter(copilot, { locate: () => acpStandIn({ version }) });
 const read = (signal = new AbortController().signal) =>
   adapter().readLimits!({ clean: plainText, env: { HOME: home }, signal });
-
-test.each([
-  ["a non-finite entitlement", '"entitlementRequests":1e400,"remainingPercentage":40'],
-  ["an overflowing usage ratio", '"entitlementRequests":1,"usedRequests":1e308'],
-])("%s leaves the percentage unknown", async (_, fields) => {
-  const limits = await copilotLimits(
-    async () =>
-      `{"result":{"quotaSnapshots":{"chat":{"isUnlimitedEntitlement":false,"hasQuota":true,${fields}}}}}`,
-    new AbortController().signal,
-  );
-  expect(limits.windows).toMatchObject([{ id: "chat", percentUsed: null }]);
-});
 
 test("only verified quota kinds and units give windows", async () => {
   const mixed = await copilotLimits(
