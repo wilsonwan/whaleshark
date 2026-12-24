@@ -133,6 +133,13 @@ function countText(count: number, complete: boolean) {
   return `${grouped(count)}${complete ? "" : "+"}`;
 }
 
+/** How many files a commit takes: what is staged, or every change that is not left out. */
+export function commitCount(repository: GitRepository): string {
+  const { counts, complete } = repository;
+  const all = counts.unstaged + counts.untracked - leftOutPaths(repository).length;
+  return countText(counts.staged || all, complete);
+}
+
 export function listCount(repository: GitRepository, list: ListName): string {
   const { counts, complete } = repository;
   const count =
@@ -159,12 +166,24 @@ export function listLabel(repository: GitRepository, list: ListName): string {
   return `${listTitles[list]}, ${listCount(repository, list)}`;
 }
 
-export function isClean(repository: GitRepository): boolean {
+function isClean(repository: GitRepository): boolean {
   const { counts } = repository;
   return (
     counts.conflicted + counts.staged + counts.unstaged + counts.untracked === 0 &&
     repository.unlisted === 0
   );
+}
+
+/** New files that likely hold a secret. Staging all leaves them out. */
+export const leftOutPaths = ({ entries }: GitRepository) =>
+  entries.flatMap((entry) => (entry.kind === "untracked" && entry.leftOut ? [entry.path] : []));
+
+/** Whether a commit of every change would be empty. */
+export function nothingToCommit(repository: GitRepository): boolean {
+  if (isClean(repository)) return true;
+  const { conflicted, staged, unstaged, untracked } = repository.counts;
+  const left = leftOutPaths(repository).length;
+  return left > 0 && untracked === left && conflicted + staged + unstaged === 0;
 }
 
 export const shortId = (id: string) => id.slice(0, 7);
@@ -303,7 +322,7 @@ export function commitAvailability(
 ): Availability {
   if (!moment.connected) return refuse(notConnected);
   if (message.trim() === "") return refuse("Write a commit message");
-  if (isClean(repository)) return refuse("There are no changes to commit");
+  if (nothingToCommit(repository)) return refuse("There are no changes to commit");
   if (repository.counts.conflicted > 0) return refuse("Resolve the conflicts first");
   if (repository.operation !== null) {
     return refuse(`${operationPhrase(repository.operation)} is in progress`);

@@ -166,3 +166,39 @@ test("a push that fails after the commit says so and leaves Push as the step", a
   await user.click(await findButton("Push 1 commit"));
   await findButton("Open a PR");
 });
+
+test("a file that likely holds a secret is left out until the person includes it", async () => {
+  const { calls, git, user } = await start({
+    files: [...changed, { path: ".env", worktree: "KEY=1\n", leftOut: true }],
+  });
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  expect(button("Include").parentElement!.textContent).toContain("is left out");
+  await user.click(button("Include"));
+  await findButton("Commit and push");
+  expect(calls("stage").map((call) => "params" in call && call.params)).toEqual([
+    { all: true },
+    { paths: [".env"] },
+  ]);
+  expect(screen.getByRole("list", { name: "Staged, 3" })).toBeTruthy();
+  expect(within(tools()).queryByRole("button", { name: "Include" })).toBeNull();
+  expect(git.pending()).toEqual([]);
+});
+
+test("with only left out files there is nothing to commit, and the branch can still get its PR", async () => {
+  const { calls, user } = await start({
+    files: [...changed, { path: "a.pem", worktree: "x\n", leftOut: true }],
+  });
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  await user.click(button("Commit and push"));
+  await findButton("Open a PR");
+  expect(calls("commit")).toHaveLength(1);
+  expect(within(tools()).queryByRole("textbox", { name: "Commit message" })).toBeNull();
+  expect(button("Include")).toBeTruthy();
+});
+
+test("a branch whose only change is a left out file gets no PR", async () => {
+  const { calls } = await start({ files: [{ path: ".env", worktree: "x\n", leftOut: true }] });
+  await waitFor(() => expect(calls("baseFiles")).toHaveLength(1));
+  expect(within(tools()).queryByRole("button", { name: "Open a PR" })).toBeNull();
+  expect(button("Include")).toBeTruthy();
+});

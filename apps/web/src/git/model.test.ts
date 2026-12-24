@@ -6,7 +6,7 @@ import {
   diffContent,
   fetchAvailability,
   fileLists,
-  isClean,
+  nothingToCommit,
   listCount,
   listLabel,
   noticeText,
@@ -145,10 +145,12 @@ describe("counts", () => {
   });
 
   test("a status is clean when no file is counted or unlisted", () => {
-    expect(isClean(repository())).toBe(true);
-    expect(isClean(repository({ unlisted: 1 }))).toBe(false);
+    expect(nothingToCommit(repository())).toBe(true);
+    expect(nothingToCommit(repository({ unlisted: 1 }))).toBe(false);
     expect(
-      isClean(repository({ counts: { conflicted: 0, staged: 0, unstaged: 0, untracked: 1 } })),
+      nothingToCommit(
+        repository({ counts: { conflicted: 0, staged: 0, unstaged: 0, untracked: 1 } }),
+      ),
     ).toBe(false);
   });
 });
