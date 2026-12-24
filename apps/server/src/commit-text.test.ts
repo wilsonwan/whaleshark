@@ -82,6 +82,25 @@ test("only the named files are described, staged or not", async () => {
   expect(texts[0]).not.toMatch(/left out|other/);
 });
 
+test("a file that likely holds a secret is never read, new, named, staged or tracked", async () => {
+  const { run, texts, writeMessage } = await setup();
+  write(folder, ".env", "private-env");
+  write(folder, "notes", "-----BEGIN PRIVATE KEY-----\nprivate-key\n");
+  expect(await writeMessage()).toEqual({ message: "", generated: false });
+  expect(await writeMessage(false, [".env"])).toEqual({ message: "", generated: false });
+  expect(texts).toEqual([]);
+  run("add", ".env", "notes");
+  expect(await writeMessage(true)).toEqual(written);
+  run("commit", "-m", "Keep them");
+  write(folder, ".env", "private-later");
+  expect(await writeMessage()).toEqual(written);
+  expect(texts).toHaveLength(2);
+  expect(texts[0]).toContain("A .env +1 -0 (likely holds a secret)");
+  expect(texts[0]).toContain("A notes +2 -0 (likely holds a secret)");
+  expect(texts[1]).toContain("M .env +1 -1 (likely holds a secret)");
+  expect(texts.join("\n")).not.toMatch(/private-|BEGIN/);
+});
+
 test("the same changes ask the model once, also at the same time, and other changes ask again", async () => {
   const { texts, writeMessage } = await setup();
   write(folder, "a", "edited");

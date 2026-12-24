@@ -16,6 +16,7 @@ import { readStatus } from "./git-status.ts";
 import {
   checkBranch,
   checkCommit,
+  onlyLeftOut,
   checkNoOperation,
   refCommit,
   writeBusyMessage,
@@ -861,7 +862,7 @@ export class PullRequests {
   }
 
   async #publish(params: Publish): Promise<Result<"pullRequests.publish">> {
-    const { session, commit, title, body, draft } = params;
+    const { session, title, body, draft } = params;
     const { writer, slots, forges, clock } = this.#options;
     const request = forges.request();
     let id: string | undefined;
@@ -875,6 +876,7 @@ export class PullRequests {
           .repository;
         const head = checkBranch(before);
         checkNoOperation(before);
+        const commit = params.commit?.all && onlyLeftOut(before) ? undefined : params.commit;
         if (commit) checkCommit(before, commit.all);
         const { forge, repository, remote } = await forges.forTarget(
           { ...location, branch: head },

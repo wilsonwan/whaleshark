@@ -7,6 +7,7 @@ import { diffCommand, patchOptions, summaryOptions, untrackedFile } from "./git.
 import { parseSummary } from "./git-diff.ts";
 import { checkExit, decodeLine, outputLines } from "./git-target.ts";
 import { refCommit } from "./git-write.ts";
+import { hasSecretName, likelySecrets, patchHoldsKey, secretOmission } from "./likely-secrets.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProposalFiles, maxProposalCommits, type Comparison } from "./pull-request-input.ts";
 
@@ -16,7 +17,7 @@ const maxOutput = 2 * 1024 * 1024;
 function patchText(output: Buffer, cut: boolean) {
   try {
     const patch = new TextDecoder("utf-8", { fatal: true }).decode(output, { stream: cut });
-    return { patch };
+    return patchHoldsKey(patch) ? { omitted: secretOmission } : { patch };
   } catch {
     return { omitted: "not UTF-8" };
   }
@@ -168,6 +169,7 @@ async function addTracked(
       async read(wantPatch) {
         if (counts === null) return { omitted: "binary" };
         if (!path || !isGitPath(path)) return { counts, omitted: "unavailable" };
+        if (hasSecretName(path)) return { counts, omitted: secretOmission };
         if (!wantPatch) return { counts };
         const args = [...command, ...patchOptions, "--no-renames"];
         const patch = await git(excludingData(args, dataPath, "", path));
@@ -189,11 +191,16 @@ async function addUntracked(
   );
   if (untracked.cut) comparison.more = true;
   const { stdout } = untracked;
+  const paths: Buffer[] = [];
   for (let from = 0; from < stdout.length;) {
     const end = stdout.indexOf(0, from);
     if (end < 0) break;
-    const bytes = stdout.subarray(from, end);
+    paths.push(stdout.subarray(from, end));
     from = end + 1;
+  }
+  const secrets = new Set(await likelySecrets(cwd, paths));
+  for (const bytes of paths) {
+    if (secrets.has(bytes)) continue;
     const path = decodeLine(bytes);
     if (only && !(path && only.has(path))) continue;
     if (++comparison.total > maxProposalFiles) continue;

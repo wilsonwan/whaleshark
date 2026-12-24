@@ -4,6 +4,7 @@ import {
   constants,
   readSync,
   fchmodSync,
+  fsyncSync,
   fstatSync,
   lstatSync,
   openSync,
@@ -230,6 +231,7 @@ export class Secrets {
         fchmodSync(fd, 0o600);
         if (!privateFile(fstatSync(fd), this.#uid)) this.#unsafe();
         writeFileSync(fd, value);
+        fsyncSync(fd);
       } finally {
         closeSync(fd);
       }

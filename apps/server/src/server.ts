@@ -158,7 +158,11 @@ async function start(
   }
   const recordsFolder = prepareRecordsFolder(realDataDir);
   await step("leftover_agents", () => endLeftoverAgents({ folder: recordsFolder, log, clock }));
-  await step("clones", () => recoverClones(realDataDir));
+  await step("clones", () =>
+    recoverClones(realDataDir).catch((error: unknown) =>
+      log(`Could not clean up after unfinished clones: ${String(error)}`),
+    ),
+  );
   await step("title_folders", () =>
     removeEmptyTitleFolders(realDataDir).catch(() =>
       log("Could not check for empty session title folders"),

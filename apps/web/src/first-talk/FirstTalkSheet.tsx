@@ -85,7 +85,8 @@ function Sheet({ talk }: { talk: FirstTalk }) {
       }
     >
       <p>
-        {purposes[talk.kind]} It happens on {machine}.
+        {purposes[talk.kind]}
+        {way === "model" && ` It happens on ${machine}.`}
       </p>
       {!setup.available && <p role="alert">{unavailableLines["not-connected"]}</p>}
       {progress ? (

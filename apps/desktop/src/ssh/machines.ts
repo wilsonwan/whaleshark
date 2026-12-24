@@ -465,7 +465,7 @@ export class MachineRegistry {
     const entries = editing
       ? this.#entries().map((saved) => (saved.id === entry.id ? entry : saved))
       : [...this.#entries(), entry];
-    if (!this.#persist(entries, editing ? this.#current?.id : entry.id)) {
+    if (!this.#persist(entries, this.#current?.id)) {
       return { ok: false, message: saveFailedMessage };
     }
     if (editing?.entry) {
@@ -476,7 +476,6 @@ export class MachineRegistry {
     } else {
       const link = this.#addEntry(entry, true);
       link.connection.start("person");
-      this.#select(link);
       this.#changed();
     }
     return { ok: true, id: entry.id };

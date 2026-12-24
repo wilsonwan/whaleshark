@@ -114,7 +114,10 @@ async function shortText(
       : undefined;
   const child = isolatedClaudeProcess(program, { ...request, clock });
   const controller = new AbortController();
-  const abort = () => controller.abort();
+  const abort = () => {
+    controller.abort();
+    void child.close();
+  };
   signal.addEventListener("abort", abort, { once: true });
   try {
     const title = query({

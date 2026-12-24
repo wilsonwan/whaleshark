@@ -85,6 +85,15 @@ export class SdkProcess implements SpawnedProcess {
   }
 }
 
+function isBareValue(line: string): boolean {
+  try {
+    const value: unknown = JSON.parse(line);
+    return typeof value !== "object" || value === null;
+  } catch {
+    return false;
+  }
+}
+
 export function isolatedClaudeProcess(
   program: ClaudeCodeProgram,
   {
@@ -103,7 +112,9 @@ export function isolatedClaudeProcess(
       let sdkProcess: SdkProcess | undefined;
       const lines = new LineSplitter(
         maxLine,
-        (line) => sdkProcess?.writeLine(line),
+        (line) => {
+          if (!isBareValue(line)) sdkProcess?.writeLine(line);
+        },
         () => {},
         (piece) => Buffer.byteLength(piece),
       );

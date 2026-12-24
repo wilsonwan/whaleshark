@@ -29,13 +29,25 @@ internal constructor(private val client: SessionClient, private val worker: Coro
             beginDictation(project, agent, engine.takeIf { "dictation-engines" in source.features })
         }
 
+    /** The model to offer a person who speaks [languages], the most used first. */
+    suspend fun recommend(source: Connected, languages: List<String>) =
+        on(source) { recommendDictation(languages) }
+
+    suspend fun useModel(source: Connected, model: String) =
+        on(source) { configureDictation(DictationChange(model = model)) }
+
     suspend fun cleanUp(source: Connected, on: Boolean) = on(source) { configureDictation(on) }
 
     suspend fun setKey(source: Connected, provider: String, key: String) =
         on(source) { setDictationKey(provider, key) }
 
-    suspend fun consent(source: Connected, provider: String, given: Boolean) =
-        on(source) { consentDictation(provider, given) }
+    /** [address] is the one of the custom provider that the person agreed to. */
+    suspend fun consent(
+        source: Connected,
+        provider: String,
+        given: Boolean,
+        address: String? = null,
+    ) = on(source) { consentDictation(provider, given, address) }
 
     suspend fun audio(source: Connected, id: String, seq: Long, samples: ShortArray) =
         on(source) {

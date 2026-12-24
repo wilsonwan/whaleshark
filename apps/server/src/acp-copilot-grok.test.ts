@@ -314,6 +314,21 @@ describe("Grok Build", () => {
     await vi.waitUntil(() => finished || sent(run).includes(method), wait);
     expect(sent(run)).toContain(method);
   }
+  test.each([
+    [
+      "before its first answer",
+      {
+        command: "/bin/bash",
+        args: ["-c", `[ "$1" = --version ] && echo '${grokStandInVersion}' || exit 3`, "grok"],
+      },
+      undefined,
+    ],
+    ["while the session opens", program(), "start-eof"],
+  ])("a program that ends %s did not start", async (_, ending, startScript) => {
+    const run = await openWith(grok, { program: ending, startScript });
+    expect(await failure(run, "never")).toBe("Grok Build did not start.");
+    expect(sent(run)).not.toContain("session/prompt");
+  });
   test("an automatic start allows a person to answer trust before the reply", async () => {
     const run = await open("start-auto-trust");
     const result = failure(run, "mode");
