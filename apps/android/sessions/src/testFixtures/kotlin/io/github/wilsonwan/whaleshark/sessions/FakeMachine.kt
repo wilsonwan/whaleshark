@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.encodeFrame
@@ -278,6 +279,45 @@ class FakeMachine(
     fun automations(vararg added: JsonObject) {
         features = features + SCHEDULES
         for (entity in added) entries[EntityKey("schedule", entity.string("id"))] = entity
+    }
+
+    val sideChats = ScriptedSideChats()
+
+    /** Gives the server the `side-chats` feature, and every agent the ability to have one. */
+    fun haveSideChats() {
+        features = features + SIDE_CHATS
+        capabilities("sideChat")
+    }
+
+    private suspend fun tell(chat: JsonObject) = emit(Event("sideChats.changed", chat))
+
+    /** Answers the open question of a side chat. */
+    suspend fun answerAside(chat: String, text: String) {
+        append(chat, "agent") {
+            put("author", "Fake agent")
+            put("model", JsonNull)
+            put("text", text)
+            put("streaming", false)
+        }
+        tell(sideChats.mark(chat, "working", false))
+    }
+
+    private suspend fun aside(call: Request, params: JsonObject): JsonObject {
+        fun chat(value: JsonObject) = buildJsonObject { put("chat", value) }
+        if (call.method == "sideChats.open")
+            return chat(sideChats.open(params.string("session"), "fresh" in params))
+        val id = params.string("chat")
+        when (call.method) {
+            "sideChats.restore" -> return chat(sideChats.restore(id).also { tell(it) })
+            "sideChats.delete" -> tell(sideChats.mark(id, "deleted", true))
+            "sideChats.stop" -> tell(sideChats.mark(id, "working", false))
+            "sideChats.send" -> {
+                append(id, "user") { put("text", params.string("text")) }
+                sideChats.mark(id, "empty", false)
+                tell(sideChats.mark(id, "working", true))
+            }
+        }
+        return JsonObject(emptyMap())
     }
 
     private var mcp: ScriptedMcp? = null
@@ -831,6 +871,11 @@ class FakeMachine(
                 Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
             }
         }
+        if (call.method.startsWith("sideChats."))
+            return if (SIDE_CHATS in features) ok(aside(call, params))
+            else refused("unknown_method")
+        if (id != null && sideChats[id] != null && call.method == "timeline.subscribe")
+            return ok(subscription(id, params["cursor"]?.jsonObject))
         if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
             return ok(forge.answer(call.method, params))
         if (call.method.startsWith("schedules.")) {

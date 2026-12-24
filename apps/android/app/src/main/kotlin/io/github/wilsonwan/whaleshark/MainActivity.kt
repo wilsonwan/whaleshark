@@ -81,7 +81,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             WhalesharkTheme {
                 LockGate((application as WhalesharkApp).lock) {
-                    AttachmentPickers { ShellScreen((application as WhalesharkApp).shell) }
+                    AttachmentPickers {
+                        WindowLayers { ShellScreen((application as WhalesharkApp).shell) }
+                    }
                     UpdateQuestion(
                         (application as WhalesharkApp).updates,
                         (application as WhalesharkApp).lock,

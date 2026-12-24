@@ -93,18 +93,20 @@ abstract class ConversationFixture {
                     val snapshot by machine.directory.snapshot.collectAsState()
                     val state by machine.state.collectAsState()
                     val holder = rememberSaveableStateHolder()
-                    if (visible.value)
-                        holder.SaveableStateProvider("session") {
-                            ConversationDetails(
-                                snapshot,
-                                "s",
-                                "test",
-                                state is MachineState.Connected,
-                                {},
-                                sessions,
-                                openSession = { openedSessions += it },
-                            )
-                        }
+                    WindowLayers {
+                        if (visible.value)
+                            holder.SaveableStateProvider("session") {
+                                ConversationDetails(
+                                    snapshot,
+                                    "s",
+                                    "test",
+                                    state is MachineState.Connected,
+                                    {},
+                                    sessions,
+                                    openSession = { openedSessions += it },
+                                )
+                            }
+                    }
                 }
             }
         }

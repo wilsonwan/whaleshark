@@ -712,6 +712,11 @@ class SessionExamplesTest {
             "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
+            "sideChats.open" -> SideChats.open(session(), "fresh" in p)
+            "sideChats.send" -> SideChats.send(p.str("chat"), p.str("text"))
+            "sideChats.stop" -> SideChats.stop(p.str("chat"))
+            "sideChats.delete" -> SideChats.delete(p.str("chat"))
+            "sideChats.restore" -> SideChats.restore(p.str("chat"))
             "sessions.stop" -> stopSession(session())
             "sessions.stopSubagent" -> stopSubagent(session(), p.str("item"))
             "sessions.setMode" -> setMode(session(), mode())
@@ -1015,6 +1020,11 @@ class SessionExamplesTest {
                 "sessions.markUnread",
                 "sessions.stop",
                 "sessions.stopSubagent",
+                "sideChats.open",
+                "sideChats.send",
+                "sideChats.stop",
+                "sideChats.delete",
+                "sideChats.restore",
                 "sessions.setMode",
                 "sessions.switchAgent",
                 "git.status",
@@ -1096,6 +1106,7 @@ class SessionExamplesTest {
                     is LogMatches,
                     is ForgeStartText,
                     is GitStatus -> compareFields(raw, result)
+                    is SideChat -> compareFields(raw["chat"], result)
                     is GitWritten -> {
                         val status = raw["status"] as? JsonObject
                         assertEquals(status == null, result.status == null)
@@ -1400,6 +1411,7 @@ class SessionExamplesTest {
                                         "files",
                                         "commands",
                                         "stopSubagent",
+                                        "sideChat",
                                     )
                                     .fold(agent.with("permissionModes", modes)) { fields, key ->
                                         fields.with(
