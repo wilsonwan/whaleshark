@@ -93,3 +93,16 @@ abstract class CheckNodeVersion : DefaultTask() {
 tasks.register<CheckNodeVersion>("checkNodeVersion") {
     nodeVersionFile = layout.projectDirectory.file("../../.node-version")
 }
+
+val deepTests = providers.gradleProperty("whaleshark.testGroup").map { it == "deep" }
+
+subprojects {
+    tasks.withType<Test>().configureEach {
+        val runsDeepTests = deepTests.getOrElse(false)
+        exclude { !it.isDirectory && isDeepTest(it.name) != runsDeepTests }
+    }
+}
+
+/** The second group, which `pnpm test:deep:phone` runs and the checks on GitHub do not. */
+fun isDeepTest(classFile: String) =
+    classFile.removeSuffix(".class").substringBefore('$').endsWith("DeepTest")
