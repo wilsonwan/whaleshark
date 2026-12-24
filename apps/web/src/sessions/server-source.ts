@@ -194,6 +194,7 @@ function sessionOf(
     ...(data.plan && { plan: data.plan.map(planStep) }),
     ...(data.suggestion && { suggestion: data.suggestion }),
     hold: data.hold ?? null,
+    ...(data.background?.length && { background: data.background }),
     ...(data.line && { line: data.line }),
     ...(data.earlierAgents?.length && { earlierAgents: data.earlierAgents }),
     worktree: data.worktree ?? null,
@@ -1850,6 +1851,8 @@ export function createServerSource(
         return failed("Wait for the conversation to catch up.", errorCode.sessionBusy);
       return connectionCall("sessions.stopSubagent", params.data, done);
     },
+    stopBackground: (session, id) => call("sessions.stopBackground", { session, id }, done),
+    listPorts: (session) => call("ports.list", { session }, ({ ports }) => ports),
     openSideChat: (session, fresh) =>
       call("sideChats.open", fresh ? { session, fresh } : { session }, ({ chat }) => chat),
     askSideChat: (chat, text) => call("sideChats.send", { chat, text }, done),

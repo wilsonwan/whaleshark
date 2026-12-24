@@ -22,7 +22,7 @@ export function RequestButton({
       type="button"
       onClick={onClick}
       aria-description="Shows the request"
-      className="floating-layer absolute bottom-2 left-1/2 z-10 flex h-8.5 max-w-[calc(100%-32px)] -translate-x-1/2 items-center gap-2 rounded-full px-3.5 text-small font-medium hover:bg-hover"
+      className="floating-layer absolute bottom-2 left-1/2 group-has-data-background:bottom-12 z-10 flex h-8.5 max-w-[calc(100%-32px)] -translate-x-1/2 items-center gap-2 rounded-full px-3.5 text-small font-medium hover:bg-hover"
     >
       <Hand aria-hidden className="size-4 shrink-0 stroke-[1.75] text-appr-badge-fg" />
       <span className="min-w-0 truncate">

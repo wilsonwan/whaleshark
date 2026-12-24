@@ -1908,6 +1908,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     setModel,
     compact,
     stop,
+    async stopBackground(session, id) {
+      const entry = find(session);
+      if (!entry) return noSuchSession(session);
+      const end = { at: Date.now(), how: "stopped" };
+      const background = entry.background?.map((one) =>
+        one.id === id && !one.end ? { ...one, canStop: false, end } : one,
+      );
+      return change(entry, { background });
+    },
+    listPorts: async () => ok([]),
     async stopSubagent(session, item) {
       if (!sessionsStopSubagentParamsSchema.safeParse({ session, item }).success)
         return failed("Invalid session or subagent item.", errorCode.invalidParams);

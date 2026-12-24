@@ -147,6 +147,8 @@ export function routed(
           return failed(appFailures.connection_lost);
         return source.stopSubagent(key, item);
       }),
+    stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
+    listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
     openSideChat: (id, fresh) =>
       entity(id, async (s, key, { translate }) => {
         const chat = await s.openSideChat(key, fresh);

@@ -1333,7 +1333,8 @@ function serverHandlers(
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });
       const agents = join(parts.dataDir, agentRecordsFolder);
-      return { ports: await listSessionPorts({ folder: path, agents }) };
+      const background = sessions.backgroundCommands(session);
+      return { ports: await listSessionPorts({ folder: path, agents, background }) };
     },
     ...recordHandlers(parts.dataDir, receiver),
     "files.find": (params) => files.find(params),
