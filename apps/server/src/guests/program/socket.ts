@@ -11,8 +11,12 @@ export interface SocketLine {
 export class GuestSocket extends Duplex {
   readonly connection: number;
   readonly address: string;
-  /** Whether a request on it came with the cookie of a link. */
+  /** Whether a request on it came with the key of a link. */
   known = false;
+  /** Whether a whole request ever came on it. */
+  asked = false;
+  /** How many requests it answers now. */
+  answering = 0;
   readonly #line: SocketLine;
   #unsent = 0;
   #waiting: (() => void) | undefined;

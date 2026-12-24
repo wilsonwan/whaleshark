@@ -30,11 +30,14 @@ type Line =
 
 export const endedText = "This link has ended.";
 export const openedText = "This link was opened in another browser already. Ask for a new one.";
+export const partText =
+  "This is not the whole link. Open the one that you were sent, or ask for a new one.";
+export const invitedText =
+  "You were sent a link to watch a session. It works only in the browser that opens it first.";
 const lostText = "There is no connection. Trying again…";
 const silentMs = 45_000;
 const forgetMs = 60_000;
 const longestPauseMs = 10_000;
-const busyPauseMs = 60_000;
 const nearBottom = 48;
 const longestTimer = 2 ** 31 - 1;
 
@@ -44,11 +47,52 @@ const post = (path: string, body: object, signal?: AbortSignal) =>
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-    credentials: "same-origin",
+    credentials: "omit",
     cache: "no-store",
     referrerPolicy: "no-referrer",
     signal: signal ?? null,
   });
+
+function newKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace("=", "");
+}
+
+/** The key of this browser to one link. A browser that keeps nothing has it until it reloads. */
+class KeptKey {
+  readonly #name: string;
+
+  constructor(id: string) {
+    this.#name = `guest-${id}`;
+  }
+
+  read(): string | undefined {
+    try {
+      return localStorage.getItem(this.#name) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  write(key: string): void {
+    try {
+      localStorage.setItem(this.#name, key);
+    } catch {
+      return;
+    }
+  }
+
+  forget(): void {
+    try {
+      localStorage.removeItem(this.#name);
+    } catch {
+      return;
+    }
+  }
+}
 
 function part<T extends HTMLElement>(id: string, type: abstract new () => T): T {
   const element = document.getElementById(id);
@@ -70,7 +114,10 @@ export class Page {
   readonly #quiet = part("quiet", HTMLElement);
   readonly #away = part("away", HTMLElement);
   readonly #until = part("until", HTMLElement);
+  readonly #watchButton = part("watch", HTMLButtonElement);
   readonly #id: string;
+  readonly #kept: KeptKey;
+  #key: string | undefined;
   readonly #shown = new Map<number, HTMLElement>();
   #secret: string | undefined;
   #copy: string | undefined;
@@ -85,6 +132,9 @@ export class Page {
     const [id = "", secret] = fragment.replace(/^#/, "").split(".");
     this.#id = id;
     this.#secret = secret;
+    this.#kept = new KeptKey(id);
+    this.#key = id ? this.#kept.read() : undefined;
+    this.#watchButton.addEventListener("click", () => void this.#accept());
     this.#main.addEventListener("scroll", () => this.#scrolled());
     this.#down.addEventListener("click", () => this.#toBottom());
     this.#older.addEventListener("click", () => void this.#showOlder());
@@ -97,18 +147,32 @@ export class Page {
     }).observe(this.#items);
   }
 
-  async run(): Promise<void> {
-    if (!this.#id) return this.end(endedText);
+  /**
+   * Goes on where this browser opened the link before. Else it waits for a press, since a program
+   * that looks at links for somebody may load the page first.
+   */
+  async begin(): Promise<void> {
+    if (this.#key !== undefined) return this.#run();
+    if (!this.#id || !this.#secret) return this.end(partText);
+    this.#say(invitedText);
+    this.#watchButton.hidden = false;
+  }
+
+  #accept(): Promise<void> {
+    this.#watchButton.hidden = true;
+    this.#say("Opening…");
+    this.#key = newKey();
+    this.#kept.write(this.#key);
+    return this.#run();
+  }
+
+  async #run(): Promise<void> {
     this.#forgetSoon();
     for (let pause = 1000; !this.#ended;) {
       let next = pause;
       try {
-        const open = this.#secret === undefined || (await this.#open());
-        if (open) {
-          const began = await this.#watch();
-          if (began) next = 1000;
-          else next = longestPauseMs;
-        } else next = busyPauseMs;
+        if (this.#secret !== undefined) await this.#open();
+        if (!this.#ended) next = (await this.#watch()) ? 1000 : longestPauseMs;
       } catch {
         this.#forgetSoon();
       }
@@ -118,27 +182,27 @@ export class Page {
     }
   }
 
-  /** Whether this browser may watch now. It is false when there were too many wrong tries. */
-  async #open(): Promise<boolean> {
-    const reply = await post("open", { id: this.#id, secret: this.#secret });
-    if (reply.status === 429) {
-      this.#say("Too many tries. Trying again in a minute…");
-      return false;
-    }
+  /** Hands the secret in with the key of this browser, and then lets go of the secret. */
+  async #open(): Promise<void> {
+    const reply = await this.#post("open", { secret: this.#secret });
+    history.replaceState(null, "", `#${this.#id}`);
     if (reply.status === 409) this.end(openedText);
     else if (!reply.ok) this.end(endedText);
-    else this.#secret = undefined;
-    return reply.ok;
+    this.#secret = undefined;
+  }
+
+  #post(path: string, body: object, signal?: AbortSignal): Promise<Response> {
+    return post(path, { id: this.#id, key: this.#key, ...body }, signal);
   }
 
   /** Follows the session until the connection ends. False when the link may not be watched now. */
   async #watch(): Promise<boolean> {
     const reading = new AbortController();
     this.#reading = reading;
-    const body = { id: this.#id, copy: this.#copy, rev: this.#rev };
+    const body = { copy: this.#copy, rev: this.#rev };
     let silent = setTimeout(() => reading.abort(), silentMs);
     try {
-      const reply = await post("watch", body, reading.signal);
+      const reply = await this.#post("watch", body, reading.signal);
       if (reply.status === 429) {
         this.#say("This link is open in three places already. Close one of them to watch here.");
         return false;
@@ -205,9 +269,11 @@ export class Page {
     }
   }
 
-  /** Takes everything off the page and says why. */
+  /** Takes everything off the page, with the key of this browser, and says why. */
   end(why: string): void {
     this.#ended = true;
+    this.#kept.forget();
+    this.#watchButton.hidden = true;
     this.#clear();
     this.#quiet.hidden = true;
     this.#form.hidden = true;
@@ -300,7 +366,7 @@ export class Page {
     const copy = this.#copy;
     this.#older.disabled = true;
     try {
-      const reply = await post("older", { id: this.#id, before });
+      const reply = await this.#post("older", { before });
       if (!reply.ok) return;
       const page = (await reply.json()) as { items: Item[]; older: boolean };
       if (this.#ended || copy !== this.#copy) return;
@@ -320,7 +386,7 @@ export class Page {
     const text = this.#text.value.trim();
     if (!text) return;
     try {
-      const reply = await post("suggest", { id: this.#id, text });
+      const reply = await this.#post("suggest", { text });
       const { say } = (await reply.json()) as { say: string };
       if (say === "taken") this.#text.value = "";
       this.#answer.textContent =
@@ -335,16 +401,12 @@ export class Page {
   }
 }
 
-/** Starts the page, and takes the secret out of the address at once. */
 export function start(): void {
-  const { hash } = location;
-  const page = new Page(hash);
-  history.replaceState(null, "", hash.split(".")[0] || location.pathname);
   addEventListener("pageshow", (event) => {
     if (event.persisted) location.reload();
   });
   addEventListener("hashchange", () => location.reload());
-  void page.run();
+  void new Page(location.hash).begin();
 }
 
 if (document.getElementById("items")) start();

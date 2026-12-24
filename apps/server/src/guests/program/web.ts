@@ -1,18 +1,22 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { hashOf, newCookie, WrongTries, type Line, type Link, type Links } from "./links.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import { hashOf, WrongTries, type Guests, type Line, type Link, type Links } from "./links.ts";
 import type { GuestSocket } from "./socket.ts";
 import { maxSuggestionLength, type Answer } from "./wire.ts";
 
 /** How long a connection may take to send a whole request, and may stay open between two. */
-export const requestMs = 15_000;
+export const requestMs = 10_000;
 export const betweenMs = 10_000;
 const aliveMs = 20_000;
 /** How long a guest may take to read a whole answer, and the last line of a link that ended. */
 const answerMs = 60_000;
 export const lastLineMs = 1000;
-export const maxHeaderBytes = 8 * 1024;
+/** A browser sends the cookies of every other page under the same name along. */
+export const maxHeaderBytes = 16 * 1024;
 export const maxBodyBytes = 32 * 1024;
-const maxRequestsOfOne = 100;
+const maxRequestsOfOne = 20;
+/** When a refusal is said, counted from the end of its request. */
+export const refusalMs = 250;
 /** What waits for a slow reader before it is cut off. */
 export const maxPending = 1024 * 1024;
 
@@ -46,20 +50,8 @@ const types: Readonly<Record<string, string>> = {
   mjs: "text/javascript; charset=utf-8",
 };
 
-const cookieName = (id: string) => `__Host-guest-${id}`;
 const idPattern = /^[A-Za-z0-9_-]{16}$/;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
-
-function cookieOf(request: IncomingMessage, id: string): string | undefined {
-  const start = `${cookieName(id)}=`;
-  for (const part of (request.headers.cookie ?? "").split(";")) {
-    const pair = part.trim();
-    if (!pair.startsWith(start)) continue;
-    const value = pair.slice(start.length);
-    return tokenPattern.test(value) ? value : undefined;
-  }
-  return undefined;
-}
 
 type Body = Readonly<Record<string, unknown>>;
 
@@ -88,10 +80,25 @@ function readBody(request: IncomingMessage): Promise<Body | undefined> {
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
+/** A request to do something, read as a whole. */
+interface Asked {
+  id: string;
+  /** What names the browser that opened the link. The page sends it with every request. */
+  key: string | undefined;
+  body: Body;
+  /** Under which address of the page it came. */
+  origin: string;
+  /** When its last byte came, by the clock of `performance`. */
+  at: number;
+  response: ServerResponse;
+  socket: GuestSocket;
+}
+
 export interface WebOptions {
   /** The fixed files of the page, by their paths. */
   pages: ReadonlyMap<string, string>;
   links: Links;
+  guests: Guests;
   tell: (answer: Answer) => void;
 }
 
@@ -165,8 +172,12 @@ export class Web {
 
   async #answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const socket = request.socket as unknown as GuestSocket;
-    socket.endIn(requestMs);
     response.on("finish", () => socket.endIn(betweenMs));
+    const asked = () => {
+      socket.asked = true;
+      socket.answering++;
+      response.on("close", () => socket.answering--);
+    };
     response.on("error", () => socket.destroy());
     const origin = this.#originOf(request);
     if (origin === undefined) {
@@ -177,6 +188,7 @@ export class Web {
     }
     const page = this.#options.pages.get(request.url ?? "");
     if (page !== undefined && (request.method === "GET" || request.method === "HEAD")) {
+      asked();
       const type = request.url === "/" ? "html" : (request.url ?? "").split(".").at(-1);
       this.#send(response, 200, types[type ?? ""] ?? "text/plain", page);
       return;
@@ -197,8 +209,10 @@ export class Web {
       this.#json(response, 400, { say: "refused" }, { Connection: "close" });
       return;
     }
+    asked();
     socket.endIn(undefined);
-    await act(id, body, request, response, socket);
+    const key = typeof body.key === "string" && tokenPattern.test(body.key) ? body.key : undefined;
+    await act({ id, key, body, origin, at: performance.now(), response, socket });
   }
 
   #originOf(request: IncomingMessage): string | undefined {
@@ -208,99 +222,69 @@ export class Web {
     return names.length === 1 ? this.#origins.get(request.headers.host ?? "") : undefined;
   }
 
-  readonly #acts: Readonly<
-    Record<
-      string,
-      (
-        id: string,
-        body: Body,
-        request: IncomingMessage,
-        response: ServerResponse,
-        socket: GuestSocket,
-      ) => Promise<void> | void
-    >
-  > = {
-    "/open": (id, body, request, response, socket) =>
-      this.#open(id, body, request, response, socket),
-    "/watch": (id, body, request, response, socket) =>
-      this.#guest(id, request, response, socket, (link) =>
-        this.#watch(link, body, response, socket),
-      ),
-    "/older": (id, body, request, response, socket) =>
-      this.#guest(id, request, response, socket, (link) => {
-        if (isCount(body.before)) this.#json(response, 200, link.older(body.before));
-        else this.#json(response, 400, { say: "refused" });
+  readonly #acts: Readonly<Record<string, (asked: Asked) => Promise<void> | void>> = {
+    "/open": (asked) => this.#open(asked),
+    "/watch": (asked) => this.#guest(asked, (link) => this.#watch(link, asked)),
+    "/older": (asked) =>
+      this.#guest(asked, (link) => {
+        const { before } = asked.body;
+        if (isCount(before)) this.#json(asked.response, 200, link.older(before));
+        else this.#json(asked.response, 400, { say: "refused" });
       }),
-    "/suggest": (id, body, request, response, socket) =>
-      this.#guest(id, request, response, socket, (link) => this.#suggest(link, body, response)),
+    "/suggest": (asked) =>
+      this.#guest(asked, (link) => this.#suggest(link, asked.body, asked.response)),
   };
 
-  /** Goes on for a browser that holds the cookie of the link, and for no other. */
-  #guest(
-    id: string,
-    request: IncomingMessage,
-    response: ServerResponse,
-    socket: GuestSocket,
-    go: (link: Link) => Promise<void> | void,
-  ): Promise<void> | void {
-    const now = Date.now();
-    const link = this.#options.links.find(id, "cookie", cookieOf(request, id), now);
-    if (link) {
-      socket.known = true;
-      return go(link);
-    }
-    this.#refuse(socket.address, now, response);
+  /** Goes on for a browser that holds the key of the link, and for no other. */
+  #guest(asked: Asked, go: (link: Link) => Promise<void> | void): Promise<void> | void {
+    const { id, key, origin, socket } = asked;
+    const link = this.#options.links.find(id, "key", key, origin, Date.now());
+    if (!link) return this.#refuse(asked);
+    this.#welcome(socket);
+    return go(link);
   }
 
-  #refuse(address: string, now: number, response: ServerResponse): void {
-    if (this.#wrong.blocked(address, now)) {
-      this.#json(response, 429, { say: "later" }, { "Retry-After": "60" });
-      return;
-    }
-    this.#wrong.add(address, now);
+  #welcome(socket: GuestSocket): void {
+    socket.known = true;
+    this.#options.guests.saw(socket.address);
+  }
+
+  /** Says the same of every link that does not work, after the same time. */
+  async #refuse({ at, socket, response }: Asked): Promise<void> {
+    const now = Date.now();
+    if (this.#wrong.blocked(socket.address, now)) return void socket.destroy();
+    this.#wrong.add(socket.address, now);
+    await sleep(Math.max(0, at + refusalMs - performance.now()));
     this.#json(response, 404, { say: "ended" });
   }
 
-  async #open(
-    id: string,
-    body: Body,
-    request: IncomingMessage,
-    response: ServerResponse,
-    socket: GuestSocket,
-  ): Promise<void> {
+  async #open(asked: Asked): Promise<void> {
+    const { id, body, key, origin, response, socket } = asked;
     const { links, tell } = this.#options;
-    const now = Date.now();
-    const known = links.find(id, "cookie", cookieOf(request, id), now);
     const secret = typeof body.secret === "string" ? body.secret : undefined;
-    const link = links.find(id, "secret", secret, now);
-    if (known) {
-      socket.known = true;
-      return this.#json(response, 200, { say: "open" });
+    const link = links.find(id, "secret", secret, origin, Date.now());
+    if (!link) return this.#refuse(asked);
+    if (key === undefined) return this.#json(response, 400, { say: "refused" });
+    const hash = hashOf(key);
+    let ok: boolean;
+    if (link.key) ok = link.key.equals(Buffer.from(hash, "base64"));
+    else if (link.opening) {
+      const { key: first, done } = link.opening;
+      ok = (await done) && first === hash;
+    } else {
+      let settle: (ok: boolean) => void = () => {};
+      const done = new Promise<boolean>((resolve) => (settle = resolve));
+      link.opening = { key: hash, done, settle };
+      tell({ kind: "opened", link: id, key: hash });
+      ok = await done;
+      if (ok) link.key = Buffer.from(hash, "base64");
     }
-    if (!link) return this.#refuse(socket.address, now, response);
-    if (link.cookie || link.opening) return this.#json(response, 409, { say: "opened" });
-    const cookie = newCookie();
-    const hash = hashOf(cookie);
-    const first = await new Promise<boolean>((resolve) => {
-      link.opening = resolve;
-      tell({ kind: "opened", link: id, cookie: hash });
-    });
-    link.opening = undefined;
-    if (!first) return this.#json(response, 409, { say: "opened" });
-    link.cookie = Buffer.from(hash, "base64");
-    socket.known = true;
-    const seconds = Math.max(1, Math.floor((link.until - now) / 1000));
-    this.#json(
-      response,
-      200,
-      { say: "open" },
-      {
-        "Set-Cookie": `${cookieName(id)}=${cookie}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Strict`,
-      },
-    );
+    if (!ok) return this.#json(response, 409, { say: "opened" });
+    this.#welcome(socket);
+    this.#json(response, 200, { say: "open" });
   }
 
-  #watch(link: Link, body: Body, response: ServerResponse, socket: GuestSocket): void {
+  #watch(link: Link, { body, response, socket }: Asked): void {
     const write = (line: Line | { kind: "alive" }) => {
       if (response.destroyed || response.writableEnded) return;
       response.write(`${JSON.stringify(line)}\n`);

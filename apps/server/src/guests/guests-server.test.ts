@@ -89,10 +89,10 @@ test("a person makes a link, a guest watches the agent live, and the stop ends i
   await page.until(() => page.over);
   expect(page.lines.at(-1)).toEqual({ kind: "ended" });
   await waitForSession(client, session, ({ shared }) => !shared, "no link");
-  const cookie = guest.cookie.split("=")[1] ?? "";
+  const { key } = guest;
   await stop(server);
 
-  const secrets = [secret, cookie];
+  const secrets = [secret, key];
   for (const file of readdirSync(dataDir, { encoding: "utf8", recursive: true })) {
     const path = join(dataDir, file);
     if (!statSync(path, { throwIfNoEntry: false })?.isFile()) continue;
@@ -193,7 +193,8 @@ const ask = "POST /open HTTP/1.1\\r\\nHost: 127.0.0.1:" + port + "\\r\\nOrigin: 
 const junk = Buffer.alloc(256 * 1024, "a");
 let n = 0;
 function one() {
-  const socket = connect(port, "127.0.0.1");
+  const localAddress = "127.2." + (n >> 6 & 255) + "." + (n >> 3 & 7);
+  const socket = connect({ port, host: "127.0.0.1", localAddress });
   const kind = n++ % 3;
   socket.on("connect", () => {
     if (kind === 0) socket.write(ask.repeat(20));

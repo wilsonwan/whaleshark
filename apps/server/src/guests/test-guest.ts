@@ -6,30 +6,25 @@ import { request, type IncomingMessage, type OutgoingHttpHeaders } from "node:ht
 import { connect, type Socket } from "node:net";
 import type { Line } from "./program/links.ts";
 
+let addresses = 0;
+/** Another address of this computer each time, so that each browser of a test has its own. */
+const nextAddress = () => `127.1.${++addresses >> 8}.${addresses & 255}`;
+
 /** A browser, or somebody who plays one, at the address of the guest links. */
 export class TestGuest {
   readonly port: number;
-  readonly #cookies = new Map<string, string>();
+  readonly address: string;
+  /** What this browser sends with every request, as its page does. */
+  key = secretOf();
   readonly #open: IncomingMessage[] = [];
 
-  constructor(port: number) {
+  constructor(port: number, address = nextAddress()) {
     this.port = port;
+    this.address = address;
   }
 
   get origin(): string {
     return `http://127.0.0.1:${this.port}`;
-  }
-
-  get cookie(): string {
-    return [...this.#cookies].map(([name, value]) => `${name}=${value}`).join("; ");
-  }
-
-  set cookie(text: string) {
-    this.#cookies.clear();
-    for (const pair of text.split("; ")) {
-      const at = pair.indexOf("=");
-      if (at > 0) this.#cookies.set(pair.slice(0, at), pair.slice(at + 1));
-    }
   }
 
   async send(
@@ -40,6 +35,7 @@ export class TestGuest {
     const asked = request({
       host: "127.0.0.1",
       port: this.port,
+      localAddress: this.address,
       method,
       path,
       headers,
@@ -48,11 +44,6 @@ export class TestGuest {
     asked.end(body);
     const [response] = (await once(asked, "response")) as [IncomingMessage];
     response.on("error", () => {});
-    for (const text of response.headers["set-cookie"] ?? []) {
-      const [pair = ""] = text.split(";");
-      const at = pair.indexOf("=");
-      this.#cookies.set(pair.slice(0, at), pair.slice(at + 1));
-    }
     return response;
   }
 
@@ -66,12 +57,12 @@ export class TestGuest {
       "Content-Type": "application/json",
       Origin: this.origin,
       "Sec-Fetch-Site": "same-origin",
-      ...(this.cookie && { Cookie: this.cookie }),
       ...headers,
     };
     const response = await this.send("POST", path, {
       headers: Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined)),
-      body: typeof body === "string" ? body : JSON.stringify(body),
+      body:
+        typeof body === "string" ? body : JSON.stringify({ key: this.key, ...(body as object) }),
     });
     return {
       status: response.statusCode ?? 0,
@@ -87,9 +78,8 @@ export class TestGuest {
         "Content-Type": "application/json",
         Origin: this.origin,
         "Sec-Fetch-Site": "same-origin",
-        Cookie: this.cookie,
       },
-      body: JSON.stringify({ id, ...more }),
+      body: JSON.stringify({ id, key: this.key, ...more }),
     });
     this.#open.push(response);
     return new Watched(response);
@@ -171,8 +161,11 @@ export class Watched {
 }
 
 /** A connection on which a test says anything it likes. */
-export async function rawGuest(port: number): Promise<{ socket: Socket; heard: () => string }> {
-  const socket = connect(port, "127.0.0.1");
+export async function rawGuest(
+  port: number,
+  localAddress = nextAddress(),
+): Promise<{ socket: Socket; heard: () => string }> {
+  const socket = connect({ port, host: "127.0.0.1", localAddress });
   let heard = "";
   socket.setEncoding("latin1").on("data", (chunk: string) => (heard += chunk));
   socket.on("error", () => {});

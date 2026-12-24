@@ -355,3 +355,27 @@ describe("migration 37", () => {
     expect(idOf(restored.db)).toEqual(id);
   });
 });
+
+test("a link of a guest keeps its address, and one that a browser opened with a cookie ends", async () => {
+  const folder = await temporaryFolder();
+  onTestFinished(folder.remove);
+  const options = { dataDir: folder.path, uid: process.getuid!(), stopRequested: () => false };
+  const version = migrations.findIndex(
+    (m) => m.name === "bind the links of guests to their address",
+  );
+  const previous = await openStorage({ ...options, migrations: migrations.slice(0, version) });
+  previous.db.exec(`
+    INSERT INTO guests (only, active, port) VALUES (1, 1, 4100);
+    INSERT INTO guest_links
+      (id, session, name, scope, after, lasts, suggest, made, until, secret, cookie)
+      VALUES ('new', 's', 'Kim', 'all', 0, 'day', 0, 1, 2, 'secret', NULL),
+             ('opened', 's', 'Lee', 'all', 0, 'day', 1, 1, 2, 'secret', 'cookie');
+    INSERT INTO guest_suggestions (id, link, at, text) VALUES ('a', 'opened', 1, 'Turn left');`);
+  previous.db.close();
+  const { db } = await openStorage({ ...options, migrations });
+  onTestFinished(() => db.close());
+  expect(db.prepare("SELECT id, key, origin FROM guest_links").all()).toEqual([
+    { id: "new", key: null, origin: "http://127.0.0.1:4100" },
+  ]);
+  expect(db.prepare("SELECT id FROM guest_suggestions").all()).toEqual([]);
+});

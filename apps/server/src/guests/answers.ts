@@ -30,7 +30,7 @@ export const answerSchema: z.ZodType<Answer> = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("opened"),
     link,
-    cookie: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
+    key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
   }),
   z.strictObject({ kind: z.literal("watching"), link, count: count(maxStreams) }),
   z.strictObject({

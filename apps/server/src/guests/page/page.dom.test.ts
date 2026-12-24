@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { endedText, openedText, Page } from "./page.ts";
+import { endedText, invitedText, openedText, Page, partText } from "./page.ts";
 
 const body = /<body>([\s\S]*)<\/body>/.exec(
   readFileSync(join(import.meta.dirname, "index.html"), "utf8"),
@@ -16,6 +16,8 @@ let asked: { path: string; body: Record<string, unknown> }[];
 
 beforeEach(() => {
   vi.useFakeTimers();
+  localStorage.clear();
+  history.replaceState(null, "", `#${id}.secret`);
   document.body.innerHTML = body ?? "";
   vi.stubGlobal(
     "ResizeObserver",
@@ -36,6 +38,14 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+const key = "K".repeat(43);
+const name = `guest-${id}`;
+/** The page of a browser that opened the link before. */
+function back(): Page {
+  localStorage.setItem(name, key);
+  return new Page(`#${id}`);
+}
 
 const start = (more: object = {}) => ({
   kind: "start",
@@ -70,17 +80,28 @@ function stream() {
   };
 }
 
-test("it hands its secret in once and shows the session with its quiet line", async () => {
+test("it waits for a press, hands its secret in once and shows the session with its quiet line", async () => {
   const live = stream();
   replies = {
     open: [{ status: 200 }],
     watch: [{ status: 200, body: live.readable }],
   };
-  void new Page(`#${id}.secret`).run();
+  await new Page(`#${id}.secret`).begin();
+  expect(shown("message").textContent).toBe(invitedText);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(asked).toEqual([]);
+  expect(localStorage).toHaveLength(0);
+  expect(location.hash).toBe(`#${id}.secret`);
+  shown("watch").click();
   await vi.advanceTimersByTimeAsync(10);
   await live.say(start());
+  expect(shown("watch").hidden).toBe(true);
+  expect(location.hash).toBe(`#${id}`);
   expect(asked.map(({ path }) => path)).toEqual(["open", "watch"]);
-  expect(asked[0]?.body).toEqual({ id, secret: "secret" });
+  const kept = localStorage.getItem(name);
+  expect(kept).toMatch(/^[\w-]{43}$/);
+  expect(asked[0]?.body).toEqual({ id, secret: "secret", key: kept });
+  expect(asked[1]?.body).toMatchObject({ id, key: kept });
   expect(JSON.stringify(asked[1]?.body)).not.toContain("secret");
   expect(shown("title").textContent).toBe("Fly the kite");
   expect(shown("items").innerHTML).toContain("<strong>Done</strong>");
@@ -100,7 +121,7 @@ test("it hands its secret in once and shows the session with its quiet line", as
 test("it says that nothing is live while the computer of the session is away", async () => {
   const live = stream();
   replies = { watch: [{ status: 200, body: live.readable }] };
-  void new Page(`#${id}`).run();
+  void back().begin();
   await vi.advanceTimersByTimeAsync(10);
   await live.say(start({ away: true, title: "", items: [] }));
   expect(shown("away").hidden).toBe(false);
@@ -119,7 +140,7 @@ test("it says that nothing is live while the computer of the session is away", a
 test("nothing of the session is left on the page once the link ended", async () => {
   const live = stream();
   replies = { watch: [{ status: 200, body: live.readable }] };
-  void new Page(`#${id}`).run();
+  void back().begin();
   await vi.advanceTimersByTimeAsync(10);
   await live.say(start({ suggest: true }));
   expect(text()).toContain("Fly it");
@@ -128,6 +149,7 @@ test("nothing of the session is left on the page once the link ended", async () 
   expect(endedText).toBe("This link has ended.");
   expect(document.body.innerHTML).not.toMatch(/Fly it|Done|Fly the kite/);
   expect(document.title).toBe("Whaleshark");
+  expect(localStorage).toHaveLength(0);
   expect(shown("quiet").hidden).toBe(true);
   expect(shown("suggest").hidden).toBe(true);
   await vi.advanceTimersByTimeAsync(600_000);
@@ -135,37 +157,72 @@ test("nothing of the session is left on the page once the link ended", async () 
 });
 
 test("it ends by itself when the time of the link is over", async () => {
-  const page = new Page(`#${id}`);
+  const page = back();
   page.take(start({ until: Date.now() + 5000 }) as never);
   await vi.advanceTimersByTimeAsync(5001);
   expect(shown("message").textContent).toBe(endedText);
   expect(shown("items").children).toHaveLength(0);
 });
 
-test("a second browser reads that the link was opened already", async () => {
+test("a second browser reads that the link was opened already, and keeps no key", async () => {
   replies = { open: [{ status: 409 }] };
-  await new Page(`#${id}.secret`).run();
+  await new Page(`#${id}.secret`).begin();
+  shown("watch").click();
+  await vi.advanceTimersByTimeAsync(10);
   expect(shown("message").textContent).toBe(openedText);
   expect(openedText).toBe("This link was opened in another browser already. Ask for a new one.");
+  expect(localStorage).toHaveLength(0);
 });
 
-test("a wrong link reads as one that ended", async () => {
-  replies = { open: [{ status: 404 }], watch: [{ status: 404 }] };
-  await new Page(`#${id}.wrong`).run();
+test("a wrong link reads as one that ended, and part of a link asks for the whole", async () => {
+  replies = { open: [{ status: 404 }] };
+  await new Page(`#${id}.wrong`).begin();
+  shown("watch").click();
+  await vi.advanceTimersByTimeAsync(10);
   expect(shown("message").textContent).toBe(endedText);
-  await new Page("").run();
-  expect(shown("message").textContent).toBe(endedText);
+  for (const part of ["", `#${id}`]) {
+    await new Page(part).begin();
+    expect(shown("message").textContent).toBe(partText);
+    expect(shown("watch").hidden).toBe(true);
+  }
+  expect(asked).toHaveLength(1);
+});
+
+test("a page that lost the answer opens the link again with the same key, also after a reload", async () => {
+  await new Page(`#${id}.secret`).begin();
+  shown("watch").click();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(location.hash).toBe(`#${id}.secret`);
+  const { length } = asked;
+  void new Page(location.hash).begin();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(asked.length).toBeGreaterThan(length);
+  expect(
+    new Set(asked.map(({ path, body: { key: sent } }) => `${path} ${String(sent)}`)).size,
+  ).toBe(1);
+});
+
+test("a browser that keeps nothing still watches", async () => {
+  vi.stubGlobal("localStorage", undefined);
+  const live = stream();
+  replies = { open: [{ status: 200 }], watch: [{ status: 200, body: live.readable }] };
+  await new Page(`#${id}.secret`).begin();
+  shown("watch").click();
+  await vi.advanceTimersByTimeAsync(10);
+  await live.say(start());
+  expect(shown("title").textContent).toBe("Fly the kite");
+  expect(asked[1]?.body.key).toBe(asked[0]?.body.key);
 });
 
 test("without a connection it asks again from where it was, and forgets what it showed in a minute", async () => {
   const live = stream();
   replies = { watch: [{ status: 200, body: live.readable }] };
-  void new Page(`#${id}`).run();
+  void back().begin();
   await vi.advanceTimersByTimeAsync(10);
   await live.say(start());
   await live.end();
   await vi.advanceTimersByTimeAsync(1500);
-  expect(asked[1]?.body).toEqual({ id, copy: "one", rev: 2 });
+  expect(asked[1]?.body).toEqual({ id, key, copy: "one", rev: 2 });
   expect(shown("items").children).toHaveLength(2);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(shown("items").children).toHaveLength(0);
@@ -173,7 +230,7 @@ test("without a connection it asks again from where it was, and forgets what it 
 });
 
 test("earlier items are put before the others", async () => {
-  const page = new Page(`#${id}`);
+  const page = back();
   page.take(
     start({
       older: true,
@@ -192,13 +249,13 @@ test("earlier items are put before the others", async () => {
   ];
   shown("older").click();
   await vi.advanceTimersByTimeAsync(10);
-  expect(asked[0]?.body).toEqual({ id, before: 5 });
+  expect(asked[0]?.body).toEqual({ id, key, before: 5 });
   expect(shown("items").textContent).toBe("34e");
   expect(shown("older").hidden).toBe(true);
 });
 
 test("a suggestion is sent only where the link has it, and says what became of it", async () => {
-  const page = new Page(`#${id}`);
+  const page = back();
   page.take(start({ suggest: true }) as never);
   expect(shown("suggest").hidden).toBe(false);
   const words = shown("suggestion") as HTMLTextAreaElement;
@@ -209,7 +266,7 @@ test("a suggestion is sent only where the link has it, and says what became of i
   ];
   shown("suggest").dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.advanceTimersByTimeAsync(10);
-  expect(asked[0]?.body).toEqual({ id, text: "Turn left" });
+  expect(asked[0]?.body).toEqual({ id, key, text: "Turn left" });
   expect(words.value).toBe("");
   expect(shown("answer").textContent).toBe("The owner will see it.");
   words.value = "Turn right";

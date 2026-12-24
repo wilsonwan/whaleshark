@@ -11,10 +11,10 @@ export const maxPieceBytes = 32 * 1024;
 export const maxOrderBytes = 1024 * 1024;
 
 /** Bytes of one connection that the program sent and the server did not report as sent yet. */
-export const connectionWindow = 256 * 1024;
-export const maxConnections = 64;
-/** The program ends its oldest connections without a guest on them from here on. */
-export const crowdedConnections = 48;
+export const connectionWindow = 128 * 1024;
+export const maxConnections = 256;
+/** How many of them only the addresses that showed a right key can take. */
+export const keptConnections = 64;
 
 export const maxStreams = 3;
 export const maxSuggestionLength = 4000;
@@ -36,9 +36,11 @@ export interface CopyItem {
 
 export interface LinkOrder {
   id: string;
-  /** SHA-256 of the secret and, once a browser opened the link, of its cookie, in base64. */
+  /** SHA-256 of the secret and, once a browser opened the link, of its key, in base64. */
   secret: string;
-  cookie: string | null;
+  key: string | null;
+  /** The one address of the page under which the link works. */
+  origin: string;
   until: number;
   title: string;
   suggest: boolean;
@@ -65,6 +67,7 @@ export type Order =
   | { kind: "items"; link: string; items: CopyItem[]; first: number }
   | { kind: "stop"; link: string }
   | { kind: "suggested"; link: string; answer: SuggestionAnswer }
+  /** `address` is the same word for the same address until the server restarts, and tells nothing. */
   | { kind: "open"; connection: number; address: string }
   | { kind: "close"; connection: number }
   | { kind: "sent"; connection: number; bytes: number }
@@ -79,7 +82,7 @@ export type Answer =
   | { kind: "ready"; pid: number }
   | { kind: "proof"; proof: Proof }
   | { kind: "up" }
-  | { kind: "opened"; link: string; cookie: string }
+  | { kind: "opened"; link: string; key: string }
   | { kind: "watching"; link: string; count: number }
   | { kind: "suggestion"; link: string; text: string }
   | { kind: "stopped"; link: string }

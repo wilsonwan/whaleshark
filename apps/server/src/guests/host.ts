@@ -1,6 +1,7 @@
 import type { SessionClock } from "../timeline.ts";
 import { answerSchema } from "./answers.ts";
 import { Allowance, Door, Violation } from "./door.ts";
+import { LocalWay, localOrigin } from "./local-way.ts";
 import { NotKeptIn, type Launcher, type Started } from "./launch.ts";
 import {
   BadFrame,
@@ -86,6 +87,7 @@ type Phase =
 export class Host {
   readonly #options: HostOptions;
   readonly #door: Door;
+  readonly #way: LocalWay;
   #wanted = false;
   #run: Run | undefined;
   #timer: unknown;
@@ -96,6 +98,7 @@ export class Host {
   constructor(options: HostOptions) {
     this.#options = options;
     this.#door = new Door(options.clock);
+    this.#way = new LocalWay(this.#door.entrance("here"));
   }
 
   /** Why guests cannot be served now, or undefined. */
@@ -108,7 +111,7 @@ export class Host {
   }
 
   get port(): number | undefined {
-    return this.#door.port;
+    return this.#way.port;
   }
 
   get connections(): number {
@@ -141,7 +144,8 @@ export class Host {
     const run = this.#run;
     this.#run = undefined;
     run?.end();
-    this.#door.close();
+    this.#door.detach();
+    this.#way.close();
     this.#settle(startText);
   }
 
@@ -189,18 +193,18 @@ export class Host {
     });
     this.#run = run;
     try {
-      this.#options.listening(await this.#door.listen(this.#options.port()));
+      this.#options.listening(await this.#way.listen(this.#options.port()));
     } catch {
       if (this.#run !== run) return;
       this.#run = undefined;
       return this.#giveUp(portText);
     }
     if (this.#run !== run) {
-      if (!this.#run) this.#door.close();
+      if (!this.#run) this.#way.close();
       return;
     }
     try {
-      run.begin(launcher.start(), this.#door.port as number);
+      run.begin(launcher.start(), this.#way.port as number);
     } catch (error) {
       this.#run = undefined;
       log(`Could not start the guest program: ${String(error)}`);
@@ -221,7 +225,8 @@ export class Host {
   }
 
   #giveUp(problem: string): void {
-    this.#door.close();
+    this.#door.detach();
+    this.#way.close();
     this.#problem = problem;
     this.#settle(problem);
     this.#options.changed();
@@ -377,8 +382,7 @@ class Run {
       const open = unproven(answer.proof, true);
       if (open.length) return this.#fail(unprovenText, `last: ${open.join(", ")}`);
       this.phase = "beginning";
-      const origins = ["127.0.0.1", "localhost"].map((name) => `http://${name}:${this.#port}`);
-      this.send({ kind: "begin", origins });
+      this.send({ kind: "begin", origins: [localOrigin(this.#port)] });
     } else if (this.phase === "beginning" && answer.kind === "up") {
       clock.clearTimeout(this.#timer);
       this.phase = "up";

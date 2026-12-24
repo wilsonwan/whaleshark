@@ -37,7 +37,7 @@ export interface Stream {
 const hash = (text: string) => createHash("sha256").update(text).digest();
 
 /** What a link that does not exist is compared with, so that it costs the same work. */
-const nothing = { secret: randomBytes(32), cookie: randomBytes(32) };
+const nothing = { secret: randomBytes(32), key: randomBytes(32) };
 
 /** The last of the items, as many as one answer holds. */
 function lastOf(items: readonly CopyItem[]): CopyItem[] {
@@ -57,7 +57,8 @@ export class Link {
   copy: string;
   readonly until: number;
   readonly suggest: boolean;
-  cookie: Buffer | null;
+  readonly origin: string;
+  key: Buffer | null;
   title: string;
   away: boolean;
   items: CopyItem[] = [];
@@ -68,7 +69,7 @@ export class Link {
   /** Set while the items of another copy come in, of which the pages hear once they are whole. */
   #isFilling = false;
   /** Set while the server is asked whether this browser is the first to open the link. */
-  opening: ((ok: boolean) => void) | undefined;
+  opening: { key: string; done: Promise<boolean>; settle: (ok: boolean) => void } | undefined;
   /** Set while the server is asked to take a suggestion. */
   suggesting: ((answer: "taken" | "waiting" | "limit") => void) | undefined;
   suggested: number[] = [];
@@ -76,7 +77,8 @@ export class Link {
   constructor(order: LinkOrder) {
     this.id = order.id;
     this.secret = Buffer.from(order.secret, "base64");
-    this.cookie = order.cookie === null ? null : Buffer.from(order.cookie, "base64");
+    this.key = order.key === null ? null : Buffer.from(order.key, "base64");
+    this.origin = order.origin;
     this.until = order.until;
     this.title = order.title;
     this.suggest = order.suggest;
@@ -152,7 +154,7 @@ export class Link {
     this.tell({ kind: "ended" });
     for (const stream of this.streams) stream.end();
     this.streams.clear();
-    this.opening?.(false);
+    this.opening?.settle(false);
     this.suggesting?.("limit");
     this.items = [];
   }
@@ -178,16 +180,20 @@ export class Links {
     this.#links.delete(id);
   }
 
-  /** The link that this secret or this cookie is right for. A wrong one costs the same work. */
+  /**
+   * The link that this secret or this key is right for, under the address the link was made for. A
+   * wrong one costs the same work.
+   */
   find(
     id: string,
-    kind: "secret" | "cookie",
+    kind: "secret" | "key",
     given: string | undefined,
+    origin: string,
     now: number,
   ): Link | undefined {
     const link = this.#links.get(id);
     const right = timingSafeEqual(hash(given ?? ""), link?.[kind] ?? nothing[kind]);
-    return right && link && link.until > now ? link : undefined;
+    return right && link && link.origin === origin && link.until > now ? link : undefined;
   }
 }
 
@@ -220,5 +226,23 @@ export class WrongTries {
   }
 }
 
-export const newCookie = () => randomBytes(32).toString("base64url");
+/** The addresses from which a right key came last, to keep a place for them. */
+export class Guests {
+  readonly #addresses = new Set<string>();
+
+  has(address: string): boolean {
+    return this.#addresses.has(address);
+  }
+
+  saw(address: string): void {
+    this.#addresses.delete(address);
+    this.#addresses.add(address);
+    if (this.#addresses.size <= maxAddresses) return;
+    for (const oldest of this.#addresses) {
+      this.#addresses.delete(oldest);
+      return;
+    }
+  }
+}
+
 export const hashOf = (text: string) => hash(text).toString("base64");

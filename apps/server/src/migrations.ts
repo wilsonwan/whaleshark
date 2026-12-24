@@ -963,6 +963,19 @@ export const migrations: readonly Migration[] = [
         ) STRICT, WITHOUT ROWID;`);
     },
   },
+  {
+    number: 48,
+    name: "bind the links of guests to their address",
+    run(db) {
+      db.exec(`
+        DELETE FROM guest_suggestions
+          WHERE link IN (SELECT id FROM guest_links WHERE cookie IS NOT NULL);
+        DELETE FROM guest_links WHERE cookie IS NOT NULL;
+        ALTER TABLE guest_links RENAME COLUMN cookie TO key;
+        ALTER TABLE guest_links ADD COLUMN origin TEXT NOT NULL DEFAULT '';
+        UPDATE guest_links SET origin = 'http://127.0.0.1:' || (SELECT port FROM guests);`);
+    },
+  },
 ];
 
 /**

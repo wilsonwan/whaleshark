@@ -18,6 +18,7 @@ import { inPieces, type CopyChange } from "./copy.ts";
 import type { Hider } from "./hide.ts";
 import { Host, type GuestAnswer } from "./host.ts";
 import type { Launcher } from "./launch.ts";
+import { localOrigin } from "./local-way.ts";
 import { Lending, type LendingOptions } from "./lending.ts";
 import { LoanDesk, type LentSession } from "./loan-desk.ts";
 import {
@@ -146,6 +147,7 @@ export class Guests {
       port: () => this.#store.port,
       listening: (port) => {
         if (port !== this.#store.port) this.#store.port = port;
+        this.#endMoved();
       },
       up: () => {
         this.#endDue();
@@ -200,7 +202,8 @@ export class Guests {
     this.#followClock();
     const now = this.#options.clock.now();
     for (const link of this.#store.links())
-      if (dueOf(link) <= now || !this.#serve(link)) this.#store.remove(link.id);
+      if (dueOf(link) <= now || link.origin !== this.#origin || !this.#serve(link))
+        this.#store.remove(link.id);
     this.#plan();
     if (this.#live.size) this.#host.want();
     this.#openDesk();
@@ -407,7 +410,8 @@ export class Guests {
       away: null,
       told: lent?.isTold ?? false,
       secret: hashOf(secret),
-      cookie: null,
+      key: null,
+      origin: this.#origin,
       opened: null,
       seen: null,
     };
@@ -426,7 +430,7 @@ export class Guests {
       this.#sharedChanged(link.session);
     }
     this.#changed();
-    const address = `http://127.0.0.1:${this.#store.port}/#${link.id}.${secret}`;
+    const address = `${link.origin}/#${link.id}.${secret}`;
     return { link: this.#shown(live), address };
   }
 
@@ -496,7 +500,8 @@ export class Guests {
       link: {
         id: link.id,
         secret: link.secret,
-        cookie: link.cookie,
+        key: link.key,
+        origin: link.origin,
         until: link.until,
         title,
         suggest: link.suggest,
@@ -574,6 +579,17 @@ export class Guests {
     if (this.#live.size) this.#changed();
   }
 
+  /** The address of the page now. */
+  get #origin(): string {
+    return localOrigin(this.#store.port);
+  }
+
+  /** Ends the links that were made for another address of the page. */
+  #endMoved(): void {
+    for (const { link } of this.#live.values())
+      if (link.origin !== this.#origin) this.#end(link.id);
+  }
+
   #endDue(): void {
     this.#followClock();
     const now = this.#options.clock.now();
@@ -588,9 +604,9 @@ export class Guests {
     const now = this.#options.clock.now();
     switch (answer.kind) {
       case "opened": {
-        const ok = this.#store.open(link.id, answer.cookie, now);
+        const ok = this.#store.open(link.id, answer.key, now);
         if (ok) {
-          live.link = { ...link, cookie: answer.cookie, opened: now, seen: now };
+          live.link = { ...link, key: answer.key, opened: now, seen: now };
           this.#store.saw(link.id, now);
           guestsChanged("opened");
         }

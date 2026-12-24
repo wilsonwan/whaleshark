@@ -2,15 +2,16 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
-import { Links } from "./links.ts";
+import { Guests, Links } from "./links.ts";
 import { GuestSocket } from "./socket.ts";
 import { Web } from "./web.ts";
 import {
   BadFrame,
   controlFrame,
-  crowdedConnections,
   dataFrame,
   Frames,
+  keptConnections,
+  maxConnections,
   maxOrderBytes,
   type Answer,
   type Order,
@@ -65,6 +66,7 @@ async function prove(home: string, port: number): Promise<Proof> {
 }
 
 const links = new Links();
+const guests = new Guests();
 const web = new Web({
   pages: new Map([
     ["/", read("index.html")],
@@ -73,6 +75,7 @@ const web = new Web({
     ["/markdown.mjs", read("markdown.mjs")],
   ]),
   links,
+  guests,
   tell,
 });
 const sockets = new Map<number, GuestSocket>();
@@ -95,9 +98,20 @@ const line = {
   },
 };
 
+/** Ends the connection that gave the least for its place. False when each of them has a guest. */
+function makeRoom(): boolean {
+  const strangers = [...sockets.values()].filter((socket) => !socket.known);
+  const one =
+    strangers.find(({ asked }) => !asked) ??
+    strangers.find(({ answering }) => !answering) ??
+    strangers[0];
+  one?.destroy();
+  return one !== undefined;
+}
+
 function open(connection: number, address: string): void {
-  if (sockets.size >= crowdedConnections)
-    [...sockets.values()].find((socket) => !socket.known)?.destroy();
+  const places = guests.has(address) ? maxConnections : maxConnections - keptConnections;
+  if (sockets.size >= places && !makeRoom()) return line.close(connection, true);
   const socket = new GuestSocket(connection, address, line);
   sockets.set(connection, socket);
   web.connect(socket);
@@ -116,7 +130,7 @@ function follow(order: Order): void {
       links.set(order.link);
       return;
     case "opened":
-      links.get(order.link)?.opening?.(order.ok);
+      links.get(order.link)?.opening?.settle(order.ok);
       return;
     case "title": {
       const link = links.get(order.link);

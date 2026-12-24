@@ -247,6 +247,16 @@ main > #older {
   padding-inline: 12px;
 }
 
+main > #watch {
+  display: block;
+  width: auto;
+  min-width: 120px;
+  min-height: 42px;
+  margin: 16px max(28px, calc((100% - 776px) / 2 + 28px));
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
 #down {
   align-self: center;
   margin-block: 4px;
@@ -312,7 +322,13 @@ footer {
     padding-inline: 18px;
   }
 
-  button {
+  button,
+  main > #watch {
     min-height: 44px;
+  }
+
+  main > #watch {
+    width: calc(100% - 36px);
+    margin-inline: 18px;
   }
 }
