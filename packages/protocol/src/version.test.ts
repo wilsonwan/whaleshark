@@ -43,6 +43,8 @@ describe("compatibility", () => {
       "say-instead",
       "shared-projects",
       "side-chats",
+      "queue-edits",
+      "queue-actions",
     ]);
   });
 
@@ -82,6 +84,8 @@ describe("compatibility", () => {
       "say-instead",
       "shared-projects",
       "side-chats",
+      "queue-edits",
+      "queue-actions",
     ]);
   });
 
@@ -133,6 +137,7 @@ describe("compatibility", () => {
       "message-keys",
       "changed-variables",
       "changed-settings",
+      "queue-actions",
       "record-receiver",
       "guests",
       "guest-notices",
@@ -143,6 +148,7 @@ describe("compatibility", () => {
       "say-instead",
       "shared-projects",
       "side-chats",
+      "terminal-read",
     ]);
   });
 

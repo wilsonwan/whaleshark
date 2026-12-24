@@ -60,6 +60,8 @@ data class Agent(
     val stopSubagent: Boolean = false,
     /** Whether it can use the computer's MCP servers, or null when an older server does not say. */
     val mcpServers: Boolean? = null,
+    /** Whether a session of it can have a side chat. */
+    val sideChat: Boolean = false,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -110,6 +112,7 @@ private fun readAgent(f: Fields): Agent {
         state == AgentState.READY.wire && f.json["signInUnknown"] == JsonPrimitive(true),
         offers("stopSubagent"),
         caps?.optional("relayedServers", ::readBoolean),
+        offers("sideChat"),
     )
 }
 
@@ -163,6 +166,8 @@ object SessionMethods {
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val createProject = SessionMethod("projects.create", ::readProjectResult)
     val cloneProject = SessionMethod("projects.clone") { it.runId("clone") }
+    val bringProject = SessionMethod("projects.bring", ::readBrought)
+    val setProjectApart = SessionMethod("projects.setApart") { Unit }
     val clones = SessionMethod("clones.subscribe", ::readClones)
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
@@ -237,6 +242,9 @@ object SessionMethods {
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
     val unqueue = SessionMethod("sessions.unqueue") { Unit }
     val editQueued = SessionMethod("sessions.editQueued") { Unit }
+    val moveQueued = SessionMethod("sessions.moveQueued") { Unit }
+    val sendQueued = SessionMethod("sessions.sendQueued") { Unit }
+    val restoreQueued = SessionMethod("sessions.restoreQueued") { Unit }
     val rename = SessionMethod("sessions.rename") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
     val archive = SessionMethod("sessions.archive") { Unit }
@@ -281,6 +289,7 @@ object SessionMethods {
                 TerminalMethods.attach,
                 TerminalMethods.detach,
                 TerminalMethods.input,
+                TerminalMethods.read,
                 TerminalMethods.resize,
                 TerminalMethods.close,
                 PullWrites.lineComment,
@@ -365,6 +374,8 @@ object SessionMethods {
                 addProject,
                 createProject,
                 cloneProject,
+                bringProject,
+                setProjectApart,
                 clones,
                 cancelClone,
                 projectRepositories,
@@ -403,6 +414,9 @@ object SessionMethods {
                 queue,
                 unqueue,
                 editQueued,
+                moveQueued,
+                sendQueued,
+                restoreQueued,
                 rename,
                 pin,
                 archive,
@@ -441,6 +455,7 @@ object SessionMethods {
                 subscribe,
                 unsubscribe,
             )
+            .plus(SideChats.methods)
             .associateBy { it.name }
 }
 
@@ -561,13 +576,29 @@ fun validMessage(text: String, hasAttachments: Boolean = false) =
 fun readQueue(session: String) =
     SessionCall(SessionMethods.queue, buildJsonObject { put("session", entityId(session)) })
 
+private fun queuedEntry(session: String, entry: String) = buildJsonObject {
+    require(queueId.matches(entry))
+    put("session", entityId(session))
+    put("entry", entry)
+}
+
 fun unqueueMessage(session: String, entry: String) =
+    SessionCall(SessionMethods.unqueue, queuedEntry(session, entry))
+
+fun sendQueuedMessage(session: String, entry: String) =
+    SessionCall(SessionMethods.sendQueued, queuedEntry(session, entry))
+
+fun restoreQueuedMessage(session: String, entry: String) =
+    SessionCall(SessionMethods.restoreQueued, queuedEntry(session, entry))
+
+/** Puts [entry] right before the entry [before], or at the end when it is null. */
+fun moveQueuedMessage(session: String, entry: String, before: String?) =
     SessionCall(
-        SessionMethods.unqueue,
+        SessionMethods.moveQueued,
         buildJsonObject {
-            require(queueId.matches(entry))
-            put("session", entityId(session))
-            put("entry", entry)
+            require(before == null || queueId.matches(before))
+            for ((name, value) in queuedEntry(session, entry)) put(name, value)
+            put("before", before)
         },
     )
 

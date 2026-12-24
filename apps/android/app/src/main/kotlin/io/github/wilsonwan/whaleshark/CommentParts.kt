@@ -38,7 +38,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
-private val undoTime = 8.seconds
+internal val undoTime = 8.seconds
 
 @Composable
 internal fun ForgetsRemoved(comments: ReviewComments) {

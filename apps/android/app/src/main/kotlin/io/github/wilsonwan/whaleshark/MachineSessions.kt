@@ -36,6 +36,7 @@ internal class MachineSessions(
     private val recentModels: RecentModels = RecentModels(),
     private val keptChoices: KeptChoices = KeptChoices(),
     val comments: KeptComments = KeptComments(),
+    toBring: ProjectsToBring = ProjectsToBring(),
     val seen: KeptSeen = KeptSeen(),
 ) {
     /** What messages call this connection. */
@@ -112,6 +113,7 @@ internal class MachineSessions(
     val setups = AgentSetups(this)
     val gitHub = GitHubSignIn(this)
     val clones = MachineClones(this)
+    val bringing = MachineBringing(this, toBring)
     val mcp = McpBook(this, awake)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
@@ -143,6 +145,11 @@ internal class MachineSessions(
 
     /** The changes of a session, with what was typed for its next commit. */
     fun changes(id: String) = changeViews.getOrPut(id) { SessionChanges(this, id) }
+
+    private val sideChats = mutableMapOf<String, SideChatState>()
+
+    /** The side chat of a session, which stays when its sheet is closed. */
+    fun sideChat(id: String) = sideChats.getOrPut(id) { SideChatState(this, id) }
 
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
@@ -242,6 +249,7 @@ internal class MachineSessions(
                     }
                 newSession.updateDirectory(snapshot)
                 clones.observe()
+                bringing.observe()
                 visuals?.let {
                     when {
                         row == null || it.store.session != id -> showVisuals(null)

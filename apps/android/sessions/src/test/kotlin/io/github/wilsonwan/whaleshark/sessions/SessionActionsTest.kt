@@ -149,6 +149,18 @@ class SessionActionsTest {
         }
 
     @Test
+    fun moveQueuedBindsTheConnectionAtTheLink() =
+        checkBinding("sessions.moveQueued") { moveQueued("s", "entry", null) }
+
+    @Test
+    fun sendQueuedBindsTheConnectionAtTheLink() =
+        checkBinding("sessions.sendQueued") { sendQueued("s", "entry") }
+
+    @Test
+    fun restoreQueuedBindsTheConnectionAtTheLink() =
+        checkBinding("sessions.restoreQueued") { restoreQueued("s", "entry") }
+
+    @Test
     fun invalidAttachmentsAndTextNeverReachTheLink() = runTest {
         val machine = fake()
         val actions = testActions(machine)

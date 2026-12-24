@@ -241,7 +241,6 @@ internal fun Composer(
     Column(Modifier.fillMaxWidth()) {
         Notices(room) {
             DictationNotes(controls)
-            if (connection != null) QueuedMessages(controls, session, connection, agent)
             if (sending || stopping || controls.busy(Operation.UNQUEUE))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             warning?.let { MessageLine(it) }
@@ -256,6 +255,8 @@ internal fun Composer(
             problem?.let { MessageLine(it) }
             if (connection != null) AgentFailures(controls.machine, connection, agent)
         }
+        if (connection != null && !asking)
+            WaitingMessages(controls, session, connection, agent, room)
         if (!asking) SuggestionList(controls.input)
         controls.conversation?.let { ConversationBar(it) }
         val growth =

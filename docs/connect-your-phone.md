@@ -135,6 +135,9 @@ You can leave the page while the computer clones it. The list of sessions shows 
 **Cancel**, and says why if it fails, with **Try again**. When it is done, the project is chosen for
 your next session. If a computer has an older server, there is no list, only the field for an address.
 
+With more than one computer, tick under **Also on** which others get the project too, as in
+[One project on several computers](get-started.md#one-project-on-several-computers).
+
 ## See which phones are connected
 
 In the app on a computer, open **Settings**, then **Connections**. A computer's row names the phones

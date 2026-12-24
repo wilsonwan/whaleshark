@@ -51,6 +51,10 @@ runs:
           ~/.gradle/caches/build-cache-*
           !~/.gradle/caches/build-cache-*/*.lock
           !~/.gradle/caches/build-cache-*/gc.properties
+          ~/.gradle/caches/*/kotlin-dsl/accessors
+          ~/.gradle/caches/*/kotlin-dsl/scripts
+          !~/.gradle/caches/*/kotlin-dsl/**/*.lock
+          !~/.gradle/caches/*/kotlin-dsl/**/gc.properties
         key: android-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
         restore-keys: android-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-
     - shell: bash

@@ -1,7 +1,6 @@
 import { AgentPicker } from "../agent-line";
 import { waitAction } from "../usage";
 import { joinExcerpts, withExcerpts, type Excerpt } from "./excerpts";
-import { waitingWord } from "./waiting-word";
 import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
 import { Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -58,7 +57,7 @@ import {
   useConversationSession,
   useStartConversation,
 } from "../conversation";
-import { QueueList } from "./QueueList";
+import { WaitingMessages } from "./WaitingMessages";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
 /** The text as sent: spaces and line breaks trimmed from both ends. */
@@ -150,7 +149,9 @@ export function Composer({
     blockedBy(sending ? [] : chips, capabilities) ??
     (!speaking && !message && !usableChips(chips).length ? "Write a message" : undefined);
   const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
-  const { entries, failure: queueFailure } = useQueue(session);
+  const queue = useQueue(session);
+  const { entries } = queue;
+  const editNewest = useRef<(() => boolean) | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
   const unqueuing = useRef(new Set<string>());
@@ -309,12 +310,10 @@ export function Composer({
     field.current?.focus();
   };
 
-  const take = (entry: QueueEntry, action: "remove" | "edit" | "send") => {
+  const take = (entry: QueueEntry, action: "edit" | "send") => {
     if (inFlight.current.has(entry.id) || (action === "send" && !canSend())) return;
-    if (action !== "remove") {
-      if (draft.occupied) return;
-      draft.update({ taking: action });
-    }
+    if (draft.occupied) return;
+    draft.update({ taking: action });
     inFlight.current.add(entry.id);
     unqueuing.current.add(entry.id);
     showPending();
@@ -329,14 +328,14 @@ export function Composer({
       const here = machineOf(source.getConnection()) === machine;
       if (!outcome.ok) {
         draft.update({
-          ...(action !== "remove" && { taking: null }),
+          taking: null,
           failure: outcome.failure.message,
         });
       } else if (action === "send" && here && canSend()) {
         const message = { text: entry.text, excerpts: [], chips: uploaded(entry.attachments) };
         draft.update({ outgoing: [...draft.read().outgoing, message] });
         deliver(entry.text, "start", entry.attachments ?? [], undefined, undefined, message);
-      } else if (action !== "remove") {
+      } else {
         caretAtEnd.current = true;
         const text = [entry.text, draft.read().text].filter(Boolean).join("\n");
         draft.update({
@@ -349,20 +348,6 @@ export function Composer({
       field.current?.focus();
     });
   };
-
-  const edit = (entry: QueueEntry) => take(entry, "edit");
-
-  const editNewest = () => {
-    if (draft.occupied) return false;
-    const newest = entries.findLast((entry) => entry.kind === "follow-up" && !waitingWord(entry));
-    if (!newest) return false;
-    edit(newest);
-    return true;
-  };
-
-  const waiting =
-    (session.state === "stopped" || session.state === "error") &&
-    entries.some((entry) => entry.kind === "follow-up");
 
   const sendable = !!message || chips.length > 0 || speaking;
   const stoppable = running || below.length > 0;
@@ -406,17 +391,17 @@ export function Composer({
       {children}
       {next && <p className="box-row text-muted">{next}</p>}
       <StopDialog key={JSON.stringify(["stop", machine, id])} session={id} machine={machine} />
-      <QueueList
-        entries={entries}
-        failure={queueFailure}
-        waiting={waiting}
-        occupied={draft.occupied}
-        turnRuns={running}
-        sendBlocked={blocked}
-        pending={pending}
-        onEdit={edit}
-        onSendNow={(entry) => take(entry, "send")}
-        onRemove={(entry) => take(entry, "remove")}
+      <WaitingMessages
+        key={JSON.stringify(["waiting", machine, id])}
+        session={session}
+        queue={queue}
+        draft={draft}
+        steers={capabilities.steer}
+        sendBlocked={reasonNotToWrite}
+        taking={{ pending, take }}
+        editNewest={editNewest}
+        onSent={onSent}
+        onDone={() => field.current?.focus()}
       />
       {offline && (
         <p role="status" className="box-row text-muted">
@@ -453,7 +438,7 @@ export function Composer({
         value={text}
         onChange={type}
         onSend={(queue) => submit(queue ? "queue" : enterDelivery)}
-        onAltArrowUp={editNewest}
+        onAltArrowUp={() => editNewest.current?.() ?? false}
         placeholder={`Message ${session.agentName}`}
         prediction={
           predicted === undefined

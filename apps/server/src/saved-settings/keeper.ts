@@ -39,9 +39,8 @@ export class SavedSettingsKeeper {
       .map((row) => ({
         name: String(row.name),
         value: JSON.parse(String(row.value)) as unknown,
-        stamp: stampOf(row),
-      }))
-      .filter(({ stamp }) => !isTooFarAhead(stamp, now));
+        stamp: usableStamp(stampOf(row), now),
+      }));
   }
 
   /** Keeps each setting that is newer than the one kept, and says why it refused another. */
@@ -86,7 +85,7 @@ export class SavedSettingsKeeper {
     const row = this.#db
       .prepare(`SELECT at, count, "by" FROM saved_settings WHERE name = ?`)
       .get(name);
-    if (row && compareStamps(stampOf(row), stamp) >= 0) return [];
+    if (row && compareStamps(usableStamp(stampOf(row), this.#now()), stamp) >= 0) return [];
     this.#write(name, JSON.stringify(value), stamp);
     return [{ name, value, stamp }];
   }
@@ -153,6 +152,9 @@ export class SavedSettingsKeeper {
     return "kept";
   }
 }
+
+const usableStamp = (stamp: SettingStamp, now: number) =>
+  isTooFarAhead(stamp, now) ? lowestStamp(stamp.by) : stamp;
 
 const stampOf = (row: Record<string, unknown>): SettingStamp => ({
   at: Number(row.at),

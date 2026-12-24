@@ -41,13 +41,19 @@ sealed interface EntityData {
 
     /**
      * [trust] is null when an older server sends none. [variables] are the names of the project's
-     * environment variables, plain and secret, in the server's order.
+     * environment variables, plain and secret, in the server's order. [sharedKey] is the same for
+     * one project on every computer. It is null for a project that stays alone, and when an older
+     * server sends none. [address] is where its repository is, without a secret. [apart] tells that
+     * the person keeps it apart from others with the same key.
      */
     data class Project(
         val name: String,
         val path: String,
         val trust: ProjectTrust?,
         val variables: List<String> = emptyList(),
+        val sharedKey: String? = null,
+        val address: String? = null,
+        val apart: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -340,6 +346,9 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
         "mcp" to ::readMcp,
     )
 
+/** The most characters of a `sharedKey`, which are more than an address has. */
+private const val MAX_ADDRESS = 2100
+
 internal fun readProject(data: Fields) =
     EntityData.Project(
         name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
@@ -354,6 +363,10 @@ internal fun readProject(data: Fields) =
                     }
                 }
             } ?: emptyList(),
+        sharedKey =
+            data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
+        address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
+        apart = data.optional("apart", ::readBoolean) == true,
     )
 
 internal fun readSession(data: Fields): EntityData.Session {

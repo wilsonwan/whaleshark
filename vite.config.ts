@@ -1,36 +1,28 @@
-import { matchesGlob } from "node:path";
 import { defineConfig } from "vite-plus";
 import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 import {
   assignShards,
-  discoverTestFiles,
-  filesInArea,
+  domTestPattern,
+  inOrderOf,
   loadDurations,
+  longestFirst,
   normalizeTestPath,
-  parseTestArea,
   resolveCiMaxWorkers,
   testFilePatterns,
 } from "./scripts/test-shards.ts";
 
-const domTests = "apps/*/src/**/*.dom.test.{ts,tsx}";
-const area = process.env.WHALESHARK_TEST_AREA;
-const areaTests = area
-  ? filesInArea(discoverTestFiles(import.meta.dirname), parseTestArea(area))
-  : undefined;
-
 class DurationSequencer extends BaseSequencer {
+  private pathOf = (spec: TestSpecification) =>
+    normalizeTestPath(spec.moduleId, this.ctx.config.root);
+
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
     const { index, count } = this.ctx.config.shard!;
-    const root = this.ctx.config.root;
-    const byPath = new Map<string, TestSpecification[]>();
-    for (const spec of files) {
-      const rel = normalizeTestPath(spec.moduleId, root);
-      const list = byPath.get(rel);
-      if (list) list.push(spec);
-      else byPath.set(rel, [spec]);
-    }
-    const assigned = assignShards([...byPath.keys()], loadDurations(), count)[index - 1] ?? [];
-    return assigned.flatMap((rel) => byPath.get(rel) ?? []);
+    const shards = assignShards(files.map(this.pathOf), loadDurations(), count);
+    return inOrderOf(shards[index - 1] ?? [], files, this.pathOf);
+  }
+
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    return inOrderOf(longestFirst(files.map(this.pathOf), loadDurations()), files, this.pathOf);
   }
 }
 
@@ -178,17 +170,19 @@ export default defineConfig({
       {
         test: {
           name: "node",
-          include: areaTests ?? [...testFilePatterns],
-          exclude: [domTests],
+          include: [...testFilePatterns],
+          exclude: [domTestPattern],
           setupFiles: ["apps/server/src/test-record-setup.ts"],
+          sequence: { groupOrder: 1 },
         },
       },
       {
         test: {
           name: "dom",
-          include: areaTests?.filter((file) => matchesGlob(file, domTests)) ?? [domTests],
+          include: [domTestPattern],
           environment: "jsdom",
           setupFiles: ["apps/web/src/test/dom-setup.ts"],
+          sequence: { groupOrder: 0 },
         },
       },
     ],

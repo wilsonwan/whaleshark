@@ -1,10 +1,12 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import type { Entity, Schedule } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions";
 import { renderApp } from "../test/app";
+import { connectedState, liveSource, onLocal, result } from "../test/server";
 import { minute, project, session } from "../test/sessions";
 import { getAppearance } from "../theme";
 import { useKeptHighlight } from "./kept-highlight";
@@ -626,5 +628,74 @@ describe("what was used recently", () => {
       recentSessions(sessions, opened, current, limit).map(({ id }) => id);
     expect(ids("c")).toEqual(["a", "b", "new"]);
     expect(ids(undefined, 1)).toEqual(["c"]);
+  });
+});
+
+describe("the names of automations", () => {
+  const id = "a".repeat(22);
+  const schedule: Schedule = {
+    id,
+    name: "Count the herons",
+    prompt: "Count them.",
+    enabled: false,
+    trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
+    target: { kind: "self", session: "s" },
+    createdBy: { kind: "person" },
+    modeCap: null,
+    nextDueAt: null,
+    createdAt: 1,
+    updatedAt: 2,
+    disabledReason: null,
+  };
+  const row: Entity = {
+    kind: "schedule",
+    id,
+    seq: 1,
+    data: { enabled: false, updatedAt: 2, nextDueAt: null, lastRun: null },
+  };
+
+  async function chooseAutomation() {
+    const { fake, source } = await liveSource({ entities: [row] });
+    const connect = async (connection: number) => {
+      act(() => fake.setState(connectedState(connection, "0.0.0", ["schedule-checks"])));
+      await act(async () =>
+        fake.subscribed(connection, { epoch: "e1", seq: 1, reset: false, entities: [] }),
+      );
+    };
+    await connect(2);
+    const { user } = renderApp({ source });
+    const step = async () => {
+      const dialog = await openPalette(user);
+      await user.paste("open automation…");
+      await user.keyboard("{Enter}");
+      return within(dialog);
+    };
+    const answer = async (outcome: Parameters<typeof fake.replyTo<"schedules.get">>[1]) => {
+      while (fake.waiting().includes("schedules.get"))
+        await act(async () => fake.replyTo("schedules.get", outcome));
+    };
+    return { fake, user, connect, step, answer, palette: await step() };
+  }
+
+  test("are not called missing while they are read, and are read again after a lost connection", async () => {
+    const { fake, connect, answer, palette } = await chooseAutomation();
+    expect(palette.getByText("Searching automations…")).toBeTruthy();
+    expect(palette.queryByText("Nothing to choose")).toBeNull();
+    act(() => fake.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+    await answer({ outcome: "failure", reason: "not_connected" });
+    await connect(3);
+    await answer(result({ schedule }, 3));
+    expect(titles()).toEqual([schedule.name]);
+  });
+
+  test("are read again when the palette opens after a refused read", async () => {
+    const { user, step, answer, palette } = await chooseAutomation();
+    await answer({ outcome: "error", code: "internal", message: "Not now" });
+    expect(palette.getByText("Nothing to choose")).toBeTruthy();
+    await user.keyboard("{Escape}{Escape}");
+    await closed();
+    await step();
+    await answer(result({ schedule }, 2));
+    expect(titles()).toEqual([schedule.name]);
   });
 });

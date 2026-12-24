@@ -129,3 +129,40 @@ test("a message that was refused is taken when it comes again, and a key counts 
     code: "invalid_params",
   });
 });
+
+test("Undo and Send now keep the key of a message", async () => {
+  await start("sessions", { WHALESHARK_FAKE_PACED: "1" });
+  const client = await connect();
+  const session = await startSession(client);
+  const [undone, between] = [randomUUID(), randomUUID()];
+  const act = (method: "unqueue" | "restoreQueued" | "sendQueued", entry: string) =>
+    client.client.call(`sessions.${method}`, { session, entry });
+  await send(client, session, "late-steer");
+  await waitForAgentItem(client, session);
+  await send(client, session, "silent undone", undone, "queue");
+  await send(client, session, "use the helper", between, "queue");
+
+  await act("unqueue", undone);
+  await send(client, session, "silent undone", undone, "queue");
+  expect(await queued(client, session)).toEqual([{ id: between, kind: "follow-up" }]);
+  await act("restoreQueued", undone);
+  await send(client, session, "silent undone", undone, "queue");
+  expect(await queued(client, session)).toEqual([
+    { id: undone, kind: "follow-up" },
+    { id: between, kind: "follow-up" },
+  ]);
+
+  await act("sendQueued", between);
+  await waitForEmptyQueue(client, session);
+  await waitForState(client, session, "done");
+  for (const [text, key] of [
+    ["silent undone", undone],
+    ["use the helper", between],
+  ] as const)
+    await send(client, session, text, key);
+  expect(await users(client, session)).toEqual([
+    expect.objectContaining({ text: "late-steer" }),
+    { id: between, text: "use the helper" },
+    { id: undone, text: "silent undone" },
+  ]);
+});

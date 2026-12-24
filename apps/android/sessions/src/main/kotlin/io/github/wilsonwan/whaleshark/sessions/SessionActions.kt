@@ -58,6 +58,7 @@ import io.github.wilsonwan.whaleshark.protocol.listPorts
 import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
 import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
+import io.github.wilsonwan.whaleshark.protocol.moveQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.pinSession
 import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
@@ -70,11 +71,14 @@ import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
 import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.restorePage
+import io.github.wilsonwan.whaleshark.protocol.restoreQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.searchConversations as searchCall
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
+import io.github.wilsonwan.whaleshark.protocol.sendQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
+import io.github.wilsonwan.whaleshark.protocol.setProjectApart
 import io.github.wilsonwan.whaleshark.protocol.setProjectSecret
 import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.setTitleKey
@@ -191,6 +195,7 @@ class SessionActions(
     val dictation = DictationCalls(client, dispatcher)
     val readAloud = ReadAloudCalls(client, dispatcher)
     val terminals = TerminalCalls(client, dispatcher)
+    val sideChats = SideChatCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random, log)
     private val requests = RequestDetailsStore(client, owner, timelines)
     private val starting = AtomicBoolean()
@@ -216,7 +221,9 @@ class SessionActions(
             }
         }
 
-    suspend fun open(session: String) = withContext(dispatcher) { timelines.open(session) }
+    /** Without [measured] the time it takes does not count as opening a session. */
+    suspend fun open(session: String, measured: Boolean = true) =
+        withContext(dispatcher) { timelines.open(session, measured) }
 
     /** Drops the timelines that were left. */
     suspend fun forgetLeft() = withContext(dispatcher) { timelines.forgetLeft() }
@@ -443,7 +450,8 @@ class SessionActions(
         withContext(dispatcher) {
             require(
                 call.method.name.startsWith("clones.") ||
-                    call.method.name in setOf("projects.clone", "projects.repositories")
+                    call.method.name in
+                        setOf("projects.clone", "projects.repositories", "projects.bring")
             )
             client.call(call, writeOn = connection)
         }
@@ -630,6 +638,15 @@ class SessionActions(
         suspend fun unqueue(session: String, entry: String) =
             client.call(unqueueMessage(session, entry), writeOn = connection)
 
+        suspend fun moveQueued(session: String, entry: String, before: String?) =
+            client.call(moveQueuedMessage(session, entry, before), writeOn = connection)
+
+        suspend fun sendQueued(session: String, entry: String) =
+            client.call(sendQueuedMessage(session, entry), writeOn = connection)
+
+        suspend fun restoreQueued(session: String, entry: String) =
+            client.call(restoreQueuedMessage(session, entry), writeOn = connection)
+
         suspend fun identify(name: String?, icon: String?) =
             client.call(updateIdentity(name, icon), writeOn = connection)
 
@@ -698,6 +715,8 @@ class SessionActions(
 
         suspend fun setMode(session: String, mode: PermissionMode) =
             client.call(modeChange(session, mode), writeOn = connection)
+
+        suspend fun setApart(id: String, apart: Boolean) = send(setProjectApart(id, apart))
 
         suspend fun setTrust(id: String, trust: ProjectTrust) =
             client.call(setProjectTrust(id, trust), writeOn = connection)

@@ -24,6 +24,7 @@ internal fun FolderScreen(
     computer: String,
     connection: Connected?,
     directory: DirectorySnapshot,
+    others: List<Machine> = emptyList(),
 ) {
     val projects = sessions.projects
     if (connection != null) {
@@ -41,7 +42,7 @@ internal fun FolderScreen(
         when (way) {
             AddWay.NEW -> return NewFolder(view, projects, connection)
             AddWay.GITHUB ->
-                return RepositoryScreen(sessions, view, connection, computer, directory)
+                return RepositoryScreen(sessions, view, connection, computer, directory, others)
             AddWay.EXISTING -> Unit
         }
     }
@@ -49,6 +50,9 @@ internal fun FolderScreen(
     val enabled = connection != null && !projects.adding
     val parent = view.parent
     val home = view.home
+    val toBring = sessions.bringing.list
+    val alsoOn = others.alsoOn(toBring)
+    val sharing = listing != null && view.isRepository(listing.path)
     LazyColumn(
         Modifier.fillMaxWidth().imePadding().testTag("folder-list"),
         contentPadding = PaddingValues(12.dp),
@@ -90,6 +94,7 @@ internal fun FolderScreen(
                 Switch(view.hidden, null, enabled = enabled)
                 Text("Show hidden")
             }
+            if (sharing) AlsoOn(others, toBring, enabled = enabled)
             Action(
                 "Add this folder",
                 "folder-add",
@@ -98,7 +103,12 @@ internal fun FolderScreen(
                 look = Look.FILLED,
             ) {
                 if (listing != null && connection != null)
-                    projects.add(view, connection, listing.path)
+                    projects.add(
+                        view,
+                        connection,
+                        listing.path,
+                        if (sharing) alsoOn else emptyList(),
+                    )
             }
             if (view.loading || projects.adding)
                 LinearProgressIndicator(Modifier.testTag("folder-loading"))

@@ -1,5 +1,4 @@
 import { reportFailure } from "./check-failure.ts";
-import { takeArea } from "./test-shards.ts";
 import { spawn } from "node:child_process";
 import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
@@ -55,17 +54,15 @@ export async function withCompileCache<T>(
 }
 
 export async function runTests(args: readonly string[]): Promise<number> {
-  const { area, rest } = takeArea(args);
   return withCompileCache(
     (cacheDir) =>
       new Promise<number>((resolve) => {
-        const child = spawn("pnpm", ["exec", "vp", "test", "run", ...rest], {
+        const child = spawn("pnpm", ["exec", "vp", "test", "run", ...args], {
           stdio: "inherit",
           shell: process.platform === "win32",
           env: {
             ...process.env,
             WHALESHARK_COMPILE_CACHE: cacheDir,
-            ...(area ? { WHALESHARK_TEST_AREA: area } : {}),
           },
         });
         const forward = (signal: NodeJS.Signals) => {

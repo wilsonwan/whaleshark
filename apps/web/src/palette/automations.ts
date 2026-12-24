@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSource, useSourceState } from "../sessions";
-import type { Schedules } from "../schedules/source";
+import type { Row, Schedules } from "../schedules/source";
 import { scheduleMachine } from "../sessions/current";
 
 export interface AutomationName {
@@ -40,24 +40,25 @@ function useStores(): Store[] {
 export function useAutomationNames(active: boolean) {
   const stores = useStores();
   const [, changed] = useState(0);
-  const failed = useRef(new Set<string>());
+  const failed = useRef(new Set<Row>());
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
+    failed.current = new Set();
     const look = () => {
       changed((count) => count + 1);
       for (const { store } of stores)
         for (const row of store.snapshot().rows.values())
           if (
             !store.known(row.id) &&
-            !failed.current.has(row.id) &&
+            !failed.current.has(row) &&
             store.snapshot().connection !== undefined
           )
             store.detail(row, controller.signal).then(
               () => changed((count) => count + 1),
               () => {
                 if (controller.signal.aborted) return;
-                failed.current.add(row.id);
+                failed.current.add(row);
                 changed((count) => count + 1);
               },
             );
@@ -76,7 +77,7 @@ export function useAutomationNames(active: boolean) {
     for (const row of rows.values()) {
       const detail = store.known(row.id);
       if (detail) names.push({ machine, id: row.id, name: detail.name });
-      else if (connection !== undefined && !failed.current.has(row.id)) searching = true;
+      else if (connection !== undefined && !failed.current.has(row)) searching = true;
     }
   }
   return { names, searching, any: stores.length > 0 };
