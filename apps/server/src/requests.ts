@@ -90,7 +90,7 @@ export type SecretRequest = OpenRequestBase & {
 
 export type Closing =
   | { outcome: "cancelled" | "dismissed" }
-  | { outcome: "answered"; choice: { label: string; allows: boolean } }
+  | { outcome: "answered"; choice: { label: string; allows: boolean }; instead?: string }
   | { outcome: "answered"; answers: QuestionAnswer[] }
   | { outcome: "answered"; trusted: boolean }
   | { outcome: "answered" };
@@ -99,8 +99,9 @@ export type Closing =
 export function closingOf(form: AnswerForm, answer: Answer): Closing | string {
   if (form.kind === "approval" && answer.kind === "approval") {
     const choice = form.choices.get(answer.choice);
-    return choice === undefined
-      ? "The approval offers no choice with this id"
+    if (choice === undefined) return "The approval offers no choice with this id";
+    return choice.allows && answer.instead !== undefined
+      ? "Only an answer that refuses says what to do instead"
       : { outcome: "answered", choice };
   }
   if (form.kind === "question" && answer.kind === "question") {

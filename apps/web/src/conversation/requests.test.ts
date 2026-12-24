@@ -58,6 +58,11 @@ describe("spoken requests", () => {
       { id: "2", label: "Deny — No", allows: false },
     ]);
     expect(onceChoice(acp)?.id).toBe("0");
+    const reaching = approvalChoices([
+      { id: "a", label: "Allow — Once and for all", allows: true, reach: "always" },
+      { id: "d", label: "Deny", allows: false },
+    ]);
+    expect(onceChoice(reaching)).toBeNull();
     const single = approvalChoices([
       { id: "y", label: "Allow", allows: true },
       { id: "n", label: "Reject", allows: false },

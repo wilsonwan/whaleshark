@@ -192,10 +192,24 @@ export const approvalSubjectSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+/** What an approval `asks` about a command when the server cannot say safely what it does. */
+export const plainCommandWords = "Run this command?";
+
+/** How far a yes reaches: this one time, the running turn, the session, or beyond it. */
+export const choiceReaches = ["once", "turn", "session", "always"] as const;
+export type ChoiceReach = (typeof choiceReaches)[number];
+
 export const approvalChoiceSchema = z.object({
   id: boundedText(maxChoiceIdLength),
   label: boundedText(maxChoiceLabelLength),
   allows: z.boolean(),
+  /**
+   * Only on a choice that allows. Absent when the server does not know, and from older servers. A
+   * reach this version does not know is read as absent.
+   */
+  reach: z.enum(choiceReaches).optional().catch(undefined),
+  /** What the agent itself calls the choice, when that says more than its reach. */
+  words: boundedText(maxChoiceLabelLength).optional(),
 });
 
 /** An approval offers 2 to 8 choices, with unique ids: at least one allows and one denies. */
@@ -203,6 +217,8 @@ export const approvalSchema = z
   .object({
     kind: z.literal("approval"),
     title: boundedText(maxRequestTitleLength),
+    /** What a yes lets happen, as one question for the person. Absent from older servers. */
+    asks: boundedText(maxRequestTitleLength).optional(),
     reason: boundedText(maxRequestReasonLength).nullable(),
     subject: approvalSubjectSchema,
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
@@ -306,6 +322,11 @@ const requestItemFields = {
   details: requestDetailsSchema,
   outcome: z.enum(requestOutcomes),
   choice: z.object({ label: boundedText(maxChoiceLabelLength), allows: z.boolean() }).optional(),
+  /**
+   * What the person said to do instead, on an approval they refused, when the agent took it as the
+   * reason. When it did not, the words are the person's next message.
+   */
+  instead: boundedText(maxWrittenLength).optional(),
   answers: z.array(questionAnswerSchema).optional(),
   answeredBy: sessionAttributionSchema.optional(),
   trusted: z.boolean().optional(),
@@ -361,6 +382,13 @@ export const requestItemSchema = z
         code: "custom",
         path: ["choice"],
         message: "expected a choice on an answered approval, and only on one",
+      });
+    }
+    if (item.instead !== undefined && item.choice?.allows !== false) {
+      context.addIssue({
+        code: "custom",
+        path: ["instead"],
+        message: "expected what to do instead only on a refused approval",
       });
     }
     if ((answered && item.details.kind === "trust") !== (item.trusted !== undefined)) {

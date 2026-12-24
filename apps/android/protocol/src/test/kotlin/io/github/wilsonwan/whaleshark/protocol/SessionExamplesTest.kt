@@ -791,7 +791,11 @@ class SessionExamplesTest {
                                 open.details,
                                 a.getValue("value").jsonPrimitive.contentOrNull,
                             )
-                        "approval" -> Answer.Approval(a.str("choice"))
+                        "approval" ->
+                            Answer.Approval(
+                                a.str("choice"),
+                                a["instead"]?.jsonPrimitive?.content,
+                            )
                         "trust" -> Answer.Trust(a.flag("trusted"))
                         "question" ->
                             if (a["answers"] == JsonNull) Answer.Dismiss

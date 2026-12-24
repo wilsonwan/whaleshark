@@ -128,12 +128,26 @@ test("a late mode change closes Copilot without committing the new mode", async 
   expect(lastAgentText(await items())).toBe(agentMode);
 });
 
-test("Copilot leaves a pending command with the person and never selects a lasting grant", async () => {
+test("Copilot leaves a pending command with the person and offers its lasting grants after the single one", async () => {
   const { client, session, ask, finish, items } = await openSession("ask");
   const [pending] = await ask("copilot-ask");
   expect(approval(pending).choices).toEqual([
-    { id: "0", label: "Allow once", allows: true },
-    { id: "1", label: "Deny", allows: false },
+    { id: "0", label: "Allow once", allows: true, reach: "once" },
+    {
+      id: "1",
+      label: "Allow — In this folder (the agent will remember this)",
+      allows: true,
+      reach: "always",
+      words: "In this folder",
+    },
+    {
+      id: "2",
+      label: "Allow — For this session (the agent will remember this)",
+      allows: true,
+      reach: "session",
+      words: "For this session",
+    },
+    { id: "3", label: "Deny", allows: false },
   ]);
   await client.client.call("sessions.setMode", { session, mode: "auto" });
   expect(await waitForOpenRequests(client, session)).toEqual([pending]);

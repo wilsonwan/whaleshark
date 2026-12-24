@@ -279,8 +279,8 @@ describe("the choices", () => {
   test("a call with suggestions offers all three, in order, with their labels", () => {
     const { choices } = approval(describe1("Bash", {}, { suggestions: [rule] }));
     expect(choices).toEqual([
-      { id: "allow-once", label: "Allow once", allows: true },
-      { id: "allow-session", label: "Allow for this session", allows: true },
+      { id: "allow-once", label: "Allow once", allows: true, reach: "once" },
+      { id: "allow-session", label: "Allow for this session", allows: true, reach: "session" },
       { id: "deny", label: "Deny", allows: false },
     ]);
   });
@@ -350,6 +350,18 @@ describe("an answer to an approval", () => {
       });
     }
     expect(() => resultOf(call, undefined as unknown as Answer)).not.toThrow();
+  });
+
+  test("a refusal that says what to do instead gives Claude those words as the reason", () => {
+    const { call } = describe1("Bash", input);
+    const answer: Answer = { kind: "approval", choice: denyId, instead: "Use pnpm" };
+    expect(resultOf(call, answer)).toEqual({
+      result: {
+        behavior: "deny",
+        message: "The user denied this action and said what to do instead: Use pnpm",
+      },
+      refused: true,
+    });
   });
 });
 

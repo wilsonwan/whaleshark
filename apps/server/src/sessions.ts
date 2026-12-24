@@ -122,6 +122,7 @@ import {
   userContent,
   type SessionClock,
 } from "./timeline.ts";
+import { askWords, type RequestContext } from "./request-words.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
 import {
   holdText,
@@ -2067,12 +2068,22 @@ export class Sessions implements ToolSessions {
     }
     const closing = closingOf(request.form, params.answer);
     if (typeof closing === "string") throw new MethodError(errorCode.invalidParams, closing);
+    const instead = params.answer.kind === "approval" ? params.answer.instead : undefined;
+    const follows =
+      instead !== undefined &&
+      !("key" in request && this.adapter(live.record.agent).takesInstead === true);
+    if (follows) {
+      this.#refuseSource(live);
+      this.#refuseWorktree(live);
+      this.#checkRoom(live);
+    }
     if ("trusted" in closing) {
       this.#answerTrust(live, closing.trusted);
       return {};
     }
     if (request.kind === "approval" && "settle" in request && "choice" in closing) {
       request.settle(closing);
+      if (follows) queueMicrotask(() => this.#sendInstead(live, instead));
       return {};
     }
     if (request.kind === "secret") {
@@ -2085,24 +2096,41 @@ export class Sessions implements ToolSessions {
       request.settle(value);
       return {};
     }
-    this.#closeRequests(
-      live,
-      turn,
-      [request],
-      source ? { ...closing, answeredBy: { session: source.session } } : closing,
-    );
+    this.#closeRequests(live, turn, [request], {
+      ...closing,
+      ...(source && { answeredBy: { session: source.session } }),
+      ...(instead !== undefined && !follows && { instead }),
+    });
     const key = "key" in request ? request.key : undefined;
     queueMicrotask(() => {
       if (key === undefined) return;
       try {
-        live.adapter?.answer(key, params.answer);
+        live.adapter?.answer(
+          key,
+          follows && params.answer.kind === "approval"
+            ? { kind: "approval", choice: params.answer.choice }
+            : params.answer,
+        );
       } catch (error) {
         this.#options.log(
           `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${errorKind(error)}`,
         );
       }
+      if (follows) this.#sendInstead(live, instead);
     });
     return {};
+  }
+
+  /** The agent took no reason with the refusal, so the person's words follow as their message. */
+  #sendInstead(live: Live, text: string): void {
+    const { steer } = this.adapter(live.record.agent).capabilities;
+    try {
+      this.send({ session: live.record.id, text, delivery: steer ? "steer" : "queue" });
+    } catch (error) {
+      this.#options.log(
+        `Cannot send what to do instead in session ${live.record.id}: ${errorKind(error)}`,
+      );
+    }
   }
 
   /** A page of a session's timeline, read from the database. */
@@ -3312,7 +3340,7 @@ export class Sessions implements ToolSessions {
       case "reference":
         return this.#storeReference(live, event.reference);
       case "request":
-        return this.#openRequest(live, event.key, event.details, event.personOnly);
+        return this.#openRequest(live, event);
       case "request-withdrawn":
         return this.#withdraw(live, event.key);
       case "message-pending": {
@@ -3447,7 +3475,16 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #openRequest(live: Live, key: unknown, reported: unknown, personOnly?: true): void {
+  #openRequest(
+    live: Live,
+    {
+      key,
+      details: reported,
+      personOnly,
+      folder,
+      more,
+    }: Extract<AdapterEvent, { type: "request" }>,
+  ): void {
     if (!live.turn && live.switching.has("mode") && live.adapter?.replacesProcessOnModeChange)
       live.replacement ??= {
         requests: new Map(),
@@ -3482,7 +3519,7 @@ export class Sessions implements ToolSessions {
     }
     let written: WrittenRequest;
     try {
-      written = this.#writeRequest(live, details);
+      written = this.#writeRequest(live, details, { folder, more });
     } catch {
       return this.#failTurn(live, turn, unshownRequestText);
     }
@@ -3533,7 +3570,8 @@ export class Sessions implements ToolSessions {
     });
   }
 
-  #writeRequest(live: Live, details: RequestDetails): WrittenRequest {
+  #writeRequest(live: Live, given: RequestDetails, context?: RequestContext): WrittenRequest {
+    const details = this.#asked(live, given, context);
     const id = randomUUID();
     const at = this.#clock.now();
     const becomes = live.record.state !== "needs-you";
@@ -3551,6 +3589,13 @@ export class Sessions implements ToolSessions {
     });
     const line = requestText(details, (text, options) => live.secrets.scrub(text, options));
     return { id, seq, at, line, next };
+  }
+
+  #asked(live: Live, details: RequestDetails, context?: RequestContext): RequestDetails {
+    if (details.kind !== "approval") return details;
+    const asks = live.secrets.scrub(askWords(details, context));
+    const { kind, title, ...rest } = details;
+    return { kind, title, asks, ...rest };
   }
 
   #registerRequest(
