@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.run_id }}
+  group: check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   changes:
@@ -37,7 +37,7 @@ jobs:
           package-manager-cache: false
       - id: paths
         env:
-          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BEFORE: ${{ github.event.pull_request.base.sha }}
         run: node scripts/changes.ts "$BEFORE" "$GITHUB_SHA"
   links:
     name: Links in the guide
@@ -362,6 +362,8 @@ jobs:
         if: always() && steps.snapshot.outcome == 'success'
         id: added
         continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.added.outputs.build == 'true'
         continue-on-error: true
@@ -394,6 +396,8 @@ jobs:
         if: always() && steps.snapshot.outcome == 'success'
         id: added
         continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.added.outputs.build == 'true'
         continue-on-error: true
@@ -423,6 +427,8 @@ jobs:
         if: always() && steps.snapshot.outcome == 'success'
         id: added
         continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.added.outputs.downloads == 'true'
         continue-on-error: true
@@ -480,6 +486,8 @@ jobs:
         if: always() && steps.snapshot.outcome == 'success'
         id: added
         continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.added.outputs.build == 'true'
         continue-on-error: true
