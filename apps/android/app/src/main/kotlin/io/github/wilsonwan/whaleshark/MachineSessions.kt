@@ -225,6 +225,9 @@ internal class MachineSessions(
                     val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
                     val removed = controls.epoch != epoch || row == null && key != id
                     if (removed || controls.request?.summary != summary) {
+                        controls.request?.let { old ->
+                            if (summary != null) controls.files.carry(old, summary)
+                        }
                         controls.request?.leave(ended = !removed && key == id && summary == null)
                         if (summary != null && controls.failure == ENDED_REQUEST)
                             controls.failure = null
@@ -276,6 +279,7 @@ internal class MachineSessions(
                         controls.request
                             ?: PendingRequest(controls, checkNotNull(row.request)).also {
                                 controls.request = it
+                                controls.files.arrive(it)
                             }
                     request.connect(state as? Connected)
                 }

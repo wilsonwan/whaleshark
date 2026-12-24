@@ -26,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LinkedKind
 import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import io.github.wilsonwan.whaleshark.sessions.TimelineStore
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -242,20 +243,26 @@ private fun ConversationBody(
                 if (summary?.kind == "secret" && request != null)
                     key(request) { SecretSheet(request, state, name, row.project, machine) }
                 val store = sessions.timeline.collectAsState().value
-                val open = openRequests(store?.takeIf { it.session == id })
+                val waiting = openRequests(store?.takeIf { it.session == id })
+                val answered = controls.files.asking
+                val files =
+                    if (connection == null || summary == null && answered == null) emptyList()
+                    else controls.files.of(waiting, summary?.id.orEmpty(), connection)
+                val open = waiting.size - maxOf(files.size - 1, 0)
                 val asked =
-                    session.state == SessionState.NEEDS_YOU &&
-                        connection != null &&
-                        !loading &&
-                        request?.closed != true &&
-                        (session.request == null || request != null)
+                    answered != null && connection != null ||
+                        session.state == SessionState.NEEDS_YOU &&
+                            connection != null &&
+                            !loading &&
+                            request?.closed != true &&
+                            (session.request == null || request != null)
                 Composer(
                     controls,
                     session,
                     machine,
                     state,
                     room,
-                    if (asked) Ask(request, connection, name, open) else null,
+                    if (asked) Ask(answered ?: request, connection, name, open, files) else null,
                 ) {
                     store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
                 }
@@ -503,18 +510,18 @@ private fun subagentsShown(
 private val TimelineSnapshot.subagents
     get() = items.filter { it.content is ItemContent.Subagent }
 
-/** How many requests of the conversation wait for an answer. */
+/** The requests of the conversation that wait for an answer. */
 @Composable
-private fun openRequests(store: TimelineStore?): Int {
-    val count =
+private fun openRequests(store: TimelineStore?): List<TimelineItem> {
+    val open =
         remember(store) {
-            store?.snapshot?.map { it.openRequests }?.distinctUntilChanged() ?: flowOf(0)
+            store?.snapshot?.map { it.openRequests }?.distinctUntilChanged() ?: flowOf(emptyList())
         }
-    return count.collectAsState(store?.snapshot?.value?.openRequests ?: 0).value
+    return open.collectAsState(store?.snapshot?.value?.openRequests.orEmpty()).value
 }
 
 private val TimelineSnapshot.openRequests
-    get() = items.count {
+    get() = items.filter {
         (it.content as? ItemContent.Request)?.outcome == RequestOutcome.OPEN
     }
 

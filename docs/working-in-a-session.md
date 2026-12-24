@@ -69,8 +69,8 @@ takes you back.
   When the title is "Run this command?", Whaleshark is not sure what the command does, so read it.
   Then press **Allow** or **Deny**. The line above the buttons sets how far your yes
   reaches, if the agent offers more than this one time. If you write or say what to do instead, the
-  button becomes **Send**: the agent does not do it, and gets your words. On the desktop,
-  files that the agent wants to read, or edit, at the same time are one approval with a tick for each.
+  button becomes **Send**: the agent does not do it, and gets your words. Files
+  that the agent wants to read, or edit, at the same time are one approval with a tick for each.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
   there are several. **Dismiss** lets the agent go on without one.

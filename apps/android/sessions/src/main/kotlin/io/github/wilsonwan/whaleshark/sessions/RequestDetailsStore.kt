@@ -112,6 +112,14 @@ internal class RequestDetailsStore(
         return (lookup(key(session, summary, epoch)) as? Success)?.value
     }
 
+    /** The details of an open request that need not be the oldest of its session. */
+    fun beside(session: String, request: SessionRequest): RequestDetails? {
+        val snapshot = timelines.current(session) ?: return null
+        if (snapshot.cursor?.epoch != directory.value.cursor?.epoch) return null
+        val item = snapshot.items.lastOrNull { it.seq == request.seq }
+        return (details(item, request) as? Success)?.value
+    }
+
     suspend fun read(session: String, summary: SessionRequest): SessionResult<RequestDetails> {
         if (summary.kind !in setOf("approval", "trust", "question", "secret")) return newer
         val key = key(session, summary, directory.value.cursor?.epoch ?: return missing)

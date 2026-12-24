@@ -448,6 +448,7 @@ internal fun Conversation(
             when (shown.part) {
                 RowPart.STEPS -> StepsSheet(shown, close)
                 RowPart.CHANGES -> ChangesSheet(shown.steps, close)
+                RowPart.TOGETHER -> FilesSheet(shown.steps, close)
                 else ->
                     (shown.item.content as? ItemContent.Request)?.let {
                         RecordSheet(
