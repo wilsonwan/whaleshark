@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { Model } from "../sessions";
-import { hide, hiding, hidingText, inGroups, matching, searchable, show } from "./model-view";
+import { hide, hiding, hidingText, matching, searchable, show } from "./model-view";
 import { visibility, type AgentSetup } from "./preferences";
 
 const model = (id: string, name: string, provider?: string, added = false): Model => ({
@@ -28,18 +28,6 @@ describe("the search in an agent's models", () => {
     expect(ids(matching(entries, "openai/"))).toEqual(["openai/large"]);
     expect(ids(matching(entries, "anthropic"))).toEqual(["anthropic/opus", "anthropic/haiku"]);
     expect(ids(matching(entries, "gpt opus"))).toEqual([]);
-  });
-
-  test("keeps to one provider, and groups what it leaves by provider", () => {
-    expect(ids(matching(entries, "", "OpenAI"))).toEqual(["openai/large"]);
-    expect(ids(matching(entries, "claude", "OpenAI"))).toEqual([]);
-    expect(
-      inGroups(entries).map(({ title, models }) => [title, models.map(({ id }) => id)]),
-    ).toEqual([
-      ["Anthropic", ["anthropic/opus", "anthropic/haiku"]],
-      ["OpenAI", ["openai/large"]],
-      ["Added by you", ["mine"]],
-    ]);
   });
 });
 

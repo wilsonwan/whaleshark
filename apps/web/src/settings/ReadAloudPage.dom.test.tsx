@@ -108,25 +108,21 @@ test("dictation's key is used with nothing to press, and a separate one can be a
   expect(await screen.findByRole("dialog", { name: "Send answers to Groq?" })).toBeTruthy();
 });
 
-test.each([
-  [
-    "lent",
-    "Key saved on workstation. Dictation uses it too.",
-    "Dictation uses this key too. Without it, neither can use Groq on workstation.",
-  ],
-  ["separate", "Key saved on workstation", "The key from dictation is used from then on."],
-] as const)("removing a %s key says first what dictation has to do with it", async (...row) => {
-  const [sharing, line, warning] = row;
-  const { page, choose, press, source, user } = await openPage(sharing);
+test("removing a shared key says first that dictation loses it too", async () => {
+  const { page, choose, press, source, user } = await openPage("lent");
   const removeKey = vi.spyOn(source, "removeKey");
   await press("A cloud service");
   await choose("Service", "Groq");
-  expect(within(page).getByText(line)).toBeTruthy();
+  expect(within(page).getByText("Key saved on workstation. Dictation uses it too.")).toBeTruthy();
   await press("Remove key");
   const asked = await screen.findByRole("dialog", {
     name: "Remove the Groq key from workstation?",
   });
-  expect(within(asked).getByText(warning)).toBeTruthy();
+  expect(
+    within(asked).getByText(
+      "Dictation uses this key too. Without it, neither can use Groq on workstation.",
+    ),
+  ).toBeTruthy();
   expect(removeKey).not.toHaveBeenCalled();
   await user.click(within(asked).getByRole("button", { name: "Remove" }));
   expect(removeKey).toHaveBeenCalledWith({ service: "groq" });

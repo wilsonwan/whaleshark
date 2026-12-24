@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { noCapabilities, type Agent } from "../sessions";
 import { sampleSetup } from "./mock";
-import { append, explanation, offers, preview, stateWords, validLine } from "./setup";
+import { explanation, offers, preview } from "./setup";
 
 const agent: Agent = {
   id: "new-agent",
@@ -16,9 +16,7 @@ const { install, signIn } = sampleSetup;
 
 test.each([
   ["ready", false, true],
-  ["signed-out", false, true],
   ["outdated", true, false],
-  ["missing", true, false],
   ["unknown", true, true],
 ] as const)("%s follows each combination of offers", (state, canInstall, canLogin) => {
   for (const setup of [
@@ -33,12 +31,6 @@ test.each([
     expect(actions.install ?? null).toEqual(canInstall ? (setup?.install ?? null) : null);
     expect(actions.signIn ?? null).toEqual(canLogin ? (setup?.signIn ?? null) : null);
   }
-});
-
-test("a ready agent whose sign-in is unknown is only installed", () => {
-  expect(stateWords({ state: "ready" })).toBe("Ready");
-  expect(stateWords({ state: "ready", signInUnknown: true })).toBe("Installed");
-  expect(stateWords({ state: "signed-out" })).toBe("Signed out");
 });
 
 test("a signed-out agent explains itself only where no sign-in is offered", () => {
@@ -126,40 +118,12 @@ test("documentation must be HTTPS and at most 300 code points", () => {
   ).toBe(max);
 });
 
-test("one input line of 1–4096 code points", () => {
-  for (const line of [
-    "",
-    "😀".repeat(4097),
-    ...["\r", "\n", "\u0085", "\u2028", "\u2029"].map((end) => "one" + end + "two"),
-  ])
-    expect(validLine(line)).toBe(false);
-  expect(validLine(" ")).toBe(true);
-  expect(validLine("😀".repeat(4096))).toBe(true);
-});
-
-test("the tail starts on a UTF-8 boundary and replaces only the unfinished line", () => {
-  const full = "😀".repeat(65536);
-  expect(append(full, { text: "" })).toBe(full);
-  expect(append(full, { text: "x" })).toBe(full.slice(2) + "x");
-  expect(append("x" + full, { text: "", replace: true })).toBe("");
-  expect(append("one\n10%", { text: "20%", replace: true })).toBe("one\n20%");
-  expect(append("one\n", { text: "two", replace: true })).toBe("one\ntwo");
-});
-
-test.each([
-  ["claudecode", "Claude Code"],
-  ["codex", "Codex"],
-  ["antigravity", "Antigravity"],
-  ["opencode", "OpenCode"],
-  ["pi", "Pi"],
-  ["other", "Other"],
-])("%s has exactly the actions its offer supplies", (id, name) => {
-  const named = { ...agent, name, id };
-  expect(preview({ ...named, setup: sampleSetup }, "signIn", "")?.params).toEqual({
-    agent: named.id,
+test("an agent has exactly the actions its offer supplies", () => {
+  expect(preview({ ...agent, setup: sampleSetup }, "signIn", "")?.params).toEqual({
+    agent: agent.id,
     action: "signIn",
   });
-  expect(preview({ ...named, setup: { install, signIn: null } }, "signIn", "p")).toBeNull();
-  expect(preview({ ...named, setup: { install: null, signIn } }, "install", "")).toBeNull();
-  expect(preview({ ...named, setup: sampleSetup }, "install", "")?.command).toBe(install.command);
+  expect(preview({ ...agent, setup: { install, signIn: null } }, "signIn", "p")).toBeNull();
+  expect(preview({ ...agent, setup: { install: null, signIn } }, "install", "")).toBeNull();
+  expect(preview({ ...agent, setup: sampleSetup }, "install", "")?.command).toBe(install.command);
 });

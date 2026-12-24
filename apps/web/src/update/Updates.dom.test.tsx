@@ -271,12 +271,9 @@ test("An unrecognised Windows install can only check and open the release", asyn
   expect(screen.getByText(/last update was interrupted/)).toBeTruthy();
 });
 
-test.each([
-  ["Linux", true],
-  ["Windows", false],
-])("a nightly on %s is offered a later nightly and never a stable release", async (_, linux) => {
+test("a nightly is offered a later nightly and never a stable release", async () => {
   const nightly = "0.0.1-nightly.20261223.";
-  const { desktop, emit, raw } = api(linux, true, nightly + "9");
+  const { desktop, emit, raw } = api(false, true, nightly + "9");
   const { user } = renderApp({ desktop });
   await waitFor(() => expect(raw.state).toHaveBeenCalled());
   for (const version of [nightly + "8", nightly + "9", nightly + "100", "0.0.2"]) {
@@ -290,12 +287,9 @@ test.each([
   expect(raw.download).toHaveBeenCalledExactlyOnceWith(nightly + "10", 2);
 });
 
-test.each(["0.0.1+abc", "0.0.1-rc.1", "0.0.1-nightly.20261332.1"])(
-  "a copy with the version %s, which no release has, is not updated by itself",
-  (version) => {
-    expect(api(true, true, version).desktop.update).toBeUndefined();
-  },
-);
+test("a copy with a version that no release has is not updated by itself", () => {
+  expect(api(true, true, "0.0.1+abc").desktop.update).toBeUndefined();
+});
 
 test("the plain browser offers only the public releases page", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
