@@ -52,6 +52,29 @@ paragraphs. Above the words you find **Copy** and **Ask about this**. The second
 message box as a small label. Add more if you want, write your question and send. The agent gets the
 words as a quote above your question. Press the cross on a label to leave it out.
 
+## Change what you asked
+
+Every message of yours has a menu. On the desktop, point at the message and press **More**. An entry
+that the agent cannot do is not there.
+
+- **Edit and send again** puts the words and files back into the message box. Nothing changes until you
+  send. Then the new message takes the place of the old one, and what came after it leaves the
+  conversation. The files of the project stay as they are.
+- **Go back to here** takes the message and all after it out of the conversation. It brings the files of
+  the project back as they were then, and puts your words into the message box. If files would change
+  that the agent did not change itself, you see their names first.
+- **New session from here** makes a copy that knows the conversation up to the answer. It works in the
+  same folder.
+
+If the agent is working, the first two stop it. After you went back, press **Undo** at the end of the
+conversation to get everything back, also on another device. Undo is there until you send a new message.
+
+Files come back only in a Git repository, for the newest 50 messages and for 30 days. Whaleshark never
+touches your commits and branches, files that Git ignores, and files that look like keys. It keeps the
+files inside the repository, so `git push --mirror` would send them along; a normal push does not.
+
+Claude Code, Codex, OpenCode and Pi can do this. Other agents do not show it.
+
 ## Ask something on the side
 
 A side chat lets you ask about a session while its agent goes on. It knows the conversation so far, and

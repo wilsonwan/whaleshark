@@ -31,6 +31,8 @@ export interface ProjectRemovalsOptions {
   worktrees: Pick<Worktrees, "check">;
   sessionWorktrees: Pick<SessionWorktrees, "removeChecked">;
   variables: Pick<Variables, "remove">;
+  /** Lets go of the files kept for sessions in their repositories. It never rejects. */
+  forgetFiles: (sessions: readonly string[]) => Promise<void>;
   attachments: Pick<Attachments, "removeFiles">;
   now: () => number;
   log: (line: string) => void;
@@ -122,6 +124,7 @@ export class ProjectRemovals {
       await closeTerminals({ project: id });
       for (const session of ids) await closeTerminals({ session });
       for (const { schedule } of schedules.visible(id)) schedules.delete(schedule.id);
+      await this.#options.forgetFiles(ids);
       const kept = await this.#removeWorktrees(id);
       const deleted = inTransaction(db, () => deleteProjectRecords(db, id, this.#options.now()));
       sessions.forgetProject(id, deleted);

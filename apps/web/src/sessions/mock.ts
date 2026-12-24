@@ -9,6 +9,7 @@ import { canRun } from "../new-session/choose";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
 import { mockRepositories, type MockRepositories } from "./mock-repositories";
+import { mockGoingBack } from "./mock-going-back";
 import { mockLinks } from "./mock-links";
 import { mockSideChats, sideReply } from "./mock-side-chats";
 import { mockWorktrees } from "./mock-worktrees";
@@ -725,6 +726,24 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return item;
   }
 
+  const back = mockGoingBack({
+    find: findAny,
+    publish: (session) => publish({ sessions: [session] }),
+    items: (session) => timeline(session).items,
+    setItems(session, items) {
+      const stored = timeline(session);
+      const kept = new Set(items);
+      for (const item of stored.items)
+        if (item.kind === "user" && item.attachments && !kept.has(item))
+          uploads.mark(item.attachments, "pending");
+      stored.items = [...items];
+      stored.index = new Map(items.map(({ id }, index) => [id, index]));
+      stored.last = Math.max(stored.last, items.at(-1)?.seq ?? 0);
+      for (const listener of stored.listeners) listener.reload(page(session, undefined));
+    },
+    stop,
+  });
+
   function latest(session: string, id: string) {
     const stored = timelines.get(session);
     const position = stored?.index.get(id);
@@ -894,6 +913,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     attachments?: readonly Attachment[],
     from?: QueueEntry["from"],
   ) {
+    back.settle(entry.id);
+    const { wentBack: _wentBack, ...rest } = entry;
+    entry = rest as Session;
     const context = replyContext(entry.id);
     write(entry.id, {
       id: `${context.prefix}message`,
@@ -948,7 +970,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     text: string,
     delivery: Delivery,
     ids: string[] = [],
+    _again?: boolean,
+    _key?: string,
+    replaces?: string,
   ): Promise<Outcome<void>> {
+    if (replaces !== undefined)
+      return back
+        .replace(session, replaces)
+        .then((cut) => (cut.ok ? send(session, text, delivery, ids) : cut));
     const parsed = sessionsSendParamsSchema.safeParse({
       session,
       text,
@@ -1836,6 +1865,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     write,
     (chat) => timeline(chat).listeners.size > 0,
   );
+  const { settle: _settle, replace: _replace, ...goingBack } = back;
   const { start: clone, ...clones } = mockClones(
     folders,
     () => state.projects.length >= maxProjects,
@@ -1860,6 +1890,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     ...clones,
     ...sideChats,
+    ...goingBack,
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     canSignInMcp: true,
     ...mockDiscovery(

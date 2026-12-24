@@ -4,6 +4,7 @@ import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useCapabilities } from "../new-session";
 import { useModelList } from "../new-session/models";
+import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { canHaveSideChat } from "../side-chat";
 import { askInSideChat, machineOf, useAsk, type Excerpt } from "../composer";
 import { joinRequests } from "./joined-requests";
@@ -622,6 +623,7 @@ export function Timeline({
   const lastWritten = items.findLast(
     (item) => item.kind === "user" && !item.from && !item.automatic,
   )?.id;
+  const actions = useMessageActions(session, lastWritten);
   const since = session.workingSince ?? items.findLast((item) => item.kind === "user")?.time;
   const endsInWork = shown.at(-1)?.kind === "work";
   const busy =
@@ -708,6 +710,7 @@ export function Timeline({
             className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
           >
             <p className="text-muted">No messages yet</p>
+            <WentBack session={session} />
             {indicator}
           </div>
         ) : (
@@ -733,7 +736,9 @@ export function Timeline({
                           <SubagentStopContext.Provider value={stop}>
                             <SendAgainProvider value={again}>
                               <WaitingStepsProvider value={waiting}>
-                                {groups.map(showGroup)}
+                                <MessageActionsContext.Provider value={actions}>
+                                  {groups.map(showGroup)}
+                                </MessageActionsContext.Provider>
                               </WaitingStepsProvider>
                             </SendAgainProvider>
                           </SubagentStopContext.Provider>
@@ -745,6 +750,7 @@ export function Timeline({
               </SessionFolderProvider>
             </SessionAgentProvider>
             <SendingMessages messages={sending} />
+            <WentBack session={session} />
             {indicator}
             <Jobs session={session.id} />
           </div>

@@ -154,6 +154,7 @@ const backgroundStopMs = 3000;
  * conversation it cannot find.
  */
 const conversationGoneLine = "No conversation found with session ID:";
+const pointGoneText = "No message found with message.uuid of:";
 
 const maxErrorLength = 2000;
 
@@ -415,6 +416,7 @@ class ClaudeCodeSession implements AdapterSession {
   #loopEnded = false;
   #abandoned = false;
   #conversation: string;
+  #point: string | undefined;
   #referenceReported = false;
   #gone = false;
   #exitReported = false;
@@ -475,6 +477,8 @@ class ClaudeCodeSession implements AdapterSession {
     // Claude Code reads CLAUDE_CODE_RESUME_INTERRUPTED_TURN to re-run an interrupted turn by itself.
     const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...environment } = open.env;
     this.#conversation = open.reference ?? randomUUID();
+    const upTo = open.copyOf?.upTo;
+    const copiedUpTo = upTo && "after" in upTo ? upTo.after : undefined;
     const level = open.thinkingLevel;
     const only = open.onlyTools && onlyToolsOptions(tools?.preAllowed ?? []);
     const options: Options = {
@@ -503,7 +507,11 @@ class ClaudeCodeSession implements AdapterSession {
       ...(open.reference === undefined
         ? {
             sessionId: this.#conversation,
-            ...(open.copyOf && { resume: open.copyOf.reference, forkSession: true }),
+            ...(open.copyOf && {
+              resume: open.copyOf.reference,
+              forkSession: true,
+              ...(copiedUpTo && { resumeSessionAt: copiedUpTo }),
+            }),
           }
         : { resume: this.#conversation }),
       spawnClaudeCodeProcess: (spawn) => this.#spawn(program, environment, spawn),
@@ -1076,6 +1084,7 @@ class ClaudeCodeSession implements AdapterSession {
           }
         }
         this.#reportReference(message);
+        this.#notePoint(message);
         this.#mapping.message(message);
       }
     } catch (error) {
@@ -1094,6 +1103,22 @@ class ClaudeCodeSession implements AdapterSession {
     if (message.parent_tool_use_id != null || message.session_id !== this.#conversation) return;
     this.#referenceReported = true;
     this.#report({ type: "reference", reference: this.#conversation });
+  }
+
+  /**
+   * Claude Code resumes at any entry of its transcript, but one that resumes at a
+   * `compact_boundary` has lost the summary, which is in the user message after it.
+   */
+  #notePoint(message: SDKMessage): void {
+    if (message.type !== "assistant" && message.type !== "user") return;
+    if (message.parent_tool_use_id != null || message.session_id !== this.#conversation) return;
+    if (typeof message.uuid === "string") this.#point = message.uuid;
+  }
+
+  #reportPoint(): void {
+    if (this.#point === undefined || !this.#referenceReported) return;
+    this.#output.report({ type: "point", point: { after: this.#point } });
+    this.#point = undefined;
   }
 
   #queryFailed(error: unknown): void {
@@ -1118,6 +1143,17 @@ class ClaudeCodeSession implements AdapterSession {
   #report(event: AdapterEvent): void {
     if (this.#closed || this.#abandoned || this.#gone) return;
     if (event.type === "turn-ended") {
+      if (
+        event.outcome === "failed" &&
+        this.#open.copyOf?.upTo &&
+        event.error.includes(pointGoneText)
+      ) {
+        this.#clearTurn();
+        this.#output.report({ type: "conversation-gone" });
+        this.#gone = true;
+        return;
+      }
+      this.#reportPoint();
       const limit = this.#limits.stop();
       if (event.outcome === "failed" && limit) event = { ...event, limit };
       this.#clearTurn();

@@ -68,6 +68,10 @@ import { unitLauncher, type Launcher } from "./guests/launch.ts";
 import { Hub } from "./hub/index.ts";
 import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
+import { FilePoints } from "./going-back/file-points.ts";
+import { FolderFiles } from "./going-back/folder-files.ts";
+import { PointStore } from "./going-back/store.ts";
+import { workingTrees } from "./going-back/working-tree.ts";
 import { Reading } from "./side-chats/reading.ts";
 import { SideChats } from "./side-chats/side-chats.ts";
 import { SideChatStore } from "./side-chats/store.ts";
@@ -533,6 +537,7 @@ function serverHandlers(
     clock: sessionClock,
   });
   let sideChats: SideChats | undefined;
+  let folderFiles: FolderFiles | undefined;
   const sessions: Sessions = new Sessions({
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
@@ -571,6 +576,7 @@ function serverHandlers(
     models,
     clock: sessionClock,
     attachments,
+    folderFiles: () => folderFiles,
     pages: {
       dataDir: parts.dataDir,
       uid: parts.uid,
@@ -653,6 +659,21 @@ function serverHandlers(
     projects,
     removal: (session) => sessions.whenRemoved(session),
   });
+  const pointsGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
+  folderFiles = new FolderFiles({
+    points: new FilePoints({ git: pointsGit, clock: sessionClock, dataDir: parts.dataDir }),
+    store: new PointStore(parts.db),
+    clock: sessionClock,
+    folder: workingTrees({
+      git: pointsGit,
+      targets: gitTargets,
+      clock: sessionClock,
+      trusted: (session) => sessions.isOfTrustedProject(session),
+    }),
+    log: parts.log,
+  });
+  folderFiles.start();
+  parts.onStop(() => folderFiles?.close());
   const forges = new Forges({
     forges: [gitHub],
     notOnForge: "This repository's remote is not on GitHub.",
@@ -904,6 +925,7 @@ function serverHandlers(
     sessionWorktrees,
     variables: projectVariables,
     attachments,
+    forgetFiles: (ids) => folderFiles?.forget(ids) ?? Promise.resolve(),
     now: () => sessionClock.now(),
     log: parts.log,
   });
@@ -1221,6 +1243,10 @@ function serverHandlers(
     "sessions.commands": (params) => sessions.commands(params),
     "sessions.send": send,
     "sessions.stop": (params) => sessions.stop(params),
+    "sessions.points": (params) => sessions.sessionPoints(params),
+    "sessions.goBack": (params) => sessions.goBack(params),
+    "sessions.undoGoBack": (params) => sessions.undoGoBack(params),
+    "sessions.copy": (params) => sessions.copySession(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.stopBackground": (params) => sessions.stopBackground(params),
     "sessions.answer": (params) => sessions.answer(params),

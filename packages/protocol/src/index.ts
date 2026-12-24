@@ -23,6 +23,7 @@ export * from "./forge-sign-in.ts";
 export * from "./forge.ts";
 export * from "./frame.ts";
 export * from "./git.ts";
+export * from "./going-back.ts";
 export * from "./github-repositories.ts";
 export * from "./guests.ts";
 export * from "./hub.ts";

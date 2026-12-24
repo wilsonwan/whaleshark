@@ -25,6 +25,8 @@ import {
   type WorktreeState,
 } from "@whaleshark/protocol";
 
+import type { ConversationPoint } from "./adapter.ts";
+import type { WentBack } from "./going-back/store.ts";
 import { LinkStore, linkColumns, pullSummaries } from "./link-store.ts";
 
 export type EarlierAgent = NonNullable<SessionEntity["data"]["earlierAgents"]>[number];
@@ -47,6 +49,10 @@ export interface SessionRecord {
   seq: number;
   reference: string | undefined;
   pendingHandover?: number;
+  /** The conversation that the agent's next one starts as a copy of. Only without `reference`. */
+  copyOf?: { reference: string; upTo?: ConversationPoint };
+  /** It went back to an earlier message, and the agent has not taken a new one since. */
+  wentBack?: WentBack;
   mode: PermissionMode;
   /** Grows by one at every change of the session's queue. */
   queueVersion: number;
@@ -81,6 +87,8 @@ export interface SessionWorktree {
   sessionFolder: string;
   /** The real path of the repository's common Git folder. */
   repository: string;
+  /** The session that the worktree was made for, on a copy of that session, which shares it. */
+  owner?: string;
 }
 
 /** The folders and branches of the worktree records not `removed`, whatever their state. */
@@ -237,12 +245,14 @@ const sessionAndWorktreeColumns = `${sessionColumns
     "archive_group",
     "pending_handover",
     "schedule_id",
+    "copy_of",
+    "went_back",
   )
   .map((column) => `s.${column}`)
   .join(", ")}, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
-    END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
+    END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
 
 const sessionsAndWorktrees = "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id";
 
@@ -290,6 +300,12 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     seq: Number(row.seq),
     pendingHandover: nullableNumber(row.pending_handover) ?? undefined,
     reference: typeof row.agent_reference === "string" ? row.agent_reference : undefined,
+    ...(typeof row.copy_of === "string" && {
+      copyOf: JSON.parse(row.copy_of) as SessionRecord["copyOf"],
+    }),
+    ...(typeof row.went_back === "string" && {
+      wentBack: JSON.parse(row.went_back) as WentBack,
+    }),
     mode: storedMode(row.mode),
     queueVersion: Number(row.queue_version),
     model: typeof row.model === "string" ? row.model : null,
@@ -323,6 +339,8 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
             folder: String(row.worktree_folder),
             sessionFolder: String(row.worktree_session_folder),
             repository: String(row.worktree_repository),
+            ...(typeof row.worktree_owner === "string" &&
+              row.worktree_owner !== row.id && { owner: row.worktree_owner }),
           }
         : null,
   };
@@ -402,6 +420,7 @@ export class SessionStore {
   #edits: StatementSync;
   #commandsRan: StatementSync;
   #changed: StatementSync;
+  #cutAt: StatementSync;
   #item: StatementSync;
   #itemKind: StatementSync;
   #queue: StatementSync;
@@ -462,6 +481,7 @@ export class SessionStore {
     this.#changed = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND rev > ? ORDER BY rev",
     );
+    this.#cutAt = db.prepare("SELECT cut_at FROM sessions WHERE id = ?");
     this.#itemKind = db.prepare(
       "SELECT json_extract(body, '$.kind') AS kind FROM timeline_items WHERE session_id = ? AND id = ?",
     );
@@ -534,8 +554,15 @@ export class SessionStore {
   }
 
   *worktreeUsers(owner: string): Generator<string> {
-    yield owner;
-    yield* this.descendants(owner, true);
+    const copies = this.db
+      .prepare(`SELECT o.id FROM sessions s JOIN sessions o ON o.worktree_id = s.worktree_id
+        WHERE s.id = ?1 AND o.id <> ?1`)
+      .all(owner)
+      .map(({ id }) => String(id));
+    for (const id of [owner, ...copies]) {
+      yield id;
+      yield* this.descendants(id, true);
+    }
   }
 
   *descendants(parent: string, inheritedOnly = false): Generator<string> {
@@ -689,7 +716,7 @@ export class SessionStore {
     if (owner?.worktree)
       this.db
         .prepare("UPDATE worktrees SET last_turn_end = ? WHERE id = ? AND session_id = ?")
-        .run(time, owner.worktree.id, owner.id);
+        .run(time, owner.worktree.id, owner.worktree.owner ?? owner.id);
   }
 
   deleteWorktree(id: string): void {
@@ -966,7 +993,7 @@ export class SessionStore {
     this.db
       .prepare(`UPDATE sessions SET agent = ?, earlier_agents = ?, mode = ?, pending_handover = ?, seq = ?,
       agent_reference = NULL, model = NULL, thinking_level = NULL, context_used = NULL,
-      context_limit = NULL, plan = NULL, usage_so_far = NULL, continue_at = NULL, continue_count = 0
+      context_limit = NULL, plan = NULL, usage_so_far = NULL, continue_at = NULL, continue_count = 0, copy_of = NULL
       WHERE id = ?`)
       .run(agent, JSON.stringify(earlier), mode, seq, seq, session);
   }
@@ -1052,6 +1079,7 @@ export class SessionStore {
    * past the limit.
    */
   changedSince(sessionId: string, rev: number): string[] | undefined {
+    if (rev < Number(this.#cutAt.get(sessionId)?.cut_at)) return undefined;
     return catchUp(this.#changed.iterate(sessionId, rev));
   }
 

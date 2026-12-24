@@ -12,6 +12,7 @@ export { useAttach } from "./attach";
 export { composerOf, focusComposer } from "./focus";
 export { composerColumn } from "./MessageField";
 export { DictationControls } from "./DictationControls";
+export { editSent, putBack, takeOut, type SentWords } from "./put-back";
 export { AwayBar } from "./AwayBar";
 export { closeBox, forgetBoxes, useBox, useFinishBeforeClosing } from "./ongoing";
 export { askInSideChat, sideChatDraft } from "./side-chat";

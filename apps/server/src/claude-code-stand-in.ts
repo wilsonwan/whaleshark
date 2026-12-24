@@ -91,7 +91,7 @@ const [
   { testTitle },
   { once },
   { MessageChannel },
-  { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync },
+  { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync },
   { homedir },
   { join },
   { createInterface },
@@ -112,6 +112,7 @@ const [
     savedModel,
     interruptedResult,
     lingerScripts,
+    rememberingScripts,
     modeErrorText,
     modeErroringScripts,
     modeRefusingScripts,
@@ -214,6 +215,25 @@ if (resumed !== undefined && !existsSync(join(recordFolder, resumed))) {
   process.exit(1);
 }
 
+interface TranscriptEntry {
+  uuid: string;
+  told?: string;
+}
+
+const transcript: TranscriptEntry[] = [];
+const copiedUpTo = argumentValue("--resume-session-at");
+let unknownPoint = false;
+if (resumed !== undefined) {
+  const saved = readFileSync(join(recordFolder, resumed), "utf8");
+  transcript.push(...(saved === "" ? [] : (JSON.parse(saved) as TranscriptEntry[])));
+  if (copiedUpTo !== undefined) {
+    const last = transcript.findIndex(({ uuid }) => uuid === copiedUpTo);
+    unknownPoint = last < 0;
+    transcript.splice(last + 1);
+  }
+}
+const saveTranscript = () => writeFileSync(recordPath, JSON.stringify(transcript));
+
 let lingering = false;
 let inputClosed = false;
 process.stdout.on("error", () => {
@@ -221,6 +241,7 @@ process.stdout.on("error", () => {
 });
 
 let counter = 0;
+const processId = crypto.randomUUID().slice(0, 8);
 
 interface OpenPrompt {
   tool: string;
@@ -245,7 +266,12 @@ async function writeLine(line: string): Promise<void> {
   if (!process.stdout.write(`${line}\n`)) await once(process.stdout, "drain").catch(() => {});
 }
 
-const write = (message: unknown) => writeLine(JSON.stringify(message));
+async function write(message: unknown): Promise<void> {
+  const { type, uuid, parent_tool_use_id: parent } = message as Record<string, unknown>;
+  if ((type === "assistant" || type === "user") && typeof uuid === "string" && parent == null)
+    transcript.push({ uuid });
+  await writeLine(JSON.stringify(message));
+}
 
 const abortError = () =>
   Object.assign(new Error("The turn was interrupted"), { name: "AbortError" });
@@ -419,7 +445,22 @@ async function play(message: Incoming): Promise<void> {
   lingering = lingerScripts.has(name);
   if (!scriptsWithoutInit.has(name)) {
     mkdirSync(recordFolder, { recursive: true });
-    writeFileSync(recordPath, "");
+    if (unknownPoint) {
+      await write({
+        type: "result",
+        subtype: "error_during_execution",
+        is_error: true,
+        errors: [`No message found with message.uuid of: ${copiedUpTo}`],
+        session_id: conversation,
+      });
+      return;
+    }
+    if (message.uuid !== undefined)
+      transcript.push({
+        uuid: message.uuid,
+        ...(rememberingScripts.includes(name) && { told: message.text }),
+      });
+    saveTranscript();
   }
   const turn = {
     controller,
@@ -446,7 +487,12 @@ async function play(message: Incoming): Promise<void> {
       process.exit(code);
     },
     next: (prefix) => `${prefix}_${++counter}`,
-    uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`,
+    uuid: () => `${processId}-0000-4000-8000-${String(++counter).padStart(12, "0")}`,
+    released: async () => {
+      while (existsSync(".git/hold")) await pause(20);
+    },
+    saveFile: (path, text) => writeFileSync(path, text),
+    told: () => transcript.flatMap(({ told }) => told ?? []),
     version,
     folder: process.cwd(),
     conversation,
@@ -525,6 +571,7 @@ async function play(message: Incoming): Promise<void> {
     if (!controller.signal.aborted) throw error;
     await interruptedResult(player);
   } finally {
+    if (!scriptsWithoutInit.has(name)) saveTranscript();
     running = undefined;
     lingering = false;
     waiting.unshift(...turn.steered);

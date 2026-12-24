@@ -1397,6 +1397,7 @@ const directoryChanged = [
         ...modelChoice,
         suggestion: "Run the tests again",
         earlierAgents: [{ id: "other", name: "Other agent" }],
+        wentBack: { files: true },
       }),
     ],
   },
@@ -2684,6 +2685,7 @@ const sessionsSend = {
     { session: sessionId, text: "Listen to this", attachments: [recordingId] },
     { session: sessionId, text: "   ", delivery: "steer", attachments: [logFileId] },
     { session: sessionId, text: "No attachments", attachments: [] },
+    { session: sessionId, text: "Add two tests instead", replaces: "item-3" },
   ],
   result: [{}],
 };
@@ -2786,6 +2788,43 @@ const sideChatExamples = {
   "sideChats.stop": { params: ofSideChat, result: [{}] },
   "sideChats.delete": { params: ofSideChat, result: [{}] },
   "sideChats.restore": { params: ofSideChat, result: [{ chat: sideChat }] },
+};
+
+const ofMessage = { session: sessionId, item: "item-3" };
+const lostFiles = {
+  lost: { paths: ["src/app.ts", "notes/plan.md"], more: 0, token: "4c1f0a" },
+};
+const goingBackExamples = {
+  "sessions.points": {
+    params: [{ session: sessionId }],
+    result: [
+      {
+        points: [
+          { item: "item-3", edit: true, goBack: "files", copy: true },
+          { item: "item-9", edit: true, goBack: "conversation", copy: false },
+          { item: "item-12", edit: true, copy: false },
+        ],
+      },
+      { points: [] },
+    ],
+  },
+  "sessions.goBack": {
+    params: [
+      ofMessage,
+      { ...ofMessage, keepFiles: true as const },
+      { ...ofMessage, confirmed: "4c1f0a" },
+    ],
+    result: [{}, lostFiles],
+  },
+  "sessions.undoGoBack": {
+    params: [
+      { session: sessionId },
+      { session: sessionId, keepFiles: true as const },
+      { session: sessionId, confirmed: "4c1f0a" },
+    ],
+    result: [{}, lostFiles],
+  },
+  "sessions.copy": { params: [ofMessage], result: [{ session: sideChat.id }] },
 };
 
 const sessionsSearch = {
@@ -6187,6 +6226,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sideChats.stop", 8420, ofSideChat),
     ...requests("sideChats.delete", 8430, ofSideChat),
     ...requests("sideChats.restore", 8440, ofSideChat),
+    ...requests("sessions.points", 8450, goingBackExamples["sessions.points"].params),
+    ...requests("sessions.goBack", 8460, goingBackExamples["sessions.goBack"].params),
+    ...requests("sessions.undoGoBack", 8470, goingBackExamples["sessions.undoGoBack"].params),
+    ...requests("sessions.copy", 8480, goingBackExamples["sessions.copy"].params),
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
@@ -7519,6 +7562,7 @@ export const methodExamples: Record<
   "sessions.archived": sessionsArchived,
   "sessions.search": sessionsSearch,
   ...sideChatExamples,
+  ...goingBackExamples,
   "sessions.get": sessionsGet,
   "timeline.fetch": timelineFetch,
   "timeline.edits": timelineEdits,

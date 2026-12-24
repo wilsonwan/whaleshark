@@ -485,6 +485,11 @@ internal fun entityId(id: String): String {
     return id
 }
 
+internal fun itemId(id: String): String {
+    require(id.codePointCount(0, id.length) in 1..Limits.MAX_ITEM_ID_LENGTH)
+    return id
+}
+
 /** With [audio] the bytes are a WAV recording of at most 5 MiB, sent as it is. */
 fun uploadAttachment(name: String, size: Long, transfer: Int, audio: Boolean = false) =
     SessionCall(
@@ -637,6 +642,9 @@ fun editQueuedMessage(session: String, entry: String, text: String, attachments:
         },
     )
 
+/**
+ * It takes the place of the message [replaces] and of all after it, which leave the conversation.
+ */
 fun sendMessage(
     session: String,
     text: String,
@@ -644,6 +652,7 @@ fun sendMessage(
     attachments: List<String>? = null,
     again: Boolean = false,
     key: String? = null,
+    replaces: String? = null,
 ) =
     SessionCall(
         SessionMethods.send,
@@ -656,6 +665,7 @@ fun sendMessage(
             }
             if (again) put("again", true)
             if (key != null) put("key", key)
+            if (replaces != null) put("replaces", itemId(replaces))
             put("session", entityId(session))
             put("text", text)
         },

@@ -1,6 +1,6 @@
 import { plainText } from "./clean-text.ts";
 import { PassThrough } from "node:stream";
-import type { AdapterEvent, UsageSoFar } from "./adapter.ts";
+import type { AdapterEvent, AdapterOpenOptions, UsageSoFar } from "./adapter.ts";
 import { PiConversation } from "./pi-conversation.ts";
 import { TestClock } from "./test-sessions.ts";
 import type { Fields } from "./pi-rpc.ts";
@@ -10,7 +10,7 @@ export function fixture(
   includeCommands = false,
   choice?: { model: string; thinkingLevel: string },
   usageSoFar?: UsageSoFar,
-  copyOf?: { reference: string },
+  copyOf?: AdapterOpenOptions["copyOf"],
 ) {
   const events: AdapterEvent[] = [];
   const commands: Fields[] = [];
@@ -20,7 +20,10 @@ export function fixture(
   const input = new PassThrough();
   input.on("data", (data: Buffer) => {
     const command = JSON.parse(data.toString()) as Fields;
-    if (command.type === "get_commands" && !includeCommands)
+    if (
+      (command.type === "get_commands" && !includeCommands) ||
+      (command.type === "get_fork_messages" && !copyOf)
+    )
       send({
         type: "response",
         id: command.id,

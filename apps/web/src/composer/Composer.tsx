@@ -39,7 +39,9 @@ import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
 import {
+  backAgain,
   draftFor,
+  sentBefore,
   isCurrentDraft,
   machineOf,
   readyFiles,
@@ -50,6 +52,7 @@ import {
 import { blockedBy } from "./attachments";
 import { worktreeBlock } from "./worktree-block";
 import { DictationControls } from "./DictationControls";
+import { EditingSent } from "./EditingSent";
 import { EndButton, sendHints, sendWaits, type EndAction, type SendLabel } from "./EndButton";
 import { MessageField } from "./MessageField";
 import { useQueue } from "./queue";
@@ -89,7 +92,7 @@ export function Composer({
   children?: ReactNode;
 }) {
   const source = useSource();
-  const { draft, machine, text, excerpts, chips, taking, dictation } = useDraft(
+  const { draft, machine, text, excerpts, chips, taking, dictation, replaces } = useDraft(
     session.id,
     session.project,
   );
@@ -176,10 +179,11 @@ export function Composer({
     if (gone) showPending();
   }, [entries]);
 
-  const enterDelivery: Delivery = !running ? "start" : capabilities.steer ? "steer" : "queue";
+  const enterDelivery: Delivery =
+    !running || replaces ? "start" : capabilities.steer ? "steer" : "queue";
   usePredictionDismissals();
   const predicted =
-    text || chips.length || dictation || taking || conversing || offline || archived
+    text || chips.length || replaces || dictation || taking || conversing || offline || archived
       ? undefined
       : predictionOf(session);
 
@@ -200,7 +204,9 @@ export function Composer({
       delivery,
       excerpts,
       files,
-    }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files">,
+      replaces,
+      again,
+    }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files" | "replaces" | "again">,
     spans?: readonly Span[],
   ) => {
     onSent();
@@ -216,6 +222,8 @@ export function Composer({
         state: "waiting",
         project: session.project,
         ...(archived && { archived }),
+        ...(replaces && { replaces }),
+        ...(again?.length && { again }),
       },
       (outcome) => {
         const draft = draftFor(id, machine);
@@ -248,7 +256,8 @@ export function Composer({
               end: span.end + shift,
             })),
           ].slice(-spanLimit),
-          chips: [...uploaded(files, outcome.failure), ...current.chips],
+          chips: [...backAgain(uploaded(files, outcome.failure), again), ...current.chips],
+          ...(replaces && !current.replaces && { replaces }),
           failure: outcome.failure.message,
         });
       },
@@ -257,7 +266,7 @@ export function Composer({
   };
 
   const send = (delivery: Delivery) => {
-    const { text, chips, spans, excerpts } = draft.read();
+    const { text, chips, spans, excerpts, replaces } = draft.read();
     const current = messageText(text);
     if (!canSend() || (!current && !usableChips(chips).length) || blockedBy(chips, capabilities))
       return;
@@ -267,11 +276,11 @@ export function Composer({
       draft.update({ failure });
       return;
     }
-    draft.update({ text: "", excerpts: [], chips: [], failure: null });
+    draft.update({ text: "", excerpts: [], chips: [], failure: null, replaces: undefined });
     field.current?.focus();
     const trim = text.indexOf(current);
     deliver(
-      { text: current, delivery, excerpts, files },
+      { text: current, delivery, excerpts, files, replaces, again: sentBefore(chips) },
       spans
         .map((span) => ({
           ...span,
@@ -427,6 +436,7 @@ export function Composer({
           }
         />
       )}
+      {replaces && <EditingSent draft={draft} onStopped={() => field.current?.focus()} />}
       <MessageField
         key={machine}
         draft={draft}
@@ -437,7 +447,7 @@ export function Composer({
         fieldRef={field}
         value={text}
         onChange={type}
-        onSend={(queue) => submit(queue ? "queue" : enterDelivery)}
+        onSend={(queue) => submit(queue && !replaces ? "queue" : enterDelivery)}
         onAltArrowUp={() => editNewest.current?.() ?? false}
         placeholder={`Message ${session.agentName}`}
         prediction={

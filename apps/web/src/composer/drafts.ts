@@ -42,7 +42,15 @@ export interface Clip {
 
 export type Chip =
   | { state: "uploading"; file: FileInfo; controller: AbortController; clip?: Clip }
-  | { state: "ready"; file: Attachment; since?: number; announcement?: number; clip?: Clip }
+  | {
+      state: "ready";
+      file: Attachment;
+      since?: number;
+      announcement?: number;
+      clip?: Clip;
+      /** It was sent with an earlier message and goes out again. */
+      again?: true;
+    }
   | { state: "gone"; file: Attachment; message: string; announcement?: number; clip?: Clip }
   | { state: "failed"; file: FileInfo; message: string; announcement?: number; clip?: Clip };
 
@@ -67,6 +75,20 @@ export function uploaded(files: readonly Attachment[] = [], failure?: Failure): 
   );
 }
 
+/** The files of a message that was sent, to go out with another one. */
+export const sentAgain = (files: readonly Attachment[] = []): Chip[] =>
+  files.map((file) => ({ state: "ready", file, again: true }));
+
+/** The ids of the files that an earlier message had. */
+export const sentBefore = (chips: readonly Chip[]) =>
+  chips.flatMap((chip) => (chip.state === "ready" && chip.again ? [chip.file.id] : []));
+
+/** Marks the files again that an earlier message had. */
+export const backAgain = (chips: readonly Chip[], again: readonly string[] = []) =>
+  chips.map((chip): Chip =>
+    chip.state === "ready" && again.includes(chip.file.id) ? { ...chip, again: true } : chip,
+  );
+
 export function readyFiles(chips: readonly Chip[]) {
   return chips.flatMap((chip) => (chip.state === "ready" ? [chip.file] : []));
 }
@@ -85,6 +107,9 @@ export interface Insertion {
   scroll: number;
 }
 
+/** The person's earlier message that the next one takes the place of. */
+export type Replaced = NonNullable<SavedDraft["replaces"]>;
+
 interface DraftState {
   excerpts: readonly Excerpt[];
   issue?: { project: string; number: number };
@@ -92,6 +117,7 @@ interface DraftState {
   from?: StartedFrom;
   /** What the worktree of the new session starts from. */
   base?: SavedDraft["base"];
+  replaces?: Replaced;
   spans: readonly Span[];
   copied?: Copied;
   dictation?: Bar;
@@ -104,30 +130,34 @@ interface DraftState {
   note?: string;
 }
 
-type SavedPart = Pick<DraftState, "text" | "excerpts" | "issue" | "from" | "base" | "chips">;
+type SavedPart = Pick<
+  DraftState,
+  "text" | "excerpts" | "issue" | "from" | "base" | "chips" | "replaces"
+>;
 
 function reopened(saved: SavedDraft | null): SavedPart {
-  const { text = "", excerpts = [], issue, from, base, files = [] } = saved ?? {};
+  const { text = "", excerpts = [], issue, from, base, replaces, files = [] } = saved ?? {};
   const oldest = Date.now() - pendingAttachmentKeepMs;
-  const chips = files.map(({ file, since }): Chip =>
-    since > oldest ? { state: "ready", file, since } : gone(file),
-  );
-  return { text, excerpts, issue, from, base, chips };
+  const chips = files.map(({ file, since, again }): Chip => {
+    if (again) return { state: "ready", file, again };
+    return since > oldest ? { state: "ready", file, since } : gone(file);
+  });
+  return { text, excerpts, issue, from, base, replaces, chips };
 }
 
 const joined = (...texts: (string | undefined)[]) => texts.filter(Boolean).join("\n");
 
 function toSave(state: DraftState, project: string | undefined) {
-  const { text, excerpts, issue, from, base } = state;
+  const { text, excerpts, issue, from, base, replaces } = state;
   const files = state.chips.flatMap((chip) =>
     chip.state === "ready"
-      ? [{ file: chip.file, since: chip.since ?? 0 }]
+      ? [{ file: chip.file, since: chip.since ?? 0, ...(chip.again && { again: chip.again }) }]
       : chip.state === "gone"
         ? [{ file: chip.file, since: 0 }]
         : [],
   );
-  if (!text && !excerpts.length && !files.length) return null;
-  return { text, excerpts, issue, from, base, project, ...(files.length && { files }) };
+  if (!text && !excerpts.length && !files.length && !replaces) return null;
+  return { text, excerpts, issue, from, base, replaces, project, ...(files.length && { files }) };
 }
 
 /** Both texts, or the one that holds the other. */
@@ -217,6 +247,7 @@ export class Draft {
       issue: mine.issue ?? theirs.issue,
       from: mine.from ?? theirs.from,
       base: mine.base ?? theirs.base,
+      replaces: mine.replaces ?? theirs.replaces,
       chips: bothChips(mine.chips, theirs.chips),
     };
   }
