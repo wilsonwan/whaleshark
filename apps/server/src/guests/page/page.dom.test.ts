@@ -41,9 +41,14 @@ afterEach(() => {
 
 const key = "K".repeat(43);
 const name = `guest-${id}`;
+const hour = 3_600_000;
+const keep = (kept: string, until = Date.now() + hour, at = name) =>
+  localStorage.setItem(at, JSON.stringify({ key: kept, until }));
+const keptNow = () =>
+  JSON.parse(localStorage.getItem(name) ?? "{}") as { key?: string; until?: number };
 /** The page of a browser that opened the link before. */
 function back(): Page {
-  localStorage.setItem(name, key);
+  keep(key);
   return new Page(`#${id}`);
 }
 
@@ -52,7 +57,8 @@ const start = (more: object = {}) => ({
   copy: "one",
   rev: 2,
   title: "Fly the kite",
-  until: Date.now() + 3_600_000,
+  until: Date.now() + hour,
+  left: hour,
   suggest: false,
   fresh: true,
   older: false,
@@ -98,7 +104,8 @@ test("it waits for a press, hands its secret in once and shows the session with 
   expect(shown("watch").hidden).toBe(true);
   expect(location.hash).toBe(`#${id}`);
   expect(asked.map(({ path }) => path)).toEqual(["open", "watch"]);
-  const kept = localStorage.getItem(name);
+  const { key: kept, until } = keptNow();
+  expect(until).toBe(Date.now() - 10 + hour);
   expect(kept).toMatch(/^[\w-]{43}$/);
   expect(asked[0]?.body).toEqual({ id, secret: "secret", key: kept });
   expect(asked[1]?.body).toMatchObject({ id, key: kept });
@@ -158,7 +165,7 @@ test("nothing of the session is left on the page once the link ended", async () 
 
 test("it ends by itself when the time of the link is over", async () => {
   const page = back();
-  page.take(start({ until: Date.now() + 5000 }) as never);
+  page.take(start({ until: Date.now() + 500_000, left: 5000 }) as never);
   await vi.advanceTimersByTimeAsync(5001);
   expect(shown("message").textContent).toBe(endedText);
   expect(shown("items").children).toHaveLength(0);
@@ -172,6 +179,81 @@ test("a second browser reads that the link was opened already, and keeps no key"
   expect(shown("message").textContent).toBe(openedText);
   expect(openedText).toBe("This link was opened in another browser already. Ask for a new one.");
   expect(localStorage).toHaveLength(0);
+});
+
+test("a second tab opens the link with the key of the first, which stays when that fails", async () => {
+  const link = `#${id}.secret`;
+  const live = stream();
+  await new Page(link).begin();
+  const [first, main] = [shown("watch"), document.body.innerHTML];
+  document.body.innerHTML = main;
+  await new Page(link).begin();
+  replies = { open: [{ status: 200 }], watch: [{ status: 200, body: live.readable }] };
+  first.click();
+  await vi.advanceTimersByTimeAsync(10);
+  const { key: kept } = keptNow();
+  replies = { open: [{ status: 409 }], watch: [{ status: 429 }] };
+  shown("watch").click();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(asked.map(({ path, body: { key: sent } }) => [path, sent])).toEqual([
+    ["open", kept],
+    ["watch", kept],
+    ["open", kept],
+    ["watch", kept],
+  ]);
+  expect(keptNow().key).toBe(kept);
+});
+
+test("a wrong secret in the address does no harm to a key that works", async () => {
+  const live = stream();
+  keep(key);
+  replies = { open: [{ status: 404 }], watch: [{ status: 200, body: live.readable }] };
+  void new Page(`#${id}.wrong`).begin();
+  await vi.advanceTimersByTimeAsync(10);
+  await live.say(start());
+  expect(shown("title").textContent).toBe("Fly the kite");
+  expect(keptNow().key).toBe(key);
+  expect(location.hash).toBe(`#${id}`);
+});
+
+test("a kept key that does not work either is let go, and the page says why", async () => {
+  keep(key);
+  replies = { open: [{ status: 409 }], watch: [{ status: 404 }] };
+  void new Page(`#${id}.secret`).begin();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(shown("message").textContent).toBe(openedText);
+  expect(localStorage).toHaveLength(0);
+});
+
+test("it lets go of its own key alone", async () => {
+  replies = { watch: [{ status: 404 }] };
+  const page = back();
+  keep("another");
+  void page.begin();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(shown("message").textContent).toBe(endedText);
+  expect(keptNow().key).toBe("another");
+});
+
+test("a link that ended while no page was open says so without asking, and old keys go", async () => {
+  keep(key, Date.now() - 1);
+  keep("old", Date.now() - 1, "guest-old");
+  localStorage.setItem("guest-broken", "{");
+  keep("other", Date.now() + hour, "guest-other");
+  localStorage.setItem("else", "stays");
+  await new Page(`#${id}`).begin();
+  expect(shown("message").textContent).toBe(endedText);
+  expect(asked).toEqual([]);
+  expect(Object.keys(localStorage).sort()).toEqual(["else", "guest-other"]);
+});
+
+test("a page that is not served for a while keeps its key and asks again", async () => {
+  const live = stream();
+  replies = { watch: [{ status: 502 }, { status: 200, body: live.readable }] };
+  void back().begin();
+  await vi.advanceTimersByTimeAsync(1100);
+  await live.say(start());
+  expect(shown("title").textContent).toBe("Fly the kite");
 });
 
 test("a wrong link reads as one that ended, and part of a link asks for the whole", async () => {

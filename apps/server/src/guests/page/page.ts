@@ -16,6 +16,7 @@ type Line =
       rev: number;
       title: string;
       until: number;
+      left: number;
       suggest: boolean;
       fresh: boolean;
       older: boolean;
@@ -61,36 +62,66 @@ function newKey(): string {
     .replace("=", "");
 }
 
-/** The key of this browser to one link. A browser that keeps nothing has it until it reloads. */
+const keyStart = "guest-";
+/** A link works for a week at most. Kept until the page heard when this one ends. */
+const longestMs = 8 * 24 * 3_600_000;
+
+interface Kept {
+  key: string;
+  /** When the link ends, by the clock of this browser. */
+  until: number;
+}
+
+function readKept(name: string): Kept | undefined {
+  try {
+    const kept = JSON.parse(localStorage.getItem(name) ?? "null") as Partial<Kept> | null;
+    if (typeof kept?.key !== "string" || typeof kept.until !== "number") return undefined;
+    return { key: kept.key, until: kept.until };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The key of this browser to one link, which all of its tabs share. A browser that keeps nothing
+ * has it until it reloads.
+ */
 class KeptKey {
   readonly #name: string;
 
   constructor(id: string) {
-    this.#name = `guest-${id}`;
+    this.#name = `${keyStart}${id}`;
   }
 
-  read(): string | undefined {
-    try {
-      return localStorage.getItem(this.#name) ?? undefined;
-    } catch {
-      return undefined;
-    }
+  read(): Kept | undefined {
+    return readKept(this.#name);
   }
 
-  write(key: string): void {
+  write(kept: Kept): void {
     try {
-      localStorage.setItem(this.#name, key);
+      localStorage.setItem(this.#name, JSON.stringify(kept));
     } catch {
       return;
     }
   }
 
-  forget(): void {
-    try {
-      localStorage.removeItem(this.#name);
-    } catch {
-      return;
+  /** Lets go of this key. One that another tab put in its place stays. */
+  forget(key: string | undefined): void {
+    if (key === undefined || this.read()?.key !== key) return;
+    localStorage.removeItem(this.#name);
+  }
+}
+
+/** Lets go of the keys of links that ended while no page of theirs was open. */
+function forgetOld(): void {
+  try {
+    for (const name of Object.keys(localStorage)) {
+      if (!name.startsWith(keyStart)) continue;
+      const kept = readKept(name);
+      if (!kept || kept.until <= Date.now()) localStorage.removeItem(name);
     }
+  } catch {
+    return;
   }
 }
 
@@ -118,6 +149,10 @@ export class Page {
   readonly #id: string;
   readonly #kept: KeptKey;
   #key: string | undefined;
+  /** Whether this tab made the key, and no server took it yet. */
+  #isNew = false;
+  /** Why the secret of the address did not work, while the kept key is still to be tried. */
+  #refused: string | undefined;
   readonly #shown = new Map<number, HTMLElement>();
   #secret: string | undefined;
   #copy: string | undefined;
@@ -133,7 +168,7 @@ export class Page {
     this.#id = id;
     this.#secret = secret;
     this.#kept = new KeptKey(id);
-    this.#key = id ? this.#kept.read() : undefined;
+    this.#key = this.#kept.read()?.key;
     this.#watchButton.addEventListener("click", () => void this.#accept());
     this.#main.addEventListener("scroll", () => this.#scrolled());
     this.#down.addEventListener("click", () => this.#toBottom());
@@ -152,7 +187,10 @@ export class Page {
    * that looks at links for somebody may load the page first.
    */
   async begin(): Promise<void> {
-    if (this.#key !== undefined) return this.#run();
+    const kept = this.#kept.read();
+    forgetOld();
+    if (kept && kept.until <= Date.now()) return this.end(endedText);
+    if (kept) return this.#run();
     if (!this.#id || !this.#secret) return this.end(partText);
     this.#say(invitedText);
     this.#watchButton.hidden = false;
@@ -161,8 +199,12 @@ export class Page {
   #accept(): Promise<void> {
     this.#watchButton.hidden = true;
     this.#say("Opening…");
-    this.#key = newKey();
-    this.#kept.write(this.#key);
+    this.#key = this.#kept.read()?.key;
+    if (this.#key === undefined) {
+      this.#isNew = true;
+      this.#key = newKey();
+      this.#kept.write({ key: this.#key, until: Date.now() + longestMs });
+    }
     return this.#run();
   }
 
@@ -182,17 +224,23 @@ export class Page {
     }
   }
 
-  /** Hands the secret in with the key of this browser, and then lets go of the secret. */
+  /**
+   * Hands the secret in with the key of this browser, and then lets go of the secret. A key that
+   * was there before may work although this secret does not.
+   */
   async #open(): Promise<void> {
     const reply = await this.#post("open", { secret: this.#secret });
     history.replaceState(null, "", `#${this.#id}`);
-    if (reply.status === 409) this.end(openedText);
-    else if (!reply.ok) this.end(endedText);
     this.#secret = undefined;
+    if (!reply.ok) this.#refused = reply.status === 409 ? openedText : endedText;
+    if (this.#refused && this.#isNew) this.end(this.#refused);
+    this.#isNew = false;
   }
 
-  #post(path: string, body: object, signal?: AbortSignal): Promise<Response> {
-    return post(path, { id: this.#id, key: this.#key, ...body }, signal);
+  async #post(path: string, body: object, signal?: AbortSignal): Promise<Response> {
+    const reply = await post(path, { id: this.#id, key: this.#key, ...body }, signal);
+    if (reply.status >= 500) throw new Error("The page is not served now");
+    return reply;
   }
 
   /** Follows the session until the connection ends. False when the link may not be watched now. */
@@ -208,9 +256,10 @@ export class Page {
         return false;
       }
       if (!reply.ok || !reply.body) {
-        this.end(endedText);
+        this.end(this.#refused ?? endedText);
         return false;
       }
+      this.#refused = undefined;
       clearTimeout(this.#forget);
       this.#forget = undefined;
       const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -245,7 +294,7 @@ export class Page {
         }
         this.#quiet.hidden = false;
         this.#form.hidden = !line.suggest;
-        this.#endAt(line.until);
+        this.#endAt(line.until, Date.now() + line.left);
         this.#put(line.items);
         this.#away.hidden = !line.away;
         this.#say(this.#shown.size || line.away ? "" : "Nothing was said yet.");
@@ -272,7 +321,7 @@ export class Page {
   /** Takes everything off the page, with the key of this browser, and says why. */
   end(why: string): void {
     this.#ended = true;
-    this.#kept.forget();
+    this.#kept.forget(this.#key);
     this.#watchButton.hidden = true;
     this.#clear();
     this.#quiet.hidden = true;
@@ -313,11 +362,13 @@ export class Page {
     }, forgetMs);
   }
 
-  #endAt(until: number): void {
+  /** `mine` is the same time by the clock of this browser, which may be wrong. */
+  #endAt(until: number, mine: number): void {
     clearTimeout(this.#expiry);
-    const left = until - Date.now();
+    if (this.#key !== undefined) this.#kept.write({ key: this.#key, until: mine });
+    const left = mine - Date.now();
     this.#expiry = setTimeout(
-      () => (left > longestTimer ? this.#endAt(until) : this.end(endedText)),
+      () => (left > longestTimer ? this.#endAt(until, mine) : this.end(endedText)),
       Math.min(Math.max(left, 0), longestTimer),
     );
     const words = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });

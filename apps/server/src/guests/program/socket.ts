@@ -1,5 +1,6 @@
 import { Duplex } from "node:stream";
-import { connectionWindow, maxPieceBytes } from "./wire.ts";
+import type { Link } from "./links.ts";
+import { connectionWindow, maxPieceBytes, type Order } from "./wire.ts";
 
 export interface SocketLine {
   data(connection: number, bytes: Uint8Array): void;
@@ -7,14 +8,20 @@ export interface SocketLine {
   close(connection: number, isWhole: boolean): void;
 }
 
+export type Arrival = Omit<Extract<Order, { kind: "open" }>, "kind">;
+
 /** A connection that the server holds, as numbered bytes on the pipes. */
 export class GuestSocket extends Duplex {
   readonly connection: number;
   readonly address: string;
-  /** Whether a request on it came with the key of a link. */
-  known = false;
-  /** Whether a whole request ever came on it. */
-  asked = false;
+  /** A word for the /48 of an IPv6 address. */
+  readonly wide: string | undefined;
+  /** Whether a right key came from its address, on this connection or another. */
+  guest: boolean;
+  /** The link whose key came on it last. */
+  link: Link | undefined;
+  /** How many answers on it follow a session. */
+  streams = 0;
   /** How many requests it answers now. */
   answering = 0;
   readonly #line: SocketLine;
@@ -24,10 +31,12 @@ export class GuestSocket extends Duplex {
   #isEnding = false;
   #isWhole = false;
 
-  constructor(connection: number, address: string, line: SocketLine) {
+  constructor({ connection, address, wide, guest }: Arrival, line: SocketLine) {
     super({ writableHighWaterMark: 64 * 1024 });
     this.connection = connection;
     this.address = address;
+    this.wide = wide;
+    this.guest = guest;
     this.#line = line;
   }
 
@@ -83,6 +92,7 @@ export class GuestSocket extends Duplex {
   override _destroy(error: Error | null, done: (error: Error | null) => void): void {
     clearTimeout(this.#deadline);
     this.#waiting = undefined;
+    this.link?.sockets.delete(this);
     this.#line.close(this.connection, this.#isWhole);
     done(error);
   }

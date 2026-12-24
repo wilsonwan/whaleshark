@@ -9,6 +9,9 @@ import { readProgram } from "./files.ts";
 import { Host, type GuestAnswer } from "./host.ts";
 import { refusalMs } from "./program/web.ts";
 import {
+  connectionsOfLink,
+  connectionsOfOne,
+  connectionsOfWide,
   connectionWindow,
   controlFrame,
   dataFrame,
@@ -25,7 +28,7 @@ import {
   type LinkOrder,
   type Proof,
 } from "./program/wire.ts";
-import { hashed, idOf, rawGuest, secretOf, TestGuest } from "./test-guest.ts";
+import { closed, hashed, idOf, rawGuest, secretOf, TestGuest } from "./test-guest.ts";
 import { plainLauncher } from "./test-launcher.ts";
 
 let host: Host;
@@ -360,7 +363,7 @@ describe("the real program", () => {
     ]) {
       const { socket, heard } = await rawGuest(guest.port);
       socket.write(`GET / HTTP/1.1\r\n${names}\r\n`);
-      await once(socket, "close");
+      await closed(socket);
       expect(heard()).not.toContain("200 OK");
     }
   });
@@ -538,7 +541,7 @@ describe("the real program", () => {
     slow.socket.write(watchOf(guest, link.id));
     await once(slow.socket, "data");
     slow.socket.pause();
-    const other = await guest.watch(link.id);
+    await expect.poll(() => host.connections).toBe(1);
     const [pid] = launcher.pids;
     for (let n = 2; n < 300; n++) {
       host.send({
@@ -547,13 +550,13 @@ describe("the real program", () => {
         first: Math.max(1, n - 5),
         items: [line(n, `${n} ${"x".repeat(60_000)}`)],
       });
-      if (n % 10 === 0) await other.has(`${n} x`);
+      if (n % 10 === 0) await sleep(5);
     }
-    await other.has("299 x");
+    await expect.poll(() => host.connections, { timeout: 4000 }).toBe(0);
     const memory = Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1]);
     expect(memory).toBeLessThan(200 * 1024);
     slow.socket.resume();
-    if (!slow.socket.destroyed) await once(slow.socket, "close");
+    await closed(slow.socket);
     expect(slow.heard()).not.toContain("299 x");
     const back = await guest.watch(link.id, { copy: "one", rev: 298 });
     await back.has("299 x");
@@ -567,7 +570,7 @@ describe("the real program", () => {
     socket.write(
       `GET / HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\nX: ${"a".repeat(17_000)}\r\n\r\n`,
     );
-    await once(socket, "close");
+    await closed(socket);
     expect(heard()).toBe("");
     const large = await guest.post("/open", { ...link, more: "a".repeat(40_000) });
     expect(large.status).toBe(400);
@@ -585,7 +588,7 @@ describe("the real program", () => {
     ]) {
       const { socket, heard } = await rawGuest(port);
       socket.write(text, "latin1");
-      await once(socket, "close");
+      await closed(socket);
       expect(heard()).not.toMatch(/ (?:101|200) /);
     }
     expect(host.up).toBe(true);
@@ -612,6 +615,162 @@ describe("the real program", () => {
   });
 });
 
+/** How far away a guest is: the time between its connection and its first request. */
+const delays = [0, 40, 120];
+
+/** The status that a browser with this key gets this long after it connected. */
+async function asks(
+  { id }: { id: string },
+  key: string,
+  ms: number,
+  address?: string,
+): Promise<number | undefined> {
+  const port = host.port as number;
+  const { socket, heard } = await rawGuest(port, address);
+  await sleep(ms);
+  const body = JSON.stringify({ id, key, before: 9 });
+  const origin = `127.0.0.1:${port}`;
+  socket.write(
+    `POST /older HTTP/1.1\r\nHost: ${origin}\r\nOrigin: http://${origin}\r\n` +
+      `Content-Type: application/json\r\nContent-Length: ${body.length}\r\n` +
+      `Connection: close\r\n\r\n${body}`,
+  );
+  const late = setTimeout(() => socket.destroy(), 1000);
+  await closed(socket);
+  clearTimeout(late);
+  const status = /^HTTP\/1\.1 (\d+)/.exec(heard())?.[1];
+  return status === undefined ? undefined : Number(status);
+}
+
+describe("the real program and busy visitors", () => {
+  beforeEach(() => serve());
+
+  test.each(delays)(
+    "a guest %i ms away is answered while one visitor sends without end",
+    async (ms) => {
+      const link = share();
+      const { key, port } = await opened(link);
+      const { address } = browser();
+      const body = Buffer.alloc(1024 * 1024, "a");
+      let isBusy = true;
+      const upload = async (first: string) => {
+        while (isBusy) {
+          const { socket } = await rawGuest(port, address);
+          socket.write(`${first} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`);
+          socket.write(`Content-Length: ${body.length}\r\n\r\n`);
+          socket.write(body);
+          await Promise.race([closed(socket), sleep(300)]);
+          socket.destroy();
+          await sleep(20);
+        }
+      };
+      const uploads = ["GET /", "GET /", "POST /open", "POST /"].map(upload);
+      await sleep(100);
+      for (let round = 0; round < 3; round++)
+        expect(await Promise.all(Array.from({ length: 5 }, () => asks(link, key, ms)))).toEqual(
+          Array(5).fill(200),
+        );
+      isBusy = false;
+      await Promise.all(uploads);
+    },
+  );
+
+  test.each(delays)("a guest %i ms away gets in beside many at its own address", async (ms) => {
+    const link = share();
+    const { key, port } = await opened(link);
+    const { address } = browser();
+    const others = await Promise.all(Array.from({ length: 40 }, () => rawGuest(port, address)));
+    for (let n = 0; n < 5; n++) expect(await asks(link, key, ms, address)).toBe(200);
+    expect(others.filter(({ socket }) => socket.closed).length).toBeLessThanOrEqual(13);
+    for (const { socket } of others) socket.destroy();
+  });
+
+  test.each(delays)("a guest %i ms away gets in while many connect and hang up", async (ms) => {
+    const link = share();
+    const { key, port, address } = await opened(link);
+    let refused = 0;
+    let isBusy = true;
+    const calls = Array.from({ length: 20 }, async () => {
+      const from = browser().address;
+      while (isBusy) {
+        const { socket } = await rawGuest(port, from).catch(() => ({ socket: undefined }));
+        await sleep(5);
+        if (socket?.closed) refused++;
+        socket?.destroy();
+      }
+    });
+    await expect.poll(() => refused, { timeout: 5000 }).toBeGreaterThan(20);
+    for (let n = 0; n < 10; n++) expect(await asks(link, key, ms, address)).toBe(200);
+    for (let n = 0; n < 5; n++) expect(await asks(link, key, ms)).toBe(200);
+    isBusy = false;
+    await Promise.all(calls);
+  });
+
+  test("refuses a body where none belongs, and one that is too long, before it came", async () => {
+    const { port } = browser();
+    for (const [first, length] of [
+      ["GET /", "Content-Length: 5"],
+      ["GET /", "Transfer-Encoding: chunked"],
+      ["POST /", "Content-Length: 5"],
+      ["POST /open", "Content-Length: 40000"],
+    ]) {
+      const { socket, heard } = await rawGuest(port);
+      socket.write(`${first} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n${length}\r\n\r\n`);
+      await closed(socket);
+      expect(heard()).toMatch(/^HTTP\/1\.1 400 /);
+    }
+  });
+
+  test("one link holds few connections, and all of them end with it", async () => {
+    const link = share();
+    const other = share();
+    const guest = await opened(link);
+    const page = await guest.watch(link.id);
+    const ask = async (body: object) => {
+      const { socket, heard } = await rawGuest(guest.port);
+      const text = JSON.stringify({ key: guest.key, before: 9, ...body });
+      socket.write(
+        `POST /older HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\nOrigin: ${guest.origin}\r\n` +
+          `Content-Type: application/json\r\nContent-Length: ${text.length}\r\n\r\n${text}`,
+      );
+      await expect.poll(heard).toContain("200 OK");
+      return socket;
+    };
+    const beside = await ask({ id: other.id, key: (await opened(other)).key });
+    const sockets = [];
+    for (let n = 0; n < connectionsOfLink + 4; n++) sockets.push(await ask({ id: link.id }));
+    const isOpen = sockets.map((socket) => () => !socket.closed);
+    const open = () => isOpen.map((is) => is());
+    await expect
+      .poll(open)
+      .toEqual([...Array<boolean>(5).fill(false), ...Array<boolean>(7).fill(true)]);
+    expect(page.over).toBe(false);
+    host.stop(link.id);
+    await expect.poll(open).toEqual(Array(12).fill(false));
+    await page.until(() => page.over);
+    expect(beside.closed).toBe(false);
+    beside.destroy();
+  });
+
+  test("tells a guest that the link ended also while many wrong tries come", async () => {
+    const link = share();
+    const guest = await opened(link);
+    host.stop(link.id);
+    const wrong = () =>
+      browser()
+        .post("/open", { id: link.id, secret: secretOf() })
+        .then(
+          () => true,
+          () => false,
+        );
+    let isAnswered = true;
+    for (let round = 0; isAnswered && round < 20; round++)
+      isAnswered = (await Promise.all(Array.from({ length: 20 }, wrong))).every(Boolean);
+    expect(isAnswered).toBe(false);
+    expect((await guest.watch(link.id)).status).toBe(404);
+  });
+});
+
 describe("the real program with fewer places", () => {
   const places = 40;
   const kept = 10;
@@ -620,7 +779,7 @@ describe("the real program with fewer places", () => {
       if (name !== "wire.mjs") return text;
       const few = text
         .replace("maxConnections = 256", `maxConnections = ${places}`)
-        .replace("keptConnections = 64", `keptConnections = ${kept}`);
+        .replace("keptConnections = 96", `keptConnections = ${kept}`);
       expect(few).toContain(`maxConnections = ${places}`);
       expect(few).toContain(`keptConnections = ${kept}`);
       return few;
@@ -655,18 +814,26 @@ describe("the real program with fewer places", () => {
     for (const socket of silent) socket.destroy();
   });
 
-  test("ends a silent connection before one that asked for something, and none with a guest", async () => {
-    const link = share();
-    const guest = await opened(link);
-    const page = await guest.watch(link.id);
-    const ask = `GET / HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\n\r\n`;
-    const asked = await crowd(guest.port, 5, ask);
-    const silent = await crowd(guest.port, 60);
-    expect(silent.some(({ closed }) => closed)).toBe(true);
-    expect(asked.filter(({ closed }) => closed)).toEqual([]);
-    expect(page.over).toBe(false);
-    for (const socket of [...asked, ...silent]) socket.destroy();
-  });
+  test.each(delays)(
+    "a guest %i ms away gets in while strangers come and hold every place",
+    async (ms) => {
+      const link = share();
+      const guest = await opened(link);
+      const page = await guest.watch(link.id);
+      const ask = `GET / HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\n\r\n`;
+      const strangers = await crowd(guest.port, 60, ask);
+      const timer = setInterval(() => {
+        void crowd(guest.port, 1, ask).then((more) => strangers.push(...more));
+      }, 50);
+      for (let round = 0; round < 3; round++)
+        expect(
+          await Promise.all(Array.from({ length: 5 }, () => asks(link, guest.key, ms))),
+        ).toEqual(Array(5).fill(200));
+      clearInterval(timer);
+      expect(page.over).toBe(false);
+      for (const socket of strangers) socket.destroy();
+    },
+  );
 
   test("keeps places for the addresses of guests while strangers hold every other", async () => {
     const link = share();
@@ -703,14 +870,14 @@ describe("the real program with shorter times", () => {
     const text = `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nX: ${"a".repeat(500)}`;
     let at = 0;
     const timer = setInterval(() => drip.socket.write(text[at++] ?? "a"), 20);
-    await Promise.all([once(quiet.socket, "close"), once(drip.socket, "close")]);
+    await Promise.all([closed(quiet.socket), closed(drip.socket)]);
     clearInterval(timer);
     expect(drip.heard()).toBe("");
     const body = await rawGuest(port);
     body.socket.write(
       `POST /open HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 900\r\n\r\n{`,
     );
-    await once(body.socket, "close");
+    await closed(body.socket);
     expect(body.heard()).toBe("");
   });
 
@@ -720,7 +887,7 @@ describe("the real program with shorter times", () => {
     const page = await guest.watch(link.id);
     const { socket, heard } = await rawGuest(guest.port);
     socket.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\n\r\n`);
-    await once(socket, "close");
+    await closed(socket);
     expect(heard()).toContain("200 OK");
     await page.until(() => page.lines.filter(({ kind }) => kind === "alive").length > 6);
     expect(page.over).toBe(false);
@@ -770,7 +937,14 @@ test("the end of a link passes the bytes for guests, and a cut connection takes 
     program.stdin.write(controlFrame({ kind: "begin", origins: ["http://127.0.0.1:1"] }));
     const request = "GET /page.mjs HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n".repeat(20);
     for (let connection = 1; connection <= 150; connection++) {
-      program.stdin.write(controlFrame({ kind: "open", connection, address: "127.0.0.1" }));
+      program.stdin.write(
+        controlFrame({
+          kind: "open",
+          connection,
+          address: `visitor ${connection}`,
+          guest: false,
+        }),
+      );
       program.stdin.write(dataFrame(connection, Buffer.from(request)));
     }
     await sleep(1000);
@@ -828,7 +1002,7 @@ test("the program ends the oldest stranger when each of them reads nothing of it
     const request = "GET /markdown.mjs HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n".repeat(20);
     const ask = (connection: number) => {
       const address = `stranger ${connection}`;
-      program.stdin.write(controlFrame({ kind: "open", connection, address }));
+      program.stdin.write(controlFrame({ kind: "open", connection, address, guest: false }));
       program.stdin.write(dataFrame(connection, Buffer.from(request)));
     };
     for (let connection = 1; connection <= places; connection++) ask(connection);
@@ -837,6 +1011,54 @@ test("the program ends the oldest stranger when each of them reads nothing of it
     ask(places + 1);
     await expect.poll(() => bytes).toBe((places + 1) * connectionWindow);
     expect(ended).toEqual([1]);
+  } finally {
+    program.kill();
+    await program.ended;
+  }
+});
+
+test("the program ends the oldest of the same address or /48 first, and no guest for a stranger", async () => {
+  const program = plainLauncher().start();
+  try {
+    const ended: number[] = [];
+    const frames = new Frames(
+      {
+        control(message) {
+          const answer = message as Answer;
+          if (answer.kind === "close") ended.push(answer.connection);
+        },
+        data: () => {},
+      },
+      maxAnswerBytes,
+    );
+    program.stdout.on("data", (chunk: Buffer) => frames.feed(chunk));
+    let last = 0;
+    const open = (count: number, more: { address?: string; wide?: string; guest?: boolean }) => {
+      for (let n = 0; n < count; n++) {
+        const connection = ++last;
+        const address = `visitor ${connection}`;
+        const order = { kind: "open" as const, connection, address, guest: false, ...more };
+        program.stdin.write(controlFrame(order));
+      }
+    };
+    const endedNow = async (count: number) => {
+      await expect.poll(() => ended.length, { timeout: 5000 }).toBe(count);
+      return ended.splice(0);
+    };
+    open(1, {});
+    open(connectionsOfOne, { address: "one" });
+    open(2, { address: "one" });
+    expect(await endedNow(2)).toEqual([2, 3]);
+    open(1, { wide: "wide", guest: true });
+    const guest = last;
+    open(connectionsOfWide - 1, { wide: "wide" });
+    open(1, { wide: "wide" });
+    expect(await endedNow(1)).toEqual([guest + 1]);
+    open(connectionsOfWide - 1, { wide: "guests", guest: true });
+    open(1, { wide: "guests", guest: true });
+    expect(await endedNow(1)).toEqual([guest]);
+    open(1, { wide: "guests" });
+    expect(await endedNow(1)).toEqual([last]);
   } finally {
     program.kill();
     await program.ended;

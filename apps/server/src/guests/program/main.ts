@@ -2,11 +2,13 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
-import { Guests, Links } from "./links.ts";
-import { GuestSocket } from "./socket.ts";
+import { Links } from "./links.ts";
+import { GuestSocket, type Arrival } from "./socket.ts";
 import { Web } from "./web.ts";
 import {
   BadFrame,
+  connectionsOfOne,
+  connectionsOfWide,
   controlFrame,
   dataFrame,
   Frames,
@@ -66,7 +68,6 @@ async function prove(home: string, port: number): Promise<Proof> {
 }
 
 const links = new Links();
-const guests = new Guests();
 const web = new Web({
   pages: new Map([
     ["/", read("index.html")],
@@ -75,7 +76,10 @@ const web = new Web({
     ["/markdown.mjs", read("markdown.mjs")],
   ]),
   links,
-  guests,
+  welcome(socket) {
+    for (const other of sockets.values()) if (other.address === socket.address) other.guest = true;
+    tell({ kind: "guest", connection: socket.connection });
+  },
   tell,
 });
 const sockets = new Map<number, GuestSocket>();
@@ -98,22 +102,34 @@ const line = {
   },
 };
 
-/** Ends the connection that gave the least for its place. False when each of them has a guest. */
-function makeRoom(): boolean {
-  const strangers = [...sockets.values()].filter((socket) => !socket.known);
+/**
+ * Leaves a place among these connections by ending the oldest without a key. One whose key came is
+ * ended only for its own address, and only while it does nothing. False when nobody can go.
+ */
+function makeRoom(most: number, { address, guest }: Arrival, isOf: (one: GuestSocket) => boolean) {
+  const all = [...sockets.values()].filter(isOf);
+  if (all.length < most) return true;
   const one =
-    strangers.find(({ asked }) => !asked) ??
-    strangers.find(({ answering }) => !answering) ??
-    strangers[0];
+    all.find((other) => !other.link && (guest || !other.guest)) ??
+    all.find((other) => other.address === address && !other.answering);
   one?.destroy();
   return one !== undefined;
 }
 
-function open(connection: number, address: string): void {
-  const places = guests.has(address) ? maxConnections : maxConnections - keptConnections;
-  if (sockets.size >= places && !makeRoom()) return line.close(connection, true);
-  const socket = new GuestSocket(connection, address, line);
-  sockets.set(connection, socket);
+function open(given: Arrival): void {
+  const isKnown = [...sockets.values()].some((one) => one.guest && one.address === given.address);
+  const guest = given.guest || isKnown;
+  const arrival = { ...given, guest };
+  const { address, wide } = arrival;
+  const places = guest ? keptConnections : maxConnections - keptConnections;
+  if (
+    !makeRoom(connectionsOfOne, arrival, (one) => one.address === address) ||
+    (wide !== undefined && !makeRoom(connectionsOfWide, arrival, (one) => one.wide === wide)) ||
+    !makeRoom(places, arrival, (one) => one.guest === guest)
+  )
+    return line.close(arrival.connection, true);
+  const socket = new GuestSocket(arrival, line);
+  sockets.set(arrival.connection, socket);
   web.connect(socket);
 }
 
@@ -161,7 +177,7 @@ function follow(order: Order): void {
       links.get(order.link)?.suggesting?.(order.answer);
       return;
     case "open":
-      open(order.connection, order.address);
+      open(order);
       return;
     case "close":
       sockets.get(order.connection)?.destroy();

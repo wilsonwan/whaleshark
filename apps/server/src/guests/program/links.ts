@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { GuestSocket } from "./socket.ts";
 import type { CopyItem, LinkOrder } from "./wire.ts";
-import { maxStreams, maxSuggestionsAnHour } from "./wire.ts";
+import { connectionsOfLink, maxStreams, maxSuggestionsAnHour } from "./wire.ts";
 
 export const firstItems = 200;
 const firstCharacters = 256 * 1024;
@@ -9,6 +10,8 @@ const hourMs = 60 * minuteMs;
 export const maxWrongTries = 120;
 export const maxWrongTriesOfOne = 30;
 const maxAddresses = 1000;
+/** How long a guest may take to read the last line of a link that ended. */
+export const lastLineMs = 1000;
 
 export type Line =
   | {
@@ -17,6 +20,8 @@ export type Line =
       rev: number;
       title: string;
       until: number;
+      /** Milliseconds until then, since the clock of the guest may be wrong. */
+      left: number;
       suggest: boolean;
       /** Whether `items` replace what the page holds. */
       fresh: boolean;
@@ -66,6 +71,8 @@ export class Link {
   /** The first item the server still holds. */
   first = 0;
   readonly streams = new Set<Stream>();
+  /** The connections on which its key came last. The first is the oldest. */
+  readonly sockets = new Set<GuestSocket>();
   /** Set while the items of another copy come in, of which the pages hear once they are whole. */
   #isFilling = false;
   /** Set while the server is asked whether this browser is the first to open the link. */
@@ -120,7 +127,17 @@ export class Link {
 
   start(copy: string | undefined, rev: number): Line {
     const { title, until, suggest, away, rev: now } = this;
-    const base = { kind: "start" as const, copy: this.copy, rev: now, title, until, suggest, away };
+    const left = Math.max(0, until - Date.now());
+    const base = {
+      kind: "start" as const,
+      copy: this.copy,
+      rev: now,
+      title,
+      until,
+      left,
+      suggest,
+      away,
+    };
     if (copy === this.copy && rev <= this.rev) {
       const items = this.items.filter((item) => item.rev > rev);
       if (lastOf(items).length === items.length)
@@ -143,6 +160,18 @@ export class Link {
     return true;
   }
 
+  /** A browser showed the key on this connection. The oldest idle one ends when there are many. */
+  welcome(socket: GuestSocket): void {
+    socket.link?.sockets.delete(socket);
+    socket.link = this;
+    this.sockets.add(socket);
+    if (this.sockets.size <= connectionsOfLink) return;
+    const others = [...this.sockets].filter((other) => other !== socket);
+    (
+      others.find(({ answering }) => !answering) ?? others.find(({ streams }) => !streams)
+    )?.destroy();
+  }
+
   maySuggest(now: number): boolean {
     this.suggested = this.suggested.filter((at) => at > now - hourMs);
     if (this.suggested.length >= maxSuggestionsAnHour) return false;
@@ -154,6 +183,10 @@ export class Link {
     this.tell({ kind: "ended" });
     for (const stream of this.streams) stream.end();
     this.streams.clear();
+    for (const socket of this.sockets)
+      if (socket.answering) socket.endFor(lastLineMs);
+      else socket.destroy();
+    this.sockets.clear();
     this.opening?.settle(false);
     this.suggesting?.("limit");
     this.items = [];
@@ -204,9 +237,11 @@ export class WrongTries {
   #each = new Map<string, number>();
   refused = 0;
 
-  blocked(address: string, now: number): boolean {
+  /** The bound for all is not for the address of a guest, who is to read that a link ended. */
+  blocked({ address, guest }: GuestSocket, now: number): boolean {
     this.#turn(now);
-    return this.#all >= maxWrongTries || (this.#each.get(address) ?? 0) >= maxWrongTriesOfOne;
+    const isMany = !guest && this.#all >= maxWrongTries;
+    return isMany || (this.#each.get(address) ?? 0) >= maxWrongTriesOfOne;
   }
 
   add(address: string, now: number): void {
@@ -223,25 +258,6 @@ export class WrongTries {
     this.#minute = minute;
     this.#all = 0;
     this.#each.clear();
-  }
-}
-
-/** The addresses from which a right key came last, to keep a place for them. */
-export class Guests {
-  readonly #addresses = new Set<string>();
-
-  has(address: string): boolean {
-    return this.#addresses.has(address);
-  }
-
-  saw(address: string): void {
-    this.#addresses.delete(address);
-    this.#addresses.add(address);
-    if (this.#addresses.size <= maxAddresses) return;
-    for (const oldest of this.#addresses) {
-      this.#addresses.delete(oldest);
-      return;
-    }
   }
 }
 

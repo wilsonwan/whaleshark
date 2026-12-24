@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import { hashOf, WrongTries, type Guests, type Line, type Link, type Links } from "./links.ts";
+import { hashOf, lastLineMs, WrongTries, type Line, type Link, type Links } from "./links.ts";
 import type { GuestSocket } from "./socket.ts";
 import { maxSuggestionLength, type Answer } from "./wire.ts";
 
@@ -8,9 +8,8 @@ import { maxSuggestionLength, type Answer } from "./wire.ts";
 export const requestMs = 10_000;
 export const betweenMs = 10_000;
 const aliveMs = 20_000;
-/** How long a guest may take to read a whole answer, and the last line of a link that ended. */
+/** How long a guest may take to read a whole answer. */
 const answerMs = 60_000;
-export const lastLineMs = 1000;
 /** A browser sends the cookies of every other page under the same name along. */
 export const maxHeaderBytes = 16 * 1024;
 export const maxBodyBytes = 32 * 1024;
@@ -98,7 +97,8 @@ export interface WebOptions {
   /** The fixed files of the page, by their paths. */
   pages: ReadonlyMap<string, string>;
   links: Links;
-  guests: Guests;
+  /** A right key came on a connection. */
+  welcome: (socket: GuestSocket) => void;
   tell: (answer: Answer) => void;
 }
 
@@ -174,7 +174,6 @@ export class Web {
     const socket = request.socket as unknown as GuestSocket;
     response.on("finish", () => socket.endIn(betweenMs));
     const asked = () => {
-      socket.asked = true;
       socket.answering++;
       response.on("close", () => socket.answering--);
     };
@@ -186,6 +185,13 @@ export class Web {
       });
       return;
     }
+    const act = request.method === "POST" ? this.#acts[request.url ?? ""] : undefined;
+    const length = request.headers["content-length"] ?? "0";
+    const isEndless = request.headers["transfer-encoding"] !== undefined;
+    if (act ? Number(length) > maxBodyBytes : isEndless || length !== "0") {
+      this.#json(response, 400, { say: "refused" }, { Connection: "close" });
+      return;
+    }
     const page = this.#options.pages.get(request.url ?? "");
     if (page !== undefined && (request.method === "GET" || request.method === "HEAD")) {
       asked();
@@ -193,7 +199,6 @@ export class Web {
       this.#send(response, 200, types[type ?? ""] ?? "text/plain", page);
       return;
     }
-    const act = request.method === "POST" ? this.#acts[request.url ?? ""] : undefined;
     if (!act) return this.#nothing(response);
     if (
       request.headers.origin !== origin ||
@@ -240,19 +245,20 @@ export class Web {
     const { id, key, origin, socket } = asked;
     const link = this.#options.links.find(id, "key", key, origin, Date.now());
     if (!link) return this.#refuse(asked);
-    this.#welcome(socket);
+    this.#welcome(link, socket);
     return go(link);
   }
 
-  #welcome(socket: GuestSocket): void {
-    socket.known = true;
-    this.#options.guests.saw(socket.address);
+  #welcome(link: Link, socket: GuestSocket): void {
+    if (socket.destroyed) return;
+    if (!socket.link) this.#options.welcome(socket);
+    link.welcome(socket);
   }
 
   /** Says the same of every link that does not work, after the same time. */
   async #refuse({ at, socket, response }: Asked): Promise<void> {
     const now = Date.now();
-    if (this.#wrong.blocked(socket.address, now)) return void socket.destroy();
+    if (this.#wrong.blocked(socket, now)) return void socket.destroy();
     this.#wrong.add(socket.address, now);
     await sleep(Math.max(0, at + refusalMs - performance.now()));
     this.#json(response, 404, { say: "ended" });
@@ -280,7 +286,7 @@ export class Web {
       if (ok) link.key = Buffer.from(hash, "base64");
     }
     if (!ok) return this.#json(response, 409, { say: "opened" });
-    this.#welcome(socket);
+    this.#welcome(link, socket);
     this.#json(response, 200, { say: "open" });
   }
 
@@ -299,9 +305,11 @@ export class Web {
       },
     };
     if (!link.join(stream)) return this.#json(response, 429, { say: "full" });
+    socket.streams++;
     const alive = setInterval(() => write({ kind: "alive" }), aliveMs);
     response.on("close", () => {
       clearInterval(alive);
+      socket.streams--;
       if (link.streams.delete(stream)) this.#changed.add(link);
     });
     response.writeHead(200, { ...headers, "Content-Type": "application/x-ndjson" });

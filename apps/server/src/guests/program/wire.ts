@@ -14,7 +14,12 @@ export const maxOrderBytes = 1024 * 1024;
 export const connectionWindow = 128 * 1024;
 export const maxConnections = 256;
 /** How many of them only the addresses that showed a right key can take. */
-export const keptConnections = 64;
+export const keptConnections = 96;
+/** What one address may have open, and a /48 of IPv6 as a whole. */
+export const connectionsOfOne = 32;
+export const connectionsOfWide = 96;
+/** How many connections with a right key one link may have open. */
+export const connectionsOfLink = 8;
 
 export const maxStreams = 3;
 export const maxSuggestionLength = 4000;
@@ -67,8 +72,11 @@ export type Order =
   | { kind: "items"; link: string; items: CopyItem[]; first: number }
   | { kind: "stop"; link: string }
   | { kind: "suggested"; link: string; answer: SuggestionAnswer }
-  /** `address` is the same word for the same address until the server restarts, and tells nothing. */
-  | { kind: "open"; connection: number; address: string }
+  /**
+   * `address` is the same word for the same address until the server restarts, and tells nothing.
+   * So is `wide` for a /48 of IPv6. `guest` says that a right key came from the address before.
+   */
+  | { kind: "open"; connection: number; address: string; wide?: string; guest: boolean }
   | { kind: "close"; connection: number }
   | { kind: "sent"; connection: number; bytes: number }
   | { kind: "ping"; n: number };
@@ -88,6 +96,8 @@ export type Answer =
   | { kind: "stopped"; link: string }
   | { kind: "refused"; count: number }
   | { kind: "close"; connection: number }
+  /** A right key came on the connection. Said once for each. */
+  | { kind: "guest"; connection: number }
   | { kind: "pong"; n: number };
 
 function frame(kind: number, length: number): Buffer {

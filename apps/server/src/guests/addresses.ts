@@ -7,7 +7,10 @@ export type Audience = "here" | "network" | "anyone";
 const networkStart = "fd7a:115c:a1e0:";
 
 export interface Address {
-  /** The same for everybody who shares a connection to the internet: an IPv4 address or a /64. */
+  /**
+   * The same for everybody who shares a connection to the internet: an IPv4 address or a /64. In
+   * the person's Tailscale network, where all share one /64, it is the address of the device.
+   */
   one: string;
   /** The /48 of an IPv6 address, which one customer of a provider may hold as a whole. */
   wide: string | undefined;
@@ -46,12 +49,13 @@ export function readAddress(given: string): Address | undefined {
     });
     return readIPv4(bytes.join("."));
   }
-  const one = `${groups.slice(0, 4).join(":")}:`;
+  const whole = groups.join(":");
+  if (whole.startsWith(networkStart)) return { one: whole, wide: undefined, audience: "network" };
   const isHere = groups.every((group, index) => group === (index === 7 ? "1" : "0"));
   return {
-    one,
+    one: `${groups.slice(0, 4).join(":")}:`,
     wide: `${groups.slice(0, 3).join(":")}:`,
-    audience: isHere ? "here" : one.startsWith(networkStart) ? "network" : "anyone",
+    audience: isHere ? "here" : "anyone",
   };
 }
 

@@ -1,24 +1,12 @@
 import { once } from "node:events";
 import { connect, type Socket } from "node:net";
-import { PassThrough } from "node:stream";
+import { Duplex, PassThrough } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { TestClock } from "../test-sessions.ts";
 import type { Audience } from "./addresses.ts";
-import {
-  Allowance,
-  bytesInASecond,
-  connectionsASecond,
-  connectionsAtOnce,
-  connectionsOfOne,
-  connectionsOfWide,
-  Door,
-  idleMs,
-  mostConnections,
-  newOfOne,
-  Violation,
-  type Entrance,
-} from "./door.ts";
+import { Allowance, newcomers, ofOne, ofStrangers, ofWide } from "./bounds.ts";
+import { Door, idleMs, Violation, type Entrance } from "./door.ts";
 import { LocalWay } from "./local-way.ts";
 import { connectionWindow, maxPieceBytes, type Order } from "./program/wire.ts";
 
@@ -27,7 +15,6 @@ let way: LocalWay;
 let clock: TestClock;
 let orders: Order[];
 let pieces: { connection: number; bytes: number }[];
-let held: boolean[];
 let reads: boolean;
 let port: number;
 const sockets: Socket[] = [];
@@ -37,7 +24,6 @@ beforeEach(async () => {
   clock = new TestClock();
   orders = [];
   pieces = [];
-  held = [];
   reads = true;
   door = new Door(clock);
   way = new LocalWay(door.entrance("here"));
@@ -48,7 +34,6 @@ beforeEach(async () => {
       pieces.push({ connection, bytes: bytes.length });
       return reads;
     },
-    hold: (isHeld) => held.push(isHeld),
   });
 });
 afterEach(() => {
@@ -96,22 +81,51 @@ function come(entrance: Entrance, count: number, address: (n: number) => string)
 }
 const stranger = (n: number) => `198.51.${n >> 8}.${n & 255}`;
 
-test("it takes only so many connections in a second, and holds only so many", async () => {
+test("it takes only so many connections in a second, and holds only so many", () => {
   const entrance = door.entrance("anyone");
-  expect(come(entrance, 500, stranger)).toHaveLength(connectionsAtOnce);
+  const { atOnce, aSecond } = newcomers;
+  expect(come(entrance, 500, stranger)).toHaveLength(atOnce);
   clock.advance(1000);
-  expect(come(entrance, 500, (n) => stranger(1000 + n))).toHaveLength(connectionsASecond);
+  expect(come(entrance, 500, (n) => stranger(1000 + n))).toHaveLength(aSecond);
   for (let second = 0; second < 20; second++) {
     clock.advance(1000);
     come(entrance, 60, (n) => stranger(2000 + second * 100 + n));
   }
-  expect(door.connections).toBe(mostConnections);
+  expect(door.connections).toBe(ofStrangers.most);
+});
+
+test("strangers take nothing of what is there for the addresses of guests", () => {
+  const entrance = door.entrance("anyone");
+  const home = () => "203.0.113.7";
+  come(entrance, 2, home);
+  door.guest(arrivedAs());
+  for (let second = 0; second < 20; second++) {
+    come(entrance, 500, (n) => stranger(second * 500 + n));
+    clock.advance(1000);
+  }
+  come(entrance, 500, (n) => stranger(20_000 + n));
+  expect(door.connections).toBe(ofStrangers.most + 2);
+  expect(come(entrance, 10, home)).toHaveLength(10);
+  expect(orders.at(-1)).toMatchObject({ kind: "open", guest: true });
+  expect(() => door.guest(99_999)).toThrow(Violation);
+});
+
+test("who comes seldom does not wait behind those who connect and hang up without end", () => {
+  const entrance = door.entrance("anyone");
+  for (let passed = 0; passed < 5000; passed += 100) {
+    const came = come(entrance, 200, (n) => stranger(n % 20));
+    for (const order of orders.splice(0)) if (order.kind === "open") door.ended(order.connection);
+    if (passed > 2000) {
+      expect(came.length).toBeLessThan(20);
+      expect(come(entrance, 1, () => stranger(1000 + passed))).toHaveLength(1);
+    }
+    clock.advance(100);
+  }
 });
 
 test("one address has its own bounds, which come before those for all", () => {
   const entrance = door.entrance("anyone");
-  const one = come(entrance, 500, () => "203.0.113.7");
-  expect(one).toHaveLength(connectionsOfOne);
+  expect(come(entrance, 500, () => "203.0.113.7")).toHaveLength(ofOne.most);
   expect(come(entrance, 20, stranger)).toHaveLength(20);
   const open: number[] = orders.flatMap((order) =>
     order.kind === "open" ? [order.connection] : [],
@@ -121,23 +135,32 @@ test("one address has its own bounds, which come before those for all", () => {
     for (let count = 0; ; count++) {
       door.ended(open.shift() as number);
       if (!come(entrance, 1, () => "::ffff:203.0.113.7").length) return count;
-      const last = orders.at(-1);
-      if (last?.kind === "open") open.push(last.connection);
     }
   }
-  expect(connectionsOfOne + replaced()).toBe(newOfOne.atOnce);
+  expect(ofOne.most + replaced()).toBe(ofOne.arrivals.atOnce);
   clock.advance(1000);
-  expect(replaced()).toBe(newOfOne.aSecond);
+  expect(replaced()).toBe(ofOne.arrivals.aSecond);
 });
 
 test("an IPv6 address counts with its /64, and with a wider bound with its /48", () => {
   const entrance = door.entrance("anyone");
-  expect(come(entrance, 60, (n) => `2001:db8:1:1::${n + 1}`)).toHaveLength(connectionsOfOne);
+  expect(come(entrance, 60, (n) => `2001:db8:1:1::${n + 1}`)).toHaveLength(ofOne.most);
   clock.advance(10_000);
-  expect(come(entrance, 90, (n) => `2001:db8:1:${100 + n}::1`)).toHaveLength(
-    connectionsOfWide - connectionsOfOne,
+  expect(come(entrance, 190, (n) => `2001:db8:1:${100 + n}::1`)).toHaveLength(
+    ofWide.most - ofOne.most,
   );
   expect(come(entrance, 1, () => "2001:db8:2:1::1")).toHaveLength(1);
+  const [first, other] = orders
+    .flatMap((order) => (order.kind === "open" ? [order] : []))
+    .slice(-2);
+  expect(first?.wide).toMatch(/^[\w-]{43}$/);
+  expect(other?.wide).not.toBe(first?.wide);
+});
+
+test("the devices of the person's network count each for itself", () => {
+  const entrance = door.entrance("network");
+  const taken = come(entrance, 190, (n) => `fd7a:115c:a1e0::${(n + 1).toString(16)}`);
+  expect(taken).toHaveLength(190);
 });
 
 test("the program is told a word for an address, the same each time, and never the address", () => {
@@ -187,25 +210,111 @@ test("a connection on which nobody says anything ends, and one that is used stay
   expect(used.destroyed).toBe(false);
 });
 
-test("a guest who sends without end is slowed for everybody and never held in memory", async () => {
+/** Somebody of whom a test sees both directions. */
+class Visitor extends Duplex {
+  readonly connection: number;
+  got = 0;
+
+  constructor(entrance: Entrance, address: string) {
+    super({ readableHighWaterMark: maxPieceBytes });
+    if (!entrance.arrived(this, address)) throw new Error("Nobody arrived");
+    const last = orders.at(-1);
+    this.connection = last?.kind === "open" ? last.connection : 0;
+  }
+
+  #left = 0;
+  sends(bytes: number): void {
+    this.#left += bytes;
+    this._read();
+  }
+
+  override _read(): void {
+    const next = Math.min(this.#left, maxPieceBytes);
+    this.#left -= next;
+    if (next) this.push(Buffer.alloc(next));
+  }
+
+  override _write(chunk: Buffer, _encoding: string, done: () => void): void {
+    this.got += chunk.length;
+    done();
+  }
+}
+const receivedOf = ({ connection }: Visitor) =>
+  pieces.reduce((sum, piece) => sum + (piece.connection === connection ? piece.bytes : 0), 0);
+const megabyte = 1024 * 1024;
+
+test("a visitor who sends without end is slowed and never held in memory", async () => {
   const socket = await guest();
-  const all = 8 * bytesInASecond;
-  socket.write(Buffer.alloc(all));
-  await sleep(300);
-  expect(received()).toBeLessThan(bytesInASecond + 1024 * 1024);
+  const { atOnce, aSecond } = ofOne.bytesIn;
+  socket.write(Buffer.alloc(megabyte));
+  await sleep(200);
+  expect(received()).toBeLessThan(atOnce + 128 * 1024);
   expect(Math.max(...pieces.map(({ bytes }) => bytes))).toBeLessThanOrEqual(maxPieceBytes);
-  await expect
-    .poll(() => {
-      clock.advance(100);
-      return received();
-    }, patient)
-    .toBe(all);
+  for (let second = 0; second < megabyte / aSecond; second++) {
+    clock.advance(1000);
+    await sleep(5);
+  }
+  await expect.poll(received, patient).toBe(megabyte);
+});
+
+test("a busy visitor waits alone, and each of its own connections has its turn", async () => {
+  const entrance = door.entrance("anyone");
+  const busy = Array.from({ length: 4 }, () => new Visitor(entrance, "203.0.113.7"));
+  for (const visitor of busy) visitor.sends(megabyte);
+  await sleep(20);
+  const other = new Visitor(entrance, "203.0.113.8");
+  other.sends(1000);
+  await sleep(5);
+  expect(receivedOf(other)).toBe(1000);
+  const before = busy.map(receivedOf);
+  for (let passed = 0; passed < 200; passed++) {
+    clock.advance(100);
+    await sleep(0);
+  }
+  for (const [index, visitor] of busy.entries())
+    expect(receivedOf(visitor)).toBeGreaterThan((before[index] as number) + 100 * 1024);
+});
+
+test("a visitor with little to say does not wait while many others send without end", async () => {
+  const entrance = door.entrance("anyone");
+  const busy = Array.from({ length: 60 }, (_, n) => new Visitor(entrance, stranger(n)));
+  for (const visitor of busy) visitor.sends(megabyte);
+  await sleep(50);
+  const paused = received();
+  await sleep(20);
+  expect(received()).toBe(paused);
+  expect(paused).toBeLessThan(60 * 200 * 1024);
+  const other = new Visitor(entrance, "203.0.113.8");
+  other.sends(1000);
+  await sleep(5);
+  expect(receivedOf(other)).toBe(1000);
+});
+
+test("what goes out has bounds for each address, and one that waits is not cut short", async () => {
+  const entrance = door.entrance("anyone");
+  const { atOnce } = ofOne.bytesOut;
+  const busy = Array.from({ length: 30 }, () => new Visitor(entrance, "203.0.113.7"));
+  for (const { connection } of busy)
+    for (let sent = 0; sent < connectionWindow; sent += maxPieceBytes)
+      door.data(connection, Buffer.alloc(maxPieceBytes));
+  for (const { connection } of busy) door.ended(connection);
+  const got = () => busy.reduce((sum, visitor) => sum + visitor.got, 0);
+  expect(got()).toBeLessThanOrEqual(atOnce + maxPieceBytes);
+  const other = new Visitor(entrance, "203.0.113.8");
+  door.data(other.connection, Buffer.alloc(1000));
+  expect(other.got).toBe(1000);
+  expect(() => door.data(busy[29]?.connection as number, Buffer.alloc(1))).toThrow(Violation);
+  clock.advance(1000);
+  clock.advance(1000);
+  expect(got()).toBe(30 * connectionWindow);
+  await expect.poll(() => busy.every(({ writableEnded }) => writableEnded), patient).toBe(true);
+  expect(door.connections).toBe(1);
 });
 
 test("nothing is read while the program does not read", async () => {
   const socket = await guest();
   reads = false;
-  socket.write(Buffer.alloc(4 * bytesInASecond));
+  socket.write(Buffer.alloc(2 * megabyte));
   await sleep(100);
   const before = received();
   expect(before).toBeLessThanOrEqual(1024 * 1024);
@@ -227,21 +336,6 @@ test("a program that sends more than a guest took is a violation", async () => {
   }).toThrow(Violation);
   expect(() => door.data(99, Buffer.alloc(1))).toThrow(Violation);
   expect(() => door.ended(99)).toThrow(Violation);
-});
-
-test("a program that sends without end is held", async () => {
-  const socket = await guest();
-  socket.resume();
-  const connection = arrivedAs();
-  for (let sent = 0; sent <= 9 * 1024 * 1024; sent += connectionWindow / 2) {
-    door.data(connection, Buffer.alloc(connectionWindow / 2));
-    await expect
-      .poll(() => socket.bytesRead, { ...patient, interval: 1 })
-      .toBe(sent + connectionWindow / 2);
-  }
-  expect(held).toEqual([true]);
-  clock.advance(1000);
-  expect(held).toEqual([true, false]);
 });
 
 test("an allowance pays back what it lent, and a clock set back gives nothing", () => {

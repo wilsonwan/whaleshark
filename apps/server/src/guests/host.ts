@@ -1,6 +1,7 @@
 import type { SessionClock } from "../timeline.ts";
 import { answerSchema } from "./answers.ts";
-import { Allowance, Door, Violation } from "./door.ts";
+import { Allowance } from "./bounds.ts";
+import { Door, Violation } from "./door.ts";
 import { LocalWay, localOrigin } from "./local-way.ts";
 import { NotKeptIn, type Launcher, type Started } from "./launch.ts";
 import {
@@ -344,6 +345,10 @@ class Run {
       this.#options.door.ended(answer.connection);
       return;
     }
+    if (answer.kind === "guest" && this.phase === "up") {
+      this.#options.door.guest(answer.connection);
+      return;
+    }
     if (!this.#answers.spend(1)) throw new Violation("too many messages");
     if (this.phase === "up") this.#serve(answer);
     else this.#start(answer);
@@ -391,10 +396,6 @@ class Run {
       door.attach({
         send: (order) => this.send(order),
         data: (connection, bytes) => this.#write(dataFrame(connection, bytes)),
-        hold: (isHeld) => {
-          if (isHeld) started.stdout.pause();
-          else started.stdout.resume();
-        },
       });
       this.#watch();
     } else throw new Violation("a message out of turn");

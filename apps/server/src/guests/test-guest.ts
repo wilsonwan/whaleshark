@@ -173,6 +173,10 @@ export async function rawGuest(
   return { socket, heard: () => heard };
 }
 
+/** Waits until a connection is closed, also when it was cut. */
+export const closed = (socket: Socket) =>
+  socket.closed ? Promise.resolve() : new Promise<void>((resolve) => socket.on("close", resolve));
+
 export const secretOf = () => randomBytes(32).toString("base64url");
 export const idOf = () => randomBytes(12).toString("base64url");
 export const hashed = (text: string) => createHash("sha256").update(text).digest("base64");

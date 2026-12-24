@@ -14,6 +14,13 @@ test("an address is one of its kind, however it is written", () => {
   expect(read("2001:db8::").one).toBe("2001:db8:0:0:");
 });
 
+test("in the person's network each device is one, although all share a /64", () => {
+  const first = read("fd7a:115c:a1e0::1");
+  expect(first).toEqual({ one: "fd7a:115c:a1e0:0:0:0:0:1", wide: undefined, audience: "network" });
+  expect(read("fd7a:115c:a1e0::2").one).not.toBe(first.one);
+  expect(read("FD7A:115C:A1E0:0::0:1")).toEqual(first);
+});
+
 test("what is no address is refused", () => {
   for (const text of ["", "localhost", "203.0.113", "203.0.113.7:80", "[::1]", "::1::", "%lo"])
     expect(readAddress(text)).toBeUndefined();
