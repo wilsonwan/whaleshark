@@ -32,6 +32,7 @@ import {
 } from "@whaleshark/protocol";
 import { killProcessGroup } from "./agent-process.ts";
 import { serverArgs, socketPathFor } from "./paths.ts";
+import { noteServer } from "./test-record.ts";
 
 const refusingProgram = `#!/bin/sh
 echo "$(basename "$0") is a test fake and does not reach the service manager" >&2
@@ -246,7 +247,9 @@ export function startProcess(
   const index = nodeArgs.indexOf("--data-dir");
   const dataDir = index < 0 ? undefined : nodeArgs[index + 1];
   if (dataDir && nodeArgs.includes("run")) {
-    const path = socketPathFor(resolve(options.cwd ?? process.cwd(), dataDir));
+    const folder = resolve(options.cwd ?? process.cwd(), dataDir);
+    const path = socketPathFor(folder);
+    noteServer(child, folder);
     servers.set(path, server);
     void exited.then(() => {
       if (servers.get(path) === server) servers.delete(path);

@@ -1,4 +1,5 @@
 import { writeTestShell } from "../apps/server/src/terminals/test-shell.ts";
+import { explainRecord } from "./failed-records.ts";
 import { terminalProcesses } from "./smoke-terminals.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -39,7 +40,7 @@ export interface SmokeOptions {
   server?: { executable: string; args: string[]; version: string };
   /** The environment the server runs in. The current one when missing. */
   env?: NodeJS.ProcessEnv;
-  /** Where the server's log goes when the check fails. */
+  /** Where the server's log and its record go when the check fails. */
   report?: (text: string) => void;
   signals?: SignalSource;
   /** The folder the temporary folders are made in. The system's when missing. */
@@ -92,7 +93,8 @@ export async function addSmokeProject(
   passed or failed. A SIGINT or SIGTERM at any point stops the server, lets the check end, and
   removes the folders too; the run then resolves with 128 plus the signal's number. Otherwise it
   resolves with the check's exit code, or 1 when the server did not start or exited with a code
-  other than 0, in which case it reports the server's log.
+  other than 0, in which case it reports the server's log. When the check did not pass, it also
+  reports what the server's record says, and keeps the whole record.
 */
 export async function runSmoke(
   check: (folders: SmokeFolders, exited: Promise<unknown>) => Promise<number>,
@@ -118,6 +120,17 @@ export async function runSmoke(
   let exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | undefined;
   let terminals: ReturnType<typeof terminalProcesses> | undefined;
   let log = "";
+  let dataFolder: string | undefined;
+  let passed = false;
+  const started = Date.now();
+  const reportRecord = async () => {
+    const text =
+      dataFolder &&
+      (await explainRecord(dataFolder, { name: "smoke", from: started }).catch(
+        (error: unknown) => `The server's record cannot be read: ${String(error)}`,
+      ));
+    if (text) report(`${text}\n`);
+  };
   const fail = (reason: string) => {
     report(`${reason}\nThe server's log:\n${log}`);
     return 1;
@@ -129,6 +142,7 @@ export async function runSmoke(
   try {
     const dataDir = await mkdtemp(join(root, "ws-smoke-"));
     folders.push(dataDir);
+    dataFolder = dataDir;
     const userData = await mkdtemp(join(root, "whaleshark-smoke-"));
     folders.push(userData);
     const home = await mkdtemp(join(root, "ws-smoke-home-"));
@@ -218,6 +232,7 @@ export async function runSmoke(
     if (code !== 0) {
       return fail(`The server exited with ${code === null ? `signal ${signal}` : `code ${code}`}`);
     }
+    passed = result === 0;
     return result;
   } finally {
     if (running) {
@@ -225,6 +240,7 @@ export async function runSmoke(
       await exited;
     }
     await terminals?.stop();
+    if (!passed && !interrupted) await reportRecord();
     for (const folder of folders) await rm(folder, { recursive: true, force: true });
     for (const signal of stopSignals) signals.off(signal, onSignal);
   }

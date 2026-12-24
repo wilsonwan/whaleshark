@@ -175,6 +175,7 @@ export default defineConfig({
           name: "node",
           include: areaTests ?? [...testFilePatterns],
           exclude: [domTests],
+          setupFiles: ["apps/server/src/test-record-setup.ts"],
         },
       },
       {

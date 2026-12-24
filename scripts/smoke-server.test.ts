@@ -4,16 +4,31 @@ import { terminalProcesses } from "./smoke-terminals.ts";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, test, type TestContext } from "vite-plus/test";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, test, vi, type TestContext } from "vite-plus/test";
 import {
   isolatedEnvironment,
   removeIsolatedEnvironment,
   withTimeout,
 } from "../apps/server/src/test-support.ts";
-import { runSmoke, smokeProjectName, smokeSessionName, type SignalSource } from "./smoke-server.ts";
+import {
+  addSmokeProject,
+  runSmoke,
+  smokeProjectName,
+  smokeSessionName,
+  type SignalSource,
+} from "./smoke-server.ts";
 
-afterAll(removeIsolatedEnvironment);
+let records: string;
+beforeAll(() => {
+  records = mkdtempSync(join(tmpdir(), "ws-records-"));
+  vi.stubEnv("WHALESHARK_FAILED_RECORDS", records);
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(records, { recursive: true, force: true });
+  removeIsolatedEnvironment();
+});
 
 function smokeRun({ onTestFinished }: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "ws-"));
@@ -106,10 +121,20 @@ describe.concurrent("a smoke run", () => {
     expect(signals.listenerCount("SIGINT") + signals.listenerCount("SIGTERM")).toBe(0);
   }, 30_000);
 
-  test("passes on the check's failure, and still stops the server and removes the folders", async (context) => {
-    const { root, options } = smokeRun(context);
-    const code = await runSmoke(async () => 3, options);
+  test("passes on the check's failure with the server's record, and still stops the server and removes the folders", async (context) => {
+    const { root, reports, options } = smokeRun(context);
+    const code = await runSmoke(async ({ dataDir }) => {
+      await expect(addSmokeProject(dataDir, "/nowhere/at-all")).rejects.toThrow();
+      return 3;
+    }, options);
     expect(code).toBe(3);
+    const told = reports.join("");
+    expect(told).toMatch(
+      /^The server's record of it:\n {2}Failed:\n {4}once {2}call projects.add /,
+    );
+    const kept = /--data-dir (\S+)/.exec(told)![1]!;
+    expect(resolve(kept).startsWith(`${records}/smoke-`)).toBe(true);
+    expect(readdirSync(join(kept, "record"))).toContain("traces.jsonl");
     expect(readdirSync(root)).toEqual([]);
   }, 30_000);
 
