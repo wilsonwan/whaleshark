@@ -1,8 +1,9 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands/registry";
 import { readDesktop } from "../desktop/desktop";
-import { renderApp } from "../test/app";
+import { renderApp, toggleSidebar } from "../test/app";
 import { session } from "../test/sessions";
 import { allCapabilities, createAgentSource, deferred } from "../test/agents";
 import { createMockDictationSource } from "../dictation/mock-source";
@@ -67,10 +68,76 @@ function api(linux = true, canDownload = true, running = "1.0.0") {
 }
 afterEach(() => vi.restoreAllMocks());
 
-test("Later keeps the verified offer in About and hides repeat checks, across a reload, until a newer release", async () => {
+async function openAbout(user: UserEvent) {
+  await user.click(screen.getByRole("button", { name: /^Settings/ }));
+  await user.click(await screen.findByRole("button", { name: /^About/ }));
+  return within(await screen.findByRole("region", { name: "Updates" }));
+}
+
+test("the Settings button and the About entry say in words and with a dot when an update needs the person, and the sidebar holds no notice", async () => {
+  const { desktop, emit } = api();
+  const { user } = renderApp({ desktop });
+  const settings = await screen.findByRole("button", { name: "Settings, update ready" });
+  const mark = (element: HTMLElement) =>
+    element.querySelector("[data-mark]")?.getAttribute("data-mark");
+  expect(mark(settings)).toBe("accent");
+  expect(screen.queryByText("Version 1.0.1 is available.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Download and restart" })).toBeNull();
+  await user.click(settings);
+  const about = await screen.findByRole("button", { name: /^About ?, update ready$/ });
+  expect(mark(about)).toBe("accent");
+  expect(about.getAttribute("aria-current")).toBe("page");
+  emit({ kind: "failed", reason: "download" });
+  expect(about.textContent).toBe("About, update failed");
+  expect(mark(about)).toBe("error");
+  for (const quiet of [
+    {
+      kind: "checking",
+      version: undefined,
+      offerId: undefined,
+      result: undefined,
+      checked: undefined,
+    },
+    { kind: "waiting" },
+    { kind: "downloading", received: 1 },
+    { kind: "verifying" },
+    { kind: "ready" },
+    { kind: "idle", result: "current", version: undefined, offerId: undefined },
+  ] as Partial<UpdateState>[]) {
+    emit(quiet);
+    expect(about.textContent).toBe("About");
+    expect(mark(about)).toBeUndefined();
+    expect(mark(settings)).toBeUndefined();
+  }
+  emit({ kind: "available" });
+  expect(mark(about)).toBe("accent");
+  await user.click(await screen.findByRole("button", { name: "Later" }));
+  expect(mark(about)).toBeUndefined();
+  expect(screen.queryByRole("button", { name: "Later" })).toBeNull();
+  expect(screen.getByText("Version 1.0.1 is available.")).toBeTruthy();
+});
+
+test("an update is found, started and followed with the sidebar closed", async () => {
+  const { desktop, emit, raw } = api();
+  const { user } = renderApp({ desktop });
+  await screen.findByRole("button", { name: "Settings, update ready" });
+  act(() => toggleSidebar());
+  expect(screen.queryByRole("button", { name: /^Settings/ })).toBeNull();
+  await user.keyboard("{Control>}k{/Control}");
+  await screen.findByRole("option", { name: "Show all commands" });
+  await user.keyboard("download and restart");
+  await screen.findByRole("option", { name: "Download and restart" });
+  await user.keyboard("{Enter}");
+  expect(raw.download).toHaveBeenCalledExactlyOnceWith("1.0.1", 1);
+  emit({ kind: "downloading", received: 1048576 });
+  expect(await screen.findByText("Downloading 1.0.1… 1.0 MiB")).toBeTruthy();
+});
+
+test("Later keeps the verified offer in About and takes the mark away, across a reload, until a newer release", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const { desktop, emit, raw, off } = api();
   const first = renderApp({ desktop });
+  await openAbout(first.user);
   await screen.findByText("Version 1.0.1 is available.");
   expect(open).not.toHaveBeenCalled();
   button("What's new").focus();
@@ -86,7 +153,7 @@ test("Later keeps the verified offer in About and hides repeat checks, across a 
   const { user, unmount } = renderApp({ desktop });
   await waitFor(() => expect(commandById("update.download").available()).toBe(true));
   emit({ offerId: 2 });
-  expect(screen.queryByLabelText("Update")).toBeNull();
+  expect(button("Settings")).toBeTruthy();
   await user.keyboard("{Control>},{/Control}");
   await user.click(await screen.findByRole("button", { name: "About" }));
   const settings = within(await screen.findByRole("region", { name: "Updates" }));
@@ -100,16 +167,17 @@ test("Later keeps the verified offer in About and hides repeat checks, across a 
   expect(raw.download).toHaveBeenCalledWith("1.0.1", 2);
   await user.keyboard("{Escape}");
   emit({ version: "1.0.2", offerId: 3 });
-  expect(await screen.findByText("Version 1.0.2 is available.")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Settings, update ready" })).toBeTruthy();
   unmount();
   expect(off).toHaveBeenCalled();
   emit({ offerId: 4 });
   expect(commandById("update.check").available()).toBe(false);
 });
 
-test("the notice shows wait, progress with and without total, cancellation, retry and restart", async () => {
+test("About shows wait, progress with and without total, cancellation, retry and restart", async () => {
   const { desktop, emit, raw } = api();
-  renderApp({ desktop });
+  const { user } = renderApp({ desktop });
+  await openAbout(user);
   fireEvent.click(await screen.findByRole("button", { name: "Download and restart" }));
   expect(raw.download).toHaveBeenCalledWith("1.0.1", 1);
   emit({ kind: "waiting" });
@@ -126,7 +194,7 @@ test("the notice shows wait, progress with and without total, cancellation, retr
   fireEvent.click(button("Retry"));
   expect(raw.download).toHaveBeenLastCalledWith("1.0.1", 2);
   fireEvent.click(button("Later"));
-  expect(screen.queryByText(failures.checksum)).toBeNull();
+  expect(raw.later).toHaveBeenLastCalledWith("1.0.1", 2);
   emit({ kind: "failed", reason: "start", offerId: 2 });
   expect(screen.getByText(failures.start)).toBeTruthy();
   emit({ kind: "failed", reason: "checksum", offerId: 3 });
@@ -139,7 +207,7 @@ test("the notice shows wait, progress with and without total, cancellation, retr
 test("the keyboard palette retains the offer that was displayed when opened", async () => {
   const { desktop, emit, raw } = api();
   const { user } = renderApp({ desktop });
-  await screen.findByText("Version 1.0.1 is available.");
+  await screen.findByRole("button", { name: "Settings, update ready" });
   await user.keyboard("{Control>}k{/Control}");
   await screen.findByRole("option", { name: "Show all commands" });
   await user.keyboard("download and restart");
@@ -152,6 +220,7 @@ test("the keyboard palette retains the offer that was displayed when opened", as
 test("An unrecognised Windows install can only check and open the release", async () => {
   const { desktop, emit } = api(false, false);
   const { user } = renderApp({ desktop });
+  await openAbout(user);
   await screen.findByRole("button", { name: "What's new" });
   expect(screen.queryByText("Download and restart")).toBeNull();
   expect(commandById("update.download").available()).toBe(false);
@@ -163,9 +232,7 @@ test("An unrecognised Windows install can only check and open the release", asyn
     offerId: undefined,
     version: undefined,
   });
-  expect(screen.queryByLabelText("Update")).toBeNull();
-  await user.click(button("Settings"));
-  await user.click(await screen.findByRole("button", { name: "About" }));
+  expect(button("About")).toBeTruthy();
   expect(await screen.findByText(failures.unsigned)).toBeTruthy();
   emit({
     kind: "idle",
@@ -188,9 +255,10 @@ test.each([
   await waitFor(() => expect(raw.state).toHaveBeenCalled());
   for (const version of [nightly + "8", nightly + "9", nightly + "100", "0.0.2"]) {
     emit({ version });
-    expect(screen.queryByLabelText("Update")).toBeNull();
+    expect(button("Settings")).toBeTruthy();
   }
   emit({ version: nightly + "10", offerId: 2 });
+  await openAbout(user);
   await screen.findByText(`Version ${nightly}10 is available.`);
   await user.click(button("Download and restart"));
   expect(raw.download).toHaveBeenCalledExactlyOnceWith(nightly + "10", 2);
@@ -220,9 +288,10 @@ test("the reader drops malformed, stale and retired events and a late initial re
   const { desktop, emit, raw } = api();
   const initial = deferred<typeof available>();
   raw.state.mockImplementationOnce(() => initial.promise);
-  renderApp({ desktop });
+  const { user } = renderApp({ desktop });
   emit({ version: "999.999.999", offerId: Number.MAX_SAFE_INTEGER });
   await act(async () => initial.resolve(available));
+  await openAbout(user);
   for (const change of [
     { revision: 1 },
     { revision: NaN },

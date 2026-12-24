@@ -134,7 +134,6 @@ desktop/desktop.ts <- test/app.tsx
 desktop/desktop.ts <- test/connection-notice.tsx
 desktop/desktop.ts <- update/Updates.dom.test.tsx
 desktop/server.ts <- agents/Agents.tsx
-desktop/server.ts <- connection/NewerServerNotice.tsx
 desktop/server.ts <- connection/ServerSetup.dom.test.tsx
 desktop/server.ts <- connection/ServerSetup.tsx
 desktop/server.ts <- connection/check.test.ts
@@ -495,7 +494,6 @@ machines/context.tsx <- browser/Browser.tsx
 machines/context.tsx <- connection/ConnectionButton.tsx
 machines/context.tsx <- connection/ConnectionHelp.tsx
 machines/context.tsx <- connection/ConnectionNotice.tsx
-machines/context.tsx <- connection/NewerServerNotice.tsx
 machines/context.tsx <- connection/ServerSetup.tsx
 machines/context.tsx <- dictation/place.ts
 machines/context.tsx <- mcp/McpPage.tsx
@@ -524,7 +522,6 @@ machines/name.ts <- agent-line/AgentPicker.tsx
 machines/name.ts <- agents/Agents.tsx
 machines/name.ts <- composer/Composer.tsx
 machines/name.ts <- connection/ConnectionNotice.tsx
-machines/name.ts <- connection/NewerServerNotice.tsx
 machines/name.ts <- connection/ServerSetup.tsx
 machines/name.ts <- connection/check.ts
 machines/name.ts <- connection/status.ts
@@ -555,7 +552,6 @@ machines/setup-report.ts <- desktop/server.ts
 machines/several.ts <- palette/CommandPalette.tsx
 machines/several.ts <- settings/ProjectsPage.tsx
 machines/store.ts <- App.tsx
-machines/store.ts <- connection/NewerServerNotice.tsx
 machines/store.ts <- connection/check.test.ts
 machines/store.ts <- connection/check.ts
 machines/store.ts <- forge/Forge.dom.test.tsx
@@ -1002,12 +998,10 @@ timeline/tools.ts <- subagents/activity.ts
 timeline/use-feed.ts <- changes/ChangesView.tsx
 timeline/use-feed.ts <- subagents/SubagentsView.tsx
 update/Updates.tsx <- settings/AboutPage.tsx
-update/Updates.tsx <- shell/Shell.tsx
 update/current.ts <- commands/registry.ts
 update/current.ts <- composer/attachments.ts
 update/current.ts <- composer/dictate.ts
 update/current.ts <- composer/recording.ts
-update/current.ts <- connection/NewerServerNotice.tsx
 update/current.ts <- conversation/VoiceConversation.tsx
 update/current.ts <- help/HelpMenu.tsx
 update/current.ts <- palette/CommandPalette.tsx

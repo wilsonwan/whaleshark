@@ -6,7 +6,7 @@ import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge, type ForgeNavigation } from "../forge";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { AllCloneNotices } from "../projects";
-import { UpdateNotice } from "../update/Updates";
+import { observe, useWaitingUpdate } from "../update";
 import { TerminalPane } from "../terminals";
 import { WorktreeDialogs } from "../worktrees/SessionWorktree";
 import { PageProvider } from "../pages/PageProvider";
@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
-import { ConnectionButton, NewerServerNotice, useDesktop } from "../connection";
+import { ConnectionButton, useDesktop } from "../connection";
 import { Badge } from "../ui/Badge";
 import type { DesktopWindow } from "../desktop/desktop";
 import { FirstConnection } from "../machines/ConnectionDialog";
@@ -71,6 +71,7 @@ import { SessionMenu } from "../sessions/SessionMenu";
 import { cx, openInSidebar } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
+import { Marked } from "../ui/Mark";
 import { noteReturnedFocus } from "../ui/returned-focus";
 import { ResizeHandle } from "../ui/ResizeHandle";
 import { comingSoon } from "./coming-soon";
@@ -320,6 +321,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const newSession = commandById("session.new");
   const view = seenView(useHistory());
   const usage = view.kind === "usage";
+  const update = useWaitingUpdate();
   const search = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -372,14 +374,16 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       <div className="mx-2 flex max-h-72 shrink-0 flex-col gap-2 overflow-y-auto not-empty:mb-2">
         <AllCloneNotices />
       </div>
-      <NewerServerNotice />
-      <UpdateNotice />
       <JoinedNotice />
       <MetNotice />
       <div className="flex h-11 shrink-0 items-center gap-1 px-(--bar-inset)">
         <IconButton
-          label="Settings"
-          icon={<Settings />}
+          label={update ? `Settings, ${update.words}` : "Settings"}
+          icon={
+            <Marked tone={update?.tone}>
+              <Settings />
+            </Marked>
+          }
           shortcut={settings.shortcut}
           onClick={() => runCommand(settings)}
         />
@@ -477,7 +481,8 @@ export function Shell({
   const view = seenView(useHistory());
   const scope = useSource();
   const { machines, loaded } = useMachines();
-  const { instance, localServer } = useDesktop();
+  const { instance, localServer, update } = useDesktop();
+  useLayoutEffect(() => observe(update), [update]);
   const client = localServer === false && machines.length === 0;
   const toolsFit = toolsPaneFits(view);
   const tools = state.tools && toolsFit;

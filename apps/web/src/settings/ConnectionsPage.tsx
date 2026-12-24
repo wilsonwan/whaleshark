@@ -3,6 +3,7 @@ import {
   KeyHelp,
   LinuxHere,
   LinuxLifetime,
+  NewerServer,
   ServerSetup,
   SetupMessage,
   UpdateAll,
@@ -28,6 +29,7 @@ import { useEffect, useId, useState } from "react";
 import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { ExpiredSignIn } from "../github";
+import { openSettings } from "../shell";
 import { appVersionLabel } from "../help";
 import { sshAddress } from "../machines";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
@@ -261,6 +263,7 @@ function MachineRow({
           </p>
         ) : null}
         {refusal === "not-let-in" ? <KeyHelp state={state} name={row.name} /> : null}
+        <NewerServer id={row.id} onCheck={() => openSettings("about")} />
         {connected ? <ExpiredSignIn machine={row.id} name={inSentence(row.name)} /> : null}
         <div className="flex flex-col gap-1 text-small not-has-[p]:hidden">
           <UpdateState id={row.id} brief={!expanded} />

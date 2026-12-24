@@ -8,6 +8,7 @@ import {
 } from "../forge/navigation";
 import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
+import { waitingUpdate } from "../update";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files";
@@ -106,7 +107,7 @@ export const commands: readonly Command[] = [
     words: ["preferences", "options", "appearance"],
     shortcut: "Ctrl+,",
     available: always,
-    run: () => openSettings("general"),
+    run: () => openSettings(waitingUpdate() ? "about" : "general"),
   },
   {
     id: "settings.shortcuts",
@@ -171,7 +172,10 @@ export const commands: readonly Command[] = [
     id: "update.download",
     title: "Download and restart",
     available: () => !!downloadAction(),
-    run: () => downloadAction()?.(),
+    run: () => {
+      downloadAction()?.();
+      openSettings("about");
+    },
   },
   {
     id: "project.add",

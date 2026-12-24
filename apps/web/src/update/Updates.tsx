@@ -1,4 +1,3 @@
-import { useLayoutEffect } from "react";
 import { useDesktop } from "../connection";
 import { openHelp } from "../help/dialogs";
 import { openPage, releasePage, releases } from "../help/links";
@@ -7,8 +6,8 @@ import { SettingsGroup, SettingsRow } from "../settings/SettingsGroup";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
-import { canCheck, check, downloadAction, observe, useUpdate } from "./current";
-import { failures, type UpdateState } from "./desktop";
+import { canCheck, check, downloadAction, useUpdate } from "./current";
+import { type DesktopUpdate, failures, type UpdateState } from "./desktop";
 
 function mib(bytes: number) {
   return (bytes / 1048576).toFixed(1);
@@ -44,8 +43,7 @@ function status(state: UpdateState) {
   }
 }
 
-function Details({ state, later }: { state: UpdateState; later?: () => void }) {
-  const { update } = useDesktop();
+function Details({ state, update }: { state: UpdateState; update: DesktopUpdate }) {
   const download = downloadAction(state);
   const offered = state.result === "available" && canCheck(state);
   return (
@@ -62,27 +60,14 @@ function Details({ state, later }: { state: UpdateState; later?: () => void }) {
         {offered && (
           <Button onClick={() => openPage(releasePage(state.version!))}>What's new</Button>
         )}
-        {offered && later && <Button onClick={later}>Later</Button>}
+        {offered && !state.dismissed && (
+          <Button onClick={() => update.later(state.version!, state.offerId!)}>Later</Button>
+        )}
         {["waiting", "downloading", "verifying"].includes(state.kind) && (
-          <Button onClick={() => update?.cancel()}>Cancel</Button>
+          <Button onClick={() => update.cancel()}>Cancel</Button>
         )}
       </div>
     </>
-  );
-}
-
-export function UpdateNotice() {
-  const { update } = useDesktop();
-  useLayoutEffect(() => observe(update), [update]);
-  const state = useUpdate();
-  if (!state?.version || state.dismissed) return null;
-  return (
-    <section
-      aria-label="Update"
-      className="mx-2 mb-2 flex max-h-40 flex-col gap-2 overflow-auto rounded-card bg-fill p-3 text-small"
-    >
-      <Details state={state} later={() => update?.later(state.version!, state.offerId!)} />
-    </section>
   );
 }
 
@@ -132,7 +117,7 @@ export function UpdateSettings() {
                       : "The last update was interrupted."}
                   </p>
                 )}
-                <Details state={state} />
+                <Details state={state} update={update} />
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {state.version && <Badge variant="accent">{state.version}</Badge>}
