@@ -236,6 +236,7 @@ object SessionMethods {
     val archive = SessionMethod("sessions.archive") { Unit }
     val archived = SessionMethod("sessions.archived", ::readArchived)
     val get = SessionMethod("sessions.get", ::readSessions)
+    val search = SessionMethod("sessions.search", ::readFoundPlaces)
     val snooze = SessionMethod("sessions.snooze") { Unit }
     val markRead = SessionMethod("sessions.markRead") { Unit }
     val markUnread = SessionMethod("sessions.markUnread") { Unit }
@@ -395,6 +396,7 @@ object SessionMethods {
                 archive,
                 archived,
                 get,
+                search,
                 snooze,
                 markRead,
                 markUnread,

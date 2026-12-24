@@ -70,6 +70,7 @@ import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
 import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.restorePage
+import io.github.wilsonwan.whaleshark.protocol.searchConversations as searchCall
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
@@ -229,6 +230,11 @@ class SessionActions(
     suspend fun archived(connection: Connected, before: ArchivePlace?, query: String?) =
         withContext(dispatcher) {
             client.call(archivedSessions(before, query), writeOn = connection)
+        }
+
+    suspend fun searchConversations(connection: Connected, query: String) =
+        withContext(dispatcher) {
+            client.call(searchCall(query), writeOn = connection)
         }
 
     suspend fun get(connection: Connected, ids: List<String>) =

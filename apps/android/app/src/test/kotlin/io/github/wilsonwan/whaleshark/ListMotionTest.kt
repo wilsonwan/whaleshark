@@ -70,7 +70,7 @@ class ListMotionTest : ShellFixture() {
                         rememberHomeView(),
                         null,
                         HomeActions(
-                            { _, _ -> },
+                            { _, _, _ -> },
                             {},
                             {},
                             {},

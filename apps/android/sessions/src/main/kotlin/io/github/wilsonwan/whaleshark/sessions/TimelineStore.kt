@@ -31,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -506,6 +507,26 @@ internal constructor(
                 }
             page?.start()
         }
+
+    /**
+     * Reads older items until the one at [seq] is there, and says whether it is. It stops when a
+     * page cannot be read, and leaves that problem to the person.
+     */
+    suspend fun loadTo(seq: Long): Boolean {
+        if (snapshot.value.let { it.detached && (it.items.lastOrNull()?.seq ?: 0) < seq })
+            returnToLatest()
+        while (true) {
+            val state = snapshot.first {
+                !it.loadingOlder && it.cursor != null && (it.current || it.detached)
+            }
+            val first = state.items.firstOrNull()?.seq ?: return false
+            if (first <= seq) return true
+            if (!state.older) return false
+            loadOlder()
+            val next = snapshot.first { !it.loadingOlder }
+            if (next.problem != null || next.items.firstOrNull()?.seq == first) return false
+        }
+    }
 
     suspend fun returnToLatest() =
         withContext(owner.dispatcher) {

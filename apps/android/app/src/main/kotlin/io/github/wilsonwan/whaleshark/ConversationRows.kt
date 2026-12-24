@@ -35,6 +35,19 @@ internal data class ConversationRow(
 internal val ConversationRow.isAnswer
     get() = part == RowPart.ITEM && item.content is ItemContent.Agent
 
+private fun ConversationRow.holds(id: String) =
+    item.id == id ||
+        steps.any { it.id == id } ||
+        markdown?.revisions.orEmpty().any { (part) -> part == id }
+
+/** Where the item stands in the conversation, or what comes last before it. -1 without either. */
+internal fun List<ConversationRow>.indexOf(id: String, seq: Long): Int {
+    val written = indexOfFirst {
+        (it.part == RowPart.ITEM || it.part == RowPart.STEPS) && it.holds(id)
+    }
+    return if (written >= 0) written else indexOfLast { it.item.seq <= seq }
+}
+
 private fun stepsKey(id: String) = "steps-$id"
 
 private fun subagentsKey(id: String) = "subagents-$id"

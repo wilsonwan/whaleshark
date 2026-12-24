@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -61,6 +62,24 @@ class TimelineStoreTest {
         machine.emit(change(63, 64))
         settle()
         assertEquals(1L, store.view.appended)
+    }
+
+    @Test
+    fun loadsOlderPagesUntilAnItemIsThere() = runTest {
+        val machine = fake(rows = (1..200).map { row(it) })
+        val store = testActions(machine).open("s")
+        val reached = async { store.loadTo(60) }
+        settle()
+        assertTrue(reached.await())
+        assertEquals(51L, store.view.items.first().seq)
+        val pages = machine.calls("timeline.fetch")
+        assertTrue(store.loadTo(100))
+        assertEquals(pages, machine.calls("timeline.fetch"))
+        machine.failNext("timeline.fetch", "busy", "busy")
+        val failed = async { store.loadTo(1) }
+        settle()
+        assertFalse(failed.await())
+        assertEquals(TimelineRetry.PAGE, store.view.problem?.retry)
     }
 
     private fun writing(rev: Int, text: String) =

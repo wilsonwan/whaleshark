@@ -9,7 +9,7 @@ data class ArchivedPage(val epoch: String, val sessions: List<Entity>, val next:
 
 data class FetchedSessions(val epoch: String, val sessions: List<Entity>, val missing: List<String>)
 
-private fun Fields.sessions(max: Int) =
+internal fun Fields.sessions(max: Int) =
     list("sessions", max = max) {
         if (it.string("kind") != "session") invalid(it.at("kind"), "expected session")
         Entity(
