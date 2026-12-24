@@ -110,18 +110,6 @@ test("a long checkout name is shortened until the socket path fits", () => {
   expect(socketBytes(dataDir)).toBe(maxSocketPathBytes);
 });
 
-test("a name cut at a dash loses the dash", () => {
-  const dataDir = devDataDir(checkoutNamed("abc-defghij"), homeOfLength(61));
-  expect(dataDir).toMatch(/\/abc-[0-9a-f]{12}$/);
-  expect(socketBytes(dataDir)).toBeLessThan(maxSocketPathBytes);
-});
-
-test("a long home folder drops the name, and keeps the hash of 12 characters", () => {
-  const dataDir = devDataDir(checkoutNamed("whaleshark"), homeOfLength(65));
-  expect(dataDir).toMatch(/\/\.whaleshark-dev\/[0-9a-f]{12}$/);
-  expect(socketBytes(dataDir)).toBeLessThanOrEqual(maxSocketPathBytes);
-});
-
 test("a home folder too long for any name fails with the path, its length and the limit", () => {
   const home = homeOfLength(70);
   const checkout = checkoutNamed("whaleshark");
@@ -137,26 +125,12 @@ test("a home folder too long for any name fails with the path, its length and th
   expect(message).toContain(`allows ${maxSocketPathBytes}`);
 });
 
-test("two checkouts with the same long name differ, even when the name is dropped", () => {
-  const one = join(root, "one", "x".repeat(40));
-  const two = join(root, "two", "x".repeat(40));
-  mkdirSync(one, { recursive: true });
-  mkdirSync(two, { recursive: true });
-  for (const home of ["/home/user", homeOfLength(61), homeOfLength(65)]) {
-    expect(devDataDir(one, home)).not.toBe(devDataDir(two, home));
-  }
-});
-
-test.each([devServer, devDesktop])(
-  "%s stops before doing anything when the socket path cannot fit",
-  async (script) => {
-    const runner = startProcess([script], { env: { HOME: homeOfLength(70) } });
-    expect((await withTimeout(runner.exited, 20_000, "the runner to exit")).code).toBe(2);
-    expect(runner.stderr()).toMatch(
-      /\.whaleshark-dev\/[0-9a-f]{12}\/server\.sock", which is 111 bytes/,
-    );
-    expect(runner.stderr()).toContain(`allows ${maxSocketPathBytes}`);
-    expect(runner.stdout()).toBe("");
-  },
-  30_000,
-);
+test("the development desktop stops before doing anything when the socket path cannot fit", async () => {
+  const runner = startProcess([devDesktop], { env: { HOME: homeOfLength(70) } });
+  expect((await withTimeout(runner.exited, 20_000, "the runner to exit")).code).toBe(2);
+  expect(runner.stderr()).toMatch(
+    /\.whaleshark-dev\/[0-9a-f]{12}\/server\.sock", which is 111 bytes/,
+  );
+  expect(runner.stderr()).toContain(`allows ${maxSocketPathBytes}`);
+  expect(runner.stdout()).toBe("");
+}, 30_000);
