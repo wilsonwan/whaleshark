@@ -36,11 +36,18 @@ private const val HUB_TEXT = 140
 private const val AN_AUTOMATION = "An automation"
 private const val GUEST_LINK = "guest-link"
 
+/** Not the id of any machine. A change belongs to all computers that tell it. */
+private const val ALL_COMPUTERS = "computers"
+
+/** Computers that tell the same within this long are named in one notice. */
+private const val SAME_CHANGE = 10 * 60_000L
+private const val DAY = 24 * 60 * 60_000L
+
 private val SessionNotice.channel
     get() =
         when {
             subject.automation -> AUTOMATIONS
-            subject.guest -> GUESTS
+            subject.spoken -> GUESTS
             cause == "needs-you" -> "needs-you"
             else -> "turns"
         }
@@ -77,6 +84,20 @@ private fun subject(read: (String) -> String?): NoticeSubject? =
 private fun SessionNotice.guestTitle(hidden: Boolean) =
     title.takeUnless { hidden }
         ?: if (cause == GUEST_LINK) "A guest link was made" else "Guest links were switched on"
+
+/** What a notice about a change says while app lock hides what it is about. */
+private fun SessionNotice.changeTitle(hidden: Boolean) =
+    title.takeUnless { hidden }
+        ?: when (cause) {
+            "device-let-in" -> "A device was let in"
+            "hub-changed" -> "The hub was changed"
+            "mcp-shared" -> "An MCP server was shared"
+            else -> "Something changed"
+        }
+
+private fun where(computers: List<String>) =
+    if (computers.size > 3) "${computers[0]} and ${computers.size - 1} more"
+    else computers.joinToString()
 
 internal class Opening(val target: NoticeDestination?)
 
@@ -139,6 +160,8 @@ internal class Notices(
         val subText: String?,
         val ending: String? = null,
         val hub: FromHub? = null,
+        /** Those that told of the same change. */
+        val computers: List<String> = emptyList(),
     ) {
         var actions: NoticeAnswers? = null
 
@@ -158,13 +181,17 @@ internal class Notices(
 
     init {
         fun channel(id: String, name: String, importance: Int) {
-            if (manager.getNotificationChannel(id) == null)
+            if (manager.getNotificationChannel(id)?.name?.toString() != name)
                 manager.createNotificationChannel(NotificationChannel(id, name, importance))
         }
         channel("needs-you", "Needs you", NotificationManager.IMPORTANCE_HIGH)
         channel("turns", "Finished turns", NotificationManager.IMPORTANCE_DEFAULT)
         channel(AUTOMATIONS, "Failed automations", NotificationManager.IMPORTANCE_DEFAULT)
-        channel(GUESTS, "Guest links", NotificationManager.IMPORTANCE_DEFAULT)
+        channel(
+            GUESTS,
+            "Guest links and changes on your computers",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        )
         channel(BACKGROUND, "Background connection", NotificationManager.IMPORTANCE_LOW)
         channel(HUB, "Connection to the hub", NotificationManager.IMPORTANCE_LOW)
         channel(READING, "Read aloud", NotificationManager.IMPORTANCE_LOW)
@@ -205,6 +232,7 @@ internal class Notices(
                     extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
                     extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
                     hub = extras.getString("hub")?.let { FromHub(it, 0, null) },
+                    computers = extras.getStringArray("computers").orEmpty().toList(),
                 )
             children.getValue(key).listed = true
             if (notice.cause == "needs-you" && children.getValue(key).epoch.isNotEmpty())
@@ -330,7 +358,9 @@ internal class Notices(
 
     fun retain(machines: Set<String>) {
         for (id in stopped - machines) connected(id)
-        remove { key, child -> key.machine !in machines && key.machine != child.hub?.computer }
+        remove { key, child ->
+            !key.subject.change && key.machine !in machines && key.machine != child.hub?.computer
+        }
     }
 
     fun reconcile(machine: String, directory: DirectorySnapshot) {
@@ -435,6 +465,38 @@ internal class Notices(
         put(target, child, silent)
     }
 
+    /**
+     * Each computer tells by itself that it let a device in, and one quiet notice names them all.
+     * Every other change comes here once.
+     */
+    fun showChange(n: SessionNotice, computer: String) {
+        if (!allowed || blocked(n)) return
+        val key = NoticeDestination(ALL_COMPUTERS, n.subject)
+        val at = elapsed()
+        val before = lettingIn[n.subject]?.takeIf { at - it < SAME_CHANGE }
+        val old = children[key]?.takeIf { before != null && posted(key, it) }
+        if (before != null && old == null) return
+        if (n.cause == "device-let-in") lettingIn[n.subject] = at
+        val computers = (old?.computers.orEmpty() + computer.take(100)).distinct()
+        val title = noticeText(n.changeTitle(hidden()))
+        val names = noticeText(where(computers)).takeUnless { n.cause == "hub-changed" }
+        val text = n.text?.takeIf { !hidden() && asks() }?.let { noticeText(it, HUB_TEXT) }
+        val child =
+            Child(
+                n,
+                "$title · ${text ?: names ?: n.words()}",
+                old?.token ?: UUID.randomUUID().toString(),
+                "",
+                title,
+                names.takeIf { text != null },
+                text ?: names,
+                computers = computers,
+            )
+        put(key, child, silent = true)
+    }
+
+    private val lettingIn = mutableMapOf<NoticeSubject, Long>()
+
     /** This phone has a connection to [computer] now, so its notices belong to that one. */
     fun belong(computer: String, connection: String) {
         for ((key, child) in children.toMap()) if (key.machine == computer) {
@@ -461,6 +523,7 @@ internal class Notices(
                     child.title,
                     child.subText,
                     hub = child.hub,
+                    computers = child.computers,
                 )
             child.actions?.cancel()
             children[key] = plain
@@ -628,11 +691,13 @@ internal class Notices(
                 putString("token", token)
                 putString("line", child.line)
                 putString("hub", child.hub?.computer)
+                putStringArray("computers", child.computers.toTypedArray())
             }
         val publicText =
             when {
                 n.subject.automation -> "An automation failed"
                 n.subject.guest -> n.guestTitle(hidden = true)
+                n.subject.change -> n.changeTitle(hidden = true)
                 needs -> "A session needs you"
                 else -> "A session " + n.cause
             }
@@ -650,7 +715,8 @@ internal class Notices(
                         )
                     actions.forEach { addAction(it) }
                 }
-                .setContentIntent(tap(key))
+                .setContentIntent(tap(key.takeUnless { it.subject.change }))
+                .apply { if (n.subject.change) setTimeoutAfter(DAY) }
                 .setAutoCancel(true)
                 .setDeleteIntent(delete(token))
                 .setGroup(GROUP)

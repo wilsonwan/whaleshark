@@ -13,6 +13,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { Transfers } from "../connection.ts";
+import { deviceLetIn, type ChangeNotice } from "../notifications/changes.ts";
 import { osReason } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
@@ -65,6 +66,7 @@ export interface PhonesOptions {
   ssh?: Ssh;
   user?: string;
   keysStep?: AuthorizedKeysOptions["step"];
+  notify: (notice: ChangeNotice) => void;
 }
 
 export class Phones {
@@ -296,7 +298,7 @@ export class Phones {
     return { state: "waiting" };
   }
 
-  answer({ pairing: number, letIn }: ParsedParams<"phones.answer">, call: Peer): void {
+  answer({ pairing: number, letIn, by }: ParsedParams<"phones.answer">, call: Peer): void {
     const pairing = this.#owned(number, call);
     if (!pairing?.asked || pairing.letIn)
       throw new MethodError(errorCode.requestClosed, "The phone is no longer waiting.");
@@ -304,7 +306,7 @@ export class Phones {
     const { key, name } = pairing.asked;
     let id: string;
     try {
-      id = this.#add(key, name, "replace");
+      id = this.#add(key, name, "replace", by);
     } catch (error) {
       if (!(error instanceof KeysFileError)) throw error;
       this.#answerPhone(pairing, "failed");
@@ -319,9 +321,9 @@ export class Phones {
   }
 
   /** Lets a device in that a person answered on another device, which is connected here. */
-  letIn({ key, name }: ParsedParams<"phones.letIn">): Result<"phones.letIn"> {
+  letIn({ key, name, by }: ParsedParams<"phones.letIn">): Result<"phones.letIn"> {
     try {
-      const id = this.#add(Buffer.from(key, "base64"), phoneName(name), "keep");
+      const id = this.#add(Buffer.from(key, "base64"), phoneName(name), "keep", by);
       this.#changed();
       return { state: "let-in", id };
     } catch (error) {
@@ -330,7 +332,7 @@ export class Phones {
     }
   }
 
-  #add(key: Buffer, name: string, existing: "keep" | "replace"): string {
+  #add(key: Buffer, name: string, existing: "keep" | "replace", by: string | undefined): string {
     const encoded = encodedKey(key);
     const phones = this.#keys.read().own.filter(({ kind }) => kind === "phone");
     const before = phones.filter((phone) => phone.key === encoded);
@@ -347,6 +349,7 @@ export class Phones {
     for (const phone of before) this.#notes.delete(phone.id);
     this.#notes.set(id, { name, addedAt: this.#options.clock.now(), lastConnectedAt: null });
     this.#options.log(`Let a device in, ${id}`);
+    this.#options.notify(deviceLetIn(key.toString("base64"), name, by));
     return id;
   }
 

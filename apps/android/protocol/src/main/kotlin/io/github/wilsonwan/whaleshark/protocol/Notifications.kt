@@ -8,10 +8,14 @@ data class NoticeRequest(val id: String, val kind: String)
 /** Servers send notices about guest links only to an app that announces this. */
 const val GUEST_NOTICES = "guest-notices"
 
+/** Servers send notices about what changed on them only to an app that announces this. */
+const val CHANGE_NOTICES = "change-notices"
+
 enum class NoticeAbout {
     SESSION,
     AUTOMATION,
     GUEST,
+    CHANGE,
 }
 
 /** What a notice is about, and the id of it. */
@@ -22,6 +26,14 @@ data class NoticeSubject(val id: String, val about: NoticeAbout = NoticeAbout.SE
     /** A link that lets a guest watch a session, or the switch of all of them. */
     val guest
         get() = about == NoticeAbout.GUEST
+
+    /** Something that changed on the computers. Each one that tells of the same has the same id. */
+    val change
+        get() = about == NoticeAbout.CHANGE
+
+    /** Whether its notices have words of their own, and nothing that happens later ends them. */
+    val spoken
+        get() = guest || change
 }
 
 data class SessionNotice(
@@ -30,9 +42,11 @@ data class SessionNotice(
     val cause: String,
     val request: NoticeRequest?,
     val at: Long,
-    /** The words of a notice about guests, one visible line each. Null for every other. */
+    /** The words of a notice about guests or a change, one visible line each. Else null. */
     val title: String? = null,
     val text: String? = null,
+    /** The app in which the person did it, as [SettingStamp.by] begins, or null. */
+    val by: String? = null,
 ) {
     constructor(
         id: String,
@@ -48,9 +62,18 @@ data class SentNotification(val epoch: String, val notification: SessionNotice)
 data class StandingNotifications(val epoch: String, val notifications: List<SessionNotice>)
 
 private val guestId = Regex("[A-Za-z0-9_-]{1,40}")
+private val changeId = Regex("[A-Za-z0-9_-]{1,64}")
+private val appId = Regex("[0-9a-f]{12}")
 private const val MAX_TITLE_LENGTH = 200
 private const val MAX_LINE_LENGTH = 160
 private val causePattern = Regex("[a-z]+(?:-[a-z]+)*")
+
+/** The change that a device was let in, by its public [key] in base64. */
+fun deviceChange(key: String) =
+    NoticeSubject(
+        "device-" + key.replace('+', '-').replace('/', '_').trimEnd('='),
+        NoticeAbout.CHANGE,
+    )
 
 internal fun Fields.noticeId() =
     string("id").also {
@@ -62,6 +85,11 @@ internal fun Fields.subject(): NoticeSubject {
         presentIf("session", false)
         presentIf("schedule", false)
         return NoticeSubject(matching("guest", guestId), NoticeAbout.GUEST)
+    }
+    if ("change" in json) {
+        presentIf("session", false)
+        presentIf("schedule", false)
+        return NoticeSubject(matching("change", changeId), NoticeAbout.CHANGE)
     }
     if ("schedule" !in json) return NoticeSubject(text("session", Limits.MAX_ENTITY_ID_LENGTH))
     presentIf("session", false)
@@ -87,8 +115,9 @@ internal fun readNotice(f: Fields): SessionNotice {
         cause,
         request,
         f.count("at"),
-        if (subject.guest && "title" in f.json) f.plainName("title", MAX_TITLE_LENGTH) else null,
-        if (subject.guest && "text" in f.json) f.plainName("text", MAX_LINE_LENGTH) else null,
+        if (subject.spoken && "title" in f.json) f.plainName("title", MAX_TITLE_LENGTH) else null,
+        if (subject.spoken && "text" in f.json) f.plainName("text", MAX_LINE_LENGTH) else null,
+        if ("by" in f.json) f.matching("by", appId) else null,
     )
 }
 

@@ -69,6 +69,10 @@ class SharedSettings(
     /** The computers to say of that their own settings differed. */
     val met: StateFlow<List<Met>> = meetings.met
 
+    /** What this app says of itself when the person changes something in it. */
+    val app
+        get() = kept.device
+
     val computers = ComputerList(kept) { switch.value }
 
     private val exchange =

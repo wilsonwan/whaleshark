@@ -37,6 +37,7 @@ describe("compatibility", () => {
       "guests",
       "guest-notices",
       "guest-loans",
+      "change-notices",
     ]);
   });
 
@@ -70,6 +71,7 @@ describe("compatibility", () => {
       "guests",
       "guest-notices",
       "guest-loans",
+      "change-notices",
     ]);
   });
 
@@ -122,6 +124,7 @@ describe("compatibility", () => {
       "guests",
       "guest-notices",
       "guest-loans",
+      "change-notices",
     ]);
   });
 

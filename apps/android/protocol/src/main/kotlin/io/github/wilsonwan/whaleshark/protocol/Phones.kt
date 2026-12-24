@@ -118,13 +118,14 @@ object Phones {
             }
         }
 
-    /** Lets the device that has [key] in, after the person said so on this phone. */
-    fun letIn(key: String, name: String): SessionCall<LetIn> =
+    /** Lets the device that has [key] in, after the person said so in this app, which is [by]. */
+    fun letIn(key: String, name: String, by: String): SessionCall<LetIn> =
         SessionCall(
             letIn,
             buildJsonObject {
                 put("key", key)
                 put("name", name)
+                put("by", by)
             },
         )
 }

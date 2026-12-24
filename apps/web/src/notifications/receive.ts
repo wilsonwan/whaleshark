@@ -5,8 +5,11 @@ type Sent = Extract<KnownEvent, { name: "notifications.sent" }>["data"];
 type Listener = (notification: Notification, first: boolean) => void;
 
 /** The field that names what a notification is about. */
-export const noticeField = ({ session, schedule }: Notification) =>
-  session !== undefined ? "session" : schedule !== undefined ? "schedule" : "guest";
+export const noticeField = ({ session, schedule, guest }: Notification) => {
+  if (session !== undefined) return "session";
+  if (schedule !== undefined) return "schedule";
+  return guest !== undefined ? "guest" : "change";
+};
 
 /** What a notification is about: its session's id, or another id marked as what it is of. */
 export function subjectOf(item: Notification): string {

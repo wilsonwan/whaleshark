@@ -1,4 +1,9 @@
-import { guestNoticesFeature, type EventData, type Notification } from "@whaleshark/protocol";
+import {
+  changeNoticesFeature,
+  guestNoticesFeature,
+  type EventData,
+  type Notification,
+} from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import type { Handlers } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -11,9 +16,10 @@ const automationFeature = "automation-notifications";
 /** Whether a client with these features knows what the notification is about. */
 const readsWith =
   (features: readonly string[] = []) =>
-  ({ schedule, guest }: Notification) =>
+  ({ schedule, guest, change }: Notification) =>
     (schedule === undefined || features.includes(automationFeature)) &&
-    (guest === undefined || features.includes(guestNoticesFeature));
+    (guest === undefined || features.includes(guestNoticesFeature)) &&
+    (change === undefined || features.includes(changeNoticesFeature));
 
 export function notificationHandlers(
   directory: Directory,
@@ -22,7 +28,7 @@ export function notificationHandlers(
   made: (notification: Notification) => void = () => {},
 ): {
   handlers: Pick<Handlers, "notifications.subscribe">;
-  guest: ReturnType<typeof observeNotifications>["guest"];
+  say: ReturnType<typeof observeNotifications>["say"];
 } {
   const listeners = new Set<Listener>();
   const sender: NotificationSender = {
@@ -34,7 +40,7 @@ export function notificationHandlers(
   };
   const observed = observeNotifications(directory, clock, sender, log);
   return {
-    guest: (notice) => observed.guest(notice),
+    say: (notice) => observed.say(notice),
     handlers: {
       "notifications.subscribe": (_, call) => {
         const reads = readsWith(call.features);

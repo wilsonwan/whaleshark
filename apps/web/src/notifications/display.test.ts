@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 import * as paths from "../git/paths";
-import { automationLines, display, guestLines, lines } from "./display";
+import { automationLines, changeLines, display, guestLines, lines } from "./display";
 import { notificationChoices } from "./settings";
 
 const defaults = notificationChoices();
@@ -112,4 +112,13 @@ test("a notice about guests says who can see what, as plain text", () => {
     body: "For a day, for “Kite” · Test machine",
   });
   expect(guestLines({ ...notice, text: undefined }, undefined).body).toBe("");
+});
+
+test("a change names two computers more, or says how many", () => {
+  const notice = { id: "n", change: "mcp-1", cause: "mcp-shared", request: null, at: 0 };
+  const body = (...machines: string[]) =>
+    changeLines({ ...notice, title: "Shared" }, machines).body;
+  expect(body("Attic")).toBe("Attic");
+  expect(body("Attic", "Kiln", "Lamp")).toBe("Attic, Kiln, Lamp");
+  expect(body("Attic", "Kiln", "Lamp", "Shelf")).toBe("Attic and 3 more");
 });

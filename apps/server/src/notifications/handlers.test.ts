@@ -44,3 +44,19 @@ test("only a client that announced automation notifications gets them", () => {
   expect(subscriber(subscribe, []).reply.notifications).toEqual([]);
   expect(subscriber(subscribe, ["automation-notifications"]).reply.notifications).toHaveLength(1);
 });
+
+test("only a client that announced notices of changes gets them, for a day", () => {
+  const directory = new Directory("epoch");
+  const clock = new TestClock();
+  const { handlers, say } = notificationHandlers(directory, clock, () => undefined);
+  const subscribe = handlers["notifications.subscribe"];
+  const older = subscriber(subscribe, ["guest-notices"]);
+  const newer = subscriber(subscribe, ["change-notices"]);
+  const notice = { change: "device-1", cause: "device-let-in", title: "Pixel was let in" };
+  say(notice);
+  expect(older.events).toEqual([]);
+  expect(newer.events).toMatchObject([{ notification: { ...notice, request: null } }]);
+  expect(subscriber(subscribe, ["change-notices"]).reply.notifications).toHaveLength(1);
+  clock.advance(24 * 60 * 60_000 + 1);
+  expect(subscriber(subscribe, ["change-notices"]).reply.notifications).toEqual([]);
+});

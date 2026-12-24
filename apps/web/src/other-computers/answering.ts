@@ -7,6 +7,7 @@ import {
   type AccessRequest,
   type HostKey,
 } from "@whaleshark/protocol";
+import { ownKept } from "../saved-settings";
 import type { Link, Links } from "./links";
 
 /** The most devices that show at once. Others wait until one of these is answered. */
@@ -222,7 +223,11 @@ export function createAnswering({
     const { key, name } = card.opening;
     const answers = await Promise.all(
       card.covers.map(async (id, index) => {
-        const result = await linkTo(id)?.request("phones.letIn", { key, name });
+        const result = await linkTo(id)?.request("phones.letIn", {
+          key,
+          name,
+          by: ownKept.app(),
+        });
         return {
           id,
           name: card.computers[index]!,

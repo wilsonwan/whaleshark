@@ -6,8 +6,11 @@ import {
   type Notification,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
+import type { GuestNotice } from "../guests/own-copy.ts";
+import { subjectOf } from "../hub/notice.ts";
 import { quote } from "../log.ts";
 import type { SessionClock } from "../timeline.ts";
+import type { ChangeNotice } from "./changes.ts";
 import { notificationFor, scheduleNotificationFor } from "./rules.ts";
 
 export interface NotificationSender {
@@ -16,12 +19,12 @@ export interface NotificationSender {
 
 const sessionKey = (id: string) => "session " + id;
 const scheduleKey = (id: string) => "schedule " + id;
-/** A notification about guests stands for so long, as nothing that happens later ends it. */
-const guestStandsMs = 24 * 60 * 60_000;
+/** A notification with its own words stands for so long, as nothing that happens later ends it. */
+const spokenStandsMs = 24 * 60 * 60_000;
 
 /**
   Watches the directory for changes that make or end a notification. The snapshot it returns holds
-  the notifications still standing that `reads` takes, and `guest` makes one about guests.
+  the notifications still standing that `reads` takes, and `say` makes one that has its own words.
 */
 export function observeNotifications(
   directory: Directory,
@@ -82,16 +85,16 @@ export function observeNotifications(
 
   return {
     snapshot(reads: (notification: Notification) => boolean) {
-      const oldest = clock.now() - guestStandsMs;
-      for (const [key, { guest, at }] of standing)
-        if (guest !== undefined && at < oldest) standing.delete(key);
+      const oldest = clock.now() - spokenStandsMs;
+      for (const [key, { session, schedule, at }] of standing)
+        if ((session ?? schedule) === undefined && at < oldest) standing.delete(key);
       return { epoch: directory.epoch, notifications: [...standing.values()].filter(reads) };
     },
-    guest(notice: Pick<Notification, "guest" | "cause" | "title" | "text">) {
+    say(notice: GuestNotice | ChangeNotice) {
       make(
-        `guest ${notice.guest}`,
-        "guests",
-        { id: randomUUID(), ...notice, request: null, at: clock.now() },
+        subjectOf(notice),
+        "guest" in notice ? "guests" : "a change",
+        { id: randomUUID(), at: clock.now(), ...notice, request: null },
         "none",
       );
     },

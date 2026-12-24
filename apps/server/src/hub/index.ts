@@ -1,18 +1,25 @@
+import { hostname } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  computerSettingName,
   errorCode,
+  listedComputerSchema,
   savedSettings,
   serverIdSchema,
   type ForwardRequest,
   type HubState,
   type MachineIcon,
+  type McpServer,
   type Notification,
+  type Params,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import type { HubForGuests } from "../guests/index.ts";
 import type { GuestNotice } from "../guests/own-copy.ts";
 import { MethodError } from "../method-error.ts";
 import type { Handlers } from "../methods.ts";
+import { hubChanged, mcpShared, type ChangeNotice } from "../notifications/changes.ts";
+import { computerName } from "../phones/code.ts";
 import type { PhonesOptions } from "../phones/phones.ts";
 import type { SavedSettings } from "../saved-settings/index.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -56,13 +63,14 @@ export interface HubOptions {
   dataDir: string;
   uid: number;
   directory: Directory;
-  saved: Pick<SavedSettings, "value" | "onKept">;
+  saved: Pick<SavedSettings, "kept" | "value" | "onKept">;
   clock: SessionClock;
   log: (line: string) => void;
   shown: () => { icon: MachineIcon | undefined };
   displayName: () => string | undefined;
   automationName: (id: string) => string | undefined;
   account: Pick<PhonesOptions, "home" | "program" | "ssh" | "user"> | undefined;
+  notify: (notice: ChangeNotice) => void;
   inWsl?: boolean;
   deliver?: typeof deliver;
 }
@@ -137,6 +145,7 @@ export class Hub {
       this.#use();
       this.#changed();
       this.#guests?.hubChanged();
+      this.#tellOfHub();
     });
   }
 
@@ -316,6 +325,30 @@ export class Hub {
     return serverIdSchema.safeParse(this.#options.saved.value(setting)).data ?? null;
   }
 
+  /** Tells of the hub that an app brought. The words fit on every device. */
+  #tellOfHub(): void {
+    const { saved, clock, notify } = this.#options;
+    const stamp = saved.kept(setting)?.stamp;
+    const name = this.#hub === null ? undefined : this.#nameOf(this.#hub);
+    const notice = stamp && hubChanged(stamp, name, clock.now());
+    if (notice) notify(notice);
+  }
+
+  #nameOf(computer: string): string | null {
+    const { id, saved, displayName } = this.#options;
+    if (computer === id) return computerName(hostname(), displayName());
+    const listed = listedComputerSchema.safeParse(saved.value(computerSettingName(computer)));
+    return listed.data?.name ?? null;
+  }
+
+  #tellOfMcp(
+    server: McpServer,
+    { computers, by }: Pick<Params<"hub.mcpShare">, "computers" | "by">,
+  ) {
+    if (computers?.length !== 0)
+      this.#options.notify(mcpShared(server, computers && computers.length, by));
+  }
+
   #use(): void {
     this.#hub = this.#chosen();
     const isHub = this.#hub === this.#options.id;
@@ -373,9 +406,14 @@ export class Hub {
       this.#keeper.remove(params);
       return {};
     },
-    "hub.mcpAdd": (params) => ({ server: this.#changeMcp((shares) => shares.add(params)) }),
+    "hub.mcpAdd": (params) => {
+      const server = this.#changeMcp((shares) => shares.add(params));
+      this.#tellOfMcp(server, params);
+      return { server };
+    },
     "hub.mcpShare": (params) => {
-      this.#changeMcp((shares) => shares.share(params));
+      const shared = this.#changeMcp((shares) => shares.share(params));
+      if (shared) this.#tellOfMcp(shared, params);
       return {};
     },
     "hub.mcpKeep": ({ server }) => {

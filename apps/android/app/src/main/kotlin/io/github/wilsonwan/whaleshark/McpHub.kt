@@ -180,7 +180,11 @@ internal class Changes(private val scope: CoroutineScope) {
  * Changes the MCP servers that run on the hub. A place is the id of a server, the id of a computer
  * for [dismiss], or [ADD] or [HAND_OVER] for the page that is open.
  */
-internal class HubMcpBook(private val computers: HubComputers, scope: CoroutineScope) {
+internal class HubMcpBook(
+    private val computers: HubComputers,
+    scope: CoroutineScope,
+    private val app: () -> String,
+) {
     val changes = Changes(scope)
 
     private fun change(server: String, computer: String, call: SessionCall<Unit>) =
@@ -190,12 +194,12 @@ internal class HubMcpBook(private val computers: HubComputers, scope: CoroutineS
         change(what.server, place.computer.computer, HubMcp.leaveOut(what, out))
 
     fun share(place: McpHub, server: String, with: List<String>?) =
-        change(server, place.hub.computer, HubMcp.share(server, with))
+        change(server, place.hub.computer, HubMcp.share(server, with, app()))
 
     /** Lets others use an own server of the hub for the first time. */
     fun handOver(place: McpHub, server: String, with: List<String>?, done: () -> Unit) =
         changes.run(HAND_OVER, { _: Unit -> done() }) {
-            computers.changeMcp(place.hub.computer, HubMcp.share(server, with))
+            computers.changeMcp(place.hub.computer, HubMcp.share(server, with, app()))
         }
 
     fun keep(place: McpHub, server: String) =
@@ -221,7 +225,7 @@ internal class HubMcpBook(private val computers: HubComputers, scope: CoroutineS
     ) =
         changes.run(ADD, done) {
             val given = definition.copy(enabled = true)
-            computers.changeMcp(place.hub.computer, HubMcp.add(given, with))
+            computers.changeMcp(place.hub.computer, HubMcp.add(given, with, app()))
         }
 
     /**
@@ -236,7 +240,7 @@ internal class HubMcpBook(private val computers: HubComputers, scope: CoroutineS
     ) =
         changes.run(HAND_OVER, done) {
             val given = McpDefinition(name, enabled = true, server.transport)
-            val call = HubMcp.add(given, with, moved = true)
+            val call = HubMcp.add(given, with, app(), moved = true)
             val added = computers.changeMcp(place.hub.computer, call)
             if (added is SessionResult.Success) {
                 val move = HubMcp.move(server.id, added.value.id)

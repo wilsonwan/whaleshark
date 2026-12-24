@@ -22,6 +22,10 @@ class SeenNoticesTest {
         val later = choice(storage).first.seen
         assertTrue(later.has(LAMP, NoticeSubject("s", NoticeAbout.GUEST), "4"))
         assertFalse(later.has(LAMP, session, "4"))
+        val hub = NoticeSubject("hub", NoticeAbout.CHANGE)
+        assertFalse(later.hasFromAny(hub, "5"))
+        later.saw(KILN, hub, "5")
+        assertTrue(choice(storage).first.seen.hasFromAny(hub, "5"))
         assertTrue(later.has(LAMP, session, "1") && later.has(LAMP, session, "2"))
         assertFalse(later.has(LAMP, session, "3"))
         assertTrue(later.has(LAMP, NoticeSubject("s", NoticeAbout.AUTOMATION), "3"))

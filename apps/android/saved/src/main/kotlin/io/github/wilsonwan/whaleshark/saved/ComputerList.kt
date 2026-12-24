@@ -17,6 +17,10 @@ private const val MAX_HIDDEN = 256
  * it travels as they do. A computer that was forgotten is null there.
  */
 class ComputerList internal constructor(private val kept: Kept, private val isOn: () -> Boolean) {
+    /** What this app says of itself when the person changes something in it. */
+    val app
+        get() = kept.device
+
     private val shown = MutableStateFlow(emptyList<ListedComputer>())
 
     /** The computers a person sees, by name. Empty while this device shares nothing. */

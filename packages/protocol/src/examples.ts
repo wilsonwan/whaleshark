@@ -343,6 +343,7 @@ const phoneExamples = {
     params: [
       { pairing: 1, letIn: true },
       { pairing: 1, letIn: false },
+      { pairing: 1, letIn: true, by: "0123456789ab" },
     ],
     result: [{}],
   },
@@ -361,7 +362,10 @@ const phoneExamples = {
     result: [{}],
   },
   "phones.letIn": {
-    params: [{ key: phonePublicKey, name: "Pixel 11" }],
+    params: [
+      { key: phonePublicKey, name: "Pixel 11" },
+      { key: phonePublicKey, name: "Pixel 11", by: "0123456789ab" },
+    ],
     result: [
       { state: "let-in", id: phoneId },
       { state: "failed", message: "/home/sam/.ssh/authorized_keys is read-only." },
@@ -561,6 +565,16 @@ const hubNotices = [
     title: "A guest link was made for Ada",
     text: "For “Fix the login page”, for a day",
   },
+  {
+    id: "hub-0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    change: "hub",
+    cause: "hub-changed",
+    request: null,
+    at: 1765451280000,
+    by: "0123456789ab",
+    title: "Attic is your hub now",
+    text: "Your computers hand their notices to it",
+  },
 ];
 const guestLink = {
   id: "Zr0bT5yXv2Lk9Wd3",
@@ -741,15 +755,15 @@ const hubExamples = {
   },
   "hub.mcpAdd": {
     params: [
-      { ...docs, computers: null },
-      { ...notes, computers: [lampId], moved: true },
+      { ...docs, computers: null, by: "0123456789ab" },
+      { ...notes, computers: [lampId], moved: true, by: "0123456789ab" },
     ],
     result: [{ server: savedDocs }],
   },
   "hub.mcpShare": {
     params: [
-      { server: "d1", computers: null },
-      { server: "n1", computers: [lampId] },
+      { server: "d1", computers: null, by: "0123456789ab" },
+      { server: "n1", computers: [lampId], by: "0123456789ab" },
     ],
     result: [{}],
   },
@@ -779,8 +793,8 @@ const hubExamples = {
   "hub.follow": {
     params: [{}, { after: { epoch: hubEpoch, seq: 2 } }],
     result: [
-      { epoch: hubEpoch, seq: 4, notices: hubKept },
-      { epoch: hubEpoch, seq: 4, notices: hubKept.slice(2) },
+      { epoch: hubEpoch, seq: 5, notices: hubKept },
+      { epoch: hubEpoch, seq: 5, notices: hubKept.slice(2) },
     ],
   },
 };
@@ -1040,6 +1054,15 @@ const notificationsSent = [
     request: null,
     at: 1765451200000,
     title: "Guest links were switched on",
+  },
+  {
+    id: "1e5d2c0f-8a3b-4d4c-8e9f-6b7c8d9e0f1a",
+    change: "device-AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+    cause: "device-let-in",
+    request: null,
+    at: 1765451260000,
+    by: "0123456789ab",
+    title: "Pixel 11 was let in",
   },
 ].map((notification) => ({ epoch, notification }));
 

@@ -143,6 +143,9 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     lowest: () => lowestStamp(by()),
     firstMet: () => firstMetStamp(by()),
 
+    /** What this app says of itself when the person changes something in it. */
+    app: deviceId,
+
     isOwn: (stamp: SettingStamp) => stamp.by.startsWith(deviceId() + "-"),
 
     /** Whether the value was chosen on this device, as far as that is known. */

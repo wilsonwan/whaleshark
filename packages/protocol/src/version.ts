@@ -2,6 +2,7 @@ import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
 import { guestLoansFeature, guestNoticesFeature, guestsFeature } from "./guests.ts";
+import { changeNoticesFeature } from "./notifications.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
@@ -53,6 +54,7 @@ export const supportedFeatures: readonly string[] = [
   guestsFeature,
   guestNoticesFeature,
   guestLoansFeature,
+  changeNoticesFeature,
 ];
 
 /**
@@ -108,6 +110,8 @@ export const androidAppName = "whaleshark-android";
  * notification that names neither a session nor an automation.
  * `guest-loans`: it lends its sessions to its hub with `guests.lend`, and as the hub it lets guests
  * watch what other computers lend.
+ * `change-notices`: it also notifies when a device was let in, the hub was changed or an MCP server
+ * was shared through the hub, with a notification that names the change.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -148,6 +152,7 @@ export const serverFeatures: readonly string[] = [
   guestsFeature,
   guestNoticesFeature,
   guestLoansFeature,
+  changeNoticesFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

@@ -22,12 +22,23 @@ class NotificationsTest {
         )
         assertEquals(events.map(::readSentNotification), received)
         assertEquals(
-            listOf("needs-you", "finished", "failed", "future-cause", "guests-on"),
+            listOf(
+                "needs-you",
+                "finished",
+                "failed",
+                "future-cause",
+                "guests-on",
+                "device-let-in",
+            ),
             received.map { it.notification.cause },
         )
-        val guest = received.last().notification
+        val (guest, device) = received.takeLast(2).map { it.notification }
         assertEquals(NoticeSubject("switch", NoticeAbout.GUEST), guest.subject)
         assertEquals("Guest links were switched on", guest.title)
+        assertEquals(deviceChange("AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="), device.subject)
+        assertEquals("device-_-8", deviceChange("/+8=").id)
+        assertEquals("Pixel 11 was let in", device.title)
+        assertEquals("0123456789ab", device.by)
         assertEquals(request.str("id"), received.first().notification.request?.id)
     }
 

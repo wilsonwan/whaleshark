@@ -8,6 +8,7 @@ import {
   type ListedComputer,
 } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
+import { ownKept } from "../saved-settings";
 import { createAnswering, maxCards, maxExchanges } from "./answering";
 import type { Link } from "./links";
 import { listed, testLinks } from "./test-links";
@@ -93,7 +94,7 @@ test("shows the number both ends get, and lets the key in at each computer it is
   await answering.answer(shown.id, true);
   const { key } = pixel.opening;
   expect(of("phones.letIn")).toEqual([
-    { machine: "Kiln", method: "phones.letIn", params: { key, name: "Pixel" } },
+    { machine: "Kiln", method: "phones.letIn", params: { key, name: "Pixel", by: ownKept.app() } },
   ]);
   expect(of("access.answer").map(({ params }) => params)).toEqual([
     {

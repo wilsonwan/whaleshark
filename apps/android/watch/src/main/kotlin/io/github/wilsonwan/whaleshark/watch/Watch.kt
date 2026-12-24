@@ -13,7 +13,8 @@ operator fun DirectorySnapshot.contains(subject: NoticeSubject) =
     when (subject.about) {
         NoticeAbout.SESSION -> session(subject.id) != null
         NoticeAbout.AUTOMATION -> schedule(subject.id) != null
-        NoticeAbout.GUEST -> true
+        NoticeAbout.GUEST,
+        NoticeAbout.CHANGE -> true
     }
 
 fun watched(snapshot: DirectorySnapshot, wall: Long): Set<String> = buildSet {
@@ -130,7 +131,8 @@ fun SessionNotice.matches(directory: DirectorySnapshot): Boolean =
         NoticeAbout.SESSION -> matches(directory.sessionData(subject.id))
         NoticeAbout.AUTOMATION ->
             cause == AUTOMATION_FAILED && directory.schedule(subject.id).failed()
-        NoticeAbout.GUEST -> true
+        NoticeAbout.GUEST,
+        NoticeAbout.CHANGE -> true
     }
 
 /** Whether the last run failed. One that starts now does not take that back until it ends. */
@@ -153,6 +155,7 @@ internal fun SessionNotice.matches(row: EntityData.Session?): Boolean {
 
 fun SessionNotice.words() =
     if (subject.guest) "Guest links"
+    else if (subject.change) "On your computers"
     else
         when (cause) {
             "finished" -> "Finished"

@@ -134,3 +134,38 @@ test("after a restart no old notification survives or precedes the next finish",
   ]);
   await stop(restarted);
 }, 30000);
+
+test("every client hears that another hub was chosen, with the app that chose it", async () => {
+  const server = await runServer();
+  const chooser = await connect();
+  const other = await connect();
+  for (const client of [chooser, other]) await subscribe(client);
+  const stamp = { at: Date.now(), count: 0, by: "00000000000a-1" };
+  await chooser.client.call("savedSettings.put", {
+    settings: [{ name: "hub.computer", value: null, stamp }],
+  });
+  await chooser.client.call("savedSettings.put", {
+    settings: [
+      {
+        name: "hub.computer",
+        value: "11111111-0000-4000-8000-000000000000",
+        stamp: { ...stamp, count: 1 },
+      },
+    ],
+  });
+  await other.waitForEvent(
+    (event) => event.name === "notifications.sent" && event.data.notification.change === "hub",
+    15000,
+  );
+  expect(sent(other)).toMatchObject([
+    {
+      notification: {
+        cause: "hub-changed",
+        title: "Another computer is your hub now",
+        by: "00000000000a",
+      },
+    },
+  ]);
+  expect((await subscribe(other)).notifications).toHaveLength(1);
+  await stop(server);
+});

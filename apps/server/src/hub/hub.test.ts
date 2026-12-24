@@ -21,6 +21,7 @@ import {
   type HubNotice,
   type HubState,
   type KeptHubNotice,
+  type Notification,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { Directory, type EntityChange } from "../directory.ts";
@@ -60,10 +61,14 @@ function computer(
     ssh = takesAll,
     db = memoryDatabase(),
     clock = new TestClock(),
+    tellsOfChanges = false,
     ...more
-  }: { ssh?: Partial<Ssh>; db?: ReturnType<typeof memoryDatabase>; clock?: TestClock } & Partial<
-    Pick<HubOptions, "account" | "inWsl">
-  > = {},
+  }: {
+    ssh?: Partial<Ssh>;
+    db?: ReturnType<typeof memoryDatabase>;
+    clock?: TestClock;
+    tellsOfChanges?: boolean;
+  } & Partial<Pick<HubOptions, "account" | "inWsl">> = {},
   before?: { chosen: string | null; name: string },
 ) {
   const name = before?.name ?? id.slice(0, 1);
@@ -71,6 +76,8 @@ function computer(
   const dataDir = join(root, name, "data");
   for (const folder of [home, dataDir]) mkdirSync(folder, { recursive: true });
   let chosen = before?.chosen ?? null;
+  let stamp = { at: clock.now(), count: 0, by: "00000000000a-1" };
+  const others = new Map<string, unknown>();
   let kept = () => {};
   const sent: HubNotice[][] = [];
   const answers: Delivery[] = [];
@@ -84,7 +91,13 @@ function computer(
     directory,
     clock,
     log: (line) => log.push(line),
-    saved: { value: () => chosen, onKept: (_name, listener) => void (kept = listener) },
+    saved: {
+      kept: (name) => ({ name, value: chosen, stamp }),
+      value: (name) => (name === "hub.computer" ? chosen : others.get(name)),
+      onKept: (name, listener) => {
+        if (name === "hub.computer") kept = listener;
+      },
+    },
     shown: () => ({ icon: "laptop" }),
     displayName: () => "Kiln",
     automationName: () => "Nightly checks",
@@ -94,6 +107,7 @@ function computer(
       program: () => ({ node: "/node", entry: "/main.js", dataDir }),
       ssh: ssh as Ssh,
     },
+    notify: (notice) => notifications.say(notice),
     inWsl: false,
     deliver: async (_folder, _way, notices) => {
       sent.push([...notices]);
@@ -101,11 +115,18 @@ function computer(
     },
     ...more,
   });
-  notificationHandlers(
+  const told: Notification[] = [];
+  const notifications = notificationHandlers(
     directory,
     clock,
     () => {},
-    (notice) => hub.made(notice),
+    (notice) => {
+      if (notice.change !== undefined) {
+        told.push(notice);
+        if (!tellsOfChanges) return;
+      }
+      hub.made(notice);
+    },
   );
   const keysPath = join(home, ".ssh/authorized_keys");
   return {
@@ -118,7 +139,10 @@ function computer(
     log,
     dataDir,
     keysPath,
-    choose(next: string | null) {
+    told,
+    others,
+    choose(next: string | null, of = { at: clock.now(), count: 0, by: "00000000000a-1" }) {
+      stamp = of;
       chosen = next;
       kept();
     },
@@ -139,7 +163,7 @@ function computer(
       } as unknown as EntityChange),
     restart: () => {
       void hub.stop();
-      return computer(id, { ssh, db, clock, ...more }, { chosen, name });
+      return computer(id, { ssh, db, clock, tellsOfChanges, ...more }, { chosen, name });
     },
   };
 }
@@ -423,6 +447,75 @@ test("another computer tells of a link to what it lent, once and in the words of
   expect(phone.notices()).toEqual([
     { seq: 1, computer: lampId, notice: { id, at, guest, cause, request, ...words } },
   ]);
+});
+
+test("another computer tells which hub it learned of, and says nothing of shared MCP servers", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  const phone = client(kiln.hub);
+  phone.call("hub.follow", {});
+  const { session: _session, ...about } = notice(1);
+  const told = {
+    ...about,
+    change: "hub",
+    cause: "hub-changed",
+    request: null,
+    title: "Kiln is your hub now",
+    by: "00000000000a",
+  };
+  phone.call("hub.take", {
+    member: lines[0],
+    notices: [told, { ...told, id: "n2", change: "mcp-1", cause: "mcp-shared" }],
+  });
+  expect(phone.notices()).toMatchObject([{ computer: lampId, notice: told }]);
+});
+
+test("every computer that learns of another hub tells the same, with the app that chose it", async () => {
+  const kiln = computer(hubId, { tellsOfChanges: true });
+  const lamp = computer(lampId, { tellsOfChanges: true });
+  lamp.others.set(`computer.${hubId}`, {
+    id: hubId,
+    name: "Attic",
+    user: "sam",
+    addresses: [],
+    hostKeys: [],
+  });
+  const stamp = { at: kiln.clock.now(), count: 0, by: "00000000000b-2" };
+  kiln.choose(hubId, stamp);
+  lamp.clock.advance(60_000);
+  lamp.choose(hubId, stamp);
+  expect(kiln.told).toMatchObject([
+    { change: "hub", cause: "hub-changed", title: "Kiln is your hub now", by: "00000000000b" },
+  ]);
+  expect(lamp.told).toEqual([{ ...kiln.told[0], title: "Attic is your hub now" }]);
+  await pass(kiln);
+  const phone = client(kiln.hub);
+  expect(phone.call("hub.follow", {})).toMatchObject({
+    notices: [],
+  });
+  kiln.hub.start();
+  await pass(kiln);
+  expect(phone.notices()).toMatchObject([
+    { computer: hubId, notice: { id: kiln.told[0]!.id, by: "00000000000b" } },
+  ]);
+  lamp.choose(null);
+  expect(lamp.told[1]).toMatchObject({ change: "hub", title: "The hub was turned off" });
+  expect(lamp.told[1]!.id).not.toBe(lamp.told[0]!.id);
+});
+
+test("a computer that learns of the hub a day later, or of the same one again, tells nothing", () => {
+  const lamp = computer(lampId);
+  const stamp = { at: lamp.clock.now(), count: 0, by: "00000000000a-1" };
+  lamp.clock.advance(24 * 60 * 60_000 + 1);
+  lamp.choose(hubId, stamp);
+  lamp.choose(hubId);
+  expect(lamp.told).toEqual([]);
+});
+
+test("a hub whose name nobody knows here is another computer", () => {
+  const lamp = computer(lampId);
+  lamp.choose(hubId, { at: lamp.clock.now(), count: 0, by: "server-1" });
+  expect(lamp.told).toMatchObject([{ title: "Another computer is your hub now" }]);
+  expect(lamp.told[0]!.by).toBeUndefined();
 });
 
 test("the sender is the line, whatever a notice says", async () => {

@@ -71,6 +71,11 @@ If the step shows a command in place of **Sign in**, run that in a terminal, the
 Whaleshark can tell you when an agent asks something, finishes or fails. Press **Send a test** to see
 whether your system shows it.
 
+Your devices also tell each other what changed on your computers: when a device was let in, another
+computer became [the hub](hub.md), an MCP server was shared through the hub, or guest links were
+switched on. That is one quiet notice, with the names of the computers. The app in which you did it
+yourself shows none.
+
 ## 7. Project
 
 A project is a folder that agents work in, on the computer with the server.

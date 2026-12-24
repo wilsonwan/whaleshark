@@ -637,7 +637,7 @@ export class Guests {
       this.#followers.add(follower);
       return this.#state;
     },
-    "guests.switch": ({ on }) => {
+    "guests.switch": ({ on, by }) => {
       if (on) {
         const closed = this.#closed();
         if (closed) throw new MethodError(errorCode.notAllowed, closed);
@@ -649,6 +649,7 @@ export class Guests {
           cause: "guests-on",
           title: "Guest links were switched on",
           text: "Sessions on this computer can now be shared with guests",
+          by,
         });
       } else if (this.#store.active) {
         this.#switchOff();

@@ -114,14 +114,21 @@ object HubMcp {
 
     /**
      * Adds a server that runs on the hub, for the other [computers] too, or for all of them when
-     * that is null. [moved] says that it comes from the list of another computer.
+     * that is null. The person does it in this app, which is [by]. [moved] says that it comes from
+     * the list of another computer.
      */
-    fun add(definition: McpDefinition, computers: List<String>?, moved: Boolean = false) =
+    fun add(
+        definition: McpDefinition,
+        computers: List<String>?,
+        by: String,
+        moved: Boolean = false,
+    ) =
         SessionCall(
             add,
             buildJsonObject {
                 definition(definition)
                 computers(computers)
+                put("by", by)
                 if (moved) put("moved", true)
             },
         )
@@ -132,10 +139,11 @@ object HubMcp {
     private fun known(id: String) = id.also { require(mcpId.matches(it)) }
 
     /** Lets other computers use a server of the hub's own list, or changes which ones may. */
-    fun share(server: String, computers: List<String>?) =
+    fun share(server: String, computers: List<String>?, by: String) =
         call("hub.mcpShare") {
             put("server", known(server))
             computers(computers)
+            put("by", by)
         }
 
     /** Makes a server the hub's own again. */

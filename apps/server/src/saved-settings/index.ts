@@ -43,9 +43,13 @@ export class SavedSettings {
     );
   }
 
-  /** The value kept under exactly this name, or undefined. */
+  /** What is kept under exactly this name, or undefined. */
+  kept(name: string): SavedSetting | undefined {
+    return this.#keeper.list().find((setting) => setting.name === name);
+  }
+
   value(name: string): unknown {
-    return this.#keeper.list().find((setting) => setting.name === name)?.value;
+    return this.kept(name)?.value;
   }
 
   /** Calls the listener after an app brought a change of the setting with exactly this name. */

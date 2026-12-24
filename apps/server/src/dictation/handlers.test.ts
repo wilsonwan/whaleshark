@@ -63,6 +63,7 @@ describe("the dictation methods", () => {
         "guests",
         "guest-notices",
         "guest-loans",
+        "change-notices",
       ],
     });
   });

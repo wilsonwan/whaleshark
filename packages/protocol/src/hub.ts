@@ -53,7 +53,7 @@ export const maxHubBatch = 50;
 export const hubNoticeLifetimeMs = 24 * 60 * 60_000;
 export const maxHubTitleLength = maxNoticeTitleLength;
 
-const { id, cause, request, at } = notificationSchema.shape;
+const { id, cause, request, at, by } = notificationSchema.shape;
 const about = { id, ...noticeAbout };
 
 /** A notification with the words to show it by, for a device that is not connected to its computer. */
@@ -62,6 +62,7 @@ const standingNoticeSchema = z.object({
   cause,
   request,
   at,
+  by,
   /** The title of the session or of the notice itself, or the name of the automation. */
   title: plainNameSchema(maxHubTitleLength).optional(),
   project: plainNameSchema(maxProjectNameLength).optional(),
@@ -274,12 +275,16 @@ export const hubMethods = {
    * from the list of another computer, and an address that means that computer itself is refused.
    */
   "hub.mcpAdd": {
-    params: mcpDefinitionSchema.extend({ computers: allowedSchema, moved: z.boolean().optional() }),
+    params: mcpDefinitionSchema.extend({
+      computers: allowedSchema,
+      moved: z.boolean().optional(),
+      by,
+    }),
     result: z.object({ server: mcpServerSchema }),
   },
   /** Lets the other computers use a server of the hub's own list, or changes which ones may. */
   "hub.mcpShare": {
-    params: z.object({ server: mcpIdSchema, computers: allowedSchema }),
+    params: z.object({ server: mcpIdSchema, computers: allowedSchema, by }),
     result: z.object({}),
   },
   /** Leaves a server of the hub out on this computer, or takes it in again. */

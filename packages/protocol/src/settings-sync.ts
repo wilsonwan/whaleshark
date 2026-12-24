@@ -18,6 +18,13 @@ export const settingStampSchema = z.object({
 });
 export type SettingStamp = z.output<typeof settingStampSchema>;
 
+/** The app of a person on one device. The stamps of the settings that it changes begin with it. */
+export const appIdSchema = z.string().regex(/^[0-9a-f]{12}$/);
+
+/** The app that made a change, or undefined when a server made it. */
+export const appOfStamp = ({ by }: Pick<SettingStamp, "by">): string | undefined =>
+  appIdSchema.safeParse(by.split("-", 1)[0]).data;
+
 /**
  * The furthest a stamp may be ahead of the clock that reads it. It is longer than the 14 hours that
  * a clock set to the wrong time zone can be off.
