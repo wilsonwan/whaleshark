@@ -280,6 +280,46 @@ test("trusted toolbar keeps the committed address through edits, shortcuts and o
   expect(request).toHaveBeenCalledWith(cmd("dismiss"));
 });
 
+test("the address stays when its page does not load, and Reload opens it again", async () => {
+  let emit!: (event: unknown) => void;
+  const request = vi.fn(async (args: { action: string }) =>
+    args.action === "list" ? snapshot : args.action === "load",
+  );
+  const { user } = await start({
+    request,
+    onChange: () => {},
+    onView(fn: typeof emit) {
+      emit = fn;
+    },
+  });
+  const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Browser address" });
+  const view = { ...target, view: 1, title: "", address: "", back: false, forward: false };
+  await user.type(field, "localhost:4567{Enter}");
+  act(() => emit({ ...view, load: 1, state: "loading" }));
+  expect(field.value).toBe("localhost:4567");
+  expect(button("Reload").disabled).toBe(true);
+  act(() => emit({ ...view, load: 2, state: "failed" }));
+  expect(field.value).toBe("localhost:4567");
+  const load = { ...target, action: "load", connection: 1, text: "localhost:4567" };
+  request.mockClear();
+  await user.click(button("Reload"));
+  expect(request).toHaveBeenCalledWith(load);
+  request.mockClear();
+  field.focus();
+  await user.keyboard("{F5}");
+  expect(request).toHaveBeenCalledWith(load);
+
+  const address = "http://127.0.0.1:4567/later";
+  act(() => emit({ ...view, load: 3, state: "loaded", address }));
+  act(() => emit({ ...view, load: 4, state: "failed" }));
+  expect(field.value).toBe(address);
+  act(() => emit({ ...view, load: 5, state: "loaded", address }));
+  await user.click(button("Close browser"));
+  act(() => emit({ ...view, load: 6, state: "empty" }));
+  expect(field.value).toBe("");
+  expect(button("Reload").disabled).toBe(true);
+});
+
 test("view updates are scoped and bounded and hidden views cannot dispatch commands", async () => {
   let emit!: (event: unknown) => void;
   const request = vi.fn(async () => undefined);

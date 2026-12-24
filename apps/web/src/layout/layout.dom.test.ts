@@ -43,7 +43,7 @@ describe("stored layout", () => {
     writeSavedSetting("tools.width", toolsWidth);
     writeSavedSetting("bottom.height", bottomHeight);
     initLayout();
-    expect(getLayout().state).toEqual(layout);
+    expect(getLayout().state).toEqual({ ...layout, sidebarOver: false });
   });
 
   test("uses the defaults when nothing or a value that is not valid is stored", () => {
@@ -120,5 +120,17 @@ describe("stored layout", () => {
     setWindowSize(1440);
     expect(shown()).toBe(true);
     expect(getLayout().window).toEqual({ width: 1440, height: 900 });
+  });
+
+  test("a sidebar opened over a small window does not open again the next time it is small", () => {
+    initLayout();
+    const shown = () => sidebarShown(getLayout().state, getLayout().window);
+    setWindowSize(480);
+    toggleSidebar();
+    expect(shown()).toBe(true);
+    expect(stored()).toMatchObject({ sidebar: true });
+    setWindowSize(1440);
+    setWindowSize(480);
+    expect(shown()).toBe(false);
   });
 });

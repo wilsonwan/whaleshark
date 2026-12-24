@@ -17,6 +17,7 @@ import {
   type DictationSource,
   type MachineDictation,
 } from "../dictation/source";
+import { TryDictation } from "../dictation";
 import { inSentence } from "../machines/name";
 import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
@@ -92,13 +93,16 @@ function ConnectionDictation({
         ) : null}
       </div>
       {dictation.status === "available" ? (
-        <DictationControls
-          key={machineId}
-          state={dictation.state}
-          source={source}
-          machine={machine}
-          places={places}
-        />
+        <>
+          <TryDictation key={`trial ${machineId}`} />
+          <DictationControls
+            key={machineId}
+            state={dictation.state}
+            source={source}
+            machine={machine}
+            places={places}
+          />
+        </>
       ) : (
         <>
           {places.machines.length > 1 && (
