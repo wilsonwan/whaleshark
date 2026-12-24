@@ -38,8 +38,8 @@ describe("folders.list params", () => {
 describe("projects.rename params", () => {
   const rename = (name: unknown) => projectsRenameParamsSchema.safeParse({ id, name });
 
-  test("the name is trimmed", () => {
-    expect(rename("  Payments  ")).toEqual({ success: true, data: { id, name: "Payments" } });
+  test.each(["Payments", "a"])("the name %j is trimmed", (name) => {
+    expect(rename(`  ${name}  `)).toEqual({ success: true, data: { id, name } });
   });
 
   test.each([
