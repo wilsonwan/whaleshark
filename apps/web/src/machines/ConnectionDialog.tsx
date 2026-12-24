@@ -8,6 +8,7 @@ import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
 import { Field } from "./Field";
+import { noteAdded } from "./added";
 import { checkDraft, type EntryDraft, type FieldErrors } from "./fields";
 import { useMachines, useMachinesStore } from "./context";
 import type { EntryField, MachineSummary } from "./interface";
@@ -79,6 +80,7 @@ export function ConnectionDialog({
     );
     setSaving(false);
     if (result.ok) {
+      if (!machine) noteAdded(result.id, inline);
       onClose();
     } else if (result.field) {
       setRefused({ [result.field]: result.message });

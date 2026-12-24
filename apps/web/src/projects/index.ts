@@ -12,6 +12,7 @@ export { gitFolderRowClass, GitFolderRows, inWindowsNote, inWindowsTitle } from 
 export { useGitFolderSearch, type GitFolderGroup } from "./git-folder-search";
 export { AllCloneNotices, CloneFollower, CloneNotices } from "./Clones";
 export { resetFollowedClones } from "./followed-clones";
+export { FoldersToAdd } from "./FoldersToAdd";
 export { FolderDialog } from "./FolderDialog";
 export { projectLetter } from "./letter";
 export { ProjectIcon } from "./ProjectIcon";

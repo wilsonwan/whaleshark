@@ -1,3 +1,3 @@
 export { GettingStarted } from "./GettingStarted";
 export { useLinuxSetupGate, useStartGate } from "./gate";
-export { finishGettingStarted, openGettingStarted } from "./progress";
+export { finishGettingStarted, gettingStartedDone, openGettingStarted } from "./progress";

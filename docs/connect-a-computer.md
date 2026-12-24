@@ -82,6 +82,9 @@ password of the Linux computer. Nothing shows while you type.
    **Trust and connect**.
 5. If the server is not there yet, the app installs it by itself. The row says which step it is at. You
    can go on working meanwhile, or press **Cancel**.
+6. When the computer is ready, a page says so. It shows the agents there, each ready or with a button to
+   install it or to sign in, and folders that you can add as projects: those of your other computers, and
+   those where agents worked before. You need not choose anything. Press **Done**.
 
 If the install fails, the row says why. Press **Try again** when that is solved.
 

@@ -1,6 +1,6 @@
 import type { ListedComputer } from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop";
-import type { DesktopMachines, MachineSummary } from "../machines";
+import { noteAdded, type DesktopMachines, type MachineSummary } from "../machines";
 import { createAnswering, type AnsweringOptions } from "./answering";
 import { connectTo, type Connecting } from "./asking";
 import type { ComputerList } from "./list";
@@ -74,6 +74,7 @@ export function createOtherComputers({
         joined(machine, { id }) {
           anew.add(machine);
           list.show(id);
+          if (computers.length === 1) noteAdded(machine);
         },
       }),
     close() {
