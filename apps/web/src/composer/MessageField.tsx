@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
-import { matchKey, maxMessageLength, type GitTarget } from "@whaleshark/protocol";
-import { AtSign, BookBookmark, Paperclip, Plus, SquareSlash } from "lucide-react";
+import { matchKey, maxMessageLength, skillsFeature, type GitTarget } from "@whaleshark/protocol";
+import { AtSign, BookBookmark, Paperclip, Plus, WandSparkles } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -10,7 +10,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useSource, useSourceState, type AgentCapabilities } from "../sessions";
+import {
+  hasFeature,
+  useConnection,
+  useSource,
+  useSourceState,
+  type AgentCapabilities,
+} from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
 import { Revealed } from "../ui/Revealed";
@@ -80,12 +86,15 @@ export function MessageField({
   const restore = useRef<typeof insertion>(undefined);
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const skilled = target?.session && capabilities.commands ? agent : undefined;
+  const lists = hasFeature(useConnection(), skillsFeature);
+  const skilled = !!agent && (lists || (!!target?.session && capabilities.commands));
   const suggestions = useSuggestions(
     field,
     value,
     onChange,
     readOnly || offline ? null : target,
+    agent,
+    capabilities.commands,
     skilled,
   );
   const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
@@ -221,7 +230,6 @@ export function MessageField({
 
   return (
     <div className="flex flex-col gap-1.5">
-      {suggestions.list}
       <div
         className={`focus-within:composer-surface @container flex flex-col gap-1 rounded-sheet border bg-fill p-1.5 ${dragging || hears ? "border-accent" : "border-line-strong focus-within:border-accent"}`}
         onDragOver={(event) => {
@@ -242,6 +250,7 @@ export function MessageField({
           add(event.dataTransfer.files);
         }}
       >
+        {suggestions.list}
         {dragging && <span className="px-2 text-small text-accent">Drop to attach</span>}
         <ExcerptChips
           excerpts={excerpts}
@@ -370,7 +379,7 @@ export function MessageField({
               </MenuItem>
             )}
             {target && skilled && (
-              <MenuItem icon={<SquareSlash />} disabled={!!offline} onClick={() => write("/")}>
+              <MenuItem icon={<WandSparkles />} disabled={!!offline} onClick={() => write("/")}>
                 Skills
               </MenuItem>
             )}

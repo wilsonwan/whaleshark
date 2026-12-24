@@ -115,6 +115,13 @@ export function routed(
     checkWorktree: (id) => entity(id, (s, key) => s.checkWorktree(key)),
     removeWorktree: (id, fingerprint, remove) =>
       entity(id, (s, key) => s.removeWorktree(key, fingerprint, remove)),
+    listSkills: (agent, target) => {
+      if ((target.session !== undefined) === (target.project !== undefined))
+        return Promise.resolve(failed(missingMachine));
+      return target.session !== undefined
+        ? entity(target.session, (s, session) => s.listSkills(agent, { session }))
+        : entity(target.project!, (s, project) => s.listSkills(agent, { project }));
+    },
     findFiles: (target, query) => {
       if ((target.session !== undefined) === (target.project !== undefined))
         return Promise.resolve(failed(missingMachine));

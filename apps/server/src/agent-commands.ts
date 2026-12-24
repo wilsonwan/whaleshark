@@ -76,13 +76,14 @@ export class SessionCommands {
     const read = readCommands(reported, drop);
     if (read === undefined) return;
     const list: AgentCommand[] = [];
-    for (const { name, description, hint } of read) {
+    for (const { name, description, hint, skill } of read) {
       if (scrub(name) !== name) drop(secretCommandReason);
       else
         list.push({
           name,
           description: description && cutString(scrub(description), maxCommandDescriptionLength),
           hint: hint && cutString(scrub(hint), maxCommandHintLength),
+          ...(skill && { skill }),
         });
     }
     if (!this.#lists.delete(sessionId) && this.#lists.size >= maxCommandSessions) this.#letGo();
