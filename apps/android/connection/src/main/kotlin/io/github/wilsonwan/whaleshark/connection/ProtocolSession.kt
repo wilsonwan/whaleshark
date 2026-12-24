@@ -17,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
+import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.GUEST_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.Hello
@@ -124,6 +125,7 @@ internal class ProtocolSession(
             SAY_INSTEAD,
             SIDE_CHATS,
             FILE_NAMES,
+            GO_ON,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

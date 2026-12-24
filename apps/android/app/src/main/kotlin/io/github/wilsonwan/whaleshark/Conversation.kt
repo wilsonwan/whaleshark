@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.LimitAction
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -318,6 +319,10 @@ internal fun Conversation(
         remember(state, session.archivedAt) {
             if (session.archivedAt == null) state.mendableEnd() else null
         }
+    val failedEnd =
+        remember(state, session.archivedAt) {
+            if (session.archivedAt == null) state.failedEnd() else null
+        }
     fun keep(key: String, grown: Float) {
         val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
         if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
@@ -422,6 +427,24 @@ internal fun Conversation(
                                                 mendable.message,
                                                 connected,
                                             )
+                                },
+                                { end ->
+                                    val last = failedEnd?.takeIf { it.id == row.item.id }
+                                    if (last == null) FailedTurn(end)
+                                    else
+                                        FailedTurn(
+                                            end,
+                                            session.limitAction == LimitAction.CONTINUE,
+                                        ) {
+                                            FailedActions(
+                                                machine,
+                                                store.session,
+                                                session,
+                                                end,
+                                                last,
+                                                connected,
+                                            )
+                                        }
                                 },
                                 rememberSpeech(machine.machineId, store.session, row),
                                 row.key in closing,

@@ -46,6 +46,7 @@ internal fun ConversationItem(
     openPull: (PullLink) -> Unit = {},
     subagents: SubagentLinks = SubagentLinks(),
     actions: @Composable () -> Unit = {},
+    failed: @Composable (ItemContent.TurnEnd) -> Unit = { FailedTurn(it) },
     speech: Speech? = null,
     lastAnswer: Boolean = false,
     onParsed: () -> Unit = {},
@@ -86,6 +87,7 @@ internal fun ConversationItem(
                     }
                 }
             is ItemContent.Compaction -> CompactionRecord(content)
+            is ItemContent.TurnEnd if content.canRepeat -> failed(content)
             is ItemContent.TurnEnd -> {
                 val words =
                     content.outcome.name.lowercase().replaceFirstChar(Char::uppercase) +

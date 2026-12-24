@@ -539,6 +539,28 @@ class NextRequestTest : ShellFixture() {
     }
 
     @Test
+    fun anAnswerThatIsTakenAfterThePersonLeftOffersNothingLater() = runTest {
+        val fake = openList(2)
+        fake.play("s1", Turn.APPROVAL)
+        fake.play("s2", Turn.APPROVAL)
+        flush()
+        tap("session-s1")
+        flush()
+        val answer = fake.hold("sessions.answer")
+        tap("choice-0")
+        flush()
+        systemBack()
+        flush()
+        answer.complete(Unit)
+        flush()
+        tap("session-s1")
+        flush()
+        tag("request").assertDoesNotExist()
+        pill.assertDoesNotExist()
+        assertOthersWait(1)
+    }
+
+    @Test
     fun anAnswerThatFailedOffersNothing() = runTest {
         val fake = openList(2)
         fake.play("s1", Turn.APPROVAL)
