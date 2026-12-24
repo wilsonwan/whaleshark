@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { GuestSocket } from "./socket.ts";
 import type { CopyItem, LinkOrder } from "./wire.ts";
-import { maxStreams, maxSuggestionsAnHour } from "./wire.ts";
+import { connectionsOfLink, maxStreams, maxSuggestionsAnHour } from "./wire.ts";
 
 export const firstItems = 200;
 const firstCharacters = 256 * 1024;
@@ -9,6 +10,8 @@ const hourMs = 60 * minuteMs;
 export const maxWrongTries = 120;
 export const maxWrongTriesOfOne = 30;
 const maxAddresses = 1000;
+/** How long a guest may take to read the last line of a link that ended. */
+export const lastLineMs = 1000;
 
 export type Line =
   | {
@@ -17,6 +20,8 @@ export type Line =
       rev: number;
       title: string;
       until: number;
+      /** Milliseconds until then, since the clock of the guest may be wrong. */
+      left: number;
       suggest: boolean;
       /** Whether `items` replace what the page holds. */
       fresh: boolean;
@@ -37,7 +42,7 @@ export interface Stream {
 const hash = (text: string) => createHash("sha256").update(text).digest();
 
 /** What a link that does not exist is compared with, so that it costs the same work. */
-const nothing = { secret: randomBytes(32), cookie: randomBytes(32) };
+const nothing = { secret: randomBytes(32), key: randomBytes(32) };
 
 /** The last of the items, as many as one answer holds. */
 function lastOf(items: readonly CopyItem[]): CopyItem[] {
@@ -57,7 +62,8 @@ export class Link {
   copy: string;
   readonly until: number;
   readonly suggest: boolean;
-  cookie: Buffer | null;
+  readonly origin: string;
+  key: Buffer | null;
   title: string;
   away: boolean;
   items: CopyItem[] = [];
@@ -65,10 +71,12 @@ export class Link {
   /** The first item the server still holds. */
   first = 0;
   readonly streams = new Set<Stream>();
+  /** The connections on which its key came last. The first is the oldest. */
+  readonly sockets = new Set<GuestSocket>();
   /** Set while the items of another copy come in, of which the pages hear once they are whole. */
   #isFilling = false;
   /** Set while the server is asked whether this browser is the first to open the link. */
-  opening: ((ok: boolean) => void) | undefined;
+  opening: { key: string; done: Promise<boolean>; settle: (ok: boolean) => void } | undefined;
   /** Set while the server is asked to take a suggestion. */
   suggesting: ((answer: "taken" | "waiting" | "limit") => void) | undefined;
   suggested: number[] = [];
@@ -76,7 +84,8 @@ export class Link {
   constructor(order: LinkOrder) {
     this.id = order.id;
     this.secret = Buffer.from(order.secret, "base64");
-    this.cookie = order.cookie === null ? null : Buffer.from(order.cookie, "base64");
+    this.key = order.key === null ? null : Buffer.from(order.key, "base64");
+    this.origin = order.origin;
     this.until = order.until;
     this.title = order.title;
     this.suggest = order.suggest;
@@ -118,7 +127,17 @@ export class Link {
 
   start(copy: string | undefined, rev: number): Line {
     const { title, until, suggest, away, rev: now } = this;
-    const base = { kind: "start" as const, copy: this.copy, rev: now, title, until, suggest, away };
+    const left = Math.max(0, until - Date.now());
+    const base = {
+      kind: "start" as const,
+      copy: this.copy,
+      rev: now,
+      title,
+      until,
+      left,
+      suggest,
+      away,
+    };
     if (copy === this.copy && rev <= this.rev) {
       const items = this.items.filter((item) => item.rev > rev);
       if (lastOf(items).length === items.length)
@@ -141,6 +160,18 @@ export class Link {
     return true;
   }
 
+  /** A browser showed the key on this connection. The oldest idle one ends when there are many. */
+  welcome(socket: GuestSocket): void {
+    socket.link?.sockets.delete(socket);
+    socket.link = this;
+    this.sockets.add(socket);
+    if (this.sockets.size <= connectionsOfLink) return;
+    const others = [...this.sockets].filter((other) => other !== socket);
+    (
+      others.find(({ answering }) => !answering) ?? others.find(({ streams }) => !streams)
+    )?.destroy();
+  }
+
   maySuggest(now: number): boolean {
     this.suggested = this.suggested.filter((at) => at > now - hourMs);
     if (this.suggested.length >= maxSuggestionsAnHour) return false;
@@ -152,7 +183,11 @@ export class Link {
     this.tell({ kind: "ended" });
     for (const stream of this.streams) stream.end();
     this.streams.clear();
-    this.opening?.(false);
+    for (const socket of this.sockets)
+      if (socket.answering) socket.endFor(lastLineMs);
+      else socket.destroy();
+    this.sockets.clear();
+    this.opening?.settle(false);
     this.suggesting?.("limit");
     this.items = [];
   }
@@ -178,16 +213,20 @@ export class Links {
     this.#links.delete(id);
   }
 
-  /** The link that this secret or this cookie is right for. A wrong one costs the same work. */
+  /**
+   * The link that this secret or this key is right for, under the address the link was made for. A
+   * wrong one costs the same work.
+   */
   find(
     id: string,
-    kind: "secret" | "cookie",
+    kind: "secret" | "key",
     given: string | undefined,
+    origin: string,
     now: number,
   ): Link | undefined {
     const link = this.#links.get(id);
     const right = timingSafeEqual(hash(given ?? ""), link?.[kind] ?? nothing[kind]);
-    return right && link && link.until > now ? link : undefined;
+    return right && link && link.origin === origin && link.until > now ? link : undefined;
   }
 }
 
@@ -196,11 +235,22 @@ export class WrongTries {
   #minute = 0;
   #all = 0;
   #each = new Map<string, number>();
+  /** Where a right key ever came from. A guest there is to read that the link ended. */
+  readonly #trusted = new Set<string>();
   refused = 0;
 
-  blocked(address: string, now: number): boolean {
+  /** The bound for all is not for this address any more, and the one for each still is. */
+  trust(address: string): void {
+    this.#trusted.delete(address);
+    this.#trusted.add(address);
+    const [oldest] = this.#trusted;
+    if (this.#trusted.size > maxAddresses && oldest !== undefined) this.#trusted.delete(oldest);
+  }
+
+  blocked({ address, guest }: GuestSocket, now: number): boolean {
     this.#turn(now);
-    return this.#all >= maxWrongTries || (this.#each.get(address) ?? 0) >= maxWrongTriesOfOne;
+    const isMany = !guest && !this.#trusted.has(address) && this.#all >= maxWrongTries;
+    return isMany || (this.#each.get(address) ?? 0) >= maxWrongTriesOfOne;
   }
 
   add(address: string, now: number): void {
@@ -220,5 +270,4 @@ export class WrongTries {
   }
 }
 
-export const newCookie = () => randomBytes(32).toString("base64url");
 export const hashOf = (text: string) => hash(text).toString("base64");

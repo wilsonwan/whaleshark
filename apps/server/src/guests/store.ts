@@ -32,9 +32,11 @@ export interface StoredLink {
   suggest: boolean;
   made: number;
   until: number;
-  /** SHA-256 in base64. The secret and the cookie themselves are never kept. */
+  /** SHA-256 in base64. The secret and the key of the browser themselves are never kept. */
   secret: string;
-  cookie: string | null;
+  key: string | null;
+  /** The address of the page that the link was made for. It works under no other. */
+  origin: string;
   opened: number | null;
   seen: number | null;
 }
@@ -95,7 +97,8 @@ export class GuestStore {
         made: Number(row.made),
         until: Number(row.until),
         secret: String(row.secret),
-        cookie: row.cookie === null ? null : String(row.cookie),
+        key: row.key === null ? null : String(row.key),
+        origin: String(row.origin),
         opened: row.opened === null ? null : Number(row.opened),
         seen: row.seen === null ? null : Number(row.seen),
       }));
@@ -105,8 +108,8 @@ export class GuestStore {
     this.#db
       .prepare(
         `INSERT INTO guest_links
-          (id, session, name, scope, after, lasts, suggest, made, until, secret, cookie, opened, seen, computer, loan, away, told)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, session, name, scope, after, lasts, suggest, made, until, secret, key, origin, opened, seen, computer, loan, away, told)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         link.id,
@@ -119,7 +122,8 @@ export class GuestStore {
         link.made,
         link.until,
         link.secret,
-        link.cookie,
+        link.key,
+        link.origin,
         link.opened,
         link.seen,
         link.from?.computer ?? null,
@@ -149,10 +153,10 @@ export class GuestStore {
   }
 
   /** False when another browser opened the link first. */
-  open(id: string, cookie: string, now: number): boolean {
+  open(id: string, key: string, now: number): boolean {
     const { changes } = this.#db
-      .prepare("UPDATE guest_links SET cookie = ?, opened = ? WHERE id = ? AND cookie IS NULL")
-      .run(cookie, now, id);
+      .prepare("UPDATE guest_links SET key = ?, opened = ? WHERE id = ? AND key IS NULL")
+      .run(key, now, id);
     return Number(changes) === 1;
   }
 

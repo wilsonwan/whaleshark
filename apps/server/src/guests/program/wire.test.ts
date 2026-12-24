@@ -56,10 +56,10 @@ test.each([
 });
 
 const link = "AAAAAAAAAAAAAAAA";
-const cookie = `${"A".repeat(43)}=`;
+const key = `${"A".repeat(43)}=`;
 
 test.each([
-  { kind: "opened", link, cookie },
+  { kind: "opened", link, key },
   { kind: "watching", link, count: 3 },
   { kind: "suggestion", link, text: "🐋".repeat(maxSuggestionLength) },
   { kind: "close", connection: 1 },
@@ -73,8 +73,8 @@ test.each([
   "up",
   { kind: "run", command: "id" },
   { kind: "up", more: 1 },
-  { kind: "opened", link, cookie: "short" },
-  { kind: "opened", link: "../../etc/passwd", cookie },
+  { kind: "opened", link, key: "short" },
+  { kind: "opened", link: "../../etc/passwd", key },
   { kind: "watching", link, count: 4 },
   { kind: "watching", link, count: -1 },
   { kind: "watching", link, count: 1.5 },

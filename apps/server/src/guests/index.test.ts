@@ -162,7 +162,7 @@ test("a link has a long secret, of which the server keeps a hash alone, and ever
   expect(Buffer.from(secret, "base64url")).toHaveLength(32);
   expect(link).toMatchObject({ until: clock.now() + 24 * hourMs, openedAt: null, watching: 0 });
   await settle();
-  expect(links()).toMatchObject([{ id, secret: hashed(secret), cookie: null }]);
+  expect(links()).toMatchObject([{ id, secret: hashed(secret), key: null }]);
   const kept = JSON.stringify([
     db.prepare("SELECT * FROM guest_links").all(),
     program().orders,
@@ -298,8 +298,8 @@ test("a restart changes neither the end of a link nor who opened it", async () =
   on();
   const { link } = await make();
   await settle();
-  const cookie = hashed("cookie");
-  program().say({ kind: "opened", link: link.id, cookie });
+  const key = hashed("key");
+  program().say({ kind: "opened", link: link.id, key });
   await settle();
   const before = state().links;
   expect(before[0]?.openedAt).toBe(clock.now());
@@ -308,22 +308,22 @@ test("a restart changes neither the end of a link nor who opened it", async () =
   run();
   await settle();
   expect(state().links).toEqual(before);
-  expect(links()).toMatchObject([{ id: link.id, until: link.until, cookie }]);
+  expect(links()).toMatchObject([{ id: link.id, until: link.until, key }]);
 });
 
 test("a second browser is told no, also when the program forgot the first", async () => {
   on();
   const { link } = await make();
   await settle();
-  program().say({ kind: "opened", link: link.id, cookie: hashed("first") });
-  program().say({ kind: "opened", link: link.id, cookie: hashed("second") });
+  program().say({ kind: "opened", link: link.id, key: hashed("first") });
+  program().say({ kind: "opened", link: link.id, key: hashed("second") });
   await settle();
   expect(
     program()
       .orderOf("opened")
       .map(({ ok }) => ok),
   ).toEqual([true, false]);
-  expect(db.prepare("SELECT cookie FROM guest_links").get()?.cookie).toBe(hashed("first"));
+  expect(db.prepare("SELECT key FROM guest_links").get()?.key).toBe(hashed("first"));
 });
 
 test("a new link for the same guest is one call, and ends the old one", async () => {
@@ -484,4 +484,20 @@ test("a title that changes reaches the guests, cleaned as the rest", async () =>
   expect(program().orderOf("title")).toEqual([
     { kind: "title", link: link.id, title: "With [secret] in [a path]" },
   ]);
+});
+
+test("a link ends for good once the page has another address", async () => {
+  on();
+  const { link, address } = await make();
+  const origin = new URL(address).origin;
+  await settle();
+  expect(links()).toMatchObject([{ id: link.id, origin }]);
+  void guests.stop();
+  run();
+  expect(state().links).toHaveLength(1);
+  void guests.stop();
+  db.exec("UPDATE guests SET port = port + 1");
+  run();
+  expect(state().links).toEqual([]);
+  expect(db.prepare("SELECT count(*) AS n FROM guest_links").get()?.n).toBe(0);
 });

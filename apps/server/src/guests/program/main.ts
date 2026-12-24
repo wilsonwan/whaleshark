@@ -2,15 +2,19 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
+import { Known } from "./known.ts";
 import { Links } from "./links.ts";
-import { GuestSocket } from "./socket.ts";
+import { GuestSocket, type Arrival } from "./socket.ts";
 import { Web } from "./web.ts";
 import {
   BadFrame,
+  connectionsOfOne,
+  connectionsOfWide,
   controlFrame,
-  crowdedConnections,
   dataFrame,
   Frames,
+  keptConnections,
+  maxConnections,
   maxOrderBytes,
   type Answer,
   type Order,
@@ -65,6 +69,7 @@ async function prove(home: string, port: number): Promise<Proof> {
 }
 
 const links = new Links();
+const known = new Known();
 const web = new Web({
   pages: new Map([
     ["/", read("index.html")],
@@ -73,9 +78,17 @@ const web = new Web({
     ["/markdown.mjs", read("markdown.mjs")],
   ]),
   links,
+  welcome(link, socket) {
+    known.add(socket.address, link.id);
+    mark(socket.address, true);
+    if (!socket.link) tell({ kind: "guest", connection: socket.connection, link: link.id });
+  },
   tell,
 });
 const sockets = new Map<number, GuestSocket>();
+function mark(address: string, guest: boolean): void {
+  for (const socket of sockets.values()) if (socket.address === address) socket.guest = guest;
+}
 /** Bytes of guests wait here and not in the pipe, so that every other answer passes them. */
 let waiting: { connection: number; frame: Buffer }[] = [];
 function pass(connection: number, frame: Buffer): void {
@@ -95,11 +108,33 @@ const line = {
   },
 };
 
-function open(connection: number, address: string): void {
-  if (sockets.size >= crowdedConnections)
-    [...sockets.values()].find((socket) => !socket.known)?.destroy();
-  const socket = new GuestSocket(connection, address, line);
-  sockets.set(connection, socket);
+/**
+ * Leaves a place among these connections by ending the oldest without a key. One whose key came is
+ * ended only for its own address, and only while it does nothing. False when nobody can go.
+ */
+function makeRoom(most: number, { address, guest }: Arrival, isOf: (one: GuestSocket) => boolean) {
+  const all = [...sockets.values()].filter(isOf);
+  if (all.length < most) return true;
+  const one =
+    all.find((other) => !other.link && (guest || !other.guest)) ??
+    all.find((other) => other.address === address && !other.answering);
+  one?.destroy();
+  return one !== undefined;
+}
+
+function open(given: Arrival): void {
+  const guest = given.guest || known.has(given.address);
+  const arrival = { ...given, guest };
+  const { address, wide } = arrival;
+  const places = guest ? keptConnections : maxConnections - keptConnections;
+  if (
+    !makeRoom(connectionsOfOne, arrival, (one) => one.address === address) ||
+    (wide !== undefined && !makeRoom(connectionsOfWide, arrival, (one) => one.wide === wide)) ||
+    !makeRoom(places, arrival, (one) => one.guest === guest)
+  )
+    return line.close(arrival.connection, true);
+  const socket = new GuestSocket(arrival, line);
+  sockets.set(arrival.connection, socket);
   web.connect(socket);
 }
 
@@ -116,7 +151,7 @@ function follow(order: Order): void {
       links.set(order.link);
       return;
     case "opened":
-      links.get(order.link)?.opening?.(order.ok);
+      links.get(order.link)?.opening?.settle(order.ok);
       return;
     case "title": {
       const link = links.get(order.link);
@@ -141,13 +176,14 @@ function follow(order: Order): void {
       return;
     case "stop":
       links.stop(order.link);
+      for (const address of known.end(order.link)) mark(address, false);
       tell({ kind: "stopped", link: order.link });
       return;
     case "suggested":
       links.get(order.link)?.suggesting?.(order.answer);
       return;
     case "open":
-      open(order.connection, order.address);
+      open(order);
       return;
     case "close":
       sockets.get(order.connection)?.destroy();

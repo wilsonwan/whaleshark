@@ -1,48 +1,19 @@
-import { createServer, type Server, type Socket } from "node:net";
+import { createHmac, randomBytes } from "node:crypto";
+import type { Duplex } from "node:stream";
 import type { SessionClock } from "../timeline.ts";
-import { connectionWindow, maxConnections, maxPieceBytes, type Order } from "./program/wire.ts";
+import { mayEnter, readAddress, type Address, type Audience } from "./addresses.ts";
+import { Allowance, Bound, newcomers, ofGuests, ofOne, ofStrangers, ofWide } from "./bounds.ts";
+import { Known } from "./program/known.ts";
+import { connectionWindow, maxPieceBytes, type Order } from "./program/wire.ts";
 
 /** A connection on which neither side says anything ends. A watching page is told that it lives. */
 export const idleMs = 60_000;
 /** How long the last bytes may take to reach a guest once the program ended the connection. */
 const lastBytesMs = 3000;
-/** What all guests together may send and be sent in a second, in bytes. */
-export const bytesInASecond = 512 * 1024;
-export const bytesOutASecond = 8 * 1024 * 1024;
-export const connectionsASecond = 50;
+const idleLookMs = 5000;
 const refillMs = 100;
-
-/** Allows so much in a second, and as much at once. What it lent too much is paid back first. */
-export class Allowance {
-  readonly #clock: Pick<SessionClock, "now">;
-  readonly #aSecond: number;
-  readonly #most: number;
-  #left: number;
-  #at: number;
-
-  constructor(clock: Pick<SessionClock, "now">, aSecond: number, most = aSecond) {
-    this.#clock = clock;
-    this.#aSecond = aSecond;
-    this.#most = most;
-    this.#left = most;
-    this.#at = clock.now();
-  }
-
-  /** Whether anything is left. A clock that was set back gives nothing. */
-  get open(): boolean {
-    const now = this.#clock.now();
-    const passed = Math.max(0, now - this.#at);
-    this.#at = now;
-    this.#left = Math.min(this.#most, this.#left + (passed * this.#aSecond) / 1000);
-    return this.#left > 0;
-  }
-
-  spend(amount: number): boolean {
-    const { open } = this;
-    this.#left -= amount;
-    return open;
-  }
-}
+/** How many addresses are remembered before those that are idle are forgotten. */
+const manyAddresses = 1000;
 
 export class Violation extends Error {}
 
@@ -50,72 +21,110 @@ export interface ProgramLine {
   send(order: Order): void;
   /** False when the program does not read as fast as this comes. */
   data(connection: number, bytes: Buffer): boolean;
-  /** Stops or goes on reading what the program sends. */
-  hold(isHeld: boolean): void;
+}
+
+/** One way on which guests come. It lets through whom it is for, and nobody once it ended. */
+export interface Entrance {
+  /**
+   * Takes a connection with the address of who made it. False when it is refused, and then it is
+   * the caller's to end.
+   */
+  arrived(socket: Duplex, address: string): boolean;
+  /** Ends every connection that came this way. */
+  end(): void;
+}
+
+/** What is known of an address, or of the start of one. `lane` is shared with all of its kind. */
+interface Source {
+  readonly name: string;
+  readonly bound: Bound;
+  lane: Bound | undefined;
 }
 
 interface Connection {
-  socket: Socket;
+  readonly id: number;
+  readonly socket: Duplex;
+  readonly entrance: object;
+  readonly one: Source;
+  readonly wide: Source | undefined;
+  /** When something was last said on it, in either direction. */
+  heard: number;
   /** What the program sent and the computer's network did not take yet. */
   waiting: number;
+  /** The part of it that waits here for its turn. */
+  later: Buffer[];
+  isPaused: boolean;
   /** The program was told that it ended, and did not say the same yet. */
   told: boolean;
+  /** The program ended it, and what is left in `later` still goes out. */
+  isOver: boolean;
+  /** The program said that a right key came on it. */
+  isGuest: boolean;
+}
+
+function boundsOf({ one, wide }: Pick<Connection, "one" | "wide">): Bound[] {
+  return [one.bound, wide?.bound, one.lane].filter((bound) => bound !== undefined);
 }
 
 /**
- * Listens for guests and passes their bytes to the program and back, without reading them. It
- * bounds how many connections there are, how fast they come and what waits in each direction.
+ * Whether bytes may pass this way. Who had few of them does not wait for the lane, so a visitor
+ * with one small request never stands behind those who send or read without end.
+ */
+function mayPass({ one, wide }: Connection, way: "bytesIn" | "bytesOut"): boolean {
+  const own = one.bound[way];
+  if (!own.open || wide?.bound[way].open === false) return false;
+  return own.isHardlyUsed || one.lane?.[way].open !== false;
+}
+
+/**
+ * Passes the bytes of guests to the program and back, without reading them. It bounds how many
+ * connections there are, how fast they come and their bytes in each direction: for one address, and
+ * then apart for the addresses of guests and for those of everybody else.
  */
 export class Door {
   readonly #clock: SessionClock;
-  readonly #server: Server;
+  readonly #secret = randomBytes(32);
+  readonly #strangers: Bound;
+  readonly #newcomers: Allowance;
+  readonly #guests: Bound;
+  readonly #known = new Known();
+  /** The links that work. */
+  readonly #links = new Set<string>();
+  readonly #sources = new Map<string, Source>();
+  /** The one that was served last is at the end. */
   readonly #connections = new Map<number, Connection>();
-  readonly #arrivals: Allowance;
-  readonly #in: Allowance;
-  readonly #out: Allowance;
   #line: ProgramLine | undefined;
   #last = 0;
   #full = false;
-  #inTimer: unknown;
-  #outTimer: unknown;
+  #turnTimer: unknown;
+  #idleTimer: unknown;
 
   constructor(clock: SessionClock) {
     this.#clock = clock;
-    this.#arrivals = new Allowance(clock, connectionsASecond, maxConnections);
-    this.#in = new Allowance(clock, bytesInASecond);
-    this.#out = new Allowance(clock, bytesOutASecond);
-    this.#server = createServer({ noDelay: true }, (socket) => this.#arrived(socket));
-    this.#server.maxConnections = maxConnections;
-  }
-
-  get port(): number | undefined {
-    const address = this.#server.address();
-    return typeof address === "object" && address !== null ? address.port : undefined;
+    this.#strangers = new Bound(clock, ofStrangers);
+    this.#newcomers = new Allowance(clock, newcomers.aSecond, newcomers.atOnce);
+    this.#guests = new Bound(clock, ofGuests);
   }
 
   get connections(): number {
     return this.#connections.size;
   }
 
-  /** Listens on this computer only. 0 takes a port that is free. */
-  async listen(port: number): Promise<number> {
-    const { port: before } = this;
-    if (before !== undefined) return before;
-    await new Promise<void>((resolve, reject) => {
-      this.#server.once("error", reject);
-      this.#server.listen({ host: "127.0.0.1", port }, () => {
-        this.#server.off("error", reject);
-        resolve();
-      });
-    });
-    const { port: now } = this;
-    if (now === undefined) throw new Error("The guest links have no port");
-    return now;
-  }
-
-  close(): void {
-    this.detach();
-    if (this.#server.listening) this.#server.close();
+  /** Opens a way in for these people. */
+  entrance(audience: Audience): Entrance {
+    const entrance = { isOpen: true };
+    return {
+      arrived: (socket, given) => {
+        const address = readAddress(given);
+        if (!entrance.isOpen || !address || !mayEnter(address, audience)) return false;
+        return this.#arrived(socket, address, entrance);
+      },
+      end: () => {
+        entrance.isOpen = false;
+        for (const { socket, entrance: from } of this.#connections.values())
+          if (from === entrance) socket.destroy();
+      },
+    };
   }
 
   attach(line: ProgramLine): void {
@@ -125,104 +134,252 @@ export class Door {
   /** Ends every connection. Nothing is served until another program is attached. */
   detach(): void {
     this.#line = undefined;
-    this.#clock.clearTimeout(this.#inTimer);
-    this.#clock.clearTimeout(this.#outTimer);
-    this.#inTimer = this.#outTimer = undefined;
+    this.#clock.clearTimeout(this.#turnTimer);
+    this.#clock.clearTimeout(this.#idleTimer);
+    this.#turnTimer = this.#idleTimer = undefined;
     this.#full = false;
-    for (const { socket } of this.#connections.values()) socket.destroy();
-    this.#connections.clear();
+    for (const connection of this.#connections.values()) {
+      this.#forget(connection);
+      connection.socket.destroy();
+    }
   }
 
   /** The program reads again. */
   drained(): void {
     this.#full = false;
-    this.#resume();
+    this.#turn();
+  }
+
+  linked(link: string): void {
+    this.#links.add(link);
+  }
+
+  /** An address that only this link made known is one of a stranger again. */
+  unlinked(link: string): void {
+    this.#links.delete(link);
+    for (const name of this.#known.end(link)) this.#move(this.#sources.get(name), this.#strangers);
+  }
+
+  /** The right key of a link came on a connection. Throws when it is said twice of one. */
+  guest(id: number, link: string): void {
+    const connection = this.#get(id);
+    if (connection.isGuest) throw new Violation("the same guest twice");
+    connection.isGuest = true;
+    if (!this.#links.has(link)) return;
+    const { one } = connection;
+    const forgotten = this.#known.add(one.name, link);
+    if (forgotten !== undefined) this.#move(this.#sources.get(forgotten), this.#strangers);
+    this.#move(one, this.#guests);
+  }
+
+  #move(source: Source | undefined, lane: Bound): void {
+    if (!source?.lane || source.lane === lane) return;
+    source.lane.held -= source.bound.held;
+    lane.held += source.bound.held;
+    source.lane = lane;
   }
 
   /** Bytes of the program for a connection. Throws for one that never was or too much at once. */
   data(id: number, bytes: Buffer): void {
-    const connection = this.#connections.get(id);
-    if (!connection) throw new Violation("bytes for no connection");
+    const connection = this.#get(id);
     connection.waiting += bytes.length;
     if (connection.waiting > connectionWindow) throw new Violation("too many bytes at once");
     if (connection.told) return;
-    if (!this.#out.spend(bytes.length)) this.#rest();
-    const line = this.#line;
-    connection.socket.write(bytes, (error) => {
-      if (error || line !== this.#line) return;
-      connection.waiting -= bytes.length;
-      if (!connection.told) line?.send({ kind: "sent", connection: id, bytes: bytes.length });
-    });
+    connection.later.push(bytes);
+    this.#pass(connection);
   }
 
   /** The program ends a connection. Throws for one that it ended before. */
   ended(id: number): void {
+    const connection = this.#get(id);
+    connection.isOver = true;
+    this.#pass(connection);
+  }
+
+  #get(id: number): Connection {
     const connection = this.#connections.get(id);
-    if (!connection) throw new Violation("the end of no connection");
-    this.#connections.delete(id);
-    const { socket } = connection;
+    if (!connection || connection.isOver) throw new Violation("a word on no connection");
+    return connection;
+  }
+
+  /** Sends what waits as far as it may, and then the end if the program ended the connection. */
+  #pass(connection: Connection): void {
+    const { id, socket, later } = connection;
+    const line = this.#line;
+    const bounds = boundsOf(connection);
+    while (later.length && !socket.destroyed) {
+      if (!mayPass(connection, "bytesOut")) return this.#turnSoon();
+      const bytes = later.shift() as Buffer;
+      for (const { bytesOut } of bounds) bytesOut.spend(bytes.length);
+      this.#served(connection);
+      socket.write(bytes, (error) => {
+        if (error || line !== this.#line) return;
+        connection.waiting -= bytes.length;
+        connection.heard = this.#clock.now();
+        if (!connection.told && !connection.isOver)
+          line?.send({ kind: "sent", connection: id, bytes: bytes.length });
+      });
+    }
+    if (!connection.isOver) return;
+    this.#forget(connection);
     if (socket.destroyed) return;
     const timer = this.#clock.setTimeout(() => socket.destroy(), lastBytesMs);
     socket.once("close", () => this.#clock.clearTimeout(timer));
     socket.end();
   }
 
-  #arrived(socket: Socket): void {
+  #served(connection: Connection): void {
+    connection.heard = this.#clock.now();
+    this.#connections.delete(connection.id);
+    this.#connections.set(connection.id, connection);
+  }
+
+  #forget(connection: Connection): void {
+    if (this.#connections.delete(connection.id))
+      for (const bound of boundsOf(connection)) bound.held--;
+  }
+
+  #source(name: string, isWhole: boolean): Source {
+    const lane = this.#known.has(name) ? this.#guests : this.#strangers;
+    return (
+      this.#sources.get(name) ?? {
+        name,
+        bound: new Bound(this.#clock, isWhole ? ofOne : ofWide),
+        lane: isWhole ? lane : undefined,
+      }
+    );
+  }
+
+  #arrived(socket: Duplex, address: Address, entrance: object): boolean {
     const line = this.#line;
-    if (!line || !this.#arrivals.open || this.#connections.size >= maxConnections) {
-      socket.resetAndDestroy();
-      return;
-    }
-    this.#arrivals.spend(1);
+    if (!line) return false;
+    if (this.#sources.size > manyAddresses)
+      for (const [name, { bound }] of this.#sources) if (bound.isUnused) this.#sources.delete(name);
+    const one = this.#source(address.one, true);
+    const wide = address.wide === undefined ? undefined : this.#source(address.wide, false);
+    const bounds = boundsOf({ one, wide });
+    const isNewcomer = one.lane === this.#strangers && one.bound.arrivals.isHardlyUsed;
+    if (!one.bound.arrivals.open) return false;
+    this.#sources.set(one.name, one);
+    one.bound.arrivals.spend(1);
+    const arrivals = [
+      wide?.bound.arrivals,
+      isNewcomer ? this.#newcomers : one.lane?.arrivals,
+    ].filter((each) => each !== undefined);
+    if (!arrivals.every(({ open }) => open)) return false;
+    if (!bounds.every((bound) => this.#makePlace(bound))) return false;
+    for (const each of arrivals) each.spend(1);
+    for (const bound of bounds) bound.held++;
+    if (wide) this.#sources.set(wide.name, wide);
     const id = ++this.#last;
-    const connection: Connection = { socket, waiting: 0, told: false };
+    const connection: Connection = {
+      id,
+      socket,
+      entrance,
+      one,
+      wide,
+      heard: this.#clock.now(),
+      waiting: 0,
+      later: [],
+      isPaused: false,
+      told: false,
+      isOver: false,
+      isGuest: false,
+    };
     this.#connections.set(id, connection);
-    socket.setTimeout(idleMs, () => socket.destroy());
     socket.on("error", () => socket.destroy());
     socket.on("close", () => {
       if (this.#connections.get(id) !== connection || line !== this.#line) return;
+      connection.later = [];
+      if (connection.isOver) return this.#forget(connection);
       connection.told = true;
       line.send({ kind: "close", connection: id });
     });
-    socket.on("data", (bytes: Buffer) => {
-      if (line !== this.#line || !this.#connections.has(id)) return;
-      for (let at = 0; at < bytes.length; at += maxPieceBytes)
-        if (!line.data(id, bytes.subarray(at, at + maxPieceBytes))) this.#full = true;
-      if (!this.#in.spend(bytes.length)) this.#slow();
-      if (this.#full) this.#pause();
+    socket.on("data", (bytes: Buffer) => this.#read(connection, bytes, line));
+    line.send({
+      kind: "open",
+      connection: id,
+      address: this.#wordFor(one.name),
+      ...(wide && { wide: this.#wordFor(wide.name) }),
+      guest: one.lane === this.#guests,
     });
-    line.send({ kind: "open", connection: id, address: socket.remoteAddress ?? "" });
-    if (this.#full || this.#inTimer !== undefined) socket.pause();
+    this.#pauseFull();
+    this.#watchIdle();
+    return true;
   }
 
-  #pause(): void {
-    for (const { socket } of this.#connections.values()) socket.pause();
+  /** Where none is left, the connection goes that is over and was served the longest ago. */
+  #makePlace(bound: Bound): boolean {
+    if (bound.hasPlace) return true;
+    for (const connection of this.#connections.values()) {
+      if (!connection.isOver || !boundsOf(connection).includes(bound)) continue;
+      this.#forget(connection);
+      connection.socket.destroy();
+      return bound.hasPlace;
+    }
+    return false;
   }
 
-  #resume(): void {
-    if (this.#full || this.#inTimer !== undefined) return;
-    for (const { socket } of this.#connections.values()) socket.resume();
+  #wordFor(name: string): string {
+    return createHmac("sha256", this.#secret).update(name).digest("base64url");
   }
 
-  #slow(): void {
-    this.#pause();
-    this.#inTimer ??= this.#clock.setTimeout(() => {
-      this.#inTimer = undefined;
-      if (this.#in.open) this.#resume();
-      else this.#slow();
-    }, refillMs);
+  #read(connection: Connection, bytes: Buffer, line: ProgramLine): void {
+    if (line !== this.#line) return;
+    const bounds = boundsOf(connection);
+    for (const { bytesIn } of bounds) bytesIn.spend(bytes.length);
+    if (this.#connections.has(connection.id)) {
+      this.#served(connection);
+      if (!connection.isOver)
+        for (let at = 0; at < bytes.length; at += maxPieceBytes)
+          if (!line.data(connection.id, bytes.subarray(at, at + maxPieceBytes))) this.#full = true;
+    } else if (!this.#mayRead(connection)) connection.socket.pause();
+    if (!bounds.every(({ bytesIn }) => bytesIn.open) || this.#full) this.#pauseFull();
   }
 
-  #rest(): void {
-    if (this.#outTimer !== undefined) return;
-    this.#line?.hold(true);
-    const wait = () => {
-      this.#outTimer = this.#clock.setTimeout(() => {
-        this.#outTimer = undefined;
-        if (this.#out.open) this.#line?.hold(false);
-        else wait();
-      }, refillMs);
-    };
-    wait();
+  #mayRead(connection: Connection): boolean {
+    return !this.#full && mayPass(connection, "bytesIn");
+  }
+
+  #pauseFull(): void {
+    for (const connection of this.#connections.values()) {
+      if (connection.isPaused || this.#mayRead(connection)) continue;
+      connection.isPaused = true;
+      connection.socket.pause();
+      this.#turnSoon();
+    }
+  }
+
+  #turnSoon(): void {
+    this.#turnTimer ??= this.#clock.setTimeout(() => this.#turn(), refillMs);
+  }
+
+  /** Goes on with what had to wait, first with the one that was served the longest ago. */
+  #turn(): void {
+    this.#clock.clearTimeout(this.#turnTimer);
+    this.#turnTimer = undefined;
+    const waiting = [...this.#connections.values()].filter(
+      ({ later, isPaused }) => later.length || isPaused,
+    );
+    for (const connection of waiting) {
+      if (connection.later.length) this.#pass(connection);
+      if (!connection.isPaused) continue;
+      if (this.#mayRead(connection)) {
+        connection.isPaused = false;
+        connection.socket.resume();
+      } else if (!this.#full) this.#turnSoon();
+    }
+  }
+
+  #watchIdle(): void {
+    this.#idleTimer ??= this.#clock.setTimeout(() => {
+      this.#idleTimer = undefined;
+      const now = this.#clock.now();
+      for (const connection of this.#connections.values()) {
+        connection.heard = Math.min(connection.heard, now);
+        if (now - connection.heard >= idleMs) connection.socket.destroy();
+      }
+      if (this.#connections.size) this.#watchIdle();
+    }, idleLookMs);
   }
 }
