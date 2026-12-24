@@ -8,6 +8,7 @@ import {
 } from "@whaleshark/protocol";
 import type { TextCleaner } from "./clean-text.ts";
 import { fitsContent } from "./item-size.ts";
+import type { RequestContext } from "./request-words.ts";
 import {
   commandApproval,
   editApproval,
@@ -25,15 +26,16 @@ export function validId(id: unknown): id is string {
 }
 
 const choices = [
-  { id: "allow-once", label: "Allow once", allows: true, decision: "accept" },
+  { id: "allow-once", label: "Allow once", allows: true, reach: "once", decision: "accept" },
   {
     id: "allow-session",
     label: "Allow for this session",
     allows: true,
+    reach: "session",
     decision: "acceptForSession",
   },
-  { id: "deny", label: "Deny", allows: false, decision: "decline" },
-];
+  { id: "deny", label: "Deny", allows: false, reach: undefined, decision: "decline" },
+] as const;
 
 function text(value: unknown): string {
   if (typeof value !== "string" || /[\p{Cc}\p{Cs}]/u.test(value.replace(/\r\n|[\t\n]/gu, "")))
@@ -188,7 +190,10 @@ export function codexPrompt(
 ) {
   try {
     const prefix = child ? "From a subagent. " : "";
-    if (method === userInput) return questions(params, prefix);
+    if (method === userInput) {
+      const asked = questions(params, prefix);
+      return asked && { ...asked, context: {} };
+    }
     const reasons: string[] = [];
     if (params.reason != null) reasons.push(scopeText(params.reason, clean));
     if (params.cwd != null) reasons.push(`Working folder: ${scopeText(params.cwd, clean)}`);
@@ -198,6 +203,7 @@ export function codexPrompt(
     let subject: ApprovalSubject;
     let decisions = ["accept", "decline"];
     let grant: Fields | undefined;
+    let more = params.environmentId != null;
     if (method === commandApproval) {
       const kind = params.kind === undefined ? "command" : text(params.kind);
       if (!["command", "humanCommand", "writeStdin"].includes(kind)) return;
@@ -215,10 +221,12 @@ export function codexPrompt(
           !["http", "https", "socks5Tcp", "socks5Udp"].includes(text(network.protocol))
         )
           return;
+        more = true;
         reasons.push(`Network: ${text(network.protocol)} ${scopeText(network.host, clean)}`);
       }
       if (params.additionalPermissions != null) {
         grantOf(params.additionalPermissions);
+        more = true;
         reasons.push(`Additional permissions: ${visibleJson(params.additionalPermissions, clean)}`);
       }
       if (params.availableDecisions != null) {
@@ -263,12 +271,16 @@ export function codexPrompt(
     } else return;
     const offered = choices
       .filter((c) => decisions.includes(c.decision))
-      .map(({ id, label, allows }) => ({
-        id,
-        label: grant && id === "allow-once" ? "Allow for this turn" : label,
-        allows,
-      }));
-    return checked(
+      .map(({ id, label, allows, reach }) => {
+        const turn = grant !== undefined && id === "allow-once";
+        return {
+          id,
+          label: turn ? "Allow for this turn" : label,
+          allows,
+          ...(reach && { reach: turn ? ("turn" as const) : reach }),
+        };
+      });
+    const prompt = checked(
       {
         kind: "approval",
         title,
@@ -278,6 +290,13 @@ export function codexPrompt(
       },
       { choices: offered.map((c) => c.id), ...(grant && { grant }) },
     );
+    if (!prompt) return;
+    const folder = typeof params.cwd === "string" ? params.cwd : undefined;
+    const context: RequestContext = {
+      ...(folder && { folder }),
+      ...(more && { more: true }),
+    };
+    return { ...prompt, context };
   } catch {
     return undefined;
   }

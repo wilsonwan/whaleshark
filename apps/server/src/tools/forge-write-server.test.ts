@@ -83,7 +83,7 @@ test("the full access watch tool requires a person", async () => {
   await waitForState(peer, session, "needs-you");
   expect(request!.details).toMatchObject({
     kind: "approval",
-    title: "Watch pull request #42?",
+    title: "Watch PR #42?",
     reason: null,
     subject: { kind: "tool", name: "pull_request_watch" },
     choices: [{ allows: true }, { allows: false }],
@@ -108,7 +108,7 @@ test.each(["merge", "deny", "head", "lost"])(
     expect(changes(gh)).toEqual([]);
     expect(request!.details).toMatchObject({
       kind: "approval",
-      title: "Merge pull request #42?",
+      title: "Merge PR #42?",
       reason: null,
       choices: [
         { id: "merge", label: "Merge", allows: true },

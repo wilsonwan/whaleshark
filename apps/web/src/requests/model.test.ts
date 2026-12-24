@@ -132,6 +132,14 @@ describe("how a request ended", () => {
     expect(chose("Allow for this session", true)).toBe("You allowed a command for this session");
     expect(chose("Deny", false)).toBe("You denied a command");
     expect(chose("Deny — No", false)).toBe("You denied a command");
+    expect(
+      endedWords({
+        details: approval,
+        outcome: "answered",
+        choice: { label: "Deny", allows: false },
+        instead: "Use pnpm",
+      }),
+    ).toBe("You denied a command: “Use pnpm”");
     expect(chose("Allow — Yes, and tests", true)).toBe(
       "You allowed a command: “Allow — Yes, and tests”",
     );
@@ -163,6 +171,11 @@ describe("closing a request with an answer", () => {
       choice: { label: "Deny", allows: false },
     });
     expect(closeRecord(approval, { kind: "approval", choice: "other" })).toBeNull();
+    const instead = "Use pnpm";
+    expect(closeRecord(approval, { kind: "approval", choice: "deny", instead })).toMatchObject({
+      instead,
+    });
+    expect(closeRecord(approval, { kind: "approval", choice: "once", instead })).toBeNull();
     expect(closeRecord(approval, { kind: "trust", trusted: true })).toBeNull();
   });
 

@@ -40,6 +40,7 @@ describe("compatibility", () => {
       "change-notices",
       "conversation-search",
       "dictation-recommend",
+      "say-instead",
     ]);
   });
 
@@ -76,6 +77,7 @@ describe("compatibility", () => {
       "change-notices",
       "conversation-search",
       "dictation-recommend",
+      "say-instead",
     ]);
   });
 
@@ -131,6 +133,7 @@ describe("compatibility", () => {
       "change-notices",
       "conversation-search",
       "dictation-recommend",
+      "say-instead",
     ]);
   });
 

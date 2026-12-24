@@ -123,9 +123,13 @@ describe("Codex approvals", () => {
         'Check\nWorking folder: /project\nEnvironment: machine\nNetwork: https example.org\nAdditional permissions: {"network":{"enabled":true}}',
       subject: { kind: "command", command: "pwd" },
       choices: [
-        { id: "allow-once", label: "Allow once", allows: true },
+        { id: "allow-once", label: "Allow once", allows: true, reach: "once" },
         { id: "deny", label: "Deny", allows: false },
       ],
+    });
+    expect(h.events.findLast((event) => event.type === "request")).toMatchObject({
+      folder: "/project",
+      more: true,
     });
     h.answer({ kind: "approval", choice: "allow-session" });
     expect(h.sent).toEqual([]);

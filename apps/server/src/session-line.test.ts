@@ -139,9 +139,9 @@ describe("a session's line", () => {
     expect(line(id)).toEqual({ kind: "step", text: "Getting started" });
     report(asks("git push"));
     report(asks("git tag"));
-    expect(line(id)).toEqual({ kind: "request", text: "Wants to run git push" });
+    expect(line(id)).toEqual({ kind: "request", text: "Run this command? git push" });
     report({ type: "request-withdrawn", key: "git push" });
-    expect(line(id)).toEqual({ kind: "request", text: "Wants to run git tag" });
+    expect(line(id)).toEqual({ kind: "request", text: "Run this command? git tag" });
     report({ type: "request-withdrawn", key: "git tag" });
     expect(line(id)).toEqual({ kind: "step", text: "Getting started" });
     report(says("a", "Looking."));
@@ -197,7 +197,7 @@ describe("a session's line", () => {
     await running();
     report(command("a", "one"));
     report(asks("git push"));
-    expect(lines).toEqual([{ kind: "request", text: "Wants to run git push" }]);
+    expect(lines).toEqual([{ kind: "request", text: "Run this command? git push" }]);
     report({ type: "request-withdrawn", key: "git push" });
     report(says("b", "Done."));
     report(done);
@@ -222,7 +222,7 @@ describe("a session's line", () => {
       new Set([
         "Running login [secret]",
         "Use [secret]",
-        "Wants to run login [secret]",
+        "Run this command? login [secret]",
         "It is [secret].",
       ]),
     );

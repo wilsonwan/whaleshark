@@ -101,6 +101,7 @@ sealed interface ItemContent {
         val choice: ChosenApproval?,
         val answers: List<QuestionAnswer>?,
         val trusted: Boolean?,
+        val instead: String? = null,
     ) : ItemContent
 }
 

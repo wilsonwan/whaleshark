@@ -369,7 +369,12 @@ export class CodexRequests {
       bytes,
       reply: structuredClone(prompt.reply),
     });
-    this.#sink.report({ type: "request", key, details: prompt.details });
+    this.#sink.report({
+      type: "request",
+      key,
+      details: prompt.details,
+      ...prompt.context,
+    });
   }
 
   answer(key: string, answer: Answer) {

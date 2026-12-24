@@ -1,5 +1,10 @@
 import { CheckboxGroup } from "@base-ui/react/checkbox-group";
-import { errorCode, maxSecretBytes, minSecretLength } from "@whaleshark/protocol";
+import {
+  errorCode,
+  maxSecretBytes,
+  minSecretLength,
+  sayInsteadFeature,
+} from "@whaleshark/protocol";
 import {
   BellDot,
   Clock,
@@ -45,7 +50,9 @@ import { useKeepInPlace } from "../ui/keep-in-place";
 import { CardActions, NeedsYouCard } from "../ui/NeedsYouCard";
 import { RadioGroup } from "../ui/RadioGroup";
 import { Revealed } from "../ui/Revealed";
+import { Select } from "../ui/Select";
 import { namedInputs } from "./inputs";
+import { saysReach, scopesOf, type Scope } from "./reach";
 import { answeringOf, type Answering } from "./answering";
 import {
   agentWords,
@@ -78,8 +85,8 @@ interface AskedProps<T> {
   parts: Parts;
 }
 
-/** Lays out what is asked and the buttons under it. */
-type Parts = (body: ReactNode, actions?: ReactNode) => ReactNode;
+/** Lays out what is asked and the buttons under it. `foot` stays in sight above the buttons. */
+type Parts = (body: ReactNode, actions?: ReactNode, foot?: ReactNode) => ReactNode;
 
 function AnswerButton({
   reply,
@@ -221,8 +228,64 @@ function ToolInput({ input }: { input: string }) {
   );
 }
 
-function ApprovalAsk({ details, reply, parts }: AskedProps<ApprovalDetails>) {
+/** Whether the server takes what to do instead with a refusal, as it said when last connected. */
+function useSaysInstead() {
+  const status = useConnection();
+  const known = useRef(false);
+  if (status.source === "sample") known.current = true;
+  else if (status.state.state === "connected")
+    known.current = status.state.features.includes(sayInsteadFeature);
+  return known.current;
+}
+
+function ReachLine({
+  scopes,
+  scope,
+  disabled,
+  onChange,
+}: {
+  scopes: readonly Scope[];
+  scope: Scope;
+  disabled: boolean;
+  onChange: (choice: string) => void;
+}) {
+  if (scopes.length === 1)
+    return (
+      <p className="text-muted wrap-anywhere">
+        <Revealed text={scope.words} />
+      </p>
+    );
+  return (
+    <div className="-ml-3.5 w-fit max-w-full [--control:transparent]">
+      <Select
+        aria-label="How far this reaches"
+        items={scopes.map(({ choice, words }) => ({ value: choice.id, label: words }))}
+        value={scope.choice.id}
+        onValueChange={onChange}
+        disabled={disabled}
+      />
+    </div>
+  );
+}
+
+function ApprovalAsk({
+  details,
+  reply,
+  parts,
+  session,
+  answering,
+  instead,
+}: AskedProps<ApprovalDetails> & {
+  session: Session;
+  answering: Answering;
+  /** What to do instead, or null when the server does not take it. */
+  instead: Draft | null;
+}) {
   const { careful, lasting, usual } = carefulFirst(details.choices);
+  const scopes = scopesOf(details.choices);
+  const scope =
+    scopes && (scopes.find(({ choice }) => choice.id === answering.read().scope) ?? scopes[0]!);
+  const writing = !!instead && (instead.read().text.trim() !== "" || !!activeRecording(instead));
   const words = agentWords(details);
   const reason = details.reason ? (
     <p className="text-small whitespace-pre-line text-muted wrap-anywhere">
@@ -230,7 +293,7 @@ function ApprovalAsk({ details, reply, parts }: AskedProps<ApprovalDetails>) {
     </p>
   ) : null;
   const command = details.subject.kind === "command";
-  const button = (variant: ButtonVariant) => (choice: ApprovalChoice) => (
+  const button = (variant: ButtonVariant, says?: string) => (choice: ApprovalChoice) => (
     <AnswerButton
       key={choice.id}
       reply={reply}
@@ -238,13 +301,20 @@ function ApprovalAsk({ details, reply, parts }: AskedProps<ApprovalDetails>) {
       variant={variant}
       onClick={() => reply.send(`choice:${choice.id}`, { kind: "approval", choice: choice.id })}
     >
-      {choiceLabel(choice, details.choices)}
+      {says ?? choiceLabel(choice, details.choices)}
     </AnswerButton>
   );
+  const refuse = () => {
+    if (!instead || reply.busy) return;
+    finishBeforeSend(instead, session.agent, () => {
+      const text = instead.read().text.trim();
+      if (text) reply.send("instead", { kind: "approval", choice: careful[0]!.id, instead: text });
+    });
+  };
   return parts(
     <>
       {words ? (
-        <p className="wrap-anywhere">
+        <p className="text-muted wrap-anywhere">
           <Revealed text={words} />
         </p>
       ) : null}
@@ -252,10 +322,44 @@ function ApprovalAsk({ details, reply, parts }: AskedProps<ApprovalDetails>) {
       <ApprovalAsked subject={details.subject} />
       {command ? reason : null}
     </>,
+    writing ? (
+      <AnswerButton reply={reply} name="instead" variant="primary" onClick={refuse}>
+        Send
+      </AnswerButton>
+    ) : scope ? (
+      <>
+        {careful.map(button("quiet"))}
+        {button("primary", scope.button)(scope.choice)}
+      </>
+    ) : (
+      <>
+        {careful.map(button("quiet"))}
+        {lasting.map(button("default"))}
+        {button("primary")(usual)}
+      </>
+    ),
     <>
-      {careful.map(button("quiet"))}
-      {lasting.map(button("default"))}
-      {button("primary")(usual)}
+      {scopes && scope && saysReach(scopes) && !writing ? (
+        <ReachLine
+          scopes={scopes}
+          scope={scope}
+          disabled={reply.busy}
+          onChange={(choice) => answering.update({ scope: choice })}
+        />
+      ) : null}
+      {instead ? (
+        <DictatedField
+          draft={instead}
+          session={session.id}
+          label="What to do instead"
+          placeholder="Or say what to do instead"
+          disabled={reply.busy}
+          onEnter={() => {
+            if (writing) refuse();
+          }}
+          onOpen={() => answering.update({ open: true })}
+        />
+      ) : null}
     </>,
   );
 }
@@ -718,13 +822,15 @@ export function RequestCard({
 
   const fields = details?.kind === "question" ? answering.fieldsFor(details.questions) : [];
   const answered = fields.filter((field, index) => isAnswered(chosen[index], field)).length;
+  const saysInstead = useSaysInstead();
+  const instead = answering.insteadField();
   const gist = details && requestGist(details);
   const folded = answered && fields.length > 1 ? `${answered} of ${fields.length} answered` : gist;
   const wide =
     details?.kind === "question" ||
     (details?.kind === "approval" && details.subject.kind === "edit");
 
-  const parts: Parts = (body, actions) => (
+  const parts: Parts = (body, actions, foot) => (
     <>
       <div
         data-card-body
@@ -735,6 +841,7 @@ export function RequestCard({
       >
         {body}
       </div>
+      {foot}
       <p role="alert" className="text-small text-error wrap-anywhere empty:hidden">
         {state.failure?.message}
       </p>
@@ -756,13 +863,24 @@ export function RequestCard({
       onOpenChange={(next) => keep(() => answering.update({ open: next }))}
       className={cx(
         "outline-offset-2",
-        wide ? "w-full max-w-160" : "w-fit max-w-[min(100%,--spacing(140))]",
+        wide
+          ? "w-full max-w-160"
+          : details?.kind === "approval"
+            ? "w-full max-w-140"
+            : "w-fit max-w-[min(100%,--spacing(140))]",
       )}
     >
       {details === null ? (
         parts(<LoadingLine failure={failure} onRetry={retry} />)
       ) : details.kind === "approval" ? (
-        <ApprovalAsk details={details} reply={reply} parts={parts} />
+        <ApprovalAsk
+          details={details}
+          reply={reply}
+          parts={parts}
+          session={session}
+          answering={answering}
+          instead={saysInstead ? instead : null}
+        />
       ) : details.kind === "question" ? (
         <QuestionAsk
           details={details}

@@ -240,7 +240,7 @@ describe("answer", () => {
     const item = (await context.timeline()).find((entry) => entry.kind === "request");
     expect(item).toMatchObject({
       outcome: "answered",
-      choice: { label: "Approve once", allows: true },
+      choice: { label: "Allow once", allows: true },
     });
     await playOut();
     expect(context.entry()?.state).toBe("done");
@@ -422,8 +422,8 @@ describe("the scripted agent", () => {
       title: "Run a command",
       subject: { kind: "command" },
       choices: [
-        { label: "Approve once", allows: true },
-        { label: "Approve for session", allows: true },
+        { label: "Allow once", allows: true },
+        { label: "Allow for this session", allows: true },
         { label: "Deny", allows: false },
       ],
     });

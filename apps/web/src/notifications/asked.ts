@@ -1,4 +1,4 @@
-import { hideKeys } from "@whaleshark/protocol";
+import { hideKeys, plainCommandWords } from "@whaleshark/protocol";
 import type { ApprovalDetails, Request } from "../requests";
 import type { Session, SessionSource } from "../sessions";
 
@@ -12,10 +12,12 @@ const others = (count: number) => (count > 0 ? { more: ` and ${count} more` } : 
 
 const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
 
-function wanted({ subject, title }: ApprovalDetails): Asked {
+function wanted({ subject, title, asks }: ApprovalDetails): Asked {
+  if (asks && (subject.kind !== "command" || asks !== plainCommandWords))
+    return { text: oneLine(asks) };
   switch (subject.kind) {
     case "command":
-      return { text: `Run: ${subject.command.trim()}` };
+      return { text: `${plainCommandWords} ${subject.command.trim()}` };
     case "edit": {
       const { changes, changesOmitted = 0 } = subject;
       const deletes = !changesOmitted && changes.every(({ change }) => change === "deleted");
