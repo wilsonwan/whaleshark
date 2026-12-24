@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -158,6 +159,16 @@ class DictationPageTest : ShellFixture() {
         }
     }
 
+    private fun TestScope.press(tag: String) {
+        tag(tag).performScrollTo().performClick()
+        flush()
+    }
+
+    private fun TestScope.choose(row: String, pick: String) {
+        press(row)
+        press("$row-$pick")
+    }
+
     @Test
     fun aConnectionOnItsWayIsNotCalledMissing() = runTest {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
@@ -183,25 +194,25 @@ class DictationPageTest : ShellFixture() {
         openSavedMachine()
         openSettings("dictation")
         flush()
-        tag("dictate-with-model").assertIsSelected()
-        tag("dictates-m").assertTextEquals("Uses Nano.")
-        tag("dictate-with-cloud").performScrollTo().performClick()
-        flush()
-        tag("service-openai").assertIsSelected()
+        tag("dictate-with").assertTextContains("A model on a computer")
+        tag("speech-model").assertTextContains("Nano")
+        tag("dictates-m").assertDoesNotExist()
+        choose("dictate-with", "cloud")
+        tag("service").assertTextContains("OpenAI")
         val name = shell.machines.value!!.single().name
         tag("dictates-m")
             .assertTextEquals(
                 "OpenAI has no key on $name yet. Until it has one, the model on $name is used."
             )
         tag("cloud-key").assertExists()
-        tag("service-groq").performScrollTo().performClick()
-        flush()
-        tag("dictates-m").assertTextEquals("Uses the standard model of Groq.")
+        tag("speech-model").assertExists()
+        choose("service", "groq")
+        tag("dictates-m").assertDoesNotExist()
+        tag("speech-model").assertDoesNotExist()
         tag("cloud-key").assertDoesNotExist()
         assertEquals("groq", app.voice.engine("any"))
-        tag("dictate-with-model").performScrollTo().performClick()
-        flush()
-        tag("service-groq").assertDoesNotExist()
+        choose("dictate-with", "model")
+        tag("service").assertDoesNotExist()
         assertEquals(LOCAL_ENGINE, app.voice.engine("any"))
         assertEquals("groq", app.voice.service)
     }
@@ -230,10 +241,8 @@ class DictationPageTest : ShellFixture() {
         openSavedMachine()
         openSettings("dictation")
         flush()
-        tag("dictate-with-cloud").performScrollTo().performClick()
-        flush()
-        tag("service-groq").performScrollTo().performClick()
-        flush()
+        choose("dictate-with", "cloud")
+        choose("service", "groq")
         val name = shell.machines.value!!.single().name
         tag("dictates-m")
             .assertTextEquals(

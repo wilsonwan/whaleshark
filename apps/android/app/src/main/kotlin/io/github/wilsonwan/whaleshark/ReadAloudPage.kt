@@ -62,8 +62,9 @@ internal fun PickSheet(
         }
     }
 
+/** A setting with its value, which opens a sheet to choose another. */
 @Composable
-private fun PickRow(
+internal fun PickRow(
     title: String,
     tag: String,
     picks: List<PickEntry>,
@@ -81,9 +82,9 @@ internal const val CONNECTING = "Connecting…"
 
 private val ways =
     listOf(
-        ReadWith.MODEL to "A model on a computer",
-        ReadWith.CLOUD to "A cloud service",
-        ReadWith.DEVICE to "This device's voice",
+        PickEntry(ReadWith.MODEL.word, "A model on a computer"),
+        PickEntry(ReadWith.CLOUD.word, "A cloud service"),
+        PickEntry(ReadWith.DEVICE.word, "This device's voice"),
     )
 
 /** One connection to each computer, an open one where there are several. */
@@ -110,15 +111,8 @@ internal fun ReadAloudPage(machines: List<Machine>, back: (() -> Unit)?) {
     val service = cloud?.let(choice::shown)
     Page("Read aloud", back, Modifier.testTag("read-aloud-settings")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Group("Read with")
-            Column(Modifier.selectableGroup()) {
-                for ((with, name) in ways) Option(
-                    name,
-                    "read-with-${with.word}",
-                    choice.with == with,
-                ) {
-                    settings.choose { copy(with = with) }
-                }
+            PickRow("Read with", "read-with", ways, choice.with.word) { word ->
+                settings.choose { copy(with = ReadWith.entries.first { it.word == word }) }
             }
             if (choice.with != ReadWith.DEVICE && (computers.size > 1 || choice.computer != null))
                 ComputerRow(computers, choice, chosen) { computer ->

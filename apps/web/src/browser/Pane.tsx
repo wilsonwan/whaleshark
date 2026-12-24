@@ -59,14 +59,15 @@ export function Pane({
   const body = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>();
   const [edit, setEdit] = useState<string>();
-  /** What was opened last. It stays in the field when the page did not load. */
+  /** What was opened last. It is in the field while it loads, and stays when it did not load. */
   const [last, setLast] = useState("");
   const [invalid, setInvalid] = useState(false);
   const attempt = useRef(0);
   const active = view && ["loading", "loaded", "blocked"].includes(view.state) ? view : undefined;
   const ready = !!active?.address && active.state !== "loading" && !problem;
   const address = view?.address ?? "";
-  const written = edit ?? (address || last);
+  const shown = view?.state === "loading" ? last || address : address || last;
+  const written = edit ?? shown;
   const again = !!last && !!view && !active && !!connection && !problem;
   const on = view?.sharing === "starting" || view?.sharing === "shared";
   const reason = problem
@@ -114,7 +115,7 @@ export function Pane({
     const off = pane.watch({ machine, session, route }, registered, (event) => {
       if (event.shortcut === undefined) {
         setView(event);
-        if (event.address) setLast(event.address);
+        if (event.address && event.state !== "loading") setLast(event.address);
         setInvalid(false);
         return;
       }
