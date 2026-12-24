@@ -92,11 +92,11 @@ private const val OLD_SERVER =
 private const val NO_WRITER = "This agent cannot suggest pull request text."
 private const val PLAIN_WORDS = "The agent did not write this suggestion."
 
-/** A commit whose reply was lost: [files] of the folder as it was [before], with [message]. */
-private class UnansweredCommit(
+private class SentCommit(
     val before: GitRepository,
     val files: Set<String>,
     val message: String,
+    val formMessage: String?,
 ) {
     fun answeredBy(now: GitRepository) = now.complete && !now.truncated && now.head != before.head
 
@@ -172,7 +172,8 @@ internal class GitWork(
     /** Whether a commit was made here, for a file that has uncommitted changes again. */
     private var committed = false
 
-    private var unanswered: UnansweredCommit? = null
+    private var sending: SentCommit? = null
+    private var unanswered: SentCommit? = null
 
     var draft by mutableStateOf(before.pull?.let(::PullDraft))
         private set
@@ -394,12 +395,14 @@ internal class GitWork(
         unanswered = null
         if (commit.madeIn(repository)) {
             problem = null
+            draft?.run { if (message == commit.formMessage) message = "" }
             commitMade(commit.message)
         }
     }
 
     private fun commitMade(message: String) {
         committed = true
+        unanswered = null
         changes.choosing = false
         forgetMessage(message)
     }
@@ -520,7 +523,8 @@ internal class GitWork(
     private suspend fun SessionActions.Writes.change(step: GitStep) =
         when (step) {
             GitStep.COMMIT ->
-                stage() as? SessionResult.Failure ?: send(gitCommit(target, message.trim()))
+                stage() as? SessionResult.Failure
+                    ?: commit(message) { send(gitCommit(target, message.trim())) }
             GitStep.FETCH -> send(gitFetch(target))
             GitStep.PULL -> send(gitPull(target))
             GitStep.PUSH -> send(gitPush(target))
@@ -528,19 +532,25 @@ internal class GitWork(
             GitStep.PUBLISH -> error("A pull request has its own form")
         }
 
+    private suspend fun <T> commit(
+        text: String,
+        formMessage: String? = null,
+        send: suspend () -> SessionResult<T>,
+    ): SessionResult<T> {
+        sending = repository?.let {
+            SentCommit(it, chosen.map { file -> file.path }.toSet(), text, formMessage)
+        }
+        return send()
+    }
+
     private fun <T> run(
         step: GitStep,
         action: suspend SessionActions.Writes.() -> SessionResult<T>,
         done: (T) -> Unit,
     ) {
         val connection = machine.connection ?: return
-        val commits = step == GitStep.COMMIT || step == GitStep.PUBLISH && chosen.isNotEmpty()
-        val sent =
-            repository
-                ?.takeIf { commits }
-                ?.let { UnansweredCommit(it, chosen.map { file -> file.path }.toSet(), message) }
         problem = null
-        unanswered = null
+        sending = null
         running = step
         machine.scope.launch {
             val result =
@@ -553,7 +563,7 @@ internal class GitWork(
                 is SessionResult.Success -> done(result.value)
                 is SessionResult.Failure -> {
                     problem = result.problem()
-                    if (result.replyLost) unanswered = sent
+                    if (result.replyLost) sending?.let { unanswered = it }
                     changes.load()
                 }
                 null -> problem = GitProblem("$NOT_CONNECTED.")
@@ -663,7 +673,9 @@ internal class GitWork(
             GitStep.PUBLISH,
             {
                 val staged = if (commit != null && !all) stage() else null
-                staged as? SessionResult.Failure ?: send(publishPullRequest(session, plan))
+                staged as? SessionResult.Failure
+                    ?: if (commit == null) send(publishPullRequest(session, plan))
+                    else commit(message, form.message) { send(publishPullRequest(session, plan)) }
             },
         ) {
             published(it, message)
@@ -675,6 +687,7 @@ internal class GitWork(
         draft = null
         publishing = false
         note = null
+        unanswered = null
         forgetMessage(text)
         changes.load()
     }
@@ -706,7 +719,7 @@ internal class GitWork(
                             false,
                             PullCommit(text.trim(), all),
                         )
-                    send(publishPullRequest(session, plan))
+                    commit(text) { send(publishPullRequest(session, plan)) }
                 }
             },
         ) {
