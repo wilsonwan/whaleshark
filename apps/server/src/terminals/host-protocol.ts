@@ -53,7 +53,7 @@ export type HostRequest =
   | { op: "resize"; terminal: string; cols: number; rows: number }
   | { op: "close"; terminal: string }
   | { op: "snapshot"; terminal: string }
-  | { op: "read"; terminal: string; lines: number };
+  | { op: "read"; terminal: string; lines: number; joined?: boolean };
 
 export type HostOp = HostRequest["op"];
 
@@ -247,7 +247,12 @@ function parseRequest(value: Record<string, unknown>): HostRequest | undefined {
       return isId(value.terminal) ? { op: value.op, terminal: value.terminal } : undefined;
     case "read":
       return isId(value.terminal) && Number.isInteger(value.lines)
-        ? { op: "read", terminal: value.terminal, lines: value.lines as number }
+        ? {
+            op: "read",
+            terminal: value.terminal,
+            lines: value.lines as number,
+            ...(value.joined === true && { joined: true }),
+          }
         : undefined;
     default:
       return undefined;

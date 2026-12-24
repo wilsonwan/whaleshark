@@ -36,6 +36,7 @@ internal class MachineSessions(
     private val recentModels: RecentModels = RecentModels(),
     private val keptChoices: KeptChoices = KeptChoices(),
     val comments: KeptComments = KeptComments(),
+    toBring: ProjectsToBring = ProjectsToBring(),
     val seen: KeptSeen = KeptSeen(),
 ) {
     /** What messages call this connection. */
@@ -112,6 +113,7 @@ internal class MachineSessions(
     val setups = AgentSetups(this)
     val gitHub = GitHubSignIn(this)
     val clones = MachineClones(this)
+    val bringing = MachineBringing(this, toBring)
     val mcp = McpBook(this, awake)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
@@ -247,6 +249,7 @@ internal class MachineSessions(
                     }
                 newSession.updateDirectory(snapshot)
                 clones.observe()
+                bringing.observe()
                 visuals?.let {
                     when {
                         row == null || it.store.session != id -> showVisuals(null)

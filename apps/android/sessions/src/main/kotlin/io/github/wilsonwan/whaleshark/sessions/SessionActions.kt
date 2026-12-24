@@ -75,6 +75,7 @@ import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
+import io.github.wilsonwan.whaleshark.protocol.setProjectApart
 import io.github.wilsonwan.whaleshark.protocol.setProjectSecret
 import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.setTitleKey
@@ -446,7 +447,8 @@ class SessionActions(
         withContext(dispatcher) {
             require(
                 call.method.name.startsWith("clones.") ||
-                    call.method.name in setOf("projects.clone", "projects.repositories")
+                    call.method.name in
+                        setOf("projects.clone", "projects.repositories", "projects.bring")
             )
             client.call(call, writeOn = connection)
         }
@@ -701,6 +703,8 @@ class SessionActions(
 
         suspend fun setMode(session: String, mode: PermissionMode) =
             client.call(modeChange(session, mode), writeOn = connection)
+
+        suspend fun setApart(id: String, apart: Boolean) = send(setProjectApart(id, apart))
 
         suspend fun setTrust(id: String, trust: ProjectTrust) =
             client.call(setProjectTrust(id, trust), writeOn = connection)

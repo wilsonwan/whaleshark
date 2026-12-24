@@ -4759,6 +4759,17 @@ const terminalsInput = {
   ],
   result: [{}],
 };
+const terminalsRead = {
+  params: [
+    { target: { session: sessionId }, terminal: "t-4f2a9c1e" },
+    { target: { project: apiId }, terminal: "t-9a0b4f63" },
+  ],
+  result: [
+    { lines: [], cut: false },
+    { lines: ["$ pnpm dev", "", "Error: address already in use :::3000"], cut: false },
+    { lines: ["line 1001", "line 1002"], cut: true },
+  ],
+};
 const terminalsResize = {
   params: [{ terminal: "t-4f2a9c1e", cols: 100, rows: 40 }],
   result: [{ terminal: terminal({ cols: 100, rows: 40 }) }],
@@ -6012,6 +6023,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.detach", 750, terminalsDetach.params),
     ...requests("terminals.input", 760, terminalsInput.params),
     ...requests("terminals.resize", 770, terminalsResize.params),
+    ...requests("terminals.read", 785, terminalsRead.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
     ...requests("attachments.read", 795, attachmentsRead.params),
@@ -6190,6 +6202,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(750, terminalsDetach.result),
     ...replies(760, terminalsInput.result),
     ...replies(770, terminalsResize.result),
+    ...replies(785, terminalsRead.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
     ...replies(3930, pullWatch.result),
@@ -7338,6 +7351,7 @@ export const methodExamples: Record<
   "terminals.list": terminalsList,
   "terminals.create": terminalsCreate,
   "terminals.attach": terminalsAttach,
+  "terminals.read": terminalsRead,
   "terminals.detach": terminalsDetach,
   "terminals.input": terminalsInput,
   "terminals.resize": terminalsResize,

@@ -10,17 +10,18 @@ import {
   ciMaxWorkers,
   comparePaths,
   discoverTestFiles,
-  filesInArea,
+  inOrderOf,
   loadDurations,
+  loadingMs,
+  longestFirst,
   medianDuration,
   normalizeTestPath,
   parseDurationsFromLog,
   parseShardSpec,
   resolveCiMaxWorkers,
   resolveWeights,
-  serverShards,
   shardTotals,
-  takeArea,
+  testJobCount,
   updateDurationsFromLog,
 } from "./test-shards.ts";
 
@@ -36,28 +37,27 @@ function testJobs(files: readonly string[]) {
     steps
       .filter(({ run }) => /^pnpm test( |$)/.test(run ?? ""))
       .map(({ run }) => {
-        const { area, rest } = takeArea(run!.split(" ").slice(2));
-        const chosen = area ? filesInArea(files, area) : files;
-        if (rest.length === 0) return { name, condition, files: chosen };
-        expect(rest).toEqual([expect.stringMatching(/^--shard=\d+\/\d+$/)]);
-        const { index, count } = parseShardSpec(rest[0]!.slice("--shard=".length));
+        const args = run!.split(" ").slice(2);
+        expect(args).toEqual([expect.stringMatching(/^--shard=\d+\/\d+$/)]);
+        const { index, count } = parseShardSpec(args[0]!.slice("--shard=".length));
         return {
           name,
           condition,
-          files: assignShards(chosen, loadDurations(), count)[index - 1]!,
+          files: assignShards(files, loadDurations(), count)[index - 1]!,
         };
       }),
   );
 }
 
-test("five jobs share the tests by area", () => {
+test("six jobs share the tests", () => {
   const jobs = testJobs(discoverTestFiles());
   expect(jobs.map(({ name }) => name)).toEqual([
-    "Tests: server 1 of 3",
-    "Tests: server 2 of 3",
-    "Tests: server 3 of 3",
-    "Tests: web",
-    "Tests: desktop, scripts and packages",
+    "Tests: 1 of 6",
+    "Tests: 2 of 6",
+    "Tests: 3 of 6",
+    "Tests: 4 of 6",
+    "Tests: 5 of 6",
+    "Tests: 6 of 6",
   ]);
   for (const { condition, files } of jobs) {
     expect(condition).toBe("needs.changes.outputs.test == 'true'");
@@ -89,32 +89,39 @@ test("every test file runs in exactly one job, also a new file in a new folder",
   ).toEqual(all.sort(comparePaths));
 });
 
-test("Vitest selects the files of an area", () => {
+test("Vitest selects the files of a job", () => {
   const listed = execFileSync(
     process.execPath,
-    [resolve("node_modules/vite-plus/bin/vp"), "test", "list", "--filesOnly"],
-    { encoding: "utf8", env: { ...process.env, WHALESHARK_TEST_AREA: "rest" } },
+    [resolve("node_modules/vite-plus/bin/vp"), "test", "list", "--filesOnly", "--shard=2/6"],
+    { encoding: "utf8" },
   );
   const files = stripVTControlCharacters(listed)
     .split("\n")
     .flatMap((line) => /(?:^|\s)(\S+\.test\.tsx?)$/.exec(line.trim())?.[1] ?? []);
-  expect(files.sort(comparePaths)).toEqual(filesInArea(discoverTestFiles(), "rest"));
+  const expected = assignShards(discoverTestFiles(), loadDurations(), testJobCount)[1]!;
+  expect(files.sort(comparePaths)).toEqual(expected.sort(comparePaths));
 });
 
-test("an area is taken from the arguments and must be known", () => {
-  expect(takeArea(["--area=server", "--shard=1/3"])).toEqual({
-    area: "server",
-    rest: ["--shard=1/3"],
-  });
-  expect(takeArea(["file.test.ts"])).toEqual({ rest: ["file.test.ts"] });
-  expect(() => takeArea(["--area=desktop"])).toThrow("expected server, web, rest");
+test("files that run in two projects both keep the order of the paths", () => {
+  const items = ["node b", "dom a", "node a", "node c"];
+  expect(inOrderOf(["a", "b"], items, (item) => item.at(-1)!)).toEqual([
+    "dom a",
+    "node a",
+    "node b",
+  ]);
 });
 
-test("committed duration table balances the server shards within 5%", () => {
+test("the longest files start first, and loading a page counts", () => {
+  const files = ["apps/web/src/a.test.ts", "apps/web/src/b.dom.test.tsx", "tests/c.test.ts"];
+  const durations = { [files[0]!]: 1000, [files[1]!]: 10, [files[2]!]: 9000 };
+  expect(longestFirst(files, durations)).toEqual([files[2], files[1], files[0]]);
+});
+
+test("committed duration table balances the jobs within 5%", () => {
   const durations = loadDurations();
-  const shards = assignShards(filesInArea(discoverTestFiles(), "server"), durations, serverShards);
+  const shards = assignShards(discoverTestFiles(), durations, testJobCount);
   const totals = shardTotals(shards, durations);
-  expect(totals).toHaveLength(3);
+  expect(totals).toHaveLength(testJobCount);
   expect(Math.min(...totals)).toBeGreaterThan(0);
   expect(1 - Math.min(...totals) / Math.max(...totals)).toBeLessThan(0.05);
 });
@@ -129,7 +136,7 @@ test("unknown files use the median and removed or renamed table entries are igno
   const files = ["a.test.ts", "b.test.ts", "c.test.ts", "renamed.test.ts"];
   const weights = resolveWeights(files, durations);
   expect(weights.has("removed.test.ts")).toBe(false);
-  expect(weights.get("renamed.test.ts")).toBe(500);
+  expect(weights.get("renamed.test.ts")).toBe(weights.get("b.test.ts"));
   expect(medianDuration([100, 500, 900])).toBe(500);
   expect(medianDuration([100, 300, 700, 900])).toBe(500);
   expect(medianDuration([])).toBe(1);
@@ -139,7 +146,8 @@ test("unknown files use the median and removed or renamed table entries are igno
     ["c.test.ts", "a.test.ts"],
     ["b.test.ts", "renamed.test.ts"],
   ]);
-  expect(shardTotals(shards, durations)).toEqual([1000, 1000]);
+  const total = 1000 + 2 * loadingMs.node;
+  expect(shardTotals(shards, durations)).toEqual([total, total]);
 });
 
 test("shard assignment is deterministic regardless of input file order", () => {

@@ -13,6 +13,7 @@ import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
 import { sideChatsFeature } from "./side-chats.ts";
+import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
 
@@ -135,6 +136,7 @@ export const androidAppName = "whaleshark-android";
  * and how their sessions start, and gets one from another computer with `projects.bring`.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
+ * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -184,6 +186,7 @@ export const serverFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  terminalReadFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

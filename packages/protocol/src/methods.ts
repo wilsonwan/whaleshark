@@ -224,6 +224,8 @@ import {
   terminalsInputResultSchema,
   terminalsListParamsSchema,
   terminalsListResultSchema,
+  terminalsReadParamsSchema,
+  terminalsReadResultSchema,
   terminalsRemovedSchema,
   terminalsResizeParamsSchema,
   terminalsResizeResultSchema,
@@ -539,6 +541,8 @@ export const methods = {
   "terminals.attach": { params: terminalsAttachParamsSchema, result: terminalsAttachResultSchema },
   "terminals.detach": { params: terminalsDetachParamsSchema, result: terminalsDetachResultSchema },
   "terminals.input": { params: terminalsInputParamsSchema, result: terminalsInputResultSchema },
+  /** What a terminal shows, as text. */
+  "terminals.read": { params: terminalsReadParamsSchema, result: terminalsReadResultSchema },
   "terminals.resize": { params: terminalsResizeParamsSchema, result: terminalsResizeResultSchema },
   /** Hangs up a terminal's shell and removes the terminal. */
   "terminals.close": { params: terminalsCloseParamsSchema, result: terminalsCloseResultSchema },

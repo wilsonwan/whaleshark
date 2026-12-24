@@ -33,16 +33,10 @@ class SelectionTest : ConversationFixture() {
             ?.text
             ?.toString()
 
-    private fun hold(words: String) {
-        await(hasText(words))
-        text(words).performTouchInput { longClick(centerLeft.copy(x = 4f)) }
-        compose.waitForIdle()
-    }
-
     @Test
     fun heldWordsWaitAsAChipAndGoOutAsAQuote() = runTest {
         val machine = open(2, { if (it == 1) row(it) else said(it, "Shipping is free.") })
-        hold("Shipping is free.")
+        holdFirstWord("Shipping is free.")
         tag("excerpt-0").assertDoesNotExist()
         tag("ask-selection").performClick()
         settle()
@@ -84,7 +78,7 @@ class SelectionTest : ConversationFixture() {
     fun aChipCanBeRemovedAndLeavesTheMessage() = runTest {
         open(2, { if (it == 1) row(it) else said(it, "Shipping is free.") })
         tag("message").performTextInput("Hello")
-        hold("Shipping is free.")
+        holdFirstWord("Shipping is free.")
         tag("ask-selection").performClick()
         settle()
         tag("remove-excerpt-0").performClick()
@@ -96,7 +90,7 @@ class SelectionTest : ConversationFixture() {
     @Test
     fun theBarCopiesTheHeldWordsAndGoes() = runTest {
         open(2, { if (it == 1) row(it) else said(it, "Shipping is free.") })
-        hold("Shipping is free.")
+        holdFirstWord("Shipping is free.")
         tag("copy-selection").performClick()
         settle()
         assertEquals("Shipping", copied())

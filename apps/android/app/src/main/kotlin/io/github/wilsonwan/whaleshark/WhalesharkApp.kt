@@ -168,6 +168,7 @@ open class WhalesharkApp : Application() {
     private val recentModels = RecentModels(scope, this)
     private val keptChoices = KeptChoices(scope, this)
     private val comments = KeptComments(scope, this)
+    internal val toBring = ProjectsToBring(scope, this)
     private val seen = KeptSeen(scope, this)
     internal val added = AddedConnections(scope, this)
     internal val answers
@@ -194,6 +195,7 @@ open class WhalesharkApp : Application() {
                 recentModels = recentModels,
                 keptChoices = keptChoices,
                 comments = comments,
+                toBring = toBring,
                 seen = seen,
                 awake = SleepingClock,
             )
@@ -220,6 +222,7 @@ open class WhalesharkApp : Application() {
         scope.launch { recentModels.load() }
         scope.launch { keptChoices.load() }
         scope.launch { comments.load() }
+        scope.launch { toBring.load() }
         scope.launch { seen.load() }
         reading = ReadingSettings(scope, this, shared = shared)
         voice = VoiceSettings(scope, this, shared = shared)
@@ -239,6 +242,7 @@ open class WhalesharkApp : Application() {
                     recentModels.forget(machine)
                     keptChoices.forget(machine)
                     comments.forget(machine)
+                    toBring.forget(machine)
                     seen.forget(machine)
                 },
                 voice::rename,

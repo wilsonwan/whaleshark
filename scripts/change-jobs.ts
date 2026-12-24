@@ -112,6 +112,8 @@ const androidInputs = new Set([
   "apps/desktop/src/update/signature.ts",
   "apps/desktop/src/update/signed-list.ts",
   "apps/server/src/phones/authorized-keys-cases.json",
+  "apps/web/package.json",
+  "apps/web/src/new-session/pi.svg",
   "apps/web/src/schedules/sentence-examples.json",
   "apps/web/src/schedules/template-list.ts",
 ]);

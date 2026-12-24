@@ -136,6 +136,15 @@ test("the lint job runs every check but the app tests, which two jobs share", ()
   expect(gradleTasks.lint.filter((task) => task.startsWith("-"))).toEqual(["--exclude-task"]);
 });
 
+test("the lint job, which builds the debug app, also tries that build with unusable signing settings", () => {
+  const debugChecks = Object.entries(jobs).flatMap(([name, { steps = [] }]) => {
+    const commands = steps.flatMap(({ run }) => run ?? []);
+    const at = commands.indexOf("node scripts/android-release.ts debug");
+    return at === -1 ? [] : [[name, commands[at - 1]]];
+  });
+  expect(debugChecks).toEqual([["android-lint", "node scripts/android-ci.ts lint"]]);
+});
+
 test("Gradle runs tasks side by side and reuses results, while a real release stays uncached", () => {
   const gradleProps = readFileSync("apps/android/gradle.properties", "utf8");
   expect(gradleProps).toContain("org.gradle.parallel=true");
