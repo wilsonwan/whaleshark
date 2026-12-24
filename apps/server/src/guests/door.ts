@@ -12,6 +12,13 @@ export const idleMs = 60_000;
 const lastBytesMs = 3000;
 const idleLookMs = 5000;
 const refillMs = 100;
+/**
+ * How many connections of strangers the program may have to answer before the others wait. One of
+ * each address never waits.
+ */
+const mostAsking = 8;
+/** What is not answered by then may wait for the rest of a request, and does not count. */
+const askingMs = 1000;
 /** How many addresses are remembered before those that are idle are forgotten. */
 const manyAddresses = 1000;
 
@@ -54,6 +61,8 @@ interface Connection {
   /** The part of it that waits here for its turn. */
   later: Buffer[];
   isPaused: boolean;
+  /** When the program got the first bytes that it did not answer yet. */
+  askedAt: number | undefined;
   /** The program was told that it ended, and did not say the same yet. */
   told: boolean;
   /** The program ended it, and what is left in `later` still goes out. */
@@ -182,6 +191,7 @@ export class Door {
   /** Bytes of the program for a connection. Throws for one that never was or too much at once. */
   data(id: number, bytes: Buffer): void {
     const connection = this.#get(id);
+    connection.askedAt = undefined;
     connection.waiting += bytes.length;
     if (connection.waiting > connectionWindow) throw new Violation("too many bytes at once");
     if (connection.told) return;
@@ -282,6 +292,7 @@ export class Door {
       waiting: 0,
       later: [],
       isPaused: false,
+      askedAt: undefined,
       told: false,
       isOver: false,
       isGuest: false,
@@ -330,20 +341,42 @@ export class Door {
     for (const { bytesIn } of bounds) bytesIn.spend(bytes.length);
     if (this.#connections.has(connection.id)) {
       this.#served(connection);
+      connection.askedAt ??= this.#clock.now();
       if (!connection.isOver)
         for (let at = 0; at < bytes.length; at += maxPieceBytes)
           if (!line.data(connection.id, bytes.subarray(at, at + maxPieceBytes))) this.#full = true;
-    } else if (!this.#mayRead(connection)) connection.socket.pause();
-    if (!bounds.every(({ bytesIn }) => bytesIn.open) || this.#full) this.#pauseFull();
+    } else if (this.#full || !mayPass(connection, "bytesIn")) connection.socket.pause();
+    const isBusy = !bounds.every(({ bytesIn }) => bytesIn.open) || this.#full;
+    if (isBusy || this.#asking().size >= mostAsking) this.#pauseFull();
   }
 
-  #mayRead(connection: Connection): boolean {
-    return !this.#full && mayPass(connection, "bytesIn");
+  #mayRead(connection: Connection, asking: Set<Connection>): boolean {
+    return !this.#full && mayPass(connection, "bytesIn") && this.#mayAsk(connection, asking);
+  }
+
+  /** The strangers whom the program has to answer. */
+  #asking(): Set<Connection> {
+    const since = this.#clock.now() - askingMs;
+    const all = [...this.#connections.values()];
+    return new Set(
+      all.filter(
+        ({ askedAt, isOver, one }) =>
+          !isOver && one.lane === this.#strangers && askedAt !== undefined && askedAt > since,
+      ),
+    );
+  }
+
+  #mayAsk(connection: Connection, asking: Set<Connection>): boolean {
+    if (connection.one.lane !== this.#strangers || asking.size < mostAsking) return true;
+    if (asking.has(connection)) return true;
+    for (const { one } of asking) if (one === connection.one) return false;
+    return true;
   }
 
   #pauseFull(): void {
+    const asking = this.#asking();
     for (const connection of this.#connections.values()) {
-      if (connection.isPaused || this.#mayRead(connection)) continue;
+      if (connection.isPaused || this.#mayRead(connection, asking)) continue;
       connection.isPaused = true;
       connection.socket.pause();
       this.#turnSoon();
@@ -361,10 +394,12 @@ export class Door {
     const waiting = [...this.#connections.values()].filter(
       ({ later, isPaused }) => later.length || isPaused,
     );
+    const asking = this.#asking();
     for (const connection of waiting) {
       if (connection.later.length) this.#pass(connection);
       if (!connection.isPaused) continue;
-      if (this.#mayRead(connection)) {
+      if (this.#mayRead(connection, asking)) {
+        if (connection.one.lane === this.#strangers) asking.add(connection);
         connection.isPaused = false;
         connection.socket.resume();
       } else if (!this.#full) this.#turnSoon();

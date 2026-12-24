@@ -319,6 +319,63 @@ test("a visitor with little to say does not wait while many others send without 
   expect(receivedOf(other)).toBe(1000);
 });
 
+async function askedByEight(entrance: Entrance): Promise<Visitor[]> {
+  const others = Array.from({ length: 8 }, (_, n) => new Visitor(entrance, stranger(n)));
+  for (const visitor of others) visitor.sends(100);
+  await sleep(5);
+  for (const visitor of others) expect(receivedOf(visitor)).toBe(100);
+  return others;
+}
+
+test("while the program has much to answer, a stranger's address asks one thing at a time", async () => {
+  const entrance = door.entrance("anyone");
+  const [first] = await askedByEight(entrance);
+  const next = new Visitor(entrance, stranger(0));
+  const other = new Visitor(entrance, "203.0.113.8");
+  next.sends(100);
+  other.sends(100);
+  await sleep(5);
+  expect(receivedOf(next)).toBe(0);
+  expect(receivedOf(other)).toBe(100);
+  door.data(first?.connection as number, Buffer.alloc(10));
+  clock.advance(100);
+  await sleep(5);
+  expect(receivedOf(next)).toBe(100);
+});
+
+test("connections that came before the program had much to answer wait too", async () => {
+  const entrance = door.entrance("anyone");
+  const early = new Visitor(entrance, stranger(0));
+  await askedByEight(entrance);
+  early.sends(100);
+  await sleep(5);
+  expect(receivedOf(early)).toBe(0);
+});
+
+test("a guest never waits for what the program has to answer to strangers", async () => {
+  const entrance = door.entrance("anyone");
+  const home = "203.0.113.7";
+  const guests = [new Visitor(entrance, home), new Visitor(entrance, home)];
+  door.linked("kite");
+  door.guest(guests[0]?.connection as number, "kite");
+  await askedByEight(entrance);
+  for (const visitor of guests) visitor.sends(100);
+  await sleep(5);
+  expect(guests.map(receivedOf)).toEqual([100, 100]);
+});
+
+test("requests that stay unanswered hold nobody back for longer than a second", async () => {
+  const entrance = door.entrance("anyone");
+  await askedByEight(entrance);
+  const next = new Visitor(entrance, stranger(0));
+  next.sends(100);
+  await sleep(5);
+  expect(receivedOf(next)).toBe(0);
+  clock.advance(1100);
+  await sleep(5);
+  expect(receivedOf(next)).toBe(100);
+});
+
 test("what goes out has bounds for each address, and one that waits is not cut short", async () => {
   const entrance = door.entrance("anyone");
   const { atOnce } = ofOne.bytesOut;
