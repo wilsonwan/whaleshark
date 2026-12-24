@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import java.nio.ByteBuffer
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -41,9 +42,12 @@ data class TerminalRecord(
     fun sameAs(other: TerminalRecord) = id == other.id && createdAt == other.createdAt
 }
 
-/** What a terminal that this connection attached prints, in the order the server sent it. */
+/**
+ * What a terminal that this connection attached prints, or what a device shows, in the order the
+ * server sent it.
+ */
 sealed interface TerminalOutput {
-    /** A piece of the last [Snapshot], or of the output after it. */
+    /** A piece of the last [Snapshot], or of the output after it, or a frame of a device. */
     class Bytes(val transfer: Long, val bytes: ByteArray) : TerminalOutput
 
     /** The next [size] bytes of the transfer redraw the whole terminal. */
@@ -81,7 +85,7 @@ private fun Fields.within(key: String, range: IntRange): Int {
     return count.toInt()
 }
 
-private fun Fields.transfer(): Long {
+internal fun Fields.transfer(): Long {
     val transfer = count("transfer")
     if (transfer !in 1..MAX_TRANSFER) invalid(at("transfer"), "invalid transfer")
     return transfer
@@ -202,6 +206,13 @@ internal fun readOutputBytes(body: ByteArray): TerminalOutput.Bytes? {
 
 private const val TRANSFER_LENGTH = 4
 
+internal fun encodeDataFrame(transfer: Long, data: ByteArray): ByteArray {
+    require(transfer in 1..MAX_TRANSFER)
+    require(data.size in 1..ProtocolLimits.MAX_DATA_BYTES)
+    val body = ByteBuffer.allocate(TRANSFER_LENGTH + data.size)
+    return encodeFrame(DATA_KIND, body.putInt(transfer.toInt()).put(data).array())
+}
+
 /**
  * Whether [text] can be sent to a terminal in one call. Control characters can; half of a pair of
  * UTF-16 units cannot.
@@ -238,7 +249,7 @@ private fun JsonObjectBuilder.size(size: TerminalSize) {
     put("rows", size.rows)
 }
 
-private fun JsonObjectBuilder.transfer(transfer: Long) {
+internal fun JsonObjectBuilder.transfer(transfer: Long) {
     require(transfer in 1..MAX_TRANSFER)
     put("transfer", transfer)
 }

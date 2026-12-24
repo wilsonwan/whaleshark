@@ -137,6 +137,28 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
     }
 
     @Test
+    fun theDeviceThatWasWatchedIsShownAgain() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s1")),
+            )
+        fake.devices.offer()
+        fake.devices.add("emulator-5554", "Pixel 9")
+        fake.devices.add("emulator-5556", "Small phone")
+        openList(fake)
+        openFromMenu("session-device")
+        press("device-emulator-5556")
+        shown("Small phone")
+        endAndReturn()
+        tag("device").assertIsDisplayed()
+        shown("Small phone")
+        press("back")
+        tag("devices").assertIsDisplayed()
+        shown("Pixel 9")
+    }
+
+    @Test
     fun theConversationUnderAPageIsWhereItWasReadToo() = runTest {
         longConversation()
         press("session-s1")

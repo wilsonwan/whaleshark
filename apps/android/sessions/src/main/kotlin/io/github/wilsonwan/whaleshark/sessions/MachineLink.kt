@@ -37,8 +37,12 @@ interface MachineLink {
     val state: StateFlow<MachineState>
     val directory: DirectoryStore
     val events: Flow<Event>
+    /** What attached terminals print and attached devices show. */
     val terminalOutput: Flow<TerminalOutput>
         get() = emptyFlow()
+
+    /** Sends [data] on an open transfer of [connection], or nothing when that is over. */
+    fun sendData(connection: MachineState.Connected, transfer: Long, data: ByteArray) = Unit
 
     /** Null when nothing is measured. */
     val record: AppRecord?
@@ -71,6 +75,12 @@ class ConnectionLink(private val machine: MachineConnection) : MachineLink {
     override val events = machine.events
     override val terminalOutput = machine.terminalOutput
     override val record = machine.record
+
+    override fun sendData(
+        connection: MachineState.Connected,
+        transfer: Long,
+        data: ByteArray,
+    ) = machine.sendData(connection, transfer, data)
 
     override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
         machine.upload(connection, upload)

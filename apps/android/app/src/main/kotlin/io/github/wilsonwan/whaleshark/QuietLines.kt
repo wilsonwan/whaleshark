@@ -211,11 +211,15 @@ private val shimmering =
     }
 private val linePulse = pulse(900, LinearOutSlowInEasing)
 
-/** Says what the agent does now. Its dot and its shimmer are all that moves by itself. */
+/**
+ * Says what the agent does now. Its dot and its shimmer are all that moves by itself. With [watch]
+ * it leads to the device that the agent may work on.
+ */
 @Composable
 internal fun WorkingLine(
     working: Working,
     now: () -> Long = LocalServerNow.current,
+    watch: (() -> Unit)? = null,
     open: (() -> Unit)?,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -284,5 +288,13 @@ internal fun WorkingLine(
             maxLines = 1,
             style = quietText,
         )
+        if (watch != null)
+            IconAction(
+                LineIcons.smartphone,
+                "Watch the device",
+                "watch-device",
+                tint = muted,
+                onClick = watch,
+            )
     }
 }

@@ -15,10 +15,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
@@ -117,6 +119,7 @@ internal class MachineSessions(
     val fileRequests = FileRequests(clock)
     val watching = PullWatchActions(this)
     val links = LinkBooks(this)
+    val devices = DeviceBook(this)
     val automations = AutomationBook(this)
     val rowActions = RowActions(this)
     val identity = IdentityChange(this)
@@ -177,6 +180,11 @@ internal class MachineSessions(
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
     var terminalDrawings: TerminalDrawings = connectBotDrawings
+
+    var screenDecoders: ScreenDecoders = phoneDecoders
+
+    /** Whether the network of the phone costs by what is used. */
+    var costly: Flow<Boolean> = flowOf(false)
 
     lateinit var browsers: Browsers
 

@@ -300,6 +300,8 @@ abstract class ShellFixture(
     }
 
     internal val drawings = ScriptedDrawings()
+    internal val decoders = ScriptedDecoders()
+    internal val costly = MutableStateFlow(false)
     internal var svgs: (ByteArray, PictureRoom) -> DecodedPicture? = { _, _ -> null }
     internal val pages = ScriptedPages()
 
@@ -456,6 +458,8 @@ abstract class ShellFixture(
                 .also {
                     it.fetchFirst = { phone.fetchBeforeWorktree }
                     it.terminalDrawings = drawings
+                    it.screenDecoders = decoders
+                    it.costly = costly
                     it.drawSvg = { svg, room -> svgs(svg, room) }
                     it.browsers = Browsers(pages, backgroundScope)
                 }

@@ -56,6 +56,10 @@ internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confir
 
 private const val NARROW_WINDOW = 600
 
+/** From this width on the list of sessions stays beside a conversation and a device. */
+private val listAndDevice = 1000.dp
+private const val DEVICE_SHARE = 0.46f
+
 /** The form for a computer of the list, by its id. */
 private const val ADD_LISTED = "add/"
 
@@ -70,6 +74,7 @@ private const val NO_WAY_THERE =
 internal const val FILES = "files"
 internal const val TERMINAL = "terminal"
 internal const val BROWSER = "browser"
+internal const val DEVICE = "device"
 
 internal fun replacementSession(
     route: String,
@@ -161,7 +166,13 @@ internal fun ShellScreen(shell: Shell) {
             ?: working
             ?: machines?.firstOrNull()
     val source = currentMachine?.sessions
-    fun bare() = over == null && place == Place.SESSIONS && pages.isEmpty() && !composing
+    val fitsDevice by rememberUpdatedState(window.containerDpSize.fitsDeviceBeside())
+    val deviceBeside = over == DEVICE && fitsDevice
+    fun bare() =
+        (over == null || over == DEVICE && fitsDevice) &&
+            place == Place.SESSIONS &&
+            pages.isEmpty() &&
+            !composing
     val seen =
         window.isWindowFocused &&
             foreground == Lifecycle.State.RESUMED &&
@@ -454,6 +465,8 @@ internal fun ShellScreen(shell: Shell) {
                             onRetire { sessions.selected.compareAndSet(held, null) }
                         }
                     }
+                    if (sessions != null && opened != null && place == Place.SESSIONS)
+                        FollowDevices(sessions)
                     val started = sessions?.newSession
                     LaunchedEffect(started, started?.destination, started?.pending, over) {
                         if (over != null) sessions?.visuals?.closeFull()
@@ -942,14 +955,22 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     val listOutside = wide && (place == Place.SESSIONS || inSettings)
-                    val sessionList = listOutside && !inSettings
+                    val withDevice =
+                        deviceBeside && place == Place.SESSIONS && pages.isEmpty() && opened != null
+                    val listCovered = withDevice && maxWidth < listAndDevice
+                    val sessionList = listOutside && !inSettings && !listCovered
                     val listToggle: @Composable () -> Unit = {
                         RoundAction(
-                            if (split.hidden) LineIcons.panelLeftOpen else LineIcons.panelLeftClose,
-                            if (split.hidden) "Show session list" else "Hide session list",
+                            if (split.hidden || listCovered) LineIcons.panelLeftOpen
+                            else LineIcons.panelLeftClose,
+                            if (split.hidden || listCovered) "Show session list"
+                            else "Hide session list",
                             "toggle-session-list",
                         ) {
-                            split.hidden = !split.hidden
+                            if (listCovered) {
+                                over = null
+                                split.hidden = false
+                            } else split.hidden = !split.hidden
                         }
                     }
                     val beside = wide && !listOutside && pages.isNotEmpty()
@@ -961,7 +982,7 @@ internal fun ShellScreen(shell: Shell) {
                                 opened
                                     ?.takeIf { wide || !composing }
                                     ?.let { "session/$selected/$it" },
-                                over,
+                                over.takeIf { !deviceBeside },
                             ) +
                             listOfNotNull(
                                 "$place".takeIf { place != Place.SESSIONS },
@@ -1468,6 +1489,19 @@ internal fun ShellScreen(shell: Shell) {
                                                                                             .SESSIONS,
                                                                                 back,
                                                                             )
+                                                                    route == DEVICE ->
+                                                                        if (opened != null)
+                                                                            DeviceRoute(
+                                                                                current,
+                                                                                current.sessions,
+                                                                                opened,
+                                                                                over == route &&
+                                                                                    place ==
+                                                                                        Place
+                                                                                            .SESSIONS,
+                                                                                beside = false,
+                                                                                back,
+                                                                            )
                                                                     conversation != null ->
                                                                         ConversationPane(
                                                                             current,
@@ -1492,6 +1526,31 @@ internal fun ShellScreen(shell: Shell) {
                                             }
                                         }
                                     }
+                                    val current = machine
+                                    if (withDevice && current != null && sessions != null)
+                                        Box(
+                                            Modifier.width(
+                                                (this@BoxWithConstraints.maxWidth -
+                                                    if (sessionList) split.offset()
+                                                    else railWidth) * DEVICE_SHARE
+                                            )
+                                        ) {
+                                            CompositionLocalProvider(
+                                                LocalGround provides Ground.CARD
+                                            ) {
+                                                key(sessions, opened) {
+                                                    DeviceRoute(
+                                                        current,
+                                                        sessions,
+                                                        opened,
+                                                        active = true,
+                                                        beside = true,
+                                                    ) {
+                                                        over = null
+                                                    }
+                                                }
+                                            }
+                                        }
                                 }
                                 if (sessionList && split.mounted) SessionGrip(split)
                                 val barShown = placed(stack.last())

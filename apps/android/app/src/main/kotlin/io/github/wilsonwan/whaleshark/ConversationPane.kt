@@ -260,6 +260,9 @@ private fun ConversationBody(
         if (links.supported && only != null && single != null) links.visit(id, single)
         else links.openAll(row)
     }
+    val device = openPage?.let { open ->
+        sessions?.devices?.way(id, connection) { open(DEVICE) }
+    }
     val box: @Composable (Dp) -> Unit = { room ->
         if (row != null && controls != null)
             key(controls) {
@@ -348,6 +351,7 @@ private fun ConversationBody(
                 OpenSessionMenu(
                     controls,
                     nextRequest,
+                    device,
                     { subagentsView = SubagentsView() }.takeIf { subagents?.found == true },
                     side?.let { { it.sheet.show() } },
                 ),
@@ -455,6 +459,7 @@ private fun ConversationBody(
                         subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
                     }
                 },
+            device?.open,
         )
     }
 }
@@ -559,6 +564,7 @@ private fun ColumnScope.ConversationHistory(
     showLoading: Boolean,
     background: BackgroundShown?,
     subagents: SubagentLinks,
+    watch: (() -> Unit)?,
 ) {
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
     val pill = background?.pill
@@ -596,6 +602,7 @@ private fun ColumnScope.ConversationHistory(
                             showLoading,
                             subagents,
                             if (pill == null) 0.dp else backgroundPillRoom,
+                            watch,
                         ) {
                             sessions.reopen(store)
                         }

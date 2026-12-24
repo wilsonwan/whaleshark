@@ -77,6 +77,8 @@ class ProtocolSessionTest {
                     "queue-edits",
                     "terminal-read",
                     "queue-actions",
+                    "devices",
+                    "device-use",
                     "message-keys",
                     "skills",
                 ),

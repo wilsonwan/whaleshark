@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
@@ -16,6 +17,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.machines.Machines
+import io.github.wilsonwan.whaleshark.machines.costly
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
@@ -202,6 +204,7 @@ open class WhalesharkApp : Application() {
             )
             .also { sessions ->
                 sessions.browsers = browsers
+                sessions.costly = getSystemService(ConnectivityManager::class.java).costly()
                 sessions.gitHub.keepOpen = { signInHold.keep(connection) }
                 sessions.setups.keepOpen = { signInHold.keep(connection) }
                 sessions.mcp.signIn.keepOpen = { signInHold.keep(connection) }
