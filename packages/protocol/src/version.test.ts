@@ -53,6 +53,7 @@ describe("compatibility", () => {
       "shared-projects",
       "side-chats",
       "terminal-read",
+      "file-names",
     ]);
   });
 

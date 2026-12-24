@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
@@ -119,6 +120,7 @@ internal class ProtocolSession(
             SPEECH_RECOMMENDATION,
             SAY_INSTEAD,
             SIDE_CHATS,
+            FILE_NAMES,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

@@ -204,6 +204,7 @@ object SessionMethods {
     val readFile = SessionMethod("files.read", ::readFilePage)
     val searchFiles = SessionMethod("files.search", ::readFileSearch)
     val findFiles = SessionMethod("files.find", ::readFoundFiles)
+    val locateFiles = SessionMethod("files.locate", ::readLocatedFiles)
     val models = SessionMethod("agents.models", ::readModels)
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
@@ -406,6 +407,7 @@ object SessionMethods {
                 readFile,
                 searchFiles,
                 findFiles,
+                locateFiles,
                 setModel,
                 compact,
                 start,

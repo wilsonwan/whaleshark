@@ -426,18 +426,20 @@ internal fun Conversation(
             }
         }
         if (side != null) PullHint(side, Modifier.align(Alignment.BottomCenter))
-        if (state.detached || !near && !returning) {
-            val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
-            val enabled = !state.detached || connected
-            JumpButton(
-                fresh,
-                enabled,
-                Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                if (state.detached) {
-                    returning = true
-                    scope.launch { store.returnToLatest() }
-                } else list.requestScrollToItem(counted(page))
+        val toOwn = rememberWayToOwnMessage(list, rows, store, state, canFetch)
+        Row(
+            Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            if (toOwn != null) OwnMessageButton(toOwn)
+            if (state.detached || !near && !returning) {
+                val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
+                JumpButton(fresh, enabled = !state.detached || connected) {
+                    if (state.detached) {
+                        returning = true
+                        scope.launch { store.returnToLatest() }
+                    } else list.requestScrollToItem(counted(page))
+                }
             }
         }
     }
@@ -502,14 +504,13 @@ private fun rememberJumpArrival(): State<Float> {
 private fun JumpButton(
     fresh: Long,
     enabled: Boolean,
-    modifier: Modifier,
     jump: () -> Unit,
 ) {
     val name = if (fresh > 0) "Jump to latest, $fresh new" else "Jump to latest"
     val colors = MaterialTheme.colorScheme
     val arrival by rememberJumpArrival()
     Box(
-        modifier.size(touchTarget).graphicsLayer {
+        Modifier.size(touchTarget).graphicsLayer {
             compositingStrategy = CompositingStrategy.ModulateAlpha
             alpha = 0.25f + 0.75f * arrival
         }

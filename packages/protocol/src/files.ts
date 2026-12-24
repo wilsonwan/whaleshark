@@ -246,3 +246,19 @@ export const filesFindResultSchema = z.object({
 });
 
 export type FilesFindResult = z.output<typeof filesFindResultSchema>;
+
+export const fileNamesFeature = "file-names";
+export const maxLocatedNames = 100;
+
+export const filesLocateParamsSchema = z.object({
+  target: gitTargetSchema,
+  /** As a text names them, without a line number. */
+  names: z.array(z.string().min(1).max(maxPathLength)).min(1).max(maxLocatedNames),
+});
+
+export const filesLocateResultSchema = z.object({
+  /** For each name, in the same order, the path of the file it means, or null when it means none. */
+  paths: z.array(gitPathSchema.nullable()).max(maxLocatedNames),
+});
+
+export type FilesLocateResult = z.output<typeof filesLocateResultSchema>;

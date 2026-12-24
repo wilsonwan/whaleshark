@@ -531,7 +531,7 @@ describe("reading a reply aloud", () => {
     localStorage.clear();
   });
 
-  const replySession = "000000000001/s01";
+  const replySession = "000000000001/s06";
 
   function sized(region: HTMLElement, sizes: { scrollHeight: number; clientHeight: number }) {
     let top = 0;

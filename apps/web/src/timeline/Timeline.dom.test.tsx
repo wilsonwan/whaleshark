@@ -727,7 +727,7 @@ describe("the reader", () => {
     const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     try {
-      render(<TimelineEntry item={agentItem(1, "**Hello**")} now={T0} />);
+      render(<TimelineEntry item={agentItem(1, "**Hello**")} now={T0} closing />);
       expect(screen.queryByText("Claude Code")).toBeNull();
       fireEvent.click(screen.getByRole("button"));
       await screen.findByRole("button", { name: "Copied" });
@@ -1649,11 +1649,12 @@ describe("the timeline in the app", () => {
         items: [
           userDraft("u1", "Today", new Date(2026, 2, 18, 11, 38).getTime()),
           agentDraft("a1", "Today", { time: new Date(2026, 2, 18, 11, 39).getTime() }),
+          userDraft("u2", "Last week", new Date(2026, 2, 12, 9, 4).getTime()),
           agentDraft("a2", "Last week", { time: new Date(2026, 2, 12, 9, 5).getTime() }),
         ],
       });
       const region = await open();
-      expect(times(region)).toEqual(["11:38", "11:39", "12 Mar 09:05"]);
+      expect(times(region)).toEqual(["11:38", "11:39", "12 Mar 09:04", "12 Mar 09:05"]);
       const time = region.querySelectorAll("time")[1]!;
       expect(time.getAttribute("datetime")).toBe(new Date(2026, 2, 18, 11, 39).toISOString());
       expect(time.getAttribute("title")).toBe("Wednesday 18 March 2026, 11:39:00");
@@ -2053,7 +2054,7 @@ describe("the timeline in the app", () => {
         agentDraft("a2", "After midnight", { author: "Codex", model: null, time: Date.now() }),
       );
       await nextFrame();
-      expect(times(region)).toEqual(["18 Mar 23:30", "18 Mar 23:40", "00:10"]);
+      expect(times(region)).toEqual(["18 Mar 23:30", "00:10"]);
     });
   });
 
@@ -2134,6 +2135,74 @@ describe("the timeline in the app", () => {
         expect(body.getBoundingClientRect().top).toBe(before);
       },
     );
+  });
+
+  describe("the way back to the own message", () => {
+    const button = () => screen.queryByRole("button", { name: "Your message" });
+    const replies = (from: number, count: number) =>
+      Array.from({ length: count }, (_, index) => agentDraft(`a${from + index}`, "Reply"));
+    const scrollTo = (region: HTMLElement, top: number) => {
+      fireEvent.wheel(region, { deltaY: top - region.scrollTop });
+      region.scrollTop = top;
+      fireEvent.scroll(region);
+    };
+
+    test("shows while no own message is in view, and leads to the one that is next above", async () => {
+      setUp({ items: [userDraft("u1"), ...replies(1, 9), userDraft("u2"), ...replies(10, 9)] });
+      const region = await open();
+      fakeLayout(region, 500);
+      fireEvent.scroll(region);
+      scrollTo(region, 1500);
+      act(() => button()!.click());
+      expect(region.scrollTop).toBe(952);
+      expect(button()).toBeNull();
+      scrollTo(region, 510);
+      expect(button()).toBeNull();
+      scrollTo(region, 500);
+      act(() => button()!.click());
+      expect(region.scrollTop).toBe(0);
+      expect(button()).toBeNull();
+    });
+
+    test("lines that are not drawn do not hide a message in view", async () => {
+      setUp({ items: [userDraft("u1"), ...replies(1, 2)] });
+      const region = await open();
+      fakeLayout(region, 500);
+      for (const row of region.querySelectorAll("[data-seq]")) {
+        const hidden = document.createElement("div");
+        hidden.getBoundingClientRect = () => new DOMRect();
+        row.after(hidden);
+      }
+      fireEvent.scroll(region);
+      expect(button()).toBeNull();
+    });
+
+    test("loads the message first when the conversation starts after it", async () => {
+      setUp({ items: [userDraft("u1"), ...replies(1, 119)] });
+      const region = await open();
+      fakeLayout(region, 500);
+      region.scrollTop = 4500;
+      fireEvent.scroll(region);
+      expect(articles(region)).toHaveLength(50);
+      act(() => button()!.click());
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(articles(region)).toHaveLength(120);
+      expect(region.scrollTop).toBe(0);
+    });
+
+    test("is not there for messages that no person wrote", async () => {
+      setUp({
+        items: [
+          { id: "u1", kind: "user", text: "Run", time: T0, automatic: "schedule" },
+          ...replies(1, 19),
+        ],
+      });
+      const region = await open();
+      fakeLayout(region, 500);
+      scrollTo(region, 1000);
+      expect(button()).toBeNull();
+    });
   });
 
   describe("the resize observer", () => {
@@ -2277,13 +2346,34 @@ describe("the timeline in the app", () => {
       expect(toolLine(region, "Ran step 0, done, 0.4s")).toBeTruthy();
     });
 
-    test("every message shows its time and buttons only on hover and on keyboard focus", async () => {
-      setUp({ items: [userDraft("u1"), agentDraft("a1", "One"), agentDraft("a2", "Two")] });
+    test("the time and buttons stand under an own message and the last part of an answer, on hover and keyboard focus", async () => {
+      setUp({
+        items: [
+          userDraft("u1"),
+          agentDraft("a1", "One"),
+          agentDraft("a2", "Two"),
+          userDraft("u2"),
+          agentDraft("a3", "Three"),
+        ],
+      });
       const region = await open();
+      const under = articles(region).map(
+        (message) => message.querySelector("[data-meta]") !== null,
+      );
+      expect(under).toEqual([true, false, true, true, true]);
       const hides = [...region.querySelectorAll("[data-meta]")].map((meta) =>
         meta.className.includes("opacity-0"),
       );
-      expect(hides).toEqual([true, true, true]);
+      expect(hides).toEqual([true, true, true, true]);
+    });
+
+    test("an answer has no buttons while the agent still works on it", async () => {
+      setUp({
+        items: [userDraft("u1"), agentDraft("a1", "One")],
+        sessions: [session("a", { state: "working" })],
+      });
+      const region = await open();
+      expect(region.querySelectorAll("[data-meta]")).toHaveLength(1);
     });
 
     test("a limit that stopped a turn is one line that opens what the agent said", async () => {
