@@ -202,9 +202,9 @@ export function useStartConversation(session: string): (() => void) | null {
   return () => start(speech());
 }
 
+/** The answer in the newest page of the timeline, which holds only the end of a long turn. */
 function lastAnswer(items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["items"]) {
-  const start = items.findLastIndex((item) => item.kind === "user");
-  const turn = start < 0 ? [] : items.slice(start + 1);
+  const turn = items.slice(items.findLastIndex((item) => item.kind === "user") + 1);
   const ended = turn.findLast((item) => item.kind === "turn-end");
   const answer = turn.findLast((item) => item.kind === "agent" && item.text.trim());
   return {
