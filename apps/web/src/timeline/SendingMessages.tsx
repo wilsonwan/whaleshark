@@ -13,7 +13,11 @@ function useLate(messages: readonly Shown[]) {
   const next = Math.min(...messages.map(({ at }) => at + showAfterMs).filter((due) => due > now));
   useEffect(() => {
     if (!Number.isFinite(next)) return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()));
+    // A timer may come a moment before its time by the clock, and nothing would set another.
+    const timer = setTimeout(
+      () => setNow(Math.max(next, Date.now())),
+      Math.max(0, next - Date.now()),
+    );
     return () => clearTimeout(timer);
   }, [next]);
   return messages.filter(({ at }) => at + showAfterMs <= now);

@@ -189,7 +189,8 @@ function change(entry: Bringing, next: (now: Bringing) => Bringing) {
   write(read().map((other) => (idOf(other) === idOf(entry) ? next(other) : other)));
 }
 
-const lost: ReadonlySet<string> = new Set([appFailures.not_connected, appFailures.connection_lost]);
+const isLost = (message: string) =>
+  message === appFailures.not_connected || message === appFailures.connection_lost;
 
 const connectionOf = (status: ConnectionStatus) =>
   status.source === "server" && status.state.state === "connected"
@@ -237,7 +238,7 @@ async function ask(source: SessionSource, entry: Bringing) {
     return publish();
   }
   const { failure } = outcome;
-  if (lost.has(failure.message)) return;
+  if (isLost(failure.message)) return;
   if (failure.code === errorCode.tooManyClones) {
     asked.set(id, { connection, waits: true });
     return;

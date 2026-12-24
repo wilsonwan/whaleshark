@@ -1,9 +1,17 @@
-import { splitId, type Base, type MachineSettings, type SessionSource } from "../sessions";
+import {
+  splitId,
+  type Base,
+  type MachineSettings,
+  type Project,
+  type SessionSource,
+} from "../sessions";
 import { draftFor, lastNewSession, newSessionKey } from "../composer/drafts";
 import type { PermissionMode } from "../permissions";
 import {
   agentDefault,
   modeDefault,
+  ownAgent,
+  ownMode,
   readKept,
   stillChosen,
   writeKept,
@@ -134,13 +142,34 @@ export function forgetTarget(id: string, removed: boolean) {
   } else remember({ ...freshFor(id), machine: id });
 }
 
-/** What counts as chosen for a new session on a computer: what came along, then what was kept. */
-export function pickedIn({ carried, kept }: Pick<NewSessionMemory, "carried" | "kept">) {
-  return { model: carried.model ?? kept.model?.pick, mode: carried.mode ?? kept.mode?.pick };
+/**
+  What counts as chosen for a new session in a project: what came along, then what was kept. What was
+  chosen for the message being written counts in every project, and anything else only where the
+  project's own start is the one it was chosen over.
+*/
+export function pickedIn(
+  { carried, kept, prepared }: Pick<NewSessionMemory, "carried" | "kept" | "prepared">,
+  project?: Project,
+) {
+  const { model, mode } = kept;
+  const keepsModel = prepared.model || model?.own === ownAgent(project);
+  const keepsMode = prepared.mode || mode?.own === ownMode(project);
+  return {
+    model: carried.model ?? (keepsModel ? model?.pick : undefined),
+    mode: carried.mode ?? (keepsMode ? mode?.pick : undefined),
+  };
 }
 
-export function pickModel(pick: PickedModel, settings: MachineSettings | null | undefined) {
-  const kept = { ...memory.kept, model: { pick, over: agentDefault(settings, pick.agent) } };
+export function pickModel(
+  pick: PickedModel,
+  settings: MachineSettings | null | undefined,
+  project?: Project,
+) {
+  const own = ownAgent(project);
+  const kept = {
+    ...memory.kept,
+    model: { pick, over: agentDefault(settings, pick.agent), ...(own && { own }) },
+  };
   writeKept(newMachine(), kept);
   remember({
     kept,
@@ -149,8 +178,16 @@ export function pickModel(pick: PickedModel, settings: MachineSettings | null | 
   });
 }
 
-export function pickMode(pick: PermissionMode, settings: MachineSettings | null | undefined) {
-  const kept = { ...memory.kept, mode: { pick, over: modeDefault(settings) } };
+export function pickMode(
+  pick: PermissionMode,
+  settings: MachineSettings | null | undefined,
+  project?: Project,
+) {
+  const own = ownMode(project);
+  const kept = {
+    ...memory.kept,
+    mode: { pick, over: modeDefault(settings), ...(own && { own }) },
+  };
   writeKept(newMachine(), kept);
   remember({
     kept,

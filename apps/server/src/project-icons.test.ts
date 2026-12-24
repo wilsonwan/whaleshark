@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { maxIconBytes, methods } from "@whaleshark/protocol";
+import { letterIcon, maxIconBytes, maxIconChoices, methods } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { systemFiles, type FilesSystem } from "./files-system.ts";
 import { iconImage } from "./project-icon-image.ts";
@@ -12,6 +12,7 @@ import { TestClock } from "./test-sessions.ts";
 let root: string;
 let project: string;
 beforeEach(() => {
+  chosen = undefined;
   root = realpathSync(mkdtempSync(join(tmpdir(), "ws-icons-")));
   project = join(root, "project");
   mkdirSync(project);
@@ -43,11 +44,21 @@ function write(path: string, content: string | Buffer, from = project) {
   writeFileSync(join(from, path), content);
 }
 
+let chosen: string | undefined;
 function icons(options: { system?: FilesSystem; clock?: TestClock } = {}) {
   return new ProjectIcons({
     projects: {
       get: (id) =>
-        id === "p" ? { id, name: "Project", path: project, trust: "ask", env: [] } : undefined,
+        id === "p"
+          ? {
+              id,
+              name: "Project",
+              path: project,
+              trust: "ask",
+              env: [],
+              choices: chosen === undefined ? {} : { icon: chosen },
+            }
+          : undefined,
     },
     dataDir: join(root, "data"),
     clock: options.clock ?? new TestClock(),
@@ -213,6 +224,57 @@ describe("which icon a project gets", () => {
   test("an image is known by its bytes, whatever its name says", async () => {
     write("favicon.ico", png(128));
     expect((await read())?.type).toBe("image/png");
+  });
+});
+
+describe("choosing an icon", () => {
+  const offered = async (types?: string[]) => {
+    const result = await icons().choices({ project: "p", ...(types && { types }) });
+    return methods["projects.icons"].result.parse(result).icons;
+  };
+
+  test("the pictures are offered once each, the best first", async () => {
+    write("public/icon.png", png(128));
+    write("logo.svg", svg());
+    write("assets/logo.png", png(128));
+    write("docs/drawing.png", png(256));
+    expect((await offered()).map(({ path }) => path)).toEqual(["public/icon.png", "logo.svg"]);
+    expect((await offered(["image/svg+xml"])).map(({ path }) => path)).toEqual(["logo.svg"]);
+  });
+
+  test("no more than the limits are offered, and a picture that does not fit is left out", async () => {
+    write("icon.png", Buffer.concat([png(128), Buffer.alloc(maxIconBytes - 100)]));
+    write("logo.png", Buffer.concat([png(128), Buffer.alloc(1000)]));
+    expect((await offered()).map(({ path }) => path)).toEqual(["icon.png"]);
+    rmSync(join(project, "icon.png"));
+    for (let mark = 1; mark < 20; mark++) write(`public/icon-${mark}.png`, png(128, 128, mark));
+    expect(await offered()).toHaveLength(maxIconChoices);
+  });
+
+  test("the chosen one is given, and without it here the best of the others", async () => {
+    write("public/icon.png", png(128));
+    write("logo.svg", svg());
+    chosen = "logo.svg";
+    expect((await given())?.toString()).toBe(svg());
+    expect(await given({ types: ["image/png"] })).toEqual(png(128));
+    rmSync(join(project, "logo.svg"));
+    expect(await given()).toEqual(png(128));
+  });
+
+  test("the letter stands for no picture", async () => {
+    write("public/icon.png", png(128));
+    chosen = letterIcon;
+    expect(await read()).toBeNull();
+  });
+
+  test("a path that nobody was offered is never read", async () => {
+    write("secret.png", png(64), root);
+    write("private/drawing.png", png(64));
+    write("icon.png", png(128));
+    for (const path of ["../secret.png", join(root, "secret.png"), "private/drawing.png"]) {
+      chosen = path;
+      expect(await given()).toEqual(png(128));
+    }
   });
 });
 

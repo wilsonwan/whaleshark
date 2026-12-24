@@ -1,0 +1,302 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test, vi } from "vite-plus/test";
+import {
+  type Entity,
+  letterIcon,
+  projectChoicesFeature,
+  sharedProjectsFeature,
+} from "@whaleshark/protocol";
+import { failed, type Project, ready, type Session } from "../sessions";
+import { currentView, getHistory, showView } from "../history";
+import {
+  createMockSource,
+  createWorkspace,
+  type MockOptions,
+  newSessionView,
+  renderApp,
+} from "../test/app";
+import { closePicker, openModes, openPicker, pickerName, shownMode } from "../test/composer-picker";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { connectedState, type FakeServer, fakeServer, machine, result } from "../test/server";
+import { hour, project, session } from "../test/sessions";
+
+const opus = { agent: "sample-ready", model: "sample-small", thinkingLevel: null, fast: false };
+const picture = (path: string) => ({ path, url: `data:image/png;base64,${path}` });
+
+async function start({
+  own = {},
+  sessions = [],
+  iconChoices,
+}: {
+  own?: Partial<Project>;
+  sessions?: Session[];
+  iconChoices?: MockOptions["iconChoices"];
+} = {}) {
+  const source = createMockSource(
+    { projects: [{ ...project("p1", "shop-web"), ...own }, project("p2", "api")], sessions },
+    { agent: { reply: () => [], followUp: () => [] }, ...(iconChoices && { iconChoices }) },
+  );
+  const { user } = renderApp({ source });
+  act(() => showView({ kind: "project", id: "p1" }));
+  const page = within(document.querySelector<HTMLElement>('[data-view="project"]')!);
+  const saved = () => source.getState()!.projects.find(({ id }) => id === "p1")!;
+  const menu = async (item: string) => {
+    await user.click(screen.getByRole("button", { name: "Actions for shop-web" }));
+    await user.click(await screen.findByRole("menuitem", { name: item }));
+  };
+  const pick = async (label: string, option: string) => {
+    await user.click(page.getByRole("combobox", { name: label }));
+    await user.click(await screen.findByRole("option", { name: option }));
+  };
+  return { source, user, page, saved, menu, pick };
+}
+
+describe("a page for a project", () => {
+  test("New session here opens a new session in the project", async () => {
+    const { user, page } = await start();
+    await user.click(page.getByRole("button", { name: "New session here" }));
+    expect(newSessionView()).toBeTruthy();
+    expect(newSessionView()!.textContent).toContain("shop-web");
+  });
+
+  test("its sessions stand there without archived ones, subagents and those of other projects", async () => {
+    const { user, page } = await start({
+      sessions: [
+        session("s1", { project: "p1", title: "Older", lastActivity: 1 }),
+        session("s2", { project: "p1", title: "Newer", lastActivity: hour }),
+        session("s3", { project: "p1", title: "Archived", archivedAt: 5 }),
+        session("s4", { project: "p1", title: "Child", parent: "s1" }),
+        session("s5", { project: "p2", title: "Elsewhere" }),
+      ],
+    });
+    const list = within(page.getByRole("list", { name: "Sessions in shop-web" }));
+    const rows = list.getAllByRole("button");
+    expect(rows.map((row) => row.querySelector(".session-title")!.textContent)).toEqual([
+      "Newer",
+      "Older",
+    ]);
+    rows[0]!.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(rows[1]);
+    await user.keyboard("{Enter}");
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "s1" });
+  });
+
+  test("a long list shows ten, and the rest when asked", async () => {
+    const { user, page } = await start({
+      sessions: Array.from({ length: 14 }, (_, at) => session(`s${at}`, { project: "p1" })),
+    });
+    const list = page.getByRole("list", { name: "Sessions in shop-web" });
+    expect(list.children).toHaveLength(10);
+    await user.click(page.getByRole("button", { name: "Show all 14" }));
+    expect(list.children).toHaveLength(14);
+  });
+
+  test("without sessions there is no list of them", async () => {
+    const { page } = await start();
+    expect(page.queryByRole("region", { name: "Sessions" })).toBeNull();
+  });
+
+  test("permissions are chosen here and count for a new session, until the default counts again", async () => {
+    const { user, page, saved, pick } = await start();
+    await pick("Permissions", "Ask for everything");
+    await waitFor(() => expect(saved().startMode).toBe("ask"));
+    await user.click(page.getByRole("button", { name: "New session here" }));
+    await openModes(user);
+    expect(shownMode()).toBe("Ask for everything");
+    await closePicker(user);
+    act(() => showView({ kind: "project", id: "p1" }));
+    await user.click(screen.getByRole("combobox", { name: "Permissions" }));
+    await user.click(await screen.findByRole("option", { name: "Full access (default)" }));
+    await waitFor(() => expect(saved().startMode).toBeUndefined());
+  });
+
+  test("the agent and model are chosen here, and Use default takes that back", async () => {
+    const { user, page, saved } = await start();
+    const dialog = await openPicker(user);
+    await user.click(await dialog.findByRole("button", { name: /^Sample small/ }));
+    await waitFor(() => expect(saved().startAgent).toEqual(opus));
+    if (screen.queryByRole("dialog", { name: "Agent and model" })) await closePicker(user);
+    await user.click(page.getByRole("button", { name: "Use default" }));
+    await waitFor(() => expect(saved().startAgent).toBeUndefined());
+  });
+
+  test("a new session starts with the project's agent and model", async () => {
+    const { user, page } = await start({ own: { startAgent: opus } });
+    await user.click(page.getByRole("button", { name: "New session here" }));
+    await waitFor(() => expect(pickerName()).toContain("Sample small"));
+  });
+
+  test("a model that the computer does not have gives way to its own, and stays chosen", async () => {
+    const startAgent = { ...opus, model: "gone-model" };
+    const { user, page, saved } = await start({ own: { startAgent } });
+    expect(
+      await page.findByText("gone-model is not on this computer, which starts with Sample agent."),
+    ).toBeTruthy();
+    await user.click(page.getByRole("button", { name: "New session here" }));
+    await waitFor(() => expect(pickerName()).toContain("Sample large"));
+    expect(saved().startAgent).toEqual(startAgent);
+  });
+
+  test("where sessions work and what the project may bring along are chosen here", async () => {
+    const { source, saved, page, pick } = await start();
+    await page.findByRole("combobox", { name: "Work in" });
+    const set = vi.spyOn(source, "setWorktreeSettings");
+    await pick("Work in", "A new worktree");
+    await waitFor(() => expect(set).toHaveBeenCalledWith("p1", { worktreeByDefault: true }));
+    await pick("Its own settings and hooks", "Allowed");
+    await waitFor(() => expect(saved().trust).toBe("trusted"));
+  });
+
+  test("a choice that fails says why and shows what counts", async () => {
+    const { source, page, pick } = await start();
+    source.setProjectChoices = () => Promise.resolve(failed("The disk is full."));
+    await pick("Permissions", "Auto");
+    expect((await page.findByRole("alert")).textContent).toBe("The disk is full.");
+    expect(page.getByRole("combobox", { name: "Permissions" }).textContent).toContain(
+      "Full access",
+    );
+  });
+});
+
+describe("the menu of the page", () => {
+  test("renames the project in its place", async () => {
+    const { user, menu, saved } = await start();
+    await menu("Rename");
+    const field = screen.getByRole("textbox", { name: "Project name" });
+    await user.clear(field);
+    await user.type(field, "Shop{Enter}");
+    await waitFor(() => expect(saved().name).toBe("Shop"));
+    expect(screen.getByRole("heading", { name: "Shop", level: 1 })).toBeTruthy();
+  });
+
+  test("offers the pictures of the project and its letter as its icon", async () => {
+    const { user, menu, saved } = await start({
+      iconChoices: { p1: [picture("logo.png"), picture("web/icon.png")] },
+    });
+    await menu("Change icon…");
+    const dialog = within(await screen.findByRole("dialog", { name: "Change icon" }));
+    const found = await dialog.findByRole("button", { name: "logo.png" });
+    expect(found.getAttribute("aria-pressed")).toBe("true");
+    await user.click(dialog.getByRole("button", { name: "web/icon.png" }));
+    await waitFor(() => expect(saved().icon).toBe("web/icon.png"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await menu("Change icon…");
+    await user.click(await screen.findByRole("button", { name: "The first letter" }));
+    await waitFor(() => expect(saved().icon).toBe(letterIcon));
+
+    await menu("Change icon…");
+    await user.click(await screen.findByRole("button", { name: "logo.png" }));
+    await waitFor(() => expect(saved().icon).toBeUndefined());
+  });
+
+  test("says what to do when the project has no picture", async () => {
+    const { menu } = await start();
+    await menu("Change icon…");
+    expect(await screen.findByText(/There is no picture in the project/)).toBeTruthy();
+  });
+
+  test("removing the project leaves its page", async () => {
+    const { user, menu } = await start();
+    await menu("Remove project…");
+    const dialog = within(await screen.findByRole("dialog"));
+    const remove = dialog.getByRole<HTMLButtonElement>("button", { name: "Remove project" });
+    await waitFor(() => expect(remove.disabled).toBe(false));
+    await user.click(remove);
+    await waitFor(() => expect(currentView(getHistory()).kind).toBe("new"));
+  });
+});
+
+test("the name of the project above a session leads to the page", async () => {
+  const { user } = await start({ sessions: [session("s1", { project: "p1" })] });
+  act(() => showView({ kind: "session", id: "s1" }));
+  const main = within(screen.getByRole("main"));
+  await user.click(main.getByRole("button", { name: "shop-web" }));
+  expect(currentView(getHistory())).toEqual({ kind: "project", id: "p1" });
+});
+
+describe("on several computers", () => {
+  const atlas = { sharedKey: "github.com/acme/atlas", address: "https://github.com/acme/atlas" };
+  const entity = (id: string, data: object = {}): Entity => ({
+    kind: "project",
+    id,
+    seq: 1,
+    data: { name: "atlas", path: "/work/atlas", trust: "ask", ...atlas, ...data },
+  });
+  const asked = (fake: FakeServer, method: string) =>
+    fake.requests.filter((request) => request.method === method).map(({ params }) => params);
+
+  async function open(laptopFeatures = [sharedProjectsFeature, projectChoicesFeature]) {
+    const features = [sharedProjectsFeature, projectChoicesFeature];
+    const states = [
+      connectedState(1, "1", features),
+      connectedState(1, "1", laptopFeatures, forgeId),
+    ];
+    const machines = fakeMachines([
+      localSummary(states[0], { name: "office" }),
+      sshSummary(forgeId, "laptop", undefined, { state: states[1] }),
+    ]);
+    const [office, laptop] = [fakeServer(states[0]), fakeServer(states[1])];
+    machines.part.server = (id) => (id === "local" ? office.server : laptop.server);
+    const desktop = { machines: machines.part, server: office.server };
+    const workspace = createWorkspace(desktop);
+    const { user } = renderApp({ workspace, desktop });
+    await waitFor(() => {
+      for (const fake of [office, laptop]) expect(fake.waiting()).toContain("directory.subscribe");
+    });
+    const reset = { epoch: "e", seq: 1, reset: true };
+    await act(async () => {
+      office.subscribed(1, { ...reset, entities: [machine("office", 1), entity("a")] });
+      laptop.subscribed(1, { ...reset, entities: [machine("laptop", 1), entity("b")] });
+    });
+    await waitFor(() =>
+      expect(
+        workspace.source.getState()?.machines.filter((row) => ready(row.connection)),
+      ).toHaveLength(2),
+    );
+    act(() => showView({ kind: "project", id: `shared:${atlas.sharedKey}` }));
+    const page = within(document.querySelector<HTMLElement>('[data-view="project"]')!);
+    return { user, office, laptop, page };
+  }
+
+  test("each computer has its own permissions and trust, and a change of one stays there", async () => {
+    const { user, office, laptop, page } = await open();
+    const list = within(page.getByRole("group", { name: "Computers with atlas" }));
+    expect(list.getAllByRole("combobox", { name: "Permissions" })).toHaveLength(2);
+    expect(list.getAllByRole("combobox", { name: "Its own settings and hooks" })).toHaveLength(2);
+    await user.click(list.getAllByRole("combobox", { name: "Permissions" })[1]!);
+    await user.click(await screen.findByRole("option", { name: "Ask for everything" }));
+    await waitFor(() =>
+      expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", startMode: "ask" }]),
+    );
+    expect(asked(office, "projects.setChoices")).toEqual([]);
+  });
+
+  test("the letter as its icon is chosen once for all", async () => {
+    const { user, office, laptop } = await open();
+    await user.click(screen.getByRole("button", { name: "Actions for atlas" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change icon…" }));
+    await waitFor(() => expect(asked(office, "projects.icons")).toHaveLength(1));
+    const icons = [{ path: "logo.png", version: "1", type: "image/png", data: "AAAA" }];
+    await act(async () => office.replyTo("projects.icons", result({ icons })));
+    await user.click(await screen.findByRole("button", { name: "The first letter" }));
+    await waitFor(() => {
+      expect(asked(office, "projects.setChoices")).toEqual([{ project: "a", icon: "" }]);
+      expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", icon: "" }]);
+    });
+  });
+
+  test("an older server is not asked for what it does not know", async () => {
+    const { office, laptop, page, user } = await open([sharedProjectsFeature]);
+    const list = within(page.getByRole("group", { name: "Computers with atlas" }));
+    expect(list.getAllByRole("combobox", { name: "Permissions" })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Actions for atlas" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change icon…" }));
+    const icons = [{ path: "logo.png", version: "1", type: "image/png", data: "AAAA" }];
+    await act(async () => office.replyTo("projects.icons", result({ icons })));
+    await user.click(await screen.findByRole("button", { name: "The first letter" }));
+    await waitFor(() => expect(asked(office, "projects.setChoices")).toHaveLength(1));
+    expect(asked(laptop, "projects.setChoices")).toEqual([]);
+  });
+});
