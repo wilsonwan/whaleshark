@@ -76,9 +76,11 @@ export function fakeServer(
   const eventListeners = new Set<(event: ServerEventMessage) => void>();
   const requests: PendingRequest[] = [];
   const retry = vi.fn();
+  const sendData = vi.fn<NonNullable<DesktopServer["sendData"]>>();
   const upload = vi.fn<DesktopServer["upload"]>();
   const server: DesktopServer = {
     upload,
+    sendData,
     getState: async () => state,
     request: <M extends MethodName>(method: M, params: Params<M>, options?: RequestOptions) =>
       new Promise<RequestOutcome<M>>((resolve) => {
@@ -110,6 +112,7 @@ export function fakeServer(
   return {
     server,
     upload,
+    sendData,
     requests,
     retry,
     setState(next: ServerState) {

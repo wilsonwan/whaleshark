@@ -1,3 +1,4 @@
+import { videoProgram } from "../apps/server/src/devices/video-program.ts";
 import { nodeCacheDir, readNodeRuntime } from "./node-runtime.ts";
 import { buildServerBundle, bundleDir, checkoutRoot, parseBundleArgs } from "./server-bundle.ts";
 
@@ -25,6 +26,7 @@ try {
     node: { ...download, version: runtime.version },
     library,
     patchelf,
+    videoProgram,
     cacheDir: nodeCacheDir(),
     log: console.log,
   });

@@ -5171,6 +5171,44 @@ const portExamples = {
     ],
   },
 };
+const shownDevices = [
+  {
+    id: "emulator-5554",
+    name: "Pixel 9",
+    kind: "emulator",
+    platform: "android",
+    version: "17",
+    state: "ready",
+  },
+  {
+    id: "emulator-5556",
+    name: "Small phone",
+    kind: "emulator",
+    platform: "android",
+    state: "starting",
+  },
+];
+const deviceLists = [
+  { tools: "ready", devices: shownDevices },
+  { tools: "missing", devices: [] },
+];
+const deviceEndings = [
+  { transfer: 2147483650, reason: "gone" },
+  { transfer: 2147483651, reason: "failed" },
+];
+const deviceExamples = {
+  "devices.list": { params: [{}, { watch: true }], result: deviceLists },
+  "devices.unwatch": { params: [{}], result: [{}] },
+  "devices.attach": {
+    params: [
+      { device: "emulator-5554", transfer: 2147483650, quality: "high" },
+      { device: "emulator-5554", transfer: 2147483651, quality: "low" },
+      { device: "emulator-5554", transfer: 2147483652, quality: "still" },
+    ],
+    result: [{}],
+  },
+  "devices.detach": { params: [{ transfer: 2147483650 }], result: [{}] },
+};
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
 const recordExamples = {
   "record.add": {
@@ -6181,6 +6219,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...requests("images.read", 9400, imageExamples["images.read"].params),
     ...requests("ports.list", 9450, portExamples["ports.list"].params),
+    ...Object.entries(deviceExamples).flatMap(([name, { params }], index) =>
+      requests(name as MethodName, 31300 + index * 10, params),
+    ),
     ...requests("record.add", 9460, recordExamples["record.add"].params),
     ...requests("record.export", 9465, recordExamples["record.export"].params),
     ...requests("record.report", 9480, recordExamples["record.report"].params),
@@ -6375,6 +6416,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...replies(9400, imageExamples["images.read"].result),
     ...replies(9450, portExamples["ports.list"].result),
+    ...Object.values(deviceExamples).flatMap(({ result }, index) =>
+      replies(31300 + index * 10, result),
+    ),
     ...replies(9460, recordExamples["record.add"].result),
     ...replies(9465, recordExamples["record.export"].result),
     ...replies(9480, recordExamples["record.report"].result),
@@ -6557,6 +6601,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...hubArrivals.map((data) => ({ type: "event", name: "hub.notices", data })),
     { type: "event", name: "hub.gone", data: {} },
     ...guestStates.map((data) => ({ type: "event", name: "guests.changed", data })),
+    ...deviceLists.map((data) => ({ type: "event", name: "devices.changed", data })),
+    ...deviceEndings.map((data) => ({ type: "event", name: "devices.ended", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
@@ -7478,6 +7524,7 @@ export const methodExamples: Record<
   ...linkExamples,
   ...imageExamples,
   ...portExamples,
+  ...deviceExamples,
   ...recordExamples,
   "forge.account": forgeAccount,
   ...forgeSignInExamples,
@@ -7569,6 +7616,8 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "hub.notices": hubArrivals,
   "hub.gone": [{}],
   "guests.changed": guestStates,
+  "devices.changed": deviceLists,
+  "devices.ended": deviceEndings,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.revised": dictationRevised,

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Licence } from "../../apps/web/src/licences/list.ts";
 import type { BundleArch } from "../../apps/server/src/bundle/manifest.ts";
+import { videoProgram } from "../../apps/server/src/devices/video-program.ts";
 import { keptPackages } from "../../apps/server/src/bundle/native.ts";
 import nodeRuntime from "../../apps/server/node-runtime.json" with { type: "json" };
 import { downloadEntries } from "./downloads.ts";
@@ -90,6 +91,16 @@ export const libraryEntry = (): Licence => ({
   text: licenceText("libatomic.txt"),
 });
 
+export const videoProgramEntry = (): Licence => ({
+  name: "scrcpy server",
+  version: videoProgram.version,
+  licence: "Apache-2.0",
+  places,
+  source: "https://github.com/Genymobile/scrcpy",
+  note: "The program that sends the screen of an Android device. It is the file scrcpy-server, unchanged from the release of scrcpy.",
+  text: licenceText("scrcpy.txt"),
+});
+
 const wordsModule = "/apps/server/src/dictation/common-words.ts";
 const wordsText = `Dictation corrects words with the first 5,000 alphabetic entries of top_english_words_lower_10000.txt, by david47k:
 https://github.com/david47k/top-english-wordlists
@@ -121,6 +132,7 @@ export function serverEntries(
     },
     nodeEntry(),
     libraryEntry(),
+    videoProgramEntry(),
     {
       name: "Top English word lists",
       licence: "CC-BY-3.0",

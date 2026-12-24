@@ -809,6 +809,8 @@ export class MachineRegistry {
         ),
       dropUpload: (id: unknown, machine: unknown, number: unknown) =>
         this.#connected(machine, number)?.dropUpload(id, machine),
+      sendData: (transfer: unknown, bytes: unknown, machine: unknown, number: unknown) =>
+        this.#connected(machine, number)?.sendData(transfer, bytes, machine),
       retry: (machine: unknown, route: unknown, selection?: unknown) => {
         void this.retry(machine, "background", { route, selection });
       },

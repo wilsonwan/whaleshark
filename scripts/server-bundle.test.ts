@@ -482,6 +482,7 @@ describe("building the whole bundle", () => {
     const data = join(root, "data.tar.xz");
     execFileSync("tar", ["-cJf", data, "-C", join(root, "library"), "."]);
     writeFileSync(join(cacheDir, "deb"), debPackage([["data.tar.xz", readFileSync(data)]]));
+    writeFileSync(join(cacheDir, "video"), "The program for Android");
     const archive = join(cacheDir, "patchelf.tar.gz");
     execFileSync("tar", ["-czf", archive, "-C", join(root, "patchelf"), "."]);
     const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -493,6 +494,7 @@ describe("building the whole bundle", () => {
         file,
       },
       patchelf: { url: "https://github.com/patchelf.tar.gz", sha256: sha256(archive) },
+      videoProgram: { url: "https://github.com/video", sha256: sha256(join(cacheDir, "video")) },
     };
   }
 
@@ -500,7 +502,7 @@ describe("building the whole bundle", () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = runtimeIn(cacheDir);
-    const { patched, library, patchelf } = partsIn(cacheDir);
+    const { patched, library, patchelf, videoProgram } = partsIn(cacheDir);
     const stripped: string[] = [];
     const packed: PackOptions[] = [];
     const packedPath = join(root, "dist", "bundle", "packed.tar.gz");
@@ -512,6 +514,7 @@ describe("building the whole bundle", () => {
       node,
       library,
       patchelf,
+      videoProgram,
       cacheDir,
       strip: (path) => {
         stripped.push(readFileSync(path, "utf8"));
@@ -534,8 +537,10 @@ describe("building the whole bundle", () => {
       "node",
       "node_modules",
       "package.json",
+      "scrcpy-server",
       "whaleshark",
     ]);
+    expect(readFileSync(join(outDir, "scrcpy-server"), "utf8")).toBe("The program for Android");
     expect(readdirSync(join(outDir, "guest")).sort()).toEqual(Object.keys(programFiles).sort());
     expect(packed).toEqual([
       { bundleDir: outDir, version: result.version, arch: "x64", mtime: expect.any(Number) },
@@ -640,7 +645,7 @@ describe("building the whole bundle", () => {
     const outDir = join(root, "dist", "bundle", "linux-x64");
     put(outDir, { "old.txt": "old" });
     const node = runtimeIn(cacheDir);
-    const { library, patchelf } = partsIn(cacheDir);
+    const { library, patchelf, videoProgram } = partsIn(cacheDir);
     await expect(
       buildServerBundle({
         checkout: checkoutRoot,
@@ -649,6 +654,7 @@ describe("building the whole bundle", () => {
         node,
         library,
         patchelf,
+        videoProgram,
         cacheDir,
         maxBytes: 1000,
         strip: () => Promise.resolve(),
@@ -662,7 +668,7 @@ describe("building the whole bundle", () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = { ...runtimeIn(cacheDir), sha256: "0".repeat(64) };
-    const { library, patchelf } = partsIn(cacheDir);
+    const { library, patchelf, videoProgram } = partsIn(cacheDir);
     await expect(
       buildServerBundle({
         checkout: checkoutRoot,
@@ -671,6 +677,7 @@ describe("building the whole bundle", () => {
         node,
         library,
         patchelf,
+        videoProgram,
         cacheDir,
       }),
     ).rejects.toThrow("not the pinned");

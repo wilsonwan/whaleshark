@@ -1,0 +1,107 @@
+import {
+  encodeDeviceAnswer,
+  maxTransfer,
+  maxUploadTransfer,
+  type DeviceAnswer,
+  type DeviceEnding,
+  type DeviceList,
+  type DeviceQuality,
+  type MethodName,
+  type Params,
+  type Result,
+} from "@whaleshark/protocol";
+import type { DesktopServer } from "../desktop";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
+
+/** `null` when this page missed something, so that what it has is no longer whole. */
+export type ScreenMessage = Uint8Array | { ended: DeviceEnding } | null;
+
+export interface ShownScreen {
+  reply: Promise<Outcome<unknown>>;
+  answer(answer: DeviceAnswer): void;
+  close(): void;
+}
+
+export interface DevicePort {
+  /** Follows the devices. `changed` gets the first list too. */
+  watch(changed: (list: Outcome<DeviceList>) => void): () => void;
+  show(
+    device: string,
+    quality: DeviceQuality,
+    receive: (message: ScreenMessage) => void,
+  ): ShownScreen;
+}
+
+/** The devices behind one connection. */
+export type DeviceSource = (connection: number) => DevicePort;
+
+/** Terminals count up from `maxUploadTransfer`, and devices count down from the largest number. */
+const numbers = new WeakMap<DesktopServer, number>();
+function reserve(server: DesktopServer): number {
+  const transfer = (numbers.get(server) ?? maxTransfer + 1) - 1;
+  if (transfer <= maxUploadTransfer) throw new Error("No more transfers in this window.");
+  numbers.set(server, transfer);
+  return transfer;
+}
+
+export function createDeviceServerSource(server: DesktopServer): DeviceSource {
+  return (connection) => {
+    async function call<M extends `devices.${string}` & MethodName>(
+      method: M,
+      params: Params<M>,
+    ): Promise<Outcome<Result<M>>> {
+      const reply = await server.request(method, params, { connection });
+      if (reply.outcome === "failure") return failed(appFailures[reply.reason], reply.reason);
+      if (reply.outcome === "error") return failed(reply.message, reply.code);
+      if (reply.connection !== connection)
+        return failed(appFailures.connection_lost, "connection_lost");
+      return ok(reply.result);
+    }
+    return {
+      watch(changed) {
+        let isStopped = false;
+        const list = async () => {
+          const outcome = await call("devices.list", { watch: true });
+          if (!isStopped) changed(outcome);
+        };
+        const stop = server.onEvent((event) => {
+          if (event.kind === "invalid") void list();
+          else if (event.connection === connection && event.name === "devices.changed")
+            changed(ok(event.data));
+        });
+        void list();
+        return () => {
+          isStopped = true;
+          stop();
+          void call("devices.unwatch", {});
+        };
+      },
+      show(device, quality, receive) {
+        const transfer = reserve(server);
+        const stopData = server.onData?.((frame) => {
+          if (frame.kind === "invalid") receive(null);
+          else if (frame.connection === connection && frame.transfer === transfer)
+            receive(frame.bytes);
+        });
+        const stopEvents = server.onEvent((event) => {
+          if (
+            event.kind === "event" &&
+            event.connection === connection &&
+            event.name === "devices.ended" &&
+            event.data.transfer === transfer
+          )
+            receive({ ended: event.data.reason });
+        });
+        return {
+          reply: call("devices.attach", { device, transfer, quality }),
+          answer: (answer) => server.sendData?.(transfer, encodeDeviceAnswer(answer), connection),
+          close() {
+            stopData?.();
+            stopEvents();
+            void call("devices.detach", { transfer });
+          },
+        };
+      },
+    };
+  };
+}

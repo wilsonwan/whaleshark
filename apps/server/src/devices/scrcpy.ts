@@ -1,0 +1,114 @@
+import { randomInt } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { Socket } from "node:net";
+import { setTimeout as wait } from "node:timers/promises";
+import type { Adb } from "./adb.ts";
+import type { Video, VideoQuality, VideoSink } from "./platform.ts";
+import { renewMessage, ScrcpyStream } from "./scrcpy-stream.ts";
+import { videoProgram } from "./video-program.ts";
+
+const settings: Record<VideoQuality, { size: number; bitsPerSecond: number; pictures: number }> = {
+  high: { size: 1280, bitsPerSecond: 4_000_000, pictures: 60 },
+  low: { size: 1024, bitsPerSecond: 1_000_000, pictures: 30 },
+};
+const connectMs = 15_000;
+const betweenTriesMs = 40;
+const maxPrintedBytes = 2048;
+
+/** scrcpy deletes its file as it starts, so every run gets one of its own. */
+const pathFor = (run: string) => `/data/local/tmp/whaleshark-${run}.jar`;
+
+export function startCommand(run: string, quality: VideoQuality): string {
+  const { size, bitsPerSecond, pictures } = settings[quality];
+  const options = {
+    scid: run,
+    log_level: "warn",
+    audio: false,
+    clipboard_autosync: false,
+    tunnel_forward: true,
+    send_dummy_byte: false,
+    send_device_meta: false,
+    video_codec: "h264",
+    max_size: size,
+    video_bit_rate: bitsPerSecond,
+    max_fps: pictures,
+  };
+  const words = Object.entries(options).map(([name, value]) => `${name}=${value}`);
+  return [
+    `CLASSPATH=${pathFor(run)}`,
+    "app_process / com.genymobile.scrcpy.Server",
+    videoProgram.version,
+    ...words,
+    "2>&1",
+  ].join(" ");
+}
+
+/** Runs scrcpy's server on the device, and passes on the video that it sends. */
+export function scrcpyVideo(
+  adb: Pick<Adb, "device" | "push">,
+  program: string,
+  serial: string,
+  quality: VideoQuality,
+  sink: VideoSink,
+): Video {
+  const run = randomInt(0x7fff_ffff).toString(16).padStart(8, "0");
+  const sockets = new Set<Socket>();
+  const stream = new ScrcpyStream(sink);
+  let control: Socket | undefined;
+  let isDone = false;
+  let printed = "";
+
+  const stop = () => {
+    isDone = true;
+    for (const socket of sockets) socket.destroy();
+  };
+  const end = (problem: string) => {
+    if (isDone) return;
+    stop();
+    sink.ended(problem);
+  };
+  const keep = (socket: Socket) => {
+    if (isDone) socket.destroy();
+    sockets.add(socket);
+    return socket;
+  };
+  const problem = () => /ERROR: (.*)/.exec(printed)?.[1] ?? "The video of the device ended";
+
+  /** Nothing listens on the device until the program is up. */
+  async function connect(): Promise<Socket> {
+    const until = performance.now() + connectMs;
+    for (;;) {
+      try {
+        return keep(await adb.device(serial, `localabstract:scrcpy_${run}`));
+      } catch (error) {
+        if (isDone || performance.now() > until) throw error;
+        await wait(betweenTriesMs);
+      }
+    }
+  }
+
+  async function start() {
+    await adb.push(serial, readFileSync(program), pathFor(run));
+    if (isDone) return;
+    const process = keep(await adb.device(serial, `exec:${startCommand(run, quality)}`));
+    process.on("data", (bytes: Buffer) => {
+      printed = (printed + bytes.toString("utf8")).slice(-maxPrintedBytes);
+    });
+    process.once("close", () => end(problem()));
+    const video = await connect();
+    video.once("close", () => end(problem()));
+    video.on("data", (bytes: Buffer) => {
+      if (isDone) return;
+      try {
+        stream.push(bytes);
+      } catch (error) {
+        end((error as Error).message);
+      }
+    });
+    control = await connect();
+    control.resume();
+  }
+  start().catch((error: unknown) => end((error as Error).message));
+
+  return { stop, renew: () => control?.write(renewMessage) };
+}

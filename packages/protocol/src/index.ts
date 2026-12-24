@@ -8,6 +8,7 @@ export * from "./attachments.ts";
 export * from "./client.ts";
 export * from "./commands.ts";
 export * from "./computers.ts";
+export * from "./devices.ts";
 export * from "./dictation.ts";
 export * from "./speech-recommendation.ts";
 export * from "./directory.ts";

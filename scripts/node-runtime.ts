@@ -3,9 +3,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { downloadsFolder } from "../apps/server/src/devices/video-program.ts";
 import { hashFile } from "../apps/server/src/bundle/manifest.ts";
 
 const run = promisify(execFile);
@@ -115,9 +116,7 @@ export function readNodeRuntime(path: string = nodeRuntimePath): NodeRuntime {
 }
 
 export function nodeCacheDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
-  const base = env.XDG_CACHE_HOME;
-  const root = base !== undefined && isAbsolute(base) ? base : join(home, ".cache");
-  return join(root, "whaleshark-build", "node");
+  return downloadsFolder(env, home);
 }
 
 export interface ArchiveOptions extends NodeDownload {

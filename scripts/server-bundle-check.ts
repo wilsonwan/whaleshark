@@ -43,6 +43,7 @@ import { terminalsSocketName } from "../apps/server/src/terminals/host-protocol.
 import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { quote } from "../apps/server/src/log.ts";
 import { programBeside, socketFileName } from "../apps/server/src/paths.ts";
+import { videoProgramFile } from "../apps/server/src/devices/video-program.ts";
 import { keptPackages } from "../apps/server/src/bundle/native.ts";
 import {
   bundleProblem,
@@ -118,6 +119,8 @@ function noticesProblem(bundle: string, arch: BundleArch): string | undefined {
   if (missing) return `${noticesFileName} does not name ${missing.name}`;
   if (!notices.includes(licenceText("libatomic.txt")))
     return `${noticesFileName} does not hold the licence of ${libraryFileName}`;
+  if (!notices.includes(licenceText("scrcpy.txt")))
+    return `${noticesFileName} does not hold the licence of ${videoProgramFile}`;
   return undefined;
 }
 
