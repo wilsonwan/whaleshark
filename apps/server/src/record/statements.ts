@@ -49,6 +49,7 @@ export class MeasuredDatabase extends DatabaseSync {
     for (const name of ["run", "get", "all"] as const) {
       const run = statement[name].bind(statement) as (...values: unknown[]) => unknown;
       Object.defineProperty(statement, name, {
+        configurable: true,
         value: (...values: unknown[]) => measured(what, () => run(...values)),
       });
     }
