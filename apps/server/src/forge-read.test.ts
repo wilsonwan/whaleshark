@@ -1,13 +1,16 @@
 import { methodExamples, methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { Forges, type Forge } from "./forge.ts";
-import { ForgeCache } from "./forge-cache.ts";
+import { ForgeCache, ForgeCursors } from "./forge-cache.ts";
+import { ForgeLogs } from "./forge-log.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
 import { forgeReads } from "./forge-read.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { git, initRepository, testGitEnvironment } from "./git-test-support.ts";
+import { MethodError } from "./method-error.ts";
+import { repositoryKey } from "./repository-key.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { folder, root, useSessionServers } from "./test-session-server.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -358,6 +361,65 @@ test("run caches distinguish ids and effective filters and refresh both the list
     expect(listRuns.mock.calls.at(-1)![1]).toEqual({ branch: "moved" });
   } finally {
     branch.mockRestore();
+    db.close();
+  }
+});
+
+test("file cursors are bound to the repository, number, method, page size and server", async () => {
+  const { db, read, forges, env } = fixture();
+  const issue = vi.spyOn(ForgeCursors.prototype, "issue");
+  try {
+    const params = { target, number: 42 };
+    const files = read["forge.changedFiles"];
+    const page = await files(params);
+    expect(page.items[0]!.oldPath).toBe("src/a");
+    expect(page.next).not.toBe("next-files");
+    expect((await read["forge.fileDiff"]({ ...params, path: "lib/a" })).shown).toBe(true);
+    for (const kind of ["issue", "pullRequest"] as const) {
+      const { text } = await read["forge.startText"]({ ...params, kind });
+      expect(text).toContain(kind === "issue" ? "issue #42" : "pull request #42");
+    }
+    const cursor = page.next!;
+    const signer = issue.mock.instances[0] as ForgeCursors;
+    const repo = repositoryKey({ host: "test", owner: "bay", name: "local" });
+    const binding = ["github", repo, "forge.changedFiles", params.number];
+    expect(signer.open(JSON.stringify([...binding, 100]), cursor).after).toBe("next-files");
+    expect(await files({ ...params, cursor })).toEqual(page);
+    const stale = {
+      code: "invalid_params",
+      message: "This list changed. Load it again from the start.",
+    };
+    const otherSize = signer.issue(JSON.stringify([...binding, 50]), "next-files")!;
+    await expect(files({ ...params, cursor: otherSize })).rejects.toMatchObject(stale);
+    await expect(files({ ...params, cursor, number: 41 })).rejects.toMatchObject(stale);
+    await expect(read["forge.comments"]({ ...params, cursor })).rejects.toMatchObject(stale);
+    await expect(
+      forgeReads(forges, db)["forge.changedFiles"]({ ...params, cursor }),
+    ).rejects.toMatchObject(stale);
+    git(env, folder, "remote", "set-url", "origin", "different");
+    await expect(files({ ...params, cursor })).rejects.toMatchObject(stale);
+  } finally {
+    issue.mockRestore();
+    db.close();
+  }
+});
+
+test("a rate limit that begins during a cache hit stops the log handler", async () => {
+  const { db, forge, forges, clock } = fixture();
+  const logs = new ForgeLogs(forges, clock, root, process.getuid!());
+  try {
+    const params = { target, job: "2", from: 1, count: 1 };
+    await logs.handlers["forge.log"](params);
+    vi.spyOn(forge, "downloadLog").mockImplementationOnce(async () => {
+      vi.spyOn(forge.cache, "checkLimit").mockImplementation(() => {
+        throw new MethodError("forge_rate_limited", "Wait.");
+      });
+    });
+    await expect(logs.handlers["forge.log"](params)).rejects.toMatchObject({
+      code: "forge_rate_limited",
+    });
+  } finally {
+    await logs.close();
     db.close();
   }
 });

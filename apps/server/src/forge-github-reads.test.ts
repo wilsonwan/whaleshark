@@ -210,6 +210,14 @@ test("a pull request names the issues it closes and an issue the pull requests t
   expect(plain).not.toHaveProperty("closesIssues");
 });
 
+test("a body for another comment cannot be attached to the requested id", async () => {
+  const gh = standIn(root);
+  gh.answer({}, { Issue: detail(issue), Bodies: answer({ nodes: [{ ...comment, id: "other" }] }) });
+  await expect(gh.forge.readIssue(repository, 42, gh.request())).rejects.toMatchObject({
+    code: "forge_failed",
+  });
+});
+
 test("an issue keeps text and deleted authors, its parent, children and the oldest comments", async () => {
   const gh = standIn(root);
   gh.answer(

@@ -217,6 +217,17 @@ test("only the last 16 KiB of stderr contributes to the bounded, redacted messag
   );
 });
 
+test("an unsuccessful version reading is logged and retried", async () => {
+  gh.install();
+  const reason = "gh: cannot read configuration";
+  gh.answer(success, {}, { code: 1, stderr: reason });
+  await expect(account()).rejects.toMatchObject({ code: "forge_failed", message: reason });
+  expect(gh.logs).toEqual(["gh version ended with forge_failed after 0 ms"]);
+  gh.answer(success);
+  expect(await account(true)).toEqual({ state: "signed-in", login: "octocat" });
+  expect(gh.calls().map((call) => call.args[0])).toEqual(["--version", "--version", "api"]);
+});
+
 const limitMessage = "GitHub's rate limit for this sign-in is used up. Try again in a few minutes.";
 
 function until(time: number) {
@@ -270,6 +281,38 @@ test("a secondary limit honours Retry-After, independently of the primary reset"
   gh.clock.advance(1);
   expect(await branch()).toBe("main");
 });
+
+test("a cooldown that starts during the version probe prevents the API call", async () => {
+  gh.install();
+  gh.answer(success);
+  await branch();
+  gh.clock.advance(59_999);
+  gh.answer(
+    success,
+    { user: { status: 429, wait: "file" } },
+    { stdout: "gh version 2.45.0", wait: "probe" },
+  );
+  const limited = { code: "forge_rate_limited" };
+  const first = expect(account()).rejects.toMatchObject(limited);
+  await gh.waitFor(2);
+  gh.clock.advance(1);
+  const second = expect(branch()).rejects.toMatchObject(limited);
+  await vi.waitFor(
+    () =>
+      expect(gh.calls().map((call) => call.args[0])).toEqual([
+        "--version",
+        "api",
+        "api",
+        "--version",
+      ]),
+    { timeout: 10_000 },
+  );
+  gh.release();
+  await first;
+  gh.releaseProbe();
+  await second;
+  expect(gh.api()).toHaveLength(2);
+}, 30000);
 
 test("a shorter limit arriving last cannot shorten the cooldown", async () => {
   gh.install();

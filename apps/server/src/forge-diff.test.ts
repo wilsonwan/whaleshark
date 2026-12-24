@@ -1,4 +1,4 @@
-import { type ForgeChangedFile } from "@whaleshark/protocol";
+import { encodeMessage, type ForgeChangedFile } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { fileDiff } from "./forge-diff.ts";
 
@@ -10,6 +10,7 @@ const file: ForgeChangedFile = {
   binary: false,
 };
 const max = Number.MAX_SAFE_INTEGER;
+const bytes = (value: object) => Buffer.byteLength(JSON.stringify(value));
 const header = "@@ -1 +1 @@";
 const patch = header + "\n-old\n+new";
 
@@ -90,6 +91,37 @@ test("no partial hunks survive malformed input, truncation, overlap, unsafe numb
     shown: "binary",
     added: null,
     removed: null,
+  });
+});
+
+test("patch limits include headers, prefixes and all UTF-8 bytes", () => {
+  const prefix = "@@ -1,19998 +1,19998 @@\n-old\n+";
+  const context = "\n ".repeat(19_997);
+  const atLimit = prefix + "🌊".repeat(9999) + context;
+  expect(fileDiff(file, atLimit).shown).toBe(true);
+  for (const tooLarge of [
+    atLimit + "\n ",
+    atLimit.replace("🌊", "🌊x"),
+    patch.replace(header, header.padEnd(10001)),
+  ])
+    expect(fileDiff(file, tooLarge).shown).toBe("too-large");
+  expect(fileDiff(file, patch.replace(header, header.padEnd(10000))).shown).toBe(true);
+  const start = "@@ -1,19998 +1,19998 @@\n-old\n+🌊" + "\\".repeat(9000);
+  const content = ("\n " + '"'.repeat(9000)).repeat(111) + "\n ".repeat(19_886);
+  const large = (start + content).padEnd(1024 * 1024 - 2, '"');
+  expect(Buffer.byteLength(large)).toBe(1024 * 1024);
+  const result = fileDiff(
+    { ...file, change: "renamed", path: '"'.repeat(4096), oldPath: "\\".repeat(4096) },
+    large,
+  );
+  expect(result.shown).toBe(true);
+  expect(bytes(result)).toBeLessThan(4 * 1024 * 1024);
+  expect(encodeMessage({ type: "reply", id: max, result }).length).toBeLessThan(16 * 1024 * 1024);
+  expect(fileDiff(file, large + "x")).toEqual({
+    shown: "too-large",
+    added: 1,
+    removed: 1,
+    diff: { path: "a", change: "modified", binary: true, linesOmitted: 0 },
   });
 });
 

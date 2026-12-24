@@ -142,6 +142,22 @@ test("two streams leave two ordinary slots, and the shared queue admits 32 more"
   expect(gh.api()).toHaveLength(5);
 });
 
+test("a rate limit drains queued streams without starting them", async () => {
+  const gh = standIn(root);
+  const runner = new GhRunner({ clock: gh.clock, environment: async () => gh.env, log: () => {} });
+  gh.answer({ ...success, wait: "file" }, { user: { status: 429 } });
+  const run = () => runner.stream(gh.request(), log, ignore);
+  const active = [run(), run()];
+  await gh.waitFor(2);
+  const limited = { code: "forge_rate_limited" };
+  const waiting = expect(run()).rejects.toMatchObject(limited);
+  await expect(runner.api(gh.request(), "account", "user", ignore)).rejects.toMatchObject(limited);
+  await waiting;
+  gh.release();
+  await Promise.all(active);
+  expect(gh.api()).toHaveLength(3);
+});
+
 test("a stalled sink stops the child and its descendant on timeout", async () => {
   const gh = standIn(root);
   gh.answer({ ...success, wait: "forever", child: true }, { [endpoint]: metadata });
