@@ -2430,6 +2430,7 @@ A server runs shells on its machine, in terminals that go on running when every 
 | `terminals.attach` | `terminal`: its id. `transfer`: a transfer number the client chooses.                      | `terminal`, `offset` and `snapshotBytes`. A snapshot and the output follow as data. |
 | `terminals.detach` | `transfer`.                                                                                | An empty object, also for a transfer the connection does not have.                  |
 | `terminals.input`  | `terminal`, `data`: text of 1 to 65,536 bytes as UTF-8, with no lone surrogate.            | An empty object, once the host has taken it.                                        |
+| `terminals.read`   | `target`: the one the terminal was created for. `terminal`.                                | `lines` and `cut`. See [Reading as text](#reading-as-text).                         |
 | `terminals.resize` | `terminal`, `cols`, `rows`.                                                                | `terminal`. The last resize wins, whichever client sends it.                        |
 | `terminals.close`  | `terminal`.                                                                                | An empty object. The shell is hung up and the terminal is removed from the list.    |
 
@@ -2452,6 +2453,15 @@ Kind `0x02`. Its body is a transfer number, 4 bytes unsigned big-endian, from 1 
 ### Attaching
 
 `terminals.attach` registers the transfer for the terminal on that connection. The reply gives `offset`, the terminal's output offset at the moment of the snapshot, and `snapshotBytes`, at most 4 MiB. On the connection, in this order, come the reply, then the snapshot as `snapshotBytes` bytes in data frames of at most 64 KiB, then the terminal's output from `offset` on in data frames of at most 64 KiB, as it comes. A client resets its view, writes the snapshot, then writes what follows. Nothing is lost or repeated between them. An `exited` terminal can be attached, and shows its last screen; a `lost` one answers `terminal_exited`. Several clients may attach to one terminal, and one connection may attach to it more than once, each with its own transfer number. `terminals.detach`, or the end of the connection, ends a transfer.
+
+### Reading as text
+
+`terminals.read` gives what a terminal shows as text, without attaching. A server that has it announces `terminal-read`. With an older server, a client offers nothing that needs it.
+
+- `lines` is the scrollback and the screen, oldest first, down to the cursor or the last line with text. They hold no colours or other terminal codes and no trailing spaces. A line that the terminal wrapped is one line, unless the terminal host is older than this.
+- A reply has at most 1,000 lines and 64 KiB of text. The newest lines are kept, and the end of a newest line that alone is too long. `cut` is true when the reply is as large as it may be, so that older lines can be missing.
+- In the terminal of a job, the values of the project's secret variables are replaced, as for an agent.
+- A `target` other than the terminal's own is `not_found`. An `exited` terminal can be read, and a `lost` one answers `terminal_exited`.
 
 ### Resync
 
