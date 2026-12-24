@@ -3,6 +3,7 @@ import { z } from "zod";
 import { itemExamples } from "./examples.ts";
 import { encodeMessage } from "./messages.ts";
 import { methods } from "./methods.ts";
+import { pageSchema } from "./pages.ts";
 import { itemContentSchema, timelineItemSchema, type KnownItem } from "./timeline.ts";
 import { timelineChangedSchema } from "./timeline-sync.ts";
 
@@ -42,6 +43,24 @@ describe("page items", () => {
       expect(timelineItemSchema.parse(example)).toEqual({ id, seq, rev, time, kind: "unknown" });
     } finally {
       parser.mockRestore();
+    }
+  });
+
+  test("a title has 1 to 120 Unicode code points on one line", () => {
+    expect(itemContentSchema.parse(item)).toEqual(item);
+    expect(itemContentSchema.safeParse({ ...item, title: "a" }).success).toBe(true);
+    for (const title of [
+      "",
+      "a".repeat(121),
+      page.title + "x",
+      "a\n",
+      "\t",
+      "\u2028",
+      "\u2029",
+      "\ud800",
+    ]) {
+      expect(itemContentSchema.safeParse({ ...item, title }).success).toBe(false);
+      expect(pageSchema.safeParse({ ...page, title }).success).toBe(false);
     }
   });
 

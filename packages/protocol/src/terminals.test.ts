@@ -18,6 +18,7 @@ import {
   maxTerminalInputBytes,
   terminalInputSchema,
   terminalSchema,
+  terminalsAttachParamsSchema,
   terminalsCreateParamsSchema,
 } from "./terminals.ts";
 
@@ -62,6 +63,19 @@ describe("terminal input", () => {
     expect(accepts(terminalInputSchema, "🐋")).toBe(true);
     expect(accepts(terminalInputSchema, "\u0003\u001b[A\r\0")).toBe(true);
   });
+});
+
+test("a transfer number is from 1 to the largest a data frame holds", () => {
+  for (const [transfer, ok] of [
+    [0, false],
+    [1, true],
+    [maxTransfer, true],
+    [maxTransfer + 1, false],
+  ] as const) {
+    expect(accepts(terminalsAttachParamsSchema, { terminal: "a", transfer }), `${transfer}`).toBe(
+      ok,
+    );
+  }
 });
 
 describe("a terminal", () => {

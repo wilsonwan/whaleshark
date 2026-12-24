@@ -19,6 +19,7 @@ test("a trace reads back as it was written", () => {
 test.each([
   `00-${trace.toUpperCase()}-${span}-01`,
   `00-${"0".repeat(32)}-${span}-01`,
+  `00-${trace}-${"0".repeat(16)}-01`,
   `00-${trace}-${span}-01-more`,
 ])("%s is no trace", (value) => expect(readTrace(value)).toBeUndefined());
 

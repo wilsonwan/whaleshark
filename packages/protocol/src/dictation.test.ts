@@ -65,6 +65,27 @@ describe("cloud dictation", () => {
     expect(accepts(methods["dictation.removeKey"].params, { provider: "local" })).toBe(false);
     expect(methods["dictation.consent"].params.parse({ provider: "openai" }).given).toBe(true);
   });
+
+  test("model names, providers, addresses and fallback are bounded", () => {
+    const valid = (value: unknown) => accepts(methods["dictation.configure"].params, value);
+    expect(valid({ cloudModels: { groq: "x".repeat(200), custom: "A0.b-/:_" } })).toBe(true);
+    for (const model of ["", "x".repeat(201), "with space", "x\n", "a@b"])
+      expect(valid({ cloudModels: { custom: model } })).toBe(false);
+    for (const invalid of [
+      { provider: "unknown" },
+      { cloudModels: { local: "one" } },
+      { customAddress: "a".repeat(2049) },
+      { cloudFallback: 0 },
+      {},
+    ])
+      expect(valid(invalid)).toBe(false);
+    expect(valid({ customAddress: "a".repeat(2048) })).toBe(true);
+    const result = (model: string) =>
+      accepts(methods["dictation.begin"].result, { dictation: id, model, liveText: false });
+    expect(result("cloud.openai")).toBe(true);
+    expect(result("cloud:openai")).toBe(false);
+    expect(valid({ model: "cloud:openai" })).toBe(false);
+  });
 });
 
 test("a full list of maximum length spellings fits in two megabytes", () => {

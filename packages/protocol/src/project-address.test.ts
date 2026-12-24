@@ -49,6 +49,7 @@ test.each([
   "https://git.example.org//",
   "https://git.example.org:0/atlas",
   "https://git.example.org:99999/atlas",
+  "https://git.example.org:80x/atlas",
   "https://git.example.org/atlas\n--upload-pack=x",
   "https://git.example.org\\@evil.example/atlas",
   "maren:secret@git.example.org:atlas",

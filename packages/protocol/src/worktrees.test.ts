@@ -64,15 +64,16 @@ describe("a branch prefix", () => {
   test.each([
     ["26 two-byte characters", "é".repeat(26)],
     ["a leading dash", "-x/"],
-    ["a space", "my team/"],
-    ["a colon", "a:b/"],
-    ["a backslash", "a\\/"],
     ["@{", "a@{/"],
     ["a part starting with a dot", "a/.b/"],
     ["a part ending in .lock", "a.lock/"],
     ["a control character", "a\u0001/"],
   ])("refuses %s", (_, text) => {
     expect(prefix(text)).toBe(false);
+  });
+
+  test("refuses every character Git forbids in a name", () => {
+    for (const character of " ~^:?*[\\") expect(prefix(`a${character}b/`), character).toBe(false);
   });
 
   test("a prefix is judged by the name it forms with a slug after it", () => {

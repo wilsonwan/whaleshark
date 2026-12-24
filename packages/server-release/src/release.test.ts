@@ -108,7 +108,7 @@ describe("the release list", () => {
     else expect(() => parseServerRelease(value)).toThrow("not a whole number of bytes from 1 to");
   });
 
-  test.each(["A".repeat(64), "a".repeat(63), "a".repeat(65)])(
+  test.each(["A".repeat(64), "a".repeat(63), "a".repeat(65), "g".repeat(64)])(
     "the SHA-256 %j is refused",
     (sha256) => {
       const name = serverReleaseFileName("0.0.1+abc", "x64");
