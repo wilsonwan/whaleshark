@@ -14,10 +14,17 @@ export const roomFrom = 64 * mebibyte;
 
 const lookIntervalMs = 1000;
 
-/** The bytes that this user can still write to the file system of a folder. */
+/**
+ * The bytes that this user can still write to the file system of a folder. `Infinity` when that is
+ * unknown: some FUSE and network file systems report 0 for all blocks, or cannot be asked.
+ */
 export function freeSpace(folder: string): number {
-  const { bavail, bsize } = statfsSync(folder);
-  return bavail * bsize;
+  try {
+    const { blocks, bavail, bsize } = statfsSync(folder);
+    return blocks === 0 ? Infinity : bavail * bsize;
+  } catch {
+    return Infinity;
+  }
 }
 
 export interface DiskWatch {

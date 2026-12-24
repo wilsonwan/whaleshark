@@ -1,10 +1,15 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { fullBelow, PatientDatabase, roomFrom } from "./full-disk.ts";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { freeSpace, fullBelow, PatientDatabase, roomFrom } from "./full-disk.ts";
 import { inTransaction } from "./session-store.ts";
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, statfsSync: vi.fn(fs.statfsSync) };
+});
 
 let folder: string;
 let db: PatientDatabase;
@@ -81,6 +86,31 @@ test("a disk that fills inside a transaction does not divide it", () => {
     add("eel");
   });
   expect(names(written)).toEqual(["cod", "eel"]);
+});
+
+const report = (blocks: number) => {
+  const stats = Object.assign(statfsSync(folder), { blocks, bfree: 0, bavail: 0 });
+  vi.mocked(statfsSync).mockReturnValue(stats);
+};
+
+test.each([
+  ["reports no blocks at all", () => report(0)],
+  [
+    "cannot be asked",
+    () =>
+      vi.mocked(statfsSync).mockImplementation(() => {
+        throw Object.assign(new Error("ENOSYS"), { code: "ENOSYS" });
+      }),
+  ],
+])("a file system that %s never counts as full", (_, answer) => {
+  onTestFinished(() => void vi.mocked(statfsSync).mockReset());
+  db.watchDisk({ free: () => freeSpace(folder), log: () => {}, fail });
+  report(1000);
+  expect(db.isFull()).toBe(true);
+  answer();
+  expect(db.isFull()).toBe(false);
+  add("cod");
+  expect(names(written)).toEqual(["cod"]);
 });
 
 test("closing writes what waited", () => {
