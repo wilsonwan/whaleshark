@@ -1,7 +1,9 @@
-import type { Device, DeviceList } from "@whaleshark/protocol";
+import type { Device, DeviceList, DeviceUse } from "@whaleshark/protocol";
 import { Smartphone } from "lucide-react";
+import { TitleText, type Session } from "../sessions";
 import { Revealed } from "../ui/Revealed";
 import { Row } from "../ui/Row";
+import { useDeviceUser, type DeviceUser } from "./use";
 import { systemOf } from "./words";
 
 const stateWords: Record<Exclude<Device["state"], "ready">, string> = {
@@ -31,15 +33,43 @@ function Nothing({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
+function Details({ device, userOf }: { device: Device; userOf: (use: DeviceUse) => DeviceUser }) {
+  const { state, use } = device;
+  const user = use && userOf(use);
+  const facts = [systemOf(device), state === "ready" ? "" : stateWords[state]];
+  return (
+    <>
+      {facts.filter(Boolean).join(" · ")}
+      {user && (
+        <>
+          {" · "}
+          {user.isOwn ? (
+            "the agent uses it"
+          ) : user.title === undefined ? (
+            "another agent uses it"
+          ) : (
+            <>
+              “<TitleText title={user.title} />” uses it
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 export function DeviceRows({
   list,
+  session,
   computer,
   choose,
 }: {
   list: DeviceList;
+  session: Session;
   computer: string;
   choose: (device: string) => void;
 }) {
+  const userOf = useDeviceUser(session);
   if (list.tools === "missing")
     return <Nothing title={`There are no Android tools on ${computer} yet`} />;
   if (list.tools === "failed")
@@ -56,14 +86,13 @@ export function DeviceRows({
       {list.devices.map((device) => {
         const { id, name, state } = device;
         const isReady = state === "ready";
-        const system = systemOf(device);
         return (
           <li key={id}>
             <Row
               className="min-h-13"
               icon={<DeviceIcon running={isReady} />}
               title={<Revealed text={name} />}
-              detail={isReady ? system : [system, stateWords[state]].filter(Boolean).join(" · ")}
+              detail={<Details device={device} userOf={userOf} />}
               onClick={isReady ? () => choose(id) : undefined}
             />
           </li>

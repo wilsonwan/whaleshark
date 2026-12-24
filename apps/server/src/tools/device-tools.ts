@@ -99,6 +99,8 @@ function actingTool<Input extends { device?: string | undefined }>(
   entry: Pick<ToolEntry<Input>, "name" | "title" | "description" | "input"> & {
     /** The question for the person, with the name of the device. */
     ask(name: string, input: Input): string;
+    /** What the person reads under the question. Without it, the whole input. */
+    shown?(input: Input, item: string | undefined): Record<string, unknown>;
     run(
       devices: AgentDevices,
       call: Parameters<AgentDevices["act"]>[0],
@@ -121,10 +123,8 @@ function actingTool<Input extends { device?: string | undefined }>(
         personPermission(call, {
           tool: entry.name,
           title: entry.ask(name, input),
-          shown: {
-            ...input,
-            ...(item && { item: [item.kind, item.text].filter(Boolean).join(" ") }),
-          },
+          shown:
+            entry.shown?.(input, item && [item.kind, item.text].filter(Boolean).join(" ")) ?? input,
         });
       const permission = permissionFor("the device");
       try {
@@ -321,6 +321,12 @@ const act = actingTool({
     "Do one thing on a device as a person would. tap and long_press need a ref or x and y. swipe needs a direction, from a ref, a place or the middle, or x, y, to_x and to_y. type writes text into the field of ref, or the one with the focus. key presses a key, such as back, home or enter. rotate turns the screen between upright and sideways. While the person uses the device, this waits up to a minute and then tells you so. Never type a password. Read the screen afterwards to see what happened.",
   input: actInput,
   ask: (name) => `Allow this action on ${name}?`,
+  shown: ({ action, ref, replace, ...rest }, item) => ({
+    action,
+    ...(item === undefined ? { ref } : { item }),
+    ...rest,
+    ...(replace && { replace }),
+  }),
   async run(devices, call, input) {
     const { wasTouched } = await devices.act(call, actionOf(input));
     return {
