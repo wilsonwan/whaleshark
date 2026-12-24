@@ -27,8 +27,8 @@ import {
 } from "../service.ts";
 import { unitText, unusableExecutable } from "../unit.ts";
 import {
+  executableFiles,
   manifestFileName,
-  nodeFileName,
   readManifest,
   verifyBundle,
   type BundleManifest,
@@ -313,7 +313,7 @@ function copyBundle(bundle: RunningBundle, destination: string): void {
   for (const path of paths) {
     const target = join(destination, path);
     copyFileSync(join(bundle.dir, path), target);
-    chmodSync(target, path === nodeFileName ? 0o755 : 0o644);
+    chmodSync(target, executableFiles.has(path) ? 0o755 : 0o644);
   }
 }
 

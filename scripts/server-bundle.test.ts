@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -541,6 +542,7 @@ describe("building the whole bundle", () => {
       "node",
       "node_modules",
       "package.json",
+      "whaleshark",
     ]);
     expect(packed).toEqual([
       { bundleDir: outDir, version: result.version, arch: "x64", mtime: expect.any(Number) },
@@ -557,6 +559,7 @@ describe("building the whole bundle", () => {
     expect(notices).toContain(`double-metaphone ${metaphone}\nLicence: MIT`);
     expect(notices).not.toContain("linux-arm64");
     expect(statSync(join(outDir, "node")).mode & 0o777).toBe(0o755);
+    expect(statSync(join(outDir, "whaleshark")).mode & 0o777).toBe(0o755);
     expect(statSync(join(outDir, "NODE-LICENSE")).mode & 0o777).toBe(0o644);
     expect(readFileSync(join(outDir, "NODE-LICENSE"), "utf8")).toBe("The licence");
     expect(readFileSync(join(outDir, "libatomic.so.1"), "utf8")).toBe("The library");
@@ -569,6 +572,29 @@ describe("building the whole bundle", () => {
       type: "module",
       private: true,
     });
+    put(root, { "echo-node": '#!/bin/sh\nprintf "%s|" "$0" "$@"\n' });
+    const launched = join(root, "a folder");
+    mkdirSync(launched);
+    copyFileSync(join(root, "echo-node"), join(launched, "node"));
+    chmodSync(join(launched, "node"), 0o755);
+    copyFileSync(join(outDir, "whaleshark"), join(launched, "whaleshark"));
+    symlinkSync(launched, join(root, "current"));
+    expect(
+      execFileSync("current/whaleshark", ["record", "show", "a b"], {
+        cwd: root,
+        encoding: "utf8",
+      }),
+    ).toBe(
+      [
+        `${realpathSync(launched)}/node`,
+        "--disable-sigusr1",
+        `${realpathSync(launched)}/lib/main.js`,
+        "record",
+        "show",
+        "a b",
+        "",
+      ].join("|"),
+    );
     const manifest = readManifest(outDir);
     expect(manifest).toMatchObject({
       version: result.version,

@@ -235,6 +235,11 @@ describe("verifyBundle", () => {
     expect(verifyBundle(root, manifest)).toBe('"node" is not executable');
   });
 
+  test("names a launcher that is not executable", () => {
+    const manifest = writeBundle(root, { ...sample, whaleshark: "#!/bin/sh\n" });
+    expect(verifyBundle(root, manifest)).toBe('"whaleshark" is not executable');
+  });
+
   test("names a file the manifest does not list", () => {
     const manifest = writeBundle(root, sample);
     writeFileSync(join(root, "lib/extra.js"), "");

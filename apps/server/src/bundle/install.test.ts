@@ -77,7 +77,7 @@ function mustInstall(source: RunningBundle): void {
 
 describe("a first install", () => {
   test("copies the bundle with its own modes, links current and writes the unit through current", () => {
-    const source = bundle();
+    const source = bundle("0.0.1", { whaleshark: "#!/bin/sh\n" });
     mustInstall(source);
     const current = join(program(), "current");
     expect(target()).toBe("0.0.1");
@@ -107,6 +107,7 @@ describe("a first install", () => {
     expect(mode(join(copy, "lib"))).toBe(0o755);
     expect(mode(join(copy, "node_modules", "dependency"))).toBe(0o755);
     expect(mode(join(copy, "node"))).toBe(0o755);
+    expect(mode(join(copy, "whaleshark"))).toBe(0o755);
     expect(mode(join(copy, "lib", "main.js"))).toBe(0o644);
     expect(mode(join(copy, "package.json"))).toBe(0o644);
     expect(mode(join(copy, "bundle.json"))).toBe(0o644);

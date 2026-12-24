@@ -21,6 +21,8 @@ Commands:
                               copy the bundle into the program folder.
   uninstall                   Stop the user service and remove it.
   status [--data-dir <path>]  Report the user service and whether a server answers.
+  record <question>           Say what was slow or failed on this computer. Begin with
+                              record help.
   attach [--data-dir <path>]  Join standard input and output to the server's socket.
                               With --wait, give a server that starts time to open it.
   hold [--data-dir <path>]    Run until standard input ends and no agent works. The Windows

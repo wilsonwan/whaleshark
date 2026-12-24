@@ -14,6 +14,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, sep } from "node:path";
@@ -23,6 +24,7 @@ import { ClientConnection, type Hello } from "../packages/protocol/src/index.ts"
 import { serverApp } from "../apps/server/src/app.ts";
 import { checkServer } from "../apps/server/src/check.ts";
 import {
+  launcherFileName,
   readManifest,
   verifyBundle,
   type BundleArch,
@@ -490,6 +492,26 @@ export async function checkServerBundle(options: {
       throw new Error(`status did not report that the server answers: ${shown(statusOut)}`);
     }
     log("ok: status reports that the server answers");
+
+    const launcherLink = join(root, "current");
+    symlinkSync(copy, launcherLink);
+    const askUntil = Date.now() + quickMs;
+    for (;;) {
+      const asked = launch(
+        join(launcherLink, launcherFileName),
+        ["record", "summary", "--json", "--data-dir", dataDir],
+        { ...spawnOptions, cwd: root },
+      );
+      const told = await finished(asked, quickMs, "record summary");
+      if (told.code === 0 && told.out.includes('"operation": "server_start"')) break;
+      if (Date.now() > askUntil) {
+        throw new Error(
+          `${launcherFileName} record summary ended with ${told.code ?? told.signal} and did not tell of the server's start: ${shown(told.err || told.out)}`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    log(`ok: ${launcherFileName} answers from the record of the running server`);
 
     const attach = spawn(
       node,
