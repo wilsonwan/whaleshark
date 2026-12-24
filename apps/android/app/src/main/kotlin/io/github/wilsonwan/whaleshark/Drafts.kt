@@ -7,6 +7,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /** With a [request], the words are what to do instead of it, and are never kept on the phone. */
@@ -221,6 +222,13 @@ internal class Drafts(
 
     /** The connection of the new session written last, or null. */
     fun newestStart() = entries.keys.lastOrNull { it.session == null }?.machine
+
+    /** Waits until nothing else fills the box, and says [why] above it. */
+    suspend fun giveBack(key: DraftKey, draft: Draft, why: String) {
+        snapshotFlow { reserved(key) }.first { !it }
+        giveBack(key, draft)
+        warnings[key] = why
+    }
 
     /**
      * Drops the drafts of deleted sessions. A session goes only with its project, so one that is

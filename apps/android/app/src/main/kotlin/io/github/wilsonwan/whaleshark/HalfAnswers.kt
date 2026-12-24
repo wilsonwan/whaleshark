@@ -43,6 +43,9 @@ internal class HalfAnswers {
         return if (entry != null && same) entry.responses else List(size) { Response() }
     }
 
+    /** What the person wrote for [key], without the options they chose. */
+    fun written(key: AnswerKey) = entries[key]?.responses.orEmpty().map { it.written.text }
+
     fun forget(key: AnswerKey) {
         entries.remove(key)
     }

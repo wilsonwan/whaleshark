@@ -177,7 +177,6 @@ internal fun StartComposer(
             chooseOther = { form.chooseModelOf(it.agent, it.model) },
             preferences = sessions.agentPreferences.current,
         )
-    val permitting = rememberSaveable { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceBright)
@@ -257,7 +256,6 @@ internal fun StartComposer(
             busy = busy,
             focus = focus,
             left = close,
-            permissions = agentChoices.permissions { permitting.value = true },
             middle = {
                 ModelButton(agentChoices, form.modelSheet)
             },
@@ -302,7 +300,6 @@ internal fun StartComposer(
             }
         }
     }
-    if (permitting.value) PermissionSheet(agentChoices) { permitting.value = false }
 }
 
 internal const val START = "Start a session"

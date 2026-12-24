@@ -390,7 +390,9 @@ internal fun ShellScreen(shell: Shell) {
     val all = machines
     val app = activity?.application as? WhalesharkApp
     val forgeOverview = app?.forge ?: retain { ForgeOverview(MainScope(), null) }
+    val prompts = retain { PromptKeeper() }
     CompositionLocalProvider(
+        LocalPromptKeeper provides prompts,
         LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
         LocalReading provides (app?.reading ?: LocalReading.current),
         LocalVoice provides (app?.voice ?: LocalVoice.current),
@@ -409,6 +411,7 @@ internal fun ShellScreen(shell: Shell) {
             ),
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
     ) {
+        prompts.Show()
         Surface(Modifier.fillMaxSize()) {
             if (all != null)
                 BoxWithConstraints(Modifier.fillMaxSize()) {

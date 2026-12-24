@@ -75,6 +75,8 @@ class SharedSettings(
     val app
         get() = kept.device
 
+    val prompts = SavedPrompts(kept)
+
     val computers = ComputerList(kept) { switch.value }
 
     private val exchange =
