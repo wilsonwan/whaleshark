@@ -26,8 +26,9 @@ export function createMachinesStore(desktop: DesktopMachines): MachinesStore {
       followServerIds(state.machines, change.machines);
       for (const { id, route, active } of state.machines) {
         const next = change.machines.find((row) => row.id === id);
-        if (!next) deleteMachineDrafts(id);
-        else if (route !== next.route || (active && !next.active)) closeMachineDrafts(id);
+        if (!next) {
+          deleteMachineDrafts(id);
+        } else if (route !== next.route || (active && !next.active)) closeMachineDrafts(id);
       }
     }
     state = { ...state, ...change };

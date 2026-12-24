@@ -38,6 +38,7 @@ import { createRowKeeper } from "./keep-rows";
 import { MessageList, MessageListItem, ownMessages } from "./MessageList";
 import { WayButtons } from "./WayButtons";
 import { RequestButton } from "./RequestButton";
+import { SendingMessages, useSendingMessages } from "./SendingMessages";
 import { openedPulls, withPulls } from "./opened-pulls";
 import { PullsReader } from "./OpenedPulls";
 import { createRowGrouper, type RowGroup } from "./row-groups";
@@ -203,7 +204,8 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const known =
     asking?.kind === "request" && asking.request === request?.id ? asking.details : undefined;
   const working = session.state === "working" || session.hold !== null;
-  const empty = loaded && rows.length === 0 && !view.loadingOlder;
+  const sending = useSendingMessages(session.id, machineOf(connection), items);
+  const empty = loaded && rows.length === 0 && !view.loadingOlder && sending.length === 0;
 
   const scroller = useRef<HTMLElement>(null);
   const reading = useMemo(
@@ -391,17 +393,20 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
 
   const sent = items.findLast((item) => item.kind === "user")?.seq;
   const sentBefore = useRef<number | null>(null);
+  const wasSending = useRef(false);
   useLayoutEffect(() => {
     const top = lastTop.current;
     settle();
-    if (!loaded) return;
+    const shownBefore = wasSending.current;
+    wasSending.current = sending.length > 0;
+    if (!loaded || shownBefore) return;
     const before = sentBefore.current;
     sentBefore.current = sent ?? 0;
     const element = scroller.current;
     const entry = sent !== undefined && entryAt(content.current, sent);
     if (before === null || !entry || sent! <= before || !following.current || !element) return;
     motion.rise(content.current, element.getBoundingClientRect(), entry, element.scrollTop - top);
-  }, [settle, rows, view.loadingOlder, working, loaded, sent, motion]);
+  }, [settle, rows, view.loadingOlder, working, loaded, sent, motion, sending.length]);
 
   useEffect(() => {
     const element = scroller.current;
@@ -720,6 +725,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                 </KeepInPlaceContext.Provider>
               </SessionFolderProvider>
             </SessionAgentProvider>
+            <SendingMessages messages={sending} />
             {indicator}
             <Jobs session={session.id} />
           </div>
