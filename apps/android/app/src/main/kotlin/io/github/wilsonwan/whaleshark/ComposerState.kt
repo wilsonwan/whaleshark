@@ -172,6 +172,15 @@ internal class ComposerState(
 
     /** Whether the person answered here and has neither written nor left since. */
     var answered by mutableStateOf(false)
+        private set
+
+    fun noteAnswered() {
+        if (machine.composer === this) answered = true
+    }
+
+    fun forgetAnswered() {
+        answered = false
+    }
 
     /** The message that travels from the box to its place in the conversation, or null. */
     var sent by mutableStateOf<Sent?>(null)

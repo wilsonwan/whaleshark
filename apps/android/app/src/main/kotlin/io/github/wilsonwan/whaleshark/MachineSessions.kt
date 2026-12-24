@@ -294,7 +294,7 @@ internal class MachineSessions(
                 val controls = if (id != null && row != null) composerFor(id, epoch) else null
                 if (composer !== controls) {
                     composer?.request?.leave()
-                    composer?.answered = false
+                    composer?.forgetAnswered()
                     composer?.input?.focus(false)
                     composer?.modelSheet?.close()
                 }
