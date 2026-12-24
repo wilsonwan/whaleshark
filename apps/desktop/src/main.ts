@@ -423,29 +423,30 @@ async function openWindow() {
   const place =
     readPlace(app.commandLine.getSwitchValue(placeSwitch)) ??
     (smoke ? undefined : rememberedPlace(userData, areas));
-  const options = windowOptions(
-    join(__dirname, "preload.cjs"),
-    smoke,
-    areas[0],
-    {
-      instance:
-        instance.kind === "default" ? instance : { kind: instance.kind, label: instance.label },
-      app: { version: app.getVersion() },
-      carriedServer: carried && { version: carried.version },
-      packaged: app.isPackaged,
-      ...(updater && { update: true }),
-      platform: platform.name,
-      localServer,
-      ...(linux && { linux: true }),
-      sandboxOff,
-      sshMultiplexing: platform.sshMultiplexing,
-    },
-    linuxIcon,
-    startsHidden,
-    place?.bounds,
+  const window = new BrowserWindow(
+    windowOptions(
+      join(__dirname, "preload.cjs"),
+      smoke,
+      areas[0],
+      {
+        instance:
+          instance.kind === "default" ? instance : { kind: instance.kind, label: instance.label },
+        app: { version: app.getVersion() },
+        carriedServer: carried && { version: carried.version },
+        packaged: app.isPackaged,
+        ...(updater && { update: true }),
+        platform: platform.name,
+        localServer,
+        ...(linux && { linux: true }),
+        sandboxOff,
+        sshMultiplexing: platform.sshMultiplexing,
+      },
+      linuxIcon,
+      startsHidden,
+      place?.bounds,
+    ),
   );
-  const window = new BrowserWindow(options);
-  if (!areas.length) sizeWithoutScreen(window, options);
+  if (!areas.length) sizeWithoutScreen(window, place?.bounds);
   if (place) {
     const restore = () => restoreState(window, place.state);
     if (startsHidden) window.once("show", restore);

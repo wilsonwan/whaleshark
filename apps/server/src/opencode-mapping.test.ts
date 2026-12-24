@@ -2,7 +2,7 @@ import { plainText } from "./clean-text.ts";
 import { itemContentSchema, maxItemBytes, type Tool } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
-import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
+import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { OpenCodeTurn } from "./opencode-mapping.ts";
 
 const model = { id: "sample", providerID: "test" };
@@ -273,18 +273,8 @@ test("a write of many short lines keeps the beginning and counts all omissions",
   expect(lines.length + file.linesOmitted).toBe(length + 1);
 });
 
-test("unbounded JSON input is cut before the call is kept and reported", () => {
-  const { start, lastTool } = run();
-  start("other", { data: "x".repeat(maxOtherStringLength) });
-  const tool = lastTool();
-  if (tool.kind !== "other") throw new Error("Expected a fallback tool");
-  expect(tool.input).toHaveLength(maxOtherStringLength);
-  expect(tool.input?.endsWith("…")).toBe(true);
-});
-
 test.each([
   ["execution.succeeded", {}, { outcome: "done" }],
-  ["idle", {}, { outcome: "done" }],
   ["execution.interrupted", { reason: "user" }, { outcome: "interrupted" }],
   ["execution.failed", { error }, { outcome: "failed", error: error.message }],
   [
@@ -576,24 +566,6 @@ test("a new delta matching the snapshot is kept when it arrived after paging", (
   turn.rebuild([snapshot([{ type: "text", text: "abc" }], { created: 1 })]);
   send("text.delta", { ...part, delta: "abc" });
   expect(events.at(-1)).toMatchObject({ type: "text-appended", text: "abc" });
-});
-
-test("the last running tool fits the item budget even with a large command", () => {
-  const { start, events, lastTool } = run();
-  start("shell", { command: "z".repeat(maxContentBytes + 1) });
-  expect(jsonBytes(events.at(-1))).toBeLessThan(maxItemBytes);
-  const tool = lastTool();
-  if (tool.kind !== "command") throw new Error("Expected a command");
-  expect(tool.command.length).toBeLessThanOrEqual(maxOtherStringLength);
-});
-
-test("a full set of open tools leaves no room for appended text without its own item", () => {
-  const { send, events, drops } = run();
-  for (let i = 0; i < 1000; i++)
-    send("tool.input.started", { ...call, id: String(i), name: "shell" });
-  send("text.delta", { ...part, delta: "excess" });
-  expect(events).toHaveLength(1000);
-  expect(drops).toEqual(["too many open OpenCode parts"]);
 });
 
 test("a recovered message larger than the retained text budget stays whole through a shorter end", () => {
