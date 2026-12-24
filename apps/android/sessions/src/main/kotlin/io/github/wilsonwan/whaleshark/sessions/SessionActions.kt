@@ -48,6 +48,7 @@ import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.gitBranchChanges
 import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
 import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
+import io.github.wilsonwan.whaleshark.protocol.iconChoices as iconChoicesCall
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listBases
 import io.github.wilsonwan.whaleshark.protocol.listCommands
@@ -426,6 +427,11 @@ class SessionActions(
     suspend fun projectIcon(connection: Connected, project: String, version: String?) =
         withContext(dispatcher) {
             client.call(projectIconCall(project, version), writeOn = connection)
+        }
+
+    suspend fun iconChoices(connection: Connected, project: String) =
+        withContext(dispatcher) {
+            client.call(iconChoicesCall(project), writeOn = connection)
         }
 
     suspend fun image(

@@ -168,6 +168,8 @@ object SessionMethods {
     val cloneProject = SessionMethod("projects.clone") { it.runId("clone") }
     val bringProject = SessionMethod("projects.bring", ::readBrought)
     val setProjectApart = SessionMethod("projects.setApart") { Unit }
+    val setProjectChoices = SessionMethod("projects.setChoices") { Unit }
+    val setWorktreeSettings = SessionMethod("projects.setWorktreeSettings") { Unit }
     val clones = SessionMethod("clones.subscribe", ::readClones)
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
@@ -189,6 +191,7 @@ object SessionMethods {
     val setTrust = SessionMethod("projects.setTrust") { Unit }
     val setProjectSecret = SessionMethod("projects.setSecret") { Unit }
     val projectIcon = SessionMethod("projects.icon", ::readProjectIcon)
+    val projectIcons = SessionMethod("projects.icons", ::readIconChoices)
     val projectRemoval = SessionMethod("projects.removal", ::readProjectRemoval)
     val removeProject = SessionMethod("projects.remove", ::readKeptWorktrees)
     val pages =
@@ -382,6 +385,8 @@ object SessionMethods {
                 cloneProject,
                 bringProject,
                 setProjectApart,
+                setProjectChoices,
+                setWorktreeSettings,
                 clones,
                 cancelClone,
                 projectRepositories,
@@ -397,6 +402,7 @@ object SessionMethods {
                 checkTitleApi,
                 *McpMethods.all.toTypedArray(),
                 projectIcon,
+                projectIcons,
                 projectRemoval,
                 removeProject,
                 pages,
