@@ -206,8 +206,7 @@ describe("what a diff may hold", () => {
     logs.length = 0;
     const change = fileChange("a", text(before), text(after), "edit", record);
     expect(change.hunks).toEqual([]);
-    expect(logs).toHaveLength(1);
-    expect(diffHunks(text(before), text(after))).toEqual({ shown: false, reason: "steps" });
+    expect(logs).toEqual([expect.stringContaining("too many steps")]);
   });
 });
 
