@@ -177,6 +177,14 @@ describe("a file that was moved", () => {
     expect(fileChangeSchema.safeParse(result?.change).success).toBe(true);
   });
 
+  test("a move with no edit has no hunks, and is still readable", () => {
+    const { result } = read(update("\n\nMoved to: b.ts", "b.ts", "a.ts"));
+    expect(result).toMatchObject({
+      readable: true,
+      change: { change: "renamed", path: "b.ts", oldPath: "a.ts", hunks: [] },
+    });
+  });
+
   test("text after the last hunk is never a line", () => {
     const { result } = read(update("@@ -1 +1 @@\n-a\n+b\n\nMoved to: other", "b.ts", "a.ts"));
     expect(result?.change.hunks?.[0]?.lines).toEqual([
