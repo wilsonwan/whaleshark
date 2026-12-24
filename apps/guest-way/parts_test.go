@@ -4,18 +4,22 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
+	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
@@ -122,33 +126,189 @@ func TestExactlyOneThingMayBeServed(t *testing.T) {
 }
 
 func TestAHouseholdCountsAsOneAddress(t *testing.T) {
-	one := func(text string) netip.Prefix { return oneOf(netip.MustParseAddr(text)) }
-	if one("192.0.2.1") == one("192.0.2.2") {
-		t.Error("two addresses of IPv4 count as one")
+	groups := func(text string) [2]netip.Prefix {
+		one, wide := groupsOf(netip.MustParseAddr(text))
+		return [2]netip.Prefix{one, wide}
 	}
-	if one("2001:db8::1") != one("2001:db8::ffff:1") || one("2001:db8::1") == one("2001:db8:0:1::1") {
-		t.Error("a /64 of IPv6 does not count as one")
+	for _, each := range []struct {
+		first, second  string
+		isOne, areNear bool
+	}{
+		{"192.0.2.1", "192.0.2.2", false, false},
+		{"2001:db8::1", "2001:db8::ffff:1", true, true},
+		{"2001:db8::1%eth0", "2001:db8::1", true, true},
+		{"2001:db8::1", "2001:db8:0:1::1", false, true},
+		{"2001:db8::1", "2001:db8:1::1", false, false},
+		{"fd7a:115c:a1e0::1", "fd7a:115c:a1e0::2", false, false},
+	} {
+		first, second := groups(each.first), groups(each.second)
+		if first[0] == second[0] != each.isOne || first[1] == second[1] != each.areNear {
+			t.Errorf("%s and %s: %v and %v", each.first, each.second, first, second)
+		}
 	}
 }
 
-func TestStrangersTogetherCannotTakeThePlaceOfTheProof(t *testing.T) {
-	v := newVisitors(nil, nil)
-	for at := range maxGreetings {
-		if !v.greet(oneOf(netip.AddrFrom4([4]byte{192, 0, byte(at >> 8), byte(at)})), false) {
-			t.Fatalf("only %d were greeted", at)
+// closing is a connection that tells when it was closed.
+type closing struct {
+	net.Conn
+	closed chan struct{}
+}
+
+func newClosing() *closing { return &closing{closed: make(chan struct{}, 1)} }
+
+func (c *closing) Close() error {
+	c.closed <- struct{}{}
+	return nil
+}
+
+func (c *closing) wait(t *testing.T) {
+	t.Helper()
+	select {
+	case <-c.closed:
+	case <-time.After(patience):
+		t.Fatal("a connection was not closed")
+	}
+}
+
+func TestTheOldestHandshakeGivesUpItsPlace(t *testing.T) {
+	for name, each := range map[string]struct {
+		most int
+		from func(at int) netip.Addr
+	}{
+		"of one address": {maxGreetingsOfOne, func(int) netip.Addr { return netip.MustParseAddr("192.0.2.1") }},
+		"of a /48": {maxGreetingsOfWide, func(at int) netip.Addr {
+			return netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 7: byte(at)})
+		}},
+		"of everybody": {maxGreetings, func(at int) netip.Addr { return netip.AddrFrom4([4]byte{192, 0, byte(at >> 8), byte(at)}) }},
+	} {
+		v := newVisitors(nil, nil)
+		bystander, _ := v.greet(newClosing(), netip.MustParseAddr("198.51.100.1"), false)
+		if each.most == maxGreetings {
+			v.greeted(bystander)
+		}
+		var conns []*closing
+		var places []*greeting
+		for at := range each.most + 1 {
+			conn := newClosing()
+			place, ok := v.greet(conn, each.from(at), false)
+			if !ok {
+				t.Fatalf("%s: number %d found no place", name, at)
+			}
+			conns, places = append(conns, conn), append(places, place)
+		}
+		conns[0].wait(t)
+		if v.greeted(places[0]) {
+			t.Errorf("%s: the oldest kept its place", name)
+		}
+		if _, ok := v.greet(newClosing(), netip.MustParseAddr("100.64.0.1"), true); !ok {
+			t.Errorf("%s: the program itself found no place", name)
+		}
+		for at, place := range places[1:] {
+			if !v.greeted(place) {
+				t.Errorf("%s: number %d lost its place", name, at+1)
+			}
+		}
+		if each.most != maxGreetings && !v.greeted(bystander) {
+			t.Errorf("%s: somebody else lost a place", name)
+		}
+		if len(v.greetings) != 0 {
+			t.Errorf("%s: %d places were not given back", name, len(v.greetings))
 		}
 	}
-	stranger, own := oneOf(netip.MustParseAddr("198.51.100.1")), oneOf(netip.MustParseAddr("100.64.0.1"))
-	if v.greet(stranger, false) {
-		t.Error("one stranger too many was greeted")
+}
+
+func TestMoreVisitorsThanTheServerTakesAreNotGreeted(t *testing.T) {
+	v := newVisitors(nil, nil)
+	for at := range uint32(maxVisitors) {
+		v.all[at] = nil
 	}
-	if !v.greet(own, true) {
+	if _, ok := v.greet(newClosing(), netip.MustParseAddr("192.0.2.1"), false); ok {
+		t.Error("one more was greeted")
+	}
+	if _, ok := v.greet(newClosing(), netip.MustParseAddr("100.64.0.1"), true); !ok {
 		t.Error("the program itself found no place")
 	}
-	v.greeted(own)
-	v.greeted(oneOf(netip.MustParseAddr("192.0.0.0")))
-	if !v.greet(stranger, false) {
-		t.Error("a place was not given back")
+}
+
+// late is a connection on which bytes come at the very moment at which it ends.
+type late struct {
+	*closing
+	before func()
+}
+
+func (l late) Read(into []byte) (int, error) {
+	l.before()
+	return copy(into, "too late"), nil
+}
+
+func TestNothingFollowsTheEndOfAConnection(t *testing.T) {
+	for name, end := range map[string]func(*visitors, *visitor){
+		"that the visitor ended": func(v *visitors, each *visitor) { v.part(each) },
+		"that the server ended":  func(v *visitors, each *visitor) { v.close(each.number) },
+	} {
+		var said bytes.Buffer
+		v := newVisitors(&speaker{to: &said, unread: time.Minute}, nil)
+		each := &visitor{number: 1, credit: window}
+		each.changed = sync.NewCond(&each.mu)
+		each.conn = late{newClosing(), func() { end(v, each) }}
+		v.all[1], v.last = each, 1
+		v.read(each)
+		if strings.Contains(said.String(), "too late") {
+			t.Errorf("bytes of a connection came after the word %s", name)
+		}
+	}
+}
+
+// slow is a listener that takes long to close.
+type slow struct {
+	net.Listener
+	closing func()
+}
+
+func (s slow) Close() error {
+	s.closing()
+	return nil
+}
+
+func TestVisitorsAreGoneBeforeTailscaleAnswers(t *testing.T) {
+	said := &bytes.Buffer{}
+	v := newVisitors(&speaker{to: said, unread: time.Minute}, nil)
+	conn := newClosing()
+	each := &visitor{number: 1, conn: conn}
+	each.changed = sync.NewCond(&each.mu)
+	v.all[1], v.last = each, 1
+	var ended why
+	unreachable := func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("not there") }
+	w := &way{
+		visitors: v, end: func(reason why) { ended = reason },
+		tailscale: &local.Client{OmitAuth: true, Dial: unreachable},
+	}
+	w.gate = &gate{listener: slow{closing: func() {
+		if len(v.all) != 0 || !strings.Contains(said.String(), `"close"`) {
+			t.Error("a visitor is still there")
+		}
+	}}}
+	w.close()
+	conn.wait(t)
+	if ended != stuck {
+		t.Errorf("a gate that cannot be closed ended the program with %q", ended)
+	}
+}
+
+func TestOnlyAProgramOfKnownAgeLetsStrangersIn(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	for built, want := range map[time.Time]bool{
+		now: false, now.Add(-oldAfter): false, now.Add(-oldAfter - time.Second): true, now.Add(time.Second): true,
+	} {
+		if isOld(built, now) != want {
+			t.Errorf("built %v before: not %v", now.Sub(built), want)
+		}
+	}
+}
+
+func TestAFilterThatDoesNotHoldEverywhereIsAFailure(t *testing.T) {
+	if filtered(0, 0) != nil || filtered(4711, 0) == nil || !errors.Is(filtered(0, unix.EINVAL), unix.EINVAL) {
+		t.Error("the answer of the kernel was read wrongly")
 	}
 }
 
@@ -163,7 +323,7 @@ func TestOnlyWholeOrdersOfTheListAreRead(t *testing.T) {
 	}
 	for _, good := range []string{
 		`{"kind":"resume"}`, `{"kind":"sign-in"}`, `{"kind":"sign-out"}`, `{"kind":"shut"}`, `{"kind":"prove","home":"/kite"}`,
-		`{"kind":"open","to":"network","name":"a.b.c"}`, `{"kind":"open","to":"anyone","name":"a.b.c"}`, `{"kind":"look","n":1}`,
+		`{"kind":"open","n":1,"to":"network","name":"a.b.c"}`, `{"kind":"open","n":1,"to":"anyone","name":"a.b.c"}`, `{"kind":"look","n":1}`,
 		`{"kind":"ping","n":0}`, `{"kind":"visit","n":1,"ask":"eA=="}`, `{"kind":"close","connection":1}`,
 		`{"kind":"sent","connection":1,"bytes":131072}`,
 	} {
@@ -173,7 +333,8 @@ func TestOnlyWholeOrdersOfTheListAreRead(t *testing.T) {
 	}
 	for _, bad := range []string{
 		`{}`, `[]`, `null`, ` `, `{"kind":"resume"}{}`, `{"kind":"resume","name":"a.b.c"}`, `{"kind":"resume","port":1}`,
-		`{"kind":"open","to":"network"}`, `{"kind":"open","to":"here","name":"a.b.c"}`, `{"kind":"open","to":"network","name":"a.b.c:22"}`,
+		`{"kind":"open","n":1,"to":"network"}`, `{"kind":"open","n":1,"to":"here","name":"a.b.c"}`, `{"kind":"open","n":1,"to":"network","name":"a.b.c:22"}`,
+		`{"kind":"open","to":"network","name":"a.b.c"}`,
 		`{"kind":"prove","home":"kite"}`, `{"kind":"visit","n":1}`, `{"kind":"close"}`, `{"kind":"close","connection":-1}`,
 		`{"kind":"sent","connection":1}`, `{"kind":"sent","connection":1,"bytes":131073}`, `{"kind":"sent","connection":1,"bytes":-1}`,
 		`{"kind":"close","connection":1,"bytes":1}`,

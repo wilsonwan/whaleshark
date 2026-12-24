@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -140,23 +141,23 @@ func TestWhatTheNetworkDoesNotAllowIsNamedWithItsPage(t *testing.T) {
 	t.Parallel()
 	net, folder := newTailnet(t), privateFolder(t)
 	p := signedIn(t, net, folder, net.settings())
-	p.say(order{Kind: "open", To: network, Name: guestName})
+	p.open(network, guestName)
 	p.wait(said{"kind": "shut", "why": needsHTTPS, "link": namesPage})
 
 	net.allow(t, nodecap.HTTPS)
 	p.wait(said{"kind": "state", "https": true})
-	p.say(order{Kind: "open", To: anyone, Name: guestName})
-	p.wait(said{"kind": "shut", "why": needsFunnel, "link": rulesPage})
+	n := p.open(anyone, guestName)
+	p.wait(said{"kind": "shut", "n": n, "why": needsFunnel, "link": rulesPage})
 	p.opened(network)
 
 	net.allow(t, nodecap.HTTPS, nodecap.Funnel, nodecap.FunnelPorts+"?ports=22")
 	p.wait(said{"kind": "state", "funnel": true})
-	p.say(order{Kind: "open", To: anyone, Name: guestName})
+	p.open(anyone, guestName)
 	p.wait(said{"kind": "shut", "why": noPort, "link": rulesPage})
 
 	net.allow(t, nodecap.HTTPS, nodecap.Funnel, nodecap.FunnelPorts+"?ports=8443,10000")
 	for port := any(nil); port == nil; {
-		p.say(order{Kind: "open", To: anyone, Name: guestName})
+		p.open(anyone, guestName)
 		if port = (<-p.answers)["port"]; port != nil && port != 8443.0 {
 			t.Fatalf("port %v", port)
 		}
@@ -172,6 +173,9 @@ func TestTheGateClosesWhenSomethingChangesThatNobodyAgreedTo(t *testing.T) {
 	}{
 		"another name": {func(t *testing.T, n *tailnet) {
 			n.change(t, func(node *tailcfg.Node) { node.Name = "other." + domain + "." })
+		}, otherName},
+		"a name that is none": {func(t *testing.T, n *tailnet) {
+			n.change(t, func(node *tailcfg.Node) { node.Name = "a_kite." + domain + "." })
 		}, otherName},
 		"no certificates": {func(t *testing.T, n *tailnet) {
 			n.allow(t, nodecap.Funnel, allFunnelPorts)
@@ -214,7 +218,7 @@ func TestNoCertificateIsAskedForUnderANameThatNobodyConfirmed(t *testing.T) {
 	t.Parallel()
 	net, folder := openTailnet(t), privateFolder(t)
 	p := signedIn(t, net, folder, net.settings())
-	p.say(order{Kind: "open", To: network, Name: "other." + domain})
+	p.open(network, "other."+domain)
 	p.wait(said{"kind": "shut", "why": otherName})
 	if _, err := os.Stat(filepath.Join(folder, "issuer.pem")); !os.IsNotExist(err) {
 		t.Fatal("a certificate was asked for")
@@ -227,7 +231,7 @@ func TestACertificateIsAskedForAgainAndTheWaitCanBeEnded(t *testing.T) {
 	settings := net.settings()
 	settings.Refusals = 3
 	p := signedIn(t, net, privateFolder(t), settings)
-	p.say(order{Kind: "open", To: network, Name: guestName})
+	p.open(network, guestName)
 	p.wait(said{"kind": "certificate", "failed": 0})
 	p.wait(said{"kind": "certificate", "failed": 1})
 	p.say(order{Kind: "shut"})
@@ -243,7 +247,7 @@ func TestAnOldProgramLetsNoStrangersIn(t *testing.T) {
 	p := signedIn(t, net, privateFolder(t), settings)
 	p.opened(anyone)
 	p.wait(said{"kind": "shut", "why": tooOld})
-	p.say(order{Kind: "open", To: anyone, Name: guestName})
+	p.open(anyone, guestName)
 	p.wait(said{"kind": "shut", "why": tooOld})
 	p.opened(network)
 }
@@ -269,7 +273,7 @@ func TestADeviceStaysAndStartsClosed(t *testing.T) {
 
 	p = launch(t, folder, net.settings())
 	p.wait(said{"kind": "ready", "device": true, "moved": false})
-	p.say(order{Kind: "open", To: network, Name: guestName})
+	p.open(network, guestName)
 	p.wait(said{"kind": "shut", "why": notReady})
 	p.say(order{Kind: "resume"})
 	p.wait(said{"kind": "state", "state": "running", "name": guestName})
@@ -390,6 +394,7 @@ func TestTheCageRefusesWhatTheProgramNeverNeeds(t *testing.T) {
 	proof := p.wait(said{"kind": "proof"})["proof"].(map[string]any)
 	want := map[string]string{
 		"read": "EACCES", "list": "EACCES", "write": "EACCES", "run": "EPERM", "connect": "EPERM", "listen": "EACCES", "signal": "EPERM",
+		"reach": "EACCES", "fast": "EPERM", "protocol": "EPERM",
 	}
 	for name, refused := range want {
 		if proof[name] != refused {
@@ -460,32 +465,137 @@ func TestBytesFlowOnlyAsFastAsTheOtherSideTakesThem(t *testing.T) {
 	}
 }
 
-func TestOneAddressCannotHoldManySilentConnections(t *testing.T) {
+func TestWhoSaysNothingKeepsNobodyOut(t *testing.T) {
 	t.Parallel()
 	net, folder := openTailnet(t), privateFolder(t)
 	p := signedIn(t, net, folder, net.settings())
-	p.opened(network)
-	visitor := newGuest(t, net, folder)
-	for range maxGreetingsOfOne {
-		conn, err := visitor.server.Dial(t.Context(), "tcp", guestName+":443")
+	p.opened(anyone)
+	enters := func(conn io.Closer, err error, who string) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s was kept out: %v", who, err)
+		}
+		p.wait(said{"kind": "connection"})
+		conn.Close()
+	}
+	visitor := newServersOfTailscale(t, net, folder)
+	conn, err := visitor.outsideSoon("203.0.113.9:1", 443)
+	enters(conn, err, "the first")
+	quiet := func(from string) {
+		t.Helper()
+		conn, err := visitor.silent(from, 443)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close()
+		t.Cleanup(func() { conn.Close() })
 	}
-	if conn, err := visitor.inside(443); err == nil {
-		conn.Close()
-		t.Fatal("one more was greeted")
+	for range maxGreetingsOfOne {
+		quiet("203.0.113.9:1")
+	}
+	conn, err = visitor.outside("203.0.113.9:1", 443)
+	enters(conn, err, "one of the same address")
+	for at := range maxGreetings {
+		quiet(fmt.Sprintf("[2001:db8:0:%x::1]:1", at%32))
+	}
+	for _, from := range []string{"203.0.113.9:1", "[2001:db8:0:1::2]:1", "[2001:db8:1::1]:1"} {
+		conn, err = visitor.outside(from, 443)
+		enters(conn, err, from)
 	}
 	p.say(order{Kind: "visit", N: 1, Ask: []byte("who is there")})
 	p.serve("the server")
 	p.wait(said{"kind": "visited", "n": 1, "got": "dGhlIHNlcnZlcg=="})
-	time.Sleep(greetingTime)
-	conn, err := visitor.inside(443)
-	if err != nil {
-		t.Fatalf("the places were not given back: %v", err)
+}
+
+func TestABetterPageForFunnelHoldsUpNothing(t *testing.T) {
+	t.Parallel()
+	net := newTailnet(t, nodecap.HTTPS)
+	page := net.HTTPTestServer.URL + "/f/funnel"
+	asked, answer := make(chan struct{}, 10), make(chan struct{})
+	help := func() string {
+		asked <- struct{}{}
+		select {
+		case <-answer:
+		case <-t.Context().Done():
+		}
+		return `{"url":"` + page + `"}`
 	}
-	conn.Close()
+	net.help.Store(&help)
+	p := signedIn(t, net, privateFolder(t), net.settings())
+	first := p.open(anyone, guestName)
+	p.wait(said{"kind": "shut", "n": first, "why": needsFunnel, "link": rulesPage})
+	<-asked
+	p.opened(network)
+	answer <- struct{}{}
+	p.say(order{Kind: "shut"})
+	p.wait(said{"kind": "shut", "n": p.opens, "why": "asked"})
+	second := p.open(anyone, guestName)
+	<-asked
+	answer <- struct{}{}
+	for {
+		if said := <-p.answers; said["kind"] == "page" {
+			if number(said, "n") != second || said["link"] != page {
+				t.Fatalf("it said %v", said)
+			}
+			return
+		}
+	}
+}
+
+func TestTheProgramEndsWhenTheServerStopsReading(t *testing.T) {
+	t.Parallel()
+	net := openTailnet(t)
+	settings := net.settings()
+	settings.Unread = 1000
+	p := signedIn(t, net, privateFolder(t), settings)
+	p.opened(network)
+	p.deaf.Lock()
+	t.Cleanup(p.deaf.Unlock)
+	go func() {
+		for n := range uint32(10_000) {
+			p.say(order{Kind: "ping", N: n})
+		}
+	}()
+	for end := time.Now().Add(patience); p.isThere(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the program goes on")
+		}
+	}
+}
+
+func TestTheProgramEndsWhenTheServerSaysNothingWhileItIsOpen(t *testing.T) {
+	t.Parallel()
+	net := openTailnet(t)
+	settings := net.settings()
+	settings.Silence = 2000
+	p := signedIn(t, net, privateFolder(t), settings)
+	time.Sleep(3 * time.Second)
+	p.opened(network)
+	for n := range uint32(6) {
+		time.Sleep(500 * time.Millisecond)
+		p.say(order{Kind: "ping", N: n + 1})
+	}
+	p.wait(said{"kind": "pong", "n": 6})
+	p.wait(said{"kind": "cannot", "why": stuck})
+	p.end()
+}
+
+func TestNothingStaysServedWhenOpeningFailsHalfway(t *testing.T) {
+	t.Parallel()
+	net := openTailnet(t)
+	p, w := inThisProcess(t, net)
+	p.signIn(net)
+	taken := make(chan error)
+	w.done <- func() {
+		_, err := w.server.Listen("tcp", ":443")
+		taken <- err
+	}
+	if err := <-taken; err != nil {
+		t.Fatal(err)
+	}
+	p.open(anyone, guestName)
+	p.wait(said{"kind": "shut", "why": notOpened})
+	p.say(order{Kind: "look", N: 1})
+	p.wait(said{"kind": "serves", "to": "", "exact": true})
 }
 
 func TestTheProgramEndsAtTheFirstWrongMessage(t *testing.T) {

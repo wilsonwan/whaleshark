@@ -27,7 +27,7 @@ func thisEdition(args []string) (edition, bool) {
 		folder: args[0],
 		ports:  tailscalePorts,
 		built:  time.Unix(seconds, 0),
-		pause:  2 * time.Minute,
+		pause:  2 * time.Minute, silence: silenceTime, unread: unreadTime,
 		certificate: func(ctx context.Context, tailscale *local.Client, name string) ([]byte, []byte, error) {
 			return tailscale.CertPair(ctx, name)
 		},

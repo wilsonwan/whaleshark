@@ -87,8 +87,17 @@ type way struct {
 	signingIn bool
 	emptied   bool
 	state     stateAnswer
-	self      *ipnstate.PeerStatus
-	own       []netip.Addr
+	// unnamed says that the device runs under a name that is none of a host.
+	unnamed bool
+	self    *ipnstate.PeerStatus
+	own     []netip.Addr
+
+	// opens is the number of the last "open".
+	opens uint32
+	// heard is when the server said something last, as time since the program began.
+	heard atomic.Int64
+	// letting says that somebody may come in, or soon may.
+	letting atomic.Bool
 
 	gate *gate
 	// stop ends the work of opening a gate, or is nil.
@@ -99,6 +108,7 @@ type way struct {
 func (w *way) run(input io.Reader) {
 	ended := make(chan struct{})
 	go w.listen(input, ended)
+	go w.guard()
 	tick := time.NewTicker(lookEvery)
 	for {
 		select {
@@ -118,12 +128,24 @@ func (w *way) run(input io.Reader) {
 	}
 }
 
+var began = time.Now()
+
+// guard ends the program when the server says nothing any more while somebody may come in.
+func (w *way) guard() {
+	for range time.Tick(w.edition.silence / 10) {
+		if w.letting.Load() && time.Since(began)-time.Duration(w.heard.Load()) > w.edition.silence {
+			w.end(stuck)
+		}
+	}
+}
+
 // listen reads what the server says, and passes on what belongs to a connection by itself, so that
 // a slow answer of Tailscale holds up no visitor.
 func (w *way) listen(input io.Reader, ended chan<- struct{}) {
 	frames := &frames{from: input}
 	for {
 		said, connection, piece, err := frames.next()
+		w.heard.Store(int64(time.Since(began)))
 		switch {
 		case errors.Is(err, errBroken):
 			w.end(brokenRule)
@@ -168,10 +190,11 @@ func (w *way) obey(said order) {
 	case "sign-out":
 		w.signOut()
 	case "open":
+		w.opens = said.N
 		w.open(said.To, said.Name)
 	case "shut":
 		w.close()
-		w.speaker.say(shutAnswer{Kind: "shut", Why: asked})
+		w.refuse(asked)
 	case "look":
 		w.look(said.N)
 	case "visit":
@@ -277,6 +300,7 @@ func (w *way) learn(status *ipnstate.Status) {
 		return
 	}
 	now := describe(status, w.signingIn)
+	w.unnamed = status.BackendState == ipn.Running.String() && now.State != "running"
 	if now.State == "running" {
 		w.signingIn = false
 		w.self, w.own = status.Self, status.TailscaleIPs
@@ -304,13 +328,22 @@ func (w *way) empty(ctx context.Context) error {
 	return w.tailscale.SetServeConfig(ctx, &ipn.ServeConfig{})
 }
 
+// isOld says that repairs may be missing. A clock that shows a time before the program was built
+// cannot tell, so that counts as old too.
+func isOld(built, now time.Time) bool {
+	age := now.Sub(built)
+	return age < 0 || age > oldAfter
+}
+
 // obstacle is what stands against letting these people in under this name now, or "".
 func (w *way) obstacle(to audience, name string) why {
 	switch {
 	case w.state.State == "signed-out", w.state.State == "approval", w.state.State == "sign-in":
 		return signedOut
-	case to == anyone && time.Since(w.edition.built) > oldAfter:
+	case to == anyone && isOld(w.edition.built, time.Now()):
 		return tooOld
+	case w.unnamed:
+		return otherName
 	case w.state.State != "running":
 		return ""
 	case w.state.Name != name:
@@ -357,24 +390,29 @@ func (w *way) check() {
 	}
 }
 
-// refuse says why nobody is let in, with the page on which a person can change that.
+// refuse says why nobody is let in, with the page on which a person can change that. Tailscale may
+// know a better page. It is asked afterwards, since the answer can take long.
 func (w *way) refuse(reason why) {
 	pages := map[why]string{needsHTTPS: namesPage, needsFunnel: rulesPage, noPort: rulesPage}
-	answer := shutAnswer{Kind: "shut", Why: reason, Link: pages[reason]}
+	n := w.opens
+	w.speaker.say(shutAnswer{Kind: "shut", N: n, Why: reason, Link: pages[reason]})
 	if reason != needsFunnel {
-		w.speaker.say(answer)
 		return
 	}
 	tailscale := w.tailscale
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), visitTime)
 		defer cancel()
-		if help, err := tailscale.QueryFeature(ctx, "funnel"); err == nil {
-			if link := cleanLink(help.URL); link != "" {
-				answer.Link = link
+		help, err := tailscale.QueryFeature(ctx, "funnel")
+		if err != nil {
+			return
+		}
+		link := cleanLink(help.URL)
+		w.done <- func() {
+			if link != "" && n == w.opens && !w.letting.Load() {
+				w.speaker.say(pageAnswer{"page", n, link})
 			}
 		}
-		w.speaker.say(answer)
 	}()
 }
 
@@ -390,6 +428,7 @@ func (w *way) open(to audience, name string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w.stop = cancel
+	w.letting.Store(true)
 	opening := &gate{to: to, name: name, port: w.port(to)}
 	go w.prepare(ctx, opening)
 }
@@ -472,11 +511,14 @@ func (w *way) begin(opening *gate, settings *tls.Config) {
 	})
 	if err != nil {
 		w.close()
+		if w.within(w.empty) != nil {
+			w.end(stuck)
+		}
 		w.refuse(notOpened)
 		return
 	}
 	w.gate = opening
-	w.speaker.say(openedAnswer{"opened", opening.to, opening.name, opening.port})
+	w.speaker.say(openedAnswer{"opened", w.opens, opening.to, opening.name, opening.port})
 	own := w.own
 	go func() {
 		for {
@@ -492,6 +534,7 @@ func (w *way) begin(opening *gate, settings *tls.Config) {
 // close ends everything that is open or about to open. The program does not outlive a gate that it
 // cannot close.
 func (w *way) close() {
+	w.letting.Store(false)
 	if w.stop != nil {
 		w.stop()
 		w.stop = nil
@@ -502,11 +545,11 @@ func (w *way) close() {
 	closing := w.gate
 	w.gate = nil
 	closing.shut.Store(true)
+	w.visitors.closeAll()
 	err := w.within(func(ctx context.Context) error {
 		closing.listener.Close()
 		return w.empty(ctx)
 	})
-	w.visitors.closeAll()
 	if err != nil {
 		w.end(stuck)
 	}

@@ -7,6 +7,7 @@ import (
 	"debug/buildinfo"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -69,7 +70,8 @@ func TestTheReleasedProgramTakesNoControlServer(t *testing.T) {
 func TestTheReleasedProgramIsKeptInAndWaits(t *testing.T) {
 	t.Parallel()
 	p := launchCommand(t, exec.Command(releasedProgram(t), privateFolder(t)))
-	if ready := p.wait(said{"kind": "ready", "device": false}); ready["built"].(float64) < 1.7e12 || ready["tailscale"] == "" {
+	version := regexp.MustCompile(`^1\.\d+\.\d+$`)
+	if ready := p.wait(said{"kind": "ready", "device": false}); ready["built"].(float64) < 1.7e12 || !version.MatchString(ready["tailscale"].(string)) {
 		t.Errorf("it says of itself %v", ready)
 	}
 	p.say(order{Kind: "prove", Home: t.TempDir()})

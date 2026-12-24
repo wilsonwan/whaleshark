@@ -36,7 +36,8 @@ type folder struct {
 }
 
 // openFolder takes the folder for this program until it ends. A key that was copied here with its
-// folder is removed, because two computers must not be the same device.
+// folder is removed, because two computers must not be the same device. That finds copies that were
+// made by accident, as with a backup. The key itself is not bound to this computer.
 func openFolder(path, machine string) (*folder, error) {
 	var about unix.Stat_t
 	if !filepath.IsAbs(path) {
@@ -102,8 +103,8 @@ func (f *folder) forget() error {
 	return os.RemoveAll(f.device())
 }
 
-// markOf is the same only for this folder at this place on this computer. A copy of a folder has
-// another inode or another time of birth.
+// markOf is another one for a copy of the folder, which has another inode or another time of birth.
+// A copy of the whole disk has the same.
 func markOf(path, machine string) (string, error) {
 	var about unix.Statx_t
 	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_INO|unix.STATX_BTIME, &about); err != nil {

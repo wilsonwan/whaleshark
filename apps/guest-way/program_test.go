@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,6 +58,8 @@ type tailnet struct {
 	*testcontrol.Server
 	ports        []uint16
 	capabilities []nodecap.Cap
+	// help answers who asks how to allow a feature, or is nil.
+	help atomic.Pointer[func() string]
 	// signedOut is how many devices said that they sign out.
 	signedOut atomic.Int32
 	// down makes it answer nothing but an error.
@@ -104,6 +107,9 @@ func (n *tailnet) overhear(request *http.Request) (status int, retryAfter, messa
 	}
 	switch request.URL.Path {
 	case "/machine/feature/query":
+		if help := n.help.Load(); help != nil {
+			return http.StatusOK, "", (*help)()
+		}
 		return http.StatusNotFound, "", ""
 	case "/machine/register":
 		text, err := io.ReadAll(request.Body)
@@ -156,8 +162,12 @@ func (n *tailnet) allow(t *testing.T, capabilities ...nodecap.Cap) {
 type said map[string]any
 
 type running struct {
-	t       *testing.T
-	input   io.WriteCloser
+	t     *testing.T
+	input io.WriteCloser
+	// deaf is held while the answers are not read.
+	deaf    sync.Mutex
+	opens   uint32
+	process *os.Process
 	answers chan said
 	pieces  chan piece
 	ended   chan error
@@ -183,6 +193,40 @@ func launch(t *testing.T, folder string, settings testSettings) *running {
 	return launchCommand(t, exec.Command(wayProgram, folder, string(text)))
 }
 
+// inThisProcess runs the program without its cage, so that a test can reach into it.
+func inThisProcess(t *testing.T, net *tailnet) (*running, *way) {
+	t.Helper()
+	settings, _ := json.Marshal(net.settings())
+	edition, ok := thisEdition([]string{privateFolder(t), string(settings)})
+	if !ok {
+		t.Fatal("the settings are refused")
+	}
+	folder, err := openFolder(edition.folder, "kite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders, input := io.Pipe()
+	answers, output := io.Pipe()
+	speaker := &speaker{to: output, unread: edition.unread, lost: func() {}}
+	end := func(reason why) { t.Errorf("it ended: %s", reason) }
+	w := &way{
+		edition: edition, folder: folder, speaker: speaker, end: end, orders: make(chan order), done: make(chan func()),
+	}
+	w.visitors = newVisitors(speaker, func() { end(brokenRule) })
+	p := newRunning(t, input)
+	go p.read(answers)
+	ran := make(chan struct{})
+	go func() {
+		w.run(orders)
+		close(ran)
+	}()
+	t.Cleanup(func() {
+		input.Close()
+		<-ran
+	})
+	return p, w
+}
+
 func launchCommand(t *testing.T, command *exec.Cmd) *running {
 	t.Helper()
 	input, _ := command.StdinPipe()
@@ -192,7 +236,8 @@ func launchCommand(t *testing.T, command *exec.Cmd) *running {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	p := &running{t, input, make(chan said, 10000), make(chan piece, 10000), make(chan error, 1)}
+	p := newRunning(t, input)
+	p.process = command.Process
 	go func() {
 		p.read(output)
 		err := command.Wait()
@@ -211,8 +256,16 @@ func launchCommand(t *testing.T, command *exec.Cmd) *running {
 	return p
 }
 
+func newRunning(t *testing.T, input io.WriteCloser) *running {
+	return &running{
+		t: t, input: input, answers: make(chan said, 10000), pieces: make(chan piece, 10000), ended: make(chan error, 1),
+	}
+}
+
 func (p *running) read(output io.Reader) {
 	for {
+		p.deaf.Lock()
+		p.deaf.Unlock()
 		var head [4]byte
 		if _, err := io.ReadFull(output, head[:]); err != nil {
 			return
@@ -278,6 +331,12 @@ func (p *running) wait(want said) said {
 	}
 }
 
+// isThere says whether the process runs. One that ended stays until its output was read.
+func (p *running) isThere() bool {
+	text, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", p.process.Pid))
+	return err == nil && !bytes.Contains(text, []byte(") Z "))
+}
+
 func (p *running) end() {
 	p.t.Helper()
 	select {
@@ -292,6 +351,13 @@ func signedIn(t *testing.T, net *tailnet, folder string, settings testSettings) 
 	t.Helper()
 	p := launch(t, folder, settings)
 	p.wait(said{"kind": "ready", "device": false, "moved": false})
+	p.signIn(net)
+	return p
+}
+
+func (p *running) signIn(net *tailnet) {
+	t := p.t
+	t.Helper()
 	p.say(order{Kind: "sign-in"})
 	for {
 		link, _ := p.wait(said{"kind": "state", "state": "sign-in"})["link"].(string)
@@ -308,14 +374,21 @@ func signedIn(t *testing.T, net *tailnet, folder string, settings testSettings) 
 				p.wait(said{"kind": "state", "https": true})
 			}
 		}
-		return p
+		return
 	}
+}
+
+// open asks for the gate and returns the number of that.
+func (p *running) open(to audience, name string) uint32 {
+	p.opens++
+	p.say(order{Kind: "open", N: p.opens, To: to, Name: name})
+	return p.opens
 }
 
 func (p *running) opened(to audience) uint16 {
 	p.t.Helper()
-	p.say(order{Kind: "open", To: to, Name: guestName})
-	return uint16(p.wait(said{"kind": "opened", "to": to, "name": guestName})["port"].(float64))
+	n := p.open(to, guestName)
+	return uint16(p.wait(said{"kind": "opened", "n": n, "to": to, "name": guestName})["port"].(float64))
 }
 
 // guest is another device in the same network.
@@ -384,6 +457,16 @@ func newServersOfTailscale(t *testing.T, n *tailnet, folder string) *guest {
 // outside connects as the servers of Tailscale do for somebody on the internet.
 func (g *guest) outside(from string, port uint16) (net.Conn, error) {
 	g.t.Helper()
+	conn, err := g.silent(from, port)
+	if err != nil {
+		return nil, err
+	}
+	return g.secured(conn)
+}
+
+// silent does the same for somebody who then says nothing.
+func (g *guest) silent(from string, port uint16) (net.Conn, error) {
+	g.t.Helper()
 	tailscale, err := g.server.LocalClient()
 	if err != nil {
 		return nil, err
@@ -421,7 +504,8 @@ func (g *guest) outside(from string, port uint16) (net.Conn, error) {
 				conn.Close()
 				return nil, fmt.Errorf("refused: %.40q", answer)
 			}
-			return g.secured(conn)
+			conn.SetReadDeadline(time.Time{})
+			return conn, nil
 		}
 	}
 	return nil, fmt.Errorf("the device cannot be reached")

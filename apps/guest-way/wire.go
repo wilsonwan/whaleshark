@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 )
 
 const (
@@ -37,7 +38,8 @@ type order struct {
 	Kind string `json:"kind"`
 	// Home is a folder outside of the cage that "prove" tries to use.
 	Home string `json:"home,omitempty"`
-	// To and Name belong to "open": who may come, and the public name that a person confirmed.
+	// To and Name belong to "open": who may come, and the public name that a person confirmed. N is
+	// its number, which "opened", "shut" and "page" repeat.
 	To         audience `json:"to,omitempty"`
 	Name       string   `json:"name,omitempty"`
 	Connection uint32   `json:"connection,omitempty"`
@@ -58,8 +60,8 @@ func (o order) valid() bool {
 			return false
 		}
 	case "open":
-		rest.To, rest.Name = "", ""
-		if o.To != network && o.To != anyone || !plainName(o.Name) {
+		rest.To, rest.Name, rest.N = "", "", 0
+		if o.To != network && o.To != anyone || !plainName(o.Name) || o.N == 0 {
 			return false
 		}
 	case "look", "ping":
@@ -127,6 +129,7 @@ type certificateAnswer struct {
 
 type openedAnswer struct {
 	Kind string   `json:"kind"`
+	N    uint32   `json:"n"`
 	To   audience `json:"to"`
 	Name string   `json:"name"`
 	Port uint16   `json:"port"`
@@ -134,8 +137,17 @@ type openedAnswer struct {
 
 type shutAnswer struct {
 	Kind string `json:"kind"`
+	// N is the number of the last "open", or 0 before the first.
+	N    uint32 `json:"n"`
 	Why  why    `json:"why"`
 	Link string `json:"link,omitempty"`
+}
+
+// pageAnswer names a better page than the "shut" before it did.
+type pageAnswer struct {
+	Kind string `json:"kind"`
+	N    uint32 `json:"n"`
+	Link string `json:"link"`
 }
 
 type servesAnswer struct {
@@ -249,6 +261,8 @@ func strictly(text []byte, into any) error {
 type speaker struct {
 	mu sync.Mutex
 	to io.Writer
+	// unread is how long the server may leave a frame unread.
+	unread time.Duration
 	// lost is called when the server can no longer be told.
 	lost func()
 }
@@ -273,6 +287,7 @@ func (s *speaker) write(kind byte, head, body []byte) {
 	frame = append(frame, body...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer time.AfterFunc(s.unread, s.lost).Stop()
 	if _, err := s.to.Write(frame); err != nil {
 		s.lost()
 	}

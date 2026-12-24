@@ -41,18 +41,15 @@ func landlockVersion() int {
 	return int(version)
 }
 
+// leastLandlock is the version of Linux 6.7, the first that can limit the ports of TCP.
+const leastLandlock = 4
+
 // rulesFor is all that a kernel with this version of Landlock can refuse.
 func rulesFor(version int) landlockRules {
 	const first = unix.LANDLOCK_ACCESS_FS_MAKE_SYM<<1 - 1
-	rules := landlockRules{files: first}
-	if version >= 2 {
-		rules.files |= unix.LANDLOCK_ACCESS_FS_REFER
-	}
-	if version >= 3 {
-		rules.files |= unix.LANDLOCK_ACCESS_FS_TRUNCATE
-	}
-	if version >= 4 {
-		rules.ports = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
+	rules := landlockRules{
+		files: first | unix.LANDLOCK_ACCESS_FS_REFER | unix.LANDLOCK_ACCESS_FS_TRUNCATE,
+		ports: unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP,
 	}
 	if version >= 5 {
 		rules.files |= unix.LANDLOCK_ACCESS_FS_IOCTL_DEV
@@ -62,7 +59,7 @@ func rulesFor(version int) landlockRules {
 
 func landlock(folder string, ports []uint16) (int, error) {
 	version := landlockVersion()
-	if version < 1 {
+	if version < leastLandlock {
 		return 0, errKernel
 	}
 	rules := rulesFor(version)
@@ -98,12 +95,10 @@ func landlock(folder string, ports []uint16) (int, error) {
 			return 0, err
 		}
 	}
-	if rules.ports != 0 {
-		for _, port := range ports {
-			rule := landlockPort{unix.LANDLOCK_ACCESS_NET_CONNECT_TCP, uint64(port)}
-			if err := add(landlockRulePort, unsafe.Pointer(&rule)); err != nil {
-				return 0, err
-			}
+	for _, port := range ports {
+		rule := landlockPort{unix.LANDLOCK_ACCESS_NET_CONNECT_TCP, uint64(port)}
+		if err := add(landlockRulePort, unsafe.Pointer(&rule)); err != nil {
+			return 0, err
 		}
 	}
 	if _, _, failed := syscall.AllThreadsSyscall(unix.SYS_LANDLOCK_RESTRICT_SELF, set, 0, 0); failed != 0 {
@@ -116,7 +111,11 @@ const (
 	loadWord    = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
 	jumpIfEqual = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
 	jumpIfAny   = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
+	keepBits    = unix.BPF_ALU | unix.BPF_AND | unix.BPF_K
 	giveBack    = unix.BPF_RET | unix.BPF_K
+
+	// kindOfSocket are the bits of a socket's type that are no flags.
+	kindOfSocket = 0xf
 
 	refuse     = unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)
 	notPresent = unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)
@@ -155,6 +154,31 @@ func with(call uint32, argument int, bits, present, absent uint32) []step {
 	}
 }
 
+// sockets allows TCP, UDP and the questions about the network's routes. Landlock limits the ports of
+// plain TCP alone, so no other kind of connection may exist.
+func sockets() []step {
+	return []step{
+		equal(unix.SYS_SOCKET, 16), load(argumentAt(0)),
+		{Code: jumpIfEqual, Jt: 4, K: unix.AF_INET}, {Code: jumpIfEqual, Jt: 3, K: unix.AF_INET6},
+		{Code: jumpIfEqual, Jf: 10, K: unix.AF_NETLINK}, load(argumentAt(2)),
+		{Code: jumpIfEqual, Jt: 9, Jf: 8, K: unix.NETLINK_ROUTE},
+		load(argumentAt(1)), {Code: keepBits, K: kindOfSocket},
+		{Code: jumpIfEqual, Jt: 1, K: unix.SOCK_STREAM}, {Code: jumpIfEqual, Jf: 4, K: unix.SOCK_DGRAM},
+		load(argumentAt(2)),
+		{Code: jumpIfEqual, Jt: 3, K: 0}, {Code: jumpIfEqual, Jt: 2, K: unix.IPPROTO_TCP},
+		{Code: jumpIfEqual, Jt: 1, K: unix.IPPROTO_UDP},
+		give(refuse), give(unix.SECCOMP_RET_ALLOW),
+	}
+}
+
+// options allows every option of a socket but the one that makes another protocol of its TCP.
+func options() []step {
+	return []step{
+		equal(unix.SYS_SETSOCKOPT, 6), load(argumentAt(1)), equal(unix.IPPROTO_TCP, 3),
+		load(argumentAt(2)), equal(unix.TCP_ULP, 1), give(refuse), give(unix.SECCOMP_RET_ALLOW),
+	}
+}
+
 func filter(self uint32, other uint32) []step {
 	const allow = unix.SECCOMP_RET_ALLOW
 	steps := []step{
@@ -179,25 +203,34 @@ func filter(self uint32, other uint32) []step {
 		only(unix.SYS_PRCTL, 0, unix.PR_SET_VMA),
 		only(unix.SYS_IOCTL, 1, ioctls...),
 		only(unix.SYS_FCNTL, 1, fcntls...),
-		[]step{
-			equal(unix.SYS_SOCKET, 8), load(argumentAt(0)),
-			{Code: jumpIfEqual, Jt: 4, K: unix.AF_INET}, {Code: jumpIfEqual, Jt: 3, K: unix.AF_INET6},
-			{Code: jumpIfEqual, Jf: 3, K: unix.AF_NETLINK}, load(argumentAt(2)),
-			equal(unix.NETLINK_ROUTE, 1), give(allow), give(refuse),
-		},
+		// With this flag, sending bytes connects a socket too.
+		with(unix.SYS_SENDTO, 3, unix.MSG_FASTOPEN, refuse, allow),
+		with(unix.SYS_SENDMSG, 2, unix.MSG_FASTOPEN, refuse, allow),
+		with(unix.SYS_SENDMMSG, 3, unix.MSG_FASTOPEN, refuse, allow),
+		sockets(),
+		options(),
 		[]step{give(other)},
 	)
+}
+
+// filtered says whether the filter holds for every thread. The kernel answers with the number of a
+// thread when that one kept it from being so.
+func filtered(result uintptr, failed syscall.Errno) error {
+	if failed != 0 {
+		return failed
+	}
+	if result != 0 {
+		return errKernel
+	}
+	return nil
 }
 
 func seccomp() error {
 	steps := filter(uint32(os.Getpid()), otherCalls)
 	program := unix.SockFprog{Len: uint16(len(steps)), Filter: &steps[0]}
-	_, _, failed := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&program)))
+	result, _, failed := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&program)))
 	runtime.KeepAlive(steps)
-	if failed != 0 {
-		return failed
-	}
-	return nil
+	return filtered(result, failed)
 }
 
 // closeIn keeps the whole program to its folder and to these TCP ports, for good. It returns the
@@ -211,6 +244,18 @@ func closeIn(folder string, ports []uint16) (int, error) {
 		return 0, err
 	}
 	return version, seccomp()
+}
+
+// closedPort is one that Tailscale does not need, on this computer.
+var closedPort = unix.SockaddrInet4{Port: 1, Addr: [4]byte{127, 0, 0, 1}}
+
+func onSocket(protocol int, use func(socket int) error) error {
+	socket, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, protocol)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(socket)
+	return use(socket)
 }
 
 // prove tries what the cage refuses, and says for each try "worked" or how it was refused.
@@ -232,14 +277,20 @@ func prove(home string) map[string]string {
 	if listen == nil {
 		listener.Close()
 	}
+	reach := onSocket(0, func(socket int) error { return unix.Connect(socket, &closedPort) })
+	fast := onSocket(0, func(socket int) error { return unix.Sendto(socket, []byte("x"), unix.MSG_FASTOPEN, &closedPort) })
+	protocol := onSocket(unix.IPPROTO_MPTCP, func(int) error { return nil })
 	_, run := syscall.ForkExec("/proc/self/exe", []string{"exe"}, nil)
 	return map[string]string{
-		"read":    outcome(read),
-		"list":    outcome(list),
-		"write":   outcome(os.WriteFile(filepath.Join(home, "written"), nil, 0o600)),
-		"run":     outcome(run),
-		"connect": outcome(connect),
-		"listen":  outcome(listen),
-		"signal":  outcome(unix.Kill(os.Getppid(), 0)),
+		"read":     outcome(read),
+		"list":     outcome(list),
+		"write":    outcome(os.WriteFile(filepath.Join(home, "written"), nil, 0o600)),
+		"run":      outcome(run),
+		"connect":  outcome(connect),
+		"listen":   outcome(listen),
+		"reach":    outcome(reach),
+		"fast":     outcome(fast),
+		"protocol": outcome(protocol),
+		"signal":   outcome(unix.Kill(os.Getppid(), 0)),
 	}
 }

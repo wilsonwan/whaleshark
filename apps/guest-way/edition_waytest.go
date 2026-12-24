@@ -33,6 +33,9 @@ type testSettings struct {
 	Built   int64    `json:"built"`
 	// Refusals is how many certificates are refused at first.
 	Refusals int `json:"refusals"`
+	// Silence and Unread are in milliseconds, or 0 for those of the program that people get.
+	Silence int64 `json:"silence"`
+	Unread  int64 `json:"unread"`
 }
 
 func thisEdition(args []string) (edition, bool) {
@@ -44,12 +47,20 @@ func thisEdition(args []string) (edition, bool) {
 	roots := x509.NewCertPool()
 	roots.AddCert(issuer)
 	refusals := settings.Refusals
+	limit := func(given int64, usual time.Duration) time.Duration {
+		if given == 0 {
+			return usual
+		}
+		return time.Duration(given) * time.Millisecond
+	}
 	return edition{
 		folder:  args[0],
 		control: settings.Control,
 		ports:   settings.Ports,
 		built:   time.UnixMilli(settings.Built),
 		pause:   100 * time.Millisecond,
+		silence: limit(settings.Silence, silenceTime),
+		unread:  limit(settings.Unread, unreadTime),
 		roots:   roots,
 		certificate: func(_ context.Context, _ *local.Client, name string) ([]byte, []byte, error) {
 			if refusals > 0 {

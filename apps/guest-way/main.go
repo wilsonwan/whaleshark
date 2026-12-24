@@ -9,16 +9,35 @@ import (
 	"log"
 	"os"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"syscall"
-
-	"tailscale.com/version"
+	"time"
 )
 
-const memory = 128 << 20
+const (
+	// memory is what Go tries to stay under. As many visitors as there may be, all sending while the
+	// server reads nothing, were measured to need 300 MB.
+	memory = 320 << 20
+
+	// lastWordTime is how long the server may take to hear why the program ends.
+	lastWordTime = 5 * time.Second
+)
 
 // release is the version of Whaleshark that this program belongs to. The build sets it.
 var release = "0.0.0"
+
+// tailscaleVersion is the version of Tailscale's library that was built in.
+func tailscaleVersion() string {
+	if about, ok := debug.ReadBuildInfo(); ok {
+		for _, module := range about.Deps {
+			if module.Path == "tailscale.com" {
+				return strings.TrimPrefix(module.Version, "v")
+			}
+		}
+	}
+	return "unknown"
+}
 
 func main() {
 	// Tailscale reads variables before main begins.
@@ -30,20 +49,21 @@ func main() {
 	log.SetOutput(io.Discard)
 	debug.SetMemoryLimit(memory)
 
-	speaker := &speaker{to: os.Stdout, lost: func() { os.Exit(1) }}
+	edition, ok := thisEdition(os.Args[1:])
+	if !ok {
+		os.Exit(2)
+	}
+	speaker := &speaker{to: os.Stdout, unread: edition.unread, lost: func() { os.Exit(1) }}
 	var once sync.Once
 	end := func(reason why) {
 		once.Do(func() {
+			time.AfterFunc(lastWordTime, func() { os.Exit(1) })
 			speaker.say(cannotAnswer{"cannot", reason})
 			os.Exit(1)
 		})
 		select {}
 	}
 
-	edition, ok := thisEdition(os.Args[1:])
-	if !ok {
-		os.Exit(2)
-	}
 	machine, err := thisMachine()
 	if err != nil {
 		end(noFolder)
@@ -71,7 +91,7 @@ func main() {
 	}
 	w.visitors = newVisitors(speaker, func() { end(brokenRule) })
 	speaker.say(readyAnswer{
-		Kind: "ready", Pid: os.Getpid(), Version: release, Tailscale: version.Short(),
+		Kind: "ready", Pid: os.Getpid(), Version: release, Tailscale: tailscaleVersion(),
 		Built: edition.built.UnixMilli(), Landlock: landlock, Device: folder.known, Moved: folder.moved,
 	})
 	w.run(os.Stdin)
