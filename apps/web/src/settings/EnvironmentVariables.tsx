@@ -101,21 +101,19 @@ export function EnvironmentVariables({
           setFailure(refused);
           return refused === null;
         })
-      : await run(() =>
-          saveRows(
+      : await run(async () => {
+          const taken = await saveRows(
             editing
-              ? rows.map((row) => (row === editing ? { name, value } : row))
+              ? rows.map((row) => (row.name === editing.name ? { name, value } : row))
               : [...rows, { name, value }],
-          ),
-        );
+          );
+          if (taken && editing && "secret" in editing) setFailure(await setSecret(name, null));
+          return taken;
+        });
     if (taken) {
       setDraft(null);
       setChecked(false);
     }
-  }
-
-  async function untick(row: AgentVariable) {
-    if (await secret(row.name, null)) setDraft({ ...blank, name: row.name });
   }
 
   return (
@@ -145,11 +143,14 @@ export function EnvironmentVariables({
                   aria-label={`${row.name} is secret`}
                   checked={"secret" in row}
                   disabled={disabled}
-                  onCheckedChange={(on) => {
-                    if (!on) void untick(row);
-                    else if ("value" in row)
-                      setDraft({ name: row.name, value: row.value, secret: true, editing: row });
-                  }}
+                  onCheckedChange={(on) =>
+                    setDraft({
+                      name: row.name,
+                      value: "value" in row ? row.value : "",
+                      secret: on,
+                      editing: row,
+                    })
+                  }
                 />
                 <Button
                   aria-label={`${"value" in row ? "Edit" : "Replace"} ${row.name}`}
@@ -169,7 +170,9 @@ export function EnvironmentVariables({
                   aria-label={`Remove ${row.name}`}
                   disabled={disabled}
                   onClick={() =>
-                    void ("value" in row ? run(() => save(without(row))) : secret(row.name, null))
+                    void ("value" in row
+                      ? run(() => saveRows(without(row)))
+                      : secret(row.name, null))
                   }
                 >
                   Remove
