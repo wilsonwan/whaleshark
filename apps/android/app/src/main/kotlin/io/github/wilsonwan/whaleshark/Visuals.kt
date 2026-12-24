@@ -30,6 +30,11 @@ private val emptyTime = 500.milliseconds
 /** For a page that has none of its own because it only fills its window, in dp. */
 internal const val FILLED_HEIGHT = 320
 private val firstHeight = 200.dp
+/** How long the main thread has to keep up before a page that is drawn counts as survived. */
+private val calmTime = 1.seconds
+private val calmBeat = 100.milliseconds
+/** A beat that comes later than this shows that something held the main thread. */
+private val lateBeat = 500.milliseconds
 
 internal enum class VisualState {
     /** Not running, because it is far from the screen or its turn has not come. */
@@ -41,6 +46,8 @@ internal enum class VisualState {
     OLD_SERVER,
     OLD_WEBVIEW,
     FAILED,
+    /** Not running, because the app did not survive it the last time. */
+    STOPPED,
 }
 
 /** A page of the agent. It is the same running page wherever it shows. */
@@ -59,6 +66,10 @@ internal class Visual(val id: String, title: String) {
     var goingBack: Job? = null
     var state by mutableStateOf(VisualState.IDLE)
     var frame by mutableStateOf<PageFrame?>(null)
+    /** What the phone notes the page in [frame] as. */
+    var key: VisualKey? = null
+    /** Waits until the page is drawn, to take the note back. */
+    var drawing: Job? = null
     /** The height in the reply, which it keeps while the page does not run. */
     var height by mutableStateOf(firstHeight)
     var cut by mutableStateOf(false)
@@ -116,6 +127,7 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
     private val context = MutableContextWrapper(null)
     private val job = SupervisorJob(machine.scope.coroutineContext[Job])
     private val scope = CoroutineScope(machine.scope.coroutineContext + job)
+    private val notes = machine.visualNotes
     private var source = machine.connection
     private var ranking: Job? = null
     private var asking: Job? = null
@@ -169,6 +181,7 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
     private fun wake() {
         if (awake) return
         awake = true
+        for (visual in all.values) appearsAgain(visual)
         rankSoon()
         asking = scope.launch {
             while (true) {
@@ -182,12 +195,55 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
     private fun sleep() {
         awake = false
         asking?.cancel()
-        for (visual in all.values) visual.asked = null
+        for (visual in all.values) {
+            visual.asked = null
+            forget(visual)
+        }
+    }
+
+    private fun seen(visual: Visual) = visual.near || full?.visual === visual
+
+    /** Takes the note back, because the page cannot hold the app where it is now. */
+    private fun forget(visual: Visual) {
+        visual.drawing?.cancel()
+        visual.key?.let { notes?.gone(it) }
+    }
+
+    /** Notes a running page that is about to be drawn in another place or after a while. */
+    private fun appearsAgain(visual: Visual) {
+        if (visual.frame == null || !seen(visual)) return
+        visual.key?.let { notes?.appearsAgain(it) }
+        awaitDrawn(visual)
+    }
+
+    /** Takes the note back once the page is drawn and the main thread is free again. */
+    private fun awaitDrawn(visual: Visual) {
+        visual.drawing?.cancel()
+        val key = visual.key ?: return
+        val frame = visual.frame ?: return
+        if (visual.state != VisualState.SHOWN) return
+        visual.drawing = scope.launch {
+            frame.awaitDrawn()
+            var calm = 0.seconds
+            while (calm < calmTime) {
+                val start = machine.clock.markNow()
+                delay(calmBeat)
+                calm = if (start.elapsedNow() > lateBeat) 0.seconds else calm + calmBeat
+            }
+            notes?.drawn(key)
+        }
+    }
+
+    private fun shown(visual: Visual) {
+        if (visual.state == VisualState.SHOWN) return
+        visual.state = VisualState.SHOWN
+        awaitDrawn(visual)
     }
 
     fun near(visual: Visual, near: Boolean) {
         visual.near = near
         visual.seen = ++clock
+        if (seen(visual)) appearsAgain(visual) else forget(visual)
         rankSoon()
     }
 
@@ -219,6 +275,8 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
 
     private fun release(visual: Visual) {
         visual.read?.cancel()
+        forget(visual)
+        visual.key = null
         visual.asked = null
         visual.frame?.release()
         visual.frame = null
@@ -233,7 +291,10 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
         visual.state = state
     }
 
-    fun load(visual: Visual) {
+    /** Loads what did not show, and also what the app did not survive the last time. */
+    fun again(visual: Visual) = load(visual, anyway = visual.state == VisualState.STOPPED)
+
+    fun load(visual: Visual, anyway: Boolean = false) {
         val connection = machine.connection
         if (connection == null || !current(connection)) return settle(visual, VisualState.OFFLINE)
         settle(visual, VisualState.LOADING)
@@ -251,7 +312,7 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
                                 ErrorCodes.PAGE_REMOVED -> VisualState.REMOVED
                                 else -> VisualState.FAILED
                             }
-                is Success -> start(visual, connection, result.value)
+                is Success -> start(visual, connection, result.value, anyway)
             }
         }
     }
@@ -294,15 +355,29 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
         }
     }
 
-    private suspend fun start(visual: Visual, connection: Connected, page: PageRead) {
+    private suspend fun start(
+        visual: Visual,
+        connection: Connected,
+        page: PageRead,
+        anyway: Boolean,
+    ) {
         if (page.page.id != visual.id || page.page.removed) {
             visual.state =
                 if (page.page.id != visual.id) VisualState.FAILED else VisualState.REMOVED
             return
         }
         visual.title = page.page.title
+        val version = visual.earlier ?: page.page.version ?: -page.page.updatedAt
+        val key = VisualKey(store.session, visual.id, version)
+        if (!anyway && notes?.stopped(key) == true) {
+            visual.state = VisualState.STOPPED
+            return
+        }
         val start = visualStart(context)
         val bytes = withContext(machine.worker) { (start + page.html).encodeToByteArray() }
+        if (!current(connection)) return
+        visual.key = key
+        notes?.appears(key)
         if (!current(connection)) return
         val frame = PageFrame(context)
         frame.whole = full?.visual === visual
@@ -310,7 +385,7 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
             if (visual.frame === frame && height > 0) {
                 visual.height = (height / frame.resources.displayMetrics.density).dp
                 visual.cut = cut
-                visual.state = VisualState.SHOWN
+                shown(visual)
             }
         }
         frame.settled = { visual.moving = false }
@@ -318,11 +393,12 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
             scope.launch {
                 delay(emptyTime)
                 if (visual.frame !== frame || visual.state != VisualState.LOADING) return@launch
-                if (frame.whole) visual.state = VisualState.SHOWN
+                if (frame.whole) shown(visual)
                 else frame.hold((FILLED_HEIGHT * frame.resources.displayMetrics.density).toInt())
             }
         }
         visual.frame = frame
+        if (!awake || !seen(visual)) forget(visual)
         frame.load(
             bytes,
             { visual.frame === frame && current(connection) },
@@ -378,7 +454,8 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
             if (item.rev <= visual.revision) continue
             visual.revision = item.rev
             val same = item.content.run { visual.take(title, version, versions, removed) }
-            if (same && visual.live && !item.content.removed) continue
+            val stays = visual.live || visual.state == VisualState.STOPPED
+            if (same && stays && !item.content.removed) continue
             settle(visual, if (item.content.removed) VisualState.REMOVED else VisualState.IDLE)
         }
         rankSoon()
@@ -387,12 +464,13 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
     fun open(visual: Visual) {
         val before = full?.visual
         if (before === visual) return
+        full = FullVisual(visual)
         before?.let { move(it, false) }
         if (before == null) store.setViewingPage(true)
         visual.seen = ++clock
+        appearsAgain(visual)
         visual.frame?.let { visual.picture = it.picture()?.asImageBitmap() }
         move(visual, true)
-        full = FullVisual(visual)
         rankSoon()
     }
 
@@ -407,6 +485,7 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
 
     fun leaveFull() {
         val leaving = full?.takeIf { !it.closing } ?: return
+        appearsAgain(leaving.visual)
         leaving.visual.frame?.let { leaving.visual.picture = it.picture()?.asImageBitmap() }
         leaving.closing = true
     }
@@ -415,6 +494,7 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
         val frame = visual.frame ?: return
         visual.moving = visual.state == VisualState.SHOWN
         frame.whole = whole
+        if (seen(visual)) appearsAgain(visual) else forget(visual)
     }
 
     fun closeFull() {

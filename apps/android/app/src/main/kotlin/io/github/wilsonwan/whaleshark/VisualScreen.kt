@@ -143,7 +143,7 @@ internal fun VisualScreen(visuals: Visuals, full: FullVisual) {
                         .widthIn(max = widestPage)
                         .padding(horizontal = pageSide)
                         .fillMaxWidth()
-                if (notice != null) VisualNotice(notice, room) { visuals.load(visual) }
+                if (notice != null) VisualNotice(notice, room) { visuals.again(visual) }
                 else
                     MessageText {
                         Box(

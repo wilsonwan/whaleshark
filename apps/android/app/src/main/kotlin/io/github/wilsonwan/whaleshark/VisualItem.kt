@@ -74,7 +74,7 @@ internal fun VisualItem(page: ItemContent.Page, visuals: Visuals?, keep: (Float)
                 }
             }
             val notice = visuals.notice(visual)
-            if (notice != null) VisualNotice(notice) { visuals.load(visual) }
+            if (notice != null) VisualNotice(notice) { visuals.again(visual) }
             else ReplyFrame(visuals, visual, keep)
             val muted = MaterialTheme.colorScheme.onSurfaceVariant
             VisualBar(
@@ -337,7 +337,8 @@ private fun BoxScope.Cut(visual: Visual, open: () -> Unit) {
 /** Why a page is not there, and whether trying again may help. */
 internal class VisualNoticeWords(
     val text: String,
-    val again: Boolean = false,
+    /** What the button that loads the page says. */
+    val again: String? = null,
     val old: MachineSessions? = null,
 )
 
@@ -352,7 +353,9 @@ internal fun Visuals.notice(visual: Visual) =
             VisualNoticeWords("The server is too old to show visuals here.", old = machine)
         VisualState.OLD_WEBVIEW ->
             VisualNoticeWords("Update Android System WebView to see this visual.")
-        VisualState.FAILED -> VisualNoticeWords("This visual did not load.", again = true)
+        VisualState.FAILED -> VisualNoticeWords("This visual did not load.", again = "Try again")
+        VisualState.STOPPED ->
+            VisualNoticeWords("This visual stopped the app last time.", again = "Show")
     }
 
 @Composable
@@ -381,7 +384,7 @@ internal fun VisualNotice(
                 Icon(LineIcons.triangleAlert, contentDescription = null, Modifier.size(20.dp))
                 Text(notice.text, style = quietText)
             }
-            if (notice.again) Action("Try again", "visual-again", onClick = again)
+            notice.again?.let { Action(it, "visual-again", onClick = again) }
             notice.old?.let { UpdateHere(it) }
         }
     }
