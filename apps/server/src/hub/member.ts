@@ -13,6 +13,7 @@ import {
 import type { Directory } from "../directory.ts";
 import { isSystemError, osReason } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
+import { ownNetwork } from "../phones/addresses.ts";
 import { publicKeyOf } from "../phones/key-lines.ts";
 import { hubChanged } from "../record/hub.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -28,6 +29,8 @@ import { stands, subjectOf, withWords } from "./notice.ts";
 import { Outbox } from "./outbox.ts";
 import { linkProblem } from "./problems.ts";
 
+/** How often a pause looks whether the hub may be back within reach. */
+export const lookMs = 20_000;
 /** Lets the title and the text of a session arrive before its notice leaves. */
 const gatherMs = 1000;
 const second = 1000;
@@ -45,6 +48,8 @@ export interface MemberOptions {
   automationName: (id: string) => string | undefined;
   changed: () => void;
   deliver?: typeof deliverOverSsh;
+  /** Differs after the computer's own addresses changed. */
+  network?: () => string;
 }
 
 /** The part of a computer that hands its notices to the hub. */
@@ -184,7 +189,7 @@ export class Member {
     if (!this.#started || this.#running || !this.#hasWork()) return;
     const since = this.#last ? this.#options.clock.now() - this.#last.at : Infinity;
     if (this.#failures > 0 && since < minute) {
-      if (this.#timer === undefined) this.#wait(this.#pause());
+      if (this.#timer === undefined) this.#rest(this.#pause());
       return;
     }
     this.#wait(gatherMs);
@@ -207,6 +212,19 @@ export class Member {
         this.#options.log(`Could not hand notices to the hub: ${osReason(error)}`),
       );
     }, ms);
+  }
+
+  /** Waits before the next try, but not on after a sleep or in a new network. */
+  #rest(ms: number): void {
+    const { clock, network = ownNetwork } = this.#options;
+    const from = { at: clock.now(), network: network() };
+    if (ms <= lookMs) return this.#wait(ms);
+    this.#timer = clock.setTimeout(() => {
+      const passed = clock.now() - from.at;
+      if (passed <= 2 * lookMs && network() === from.network) return this.#rest(ms - passed);
+      this.#failures = 0;
+      this.#wait(second);
+    }, lookMs);
   }
 
   #cancel(): void {
@@ -262,7 +280,7 @@ export class Member {
     } else {
       this.#failures++;
       this.#untested = delivery !== "gone" && delivery !== "refused";
-      if (this.#hasWork()) this.#wait(this.#pause());
+      if (this.#hasWork()) this.#rest(this.#pause());
     }
     this.#options.changed();
   }
