@@ -32,6 +32,8 @@ import {
   sinceText,
   openSession,
   matchingSessions,
+  type FoundInside,
+  openSessionAt,
   type SessionMatch,
 } from "../sessions";
 import { openedSession } from "../sessions/current";
@@ -49,6 +51,7 @@ import { currentView, useHistory } from "../history";
 import { canActOnOpenSession } from "../sessions/open-actions";
 import { findSettings } from "../settings/search";
 import { commandIcon } from "./icons";
+import { FoundLine, insideNotes, useInside, useSettled } from "./inside";
 import { byUse, noteCommand, openedSessions, recentSessions } from "./recent";
 import {
   appearanceChoices,
@@ -69,6 +72,7 @@ type PaletteItem =
   | { kind: "file"; path: string }
   | { kind: "command"; command: Command }
   | ({ kind: "session" } & SessionMatch)
+  | { kind: "inside"; place: FoundInside; project: string }
   | { kind: "choice"; choice: Choice }
   | { kind: "more"; group: string; count: number }
   | { kind: "all-commands" };
@@ -86,6 +90,8 @@ function itemKey(item: PaletteItem) {
       return "command:" + item.command.id;
     case "session":
       return "session:" + item.session.id;
+    case "inside":
+      return "inside:" + item.place.session.id;
     case "choice":
       return item.choice.key;
     case "more":
@@ -103,6 +109,8 @@ function itemText(item: PaletteItem) {
       return item.command.title;
     case "session":
       return item.session.title || newSessionTitle;
+    case "inside":
+      return item.place.session.title || newSessionTitle;
     case "choice":
       return item.choice.title;
     case "more":
@@ -113,6 +121,7 @@ function itemText(item: PaletteItem) {
 }
 
 const allCommands = "Show all commands";
+const insideGroup = "In conversations";
 
 const iconClass = "size-4 shrink-0 text-muted";
 
@@ -166,27 +175,31 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
       </>
     );
   }
-  const known = state?.machines.find((m) => m.id === item.session.machine);
+  const { session } = item.kind === "inside" ? item.place : item;
+  const known = state?.machines.find((m) => m.id === session.machine);
   const summary = known && directorySummary(known);
   const machine = known && (several || summary?.tone !== "connected") ? known : undefined;
   const place =
     machine && summary?.tone !== "connected" ? machine.name + ", " + summary?.text : machine?.name;
   return (
     <>
-      <ProjectIcon project={item.session.project} name={item.project} />
-      <span className={cx("min-w-0 flex-1 truncate", !item.session.title && "text-muted")}>
-        <TitleText title={item.session.title} />
+      <ProjectIcon project={session.project} name={item.project} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className={cx("truncate", !session.title && "text-muted")}>
+          <TitleText title={session.title} />
+        </span>
+        {item.kind === "inside" ? <FoundLine line={item.place.line} /> : null}
       </span>
-      {item.badge ? <Badge>{item.badge}</Badge> : null}
+      {item.kind === "session" && item.badge ? <Badge>{item.badge}</Badge> : null}
       {machine && (
         <Detail>
           {place}
           <span className="sr-only">, {machineDescription(machine)}</span>
         </Detail>
       )}
-      <AgentMark agent={item.session.agent} size="size-3.5" />
+      <AgentMark agent={session.agent} size="size-3.5" />
       <span className="w-12 shrink-0 text-right text-meta text-muted">
-        {sinceText(item.session.lastActivity, Date.now())}
+        {sinceText(item.kind === "inside" ? item.place.time : session.lastActivity, Date.now())}
       </span>
     </>
   );
@@ -249,7 +262,9 @@ export function CommandPalette() {
   const commandsOnly = !fileMode && !step && query.startsWith(">");
   const text = commandsOnly ? query.slice(1).trim() : query.trim();
   const searching = palette && !fileMode && !step && !commandsOnly;
-  useArchivedSearch(source, searching, text, state?.archived.searchRevision);
+  const settled = useSettled(searching ? text : "");
+  useArchivedSearch(source, searching, settled, state?.archived.searchRevision);
+  const inside = useInside(source, settled, state?.archived.searchRevision);
   const automations = useAutomationNames(
     palette && !fileMode && (step === "automation" || (searching && text !== "")),
   );
@@ -362,6 +377,15 @@ export function CommandPalette() {
     if (!commandsOnly) {
       const sessions = matchingSessions(state, text, Date.now());
       if (sessions.length) found.push({ value: "Sessions", items: sessionItems(sessions) });
+      if (inside.places.length)
+        found.push({
+          value: insideGroup,
+          items: inside.places.map((place) => ({
+            kind: "inside",
+            place,
+            project: projectName(state, place.session.project),
+          })),
+        });
       const projects = (state?.projects ?? [])
         .filter((project) => holdsWords(project.name, text))
         .map((project) => projectChoice(state, project));
@@ -382,6 +406,8 @@ export function CommandPalette() {
       })),
     );
   }
+  const notes = insideNotes(inside);
+  const stillSearching = searching && (settled !== text || inside.waiting);
   const notSearched = searching && text ? unreachable(state) : [];
   const choose = (item: PaletteItem) => {
     if (item.kind === "file") {
@@ -422,8 +448,10 @@ export function CommandPalette() {
       );
       return;
     }
-    const id = item.session.id;
-    openSession(source, item.session);
+    const { session } = item.kind === "inside" ? item.place : item;
+    const id = session.id;
+    if (item.kind === "inside") openSessionAt(source, session, item.place.seq);
+    else openSession(source, session);
     focusComposer(id);
     closePalette({ focus: () => composerOf(id) });
   };
@@ -515,7 +543,7 @@ export function CommandPalette() {
           )}
           {!files ? (
             <Autocomplete.Empty className="px-2.5 py-6 text-center text-muted empty:hidden">
-              {groups.length === 0 ? empty : null}
+              {groups.length === 0 && !stillSearching ? empty : null}
             </Autocomplete.Empty>
           ) : null}
           <Autocomplete.List aria-label={fileMode ? "Files" : undefined}>
@@ -532,7 +560,8 @@ export function CommandPalette() {
                       aria-label={item.kind === "file" ? plainText(item.path) : undefined}
                       value={item}
                       onClick={() => choose(item)}
-                      className="flex h-8 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none data-highlighted:bg-hover"
+                      className="flex min-h-8 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none data-highlighted:bg-hover data-[inside=true]:py-1"
+                      data-inside={item.kind === "inside"}
                     >
                       <ItemContent item={item} several={several} />
                     </Autocomplete.Item>
@@ -542,9 +571,13 @@ export function CommandPalette() {
             )}
           </Autocomplete.List>
           {(automations.searching && (step === "automation" || (searching && text))) ||
+          notes.length ||
           notSearched.length ? (
             <div role="status" className="px-2.5 py-1 text-small text-subtle">
               {automations.searching ? <p>Searching automations…</p> : null}
+              {notes.map((note) => (
+                <p key={note}>{note}</p>
+              ))}
               {notSearched.length ? (
                 <p>Not searched: {notSearched.join(", ")} (not connected)</p>
               ) : null}

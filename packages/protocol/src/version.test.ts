@@ -38,6 +38,7 @@ describe("compatibility", () => {
       "guest-notices",
       "guest-loans",
       "change-notices",
+      "conversation-search",
     ]);
   });
 
@@ -72,6 +73,7 @@ describe("compatibility", () => {
       "guest-notices",
       "guest-loans",
       "change-notices",
+      "conversation-search",
     ]);
   });
 
@@ -125,6 +127,7 @@ describe("compatibility", () => {
       "guest-notices",
       "guest-loans",
       "change-notices",
+      "conversation-search",
     ]);
   });
 

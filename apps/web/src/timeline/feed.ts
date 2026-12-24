@@ -25,6 +25,8 @@ export interface Feed {
     A page that fails stops it with what arrived so far kept.
   */
   loadAll(): void;
+  /** As `loadAll`, until the item at `seq` is loaded. */
+  loadTo(seq: number): void;
   close(): void;
 }
 
@@ -129,6 +131,58 @@ export function openFeed(
     },
   });
 
+  function loadDown(to: number) {
+    const { timeline, loadingOlder, reloads } = view;
+    if (closed || loadingOlder || !timeline.loaded || !timeline.hasOlder) return;
+    set({ ...view, loadingOlder: true });
+    const current = () => !closed && view.reloads === reloads;
+    void (async () => {
+      let covered = view.timeline.from;
+      let older = true;
+      while (older && covered > to && current()) {
+        const befores: number[] = [];
+        for (
+          let before = covered;
+          before > Math.max(1, to) && befores.length < pagesAtOnce;
+          before -= pageSize
+        )
+          befores.push(before);
+        if (befores.length === 0) befores.push(covered);
+        const pages = await Promise.allSettled(
+          befores.map((before) => source.fetchTimeline(session, before)),
+        );
+        if (!current()) return;
+        const received: TimelineItem[] = [];
+        let failed = false;
+        for (const [index, result] of pages.entries()) {
+          if (befores[index]! < covered) break;
+          if (result.status === "rejected") {
+            failed = true;
+            break;
+          }
+          const page = result.value;
+          received.push(...page.items);
+          const oldest = page.items.reduce((low, item) => Math.min(low, item.seq), covered);
+          older = page.hasOlder;
+          covered = older ? oldest : 0;
+          if (!older) break;
+        }
+        set({
+          ...view,
+          timeline: mergeTimeline(view.timeline, received, { hasOlder: older }),
+        });
+        if (failed) return;
+      }
+    })().then(
+      () => {
+        if (current()) set({ ...view, loadingOlder: false });
+      },
+      () => {
+        if (current()) set({ ...view, loadingOlder: false });
+      },
+    );
+  }
+
   if (!view.timeline.loaded) source.fetchTimeline(session).then(hold, () => {});
 
   return {
@@ -165,53 +219,8 @@ export function openFeed(
         },
       );
     },
-    loadAll() {
-      const { timeline, loadingOlder, reloads } = view;
-      if (closed || loadingOlder || !timeline.loaded || !timeline.hasOlder) return;
-      set({ ...view, loadingOlder: true });
-      const current = () => !closed && view.reloads === reloads;
-      void (async () => {
-        let covered = view.timeline.from;
-        let older = true;
-        while (older && current()) {
-          const befores: number[] = [];
-          for (let before = covered; before > 1 && befores.length < pagesAtOnce; before -= pageSize)
-            befores.push(before);
-          if (befores.length === 0) befores.push(covered);
-          const pages = await Promise.allSettled(
-            befores.map((before) => source.fetchTimeline(session, before)),
-          );
-          if (!current()) return;
-          const received: TimelineItem[] = [];
-          let failed = false;
-          for (const [index, result] of pages.entries()) {
-            if (befores[index]! < covered) break;
-            if (result.status === "rejected") {
-              failed = true;
-              break;
-            }
-            const page = result.value;
-            received.push(...page.items);
-            const oldest = page.items.reduce((low, item) => Math.min(low, item.seq), covered);
-            older = page.hasOlder;
-            covered = older ? oldest : 0;
-            if (!older) break;
-          }
-          set({
-            ...view,
-            timeline: mergeTimeline(view.timeline, received, { hasOlder: older }),
-          });
-          if (failed) return;
-        }
-      })().then(
-        () => {
-          if (current()) set({ ...view, loadingOlder: false });
-        },
-        () => {
-          if (current()) set({ ...view, loadingOlder: false });
-        },
-      );
-    },
+    loadAll: () => loadDown(0),
+    loadTo: loadDown,
     close() {
       closed = true;
       unsubscribe();

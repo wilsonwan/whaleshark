@@ -97,6 +97,7 @@ import {
   type FolderTree,
 } from "./mock-folders";
 import { mockUploads, sampleCommands, sampleMatches } from "./mock-inputs";
+import type { SearchInside } from "./conversation-search";
 import type { ContextFigure, Project, Session, SessionState } from "./model";
 import {
   alreadySentText,
@@ -224,7 +225,7 @@ export interface MockOptions {
     or a load end with it as the list's failure. A promise holds the action until it settles.
   */
   gate?: (
-    action: RowAction | "mark seen" | "load archived" | "search archived",
+    action: RowAction | "mark seen" | "load archived" | "search archived" | "search inside",
     session: string | null,
   ) => Failure | undefined | Promise<Failure | undefined>;
 }
@@ -1143,6 +1144,37 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return Promise.resolve(options.gate?.("search archived", null)).then(search);
   }
 
+  const searchInside: SearchInside = (text, answer) => {
+    const whose = { computer: "", name: "" };
+    const word = text.trim().toLowerCase();
+    let stopped = false;
+    answer({ ...whose, state: "searching" });
+    void Promise.resolve(options.gate?.("search inside", null)).then((refused) => {
+      if (stopped) return;
+      if (refused) return answer({ ...whose, state: "failed" });
+      const places = [...state.sessions, ...allArchived()].flatMap((session) => {
+        const item = (timelines.get(session.id)?.items ?? []).findLast(
+          (item): item is Extract<TimelineItem, { kind: "user" | "agent" }> =>
+            (item.kind === "user" || item.kind === "agent") &&
+            item.text.toLowerCase().includes(word),
+        );
+        if (!item) return [];
+        const at = item.text.toLowerCase().indexOf(word);
+        const line = [
+          { text: (at > 24 ? "…" : "") + item.text.slice(Math.max(0, at - 24), at), found: false },
+          { text: item.text.slice(at, at + word.length), found: true },
+          { text: item.text.slice(at + word.length), found: false },
+        ].filter((piece) => piece.text);
+        return [{ session, seq: item.seq, time: item.time, line }];
+      });
+      giveOut(places.map((place) => place.session).filter((row) => row.archivedAt !== null));
+      answer({ ...whose, state: "found", complete: true, places });
+    });
+    return () => {
+      stopped = true;
+    };
+  };
+
   function readQueue(session: string): Promise<Outcome<readonly QueueEntry[]>> {
     return findAny(session) ? Promise.resolve(ok(queueOf(session))) : noSuchSession(session);
   }
@@ -1751,6 +1783,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     markSeen,
     loadArchived,
     searchArchived,
+    searchInside,
     retain: () => {},
     showReference(id, settled) {
       const session = hidden.get(id);

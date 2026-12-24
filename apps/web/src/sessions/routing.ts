@@ -18,6 +18,7 @@ type Directory = Pick<
   | "subscribeNotifications"
   | "retain"
   | "searchArchived"
+  | "searchInside"
   | "loadArchived"
 >;
 const noop = () => {};

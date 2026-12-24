@@ -21,6 +21,7 @@ import { hubEvents, hubMethods } from "./hub.ts";
 import { phoneEvents, phoneMethods } from "./phones.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
+import { sessionsSearchParamsSchema, sessionsSearchResultSchema } from "./session-search.ts";
 import { serverActivityMethods } from "./server-activity.ts";
 import { scheduleMethods } from "./schedules.ts";
 import { z } from "zod";
@@ -338,6 +339,11 @@ export const methods = {
   "sessions.archived": {
     params: sessionsArchivedParamsSchema,
     result: sessionsArchivedResultSchema,
+  },
+  /** Finds words inside conversations, archived ones too. For servers with `conversation-search`. */
+  "sessions.search": {
+    params: sessionsSearchParamsSchema,
+    result: sessionsSearchResultSchema,
   },
   /** Reads sessions by id, archived or not. */
   "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },

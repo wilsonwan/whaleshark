@@ -121,6 +121,7 @@ describe("hello and states", () => {
         "guest-notices",
         "guest-loans",
         "change-notices",
+        "conversation-search",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",

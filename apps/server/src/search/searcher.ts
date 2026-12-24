@@ -1,0 +1,94 @@
+import { maxFoundSessions, type FoundPlace } from "@whaleshark/protocol";
+import type { Conversations } from "./conversations.ts";
+import { writtenText } from "./conversations.ts";
+import type { SearchIndex } from "./index-file.ts";
+import { lineAround } from "./line.ts";
+import { phrasesOf } from "./words.ts";
+
+export interface Found {
+  places: FoundPlace[];
+  complete: boolean;
+}
+
+const forgottenAtOnce = 200;
+const catchUpMs = 150;
+const findMs = 1500;
+const maxTextsRead = 50_000;
+const maxTriesPerSession = 5;
+
+/** Fills the index from the conversations, and finds words with it. */
+export class Searcher {
+  #conversations: Conversations;
+  #index: SearchIndex;
+
+  constructor(conversations: Conversations, index: SearchIndex) {
+    this.#conversations = conversations;
+    this.#index = index;
+  }
+
+  /**
+   * Brings the index up to date in small steps, the most recently active sessions first, and
+   * pauses after each. Starting again goes on where an earlier run stopped.
+   */
+  *fill(): Generator<void, void> {
+    const sessions = this.#conversations.sessions();
+    yield* this.#forgetOthers(new Set(sessions.map(({ id }) => id)));
+    const read = this.#index.sessions();
+    for (const session of sessions) {
+      if (read.get(session.id) === session.seq) continue;
+      yield* this.#readSession(session);
+    }
+  }
+
+  *#forgetOthers(kept: ReadonlySet<string>) {
+    const gone = [...this.#index.sessions().keys()].filter((id) => !kept.has(id));
+    for (const id of gone) {
+      while (!this.#index.forget(id, forgottenAtOnce)) yield;
+      yield;
+    }
+    yield* this.#index.clean();
+  }
+
+  *#readSession({ id, seq }: { id: string; seq: number }) {
+    let from = this.#index.readTo(id) ?? 0;
+    // The server went back to an earlier copy of its database.
+    if (from > seq) {
+      while (!this.#index.forget(id, forgottenAtOnce)) yield;
+      from = 0;
+    }
+    for (;;) {
+      const { texts, to, done } = this.#conversations.changedAfter(id, from);
+      from = done ? Math.max(to, seq) : to;
+      this.#index.put(id, from, texts);
+      yield;
+      if (done) return;
+    }
+  }
+
+  find(query: string): Found {
+    const complete = this.#catchUp();
+    const phrases = phrasesOf(query);
+    if (phrases.length === 0) return { places: [], complete };
+    const places = new Map<string, FoundPlace>();
+    const tries = new Map<string, number>();
+    const until = performance.now() + findMs;
+    for (const { session, seq } of this.#index.find(phrases, maxTextsRead)) {
+      if (places.has(session)) continue;
+      const tried = tries.get(session) ?? 0;
+      if (tried === maxTriesPerSession) continue;
+      tries.set(session, tried + 1);
+      const item = this.#conversations.item(session, seq);
+      const line = item && lineAround(writtenText(item) ?? "", phrases);
+      if (item && line) places.set(session, { session, item: item.id, seq, time: item.time, line });
+      if (places.size === maxFoundSessions || performance.now() > until) break;
+    }
+    return { places: [...places.values()], complete };
+  }
+
+  #catchUp(): boolean {
+    const until = performance.now() + catchUpMs;
+    const steps = this.fill();
+    while (!steps.next().done) if (performance.now() > until) return false;
+    return true;
+  }
+}

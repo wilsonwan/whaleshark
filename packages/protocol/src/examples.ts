@@ -2622,6 +2622,43 @@ const sessionsArchived = {
   ],
 };
 
+const sessionsSearch = {
+  params: [{ query: "failing test" }, { query: "天気" }],
+  result: [
+    {
+      epoch,
+      places: [
+        {
+          session: sessionId,
+          item: "item-42",
+          seq: 42,
+          time: archivedAt,
+          line: [
+            { text: "…page has a ", found: false },
+            { text: "failing", found: true },
+            { text: " ", found: false },
+            { text: "test", found: true },
+            { text: ". I will fix it", found: false },
+          ],
+        },
+        {
+          session: otherSessionId,
+          item: "item-7",
+          seq: 7,
+          time: archivedAt - 60_000,
+          line: [{ text: "天気", found: true }],
+        },
+      ],
+      sessions: [
+        listedSession(33, sessionId, "done", {}),
+        archivedSession(33, otherSessionId, "Old spike", archivedAt),
+      ],
+      complete: true,
+    },
+    { epoch, places: [], sessions: [], complete: false },
+  ],
+};
+
 const sessionsGet = {
   params: [{ sessions: [sessionId] }, { sessions: [sessionId, otherSessionId] }],
   result: [
@@ -5757,6 +5794,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
     ...requests("sessions.archived", 1060, sessionsArchived.params),
     ...requests("sessions.get", 1070, sessionsGet.params),
+    ...requests("sessions.search", 8300, sessionsSearch.params),
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
@@ -5931,6 +5969,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1050, sessionsMarkUnread.result),
     ...replies(1060, sessionsArchived.result),
     ...replies(1070, sessionsGet.result),
+    ...replies(8300, sessionsSearch.result),
     ...replies(610, projectsSetTrust.result),
     ...replies(620, settingsUpdate.result),
     ...replies(295, timelineFetch.result),
@@ -7009,6 +7048,7 @@ export const methodExamples: Record<
   "sessions.markRead": sessionsMarkRead,
   "sessions.markUnread": sessionsMarkUnread,
   "sessions.archived": sessionsArchived,
+  "sessions.search": sessionsSearch,
   "sessions.get": sessionsGet,
   "timeline.fetch": timelineFetch,
   "timeline.edits": timelineEdits,

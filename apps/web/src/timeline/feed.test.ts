@@ -236,6 +236,18 @@ describe("loading every older item", () => {
     expect(most()).toBe(8);
   });
 
+  test("loads down to one item and no further", async () => {
+    const seqs = Array.from({ length: 1000 }, (_, index) => index + 1);
+    const { source, asked } = storedSource(seqs);
+    const feed = openFeed(source, "a", { frame: manualFrames().frame });
+    await settle();
+    feed.loadTo(790);
+    while (feed.getView().loadingOlder) await settle();
+    expect(feed.getView().timeline.items[0]!.seq).toBe(751);
+    expect(feed.getView().timeline.hasOlder).toBe(true);
+    expect(asked).toHaveLength(5);
+  });
+
   test("a page cut short or a gap in the numbers leaves nothing out", async () => {
     const gaps = Array.from({ length: 600 }, (_, index) => index * 3 + 1);
     const gapped = openFeed(storedSource(gaps).source, "a", { frame: manualFrames().frame });

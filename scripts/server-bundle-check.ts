@@ -22,6 +22,7 @@ import { delimiter, dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { ClientConnection, type Hello } from "../packages/protocol/src/index.ts";
+import { checkSearch } from "./search-check.ts";
 import { serverApp } from "../apps/server/src/app.ts";
 import { checkServer } from "../apps/server/src/check.ts";
 import {
@@ -493,6 +494,9 @@ export async function checkServerBundle(options: {
       throw new Error(`status did not report that the server answers: ${shown(statusOut)}`);
     }
     log("ok: status reports that the server answers");
+
+    await checkSearch(socketPath, quickMs);
+    log("ok: the server finds words with SQLite's full text search");
 
     const launcherLink = join(root, "current");
     symlinkSync(copy, launcherLink);

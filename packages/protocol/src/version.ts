@@ -7,6 +7,7 @@ import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
+import { conversationSearchFeature } from "./session-search.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
@@ -55,6 +56,7 @@ export const supportedFeatures: readonly string[] = [
   guestNoticesFeature,
   guestLoansFeature,
   changeNoticesFeature,
+  conversationSearchFeature,
 ];
 
 /**
@@ -112,6 +114,7 @@ export const androidAppName = "whaleshark-android";
  * watch what other computers lend.
  * `change-notices`: it also notifies when a device was let in, the hub was changed or an MCP server
  * was shared through the hub, with a notification that names the change.
+ * `conversation-search`: it finds words inside conversations with `sessions.search`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -153,6 +156,7 @@ export const serverFeatures: readonly string[] = [
   guestNoticesFeature,
   guestLoansFeature,
   changeNoticesFeature,
+  conversationSearchFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */
