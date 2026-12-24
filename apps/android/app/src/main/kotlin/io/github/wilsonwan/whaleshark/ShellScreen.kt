@@ -938,6 +938,7 @@ internal fun ShellScreen(shell: Shell) {
                                 }
                     val latestStack = rememberUpdatedState(stack)
                     val motion = remember { PageMotion() }
+                    val floating = remember { FloatingPlace() }
                     val fullScreenSessions = LocalPhoneSettings.current.fullScreenSessions
                     fun placed(route: String) =
                         !wide &&
@@ -1083,7 +1084,6 @@ internal fun ShellScreen(shell: Shell) {
                             for (choice in all) choice.sessions?.watching?.let {
                                 if (!it.menu) WatchFailure(it)
                             }
-                            for (choice in all) choice.sessions?.let { ArchivedNotice(it) }
                             message?.let { text ->
                                 Row(
                                     Modifier.padding(start = 16.dp),
@@ -1115,7 +1115,11 @@ internal fun ShellScreen(shell: Shell) {
                                                 split.hidden = true
                                             }
                                         ) {
-                                            ListGround { home(frame) }
+                                            CompositionLocalProvider(
+                                                LocalFloatingPlace provides floating
+                                            ) {
+                                                ListGround { home(frame) }
+                                            }
                                         }
                                     else if (wide && inSettings)
                                         ListGround(Modifier.width(half)) { settingsList() }
@@ -1123,6 +1127,7 @@ internal fun ShellScreen(shell: Shell) {
                                         LocalGround provides
                                             if (wide) Ground.CARD else Ground.SHEET,
                                         LocalPageMotion provides motion,
+                                        LocalFloatingPlace provides floating,
                                     ) {
                                         NavDisplay(
                                             backStack = stack,
@@ -1460,6 +1465,9 @@ internal fun ShellScreen(shell: Shell) {
                                                 barHeight = with(density) { it.height.toDp() }
                                             },
                                     )
+                                FloatingLines(floating, if (barShown) barHeight else 0.dp) {
+                                    for (choice in all) choice.sessions?.let { ArchivedNotice(it) }
+                                }
                             }
                         }
                     }

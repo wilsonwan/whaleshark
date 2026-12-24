@@ -315,14 +315,17 @@ internal fun ArchivedNotice(machine: MachineSessions) {
         delay(shown)
         actions.dismissArchived()
     }
-    SlimLine(
-        "Session archived",
-        "Undo",
-        "undo-archive",
-        LineIcons.archive,
-        dismiss = actions::dismissArchived,
-        announced = true,
-        enabled = machine.connection != null,
-        onClick = actions::undoArchive,
-    )
+    FloatingLine(Modifier.testTag("archived-line")) {
+        SlimLine(
+            "Session archived",
+            "Undo",
+            "undo-archive",
+            LineIcons.archive,
+            dismiss = actions::dismissArchived,
+            announced = true,
+            enabled = machine.connection != null,
+            above = 0.dp,
+            onClick = actions::undoArchive,
+        )
+    }
 }

@@ -287,31 +287,34 @@ internal fun LinkedSheet(
         val refresh =
             if (links != null && online) Refresh(book.refreshing) { book.refresh(force = true) }
             else null
-        PullArea(refresh, Modifier.weight(1f, fill = false).fillMaxWidth()) {
-            val pieces = remember(links) { links?.pieces().orEmpty() }
-            if (pieces.isEmpty()) NoLinks(book, online, machine.name)
-            else
-                LazyColumn(
-                    Modifier.fillMaxWidth().testTag("links").refreshes(refresh),
-                    view.list,
-                    PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
-                ) {
-                    items(pieces, { it.key }, { it::class }) { piece ->
-                        when (piece) {
-                            is Piece.Heading -> StackHeading(piece.stack)
-                            is Piece.Item ->
-                                LinkRow(
-                                    piece,
-                                    book,
-                                    editable = online,
-                                    archived,
-                                    { machine.links.visit(view.session, it) },
-                                ) {
-                                    machine.links.browsing = it
-                                }
+        Box(Modifier.weight(1f, fill = false)) {
+            PullArea(refresh, Modifier.fillMaxWidth()) {
+                val pieces = remember(links) { links?.pieces().orEmpty() }
+                if (pieces.isEmpty()) NoLinks(book, online, machine.name)
+                else
+                    LazyColumn(
+                        Modifier.fillMaxWidth().testTag("links").refreshes(refresh),
+                        view.list,
+                        PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
+                    ) {
+                        items(pieces, { it.key }, { it::class }) { piece ->
+                            when (piece) {
+                                is Piece.Heading -> StackHeading(piece.stack)
+                                is Piece.Item ->
+                                    LinkRow(
+                                        piece,
+                                        book,
+                                        editable = online,
+                                        archived,
+                                        { machine.links.visit(view.session, it) },
+                                    ) {
+                                        machine.links.browsing = it
+                                    }
+                            }
                         }
                     }
-                }
+            }
+            book.undoable?.let { Unlinked(book, it, Modifier.align(Alignment.BottomCenter)) }
         }
         book.notice?.let {
             Notice {
@@ -319,7 +322,6 @@ internal fun LinkedSheet(
                 IconAction(LineIcons.x, "Dismiss", "dismiss-links", onClick = book::dismissNotice)
             }
         }
-        book.undoable?.let { Unlinked(book, it) }
     }
 }
 
@@ -332,7 +334,7 @@ private fun Notice(content: @Composable RowScope.() -> Unit) =
     )
 
 @Composable
-private fun Unlinked(book: LinkBook, link: SessionLink) {
+private fun Unlinked(book: LinkBook, link: SessionLink, modifier: Modifier) {
     val time =
         LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
             UNDO_TIME,
@@ -343,10 +345,16 @@ private fun Unlinked(book: LinkBook, link: SessionLink) {
         delay(time)
         book.dismissUndo()
     }
-    Box(Modifier.padding(bottom = 8.dp)) {
-        SlimLine("#${link.number} was unlinked.", "Undo", "undo-unlink", announced = true) {
-            book.undo()
-        }
+    FloatingLine(modifier) {
+        SlimLine(
+            "#${link.number} was unlinked.",
+            "Undo",
+            "undo-unlink",
+            dismiss = book::dismissUndo,
+            announced = true,
+            above = 0.dp,
+            onClick = book::undo,
+        )
     }
 }
 
