@@ -397,6 +397,21 @@ test("what goes out has bounds for each address, and one that waits is not cut s
   expect(door.connections).toBe(1);
 });
 
+test("strangers who read much share one bound, and who reads little does not wait for it", async () => {
+  const entrance = door.entrance("anyone");
+  const busy = Array.from({ length: 128 }, (_, n) => new Visitor(entrance, stranger(n % 16)));
+  for (const { connection } of busy)
+    for (let sent = 0; sent < connectionWindow; sent += maxPieceBytes)
+      door.data(connection, Buffer.alloc(maxPieceBytes));
+  const got = () => busy.reduce((sum, visitor) => sum + visitor.got, 0);
+  expect(got()).toBeLessThan(9 * megabyte);
+  const other = new Visitor(entrance, "203.0.113.8");
+  door.data(other.connection, Buffer.alloc(1000));
+  expect(other.got).toBe(1000);
+  for (let second = 0; second < 5; second++) clock.advance(1000);
+  expect(got()).toBe(16 * megabyte);
+});
+
 test("nothing is read while the program does not read", async () => {
   const socket = await guest();
   reads = false;
