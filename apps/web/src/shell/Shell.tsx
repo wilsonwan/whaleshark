@@ -260,24 +260,29 @@ function Region({
 function ControlCluster({
   tools,
   toolsFit,
+  small,
   bottom,
   desktopWindow,
 }: {
   tools: boolean;
   toolsFit: boolean;
+  /** Leaves out the tools button where it does nothing. */
+  small: boolean;
   bottom: boolean;
   desktopWindow?: DesktopWindow;
 }) {
   return (
     <div className="flex shrink-0 items-center gap-1">
       <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
-      <RegionToggle
-        region="tools"
-        label="Tools pane"
-        icon={<PanelRight />}
-        shown={tools}
-        unavailable={toolsFit ? undefined : "The tools pane is for sessions"}
-      />
+      {(toolsFit || !small) && (
+        <RegionToggle
+          region="tools"
+          label="Tools pane"
+          icon={<PanelRight />}
+          shown={tools}
+          unavailable={toolsFit ? undefined : "The tools pane is for sessions"}
+        />
+      )}
       {desktopWindow ? (
         <>
           <div aria-hidden className="mx-1 w-px" />
@@ -535,6 +540,7 @@ export function Shell({
     <ControlCluster
       tools={tools}
       toolsFit={toolsFit}
+      small={small}
       bottom={state.bottom}
       desktopWindow={desktopWindow}
     />
