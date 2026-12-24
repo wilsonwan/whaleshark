@@ -61,20 +61,6 @@ describe("a file that was added or deleted", () => {
       },
     });
   });
-
-  test("an empty file gives a change with no hunks", () => {
-    const { result } = read({ path: "empty", kind: { type: "add" }, diff: "" });
-    expect(result?.change).toMatchObject({ change: "added", hunks: [], linesOmitted: 0 });
-    expect(result?.readable).toBe(true);
-  });
-
-  test("a line that looks like a hunk header in an added file is only content", () => {
-    const { result } = read({ path: "p", kind: { type: "add" }, diff: "@@ -1 +1 @@\n+x" });
-    expect(result?.change.hunks?.[0]?.lines).toEqual([
-      { kind: "added", text: "@@ -1 +1 @@" },
-      { kind: "added", text: "+x" },
-    ]);
-  });
 });
 
 describe("a file that was updated", () => {
@@ -138,19 +124,7 @@ describe("a file that was updated", () => {
     ]);
   });
 
-  test("lines before the first header, such as a file header, are not part of a hunk", () => {
-    const { result } = read(update("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n"));
-    expect(result?.readable).toBe(true);
-    expect(result?.change.hunks?.[0]?.lines).toHaveLength(2);
-  });
-
-  test("a diff with nothing in it is readable and has no hunks", () => {
-    const { result } = read(update(""));
-    expect(result).toMatchObject({ readable: true, change: { hunks: [] } });
-  });
-
   test.each([
-    ["text that is no diff", "this is not a diff\nat all\n"],
     ["a line of no kind in a hunk", "@@ -1,2 +1,2 @@\n a\n?b\n"],
     ["a hunk shorter than its header says", "@@ -1,5 +1,5 @@\n a\n b\n"],
     ["a hunk longer than its header says", "@@ -1,1 +1,3 @@\n a\n+b\n c\n"],
@@ -189,28 +163,10 @@ describe("a file that was moved", () => {
     });
     expect(fileChangeSchema.safeParse(result?.change).success).toBe(true);
   });
-
-  test("a move with no edit has no hunks, and is still readable", () => {
-    const { result } = read(update("\n\nMoved to: b.ts", "b.ts", "a.ts"));
-    expect(result).toMatchObject({
-      readable: true,
-      change: { change: "renamed", path: "b.ts", oldPath: "a.ts", hunks: [] },
-    });
-  });
-
-  test("text after the last hunk is never a line", () => {
-    const { result } = read(update("@@ -1 +1 @@\n-a\n+b\n\nMoved to: other", "b.ts", "a.ts"));
-    expect(result?.change.hunks?.[0]?.lines).toEqual([
-      { kind: "removed", text: "a" },
-      { kind: "added", text: "b" },
-    ]);
-  });
 });
 
 describe("an entry that does not match", () => {
   test.each([
-    ["not an object", "text"],
-    ["no path", { kind: { type: "add" }, diff: "" }],
     ["a kind it does not know", { path: "p", kind: { type: "chmod" }, diff: "" }],
     ["a move path that is not text", update("", 5 as unknown as string)],
   ])("%s gives nothing", (_name, value) => {

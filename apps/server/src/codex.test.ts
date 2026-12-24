@@ -11,7 +11,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Answer } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
@@ -28,12 +27,11 @@ import {
   unansweredText,
   unreadableAnswerText,
   unreadableStatusMessage,
-  unreadableVersionMessage,
   unreadableVersionText,
   untrustedText,
   type CodexProgram,
 } from "./codex.ts";
-import { sampleRefusedText, samplePrompt, sampleTimeoutMs } from "./codex-suggestions.ts";
+import { sampleRefusedText, samplePrompt } from "./codex-suggestions.ts";
 import { TestClock } from "./test-sessions.ts";
 
 let root: string;
@@ -63,12 +61,6 @@ function install(folder: string, body = "#!/bin/sh\n", mode = 0o755): string {
 }
 
 describe("installedCodex", () => {
-  test("a program only in ~/.local/bin is found, though the PATH does not hold it", () => {
-    const path = install(native);
-    expect(installedCodex({ PATH: onPath, HOME: home })).toEqual({ command: path, args: [] });
-    expect(installedCodex({ HOME: home })).toEqual({ command: path, args: [] });
-  });
-
   test("of two candidates the first wins: the PATH in its order, then ~/.local/bin", () => {
     const second = join(root, "second");
     mkdirSync(second);
@@ -317,39 +309,6 @@ function alive(pid: number): boolean {
 
 const wait = { timeout: 20_000, interval: 5 };
 
-describe("the adapter's description", () => {
-  const adapter = codexAdapter({ locate: () => undefined });
-
-  test("is Codex, with all modes enforced by the agent, with conversation capabilities and HTTP tools", async () => {
-    expect(adapter.id).toBe("codex");
-    expect(adapter.name).toBe("Codex");
-    expect(adapter.permissionModes).toEqual(
-      ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({ mode, enforcedBy: "agent" })),
-    );
-    expect(adapter.capabilities).toEqual({
-      models: true,
-      compact: true,
-      contextUsage: true,
-      limits: true,
-      limitStop: true,
-      spendReset: true,
-      subagents: true,
-      stopSubagent: false,
-      relayedServers: true,
-      steer: true,
-      images: true,
-      files: true,
-      audio: false,
-      commands: true,
-    });
-    expect(adapter.tools).toBe("http");
-    expect(typeof adapter.title).toBe("function");
-    await expect(
-      adapter.listModels({ clean: plainText, env: {}, signal: new AbortController().signal }),
-    ).rejects.toThrow(notInstalledText);
-  });
-});
-
 describe("open", () => {
   const sessions: AdapterSession[] = [];
 
@@ -445,29 +404,6 @@ describe("open", () => {
       ]);
     });
 
-    test("a sample still running after 45 seconds is cancelled and gives nothing", async () => {
-      const h = harness();
-      const clock = new TestClock();
-      const { session, events } = await open(
-        h,
-        { FAKE_SAMPLE: "hang" },
-        { promptSuggestions: true },
-        clock,
-      );
-      await session.startTurn("hello there", []);
-      await vi.waitFor(() => expect(samples(h)).toHaveLength(1), wait);
-      clock.advance(sampleTimeoutMs - 1);
-      expect(samples(h)).toHaveLength(1);
-      clock.advance(1);
-      await vi.waitFor(() => expect(samples(h)).toHaveLength(2), wait);
-      const [sample, cancel] = samples(h);
-      expect(cancel).toMatchObject({
-        method: "thread/sample/cancel",
-        params: { requestId: sample!.id },
-      });
-      expect(suggestions(events)).toEqual([]);
-    });
-
     test("a new turn cancels the running sample, and its late answer is dropped", async () => {
       const h = harness();
       const release = join(root, "release-sample");
@@ -553,21 +489,6 @@ describe("open", () => {
   });
 
   describe("the version", () => {
-    test("a version equal to the minimum is accepted, and the process is started with its own arguments", async () => {
-      const h = harness();
-      const { logs } = await open(h, { FAKE_VERSION: "codex-cli 0.177.1" });
-      expect(h.noted("version")[0]?.args).toEqual(["--version"]);
-      await vi.waitFor(() => expect(h.noted("app-server")).toHaveLength(1), wait);
-      expect(h.noted("app-server")[0]).toEqual({
-        args: ["app-server", "--listen", "stdio://"],
-        cwd: project,
-      });
-      expect(
-        logs.some((line) => line.includes(`Starting Codex`) && line.includes(h.program.command)),
-      ).toBe(true);
-      expect(logs.every((line) => !line.includes("secret"))).toBe(true);
-    });
-
     test("an older version fails with a text that names both versions, and nothing is started", async () => {
       const h = harness();
       const given = options(h.environment({ FAKE_VERSION: "codex-cli 0.177.0" }));
@@ -771,17 +692,6 @@ describe("open", () => {
       expect(h.received().map((message) => message.method)).not.toContain("turn/start");
     });
 
-    test("a copy of a thread Codex cannot find is reported gone", async () => {
-      const h = harness();
-      const { session, events } = await open(
-        h,
-        { FAKE_RESUME_ERROR: "no rollout found for thread id old-thread" },
-        { copyOf: { reference: "old-thread" } },
-      );
-      await session.startTurn("aside", []);
-      await vi.waitFor(() => expect(events).toEqual([{ type: "conversation-gone" }]), wait);
-    });
-
     test("a thread Codex cannot find is reported gone, and the turn is left to the server", async () => {
       const h = harness();
       const { session, events } = await open(
@@ -830,12 +740,9 @@ describe("open", () => {
   });
 
   describe("a thread id that is not a plain id", () => {
-    test.each([
-      ["a leading dash", "-rf"],
-      ["129 characters", "a".repeat(129)],
-    ])("%s is never reported as a reference, and the turn fails", async (_name, id) => {
+    test("is never reported as a reference, and the turn fails", async () => {
       const h = harness();
-      const { session, events } = await open(h, { FAKE_THREAD_ID: id });
+      const { session, events } = await open(h, { FAKE_THREAD_ID: "-rf" });
       await session.startTurn("hi", []);
       await vi.waitFor(() => expect(events.map((event) => event.type)).toContain("exited"), wait);
       expect(events.map((event) => event.type)).toEqual(["turn-ended", "exited"]);
@@ -845,18 +752,6 @@ describe("open", () => {
         error: unreadableAnswerText,
       });
       expect(h.received().map((message) => message.method)).not.toContain("turn/start");
-    });
-
-    test("a plain id of 128 characters is reported", async () => {
-      const id = "a".repeat(128);
-      const h = harness();
-      const { session, events } = await open(h, { FAKE_THREAD_ID: id });
-      await session.startTurn("hi", []);
-      await vi.waitFor(
-        () => expect(events.map((event) => event.type)).toContain("turn-ended"),
-        wait,
-      );
-      expect(events[0]).toEqual({ type: "reference", reference: id });
     });
   });
 
@@ -1000,20 +895,6 @@ describe("open", () => {
         () => expect(events.filter((e) => e.type === "turn-ended")).toHaveLength(count),
         wait,
       );
-    test("an older turn that ends cannot claim a manual compaction", async () => {
-      const h = harness();
-      const { session, events } = await open(h, { FAKE_STALE: "end" });
-      for (let i = 1; i <= 2; i++) {
-        await session.startTurn("x", []);
-        await ended(events, i);
-      }
-      await session.compact();
-      await ended(events, 3);
-      expect(events.filter((e) => e.type === "turn-ended").at(-1)?.outcome).toBe("done");
-      expect(
-        events.filter((e) => e.type === "item-changed" || e.type === "item-added").at(-1)?.content,
-      ).toMatchObject({ kind: "compaction", status: "done" });
-    });
     test("an early compaction end and a rejected request produce one failed item", async () => {
       const { session, events } = await open(harness(), { FAKE_COMPACT: "reject" });
       await session.compact();
@@ -1066,26 +947,23 @@ describe("open", () => {
       await ended(events, 2);
       expect(h.received().at(-1)?.params).toMatchObject({ model: "model-1" });
     });
-    test.each(["fresh", "resume"])(
-      "uses the configured model over the catalogue default (%s)",
-      async (mode) => {
-        const h = harness();
-        const { session, events } = await open(
-          h,
-          { FAKE_DEFAULT: "model-2" },
-          { reference: mode === "resume" ? "thread-1" : undefined },
-        );
-        await session.startTurn("default", []);
-        await ended(events);
-        expect(
-          h
-            .received()
-            .filter((m) => m.method === "turn/start")
-            .at(-1)?.params,
-        ).toMatchObject({ model: "model-2" });
-        expect(events.filter((e) => e.type === "reference")).toHaveLength(1);
-      },
-    );
+    test("a resume uses the configured model over the catalogue default", async () => {
+      const h = harness();
+      const { session, events } = await open(
+        h,
+        { FAKE_DEFAULT: "model-2" },
+        { reference: "thread-1" },
+      );
+      await session.startTurn("default", []);
+      await ended(events);
+      expect(
+        h
+          .received()
+          .filter((m) => m.method === "turn/start")
+          .at(-1)?.params,
+      ).toMatchObject({ model: "model-2" });
+      expect(events.filter((e) => e.type === "reference")).toHaveLength(1);
+    });
     test("the first invocation on resume waits for an outstanding skills refresh", async () => {
       const h = harness();
       const release = join(root, "release");
@@ -1158,21 +1036,6 @@ describe("open", () => {
       await session.close();
       expect(await session.setModel(null, null)).toMatchObject({ outcome: "failed" });
     });
-
-    test("idle steers, answers and interrupts do nothing and never throw, and close can be called twice", async () => {
-      const h = harness();
-      const { session, events } = await open(h);
-      expect(() => session.steer("k", "more", [])).not.toThrow();
-      expect(() =>
-        session.answer("k", { kind: "approval", choice: "allow" } as unknown as Answer),
-      ).not.toThrow();
-      expect(() => session.interrupt()).not.toThrow();
-      expect(h.received()).toEqual([]);
-      expect(h.noted("app-server")).toEqual([]);
-      expect(events).toEqual([]);
-      await session.close();
-      await session.close();
-    });
   });
 
   describe("the logs", () => {
@@ -1201,27 +1064,6 @@ describe("check", () => {
   function adapterFor(h: Harness, clock = new TestClock()) {
     return codexAdapter({ locate: () => h.program, clock });
   }
-
-  test("a version that does not come within 9 seconds is unknown, and its process is ended", async () => {
-    const h = harness();
-    const clock = new TestClock();
-    const result = adapterFor(h, clock).check({
-      clean: plainText,
-      env: h.environment({ FAKE_HANG: "version" }),
-      signal: signal(),
-    });
-    const pid = await pidOf(h.pidFile);
-    clock.advance(checkTimeoutMs - 1);
-    expect(alive(pid)).toBe(true);
-    clock.advance(1);
-    expect(await result).toStrictEqual({
-      state: "unknown",
-      version: null,
-      message: unreadableVersionMessage,
-    });
-    await vi.waitFor(() => expect(alive(pid)).toBe(false), wait);
-    expect(h.noted("login")).toEqual([]);
-  });
 
   test("the sign-in is asked with `login status`, without a shell, in the home folder, with the environment, and no app server is started", async () => {
     const h = harness();

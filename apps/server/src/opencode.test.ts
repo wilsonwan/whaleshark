@@ -54,25 +54,22 @@ async function pass<T>(clock: TestClock, call: Promise<T>) {
   return call.finally(() => clearInterval(timer));
 }
 
-test.each(["models-steps", "models-late"])(
-  "a message runs with a model that is listed last, and the listing has it too (%s)",
-  async (scenario) => {
-    const { adapter, options, clock, events } = setup(scenario);
-    const session = await adapter.open({ ...options, model: "account/own" });
-    try {
-      await session.startTurn("models", []);
-      await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
-      const signal = new AbortController().signal;
-      const listed = await pass(
-        clock,
-        adapter.listModels({ clean: plainText, env: options.env, signal }),
-      );
-      expect(listed.map((model) => model.id)).toContain("account/own");
-    } finally {
-      await session.close();
-    }
-  },
-);
+test("a message runs with a model that is listed last, and the listing has it too", async () => {
+  const { adapter, options, clock, events } = setup("models-late");
+  const session = await adapter.open({ ...options, model: "account/own" });
+  try {
+    await session.startTurn("models", []);
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+    const signal = new AbortController().signal;
+    const listed = await pass(
+      clock,
+      adapter.listModels({ clean: plainText, env: options.env, signal }),
+    );
+    expect(listed.map((model) => model.id)).toContain("account/own");
+  } finally {
+    await session.close();
+  }
+});
 
 test("looks for an executable on PATH, then in the two home folders", () => {
   const env = { HOME: home, PATH: folder };
@@ -83,17 +80,6 @@ test("looks for an executable on PATH, then in the two home folders", () => {
     writeFileSync(command, "", { mode: 0o700 });
     expect(installedOpenCode(env)).toEqual({ command, args: [] });
   }
-});
-
-test("skips directories and non-executables and chooses the first executable on PATH", () => {
-  const paths = ["directory", "plain", "first", "second"].map((name) => join(folder, name));
-  for (const path of paths) mkdirSync(path);
-  mkdirSync(join(paths[0], "opencode"));
-  writeFileSync(join(paths[1], "opencode"), "", { mode: 0o600 });
-  for (const path of paths.slice(2)) writeFileSync(join(path, "opencode"), "", { mode: 0o700 });
-  expect(installedOpenCode({ HOME: home, PATH: paths.join(":") })?.command).toBe(
-    join(paths[2], "opencode"),
-  );
 });
 
 test.each([

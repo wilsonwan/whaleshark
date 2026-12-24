@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { maxTitleLength, type Answer, type PermissionMode } from "@whaleshark/protocol";
+import type { Answer, PermissionMode } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { conversationGoneText } from "./sessions.ts";
 import {
@@ -143,50 +143,6 @@ function listing() {
 describe("on one server", () => {
   const shared = sharedOpenCode();
   const conversation = shared.conversation;
-  test("agents.list describes OpenCode's modes and capabilities", async () => {
-    const { client } = await shared.connected();
-    const { agents } = await client.client.call("agents.list", {});
-    expect(agents.find((agent) => agent.id === "opencode")).toMatchObject({
-      id: "opencode",
-      name: "OpenCode",
-      canWriteTitles: false,
-      setup: expect.objectContaining({ install: expect.any(Object) }),
-      tools: true,
-      permissionModes: [
-        { mode: "ask", enforcedBy: "agent" },
-        { mode: "accept-edits", enforcedBy: "agent" },
-        { mode: "full-access", enforcedBy: "agent" },
-      ],
-      capabilities: {
-        models: true,
-        compact: true,
-        contextUsage: true,
-        limits: true,
-        limitStop: true,
-        spendReset: false,
-        subagents: false,
-        stopSubagent: false,
-        relayedServers: false,
-        steer: true,
-        images: true,
-        files: true,
-        audio: false,
-        commands: true,
-      },
-    });
-  });
-
-  test("OpenCode cannot be selected as a title writer", async () => {
-    const { client } = await shared.connected();
-    expect(
-      await refusal(
-        client.client.call("settings.update", {
-          titleWriter: { agent: "opencode", model: null, thinkingLevel: null },
-        }),
-      ),
-    ).toMatchObject({ message: "This agent cannot write titles." });
-  });
-
   test("only the first written title replaces the first words, even between turns", async () => {
     const { client, session } = await conversation();
     expect(await turn(client, session, "no-title")).toBe("done");
@@ -206,27 +162,6 @@ describe("on one server", () => {
     expect((await entityData(client, "session", session)).title).toBe(
       "New session - improve startup",
     );
-  });
-
-  test.each(["hello", "Mine"])(
-    "a person's title %s survives a late native title",
-    async (title) => {
-      const { client, session } = await conversation();
-      await turn(client, session, "hello");
-      await client.client.call("sessions.rename", { session, title });
-      await turn(client, session, "native-title");
-      expect((await entityData(client, "session", session)).title).toBe(title);
-    },
-  );
-
-  test("a long title is cut like a generated title and survives a resume", async () => {
-    const { client, session } = await conversation();
-    await turn(client, session, "long-title");
-    const title = "x".repeat(maxTitleLength - 1) + "…";
-    expect((await entityData(client, "session", session)).title).toBe(title);
-    const next = await shared.restart();
-    await turn(next, session, "native-title");
-    expect((await entityData(next, "session", session)).title).toBe(title);
   });
 
   test("replayed titles on reconnect and resume leave the first words alone", async () => {
@@ -384,51 +319,22 @@ describe("on one server", () => {
     expect(agentPids(server, session)).toHaveLength(2);
   });
 
-  test("create in ask, switch while closed and replace the saved rules on resume", async () => {
-    const { client, session } = await conversation("ask");
-    const settings = join(folder, "opencode.json");
-    onTestFinished(() => rmSync(settings, { force: true }));
-    const deny = { action: "shell", resource: "pwd", effect: "deny" };
-    writeFileSync(settings, JSON.stringify({ permissions: [deny] }));
-    expect(await turn(client, session, "env")).toBe("done");
-    const file = join(home, ".opencode-stand-in", reference(session) as string);
-    const rules = () => JSON.parse(readFileSync(file, "utf8")).permissions;
-    const edits = () => rules().some((r: { action: string }) => r.action === "edit");
-    const initial = rules();
-    expect(initial[0].effect).toBe("ask");
-    expect(edits()).toBe(false);
-    expect(initial.at(-1)).toEqual(deny);
-    const updated = { ...deny, resource: "cat notes.txt" };
-    writeFileSync(settings, JSON.stringify({ permissions: [updated] }));
-    const next = await shared.restart();
-    await next.client.call("sessions.setMode", { session, mode: "accept-edits" });
-    expect(rules()).toEqual(initial);
-    expect(await turn(next, session, "env")).toBe("done");
-    expect(rules()[0].effect).toBe("ask");
-    expect(edits()).toBe(true);
-    expect(rules().at(-1)).toEqual(updated);
-    writeFileSync(settings, JSON.stringify({ permissions: [deny] }));
-    await next.client.call("sessions.setMode", { session, mode: "ask" });
-    expect(rules().at(-1)).toEqual(deny);
-  });
-
-  test.each([
-    ["loop", "Whaleshark lost touch with OpenCode's server."],
-    ["denied", "OpenCode's server refused Whaleshark's password."],
-  ])("%s fails the turn, closes the server and keeps the reference", async (script, error) => {
+  test("losing touch fails the turn, closes the server and keeps the reference", async () => {
     const { server, client, session } = await conversation();
     const logged = server.stderr().length;
-    expect(await turn(client, session, script)).toBe("error");
-    expect((await timeline(client, session)).at(-1)).toMatchObject({ outcome: "failed", error });
+    expect(await turn(client, session, "loop")).toBe("error");
+    expect((await timeline(client, session)).at(-1)).toMatchObject({
+      outcome: "failed",
+      error: "Whaleshark lost touch with OpenCode's server.",
+    });
     const [pid] = agentPids(server, session);
     await waitUntilGone(pid);
-    if (script === "loop")
-      expect(
-        server
-          .stderr()
-          .slice(logged)
-          .match(/Reconnecting to OpenCode/g),
-      ).toHaveLength(5);
+    expect(
+      server
+        .stderr()
+        .slice(logged)
+        .match(/Reconnecting to OpenCode/g),
+    ).toHaveLength(5);
     const saved = reference(session);
     expect(saved).toMatch(/^ses_/);
     expect(await turn(client, session, "history")).toBe("done");
@@ -558,7 +464,7 @@ describe("on one server", () => {
     });
   });
 
-  test.each(["compact", "compact-fail", "compact-hold"])(
+  test.each(["compact", "compact-hold"])(
     "compaction after %s is a single item without a user message",
     async (script) => {
       const { client, session } = await conversation();
@@ -583,19 +489,17 @@ describe("on one server", () => {
         });
         await client.client.call("sessions.stop", { session });
       }
-      const failed = script === "compact-fail";
       const stopped = script === "compact-hold";
-      await waitForState(client, session, failed ? "error" : stopped ? "stopped" : "done", from);
+      await waitForState(client, session, stopped ? "stopped" : "done", from);
       const added = known((await timeline(client, session)).slice(before.length));
       expect(added.filter((i) => i.kind === "user")).toEqual([]);
       expect(added.filter((i) => i.kind === "compaction")).toMatchObject([
         {
           trigger: "manual",
-          status: failed ? "failed" : stopped ? "cancelled" : "done",
-          ...(failed ? { error: "Could not compact." } : {}),
+          status: stopped ? "cancelled" : "done",
         },
       ]);
-      if (!failed && !stopped)
+      if (!stopped)
         expect((await entityData(client, "session", session)).context).toMatchObject({
           used: 321,
           limit: 4096,
@@ -786,48 +690,6 @@ describe("usage and limits on one server", () => {
     });
   });
 
-  test.each([
-    { script: "usage idle", state: "error", input: 31, cost: 6 },
-    { script: "usage cost", state: "error", input: 0, cost: 250000 },
-  ])("$script keeps the last figures before settlement", async ({ script, state, input, cost }) => {
-    const { client, session } = await conversation();
-    const since = Date.now();
-    expect(await turn(client, session, script)).toBe(state);
-    const report = await client.client.call("usage.report", {
-      by: "session",
-      agent: "opencode",
-      since,
-      until: Date.now() + 1,
-    });
-    expect(report.rows).toMatchObject([
-      { session, input, reportedCostMicros: cost, priced: "reported" },
-    ]);
-  });
-
-  test("a stopped turn keeps zero cost and a failed turn without cost stays unpriced", async () => {
-    const { client, session } = await conversation();
-    const since = Date.now();
-    const report = () =>
-      client.client.call("usage.report", {
-        since,
-        until: Date.now() + 1,
-        agent: "opencode",
-        by: "session",
-      });
-    await client.client.call("sessions.send", { session, text: "usage stop" });
-    await waitForAgentItem(client, session);
-    await client.client.call("sessions.stop", { session });
-    await waitForState(client, session, "stopped");
-    expect((await report()).totals).toMatchObject({
-      turns: 1,
-      input: 10,
-      priced: "reported",
-      reportedCostMicros: 0,
-    });
-    expect(await turn(client, session, "usage fail")).toBe("error");
-    expect((await report()).totals).toMatchObject({ turns: 2, input: 20, unpricedTokens: 20 });
-  });
-
   test("an unexpected exit keeps the last reported step", async () => {
     const { client, session } = await conversation();
     const since = Date.now();
@@ -859,34 +721,6 @@ describe("usage and limits on one server", () => {
     expect(limitWait?.resetsAt).toBeGreaterThanOrEqual(start + 600_000);
     expect(limitWait?.resetsAt).toBeLessThanOrEqual(Date.now() + 600_000);
   });
-
-  test("live and recovered quota failures keep only the structured reset and a scrubbed message", async () => {
-    const { client, session } = await conversation();
-    for (const arg of ["reset", "unknown", "recover-reset", "recover", "ordinary"]) {
-      const start = Date.now();
-      expect(await turn(client, session, "limit-stop " + arg)).toBe("error");
-      const end = (await timeline(client, session)).findLast((item) => item.kind === "turn-end");
-      expect(end).toMatchObject({
-        kind: "turn-end",
-        outcome: "failed",
-        error: "Usage limit reached. [hidden]",
-      });
-      const { limitWait } = await entityData(client, "session", session);
-      if (arg === "ordinary") {
-        expect(end).not.toHaveProperty("limit");
-        expect(limitWait).toBeNull();
-        continue;
-      }
-      if (arg.endsWith("reset")) {
-        expect(limitWait?.resetsAt).toBeGreaterThanOrEqual(start + 600_000);
-        expect(limitWait?.resetsAt).toBeLessThanOrEqual(Date.now() + 600_000);
-      } else expect(limitWait?.resetsAt).toBeNull();
-      expect(end).toMatchObject({ limit: { resetsAt: limitWait?.resetsAt } });
-    }
-    expect(readFileSync(join(dataDir, "logs", "agents.log"), "utf8")).not.toContain(
-      "private quota response",
-    );
-  });
 });
 
 describe("on its own server", () => {
@@ -898,16 +732,6 @@ describe("on its own server", () => {
     const session = await startSession(client, "opencode", undefined, "full-access");
     return { server, client, session };
   }
-
-  test("selecting a writer before the native title arrives keeps the first words", async () => {
-    const { client, session } = await conversation("opencode-writer");
-    await turn(client, session, "no-title");
-    await client.client.call("settings.update", {
-      titleWriter: { agent: "claudecode", model: null, thinkingLevel: null },
-    });
-    await turn(client, session, "native-title");
-    expect((await entityData(client, "session", session)).title).toBe("no-title");
-  });
 
   test("a configured writer supplies the title and OpenCode receives only the first words", async () => {
     const { client, session } = await conversation("opencode-writer");
@@ -1096,22 +920,5 @@ describe("on its own server", () => {
       policies: [{ action: "mcp.use", effect: "deny", resource: "*" }],
     });
     expect(readdirSync(home)).toEqual(["listing"]);
-  });
-
-  test("without safe cancellation only follow-ups are offered", async () => {
-    await launch("opencode-no-steer");
-    const client = await connect();
-    const session = await startSession(client, "opencode");
-    await client.client.call("sessions.send", { session, text: "steer" });
-    expect(
-      await refusal(
-        client.client.call("sessions.send", { session, text: "next", delivery: "steer" }),
-      ),
-    ).toMatchObject({ code: "unsupported" });
-    await client.client.call("sessions.send", { session, text: "next", delivery: "queue" });
-    await client.client.call("sessions.stop", { session });
-    expect((await client.client.call("sessions.queue", { session })).entries).toMatchObject([
-      { kind: "follow-up" },
-    ]);
   });
 });

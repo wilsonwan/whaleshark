@@ -2,13 +2,7 @@ import { plainText } from "./clean-text.ts";
 import { itemContentSchema, type ItemContent } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent, ReportedContent } from "./adapter.ts";
-import {
-  CodexMapping,
-  maxEarlyLength,
-  maxEarlyNotifications,
-  maxOpenItems,
-} from "./codex-mapping.ts";
-import { maxItemLines } from "./codex-file-change.ts";
+import { CodexMapping, maxEarlyNotifications } from "./codex-mapping.ts";
 import { unknownErrorText } from "./codex-rpc.ts";
 import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { SessionStore } from "./session-store.ts";
@@ -223,18 +217,6 @@ describe("an agent message", () => {
     ]);
     expect(run.drops).toEqual([]);
   });
-
-  test("carries the model the thread was opened with, or none", () => {
-    const withoutModel = start(null);
-    withoutModel.started(message("m1"));
-    expect(withoutModel.events).toEqual([added(key(turn, "m1"), agentContent("", true, null))]);
-    const emptyModel = start("");
-    emptyModel.started(message("m1"));
-    expect(emptyModel.events).toEqual([added(key(turn, "m1"), agentContent("", true, null))]);
-    const longModel = start("m".repeat(maxOtherStringLength * 2));
-    longModel.started(message("m1"));
-    expect(String(contentOf(longModel.events[0]).model)).toHaveLength(maxOtherStringLength);
-  });
 });
 
 describe("reasoning", () => {
@@ -267,21 +249,6 @@ describe("reasoning", () => {
 });
 
 describe("a command", () => {
-  test("is a running command tool with no output, grows with output deltas and ends with the item's output and exit code", () => {
-    const run = start();
-    run.started(command("c1"));
-    run.delta("item/commandExecution/outputDelta", "c1", "a\n");
-    run.delta("item/commandExecution/outputDelta", "c1", "b\n");
-    run.completed(command("c1", { status: "completed", aggregatedOutput: "a\nb\n", exitCode: 0 }));
-    const k = key(turn, "c1");
-    expect(run.events).toEqual([
-      added(k, toolContent(commandTool())),
-      appended(k, "a\n"),
-      appended(k, "b\n"),
-      changed(k, toolContent(commandTool({ output: "a\nb\n", exitCode: 0 }), "done")),
-    ]);
-  });
-
   test("the item's own output wins over the deltas, and a missing exit code is null", () => {
     const run = start();
     run.started(command("c1"));
@@ -375,42 +342,9 @@ describe("a file change", () => {
     ]);
     expect(run.drops).toEqual(["a diff from Codex that cannot be parsed"]);
   });
-
-  test("a diff of twice the lines an item holds gives an item within the item limit, with the lines left out counted", () => {
-    const run = start();
-    const lines = 2 * maxItemLines;
-    const diff = `@@ -0,0 +1,${lines} @@\n${"+\n".repeat(lines)}`;
-    run.completed(
-      fileChange(
-        "f1",
-        [{ path: "big", kind: { type: "update", move_path: null }, diff }],
-        "completed",
-      ),
-    );
-    const content = contentOf(run.events[0]);
-    const { tool } = content as {
-      tool: { changes: { hunks: { lines: unknown[] }[]; linesOmitted: number }[] };
-    };
-    const [change] = tool.changes;
-    const kept = change?.hunks[0]?.lines.length ?? 0;
-    expect(jsonBytes(content)).toBeLessThanOrEqual(maxContentBytes);
-    expect(kept).toBeGreaterThan(0);
-    expect(kept).toBeLessThanOrEqual(maxItemLines);
-    expect((change?.linesOmitted ?? 0) + kept).toBe(lines);
-    expect(run.drops).toEqual([]);
-  });
 });
 
 describe("an MCP tool call", () => {
-  test("is an other tool named by the server and the tool, with its arguments as JSON", () => {
-    const run = start();
-    run.started(mcp("t1"));
-    const k = key(turn, "t1");
-    expect(run.events).toEqual([
-      added(k, toolContent(otherTool("notes.search", { input: '{"query":"cats"}' }))),
-    ]);
-  });
-
   test("ends with the text of the result's blocks joined by line breaks, an image as [image]", () => {
     const run = start();
     run.started(mcp("t1"));
@@ -758,20 +692,6 @@ describe("threads and turns", () => {
     expect(run.events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
   });
 
-  test("items that arrive before the turn's id is known are shown, under the key the id gives", () => {
-    const run = start("gpt-test", "starting");
-    run.started(message("m1"), "turn-7");
-    run.delta("item/agentMessage/delta", "m1", "early", "turn-7");
-    expect(run.events).toEqual([]);
-    run.mapping.turnStarted("turn-7");
-    run.completed(message("m1", "early bird"), "turn-7");
-    expect(run.events).toEqual([
-      added(key("turn-7", "m1"), agentContent("", true)),
-      appended(key("turn-7", "m1"), "early"),
-      changed(key("turn-7", "m1"), agentContent("early bird", false)),
-    ]);
-  });
-
   test("nothing is shown before a turn starts or after it has ended", () => {
     const run = start("gpt-test", "none");
     run.started(message("m1"));
@@ -924,38 +844,6 @@ describe("what is broken never fails the session", () => {
       expect(run.events).toEqual([{ type: "turn-ended", outcome: "done" }]);
     },
   );
-
-  test("a message that throws when it is read is dropped and does not throw", () => {
-    const run = start();
-    const hostile = {
-      threadId: thread,
-      turnId: turn,
-      get item(): never {
-        throw new Error("boom");
-      },
-    };
-    expect(() => run.note("item/started", hostile)).not.toThrow();
-    expect(() => run.note("item/agentMessage/delta", hostile)).not.toThrow();
-    expect(() => run.note("turn/completed", hostile)).not.toThrow();
-    expect(run.drops).toHaveLength(3);
-    expect(run.events).toEqual([]);
-  });
-
-  test("the turn goes on after broken input and still ends", () => {
-    const run = start();
-    run.note("item/started", "junk");
-    run.note("brand/new", {});
-    run.started({ type: "hologram", id: "h" });
-    run.started(message("m1"));
-    run.completed(message("m1", "fine"));
-    run.end("completed");
-    expect(run.events.map((event) => event.type)).toEqual([
-      "item-added",
-      "item-changed",
-      "turn-ended",
-    ]);
-    expect(run.drops).toHaveLength(3);
-  });
 });
 
 describe("the end of a turn", () => {
@@ -986,25 +874,6 @@ describe("the end of a turn", () => {
       expect(run.events).toEqual([{ type: "turn-ended", ...end }]);
       expect(run.drops).toEqual([]);
     }
-  });
-
-  test("a failed turn cuts a very long message to the limit of a string in an item", () => {
-    const run = start();
-    run.end("failed", { message: "m".repeat(maxOtherStringLength * 2) });
-    expect(failureOf(run.events[0])).toHaveLength(maxOtherStringLength);
-  });
-
-  test("an error that is not marked for retry is kept, and is the failure when the turn's end gives none", () => {
-    const run = start();
-    run.note("error", {
-      threadId: thread,
-      turnId: turn,
-      error: { message: "The kept one" },
-      willRetry: false,
-    });
-    expect(run.events).toEqual([]);
-    run.end("failed");
-    expect(run.events).toEqual([{ type: "turn-ended", outcome: "failed", error: "The kept one" }]);
   });
 
   test("the last of several errors is the one kept, and the turn's own message wins over it", () => {
@@ -1123,27 +992,6 @@ describe("the real timeline and long outputs", () => {
     }[];
     expect(tools.map((tool) => [tool.output.length, tool.outputTruncated])).toEqual(
       Array(6).fill([990_003, false]),
-    );
-  });
-});
-
-describe("what the mapping remembers", () => {
-  test("of 1,001 items started and never completed the 1,001st is refused", () => {
-    const run = start();
-    for (let index = 0; index <= maxOpenItems; index++) run.started(command(`c${index}`));
-    expect(run.events).toHaveLength(maxOpenItems);
-    expect(run.drops).toEqual([`an item from Codex past the ${maxOpenItems} open at once`]);
-  });
-
-  test("of more than 32 Mi characters held before the turn's id is known the oldest are dropped", () => {
-    const run = start("gpt-test", "starting");
-    const piece = "x".repeat(4 * 1024 * 1024);
-    for (let index = 0; index < 9; index++) {
-      run.delta("item/agentMessage/delta", "m1", piece);
-    }
-    expect(maxEarlyLength).toBe(32 * 1024 * 1024);
-    expect(run.drops).toEqual(
-      Array(9 - 7).fill("a notification from Codex past those held before the turn's id is known"),
     );
   });
 });

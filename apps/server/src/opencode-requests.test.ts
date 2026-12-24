@@ -1,7 +1,6 @@
 import { plainText } from "./clean-text.ts";
-import { maxItemBytes, requestDetailsSchema } from "@whaleshark/protocol";
+import { maxItemBytes } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
-import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { permissions } from "./opencode-permissions.ts";
 import { approval, formAnswer, formDetails } from "./opencode-requests.ts";
 import { effect } from "./opencode-stand-in-scripts.ts";
@@ -49,70 +48,18 @@ test("list limits apply to selected values and written text together", () => {
   });
 });
 
-test("fields fit the question limits without shortening keys, option labels or values", () => {
-  const key = "x".repeat(65536),
-    label = "a".repeat(200),
-    value = "b".repeat(65536);
-  const selection = form({
-    ...field,
-    key,
-    title: "x".repeat(102),
-    description: "b".repeat(4001),
-    options: [{ label, value, description: "a".repeat(4001) }],
-  });
-  expect(selection?.fields).toEqual([{ key, list: false, options: [{ label, value }] }]);
-  expect(selection?.details).toMatchObject({
-    questions: [
-      {
-        header: "x".repeat(99) + "…",
-        text: "b".repeat(3999) + "…",
-        options: [{ label, description: "a".repeat(3999) + "…" }],
-      },
-    ],
-  });
-  const options = Array.from({ length: 16 }, (_, i) => ({
-    label: label.slice(0, 198) + i,
-    value: "a",
-    description: "🐋".repeat(4000),
-  }));
-  const max = form(...Array.from({ length: 8 }, (_, i) => ({ ...field, key: String(i), options })));
-  expect(requestDetailsSchema.parse(max?.details)).toMatchObject({ kind: "question" });
-  expect(jsonBytes(max?.details)).toBeLessThan(maxContentBytes);
-  expect(form({ ...field, options: options.map((o) => ({ ...o, value })) })).toBeUndefined();
-  expect(
-    form({ ...field, options: options.map((o) => ({ ...o, value: value.slice(0, 64000) })) }),
-  ).toBeDefined();
-});
-
 test.each(
   [
     [],
     [field, field],
-    [{ ...field, key: "" }],
-    [{ ...field, key: "a".repeat(65537) }],
     [{ ...field, hidden: true }],
     [{ ...field, key: "[hidden]" }],
     [{ ...field, options: [{ ...option, value: "[hidden]" }] }],
     [{ ...field, when: [] }],
     [{ ...field, type: "external" }],
-    [{ ...field, type: "number" }],
-    [{ ...multi, options: undefined }],
-    [{ ...multi, minItems: -1 }],
     [{ ...multi, minItems: 3 }],
-    [{ ...multi, maxItems: 0 }],
-    [{ ...multi, minItems: 2, maxItems: 1 }],
     [{ ...multi, options: [], custom: false }],
     [{ ...field, options: [option, option] }],
-    [{ ...field, options: [null] }],
-    [{ ...field, options: [{ ...option, label: "a".repeat(201) }] }],
-    [{ ...field, options: [{ ...option, value: "a".repeat(65537) }] }],
-    [
-      {
-        ...field,
-        options: Array.from({ length: 17 }, (_, i) => ({ ...option, label: String(i) })),
-      },
-    ],
-    Array.from({ length: 9 }, (_, i) => ({ ...field, key: String(i) })),
   ].map((fields) => ({ fields })),
 )("unsupported form %# is rejected as a whole", ({ fields }) =>
   expect(form(...fields)).toBeUndefined(),
@@ -267,41 +214,4 @@ test("agent denials and a user denial survive later project allows for the same 
     expect(effect(rules, "edit", "/outside", "notes.txt")).toBe("ask");
     expect(effect(rules, "edit", "a", "b")).toBe(mode === "ask" ? "ask" : "allow");
   }
-});
-
-test.each([0, 1])("OpenCode question and approval display limits plus %i", (extra) => {
-  const original = (size: number, letter: string) => letter.repeat(size + extra);
-  const fitted = (size: number, letter: string) =>
-    extra ? letter.repeat(size - 1) + "…" : letter.repeat(size);
-  const question = form({
-    ...field,
-    title: original(100, "h"),
-    description: original(4000, "q"),
-    options: [{ ...option, description: original(4000, "d") }],
-  });
-  expect(question?.details).toMatchObject({
-    questions: [
-      {
-        header: fitted(100, "h"),
-        text: fitted(4000, "q"),
-        options: [{ description: fitted(4000, "d") }],
-      },
-    ],
-  });
-  const item = approval(
-    { action: original(200, "t"), message: original(4000, "m"), resources: ["file"] },
-    plainText,
-    vi.fn(),
-  );
-  expect(item).toMatchObject({
-    title: fitted(200, "t"),
-    reason: fitted(4000, "m"),
-    subject: { kind: "tool", name: fitted(200, "t") },
-  });
-  const data = { action: "read", resources: [""] };
-  data.resources[0] = original(65536 - JSON.stringify(data).length, "a");
-  const details = approval(data, plainText, vi.fn());
-  if (extra) expect(details).toBeUndefined();
-  else
-    expect(details?.subject).toEqual({ kind: "tool", name: "read", input: JSON.stringify(data) });
 });

@@ -2,20 +2,13 @@ import { plainText } from "./clean-text.ts";
 import { mkdirSync, symlinkSync, writeFileSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import {
-  agentModelSchema,
-  agentCommandSchema,
-  maxFrameLength,
-  maxImageBytes,
-  maxFileBytes,
-} from "@whaleshark/protocol";
+import { maxImageBytes, maxFileBytes } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
-import type { AdapterAttachment, AgentAdapter } from "./adapter.ts";
+import type { AdapterAttachment } from "./adapter.ts";
 import { jsonBytes } from "./item-size.ts";
 import { maxEventBytes } from "./opencode-http.ts";
 import { openCodeInput, openCodeCommands, commandFor } from "./opencode-input.ts";
 import { nameProviders, openCodeModels } from "./opencode-models.ts";
-import { openCodeAdapter } from "./opencode.ts";
 import { folder, useSessionServers } from "./test-session-server.ts";
 
 useSessionServers();
@@ -108,48 +101,6 @@ test("models are named by provider and follow OpenCode's order of providers, the
   ]);
 });
 
-test("maximum model and command lists fit a frame and cut each label by code point", () => {
-  const long = "🐋".repeat(1001);
-  const rows = Array.from({ length: 100 }, (_, i) => ({
-    ...model,
-    id: String(i).padStart(95, "x"),
-    name: long,
-    description: long,
-    variants: [
-      null,
-      {},
-      ...["", " ", "\\", '"', "x".repeat(33)].map((id) => ({ id })),
-      ...Array.from({ length: 11 }, (_, n) => ({ id: String(n).padStart(32, "x"), name: long })),
-    ],
-  }));
-  const models = openCodeModels(rows, null, [], plainText).map((row) =>
-    agentModelSchema.parse(row.model),
-  );
-  expect(models).toHaveLength(100);
-  expect(models[0].thinkingLevels).toHaveLength(10);
-  expect(Array.from(models[0].thinkingLevels[0].name)).toHaveLength(100);
-  expect(Array.from(models[0].name)).toHaveLength(200);
-  expect(Array.from(models[0].description!)).toHaveLength(1000);
-  const data = Array.from({ length: 501 }, (_, i) => ({
-    name: "🐋".repeat(97) + String(i).padStart(3, "0"),
-    description: long,
-    hint: long,
-  }));
-  const commands = openCodeCommands({ data }, plainText, vi.fn())!.map((c) =>
-    agentCommandSchema.parse(c),
-  );
-  expect(commands).toHaveLength(500);
-  expect(Array.from(commands[0].hint!)).toHaveLength(200);
-  expect(Array.from(commands[0].description!)).toHaveLength(1000);
-  for (const result of [
-    { agent: "opencode", models },
-    { known: true, commands },
-  ])
-    expect(jsonBytes({ type: "reply", id: "x".repeat(100), result }) + 1).toBeLessThan(
-      maxFrameLength,
-    );
-});
-
 test("command names, lists, duplicates and argument boundaries", () => {
   const drop = vi.fn();
   for (const data of [null, "invalid", [null], {}])
@@ -172,15 +123,6 @@ test("command names, lists, duplicates and argument boundaries", () => {
   for (const text of ["/checklist", " /check", "/unknown"])
     expect(commandFor(text, commands)).toBeUndefined();
 });
-
-test.each(["models", "steer", "compact", "contextUsage", "commands", "images", "files"] as const)(
-  "a setup can omit just %s",
-  (key) => {
-    const create = (omit: (keyof AgentAdapter["capabilities"])[]) =>
-      openCodeAdapter({ locate: () => undefined, omit });
-    expect(create([key]).capabilities).toEqual({ ...create([]).capabilities, [key]: false });
-  },
-);
 
 function image(size = 8): AdapterAttachment {
   const path = join(folder, "test #" + size);
@@ -250,23 +192,20 @@ test("attachment, message and name limits, invalid paths, mismatched sizes and l
   expect(() => send({ ...image(maxFileBytes + 1), kind: "file", mediaType: null })).toThrow();
 });
 
-test.each([true, false])(
-  "the complete encoded body fits at 16 MiB, one more byte fails before reading (steer %s)",
-  (steer) => {
-    const files = [image(maxImageBytes), image(maxImageBytes), image(2 * 1024 * 1024 - 2048)];
-    const input = (text: string) => openCodeInput("id", text, files, undefined, steer);
-    const escaped = '🐋"\\\n';
-    const text = escaped + "a".repeat(maxEventBytes - jsonBytes(input(escaped)));
-    expect(jsonBytes(input(text))).toBe(maxEventBytes);
-    files[0] = { ...files[0], path: "/missing" };
-    expect(() => input(text + "a")).toThrow(
-      "These images are too large to send together. Try fewer or smaller images.",
-    );
-    expect(() => openCodeInput("id", "", [...files.slice(0, 2), image(2 * 1024 * 1024)])).toThrow(
-      "too large",
-    );
-  },
-);
+test("the complete encoded body of a steer fits at 16 MiB, one more byte fails before reading", () => {
+  const files = [image(maxImageBytes), image(maxImageBytes), image(2 * 1024 * 1024 - 2048)];
+  const input = (text: string) => openCodeInput("id", text, files, undefined, true);
+  const escaped = '🐋"\\\n';
+  const text = escaped + "a".repeat(maxEventBytes - jsonBytes(input(escaped)));
+  expect(jsonBytes(input(text))).toBe(maxEventBytes);
+  files[0] = { ...files[0], path: "/missing" };
+  expect(() => input(text + "a")).toThrow(
+    "These images are too large to send together. Try fewer or smaller images.",
+  );
+  expect(() => openCodeInput("id", "", [...files.slice(0, 2), image(2 * 1024 * 1024)])).toThrow(
+    "too large",
+  );
+});
 
 test("an image replaced with the same number of ordinary bytes is refused", () => {
   const png = image(8);

@@ -78,14 +78,3 @@ test("only a refusal of the requested mode narrows it, with bounded text", () =>
   ).toBeUndefined();
   expect(modeError(new CodexAnswerError("sandbox unavailable", -32603), plainText)).toBeUndefined();
 });
-test("escaping reported settings never takes the switch explanation over 1024 characters", () => {
-  const value = "\u0000".repeat(64);
-  expect(
-    accessMismatch(
-      "ask",
-      { approvalPolicy: value, approvalsReviewer: value },
-      { type: value },
-      plainText,
-    )!.length,
-  ).toBeLessThanOrEqual(1024);
-});

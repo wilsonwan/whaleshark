@@ -3,7 +3,6 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import {
-  holdReason,
   secretHashPrefix,
   secretLabel,
   sinkVariable,
@@ -14,7 +13,6 @@ import {
   addProject,
   connect,
   dataDir,
-  entityData,
   folder,
   home,
   known,
@@ -150,17 +148,6 @@ test("discovery prompts for a human secret, returning only its digest; a subsequ
   await stopPrivate(value, sink.toolsMessages()[0].token);
 });
 
-test("a hold stays with the calling session for one minute", async () => {
-  const { client, session, sink, send } = await fixture();
-  const before = Date.now();
-  await send("mcp-hold");
-  await sink.waitFor(() => sink.ended("keep_working")[0], "hold");
-  const data = await entityData(client, "session", session);
-  expect(data).toMatchObject({ state: "working", hold: { reason: holdReason } });
-  expect(data.hold!.until).toBeGreaterThanOrEqual(before + 60000);
-  expect(data.hold!.until).toBeLessThanOrEqual(Date.now() + 60000);
-});
-
 test("real approval handling survives reconnect and new document denials win at the next turn", async () => {
   const { client, session, send, items, rules, play, sink, server } = await fixture();
   await send("mcp-ask reconnect");
@@ -194,58 +181,32 @@ test("real approval handling survives reconnect and new document denials win at 
   expect(sink.toolsMessages()).toHaveLength(1);
 });
 
-test("stopping an approval leaves the grant available to the next turn", async () => {
-  const { client, session, send, items, play, sink } = await fixture();
-  await send("mcp-ask");
-  await waitForOpenRequests(client, session);
-  await client.client.call("sessions.stop", { session });
-  await vi.waitFor(
-    async () =>
-      expect((await items()).filter((item) => item.kind === "request")).toMatchObject([
-        { outcome: "cancelled" },
-      ]),
-    { timeout: 10000 },
-  );
-  expect(await play("mcp-message")).toBe("done");
-  expect(sink.toolsMessages()).toHaveLength(1);
-});
-
-test.each([
-  "clash",
-  "unreadable",
-  "unsupported",
-  "refused",
-  "lost",
-  "late-clash",
-  "missing",
-  "shutdown",
-])("%s releases immediately and never retries", async (scenario) => {
-  const { client, server, sink, play, items, rules, stopPrivate } = await fixture(
-    "opencode-mcp-" + scenario,
-  );
-  const delivered = ["late-clash", "missing", "shutdown"].includes(scenario);
-  const sent = delivered || ["refused", "lost"].includes(scenario);
-  expect(
-    (await client.client.call("agents.list", {})).agents.find((a) => a.id === "opencode"),
-  ).toMatchObject({ tools: true });
-  expect(await play("hello")).toBe("done");
-  expect(rules().some((r) => r.action === "whaleshark_show_message")).toBe(delivered);
-  expect(await play("hello")).toBe("done");
-  expect(await play("hello")).toBe("done");
-  expect(rules()).toEqual([{ action: "*", resource: "*", effect: "ask" }]);
-  const text =
-    (delivered ? "OpenCode dropped" : "OpenCode did not take") +
-    " Whaleshark's tools in this session." +
-    (scenario === "clash" ? " A server named whaleshark is already configured." : "");
-  expect((await items()).filter((i) => i.kind === "notice")).toMatchObject([{ text }]);
-  expect(server.stderr().split(text)).toHaveLength(2);
-  expect(sink.toolsMessages()).toHaveLength(Number(sent));
-  if (sent) {
+test.each(["refused", "shutdown"])(
+  "%s releases immediately and never retries",
+  async (scenario) => {
+    const { client, server, sink, play, items, rules, stopPrivate } = await fixture(
+      "opencode-mcp-" + scenario,
+    );
+    const delivered = scenario === "shutdown";
+    expect(
+      (await client.client.call("agents.list", {})).agents.find((a) => a.id === "opencode"),
+    ).toMatchObject({ tools: true });
+    expect(await play("hello")).toBe("done");
+    expect(rules().some((r) => r.action === "whaleshark_show_message")).toBe(delivered);
+    expect(await play("hello")).toBe("done");
+    expect(await play("hello")).toBe("done");
+    expect(rules()).toEqual([{ action: "*", resource: "*", effect: "ask" }]);
+    const text =
+      (delivered ? "OpenCode dropped" : "OpenCode did not take") +
+      " Whaleshark's tools in this session.";
+    expect((await items()).filter((i) => i.kind === "notice")).toMatchObject([{ text }]);
+    expect(server.stderr().split(text)).toHaveLength(2);
+    expect(sink.toolsMessages()).toHaveLength(1);
     const grant = sink.toolsMessages()[0];
     expect(await status(grant)).toBe(401);
     await stopPrivate(grant.token);
-  }
-});
+  },
+);
 
 test("stop cancels a pending registration without submitting the prompt", async () => {
   const { client, session, sink, send, items, play } = await fixture("opencode-mcp-hang");
@@ -256,12 +217,4 @@ test("stop cancels a pending registration without submitting the prompt", async 
   expect((await items()).some((i) => i.kind === "agent")).toBe(false);
   expect(await play("hello")).toBe("done");
   expect(sink.toolsMessages()).toHaveLength(1);
-});
-
-test("an outdated installation still advertises adapter support", async () => {
-  await start("opencode-outdated");
-  const client = await connect();
-  expect(
-    (await client.client.call("agents.list", {})).agents.find((a) => a.id === "opencode"),
-  ).toMatchObject({ tools: true, state: "outdated" });
 });

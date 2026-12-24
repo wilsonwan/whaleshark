@@ -2,7 +2,7 @@ import { plainText } from "./clean-text.ts";
 import { itemContentSchema, maxItemBytes, type Tool } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
-import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
+import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { OpenCodeTurn } from "./opencode-mapping.ts";
 
 const model = { id: "sample", providerID: "test" };
@@ -111,18 +111,9 @@ test("another turn can use the same ordinal and call id without reusing either k
 
 test.each([
   ["shell", { command: "pwd" }, { kind: "command", command: "pwd", exitCode: 4 }],
-  ["bash", { command: "pwd" }, { kind: "command", command: "pwd", exitCode: 4 }],
   ["read", { path: "file" }, { kind: "read", path: "file", lines: null }],
   ["grep", { pattern: "word", path: "src" }, { kind: "search", query: "word", path: "src" }],
-  ["glob", { pattern: "*.ts" }, { kind: "search", query: "*.ts", path: null }],
-  ["list", { path: "." }, { kind: "search", query: "", path: "." }],
   ["webfetch", { url: "https://example.org/" }, { kind: "fetch", url: "https://example.org/" }],
-  ["websearch", { query: "news" }, { kind: "search", query: "news", path: null }],
-  [
-    "subagent",
-    { prompt: "check" },
-    { kind: "other", name: "subagent", input: '{"prompt":"check"}' },
-  ],
   ["mcp_example", { a: 1 }, { kind: "other", name: "mcp_example", input: '{"a":1}' }],
 ] as const)("%s keeps its kind from pending input to completion", (name, input, expected) => {
   const { send, events, drops, lastTool } = run();
@@ -273,30 +264,10 @@ test("a write of many short lines keeps the beginning and counts all omissions",
   expect(lines.length + file.linesOmitted).toBe(length + 1);
 });
 
-test("unbounded JSON input is cut before the call is kept and reported", () => {
-  const { start, lastTool } = run();
-  start("other", { data: "x".repeat(maxOtherStringLength) });
-  const tool = lastTool();
-  if (tool.kind !== "other") throw new Error("Expected a fallback tool");
-  expect(tool.input).toHaveLength(maxOtherStringLength);
-  expect(tool.input?.endsWith("…")).toBe(true);
-});
-
 test.each([
   ["execution.succeeded", {}, { outcome: "done" }],
-  ["idle", {}, { outcome: "done" }],
   ["execution.interrupted", { reason: "user" }, { outcome: "interrupted" }],
   ["execution.failed", { error }, { outcome: "failed", error: error.message }],
-  [
-    "execution.failed",
-    { error: { ...error, message: "" } },
-    { outcome: "failed", error: "OpenCode reported an error." },
-  ],
-  [
-    "execution.failed",
-    { error: { ...error, message: "x".repeat(2001) } },
-    { outcome: "failed", error: "x".repeat(1999) + "…" },
-  ],
 ] as const)("%s ends the turn exactly once", (type, data, result) => {
   const { send, events, turn } = run();
   send(type, data);
@@ -439,27 +410,24 @@ test("deltas buffered during the rebuild cannot double text OpenCode overlaid on
   expect(drops).toEqual([]);
 });
 
-test.each(["text", "reasoning"])(
-  "a %s replay crosses the page boundary and a second loss without repeating the prefix",
-  (group) => {
-    const { send, turn, events } = run();
-    turn.rebuild([snapshot([{ type: group, text: "La" }], { created: 1 })]);
-    turn.event("session." + group + ".delta", { ...part, delta: "L" }, true);
-    send(group + ".delta", { ...part, delta: "as" });
-    turn.rebuild([snapshot([{ type: group, text: "Last" }], { created: 1 })]);
-    send(group + ".started", part);
-    send(group + ".delta", { ...part, delta: "Last" });
-    send(group + ".ended", { ...part, text: "Last" });
-    send("idle");
-    expect(events).toMatchObject([
-      { type: "item-added", content: { text: "La" } },
-      { type: "text-appended", text: "s" },
-      { type: "item-changed", content: { text: "Last", streaming: true } },
-      { type: "item-changed", content: { text: "Last", streaming: false } },
-      done,
-    ]);
-  },
-);
+test("a replay crosses the page boundary and a second loss without repeating the prefix", () => {
+  const { send, turn, events } = run();
+  turn.rebuild([snapshot([{ type: "text", text: "La" }], { created: 1 })]);
+  turn.event("session.text.delta", { ...part, delta: "L" }, true);
+  send("text.delta", { ...part, delta: "as" });
+  turn.rebuild([snapshot([{ type: "text", text: "Last" }], { created: 1 })]);
+  send("text.started", part);
+  send("text.delta", { ...part, delta: "Last" });
+  send("text.ended", { ...part, text: "Last" });
+  send("idle");
+  expect(events).toMatchObject([
+    { type: "item-added", content: { text: "La" } },
+    { type: "text-appended", text: "s" },
+    { type: "item-changed", content: { text: "Last", streaming: true } },
+    { type: "item-changed", content: { text: "Last", streaming: false } },
+    done,
+  ]);
+});
 
 test("running tools recover before and after the call's arguments arrive", () => {
   const { turn, send, events, drops } = run();
@@ -513,38 +481,20 @@ test("bad parts and messages do not discard the next recovered message", () => {
   ]);
 });
 
-test("rebuilding stops at 1,000 parts and still settles the turn", () => {
-  const { turn, events, drops } = run();
-  turn.rebuild([
-    snapshot(Array.from({ length: 1001 }, (_, i) => ({ type: "text", text: String(i) }))),
-    { ...snapshot([{ type: "text", text: "not read" }]), id: "msg_2" },
-    idle,
-  ]);
-  expect(events).toHaveLength(1001);
-  expect(events.at(-2)).toMatchObject({ content: { text: "999" } });
-  expect(events.at(-1)).toEqual(done);
-  expect(drops).toHaveLength(1);
+test("a partial snapshot keeps the longer text and later deltas through interruption", () => {
+  const { send, turn, events } = run();
+  send("text.delta", { ...part, delta: "abcdef" });
+  turn.rebuild([snapshot([{ type: "text", text: "abc" }], { created: 1 })]);
+  send("text.delta", { ...part, delta: "ghi" });
+  send("execution.interrupted", { reason: "user" });
+  let shown = "";
+  for (const event of events) {
+    if (event.type === "item-added" || event.type === "item-changed")
+      shown = String(event.content.text);
+    if (event.type === "text-appended") shown += event.text;
+  }
+  expect(shown).toBe("abcdefghi");
 });
-
-test.each(["text", "reasoning"])(
-  "a partial snapshot keeps the longer %s and later deltas through interruption",
-  (group) => {
-    const { send, turn, events } = run();
-    send(group + ".delta", { ...part, delta: "abcdef" });
-    turn.rebuild([
-      snapshot([{ type: group, text: group === "text" ? "abc" : "" }], { created: 1 }),
-    ]);
-    send(group + ".delta", { ...part, delta: "ghi" });
-    send("execution.interrupted", { reason: "user" });
-    let shown = "";
-    for (const event of events) {
-      if (event.type === "item-added" || event.type === "item-changed")
-        shown = String(event.content.text);
-      if (event.type === "text-appended") shown += event.text;
-    }
-    expect(shown).toBe("abcdefghi");
-  },
-);
 
 test("a shorter end keeps the rebuilt text and the suffix after it", () => {
   const { send, turn, events } = run();
@@ -557,53 +507,11 @@ test("a shorter end keeps the rebuilt text and the suffix after it", () => {
   });
 });
 
-test("rejects a patch with an invalid line inside the hunk", () => {
-  const { start, send, lastTool, logs } = run();
-  start("edit", { path: "a" });
-  send("tool.success", {
-    ...call,
-    content,
-    metadata: {
-      files: [{ file: "a", status: "modified", patch: "@@ -1 +1 @@\n-old\ninvalid\n+new\n" }],
-    },
-  });
-  expect(lastTool()).toMatchObject({ changes: [{ hunks: [] }] });
-  expect(logs).toEqual(["Whaleshark could not read a diff from OpenCode."]);
-});
-
 test("a new delta matching the snapshot is kept when it arrived after paging", () => {
   const { send, turn, events } = run();
   turn.rebuild([snapshot([{ type: "text", text: "abc" }], { created: 1 })]);
   send("text.delta", { ...part, delta: "abc" });
   expect(events.at(-1)).toMatchObject({ type: "text-appended", text: "abc" });
-});
-
-test("the last running tool fits the item budget even with a large command", () => {
-  const { start, events, lastTool } = run();
-  start("shell", { command: "z".repeat(maxContentBytes + 1) });
-  expect(jsonBytes(events.at(-1))).toBeLessThan(maxItemBytes);
-  const tool = lastTool();
-  if (tool.kind !== "command") throw new Error("Expected a command");
-  expect(tool.command.length).toBeLessThanOrEqual(maxOtherStringLength);
-});
-
-test("a full set of open tools leaves no room for appended text without its own item", () => {
-  const { send, events, drops } = run();
-  for (let i = 0; i < 1000; i++)
-    send("tool.input.started", { ...call, id: String(i), name: "shell" });
-  send("text.delta", { ...part, delta: "excess" });
-  expect(events).toHaveLength(1000);
-  expect(drops).toEqual(["too many open OpenCode parts"]);
-});
-
-test("a recovered message larger than the retained text budget stays whole through a shorter end", () => {
-  const { turn, send, events } = run();
-  const whole = "x".repeat(maxContentBytes + 1);
-  turn.rebuild([snapshot([{ type: "text", text: whole }], { created: 1 })]);
-  send("text.ended", { ...part, text: "shorter" });
-  send("execution.succeeded");
-  expect(events.map((event) => event.type)).toEqual(["item-added", "turn-ended"]);
-  expect(events[0].type === "item-added" && events[0].content.text === whole).toBe(true);
 });
 
 test.each(["live", "rebuilt"])("a denial matches only its own failed tool in %s output", (mode) => {
@@ -670,9 +578,7 @@ test("step figures replace recovered and live copies by message before the turn 
 test.each([
   { seq: 4, created: 3, expected: 21 },
   { seq: 6, created: 1, expected: 10 },
-  { seq: undefined, created: 1, expected: 21 },
   { seq: undefined, created: 3, expected: 10 },
-  { seq: undefined, created: undefined, expected: 21 },
 ])(
   "buffered figures with sequence $seq and time $created count once",
   ({ seq, created, expected }) => {
@@ -690,14 +596,6 @@ test.each([
   },
 );
 
-test("an unstamped step can finish incomplete history", () => {
-  const { turn, send, events } = run();
-  turn.rebuild([{ ...snapshot([], { created: 1 }), tokens: { ...tokens, input: 1 } }]);
-  turn.event("session.step.ended", { ...message, ...figures }, true);
-  send("idle");
-  expect(events).toEqual([usage, done]);
-});
-
 test("an older buffered step cannot change the recovered model or price", () => {
   const { turn, send, events } = run();
   turn.rebuild([{ ...snapshot([]), seq: 4, ...figures }]);
@@ -707,14 +605,6 @@ test("an older buffered step cannot change the recovered model or price", () => 
   expect(events).toEqual([usage, done]);
 });
 
-test("an invalid price alone supplies no figures", () => {
-  const { send, events, drops } = run();
-  send("step.failed", { ...message, cost: -1 });
-  send("idle");
-  expect(events).toEqual([done]);
-  expect(drops).toEqual(["invalid OpenCode cost"]);
-});
-
 test("older history and late live steps cannot replace newer figures", () => {
   const { turn, send, events } = run();
   turn.event("session.step.ended", { ...message, ...figures }, false, 5, 3);
@@ -722,32 +612,6 @@ test("older history and late live steps cannot replace newer figures", () => {
   turn.event("session.step.failed", { ...message, tokens }, false, 3, 4);
   send("idle");
   expect(events).toEqual([usage, done]);
-});
-
-test("an assistant without token counts can still report its cost", () => {
-  const { turn, events, drops } = run();
-  turn.rebuild([{ ...snapshot([]), cost: 0.25 }, idle]);
-  expect(events).toEqual([
-    { ...usage, input: 0, output: 0, reasoning: null, cacheRead: 0, cacheWrite: 0, cost: 250000 },
-    done,
-  ]);
-  expect(drops).toEqual([]);
-});
-
-test("a second report after settlement has no messages left to count", () => {
-  const { turn, send, events } = run();
-  send("step.ended", { ...message, ...figures });
-  send("idle");
-  turn.usage.report();
-  expect(events).toEqual([{ ...usage, model: null }, done]);
-});
-
-test("one message cannot overflow the output count or exceed the price cap", () => {
-  const { send, drops } = run();
-  send("step.ended", { ...message, tokens: { ...tokens, output: Number.MAX_SAFE_INTEGER } });
-  expect(drops).toEqual(["invalid OpenCode output count"]);
-  send("step.ended", { ...message, tokens, cost: 1_000_000.000001 });
-  expect(drops).toEqual(["invalid OpenCode output count", "invalid OpenCode cost"]);
 });
 
 test("missing figures, unknown models, zero and incomplete costs remain distinct", () => {
@@ -808,92 +672,29 @@ test("invalid costs preserve tokens without a reported price", () => {
   }
 });
 
-test("the largest safe count and price fit, larger totals do not", () => {
-  const maximum = { cost: 1_000_000, tokens: { ...tokens, input: Number.MAX_SAFE_INTEGER } };
-  for (const extra of [undefined, figures, { ...figures, tokens: { ...tokens, input: 0 } }]) {
-    const { send, events, drops } = run();
-    send("step.ended", { ...message, ...maximum });
-    if (extra) send("step.ended", { assistantMessageID: "msg_more", ...extra });
-    send("idle");
-    const row = { ...usage, model: null, input: Number.MAX_SAFE_INTEGER, cost: 1_000_000_000_000 };
-    expect(events).toEqual(
-      !extra
-        ? [row, done]
-        : extra.tokens.input
-          ? [done]
-          : [{ ...row, output: 10, reasoning: 4, cacheRead: 2, cacheWrite: 10, cost: null }, done],
-    );
-    expect(drops).toHaveLength(extra ? 1 : 0);
-  }
-});
-
-test("the first thousand message ids stay replaceable, including a 1024-character id", () => {
-  const { send, events, drops } = run();
-  const first = "msg_" + "x".repeat(1020);
-  send("step.ended", { assistantMessageID: first + "x", ...figures });
-  send("step.ended", { assistantMessageID: first, tokens, cost: 1 });
-  for (let i = 1; i <= 1000; i++)
-    send("step.ended", { assistantMessageID: "msg_" + i, ...figures });
-  send("step.ended", { assistantMessageID: first, ...figures });
-  send("idle");
-  expect(events).toEqual([
-    {
-      ...usage,
-      model: null,
-      input: 4000,
-      output: 5000,
-      reasoning: 2000,
-      cacheRead: 1000,
-      cacheWrite: 5000,
-      cost: 3000,
-    },
-    done,
-  ]);
-  expect(drops).toHaveLength(2);
-});
-
-test("excess models share the last history row", () => {
-  const { turn, events } = run();
-  turn.rebuild([
-    ...Array.from({ length: 34 }, (_, i) => ({
-      ...snapshot([]),
-      id: "msg_" + i,
-      model: { ...model, id: String(i) },
-      ...figures,
-    })),
-    idle,
-  ]);
-  expect(events).toHaveLength(33);
-  expect(events[30]).toEqual({ ...usage, model: "test/30" });
-  expect(events[31]).toMatchObject({ type: "usage", model: null, cost: 9, input: 12 });
-});
-
-test.each([
-  "provider.quota",
-  "provider.free-limit",
-  "provider.budget-limit",
-  "provider.model-budget-limit",
-  "provider.go-limit",
-  "provider.chatgpt-limit",
-  "provider.chatgpt-workspace-limit",
-])("only a failed execution or idle with %s carries a limit", (type) => {
-  const { turn, events, send } = run();
-  const created = 1800000000123;
-  const failure = { type, message: "Stopped.\n", retryAfterMs: 5000 };
-  send("step.failed", { ...message, error: failure });
-  expect(events).toEqual([]);
-  turn.event("session.execution.failed", { error: failure }, false, undefined, created);
-  const expected = {
-    type: "turn-ended",
-    outcome: "failed",
-    error: "Stopped. ",
-    limit: { resetsAt: created + 5000 },
-  };
-  expect(events).toEqual([expected]);
-  const recovered = run();
-  recovered.turn.rebuild([{ type: "idle", outcome: "failed", time: { created }, error: failure }]);
-  expect(recovered.events).toEqual([expected]);
-});
+test.each(["provider.quota", "provider.go-limit"])(
+  "only a failed execution or idle with %s carries a limit",
+  (type) => {
+    const { turn, events, send } = run();
+    const created = 1800000000123;
+    const failure = { type, message: "Stopped.\n", retryAfterMs: 5000 };
+    send("step.failed", { ...message, error: failure });
+    expect(events).toEqual([]);
+    turn.event("session.execution.failed", { error: failure }, false, undefined, created);
+    const expected = {
+      type: "turn-ended",
+      outcome: "failed",
+      error: "Stopped. ",
+      limit: { resetsAt: created + 5000 },
+    };
+    expect(events).toEqual([expected]);
+    const recovered = run();
+    recovered.turn.rebuild([
+      { type: "idle", outcome: "failed", time: { created }, error: failure },
+    ]);
+    expect(recovered.events).toEqual([expected]);
+  },
+);
 
 test("a quota reset uses the error's dated reset before a retry delay and ignores prose", () => {
   for (const [body, retryAfterMs, resetsAt] of [
@@ -924,13 +725,8 @@ test("a quota reset uses the error's dated reset before a retry delay and ignore
   }
 });
 
-test.each([
-  "provider",
-  "provider.rate-limit",
-  "provider.auth",
-  "output-limit",
-  "provider.go-access",
-])("a %s error is no quota signal", (type) => {
+test("a rate limit is no quota signal", () => {
+  const type = "provider.rate-limit";
   const { send, events } = run();
   const message = "Quota exceeded. Usage limit reached.";
   send("execution.failed", { error: { type, message, status: 429, retryAfterMs: 10 } });

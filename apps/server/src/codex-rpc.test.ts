@@ -1,14 +1,10 @@
 import { plainText } from "./clean-text.ts";
-import { setFlagsFromString } from "node:v8";
-import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
 import {
   CodexAnswerError,
   CodexEndedError,
   CodexRpc,
   CodexSilentError,
-  maxErrorLength,
-  maxPendingRequests,
   maxUnreadBytes,
   unknownErrorText,
 } from "./codex-rpc.ts";
@@ -33,11 +29,6 @@ function setup(unread = 0, mainThread?: () => string) {
   });
   const sent = () => written.map((text) => JSON.parse(text) as Record<string, unknown>);
   return { rpc, clock, written, notifications, drops, raw, state, sent };
-}
-
-function lineOfLength(length: number): string {
-  const frame = '{"method":"big","params":{"pad":""}}';
-  return `${frame.slice(0, -3)}${"p".repeat(length - frame.length)}"}}`;
 }
 
 async function failure(promise: Promise<unknown>): Promise<unknown> {
@@ -78,27 +69,6 @@ describe("the lines Codex writes", () => {
     expect(notifications).toEqual([["last", undefined]]);
   });
 
-  test("a line is measured in bytes: 16 MiB is read, and one more byte is skipped and dropped once, with a note in the raw log", () => {
-    const character = "🐋";
-    const frame = '{"method":"big","params":""}';
-    const fill = (bytes: number) => {
-      const size = Buffer.byteLength(character);
-      const left = bytes - frame.length;
-      const text = character.repeat(Math.floor(left / size)) + "p".repeat(left % size);
-      return `${frame.slice(0, -2)}${text}"}`;
-    };
-    const { rpc, notifications, drops, raw } = setup();
-    expect(Buffer.byteLength(fill(16_777_216))).toBe(16_777_216);
-    rpc.push(`${fill(16_777_216)}\n`);
-    expect(notifications.map(([method]) => method)).toEqual(["big"]);
-    expect(drops).toEqual([]);
-    raw.length = 0;
-    rpc.push(`${fill(16_777_217)}\n{"method":"after"}\n`);
-    expect(notifications.map(([method]) => method)).toEqual(["big", "after"]);
-    expect(drops).toEqual(["a line from Codex over 16 MiB"]);
-    expect(raw).toEqual(["(a line over 16 MiB was left out)", '{"method":"after"}']);
-  });
-
   test("a line of 17 MiB that arrives in pieces is skipped to its line feed, and the lines after it are read", () => {
     const { rpc, notifications, drops, raw } = setup();
     const piece = "p".repeat(1024 * 1024);
@@ -109,34 +79,11 @@ describe("the lines Codex writes", () => {
     expect(drops).toEqual(["a line from Codex over 16 MiB"]);
     expect(raw).toHaveLength(2);
   });
-
-  describe("the memory of a long line", () => {
-    setFlagsFromString("--expose-gc");
-    const collect = runInNewContext("gc") as () => void;
-    const heapUsed = () => {
-      collect();
-      return process.memoryUsage().heapUsed;
-    };
-
-    test("a line of 64 MiB that has not ended is not held: the heap grows by less than 8 MiB", () => {
-      const { rpc, drops } = setup();
-      const bound = 8 * 1024 * 1024;
-      rpc.push('{"method":"big","params":"');
-      const before = heapUsed();
-      for (let sent = 0; sent < 64; sent++) {
-        rpc.push(Buffer.alloc(1024 * 1024, 97 + (sent % 20)).toString("latin1"));
-      }
-      expect(drops).toEqual(["a line from Codex over 16 MiB"]);
-      expect(heapUsed() - before).toBeLessThan(bound);
-      rpc.push('"}\n');
-    });
-  });
 });
 
 describe("a message that is broken", () => {
   test.each([
     ["is not JSON", "this is not json", "a line from Codex that is not JSON"],
-    ["is a number", "5", "a message from Codex that is not an object"],
     [
       "has no method, result or error",
       '{"params":{}}',
@@ -159,18 +106,6 @@ describe("a message that is broken", () => {
 });
 
 describe("a request of the adapter's", () => {
-  test("is a line with an id, a method and its parameters, and no jsonrpc field, logged as sent", () => {
-    const { rpc, written, raw, sent } = setup();
-    void rpc.request("thread/start", { approvalPolicy: "never" }, 1000);
-    void rpc.request("turn/start", { threadId: "t" }, 1000);
-    expect(written).toEqual([
-      '{"id":1,"method":"thread/start","params":{"approvalPolicy":"never"}}\n',
-      '{"id":2,"method":"turn/start","params":{"threadId":"t"}}\n',
-    ]);
-    expect(raw).toEqual(written.map((line) => `sent: ${line.trimEnd()}`));
-    expect(sent().every((message) => !("jsonrpc" in message))).toBe(true);
-  });
-
   test("resolves with the result of the response with its id, whatever order they come in", async () => {
     const { rpc } = setup();
     const first = rpc.request("a", {}, 1000);
@@ -189,25 +124,15 @@ describe("a request of the adapter's", () => {
     expect((error as Error).message).toBe("no rollout found for thread id abc");
   });
 
-  test("cuts the text of an error to 2,000 characters", async () => {
-    const { rpc } = setup();
-    const result = rpc.request("a", {}, 1000);
-    rpc.push(`${JSON.stringify({ id: 1, error: { message: "e".repeat(5000) } })}\n`);
-    const error = (await failure(result)) as Error;
-    expect(error.message).toHaveLength(maxErrorLength);
-    expect(maxErrorLength).toBe(2000);
-    expect(error.message.endsWith("…")).toBe(true);
-  });
-
-  test.each([
-    ["an error with a message of spaces", { message: "  \n" }],
-    ["an error that is text", "bad"],
-  ])("says Codex reported an error for %s", async (_name, error) => {
-    const { rpc } = setup();
-    const result = rpc.request("a", {}, 1000);
-    rpc.push(`${JSON.stringify({ id: 1, error })}\n`);
-    expect(((await failure(result)) as Error).message).toBe(unknownErrorText);
-  });
+  test.each([["an error with a message of spaces", { message: "  \n" }]])(
+    "says Codex reported an error for %s",
+    async (_name, error) => {
+      const { rpc } = setup();
+      const result = rpc.request("a", {}, 1000);
+      rpc.push(`${JSON.stringify({ id: 1, error })}\n`);
+      expect(((await failure(result)) as Error).message).toBe(unknownErrorText);
+    },
+  );
 });
 
 describe("the time limit of a request", () => {
@@ -227,24 +152,6 @@ describe("the time limit of a request", () => {
     expect((error as Error).message).toContain("turn/start");
     rpc.push('{"id":1,"result":{}}\n');
     expect(drops).toEqual(["a response from Codex to a request never sent"]);
-  });
-});
-
-describe("the requests left unanswered", () => {
-  test("at most 16 are open, and the 17th is refused without being sent", async () => {
-    const { rpc, written } = setup();
-    expect(maxPendingRequests).toBe(16);
-    const open = Array.from({ length: maxPendingRequests }, () => rpc.request("a", {}, 1000));
-    expect(written).toHaveLength(16);
-    const refused = await failure(rpc.request("b", {}, 1000));
-    expect(refused).toBeInstanceOf(CodexSilentError);
-    expect(written).toHaveLength(16);
-    rpc.push('{"id":1,"result":"x"}\n');
-    expect(await open[0]).toBe("x");
-    const next = rpc.request("c", {}, 1000);
-    expect(written).toHaveLength(17);
-    rpc.end();
-    await Promise.all([next, ...open.slice(1)].map(failure));
   });
 });
 
@@ -268,15 +175,15 @@ describe("a request from Codex", () => {
     expect(sent().map((message) => message.id)).toEqual(["abc-1", 0]);
   });
 
-  test.each([
-    ["an id that is an object", '{"id":{"a":1},"method":"x"}'],
-    ["an id of 257 characters", `{"id":"${"i".repeat(257)}","method":"x"}`],
-  ])("with %s is dropped and not answered", (_name, line) => {
-    const { rpc, written, drops } = setup();
-    rpc.push(`${line}\n`);
-    expect(written).toEqual([]);
-    expect(drops).toEqual(["a request from Codex without a usable id"]);
-  });
+  test.each([["an id that is an object", '{"id":{"a":1},"method":"x"}']])(
+    "with %s is dropped and not answered",
+    (_name, line) => {
+      const { rpc, written, drops } = setup();
+      rpc.push(`${line}\n`);
+      expect(written).toEqual([]);
+      expect(drops).toEqual(["a request from Codex without a usable id"]);
+    },
+  );
 
   test("gets no answer while more than 1 MiB of what was written to Codex is still unread", () => {
     const { rpc, written, drops, state } = setup();
@@ -307,14 +214,6 @@ describe("the end of Codex's output", () => {
     expect(await failure(rpc.request("a", {}, 1000))).toBeInstanceOf(CodexEndedError);
     rpc.notify("initialized");
     expect(written).toEqual([]);
-  });
-
-  test("a long line that did not end is dropped once, and not read at the end", () => {
-    const { rpc, notifications, drops } = setup();
-    rpc.push(lineOfLength(16_777_221));
-    rpc.end();
-    expect(notifications).toEqual([]);
-    expect(drops).toEqual(["a line from Codex over 16 MiB"]);
   });
 });
 

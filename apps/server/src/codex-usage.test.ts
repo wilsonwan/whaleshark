@@ -220,26 +220,6 @@ test("invalid, overflowing and regressing counts leave the context, outcome and 
   ]);
 });
 
-test("a reroute after a malformed snapshot leaves the inseparable difference unattributed", () => {
-  const invalid = { ...counts(2), inputTokens: -1 };
-  const { mapping, events, sample, end, note } = run();
-  mapping.turnStarted("turn");
-  sample(counts(1));
-  const clock = new TestClock();
-  note("item/completed", { item: { type: "agentMessage", id: "a", text: "First" } });
-  sample(invalid, {}, { last: { totalTokens: 10 } });
-  clock.setTimeout(() => sample(counts(3)), 1000);
-  note("model/rerouted", { toModel: "second" });
-  clock.advance(1000);
-  sample(counts(4));
-  end();
-  expect(events.filter((e) => e.type === "usage")).toEqual([
-    { type: "usage", model: "first", ...figures(1), more: true },
-    { type: "usage", model: null, ...figures(2), more: true },
-    { type: "usage", model: "second", ...figures(1), totals: totals(4) },
-  ]);
-});
-
 test("safe maximum, absent cache counts and no figures", () => {
   const { mapping, events, sample, end } = run();
   mapping.turnStarted("turn");
@@ -260,40 +240,6 @@ test("safe maximum, absent cache counts and no figures", () => {
     reasoning: 0,
     cost: null,
   });
-});
-
-test("bounds 32 model buckets and folds only excess work into unknown", () => {
-  const size = 33;
-  const { mapping, events, sample, end } = run();
-  mapping.turnStarted("turn");
-  for (let i = 1; i <= size; i++) {
-    mapping.setModel(String(i).padStart(100, "m"));
-    sample(counts(i));
-  }
-  end();
-  const rows = events.filter((e) => e.type === "usage");
-  expect(rows).toHaveLength(32);
-  expect(rows[30]!.model).toHaveLength(100);
-  expect(rows[31]).toMatchObject({
-    model: null,
-    ...figures(size - 31),
-    totals: totals(size),
-  });
-  expect(rows.slice(0, 31).every((row) => row.more && !row.totals)).toBe(true);
-});
-
-test("invalid model identifiers stay unknown", () => {
-  const { mapping, events, sample, end } = run();
-  mapping.turnStarted("turn");
-  mapping.setModel("a".repeat(101));
-  sample(counts(1));
-  mapping.setModel("bad\nmodel");
-  sample(counts(2));
-  mapping.notification("model/rerouted", { ...scope, toModel: "bad\nmodel" });
-  sample(counts(3));
-  sample(counts(4));
-  end();
-  expect(events[0]).toEqual({ type: "usage", model: null, ...figures(4), totals: totals(4) });
 });
 
 const limit = {

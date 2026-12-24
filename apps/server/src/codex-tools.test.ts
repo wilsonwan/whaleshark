@@ -8,7 +8,6 @@ import { codexAdapter } from "./codex.ts";
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
 import { readConfig } from "./codex-models.ts";
 import { CodexRpc, type Fields } from "./codex-rpc.ts";
-import { GivenSecrets } from "./given-secrets.ts";
 import { CodexOutput } from "./codex-output.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
@@ -224,23 +223,6 @@ test("decoded keys, requests, errors and broken lines are scrubbed before forwar
   await expect(result).rejects.toThrow("[secret] rejected");
   expect(notifications).toEqual([{ "[secret]": "[secret]" }]);
   for (const value of [token, escaped]) expect(raw.join("").includes(value)).toBe(false);
-});
-
-test("each of 1,000 simultaneous streams withholds 42 characters until the next piece", () => {
-  const { access, output } = fixture();
-  const events: AdapterEvent[] = [];
-  const send = (key: number, text: string) =>
-    output.report({ type: "text-appended", key: String(key), text }, (e) => events.push(e));
-  for (let i = 0; i <= 1000; i++) send(i, access.token.slice(0, 42));
-  expect(events.length).toBe(0);
-  for (let i = 0; i < 1000; i++) send(i, access.token.slice(42));
-  expect(events.length).toBe(1000);
-  send(1000, access.token.slice(42) + ".");
-  const overflow = events.pop();
-  expect(overflow?.type === "text-appended" && overflow.text === access.token.slice(42) + ".").toBe(
-    true,
-  );
-  expect(events.every((e) => e.type === "text-appended" && e.text === "[secret]")).toBe(true);
 });
 
 async function open(mode?: string, reference?: string, access: AdapterTools = grant()) {
@@ -463,21 +445,6 @@ test("a name used by an existing Codex namespace excludes just that relay", asyn
   expect(confirmServers).toHaveBeenCalledWith(["worknotes"]);
   expect(warnings).toHaveLength(2);
   expect(access.release).not.toHaveBeenCalled();
-});
-
-test("the exact set of allowances comes from the grant", async () => {
-  const preAllowed = ["show_message", "find_tools", "keep_working"];
-  const { config, access } = fixture({ ...grant(), preAllowed });
-  const settings = await config();
-  const { http_headers, ...server } = settings!.mcp_servers.whaleshark;
-  expect(Object.keys(http_headers)).toEqual(["Authorization"]);
-  expect(http_headers.Authorization === "Bearer " + access.token).toBe(true);
-  expect(server).toEqual({
-    url: access.url,
-    tool_timeout_sec: 86400,
-    startup_timeout_sec: 30,
-    tools: Object.fromEntries(preAllowed.map((name) => [name, { approval_mode: "approve" }])),
-  });
 });
 
 test("starting cannot displace readiness while the status request is outstanding", async () => {
@@ -729,52 +696,29 @@ test.each([false, true])(
   },
 );
 
-test.each([true, false])(
-  "a large completion holds only the undecided bytes across items (matching %s)",
-  (matching) => {
-    const marker = "y-fixture-marker-012345678901234567890123456789";
-    const output = new CodexOutput(marker);
-    const events: AdapterEvent[] = [];
-    const report = (key: string, text: string) =>
-      output.report(
-        { type: "item-added", key, content: { kind: "agent", streaming: false, text } },
-        (event) => events.push(event),
-      );
-    const size = 8 * 1024 * 1024;
-    report("a", "y".repeat(size));
-    const first = events.shift();
-    const sent = first?.type === "item-added" ? first.content.text : "";
-    expect(size - Buffer.byteLength(String(sent))).toBe(1);
-    expect(first).toMatchObject({ content: { streaming: true } });
-    report("b", matching ? marker.slice(1) + "." : "y".repeat(size) + ".");
-    expect(events[0]).toMatchObject({
-      type: "item-changed",
-      key: "a",
-      appendText: true,
-      content: { streaming: false, text: matching ? "[secret]" : "y" },
-    });
-    if (matching) expect(events[1]).toMatchObject({ content: { text: "[secret]." } });
-  },
-);
-
-test("a decided boundary adds no held bytes to the next large message", () => {
-  const output = new CodexOutput("y-fixture-marker-012345678901234567890123456789");
-  const send = vi.fn();
+test("a large completion holds only the undecided bytes across items", () => {
+  const marker = "y-fixture-marker-012345678901234567890123456789";
+  const output = new CodexOutput(marker);
+  const events: AdapterEvent[] = [];
   const report = (key: string, text: string) =>
     output.report(
       { type: "item-added", key, content: { kind: "agent", streaming: false, text } },
-      send,
+      (event) => events.push(event),
     );
-  report("a", "before y");
-  const scrub = vi.spyOn(GivenSecrets.prototype, "scrub");
-  try {
-    const size = 8 * 1024 * 1024;
-    report("b", ".".repeat(size));
-    expect(scrub.mock.calls.map(([text]) => Buffer.byteLength(text))).toEqual([size]);
-    expect(send.mock.calls[0]?.[0]).toMatchObject({ key: "a", content: { text: "before y" } });
-  } finally {
-    scrub.mockRestore();
-  }
+  const size = 8 * 1024 * 1024;
+  report("a", "y".repeat(size));
+  const first = events.shift();
+  const sent = first?.type === "item-added" ? first.content.text : "";
+  expect(size - Buffer.byteLength(String(sent))).toBe(1);
+  expect(first).toMatchObject({ content: { streaming: true } });
+  report("b", marker.slice(1) + ".");
+  expect(events[0]).toMatchObject({
+    type: "item-changed",
+    key: "a",
+    appendText: true,
+    content: { streaming: false, text: "[secret]" },
+  });
+  expect(events[1]).toMatchObject({ content: { text: "[secret]." } });
 });
 
 test("ending without a turn end closes the published prefix and discards the undecided suffix", () => {

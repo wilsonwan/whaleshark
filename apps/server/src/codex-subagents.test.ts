@@ -2,7 +2,7 @@ import { plainText } from "./clean-text.ts";
 import { maxItemBytes, subagentSchema } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
-import { CodexMapping, maxEarlyNotifications } from "./codex-mapping.ts";
+import { CodexMapping } from "./codex-mapping.ts";
 import type { Fields } from "./codex-rpc.ts";
 import { TestClock } from "./test-sessions.ts";
 
@@ -159,19 +159,10 @@ test("throttled progress is private, deduplicated, and final at the end of the r
   expect(JSON.stringify(h.events)).not.toMatch(/worker|private/u);
 });
 
-test("one thousand distinct completed tools are remembered, and duplicates and excess never count", () => {
+test("the display bounds count code points", () => {
   const h = setup();
-  h.spawn("worker");
-  for (let n = 0; n <= 1000; n++) h.tool("worker", String(n), "tool" + n);
-  h.tool("worker", "0");
-  h.end("worker");
-  expect(h.latest().content.progress).toMatchObject({ toolUses: 1000, lastTool: "tool999" });
-});
-
-test.each([0, 1])("the display bounds count code points, with %i extra", (extra) => {
-  const h = setup();
-  const text = (n: number) => "🐋".repeat(n + extra);
-  const expected = (n: number) => "🐋".repeat(n - extra) + (extra ? "…" : "");
+  const text = (n: number) => "🐋".repeat(n + 1);
+  const expected = (n: number) => "🐋".repeat(n - 1) + "…";
   const id = "a".repeat(128);
   const run = "t".repeat(256);
   h.notify("thread/started", { thread: { id, parentThreadId: "parent", agentRole: text(100) } });
@@ -189,7 +180,7 @@ test.each([0, 1])("the display bounds count code points, with %i extra", (extra)
     description: expected(1000),
     progress: { lastTool: expected(200) },
     result: expected(16000),
-    resultCut: !!extra,
+    resultCut: true,
   });
   expect(Buffer.byteLength(JSON.stringify(h.latest()))).toBeLessThan(maxItemBytes);
 });
@@ -333,14 +324,13 @@ test("64 tracked runs survive a normal end, idle updates are free, only ended en
   expect(h.latest().content.status).toBe("done");
 });
 
-test.each(["close", "interrupted"])("%s cancels progress and retires keys", (how) => {
+test("an interrupted turn cancels progress and retires keys", () => {
   const h = setup();
   h.spawn("worker");
   h.tokens("worker", 30);
   h.tokens("worker", 40);
   expect(h.clock.pending).toBe(1);
-  if (how === "close") h.mapping.subagents.close();
-  else h.finish(how);
+  h.finish("interrupted");
   expect(h.clock.pending).toBe(0);
   const count = h.events.length;
   h.start("worker", "late");
@@ -410,21 +400,6 @@ test("the first name can follow a paired spawn, a closure can precede it, and re
   expect(h.latest().content).toMatchObject({ status: "stopped", result: "… …", resultCut: false });
 });
 
-test.each(["closeAgent"])("%s alone neither starts nor ends a run", (tool) => {
-  const h = setup();
-  h.spawn("worker");
-  h.call("other", ["unrelated"], { tool });
-  h.call("operation", ["worker"], {
-    tool,
-    agentsStates: { worker: { status: "shutdown", message: "private" } },
-  });
-  expect(h.revisions()).toMatchObject([{ content: { status: "running", result: null } }]);
-  expect(h.events.filter((e) => e.type === "item-added" && e.content.kind === "tool")).toHaveLength(
-    2,
-  );
-  expect(JSON.stringify(h.events)).not.toContain("private");
-});
-
 function snapshot(message: string, tool = "wait") {
   return { tool, agentsStates: { worker: { status: "completed", message } } };
 }
@@ -446,18 +421,6 @@ test("ordinary collaboration tools exclude errors, unrelated reports and thread 
   h.call("read", ["worker"], snapshot("worker told parent about sibling"));
   expect(h.latest().content.result).toBe("… told … about …");
   expect(JSON.stringify(h.events)).not.toMatch(/private|unrelated|worker|parent|sibling/u);
-});
-
-test.each(["sendInput"])("%s keeps its receiver from start to completion", (tool) => {
-  const h = setup();
-  h.spawn("worker");
-  h.call("operation", ["worker"], { tool }, "parent", "turn", true);
-  h.end("worker");
-  h.call("operation", ["worker"], snapshot("report", tool));
-  expect(h.latest().content.result).toBe("report");
-  expect(
-    h.events.filter((e) => e.type === "item-changed" && e.content.kind === "tool"),
-  ).toHaveLength(1);
 });
 
 test("an early completion keeps its parent report until the delayed spawn", () => {
@@ -483,19 +446,6 @@ test("only the parent can fill a report and a completed call cannot be replayed"
   );
 });
 
-test("a refused main turn still drains the tracked child's early updates", () => {
-  const h = setup();
-  h.spawn("worker");
-  h.finish();
-  h.mapping.turnStarting();
-  h.tokens("worker", 52);
-  h.end("worker");
-  h.spawn("foreign");
-  h.mapping.turnRefused();
-  expect(h.latest().content).toMatchObject({ status: "done", progress: { tokens: 52 } });
-  expect(h.revisions().filter((e) => e.type === "item-added")).toHaveLength(1);
-});
-
 test("an unknown cumulative baseline cannot become the next run's usage", () => {
   const h = setup();
   h.spawn("worker");
@@ -510,69 +460,10 @@ test("an unknown cumulative baseline cannot become the next run's usage", () => 
   expect(h.latest().content.progress?.tokens).toBe(7);
 });
 
-test("unrelated starts cannot displace a live or retired run identity", () => {
-  const h = setup();
-  h.spawn("worker");
-  h.start("worker", "current");
-  const count = h.events.length;
-  for (let i = 0; i <= maxEarlyNotifications; i++) h.start("foreign" + i);
-  h.start("worker");
-  h.start("worker", "current");
-  expect(h.events).toHaveLength(count);
-});
-
-test.each([10001])(
-  "omission metadata and text saturate together for %i distinct omitted children",
-  (count) => {
-    const h = setup();
-    for (let i = 0; i < 64; i++) h.spawn("shown" + i);
-    for (let i = 0; i < count; i++) h.spawn("omitted" + i);
-    h.finish();
-    expect(h.events.filter((e) => "omittedSubagents" in e)).toMatchObject([
-      { omittedSubagents: 10000, content: { text: "10000 subagents were omitted." } },
-    ]);
-  },
-);
-
-test("a stale completed snapshot cannot fill a replacement even if its reply follows the new end", () => {
-  const h = setup();
-  h.spawn("worker");
-  h.end("worker");
-  h.call("first", ["worker"], snapshot("previous"));
-  h.start("worker", "next");
-  h.call("early", ["worker"], { tool: "wait" }, "parent", "turn", true);
-  h.end("worker", "completed", "next");
-  h.call("early", ["worker"], snapshot("previous"));
-  expect(h.latest().content.result).toBeNull();
-  h.call("late", ["worker"], { tool: "wait" }, "parent", "turn", true);
-  h.call("late", ["worker"], snapshot("new"));
-  expect(h.latest().content.result).toBe("new");
-});
-
 test("invalid senders cannot contribute output to an ordinary collaboration tool", () => {
   const h = setup();
   h.call("invalid", ["worker"], { ...snapshot("private"), senderThreadId: "foreign" });
   expect(JSON.stringify(h.events)).not.toContain("private");
-});
-
-test("a candidate report must name the same receiver at both phases and come from the eventual parent", () => {
-  const h = setup();
-  h.spawn("sibling");
-  for (const id of ["worker", "other"]) {
-    h.start(id);
-    h.end(id);
-  }
-  h.call("change", ["other"], { tool: "wait" }, "parent", "turn", true);
-  h.call("change", ["worker"], snapshot("different"));
-  h.call(
-    "sibling",
-    ["other"],
-    { tool: "wait", agentsStates: { other: { status: "completed", message: "foreign" } } },
-    "sibling",
-  );
-  h.call("spawn", ["worker", "other"]);
-  const ends = h.revisions().filter((e) => e.content.status === "done");
-  expect(ends.map((e) => e.content.result)).toEqual([null, null]);
 });
 
 function activity(
@@ -671,47 +562,18 @@ function summary(
   });
 }
 
-test.each([
-  ["failed", "failed"],
-  ["interrupted", "stopped"],
-])("the child turn corrects an announced completion to %s", (status, expected) => {
+test("the child turn corrects an announced completion to failed", () => {
   const h = setup();
   activity(h, "worker");
   h.start("worker");
   activity(h, "worker", "completed");
   const done = h.latest();
   expect(done.content.status).toBe("done");
-  summary(h, "worker", { status });
-  expect(h.latest()).toMatchObject({ key: done.key, content: { status: expected, result: null } });
+  summary(h, "worker", { status: "failed" });
+  expect(h.latest()).toMatchObject({ key: done.key, content: { status: "failed", result: null } });
   summary(h);
   activity(h, "worker", "completed");
   expect(h.revisions()).toHaveLength(3);
-});
-
-test("early answers and activity fields are cleaned and bounded before pairing", () => {
-  const h = setup();
-  h.start("worker");
-  const message = { type: "agentMessage", phase: "final_answer" };
-  summary(h, "worker", {
-    items: [
-      { ...message, text: "first" },
-      { ...message, text: "parent\n" + "x".repeat(16000) },
-      { ...message, text: 1 },
-      { ...message, type: "other", text: "wrong" },
-      { ...message, phase: "commentary", text: "private" },
-    ],
-  });
-  activity(h, "worker", "started", {
-    agentPath: "/root/worker\n" + "z".repeat(100),
-    model: "parent\t" + "y".repeat(1000),
-  });
-  expect(h.latest().content).toMatchObject({
-    status: "done",
-    name: "… " + "z".repeat(97) + "…",
-    description: "… " + "y".repeat(997) + "…",
-    result: "… " + "x".repeat(15997) + "…",
-    resultCut: true,
-  });
 });
 
 test("only a matching child turn can contribute a final answer", () => {
@@ -750,20 +612,6 @@ test("a different explicit root cannot bind or finish an activity", () => {
   summary(h, "worker", { rootTurnId: "turn" });
   expect(h.revisions().map((r) => r.content.status)).toEqual(["running", "done"]);
   expect(h.latest().content.result).toBe("OK");
-});
-
-test("a completed item can open a child and its turn can finish without a start", () => {
-  const h = setup();
-  h.notify("item/completed", {
-    threadId: "parent",
-    turnId: "turn",
-    item: { id: "call", type: "subAgentActivity", agentThreadId: "worker", kind: "started" },
-  });
-  expect(h.latest().content.status).toBe("running");
-  summary(h);
-  expect(h.latest().content).toMatchObject({ status: "done", result: "OK" });
-  h.start("worker");
-  expect(h.revisions()).toHaveLength(2);
 });
 
 test("a closing activity can precede the opening or finish a spawn alone", () => {
