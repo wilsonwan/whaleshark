@@ -43,10 +43,10 @@ test("a window that zooms takes the setting, and the page adds nothing", () => {
 });
 
 test.each([
-  [undefined, 5, 200],
   ["compact", 1, 92],
   ["comfortable", 1.25, 135],
   [undefined, 1.2, 120],
+  [undefined, 5, 200],
 ])("the first start with %s and the window at %s keeps the size seen", (word, factor, zoom) => {
   if (word)
     localStorage.setItem("whaleshark.setting.interfaceSize", JSON.stringify({ value: word }));

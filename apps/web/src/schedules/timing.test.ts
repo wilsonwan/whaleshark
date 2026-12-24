@@ -14,10 +14,10 @@ const week = ["mon", "tue", "wed", "thu", "fri"] as const;
 test.each([
   [[...week, "sat", "sun"], "Every day at 07:00"],
   [[...week], "Every weekday at 07:00"],
-  [["sun"], "Sundays at 07:00"],
-  [["mon", "tue", "wed", "thu", "sat"], "Mon, Tue, Wed, Thu, Sat at 07:00"],
   [["sun", "sat"], "Weekends at 07:00"],
+  [["sun"], "Sundays at 07:00"],
   [["wed", "mon"], "Mon, Wed at 07:00"],
+  [["mon", "tue", "wed", "thu", "sat"], "Mon, Tue, Wed, Thu, Sat at 07:00"],
 ] as const)("%j reads %s", (days, text) => {
   const time = { kind: "daily" as const, days: [...days], times: ["07:00"], zone: "Europe/London" };
   expect(repeatText(time, "Europe/London")).toBe(text);
