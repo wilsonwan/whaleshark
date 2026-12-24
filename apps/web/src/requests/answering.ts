@@ -11,9 +11,12 @@ export interface AnswerState {
   failure: Failure | null;
   /** The options chosen for each question, by place. */
   chosen: ReadonlyArray<readonly number[]>;
+  /** The id of the choice that says how far a yes reaches, once one was picked. */
+  scope: string | null;
 }
 
 const closedText = "The question no longer waits for an answer.";
+const closedApprovalText = "The request no longer waits for an answer.";
 
 const untouched: AnswerState = {
   open: true,
@@ -21,6 +24,7 @@ const untouched: AnswerState = {
   sending: null,
   failure: null,
   chosen: [],
+  scope: null,
 };
 
 /** What a person has done with a request so far. It never holds a secret. */
@@ -28,6 +32,7 @@ export class Answering {
   #state = untouched;
   #listeners = new Set<() => void>();
   #fields: Draft[] = [];
+  #instead: Draft | undefined;
   #touched: () => void;
 
   constructor(touched: () => void) {
@@ -63,6 +68,15 @@ export class Answering {
     return this.#fields;
   }
 
+  /** What the agent should do instead. It is made once. */
+  insteadField(): Draft {
+    if (this.#instead) return this.#instead;
+    const field = new Draft();
+    field.subscribe(() => this.update({}));
+    this.#instead = field;
+    return field;
+  }
+
   choose(question: Question, index: number, options: readonly number[]) {
     this.#choose(index, options);
     const field = this.#fields[index]!;
@@ -79,9 +93,12 @@ export class Answering {
 
   /** Ends what is still dictated. Words that no answer took can be copied. */
   close() {
-    for (const field of this.#fields)
+    const end = (field: Draft, text: string) => {
       if (this.#state.busy) stopRecording(field, "cancel");
-      else closeBox(field, closedText);
+      else closeBox(field, text);
+    };
+    for (const field of this.#fields) end(field, closedText);
+    if (this.#instead) end(this.#instead, closedApprovalText);
   }
 }
 

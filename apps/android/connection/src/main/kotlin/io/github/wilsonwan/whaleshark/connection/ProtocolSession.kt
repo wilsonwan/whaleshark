@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
@@ -108,6 +109,7 @@ internal class ProtocolSession(
             AUTOMATION_NOTICES,
             GUEST_NOTICES,
             CHANGE_NOTICES,
+            CONVERSATION_SEARCH,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

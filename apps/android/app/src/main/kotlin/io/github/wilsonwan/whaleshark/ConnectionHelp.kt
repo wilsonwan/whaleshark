@@ -105,6 +105,7 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
     val failure = check?.failure
     val host = check?.address?.host ?: entry.addresses.first().host
     val port = check?.address?.port ?: entry.addresses.first().port
+    fun said(refusal: ConnectionRefusal) = refusal.sentence(entry.name)
     val vpnHint =
         if (isTailnetHost(host) && !result.network.vpn)
             " This address is on a tailnet and no VPN is on: turn on Tailscale on this phone."
@@ -130,12 +131,12 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
         HelpStep.IDENTITY ->
             when ((failure as? AttachResult.NeedsPerson)?.reason) {
                 is NeedsPersonReason.HostKeyChanged ->
-                    "The computer's host key is not the one this phone knows. If the computer " +
-                        "was set up again, review the new key on the connection page. If not, " +
-                        "someone may be in between: do not connect."
+                    said(ConnectionRefusal.HOST_KEY_CHANGED) +
+                        " If you set the computer up again, review the new key on the " +
+                        "connection page. If not, someone may be in between: do not connect."
                 is NeedsPersonReason.HostKeyUnknown ->
-                    "This phone does not know the computer's host key yet. Connect, then " +
-                        "compare the key it shows with the one on the computer."
+                    said(ConnectionRefusal.HOST_KEY_UNKNOWN) +
+                        " Connect, then compare the key it shows with the one on the computer."
                 else ->
                     ((failure as? AttachResult.Failed)?.message?.let { "$it " } ?: "") +
                         "The SSH connection could not be set up."
@@ -143,30 +144,34 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
         HelpStep.SIGN_IN ->
             when ((failure as? AttachResult.NeedsPerson)?.reason) {
                 NeedsPersonReason.KeyUnreadable ->
-                    "This phone's key cannot be read. Make a new one under Settings, Phone key. " +
-                        "The computer must then let this phone in again."
+                    said(ConnectionRefusal.PHONE_KEY_UNREADABLE) +
+                        " Make a new one under Settings, Phone key. The computer must then let " +
+                        "this phone in again."
+                NeedsPersonReason.KeyNotKnown ->
+                    said(ConnectionRefusal.NOT_LET_IN) +
+                        " Run the line on the connection page in a terminal on the computer. Or " +
+                        "open Whaleshark there, go to Settings, Connections, choose Add a phone " +
+                        "and scan the code."
                 else ->
-                    "The computer did not let this phone in as ${entry.user}. Connect and " +
-                        "sign in once with the password, and let this phone in. Or open " +
+                    said(ConnectionRefusal.SIGN_IN_REFUSED) +
+                        " Connect and sign in once as ${entry.user} with the password, and let " +
+                        "this phone in. Or open " +
                         "Whaleshark on the computer, go to Settings, Connections, choose Add " +
                         "a phone and scan the code."
             }
         HelpStep.INSTALL ->
             if ((failure as? AttachResult.NotInstalled)?.reason == NotInstalledReason.Old)
-                "The Whaleshark server on the computer is too old."
-            else
-                "Whaleshark is not installed for ${entry.user} on the computer. Set it up from " +
-                    "the connection page."
+                said(ConnectionRefusal.SERVER_OLD)
+            else said(ConnectionRefusal.NOT_INSTALLED) + " Set it up from the connection page."
         HelpStep.SERVER ->
             when (failure) {
                 AttachResult.NotRunning ->
-                    "Whaleshark is installed but its server is not running. Start it from the " +
-                        "connection page, or run the desktop app on the computer."
+                    said(ConnectionRefusal.STOPPED) +
+                        " Start it from the connection page, or run the desktop app on the computer."
                 is AttachResult.Failed -> failure.message
                 else -> "The server did not answer."
             }
-        HelpStep.VERSION ->
-            "The server and this app speak different versions. Update the older one."
+        HelpStep.VERSION -> said(result.state.refusal() ?: ConnectionRefusal.SERVER_OLD)
     }
 }
 

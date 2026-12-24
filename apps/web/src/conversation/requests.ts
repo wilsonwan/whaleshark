@@ -1,4 +1,10 @@
-import type { Answer, ApprovalChoice, Question, Request } from "../requests/model";
+import {
+  reachOf,
+  type Answer,
+  type ApprovalChoice,
+  type Question,
+  type Request,
+} from "../requests/model";
 
 /** What a spoken answer may be for a request, or null when only a click answers it. */
 export type VoiceAnswer =
@@ -48,17 +54,20 @@ export function readsOnly(command: string): boolean {
 }
 
 /**
-  The choice that allows just this once: the only choice that allows, unless its label says it
-  lasts, or one marked once. Null when none is plainly once.
+  The choice that allows just this once: the only one that reaches no further, or the only choice
+  that allows, unless its label says it lasts. Null when none is plainly once.
 */
 export function onceChoice(choices: readonly ApprovalChoice[]): ApprovalChoice | null {
   const lasting = /\b(always|session|all|every|remember|don't ask|do not ask)\b/i;
   const allowing = choices.filter((choice) => choice.allows);
   const once = allowing.filter(
-    (choice) => /\bonce\b/i.test(choice.label) || choice.id === "allow-once",
+    (choice) =>
+      reachOf(choice) === "once" ||
+      (!choice.reach && (/\bonce\b/i.test(choice.label) || choice.id === "allow-once")),
   );
   if (once.length === 1 && !lasting.test(once[0]!.label)) return once[0]!;
-  if (allowing.length === 1 && !lasting.test(allowing[0]!.label)) return allowing[0]!;
+  if (allowing.length === 1 && !allowing[0]!.reach && !lasting.test(allowing[0]!.label))
+    return allowing[0]!;
   return null;
 }
 

@@ -558,7 +558,7 @@ class ForgeScreenTest : ShellFixture() {
         shell.load()
         assertNull(shell.machines.value!!.single().sessions)
         tap("place-FORGE")
-        compose.onNodeWithText("Needs you · local network permission").assertIsDisplayed()
+        compose.onNodeWithText("Needs access to your local network").assertIsDisplayed()
         compose.onNodeWithText("Last opened").assertDoesNotExist()
     }
 

@@ -150,9 +150,9 @@ class AutomationWordsTest {
             part in message
         )
         assertEquals(template.worktree, "in its own worktree" in message)
-        val empty = agentMessage(AutomationValues(AutomationDraft(), null), words)
+        val empty = agentMessage(AutomationValues(AutomationDraft(), null, words.zone.id), words)
         assertEquals(
-            "Make an automation.\n\nWhen: Every hour\nWhere: a new session in this project",
+            "Make an automation.\n\nWhen: Every day at 09:00\nWhere: a new session in this project",
             empty,
         )
     }

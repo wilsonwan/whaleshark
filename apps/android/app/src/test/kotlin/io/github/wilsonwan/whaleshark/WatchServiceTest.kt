@@ -238,7 +238,7 @@ class WatchServiceTest : ShellFixture() {
                     .extras
                     .getCharSequence(Notification.EXTRA_TEXT)
                     .toString()
-                    .contains(state.status(0).words)
+                    .contains(state.status().words)
             )
         }
         shell.machines.value = emptyList()

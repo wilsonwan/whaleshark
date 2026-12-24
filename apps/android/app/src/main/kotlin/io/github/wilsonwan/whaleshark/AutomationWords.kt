@@ -25,7 +25,8 @@ private const val NEAR_DAYS = 6L
 internal fun List<String>.joined() =
     if (size < 2) joinToString() else dropLast(1).joinToString() + " and " + last()
 
-private fun every(minutes: Int): String {
+/** An interval in words, such as "Every 15 minutes". */
+internal fun every(minutes: Int): String {
     val (size, unit) = periods.find { minutes % it.first == 0 } ?: (1 to "minute")
     val count = minutes / size
     return if (count == 1) "Every $unit" else "Every $count ${unit}s"
@@ -47,6 +48,7 @@ internal class TimeWords(val zone: ZoneId, val hours24: Boolean) {
 
     private val clock = pattern(if (hours24) "HH:mm" else "h:mm a")
     private val weekday = pattern("EEE")
+    private val wholeWeekday = pattern("EEEE")
     private val date = pattern("EEE d MMM")
     private val wholeDate = pattern("d MMM yyyy")
 
@@ -75,6 +77,21 @@ internal class TimeWords(val zone: ZoneId, val hours24: Boolean) {
             time.toLocalDate() == today.toLocalDate() -> time.format(clock)
             else -> "${time.format(weekday)} ${time.format(clock)}"
         }
+    }
+
+    /** A coming time after a word, such as "tomorrow, 07:00" or "Sun 20 Dec, 22:00". */
+    fun next(at: Long, now: Long): String {
+        val time = local(at)
+        val day = time.toLocalDate()
+        val today = local(now).toLocalDate()
+        val name =
+            when {
+                day == today -> "today"
+                day == today.plusDays(1) -> "tomorrow"
+                day.isBefore(today.plusDays(NEAR_DAYS + 1)) -> time.format(wholeWeekday)
+                else -> time.format(date)
+            }
+        return "$name, ${time.format(clock)}"
     }
 
     /** A time today without its date. */

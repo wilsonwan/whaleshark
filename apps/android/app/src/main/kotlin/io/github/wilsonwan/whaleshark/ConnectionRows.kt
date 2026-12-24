@@ -18,8 +18,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
-import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -31,26 +29,10 @@ internal const val CONNECTED = "Connected"
 /** The state in the few words that fit under the name of a connection. */
 internal fun MachineState?.brief(): String =
     when (this) {
-        null -> "Needs access to your local network"
-        MachineState.Idle -> "Not connected"
-        is MachineState.Connecting -> if (starting) "The server is starting…" else "Connecting…"
+        is MachineState.Connecting -> status().words
         is MachineState.Connected ->
             if (warnings().isEmpty()) CONNECTED else "Connected, but a host key changed"
-        is MachineState.Reconnecting,
-        is MachineState.Failed -> "Cannot be reached"
-        is MachineState.NeedsPerson ->
-            when (reason) {
-                is NeedsPersonReason.HostKeyUnknown -> "Has a host key to check"
-                is NeedsPersonReason.HostKeyChanged -> "The host key changed"
-                NeedsPersonReason.SignInNeeded -> "Needs you to sign in"
-                NeedsPersonReason.AuthRejected -> "Did not accept the sign-in"
-                NeedsPersonReason.KeyUnreadable -> "This phone's key cannot be read"
-            }
-        is MachineState.NotInstalled ->
-            if (reason == NotInstalledReason.Missing) "Whaleshark is not installed"
-            else "The server needs an update"
-        is MachineState.NotRunning -> "The server is not running"
-        is MachineState.Incompatible -> "Needs the same version as this app"
+        else -> checkNotNull(refusal()).short
     }
 
 internal class ConnectionActions(

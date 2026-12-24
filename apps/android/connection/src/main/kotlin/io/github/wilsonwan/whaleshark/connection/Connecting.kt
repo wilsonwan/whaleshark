@@ -47,6 +47,7 @@ internal fun AttachResult.Failure.recorded(): String =
                 is NeedsPersonReason.HostKeyChanged -> AppErrors.HOST_KEY
                 NeedsPersonReason.SignInNeeded,
                 NeedsPersonReason.AuthRejected,
+                NeedsPersonReason.KeyNotKnown,
                 NeedsPersonReason.KeyUnreadable -> AppErrors.SIGN_IN_FAILED
             }
         is AttachResult.NotInstalled -> AppErrors.NOT_INSTALLED

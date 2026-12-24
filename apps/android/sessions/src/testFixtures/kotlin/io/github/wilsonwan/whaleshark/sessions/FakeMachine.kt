@@ -6,6 +6,7 @@ import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.connection.UploadQueue
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
+import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DATA_KIND
@@ -706,6 +707,56 @@ class FakeMachine(
 
     private fun current(entity: JsonObject) = entity.updated { put("seq", directorySeq) }
 
+    /** Whether the server has read every conversation for its search. */
+    var searchComplete = true
+
+    /** Gives the server the `conversation-search` feature. */
+    fun conversationSearch() {
+        features = features + CONVERSATION_SEARCH
+    }
+
+    private fun places(words: String): JsonObject {
+        val found = history.mapNotNull { (session, items) ->
+            items.values
+                .filter {
+                    it["text"]?.jsonPrimitive?.content?.contains(words, ignoreCase = true) == true
+                }
+                .maxByOrNull { it.number("seq") }
+                ?.let { session to it }
+        }
+        return buildJsonObject {
+            put("epoch", epoch)
+            putJsonArray("places") {
+                for ((session, item) in found) addJsonObject {
+                    val text = item.string("text")
+                    val at = text.indexOf(words, ignoreCase = true)
+                    val end = at + words.length
+                    put("session", session)
+                    put("item", item.string("id"))
+                    put("seq", item.number("seq"))
+                    put("time", item.number("time"))
+                    putJsonArray("line") {
+                        for (piece in
+                            listOf(
+                                text.substring(0, at) to false,
+                                text.substring(at, end) to true,
+                                text.substring(end) to false,
+                            )) if (piece.first.isNotEmpty())
+                            addJsonObject {
+                                put("text", piece.first)
+                                put("found", piece.second)
+                            }
+                    }
+                }
+            }
+            put(
+                "sessions",
+                JsonArray(found.map { current(entries.getValue(EntityKey("session", it.first))) }),
+            )
+            put("complete", searchComplete)
+        }
+    }
+
     private fun archived(params: JsonObject): JsonObject {
         val before = params["before"]?.jsonObject
         val words =
@@ -806,6 +857,7 @@ class FakeMachine(
                     }
                 )
             "sessions.archived" -> return ok(archived(params))
+            "sessions.search" -> return ok(places(params.string("query")))
             "sessions.get" -> {
                 val ids = params.getValue("sessions").jsonArray
                 fun entry(id: JsonElement) = entries[EntityKey("session", id.jsonPrimitive.content)]

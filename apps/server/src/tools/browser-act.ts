@@ -60,7 +60,7 @@ export const browserAct = defineTool({
             reason: null,
             subject: { kind: "tool", name: "browser_act", input: preview },
             choices: [
-              { id: "allow", label: "Allow once", allows: true },
+              { id: "allow", label: "Allow once", allows: true, reach: "once" },
               { id: "deny", label: "Deny", allows: false },
             ],
           },

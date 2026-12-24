@@ -206,6 +206,7 @@ class MachineSshTest {
                     "automation-notifications",
                     "guest-notices",
                     "change-notices",
+                    "conversation-search",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",

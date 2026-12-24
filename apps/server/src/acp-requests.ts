@@ -10,6 +10,7 @@ import {
   maxRequestIdLength,
   maxRequestTitleLength,
   type Answer,
+  type ChoiceReach,
   type RequestDetails,
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
@@ -95,9 +96,18 @@ function buttonWords(name: string, allows: boolean, always: boolean) {
   const plain =
     plainWords[allows ? "allow" : "deny"].test(name) ||
     (always && plainWords[allows ? "allowAlways" : "denyAlways"].test(name));
-  if (!plain) return { short: `${effect} — ${name}`, long: `${effect} — ${name}` };
+  if (!plain) return { short: `${effect} — ${name}`, long: `${effect} — ${name}`, words: name };
   const short = allows && !always ? "Allow once" : effect;
   return { short, long: name ? `${short} — ${name}` : short };
+}
+
+const onlyThisSession =
+  /^(?:(?:always )?allow )?(?:for|in|during) (?:this|the current|the rest of (?:this|the)) session$/iu;
+
+/** An agent has one kind of option for all that lasts, and only its words say how long. */
+function reachOf({ always, words = "" }: { always: boolean; words?: string }): ChoiceReach {
+  if (!always) return "once";
+  return onlyThisSession.test(words) ? "session" : "always";
 }
 
 function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
@@ -112,8 +122,18 @@ function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
     if (kept.size === maxChoices) break;
     if (!option.always) kept.add(option);
   }
+  for (const option of options) {
+    if (kept.size === maxChoices) break;
+    if (option.always && option.allows) kept.add(option);
+  }
+  const rank = (option: (typeof options)[number]) => {
+    if (option === allow) return 0;
+    if (!option.allows) return 3;
+    return option.always ? 2 : 1;
+  };
   const offered = options
     .filter((option) => kept.has(option))
+    .sort((a, b) => rank(a) - rank(b))
     .map((option) => {
       const words = markedText(clean.whole(option.name)).trim();
       return { ...option, ...buttonWords(words, option.allows, option.always) };
@@ -130,7 +150,14 @@ function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
       if (!labels.has(label)) break;
     }
     labels.add(label);
-    return { id: String(index), label, allows: option.allows };
+    return {
+      id: String(index),
+      label,
+      allows: option.allows,
+      ...(option.allows && { reach: reachOf(option) }),
+      ...(option.allows &&
+        option.words !== undefined && { words: clean.cut(option.words, maxChoiceLabelLength) }),
+    };
   });
   return { choices, ids: offered.map((option) => option.optionId) };
 }

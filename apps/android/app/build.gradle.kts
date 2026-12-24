@@ -293,6 +293,12 @@ tasks.register("downloadTestAndReleaseLibraries") {
 val examples =
     project(":protocol").layout.buildDirectory.dir("generated/testResources/protocolExamples")
 
+val connectionWords =
+    tasks.register<Sync>("connectionWords") {
+        from(rootDir.resolve("../web/src/connection/words-cases.json"))
+        into(layout.buildDirectory.dir("generated/testResources/connectionWords"))
+    }
+
 val hiddenCharacterRule =
     providers
         .fileContents(rootProject.layout.projectDirectory.file("../../packages/protocol/README.md"))
@@ -310,6 +316,9 @@ val visualStyle =
         )
         .asText
 
+val sentenceExamples =
+    rootProject.layout.projectDirectory.file("../web/src/schedules/sentence-examples.json")
+
 val appTestPart = providers.gradleProperty("whaleshark.appTestPart").map(String::toInt)
 
 fun partOfTestClass(fileName: String) =
@@ -323,6 +332,12 @@ tasks.withType<Test>().configureEach {
     }
     inputs.files(robolectricAndroidAll)
     systemProperty("whaleshark.visualStyle", visualStyle.get())
+    inputs.file(sentenceExamples).withPathSensitivity(PathSensitivity.NONE)
+    jvmArgumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf("-Dwhaleshark.sentenceExamples=${sentenceExamples.asFile.path}")
+        }
+    )
     systemProperty("whaleshark.hiddenCharacterRule", hiddenCharacterRule.get())
     inputs
         .files(
@@ -498,6 +513,10 @@ androidComponents.onVariants { variant ->
     variant.hostTests.values.forEach { test ->
         test.lifecycleTasks.registerPreBuild(":protocol:exportProtocolExamples")
         test.sources.resources?.addStaticSourceDirectory(examples.get().asFile.path)
+        test.lifecycleTasks.registerPreBuild(connectionWords)
+        test.sources.resources?.addStaticSourceDirectory(
+            layout.buildDirectory.dir("generated/testResources/connectionWords").get().asFile.path
+        )
         test.sources.resources?.addGeneratedSourceDirectory(
             exportUpdateExamples,
             ExportFromRepository::outputDirectory,

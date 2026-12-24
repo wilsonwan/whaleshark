@@ -31,6 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.FoundPlace
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.pageTitle
 import kotlinx.coroutines.delay
@@ -78,7 +79,7 @@ internal fun rememberHomeView(): HomeView {
 }
 
 internal class HomeActions(
-    val open: (connection: String, session: String) -> Unit,
+    val open: (connection: String, session: String, place: FoundPlace?) -> Unit,
     val filter: (HomeFilter) -> Unit,
     val addProject: (String) -> Unit,
     val openConnection: (String) -> Unit,
@@ -165,6 +166,10 @@ internal fun HomePane(
     }
     val search = view.search
     val list = remember(rows, now, search) { homeList(rows, now, search.orEmpty()) }
+    val words = search?.let(::searchWords).orEmpty()
+    val further = rememberWordSearch(words, sources)
+    val archived = if (words.isEmpty()) emptyList() else further.archived(shown, filter)
+    val inside = if (words.isEmpty()) emptyList() else further.inside(shown, filter)
     val byId = sources.associateBy { it.id }
     val onlyEarlier = list.waiting.isEmpty() && list.recent.isEmpty() && list.earlier.isNotEmpty()
     val whole = search == null && !filter.active && sources.all { it.directory.cursor != null }
@@ -217,9 +222,11 @@ internal fun HomePane(
                 notice()
                 if (opening) SlimText("Opening the session…")
                 Box(Modifier.weight(1f).testTag("home")) {
-                    if (list.all.isEmpty())
-                        HomeEmpty(shown, filter, search.orEmpty().trim(), actions)
-                    else
+                    if (list.all.isEmpty() && archived.isEmpty() && inside.isEmpty()) {
+                        if (words.isEmpty() || further.done(words))
+                            HomeEmpty(shown, filter, words, actions)
+                        if (words.isNotEmpty()) Column { SearchNotes(further.notes) }
+                    } else
                         LazyColumn(
                             Modifier.fillMaxSize().testTag("sessions").refreshes(actions.refresh),
                             state = view.listState,
@@ -235,7 +242,7 @@ internal fun HomePane(
                                         selected == row.key,
                                         several,
                                     ) {
-                                        actions.open(source.id, it)
+                                        actions.open(source.id, it, null)
                                     }
                                 }
                             fun group(title: String, rows: List<HomeRow>) {
@@ -256,7 +263,29 @@ internal fun HomePane(
                                 }
                                 if (open) rows(rows)
                             }
-                            if (search != null) rows(list.all)
+                            if (words.isNotEmpty()) {
+                                group("Titles", list.all + archived)
+                                if (inside.isNotEmpty())
+                                    item(contentType = "section") {
+                                        SectionHeading("In the conversation")
+                                    }
+                                items(inside, { it.key }, { "session" }) { found ->
+                                    val source = byId.getValue(found.home.connection)
+                                    SessionItem(
+                                        found.home.row,
+                                        source,
+                                        now,
+                                        false,
+                                        several,
+                                        found.place,
+                                    ) {
+                                        actions.open(source.id, it, found.place)
+                                    }
+                                }
+                                item(contentType = "notes") {
+                                    Column { SearchNotes(further.notes) }
+                                }
+                            } else if (search != null) rows(list.all)
                             else {
                                 group("Needs you", list.waiting)
                                 if (filter.project != null) {
@@ -417,7 +446,7 @@ private fun HomeEmpty(
             search.isNotEmpty() ->
                 Quiet(
                     LineIcons.search,
-                    "No session title has “$search” in it" +
+                    "Nothing has “$search” in it" +
                         if (filter.active) " with this filter." else ".",
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )

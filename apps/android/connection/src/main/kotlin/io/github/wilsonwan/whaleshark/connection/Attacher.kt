@@ -420,5 +420,6 @@ private fun NeedsPersonReason.classification() =
         is NeedsPersonReason.HostKeyChanged -> "changed host key"
         NeedsPersonReason.SignInNeeded -> "sign-in needed"
         NeedsPersonReason.AuthRejected -> "sign-in rejected"
+        NeedsPersonReason.KeyNotKnown -> "phone key not known"
         NeedsPersonReason.KeyUnreadable -> "phone key unreadable"
     }

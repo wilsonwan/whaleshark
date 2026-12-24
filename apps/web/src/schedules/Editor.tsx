@@ -1,7 +1,6 @@
-import { nextTimes, scheduleSchema, weekdays, type Schedule } from "@whaleshark/protocol";
-import { Toggle } from "@base-ui/react/toggle";
-import { ChevronRight, Plus, X } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import type { Schedule } from "@whaleshark/protocol";
+import { ChevronRight } from "lucide-react";
+import { useId, useMemo, useState } from "react";
 import { defaultModel, findModel, keptLevel, chosenModel } from "../agent-line/choices";
 import { useOfferedAgents, useListAgentsWhenShown } from "../new-session/agents";
 import { canRun, startingAgent } from "../new-session/choose";
@@ -22,7 +21,6 @@ import {
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { cx, fieldLook } from "../ui/classes";
-import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/SearchSelect";
@@ -31,7 +29,10 @@ import { BasePicker, BasesStatus, useBases } from "../worktrees/Bases";
 import { check, localZone, preserve, type Definition, type Field, type Time } from "./form";
 import { whole } from "./Links";
 import { hidden, ScriptText } from "./Script";
-import { dayNames, dayText } from "./timing";
+import { FieldError, Line, Part } from "./EditorParts";
+import { nameFrom, readSentence } from "./sentence";
+import { Timing } from "./TimingFields";
+import { blankTime, choose, readNote, timeFrom, type Chosen } from "./written";
 import { oldScriptAdvice } from "./source";
 import { TooOld } from "../connection";
 
@@ -62,228 +63,13 @@ interface Target {
   hint: string;
 }
 
-type Daily = Extract<Time, { kind: "daily" }>;
 type Place = Field | "runs" | "project" | "agent" | "mode" | "worktree";
 interface Problem {
   field: Place;
   message: string;
 }
 
-const triggerSchema = scheduleSchema.shape.trigger;
 const promptLimit = 8000;
-
-function localDate(at: number) {
-  if (!Number.isFinite(at) || Number.isNaN(new Date(at).getTime())) return "";
-  return new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-
-/** The next three times in words, or nothing while the time is not complete. */
-export function nextText(time: Time, now: number) {
-  if (!triggerSchema.safeParse({ kind: "time", time }).success) return "";
-  if (time.kind === "once" && time.at <= now) return "";
-  try {
-    const times = nextTimes(time, now, 3);
-    return times.length ? "Next: " + times.map((at) => dayText(at, now)).join(", ") : "";
-  } catch {
-    return "";
-  }
-}
-
-/** One line of the form: what it is on the left, its control on the right or below. */
-function Line({
-  label,
-  hint,
-  error,
-  below,
-  children,
-}: {
-  label: string;
-  hint?: ReactNode;
-  error?: string | undefined;
-  /** What takes the whole width under the line. */
-  below?: ReactNode;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex min-h-8.5 flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-        <span aria-hidden className="flex flex-col">
-          {label}
-          {hint && <span className="text-small text-muted">{hint}</span>}
-        </span>
-        <div className="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1.5">
-          {children}
-        </div>
-      </div>
-      {below}
-      <FieldError error={error} />
-    </div>
-  );
-}
-
-function Part({ title, children }: { title: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
-      <h3 id={id} className="font-semibold">
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
-function FieldError({ error }: { error?: string | undefined }) {
-  return error ? (
-    <p role="alert" className="text-small text-error">
-      {error}
-    </p>
-  ) : null;
-}
-
-/** An hour after the last of `times`, or the first full hour none of them has. */
-export function anotherTime(times: readonly string[]) {
-  const [hour = 8, minute = 0] = (times.at(-1) ?? "").split(":").map(Number);
-  const text = (hour: number, minute: number) =>
-    [hour, minute].map((part) => String(part).padStart(2, "0")).join(":");
-  const next = Number.isInteger(hour) && hour < 23 ? text(hour + 1, minute || 0) : undefined;
-  if (next && !times.includes(next)) return next;
-  return Array.from({ length: 24 }, (_, hour) => text(hour, 0)).find((t) => !times.includes(t));
-}
-
-function Days({ time, set }: { time: Daily; set: (time: Time) => void }) {
-  return (
-    <div role="group" aria-label="Days" className="flex gap-1">
-      {weekdays.map((day) => {
-        const name = dayNames[day];
-        return (
-          <Toggle
-            key={day}
-            aria-label={name}
-            title={name}
-            pressed={time.days.includes(day)}
-            onPressedChange={(pressed) =>
-              set({
-                ...time,
-                days: weekdays.filter((d) => (d === day ? pressed : time.days.includes(d))),
-              })
-            }
-            className="size-7.5 rounded-full bg-control text-small font-medium text-muted transition-colors not-data-pressed:hover:bg-control-hover data-pressed:bg-accent data-pressed:text-accent-fg"
-          >
-            {name[0]}
-          </Toggle>
-        );
-      })}
-    </div>
-  );
-}
-
-function Times({ time, set }: { time: Daily; set: (time: Time) => void }) {
-  const { times } = time;
-  const several = times.length > 1;
-  const more = anotherTime(times);
-  return (
-    <div
-      role="group"
-      aria-label="Times"
-      className="flex flex-wrap items-center justify-end gap-1.5"
-    >
-      {times.map((value, i) => (
-        <span key={i} className="flex items-center">
-          <Input
-            type="time"
-            aria-label={several ? `Time ${i + 1}` : "Time"}
-            className="w-auto! tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
-            value={value}
-            onChange={(e) => {
-              const { value } = e.target;
-              set({ ...time, times: times.map((old, at) => (at === i ? value : old)) });
-            }}
-          />
-          {several && (
-            <IconButton
-              label={`Remove ${value || `time ${i + 1}`}`}
-              icon={<X />}
-              onClick={() => set({ ...time, times: times.filter((_, at) => at !== i) })}
-            />
-          )}
-        </span>
-      ))}
-      {more && times.length < 24 && (
-        <IconButton
-          label="Add a time"
-          icon={<Plus />}
-          onClick={() => set({ ...time, times: [...times, more] })}
-        />
-      )}
-    </div>
-  );
-}
-
-function Timing({ time, set, error }: { time: Time; set: (time: Time) => void; error?: string }) {
-  const [daily, keep] = useState(time.kind === "daily" ? time : undefined);
-  const zone = localZone();
-  const next = nextText(time, Date.now());
-  const zoneOf = (zone: string) => "Time zone: " + zone.split("/").at(-1)!.replaceAll("_", " ");
-  return (
-    <>
-      <SegmentedControl
-        aria-label="When it runs"
-        className="self-start"
-        options={[
-          { value: "every", label: "Every…" },
-          { value: "daily", label: "On days" },
-          { value: "once", label: "Once" },
-        ]}
-        value={time.kind}
-        onValueChange={(kind) => {
-          if (time.kind === "daily") keep(time);
-          set(
-            kind === "once"
-              ? { kind, at: Math.ceil(Date.now() / 60000 + 60) * 60000 }
-              : kind === "every"
-                ? { kind, minutes: 60 }
-                : (daily ?? { kind, zone, days: [...weekdays], times: ["09:00"] }),
-          );
-        }}
-      />
-      {time.kind === "once" ? (
-        <Line label="Date and time" hint={zoneOf(zone)}>
-          <Input
-            type="datetime-local"
-            aria-label="Date and time"
-            className="w-auto!"
-            value={localDate(time.at)}
-            onChange={(e) => set({ ...time, at: new Date(e.target.value).getTime() })}
-          />
-        </Line>
-      ) : time.kind === "every" ? (
-        <Line label="Minutes between two runs">
-          <Input
-            type="number"
-            aria-label="Minutes"
-            className="w-24!"
-            min={15}
-            max={10080}
-            value={Number.isNaN(time.minutes) ? "" : time.minutes}
-            onChange={(e) => set({ ...time, minutes: e.target.valueAsNumber })}
-          />
-        </Line>
-      ) : (
-        <>
-          <Line label="Days">
-            <Days time={time} set={set} />
-          </Line>
-          <Line label="Time" hint={zoneOf(time.zone)}>
-            <Times time={time} set={set} />
-          </Line>
-        </>
-      )}
-      <FieldError error={error} />
-      {next && <p className="text-small text-muted">{next}</p>}
-    </>
-  );
-}
 
 const scriptRule =
   "Exit 0 runs the automation with the script's output added to the prompt. Exit 1 skips this run. Anything else counts as failed.";
@@ -333,7 +119,7 @@ export function Editor({
     name?: string;
     enabled?: boolean;
     prompt?: string;
-    time?: Time;
+    time?: Chosen;
     target?: Target;
     script?: string;
     useScript?: boolean;
@@ -343,11 +129,15 @@ export function Editor({
     change((before) => ({ ...before, ...values }));
   }
   const name = own.name ?? original?.name ?? draft?.name ?? "";
-  const enabled = own.enabled ?? original?.enabled ?? false;
+  const enabled = own.enabled ?? original?.enabled ?? !draft;
   const prompt = own.prompt ?? original?.prompt ?? draft?.prompt ?? "";
-  const time: Time = own.time ??
-    original?.trigger.time ??
-    draft?.time ?? { kind: "every", minutes: 60 };
+  const reads = !original && !draft?.from;
+  const written = useMemo(() => (reads ? readSentence(prompt) : undefined), [reads, prompt]);
+  const [blank] = useState<Time>(blankTime);
+  const startTime = original?.trigger.time ?? draft?.time ?? blank;
+  const { time, read } = timeFrom(startTime, written, own.time);
+  const setTime = (next: Time) => edit({ time: choose(own.time, time, next) });
+  const suggested = prompt.trim() && nameFrom(prompt, written);
   const saved = initial?.kind === "self" ? whole(source, initial.session) : undefined;
   const place: Target = own.target ?? {
     kind: initial?.kind ?? draft?.target ?? "new",
@@ -454,7 +244,7 @@ export function Editor({
       };
     }
     const value: Definition = {
-      name,
+      name: name.trim() ? name : suggested || "Automation",
       enabled,
       prompt: preserve(prompt, original?.prompt),
       trigger: { kind: "time", time },
@@ -470,16 +260,9 @@ export function Editor({
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
-        <Input
-          aria-label="Name"
-          placeholder="Name"
-          value={name}
-          onChange={(e) => edit({ name: e.target.value })}
-        />
-        <FieldError error={errorOf("name")} />
         <textarea
           aria-label="Prompt"
-          placeholder="What should the agent do?"
+          placeholder="Every weekday at 8:30, tell me what changed"
           className={cx(
             fieldLook,
             "field-sizing-content max-h-80 min-h-28 w-full resize-y px-3 py-2",
@@ -499,8 +282,8 @@ export function Editor({
         )}
         <FieldError error={errorOf("prompt")} />
       </div>
-      <Part title="When">
-        <Timing time={time} set={(time) => edit({ time })} error={errorOf("when")} />
+      <Part title="When" note={readNote(read)}>
+        <Timing time={time} set={setTime} on={enabled} error={errorOf("when")} />
         <Line label="On">
           <Switch
             aria-label="On"
@@ -644,6 +427,15 @@ export function Editor({
             </Line>
           </>
         )}
+        <Line label="Name" error={errorOf("name")}>
+          <Input
+            aria-label="Name"
+            className="w-72!"
+            placeholder={suggested || "From what you write"}
+            value={name}
+            onChange={(e) => edit({ name: e.target.value })}
+          />
+        </Line>
       </Part>
       <section className="flex min-w-0 flex-col gap-2">
         <button
@@ -679,7 +471,7 @@ export function Editor({
                   ]),
                 ].map((value) => ({ value, label: value }))}
                 value={time.zone}
-                onValueChange={(zone) => edit({ time: { ...time, zone } })}
+                onValueChange={(zone) => setTime({ ...time, zone })}
               />
             </Line>
           )}

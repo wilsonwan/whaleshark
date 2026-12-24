@@ -83,6 +83,9 @@ internal class MachineSessions(
     var movedSpeech: (engine: String) -> String? = { null }
     val selected = MutableStateFlow<String?>(null)
 
+    /** Where in a session its conversation goes once it is open. */
+    var place by mutableStateOf<FoundPlace?>(null)
+
     /** What the list shows until the server sent its own. */
     var last: KeptList? = null
 

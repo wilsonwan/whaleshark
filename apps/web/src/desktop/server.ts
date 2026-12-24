@@ -47,7 +47,13 @@ export type MachineState = (
   | { state: "not-running"; connectedBefore: boolean }
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
   | { state: "unavailable"; message: string; connectedBefore: boolean }
-  | { state: "needs-person"; reason: NeedsPersonReason; message: string }
+  | {
+      state: "needs-person";
+      reason: NeedsPersonReason;
+      message: string;
+      /** The computer takes no password, only keys, and knows none of this computer's. */
+      keysOnly?: true;
+    }
   | { state: "not-installed"; reason: NotInstalledReason }
 ) & { socket: string; machine: string };
 
@@ -226,6 +232,7 @@ export function readState(value: unknown): MachineState | undefined {
             state: "needs-person",
             reason: state.reason as NeedsPersonReason,
             message: boundText(state.message),
+            ...(state.keysOnly === true && { keysOnly: true }),
             socket,
             machine,
           }

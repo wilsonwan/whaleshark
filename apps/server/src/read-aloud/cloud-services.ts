@@ -242,6 +242,21 @@ function rows(service: ReadAloudService, value: unknown): Record<string, unknown
   return value.filter(isRecord).slice(0, maxCloudVoices);
 }
 
+/** The speech models of OpenRouter whose weights are on Hugging Face, as read there in December 2026. */
+const openWeights = new Set([
+  "canopylabs/orpheus-3b-0.1-ft",
+  "fish-audio/s2-pro",
+  "hexgrad/kokoro-82m",
+  "mistralai/voxtral-mini-tts-2603",
+  "qwen/qwen3-tts-1.7b",
+  "resembleai/chatterbox-multilingual",
+  "resembleai/chatterbox-turbo",
+  "sesame/csm-1b",
+]);
+
+const hasOpenWeights = ({ id, hugging_face_id }: Record<string, unknown>) =>
+  !!word(hugging_face_id) || (typeof id === "string" && openWeights.has(id));
+
 async function openRouterModels(access: ServiceAccess) {
   const reply = await list("openrouter", "/audio/speech/models", access);
   return rows("openrouter", isRecord(reply) ? reply.data : undefined);
@@ -262,7 +277,7 @@ export async function modelsOf(
         { id: "canopylabs/orpheus-arabic-saudi", name: "Orpheus Arabic (Saudi)" },
       ];
     case "openrouter":
-      return named(await openRouterModels(access), "id", "name");
+      return named((await openRouterModels(access)).filter(hasOpenWeights), "id", "name");
     case "elevenlabs":
       return named(
         rows(service, await list(service, "/v1/models", access)).filter(

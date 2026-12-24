@@ -11,6 +11,8 @@ export const sidebarWidths = limitsOf(savedSettings["sidebar.width"]);
 export const centreMinWidth = 400;
 /** Below this window width, in pixels, the tools pane lies over the conversation. */
 export const overlayBelowWidth = 1000;
+/** Below this window width, in pixels, the sidebar lies over the conversation while it is open. */
+export const sidebarOverBelowWidth = 560;
 /** What the centre area keeps beside the tools pane in a window with no room for the sidebar. */
 const centreAlone = 560;
 export const toolsWidths = limitsOf(savedSettings["tools.width"]);
@@ -30,6 +32,8 @@ export interface OpenPanes {
 }
 
 export interface LayoutState extends OpenPanes {
+  /** Whether the sidebar is open over the conversation, in a window too narrow for both. */
+  sidebarOver: boolean;
   sidebarWidth: number;
   /** The width the user left the tools pane at. */
   toolsWidth: number;
@@ -44,6 +48,7 @@ export interface WindowSize {
 
 export const defaultLayout: LayoutState = Object.freeze({
   sidebar: true,
+  sidebarOver: false,
   sidebarWidth: sidebarWidths.default,
   tools: false,
   bottom: false,
@@ -63,6 +68,8 @@ type SizeName = (typeof sizeNames)[number];
 
 export const toolsOverlay = (window: WindowSize) => window.width < overlayBelowWidth;
 
+export const sidebarOverlay = (window: WindowSize) => window.width < sidebarOverBelowWidth;
+
 /** True when the sidebar, the centre area at its minimum and the tools pane at its default fit. */
 function fitsSidebarAndTools(state: LayoutState, window: WindowSize) {
   const width = Math.min(state.sidebarWidth, sidebarWidths.default);
@@ -71,6 +78,7 @@ function fitsSidebarAndTools(state: LayoutState, window: WindowSize) {
 
 /** Whether the sidebar is on screen. It gives its place to the tools pane when both do not fit. */
 export function sidebarShown(state: LayoutState, window: WindowSize, tools = state.tools) {
+  if (sidebarOverlay(window)) return state.sidebarOver;
   return state.sidebar && (!tools || fitsSidebarAndTools(state, window));
 }
 
@@ -108,7 +116,8 @@ export interface PaneSizes {
 export function paneSizes(state: LayoutState, window: WindowSize, tools = state.tools): PaneSizes {
   const sidebar = sidebarLimits(tools, window);
   const sidebarWidth = clamp(state.sidebarWidth, sidebar.min, sidebar.max);
-  const left = sidebarShown(state, window, tools) ? sidebarWidth : 0;
+  const beside = sidebarShown(state, window, tools) && !sidebarOverlay(window);
+  const left = beside ? sidebarWidth : 0;
   const pane = toolsLimits(state, left, window);
   const bottom = bottomLimits(window);
   return {
@@ -122,12 +131,13 @@ export function paneSizes(state: LayoutState, window: WindowSize, tools = state.
 }
 
 export function withSidebar(state: LayoutState, shown: boolean, window: WindowSize): LayoutState {
+  if (sidebarOverlay(window)) return { ...state, sidebarOver: shown, tools: state.tools && !shown };
   const hideTools = shown && state.tools && !fitsSidebarAndTools(state, window);
   return { ...state, sidebar: shown, tools: hideTools ? false : state.tools };
 }
 
 export function withTools(state: LayoutState, shown: boolean): LayoutState {
-  return { ...state, tools: shown };
+  return { ...state, tools: shown, sidebarOver: state.sidebarOver && !shown };
 }
 
 function flag(value: unknown, fallback: boolean) {
@@ -212,6 +222,7 @@ function publish(next: LayoutSnapshot) {
 function same(a: LayoutState, b: LayoutState) {
   return (
     a.sidebar === b.sidebar &&
+    a.sidebarOver === b.sidebarOver &&
     a.tools === b.tools &&
     a.bottom === b.bottom &&
     a.sidebarWidth === b.sidebarWidth &&
@@ -222,7 +233,10 @@ function same(a: LayoutState, b: LayoutState) {
 }
 
 function onResize() {
-  publish({ ...snapshot, window: currentWindowSize() });
+  const window = currentWindowSize();
+  const { state } = snapshot;
+  const closes = state.sidebarOver && !sidebarOverlay(window);
+  publish({ state: closes ? { ...state, sidebarOver: false } : state, window });
 }
 
 function followSizes() {
@@ -234,7 +248,7 @@ function followSizes() {
 export function initLayout() {
   detach?.();
   const window = currentWindowSize();
-  const state = { ...parsePanes(storedPanes()), ...savedSizes() };
+  const state = { ...parsePanes(storedPanes()), ...savedSizes(), sidebarOver: false };
   snapshot = { state, window };
   globalThis.addEventListener?.("resize", onResize);
   const stopSizes = watchSavedSettings(sizeNames, followSizes);
@@ -282,6 +296,10 @@ export function toggleSidebar(tools = true) {
 
 export function showSidebar() {
   updateLayout((state, window) => withSidebar(state, true, window));
+}
+
+export function closeSidebarOver() {
+  if (snapshot.state.sidebarOver) updateLayout((state) => ({ ...state, sidebarOver: false }));
 }
 
 export function toggleTools() {

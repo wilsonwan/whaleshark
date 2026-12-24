@@ -677,8 +677,11 @@ internal fun ShellScreen(shell: Shell) {
                                 homeView,
                                 opened?.let { "$selected/$it" },
                                 HomeActions(
-                                    open = { id, session ->
-                                        find(id)?.let { openSession(it, session) }
+                                    open = { id, session, place ->
+                                        find(id)?.let {
+                                            it.sessions?.place = place
+                                            openSession(it, session)
+                                        }
                                     },
                                     filter = { next ->
                                         only = next.connection
@@ -1603,6 +1606,7 @@ private fun SettingsPage(
                                 { connect(machine.entry) },
                                 { identify(machine.entry.id) },
                                 open,
+                                shell.keys,
                             )
                         "edit" ->
                             MachineForm(

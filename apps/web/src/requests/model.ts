@@ -1,3 +1,4 @@
+import type { ChoiceReach } from "@whaleshark/protocol";
 import { placed, type Hunk, type FileChange } from "../diff";
 import { lineChanges } from "../git/line-diff";
 import { count } from "../ui/count";
@@ -9,7 +10,21 @@ export interface ApprovalChoice {
   id: string;
   label: string;
   allows: boolean;
+  /** How far the yes reaches. Absent when the server does not say. */
+  reach?: ChoiceReach | undefined;
+  /** What the agent itself calls the choice, when that says more than its reach. */
+  words?: string | undefined;
 }
+
+const olderLabels: ReadonlyArray<readonly [label: RegExp, reach: ChoiceReach]> = [
+  [/^(?:allow|approve) once$/i, "once"],
+  [/^allow for this turn$/i, "turn"],
+  [/^(?:allow|approve) for (?:this )?session$/i, "session"],
+];
+
+/** How far a choice reaches. Older servers say it only with the label. */
+export const reachOf = ({ reach, label }: ApprovalChoice): ChoiceReach | undefined =>
+  reach ?? olderLabels.find(([pattern]) => pattern.test(label))?.[1];
 
 declare const checked: unique symbol;
 
@@ -47,6 +62,8 @@ export type ApprovalSubject =
 export interface ApprovalDetails {
   kind: "approval";
   title: string;
+  /** What will happen, as one question in plain words. Absent from older servers. */
+  asks?: string | undefined;
   reason: string | null;
   subject: ApprovalSubject;
   choices: ApprovalChoices;
@@ -108,7 +125,8 @@ export interface QuestionAnswer {
 }
 
 export type Answer =
-  | { kind: "approval"; choice: string }
+  /** `instead`, beside a choice that denies, is what the agent should do. */
+  | { kind: "approval"; choice: string; instead?: string }
   /** Null when the questions were dismissed. */
   | { kind: "question"; answers: readonly QuestionAnswer[] | null }
   /** Null when the secret was declined. */
@@ -124,7 +142,12 @@ export type RequestOutcome = (typeof requestOutcomes)[number];
 */
 export type RequestRecord =
   | { details: ApprovalDetails; outcome: "open" | "cancelled" }
-  | { details: ApprovalDetails; outcome: "answered"; choice: { label: string; allows: boolean } }
+  | {
+      details: ApprovalDetails;
+      outcome: "answered";
+      choice: { label: string; allows: boolean };
+      instead?: string;
+    }
   | { details: QuestionDetails; outcome: "open" | "cancelled" }
   | { details: QuestionDetails; outcome: "dismissed"; answeredBy?: { session: string } }
   | {
@@ -190,6 +213,7 @@ const asksItself = ({ subject, title }: ApprovalDetails) =>
 export function requestTitle(details: RequestDetails, agent: string): string {
   switch (details.kind) {
     case "approval":
+      if (details.asks) return details.asks;
       if (asksItself(details)) return details.title;
       if (details.subject.kind === "command") return "Run this command?";
       return details.subject.kind === "edit" ? editTitle(details.subject) : "Use this tool?";
@@ -211,7 +235,7 @@ export function agentWords(details: ApprovalDetails): string | null {
   const plain = words.toLowerCase();
   const said =
     !words ||
-    asksItself(details) ||
+    (details.asks ? words === details.asks : asksItself(details)) ||
     plainTitles.has(plain) ||
     /^edit \d+ files$/.test(plain) ||
     (subject.kind === "command" && subject.command.trim() === words) ||
@@ -310,6 +334,7 @@ export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>):
   if ("choice" in record) {
     const { allows } = record.choice;
     const label = withoutEcho(record.choice);
+    if (record.instead) return `You denied ${approvalWords(record.details)}: “${record.instead}”`;
     return `You ${allows ? "allowed" : "denied"} ${approvalWords(record.details)}${choiceEnd(label)}`;
   }
   if ("trusted" in record) return `You ${record.trusted ? "trusted" : "did not trust"} a folder`;
@@ -325,9 +350,13 @@ export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>):
 export function closeRecord(details: RequestDetails, answer: Answer): ClosedRecord | null {
   if (details.kind === "approval" && answer.kind === "approval") {
     const choice = details.choices.find((candidate) => candidate.id === answer.choice);
-    return choice
-      ? { details, outcome: "answered", choice: { label: choice.label, allows: choice.allows } }
-      : null;
+    if (!choice || (choice.allows && answer.instead)) return null;
+    return {
+      details,
+      outcome: "answered",
+      choice: { label: choice.label, allows: choice.allows },
+      ...(answer.instead && { instead: answer.instead }),
+    };
   }
   if (details.kind === "question" && answer.kind === "question") {
     if (answer.answers === null) return { details, outcome: "dismissed" };

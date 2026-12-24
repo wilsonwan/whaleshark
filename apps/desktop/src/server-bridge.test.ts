@@ -247,6 +247,7 @@ describe("the machines bridge", () => {
       reached: vi.fn(async () => undefined),
       trustedWay: vi.fn(async () => undefined),
       check: vi.fn(async () => ({ outcome: "passed" as const, detail: "ok" })),
+      keyCommand: vi.fn(async () => ({ command: "let in" })),
       storeProblem: vi.fn(() => null),
       device: vi.fn(() => ({ name: "studio", key: "key" })),
       join: vi.fn(async () => ({ state: "no-access" as const })),
@@ -284,6 +285,8 @@ describe("the machines bridge", () => {
       detail: "ok",
     });
     expect(machines.check).toHaveBeenCalledWith("x", "port");
+    expect(await send(machinesChannels.keyCommand, own, "x")).toEqual({ command: "let in" });
+    expect(machines.keyCommand).toHaveBeenCalledWith("x");
     expect(send(machinesChannels.storeProblem, own)).toBeNull();
     expect(send(machinesChannels.device, own)).toEqual({ name: "studio", key: "key" });
     expect(await send(machinesChannels.join, own, { id: "x" }, "try")).toEqual({
@@ -322,6 +325,7 @@ describe("the machines bridge", () => {
       machinesChannels.reached,
       machinesChannels.trustedWay,
       machinesChannels.check,
+      machinesChannels.keyCommand,
       machinesChannels.storeProblem,
       machinesChannels.device,
       machinesChannels.join,

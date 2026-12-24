@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.FoundPlace
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -85,6 +86,7 @@ internal fun SessionItem(
     now: Long,
     selected: Boolean,
     showConnection: Boolean,
+    found: FoundPlace? = null,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
@@ -126,12 +128,14 @@ internal fun SessionItem(
         val label = buildString {
             append(row.label(agent, watch?.state))
             if (showConnection) append(", on ${source.name}")
+            if (found != null)
+                append(", ${revealHidden(found.line.joinToString("") { it.text }).text}")
             if (stale) append(", not up to date")
         }
         Row(
             Modifier.fillMaxWidth()
                 .heightIn(min = 64.dp)
-                .testTag("session-${row.id}")
+                .testTag(if (found == null) "session-${row.id}" else "inside-${row.id}")
                 .focusRequester(focus)
                 .combinedClickable(
                     onLongClickLabel = "More actions",
@@ -155,8 +159,8 @@ internal fun SessionItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Headline(row, now, stale)
-                Sentence(row, source.name.takeIf { showConnection }, stale)
+                Headline(row, found?.time ?: row.at, now, stale)
+                Sentence(row, source.name.takeIf { showConnection }, stale, found)
             }
         }
         if (expanded) {
@@ -171,7 +175,7 @@ internal fun SessionItem(
 }
 
 @Composable
-private fun Headline(row: SessionRow, now: Long, stale: Boolean) {
+private fun Headline(row: SessionRow, at: Long, now: Long, stale: Boolean) {
     val colors = MaterialTheme.colorScheme
     val calls = row.session.state == SessionState.NEEDS_YOU || row.session.unread
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,7 +199,7 @@ private fun Headline(row: SessionRow, now: Long, stale: Boolean) {
             ?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
         EndMark(
             if (stale) RowMark.TIME else row.mark,
-            ago(row.at, now),
+            ago(at, now),
             Modifier.padding(start = 12.dp),
         )
     }
@@ -253,7 +257,12 @@ private fun Dot(color: Color, modifier: Modifier) {
 }
 
 @Composable
-private fun Sentence(row: SessionRow, connection: String?, stale: Boolean) {
+private fun Sentence(
+    row: SessionRow,
+    connection: String?,
+    stale: Boolean,
+    found: FoundPlace?,
+) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val tokens = LocalWhalesharkColors.current
     val color =
@@ -263,11 +272,21 @@ private fun Sentence(row: SessionRow, connection: String?, stale: Boolean) {
             row.session.state == SessionState.ERROR -> tokens[ColorTokens.statusError]
             else -> quiet
         }
+    val highlight =
+        SpanStyle(
+            MaterialTheme.colorScheme.onSurface,
+            background = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+        )
     val text =
-        remember(row, connection, color) {
+        remember(row, connection, color, found, highlight) {
             buildAnnotatedString {
                 append(listOfNotNull(connection, row.project).joinToString(" · "))
-                if (row.sentence != null) {
+                if (found != null) {
+                    append(" · ")
+                    for (piece in found.line) if (piece.found)
+                        withStyle(highlight) { append(revealHidden(piece.text)) }
+                    else append(revealHidden(piece.text))
+                } else if (row.sentence != null) {
                     append(" · ")
                     withStyle(SpanStyle(color)) { append(revealHidden(row.sentence)) }
                 }

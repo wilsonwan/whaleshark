@@ -321,11 +321,11 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
 
 test("the All connections dot follows the worst active state, including a directory that has not caught up", () => {
   const statuses = [
-    ["needs-person", "Needs you"],
-    ["incompatible", "Server incompatible"],
-    ["unavailable", "Cannot reach the server"],
-    ["not-installed", "Server needs an update"],
-    ["not-running", "Server not running"],
+    ["needs-person", "Needs you to sign in"],
+    ["incompatible", "The server needs an update"],
+    ["unavailable", "Cannot be reached"],
+    ["not-installed", "The server needs an update"],
+    ["not-running", "The server is not running"],
     ["connecting", "Connecting"],
     ["connected", "Connected"],
   ] as const;
@@ -338,21 +338,26 @@ test("the All connections dot follows the worst active state, including a direct
       machine: null,
       live: true,
       tooOld: false,
-      state: sshState("local", { state, reason: "old" }),
+      state: sshState("local", {
+        state,
+        reason: state === "needs-person" ? "auth" : "old",
+        serverProtocol: 1,
+        appProtocol: 2,
+      }),
     },
   }));
   const live = summaries.at(-1)!;
   const syncing = { ...live, connection: { ...live.connection, live: false } };
   const old = { ...syncing, connection: { ...syncing.connection, tooOld: true } };
   expect(allSummary([live, syncing]).text).toBe("Syncing");
-  expect(allSummary([syncing, old]).text).toBe("Server needs an update");
+  expect(allSummary([syncing, old]).text).toBe("The server needs an update");
   for (const [index, [, text]] of statuses.entries()) {
     expect(allSummary(summaries.slice(index).reverse()).text).toBe(text);
     expect(allSummary(summaries.slice(index)).text).toBe(text);
   }
-  expect(allSummary([syncing, summaries[4]!]).text).toBe("Server not running");
-  expect(allSummary([old, summaries[2]!]).text).toBe("Cannot reach the server");
-  expect(allSummary([summaries[4]!, old]).text).toBe("Server needs an update");
+  expect(allSummary([syncing, summaries[4]!]).text).toBe("The server is not running");
+  expect(allSummary([old, summaries[2]!]).text).toBe("Cannot be reached");
+  expect(allSummary([summaries[4]!, old]).text).toBe("The server needs an update");
   const off = { ...summaries[0]!, active: false };
   expect(directorySummary(off).text).toBe("Not connected");
   expect(allSummary([off, live]).text).toBe("Connected");
@@ -522,7 +527,9 @@ describe("leaving a machine", () => {
       act(() => fake.setState(hostKeyChanged));
       expect(rows()).toEqual([]);
       expect(source.getState()).toBeUndefined();
-      expect(screen.getByRole("button", { name: /^Connections: Host key changed$/ })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: /^Connections: The host key changed$/ }),
+      ).toBeTruthy();
       expect(currentView(getHistory())).toEqual({ kind: "new" });
 
       act(() => machines.set([localSummary(), sshSummary(forgeId, "Forge", hostKeyChanged)]));

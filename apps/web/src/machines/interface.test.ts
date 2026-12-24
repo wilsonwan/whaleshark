@@ -350,6 +350,25 @@ describe("the actions", () => {
     expect(await machines.reached(id)).toBeUndefined();
   });
 
+  test("the command that lets this computer in is a text, null without a key, and unknown otherwise", async () => {
+    const { raw } = rawMachines();
+    expect(readMachines(raw)!.keyCommand).toBeUndefined();
+    const keyCommand = vi.fn(async (_id: unknown): Promise<unknown> => undefined);
+    const machines = readMachines({ ...raw, keyCommand })!;
+    for (const [reply, read] of [
+      [{ command: "let in" }, "let in"],
+      [{ command: null }, null],
+      [{ command: 1 }, undefined],
+      [{ command: "a\u0007" }, undefined],
+      [undefined, undefined],
+    ]) {
+      keyCommand.mockResolvedValueOnce(reply);
+      expect(await machines.keyCommand!(id)).toBe(read);
+    }
+    keyCommand.mockRejectedValueOnce(new Error("bridge"));
+    expect(await machines.keyCommand!(id)).toBeUndefined();
+  });
+
   test("the trusted way keeps what another computer can use, and is absent from older apps", async () => {
     const { raw } = rawMachines();
     expect(readMachines(raw)!.trustedWay).toBeUndefined();

@@ -13,6 +13,8 @@ import {
   type AgentProcessOptions,
   type ProcessExit,
 } from "./agent-process.ts";
+import { agentVariable, signalPrograms } from "./agent-programs.ts";
+import { readProcess } from "./process-stat.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { handoverOpening } from "./handover.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
@@ -27,7 +29,7 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-test("the process starts with the environment it is given, and nothing of the server's", async () => {
+test("the process starts with the environment it is given and its own mark, and nothing of the server's", async () => {
   let output = "";
   let ended = () => {};
   const done = new Promise<void>((resolve) => (ended = resolve));
@@ -44,7 +46,10 @@ test("the process starts with the environment it is given, and nothing of the se
     onExit: () => ended(),
   });
   await done;
-  expect(JSON.parse(output)).toEqual({ ONLY_THIS: "yes" });
+  expect(JSON.parse(output)).toEqual({
+    ONLY_THIS: "yes",
+    [agentVariable]: expect.stringMatching(/^[\da-f-]{36}$/),
+  });
 });
 
 function recording(args: string[], processes: AgentProcessRecorder = new MemoryProcesses()) {
@@ -213,4 +218,45 @@ test("checkFolder accepts a folder, and refuses a missing path and a file with a
   expect(() => checkFolder(join(folder, "file"))).toThrow(
     /^Cannot start the agent in .*file: it is not a folder$/,
   );
+});
+
+/** An agent that starts a command in a session of its own, tells its pid and then does `then`. */
+const starting = (then: string) => [
+  "-e",
+  `const { spawn } = require("node:child_process");
+  const command = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+  process.stdout.write(String(command.pid), () => { ${then} });`,
+];
+
+test.each([
+  ["fails", "process.exit(1)"],
+  ["is killed", "process.kill(process.pid, 'SIGKILL')"],
+])("no command goes on after an agent that %s", async (_how, then) => {
+  const { options, record, done } = recording(starting(then));
+  await startAgentProcess(options);
+  await done;
+  await expect.poll(() => readProcess(Number(record.output))).toBeUndefined();
+});
+
+test("an agent that does not end when asked takes its commands with it", async () => {
+  const { options, record } = recording(
+    starting("process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"),
+  );
+  const agent = await startAgentProcess(options);
+  await expect.poll(() => record.output).not.toBe("");
+  await agent.close();
+  await expect.poll(() => readProcess(Number(record.output))).toBeUndefined();
+});
+
+test("a command that an agent left on purpose stays when the agent ends as it should", async () => {
+  const { options, record, done } = recording(starting("process.exit(0)"));
+  const agent = await startAgentProcess(options);
+  await done;
+  await agent.close();
+  const pid = Number(record.output);
+  const found = readProcess(pid);
+  expect(found).toBeDefined();
+  signalPrograms([{ pid, group: pid, start: "another process" }], "SIGKILL");
+  expect(readProcess(pid)).toEqual(found);
+  process.kill(pid, "SIGKILL");
 });

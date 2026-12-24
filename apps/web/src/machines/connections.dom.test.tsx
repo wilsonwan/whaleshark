@@ -158,14 +158,14 @@ describe("a connection's actions", () => {
     expect(screen.getByRole("button", { name: "Connections: Not connected" })).toBeTruthy();
     const forge = row(await openPage(user), "Forge");
     expect(forge.getByText("Not connected")).toBeTruthy();
-    expect(forge.queryByText("Cannot reach the server")).toBeNull();
+    expect(forge.queryByText("Cannot be reached")).toBeNull();
     expect(forge.queryByRole("button", { name: "Disconnect" })).toBeNull();
     expect(forge.queryByRole("button", { name: "Try again" })).toBeNull();
     await user.click(forge.getByRole("button", { name: "Connect" }));
     expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(forgeId);
   });
 
-  test("Try again, or Connect when a person is needed, retries the right machine, and there is no Try again while connecting, when the server is not running or is incompatible", async () => {
+  test("the one button retries the right machine, and there is no Try again while connecting or when a version does not fit", async () => {
     const { user, machines } = await renderDesktop([
       localSummary(),
       sshSummary(
@@ -201,15 +201,17 @@ describe("a connection's actions", () => {
       ),
     ]);
     const page = await openPage(user);
-    for (const name of ["Dial", "Ember", "Flint"])
+    for (const name of ["Dial", "Flint"])
       expect(row(page, name).queryByRole("button", { name: "Try again" })).toBeNull();
     const forge = row(page, "Forge");
-    expect(forge.getByText("Sign-in needed")).toBeTruthy();
-    expect(forge.getByText("ada@forge: Permission denied (publickey).")).toBeTruthy();
-    await user.click(forge.getByRole("button", { name: "Connect" }));
+    expect(forge.getByText("Needs you to sign in")).toBeTruthy();
+    expect(forge.queryByText(/Permission denied/)).toBeNull();
+    expect(unfoldComputer("Forge").getByText(/Permission denied/)).toBeTruthy();
+    await user.click(forge.getByRole("button", { name: "Sign in" }));
     await user.click(row(page, "Anvil").getByRole("button", { name: "Try again" }));
     await user.click(row(page, "Kiln").getByRole("button", { name: "Try again" }));
-    expect(machines.mocks.retry.mock.calls).toEqual([[forgeId], [anvilId], [kilnId]]);
+    await user.click(row(page, "Ember").getByRole("button", { name: "Try again" }));
+    expect(machines.mocks.retry.mock.calls).toEqual([[forgeId], [anvilId], [kilnId], [emberId]]);
   });
 
   test("this computer shows its own state, has Try again unless it is connected, and only a name and icon to change", async () => {

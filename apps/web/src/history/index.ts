@@ -7,3 +7,4 @@ export {
   useHistory,
   type View,
 } from "./history";
+export { returnToOpenPlace } from "./return";

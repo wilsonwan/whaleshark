@@ -57,7 +57,7 @@ class HomePaneTest : ShellFixture() {
                         rememberHomeView(),
                         null,
                         HomeActions(
-                            { connection, session -> events += "open $connection $session" },
+                            { connection, session, _ -> events += "open $connection $session" },
                             { filter.value = it },
                             { events += "add $it" },
                             { events += "connection $it" },
@@ -262,9 +262,7 @@ class HomePaneTest : ShellFixture() {
         compose.onNodeWithText("Needs you").assertDoesNotExist()
         tag("session-search").performTextReplacement("garden")
         assertEquals(emptyList<String>(), shown())
-        compose
-            .onNodeWithText("No session title has “garden” in it", substring = true)
-            .assertIsDisplayed()
+        compose.onNodeWithText("Nothing has “garden” in it", substring = true).assertIsDisplayed()
         tap("session-search-close")
         tag("session-search").assertDoesNotExist()
         assertEquals(listOf("session-b", "session-a", "session-c"), shown())

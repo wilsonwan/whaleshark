@@ -617,7 +617,7 @@ describe("machines and routes", () => {
     if (status.source !== "server") throw Error();
     there.source.getConnection = vi.fn().mockReturnValue({ ...status, tooOld: true, live: false });
     await act(async () => openForge("issues"));
-    expect(region().textContent).toContain("Server needs an update");
+    expect(region().textContent).toContain("The server needs an update");
     expect(there.bind).not.toHaveBeenCalled();
   });
   test("a connection change cannot replay a comment or attach it to the same raw id on another machine", async () => {

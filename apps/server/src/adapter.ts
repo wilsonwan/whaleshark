@@ -16,6 +16,7 @@ import type { AgentEnvironment } from "./agent-environment.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { TextCleaner } from "./clean-text.ts";
+import type { RequestContext } from "./request-words.ts";
 
 export interface AgentInstall {
   /** One line that is shown to people and run by Bash, or null when there is only documentation. */
@@ -64,6 +65,8 @@ export interface AgentAdapter {
     mode: PermissionMode,
   ) => { mode: PermissionMode; text: string } | undefined;
   readonly capabilities: AgentCapabilities;
+  /** Whether the agent takes what the person said to do instead with a refusal. */
+  readonly takesInstead?: true;
   /**
    * Some of its models take recordings, those its model list marks with `audio`. The server then
    * takes a message with a recording, and the adapter refuses it for a model that does not.
@@ -294,7 +297,8 @@ export interface AdapterSession {
    * Hands a person's answer to a request the adapter reported, by its key, to the agent. The
    * server calls it at most once per request, only while the request is open, and only after the
    * answer is committed. It never throws: when the agent can no longer take the answer, it does
-   * nothing, and the turn ends as it would. An adapter whose agent never asks is never called.
+   * nothing, and the turn ends as it would. An adapter whose agent never asks is never called. The
+   * answer has `instead` only for an adapter with `takesInstead`.
    */
   answer(key: string, answer: Answer): void;
   /**
@@ -417,7 +421,7 @@ export type AdapterEvent =
    */
   | { type: "conversation-gone" }
   /** `details` is checked against the protocol's schema. `key` is unique within the session. */
-  | { type: "request"; key: string; personOnly?: true; details: ReportedContent }
+  | ({ type: "request"; key: string; personOnly?: true; details: ReportedContent } & RequestContext)
   | { type: "request-withdrawn"; key: string }
   /**
    * The agent refused a mode during the session, with a text for people. The server stops

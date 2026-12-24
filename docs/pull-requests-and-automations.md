@@ -74,11 +74,18 @@ should happen and when. In a mode that asks, Whaleshark shows you the times, the
 To fill in the form yourself:
 
 1. Press **New automation**, then **Blank automation** or one of the templates below it.
-2. Give it a name, and write what the agent should do.
-3. Choose **Every…**, **On days** or **Once**. For days, press **+** to add another time.
+2. Write what the agent should do, and when: "Every weekday at 8:30, tell me what changed".
+3. Look at **When**. The days and the time that you wrote are chosen there. Correct them if they are
+   not what you meant. What you choose there stays, whatever you write after that. You can also choose
+   **Every…** or **Once**, and press **+** for another time.
 4. Choose a **Project** and the **Permissions**. Nobody is there to answer. In a mode that asks, a run can wait for
    you. In **Full access** it does everything without asking.
-5. Press **Save**. An automation from the form is off until you turn it on.
+5. Press **Save**. Without a name of your own, it takes one from what you wrote.
+
+A blank automation is on when you save it. One from a template, or a copy of another one, is off until
+you turn it on.
+
+Whaleshark reads the time on your own device, in English, and only when the words can mean one thing.
 
 Choose an automation in the list to see what it does and what came of each run. There you turn it on
 or off, press **Edit**, or open **…** to duplicate or delete it. A right click in the list does the

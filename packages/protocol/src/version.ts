@@ -24,6 +24,7 @@ export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
 export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
+export const sayInsteadFeature = "say-instead";
 
 /**
  * The feature flags this version supports and announces in its hello. A feature is used on a
@@ -59,6 +60,7 @@ export const supportedFeatures: readonly string[] = [
   changeNoticesFeature,
   conversationSearchFeature,
   speechRecommendationFeature,
+  sayInsteadFeature,
 ];
 
 /**
@@ -107,6 +109,7 @@ export const androidAppName = "whaleshark-android";
  * `record.export`.
  * `diagnostics`: it says what was slow or failed with `record.report`.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
+ * `say-instead`: an answer that refuses an approval may carry what to do instead.
  * `record-receiver`: it can send its record to a receiver of the person, with the methods
  * `record.receiver`, `record.setReceiver`, `record.removeReceiver` and `record.testReceiver`.
  * `guests`: as the hub it lets a guest watch one session in a browser, with the `guests.*` methods.
@@ -161,6 +164,7 @@ export const serverFeatures: readonly string[] = [
   changeNoticesFeature,
   conversationSearchFeature,
   speechRecommendationFeature,
+  sayInsteadFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

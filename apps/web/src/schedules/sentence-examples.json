@@ -1,0 +1,203 @@
+[
+  {
+    "text": "Every weekday at 8:30, tell me what changed overnight",
+    "days": "mon tue wed thu fri",
+    "times": "08:30",
+    "words": "Every weekday at 8:30",
+    "name": "Tell me what changed overnight"
+  },
+  {
+    "text": "every day at 9 tell me what changed",
+    "days": "mon tue wed thu fri sat sun",
+    "times": "09:00",
+    "words": "every day at 9",
+    "name": "Tell me what changed"
+  },
+  {
+    "text": "Daily at 17:15: list the open pull requests",
+    "days": "mon tue wed thu fri sat sun",
+    "times": "17:15",
+    "words": "Daily at 17:15",
+    "name": "List the open pull requests"
+  },
+  {
+    "text": "At 8.30 every working day, look at the failed runs.",
+    "days": "mon tue wed thu fri",
+    "times": "08:30",
+    "words": "At 8.30 every working day",
+    "name": "Look at the failed runs"
+  },
+  {
+    "text": "Every Monday, Wednesday and Friday at 9:00 and 17:00, check the queue",
+    "days": "mon wed fri",
+    "times": "09:00 17:00",
+    "words": "Every Monday, Wednesday and Friday at 9:00 and 17:00",
+    "name": "Check the queue"
+  },
+  {
+    "text": "On Mondays and Thursdays at noon - write a report",
+    "days": "mon thu",
+    "times": "12:00",
+    "words": "On Mondays and Thursdays at noon",
+    "name": "Write a report"
+  },
+  {
+    "text": "Mon-Fri at 7am, list new issues",
+    "days": "mon tue wed thu fri",
+    "times": "07:00",
+    "words": "Mon-Fri at 7am",
+    "name": "List new issues"
+  },
+  {
+    "text": "Friday to Monday 10:00, watch the backups",
+    "days": "mon fri sat sun",
+    "times": "10:00",
+    "words": "Friday to Monday 10:00",
+    "name": "Watch the backups"
+  },
+  {
+    "text": "Weekly on Tuesday at 4 p.m. draft the notes",
+    "days": "tue",
+    "times": "16:00",
+    "words": "Weekly on Tuesday at 4 p.m.",
+    "name": "Draft the notes"
+  },
+  {
+    "text": "Every evening at 8 sum up the day",
+    "days": "mon tue wed thu fri sat sun",
+    "times": "20:00",
+    "words": "Every evening at 8",
+    "name": "Sum up the day"
+  },
+  {
+    "text": "Every night at 2, run the tests three times",
+    "days": "mon tue wed thu fri sat sun",
+    "times": "02:00",
+    "words": "Every night at 2",
+    "name": "Run the tests three times"
+  },
+  {
+    "text": "Every Sunday at 3 in the afternoon, tidy the notes",
+    "days": "sun",
+    "times": "15:00",
+    "words": "Every Sunday at 3 in the afternoon",
+    "name": "Tidy the notes"
+  },
+  {
+    "text": "Every day at 12 am, start a new log",
+    "days": "mon tue wed thu fri sat sun",
+    "times": "00:00",
+    "words": "Every day at 12 am",
+    "name": "Start a new log"
+  },
+  {
+    "text": "On weekends at 10 o'clock look for updates",
+    "days": "sat sun",
+    "times": "10:00",
+    "words": "On weekends at 10 o'clock",
+    "name": "Look for updates"
+  },
+  {
+    "text": "Every weekday, tell me what changed",
+    "days": "mon tue wed thu fri",
+    "words": "Every weekday",
+    "name": "Tell me what changed"
+  },
+  {
+    "text": "Every morning, tell me what changed",
+    "days": "mon tue wed thu fri sat sun",
+    "words": "Every morning",
+    "name": "Tell me what changed"
+  },
+  {
+    "text": "At 18:45, tell me what is left",
+    "times": "18:45",
+    "words": "At 18:45",
+    "name": "Tell me what is left"
+  },
+  {
+    "text": "Every hour, check the build",
+    "minutes": 60,
+    "words": "Every hour",
+    "name": "Check the build"
+  },
+  {
+    "text": "Every 15 minutes and only then, look at the queue",
+    "words": null,
+    "name": "Every 15 minutes and only then, look at the queue"
+  },
+  {
+    "text": "Please run this every 15 minutes: look at the queue",
+    "minutes": 15,
+    "words": "Please run this every 15 minutes",
+    "name": "Look at the queue"
+  },
+  {
+    "text": "Check the build every half hour.",
+    "minutes": 30,
+    "words": "every half hour",
+    "name": "Check the build"
+  },
+  {
+    "text": "Check the build every two hours",
+    "minutes": 120,
+    "words": "every two hours",
+    "name": "Check the build"
+  },
+  {
+    "text": "Tell me what changed every weekday at 8:30.\nKeep it short.",
+    "days": "mon tue wed thu fri",
+    "times": "08:30",
+    "words": "every weekday at 8:30",
+    "name": "Tell me what changed"
+  },
+  {
+    "text": "Tell me what changed overnight. Every weekday at 8:30.",
+    "days": "mon tue wed thu fri",
+    "times": "08:30",
+    "words": "Every weekday at 8:30",
+    "name": "Tell me what changed overnight"
+  },
+  {
+    "text": "Every hour",
+    "minutes": 60,
+    "words": "Every hour",
+    "name": "Automation"
+  },
+  { "text": "", "words": null, "name": "Automation" },
+  { "text": "Tell me what changed", "words": null, "name": "Tell me what changed" },
+  { "text": "Tomorrow at 9, tell me what changed", "words": null },
+  { "text": "At 9:00 tomorrow, tell me what changed", "words": null },
+  { "text": "On Monday at 9, tell me what changed", "words": null },
+  { "text": "Every weekday at 5, tell me what changed", "words": null },
+  { "text": "Every evening, tell me what changed", "words": null },
+  { "text": "Every morning at 17:00, tell me what changed", "words": null },
+  { "text": "Every other day at 9:00, tell me what changed", "words": null },
+  { "text": "Every 2 days at 9:00, tell me what changed", "words": null },
+  { "text": "Every first Monday at 9:00, tell me what changed", "words": null },
+  { "text": "Every Monday of the month at 9:00, tell me what changed", "words": null },
+  { "text": "Every month, tell me what changed", "words": null },
+  { "text": "Every week, tell me what changed", "words": null },
+  { "text": "Every day at 9:00 except Sunday, tell me what changed", "words": null },
+  { "text": "Every day at 9:00, but not on Sunday, tell me what changed", "words": null },
+  { "text": "Every day at 9:00 UTC, tell me what changed", "words": null },
+  { "text": "Every day at 25:00, tell me what changed", "words": null },
+  { "text": "Every day at 9:75, tell me what changed", "words": null },
+  { "text": "Every day 9:00-17:00, tell me what changed", "words": null },
+  { "text": "Every 5 minutes, check the build", "words": null },
+  { "text": "Every hour on weekdays, check the build", "words": null },
+  { "text": "Every hour between 9 and 17, check the build", "words": null },
+  { "text": "Every Monday at 9 and Friday at 17:00, check the build", "words": null },
+  { "text": "Every Monday at 9:00, plan. Every Friday at 17:00, sum up.", "words": null },
+  { "text": "List the jobs that run every hour", "words": null },
+  { "text": "Find out why the backup runs every day at 2:00", "words": null },
+  { "text": "The report is sent every weekday at 9:00", "words": null },
+  { "text": "Never deploy every weekday at 9:00", "words": null },
+  { "text": "Say what we did each day", "words": null },
+  { "text": "Look at what happened at 8:30", "words": null },
+  {
+    "text": "Compare the documentation with the code as it is now and list every statement that is no longer true",
+    "words": null,
+    "name": "Compare the documentation with the code as it is now and…"
+  }
+]

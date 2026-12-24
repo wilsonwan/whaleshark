@@ -1,65 +1,46 @@
-import type { NeedsPersonReason, NotInstalledReason, ServerState } from "../desktop/server";
+import type { ServerState } from "../desktop/server";
 import type { MachineSummary } from "../machines/interface";
 import { inSentence } from "../machines/name";
 import type { ConnectionStatus } from "../sessions";
+import { refusalOf, refusalWords, type Refusal } from "./words";
 
-export type ConnectionTone = "sample" | "off" | "connected" | "trying" | "failed";
+/** `needs` waits for the person, and `failed` went wrong without anything they could have done. */
+export type ConnectionTone = "sample" | "off" | "connected" | "trying" | "needs" | "failed";
 
 export interface Summary {
   text: string;
   tone: ConnectionTone;
 }
 
-const needsPersonText = {
-  auth: "Sign-in needed",
-  "host-key-unknown": "Host key not known",
-  "host-key-changed": "Host key changed",
-  "not-listed": "Not the computer on your list",
-} as const;
+const failures: ReadonlySet<Refusal> = new Set(["unreachable", "stopped"]);
 
-const notInstalledText = {
-  missing: "Server not installed",
-  old: "Server needs an update",
-  "no-linux": "Linux not set up",
-  "no-systemd": "Linux needs a change",
-} as const;
+const refused = (refusal: Refusal): Summary => ({
+  text: refusalWords[refusal].short,
+  tone: refusal === "off" ? "off" : failures.has(refusal) ? "failed" : "needs",
+});
 
 export function stateSummary(state: ServerState): Summary {
-  switch (state.state) {
-    case "no-machine":
-      return { text: "No connection", tone: "off" };
-    case "connecting":
-      return { text: state.starting ? "Server starting" : "Connecting", tone: "trying" };
-    case "connected":
-      return { text: "Connected", tone: "connected" };
-    case "not-running":
-      return state.connectedBefore
-        ? { text: "Reconnecting", tone: "trying" }
-        : { text: "Server not running", tone: "failed" };
-    case "unavailable":
-      return state.connectedBefore
-        ? { text: "Reconnecting", tone: "trying" }
-        : { text: "Cannot reach the server", tone: "failed" };
-    case "incompatible":
-      return { text: "Server incompatible", tone: "failed" };
-    case "needs-person":
-      return { text: needsPersonText[state.reason], tone: "failed" };
-    case "not-installed":
-      return { text: notInstalledText[state.reason], tone: "failed" };
-  }
+  if ("connectedBefore" in state && state.connectedBefore)
+    return { text: "Reconnecting", tone: "trying" };
+  const refusal = refusalOf(state);
+  if (refusal) return refused(refusal);
+  if (state.state === "connected") return { text: "Connected", tone: "connected" };
+  if (state.state === "connecting")
+    return { text: state.starting ? "The server is starting" : "Connecting", tone: "trying" };
+  return { text: "No connection", tone: "off" };
 }
 
 export const installingSummary: Summary = { text: "Installing the server", tone: "trying" };
 
 export function machineSummary(machine: MachineSummary): Summary {
-  return machine.active ? stateSummary(machine.state) : { text: "Not connected", tone: "off" };
+  return machine.active ? stateSummary(machine.state) : refused("off");
 }
 
 export function connectionSummary(status: ConnectionStatus): Summary {
   if (status.source === "sample") return { text: "Sample data", tone: "sample" };
   const { state } = status;
   if (state.state === "connected") {
-    if (status.tooOld) return { text: "Server needs an update", tone: "failed" };
+    if (status.tooOld) return refused("server-old");
     return {
       text: status.machine ? `Connected to ${status.machine}` : "Connected",
       tone: "connected",
@@ -84,90 +65,53 @@ export function noticeText(
   tooOld: boolean,
   inLinuxOnWindows: boolean,
 ): NoticeText | undefined {
-  const where = inSentence(machine.name);
-  switch (state.state) {
-    case "no-machine":
-      return undefined;
-    case "connecting":
-      return state.starting
-        ? {
-            title: `The server on ${where} is starting.`,
-            advice: "The app connects as soon as the server answers.",
-          }
-        : undefined;
-    case "connected":
-      return tooOld ? { title: `The server on ${where} is too old for this app.` } : undefined;
-    case "not-running":
-      return { title: `No Whaleshark server is running on ${where}.` };
-    case "unavailable":
-      return {
-        title: machine.local ? "Cannot reach the server." : `Cannot reach ${machine.name}.`,
-      };
-    case "incompatible":
-      return { title: "This app and the server cannot work together." };
-    case "needs-person":
-      return needsPersonNotice(state.reason, machine.name);
-    case "not-installed":
-      return notInstalledNotice(state.reason, where, machine.local, inLinuxOnWindows);
-  }
+  if (state.state === "connecting")
+    return state.starting
+      ? {
+          title: `The server on ${inSentence(machine.name)} is starting.`,
+          advice: "The app connects as soon as the server answers.",
+        }
+      : undefined;
+  const refusal = tooOld && state.state === "connected" ? "server-old" : refusalOf(state);
+  if (!refusal) return undefined;
+  const advice = adviceFor(refusal, machine.local, inLinuxOnWindows);
+  return {
+    title:
+      refusal === "unreachable" && machine.local
+        ? "The server on this computer cannot be reached."
+        : refusalWords[refusal].sentence(machine.name),
+    ...(advice && { advice }),
+  };
 }
 
-function notInstalledNotice(
-  reason: NotInstalledReason,
-  where: string,
+function adviceFor(
+  refusal: Refusal,
   local: boolean,
   inLinuxOnWindows: boolean,
-): NoticeText {
-  switch (reason) {
-    case "missing":
-      return {
-        title: `The Whaleshark server is not installed on ${where}.`,
-        advice: local
-          ? inLinuxOnWindows
-            ? "It runs your agents, in Linux on this computer. Install it there with one press."
-            : "It runs your agents on this computer. Install it with one press."
-          : "Install the server there. This app checks again every 5 minutes.",
-      };
-    case "old":
-      return {
-        title: `The server on ${where} is too old for this app.`,
-        ...(!local && { advice: "This app checks again every 5 minutes." }),
-      };
+): string | undefined {
+  switch (refusal) {
+    case "stopped":
+      return "The app connects when the server starts. A server that is updating its database also refuses connections until it finishes.";
+    case "not-installed":
+      if (!local) return "Install the server there. This app checks again every 5 minutes.";
+      return inLinuxOnWindows
+        ? "It runs your agents, in Linux on this computer. Install it there with one press."
+        : "It runs your agents on this computer. Install it with one press.";
+    case "server-old":
+      return local ? undefined : "This app checks again every 5 minutes.";
     case "no-linux":
-      return {
-        title: "This computer has no Linux yet.",
-        advice:
-          "Whaleshark's server runs in Linux, which Windows can run beside your other programs. Set it up, or add a connection to another computer.",
-      };
+      return "Whaleshark's server runs in Linux, which Windows can run beside your other programs. Set it up, or add a connection to another computer.";
     case "no-systemd":
-      return {
-        title: "Linux on this computer needs one change.",
-        advice:
-          "The server needs systemd, the part of Linux that keeps programs running. It is turned off.",
-      };
-  }
-}
-
-function needsPersonNotice(reason: NeedsPersonReason, name: string): NoticeText {
-  switch (reason) {
-    case "auth":
-      return {
-        title: `${name} needs you to sign in.`,
-        advice: "Press Connect to sign in.",
-      };
-    case "host-key-unknown":
-      return {
-        title: `The host key of ${name} is not known.`,
-        advice: "Press Connect to check the host key.",
-      };
+      return "The server needs systemd, the part of Linux that keeps programs running. It is turned off.";
+    case "app-old":
     case "host-key-changed":
-      return {
-        title: `The host key of ${name} has changed.`,
-      };
+    case "host-key-unknown":
+    case "not-let-in":
     case "not-listed":
-      return {
-        title: `${name} is not the computer on your list.`,
-      };
+    case "off":
+    case "sign-in":
+    case "unreachable":
+      return undefined;
   }
 }
 
@@ -175,7 +119,8 @@ export const toneDot: Record<ConnectionTone, string> = {
   sample: "bg-subtle",
   off: "bg-subtle",
   connected: "bg-done",
-  trying: "bg-appr-badge-fg",
+  trying: "bg-working",
+  needs: "bg-appr-badge-fg",
   failed: "bg-error",
 };
 
@@ -185,14 +130,13 @@ export function sideToUpdate(serverProtocol: number, appProtocol: number): "serv
 }
 
 export function directorySummary(machine: import("../sessions").SourceMachine): Summary {
-  if (!machine.active) return { text: "Not connected", tone: "off" };
+  if (!machine.active) return refused("off");
   const status = machine.connection;
   if (status.source === "sample") return { text: "Connected", tone: "connected" };
   if (status.state.state === "connected") {
-    if (status.tooOld) return { text: "Server needs an update", tone: "failed" };
+    if (status.tooOld) return refused("server-old");
     if (!status.live) return { text: "Syncing", tone: "trying" };
   }
-  if (status.state.state === "needs-person") return { text: "Needs you", tone: "failed" };
   return stateSummary(status.state);
 }
 
@@ -226,7 +170,7 @@ const severity = [
 ];
 export function allSummary(machines: readonly import("../sessions").SourceMachine[]): Summary {
   let worst = severity.length;
-  let summary: Summary = { text: "Not connected", tone: "off" };
+  let summary = refused("off");
   for (const machine of machines) {
     if (!machine.active) continue;
     const status = machine.connection;
