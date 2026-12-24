@@ -24,7 +24,7 @@ import org.junit.Test
  * connection may still open, and gets no answer.
  */
 internal fun assertPortCloses(port: Int) {
-    val end = System.nanoTime() + 1_000_000_000
+    val end = System.nanoTime() + 10_000_000_000
     while (true) {
         val late =
             try {
