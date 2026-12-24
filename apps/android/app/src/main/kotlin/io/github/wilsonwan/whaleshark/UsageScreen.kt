@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -64,7 +63,7 @@ internal val agentColors =
     )
 
 @Composable
-private fun agentColor(agent: String): Color =
+internal fun agentColor(agent: String): Color =
     LocalWhalesharkColors.current[agentColors[agent] ?: ColorTokens.textMuted]
 
 private class MixPart(
@@ -193,7 +192,7 @@ private fun LazyListScope.note(content: @Composable () -> Unit) = item {
 }
 
 @Composable
-private fun Muted(text: String, modifier: Modifier = Modifier) =
+internal fun Muted(text: String, modifier: Modifier = Modifier) =
     Text(
         text,
         modifier,
@@ -654,17 +653,6 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
 }
 
 @Composable
-private fun Track(share: Float, color: Color) {
-    Box(
-        Modifier.fillMaxWidth()
-            .height(8.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
-    ) {
-        Box(Modifier.fillMaxWidth(share).fillMaxHeight().background(color, CircleShape))
-    }
-}
-
-@Composable
 private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
     val now = state.now()
     val readings = shown.flatMap { one ->
@@ -707,42 +695,7 @@ private fun PlanPart(plan: Plan, now: Long, modifier: Modifier) {
             Text(usageAgentName(plan.agent), style = MaterialTheme.typography.titleMedium)
             planName(plan.agent, plan.limits.plan)?.let { Muted(it) }
         }
-        for (window in plan.limits.windows) {
-            val left = window.percentUsed?.let { Math.round((100 - it) * 10) / 10.0 }
-            val resets = window.resetsAt?.takeIf { it > now }
-            val low = left != null && left < 15
-            Column(
-                Modifier.fillMaxWidth().padding(bottom = 10.dp).semantics(
-                    mergeDescendants = true
-                ) {},
-                Arrangement.spacedBy(5.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    Arrangement.spacedBy(8.dp),
-                    Alignment.CenterVertically,
-                ) {
-                    Text(windowName(plan.agent, window), Modifier.weight(1f))
-                    left?.let {
-                        Text(
-                            (if (it == Math.floor(it)) it.toLong().toString() else it.toString()) +
-                                "% left",
-                            color =
-                                if (low) colors[ColorTokens.statusApprBadgeFg]
-                                else Color.Unspecified,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-                left?.let {
-                    Track(
-                        (it / 100).toFloat(),
-                        if (low) colors[ColorTokens.highlightIcon] else agentColor(plan.agent),
-                    )
-                }
-                resets?.let { Muted("Resets in " + timeLeft(it - now)) }
-            }
-        }
+        for (window in plan.limits.windows) LimitPart(plan.agent, window, now)
         val resets = resets(plan, now)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             Muted(plan.names.joinToString(", "), Modifier.weight(1f))

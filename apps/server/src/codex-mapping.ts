@@ -62,10 +62,13 @@ type ItemReader = (
 
 type DeltaTarget = "agentMessage" | "reasoning" | "commandExecution";
 
+type ToolCall = Extract<ItemContent, { kind: "tool" }>;
+
 interface OpenItem {
   model: string | null;
   type: string;
   hasText: boolean;
+  command?: ToolCall;
 }
 
 type TurnState =
@@ -613,8 +616,15 @@ export class CodexMapping {
     if (this.#open.size >= maxOpenItems) {
       return this.#sink.drop(`an item from Codex past the ${maxOpenItems} open at once`);
     }
-    this.#open.set(key, { type, hasText: false, model: this.#model });
-    this.#sink.report({ type: "item-added", key, content: this.#fit(read.content) });
+    const content = this.#fit(read.content);
+    const command = content.kind === "tool" && content.tool.kind === "command";
+    this.#open.set(key, {
+      type,
+      hasText: false,
+      model: this.#model,
+      ...(command && { command: content }),
+    });
+    this.#sink.report({ type: "item-added", key, content });
   }
 
   #completed(key: string, type: string, read: ReadItem): void {
@@ -729,12 +739,22 @@ export class CodexMapping {
         if (this.#manual) end = { ...end, outcome: "failed", error };
       }
     }
+    if (end.outcome === "done") this.#leaveCommands();
     this.subagents.finish();
     if (end.outcome === "interrupted") this.subagents.close();
     this.#turn = { state: "none" };
     this.#usage.flush();
     this.#reset();
     this.#sink.report({ type: "turn-ended", ...end });
+  }
+
+  /** Codex ends a turn while its command goes on in the background: the call itself is over. */
+  #leaveCommands(): void {
+    for (const [key, { command }] of this.#open) {
+      if (!command) continue;
+      const content = { ...command, status: "done" } as const;
+      this.#sink.report({ type: "item-changed", key, content, keepOutput: true });
+    }
   }
 
   #endOf(turn: Fields): ReportedTurnEnd | undefined {

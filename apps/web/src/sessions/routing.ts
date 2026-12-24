@@ -81,6 +81,7 @@ export function routed(
     rename: (id, title) => entity(id, (s, key) => s.rename(key, title)),
     snooze: (id, until) => entity(id, (s, key) => s.snooze(key, until)),
     wake: (id) => entity(id, (s, key) => s.wake(key)),
+    goOn: (id, on) => entity(id, (s, key) => s.goOn(key, on)),
     archive: (id) => entity(id, (s, key) => s.archive(key)),
     unarchive: (id) => entity(id, (s, key) => s.unarchive(key)),
     markRead: (id) => entity(id, (s, key) => s.markRead(key)),
@@ -128,6 +129,10 @@ export function routed(
         return entries.ok ? ok(entries.value.map(translate.sender)) : entries;
       }),
     unqueue: (id, entry) => entity(id, (s, key) => s.unqueue(key, entry)),
+    editQueued: (id, ...args) => entity(id, (s, key) => s.editQueued(key, ...args)),
+    moveQueued: (id, ...args) => entity(id, (s, key) => s.moveQueued(key, ...args)),
+    sendQueued: (id, entry) => entity(id, (s, key) => s.sendQueued(key, entry)),
+    restoreQueued: (id, entry) => entity(id, (s, key) => s.restoreQueued(key, entry)),
     setModel: (id, ...args) => entity(id, (s, key) => s.setModel(key, ...args)),
     compact: (id) => entity(id, (s, key) => s.compact(key)),
     stop: (id) => entity(id, (s, key) => s.stop(key)),
@@ -143,6 +148,8 @@ export function routed(
           return failed(appFailures.connection_lost);
         return source.stopSubagent(key, item);
       }),
+    stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
+    listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
     openSideChat: (id, fresh) =>
       entity(id, async (s, key, { translate }) => {
         const chat = await s.openSideChat(key, fresh);
@@ -176,6 +183,7 @@ export function routed(
       subscribe(whole, ({ source }, id) => source.watchProjectIcon(id, listener)),
     setProjectApart: (id, apart) => entity(id, (s, key) => s.setProjectApart(key, apart)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
+    holdsSomethingToTrust: (id) => entity(id, (s, key) => s.holdsSomethingToTrust(key)),
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
     setProjectVariables: (id, env, changed) =>
       entity(id, (s, key) => s.setProjectVariables(key, env, changed)),
@@ -361,6 +369,9 @@ export function routed(
       call(machine, (source) => source.followSharedSettings(names)),
     setAgentSecret: (machine, agent, name, value) =>
       call(machine, (source) => source.setAgentSecret(agent, name, value)),
+    projectPlaces: (machine) => call(machine, (source) => source.projectPlaces()),
+    readRepository: (machine, repository) =>
+      call(machine, (source) => source.readRepository(repository)),
     addProject: (machine, path) =>
       call(machine, async (s, target) => {
         const result = await s.addProject(path);
@@ -437,6 +448,8 @@ export function bind(source: Explicit, machine: string): SessionSource {
     findGitFolders: (place) => source.findGitFolders(machine, place),
     listRepositories: (params) => source.listRepositories(machine, params),
     projectRepositories: () => source.projectRepositories(machine),
+    projectPlaces: () => source.projectPlaces(machine),
+    readRepository: (repository) => source.readRepository(machine, repository),
     addProject: (path) => source.addProject(machine, path),
     createProject: (input) => source.createProject(machine, input),
     bringProject: (what) => source.bringProject(machine, what),

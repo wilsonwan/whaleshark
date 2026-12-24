@@ -67,7 +67,7 @@ export class RestingLines {
   constructor(db: DatabaseSync) {
     this.#answer = db.prepare(lastAnswerQuery);
     this.#failure = db.prepare(
-      `SELECT substr(json_extract(body, '$.error'), 1, 4000) AS text FROM timeline_items
+      `SELECT substr(coalesce(json_extract(body, '$.why'), json_extract(body, '$.error')), 1, 4000) AS text FROM timeline_items
        WHERE session_id = ? AND json_extract(body, '$.kind') = 'turn-end'
        ORDER BY seq DESC LIMIT 1`,
     );

@@ -30,11 +30,14 @@ internal fun RepositoryScreen(
     connection: Connected,
     computer: String,
     directory: DirectorySnapshot,
+    others: List<Machine> = emptyList(),
 ) {
+    val toBring = machine.bringing.list
+    val alsoOn = others.alsoOn(toBring)
     val form = view.repositories
     val following = form.following
     if (form.starting || following != null) {
-        Following(machine, form, following?.let(machine.clones::find), connection)
+        Following(machine, form, following?.let(machine.clones::find), connection, others)
         return
     }
     val list = form.list
@@ -62,7 +65,7 @@ internal fun RepositoryScreen(
         }
     }
     fun clone(address: RepositoryAddress.Found) =
-        form.clone(connection, address.url, address.folder, view.home)
+        form.clone(connection, address.url, address.folder, view.home, alsoOn)
     val shown = list.matching(query)
     val rows = shown.repositories.filter { it.repository.key != found?.gitHub?.key }
     val running =
@@ -99,6 +102,7 @@ internal fun RepositoryScreen(
                 }
             }
             Problem(form.problem(RepositoryForm.Part.ALL))
+            AlsoOn(others, toBring, margin.padding(vertical = 4.dp))
             Where(form, form.place(connection, view.home), found?.folder, connection.lists)
         }
         if (connection.lists && refusal != null && (address == null || query.isNotEmpty()))
@@ -320,6 +324,7 @@ private fun Following(
     form: RepositoryForm,
     clone: Clone?,
     connection: Connected,
+    others: List<Machine>,
 ) {
     val state = clone?.state
     LaunchedEffect(state) { if (state == CloneState.Cancelled) form.follow(null) }
@@ -340,6 +345,20 @@ private fun Following(
                     form.follow(null)
                 }
             }
+        if (clone != null) {
+            val waiting by machine.bringing.list.all.collectAsState()
+            for (other in others) key(other.entry.id) {
+                val entry = waiting.find {
+                    it.machine == other.entry.id && it.isBroughtBy(clone)
+                }
+                val sessions = other.sessions
+                if (entry != null && sessions != null)
+                    Column {
+                        Text(other.name, style = MaterialTheme.typography.titleSmall)
+                        BringingState(sessions, entry, other.state() is Connected)
+                    }
+            }
+        }
         if (lost) Action("Back", "clone-back") { form.follow(null) }
         else if (state !is CloneState.Failed)
             Text(

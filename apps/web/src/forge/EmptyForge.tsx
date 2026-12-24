@@ -9,9 +9,7 @@ export function EmptyForge({ outside = false }: { outside?: boolean }) {
         Forge shows the PRs, issues and runs of your projects on GitHub.
         {outside && " None of them is there yet."}
       </p>
-      <Button
-        onClick={() => openAddProject("elsewhere", undefined, outside ? "github" : undefined)}
-      >
+      <Button onClick={() => openAddProject()}>
         {outside ? "Add one from GitHub" : "Add a project"}
       </Button>
     </div>

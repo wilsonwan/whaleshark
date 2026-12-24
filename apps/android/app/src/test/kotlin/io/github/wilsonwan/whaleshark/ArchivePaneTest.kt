@@ -104,7 +104,7 @@ class ArchivePaneTest : ConversationFixture() {
         tap("back")
         tag("archive-query").assertTextContains("Demo needle")
         compose.more("s")
-        tap("row-RENAME")
+        tap("menu-Rename")
         tag("session-title").performTextReplacement("Needle again")
         tap("save-title")
         tap("session-s")

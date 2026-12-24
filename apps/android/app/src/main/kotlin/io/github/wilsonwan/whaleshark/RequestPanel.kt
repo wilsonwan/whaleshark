@@ -44,7 +44,7 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 private val roomForForm = 204.dp
 private val roomForApproval = 160.dp
-private val tallestSubject = 220.dp
+internal val tallestSubject = 220.dp
 internal val requestEdge = 1.5.dp
 
 internal val requestEdgeColor
@@ -80,17 +80,28 @@ internal class Ask(
     val connection: Connected?,
     val agent: String,
     val open: Int = 1,
+    /** The requests about files that are asked as one with [request], itself among them. */
+    val files: List<WaitingFile> = emptyList(),
 ) {
     val live = connection?.takeIf { request?.closed == false }
     val read = if (live == null) null else request?.details(live)
     val details = (read as? SessionResult.Success)?.value
     val heading = requestHeading(request?.summary?.kind)
-    val icon = details?.let(::requestIcon) ?: heading.second
-    val title = details?.title(agent) ?: heading.first
+    private val joined = files.firstOrNull()?.details
+    val icon =
+        if (joined?.filesKind == FilesKind.READS) LineIcons.file
+        else (joined ?: details)?.let(::requestIcon) ?: heading.second
+    val title = if (files.isNotEmpty()) files.title() else details?.title(agent) ?: heading.first
+    val known = details != null || files.isNotEmpty()
 }
 
 @Composable
-internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
+internal fun RequestPanel(
+    ask: Ask,
+    room: Dp,
+    files: TogetherAnswers? = null,
+    collapse: () -> Unit,
+) {
     val request = ask.request
     val live = ask.live
     val details = ask.details
@@ -100,21 +111,32 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
     DisposableEffect(dispatch) { onDispose { dispatch.dispose() } }
     val density = LocalDensity.current
     var answerHeight by remember(request, density) { mutableStateOf(touchTarget) }
-    val roomForBody = if (details is RequestDetails.Approval) roomForApproval else roomForForm
-    val fits = details != null && room >= roomForBody + answerHeight
+    val approval = details is RequestDetails.Approval || ask.files.isNotEmpty()
+    val roomForBody = if (approval) roomForApproval else roomForForm
+    val fits = ask.known && room >= roomForBody + answerHeight
     val place = remember(request) { FixedPlace() }
     val fixed = place.of(fits, writing = request?.instead?.input?.focused == true)
 
+    val ids = ask.files.map { it.id }
+    val guard = rememberAnswerGuard(request to ids)
+    val joined = remember(request) { JoinedRows() }
+    LaunchedEffect(joined, ids) {
+        if (request != null) joined.see(ids.ifEmpty { listOf(request.summary.id) })
+    }
+    SideEffect { files?.show(ask.files) }
+
     @Composable
     fun Buttons() {
-        if (request == null || live == null || details == null) return
+        if (request == null || live == null || !ask.known) return
         Box(
             Modifier.fillMaxWidth().onSizeChanged {
                 answerHeight = with(density) { it.height.toDp() }
             }
         ) {
-            if (details is RequestDetails.Approval) ApprovalAnswer(details, request, live)
-            else
+            if (files != null && ask.files.isNotEmpty())
+                FilesAnswer(ask.files, request, files, live, guard)
+            else if (details is RequestDetails.Approval) ApprovalAnswer(details, request, live)
+            else if (details != null)
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     RequestButtons(details, request, live, dispatch)
                 }
@@ -129,7 +151,6 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
             highlight.animateTo(0f, tween(900))
         }
     }
-    val guard = rememberAnswerGuard(request)
     Surface(
         Modifier.fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -159,7 +180,7 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
                         .requestScrollBar(scroll, amber)
                         .verticalScroll(scroll)
                 ) {
-                    RequestBody(ask, request, guard)
+                    RequestBody(ask, request, guard, files, joined)
                     if (!fixed) Buttons()
                     if (request?.sheet == null)
                         request?.failure?.let {
@@ -168,7 +189,7 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
                             }
                         }
                 }
-                if (request?.busy == true && details != null)
+                if (request?.busy == true && ask.known)
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (fixed) {
                     if (scroll.canScrollForward) HorizontalDivider()
@@ -180,7 +201,13 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
 }
 
 @Composable
-private fun RequestBody(ask: Ask, request: PendingRequest?, guard: AnswerGuard) {
+private fun RequestBody(
+    ask: Ask,
+    request: PendingRequest?,
+    guard: AnswerGuard,
+    files: TogetherAnswers?,
+    joined: JoinedRows,
+) {
     val live = ask.live
     val read = ask.read
     val details = ask.details
@@ -189,6 +216,7 @@ private fun RequestBody(ask: Ask, request: PendingRequest?, guard: AnswerGuard) 
         Arrangement.spacedBy(12.dp),
     ) {
         if (request == null) Text(NEWER_REQUEST)
+        else if (files != null && ask.files.isNotEmpty()) FilesAsked(ask.files, files, joined)
         else if (live != null) {
             if (read == null && request.failure == null) Text("Loading the request…")
             if (read is SessionResult.Failure) {
@@ -344,24 +372,26 @@ private val Ask.quotes
     get() = (details as? RequestDetails.Approval)?.subject is ApprovalSubject.Command
 
 private fun Ask.short(): Pair<String, String> =
-    when (val asked = details) {
-        null -> heading.first to ""
-        is RequestDetails.Approval ->
-            asked.sentence?.let { it to "" }
-                ?: when (asked.subject) {
-                    is ApprovalSubject.Command -> PLAIN_COMMAND_WORDS
-                    is Tool.Edit -> "Wants to edit"
-                    is ApprovalSubject.ToolCall -> "Wants to use"
-                } to asked.brief()
-        is RequestDetails.Secret -> "Needs a secret" to asked.brief()
-        is RequestDetails.Trust -> "Trust this folder?" to asked.brief()
-        is RequestDetails.Questions -> {
-            val count = asked.questions.size
-            val answered = request?.responses.orEmpty().count { it.given }
-            (if (count == 1) "A question" else "$count questions") to
-                (if (answered == 0) asked.brief() else "$answered of $count answered")
+    if (files.isNotEmpty()) title to files.joinToString { it.details.filesNamed().name }
+    else
+        when (val asked = details) {
+            null -> heading.first to ""
+            is RequestDetails.Approval ->
+                asked.sentence?.let { it to "" }
+                    ?: when (asked.subject) {
+                        is ApprovalSubject.Command -> PLAIN_COMMAND_WORDS
+                        is Tool.Edit -> "Wants to edit"
+                        is ApprovalSubject.ToolCall -> "Wants to use"
+                    } to asked.brief()
+            is RequestDetails.Secret -> "Needs a secret" to asked.brief()
+            is RequestDetails.Trust -> "Trust this folder?" to asked.brief()
+            is RequestDetails.Questions -> {
+                val count = asked.questions.size
+                val answered = request?.responses.orEmpty().count { it.given }
+                (if (count == 1) "A question" else "$count questions") to
+                    (if (answered == 0) asked.brief() else "$answered of $count answered")
+            }
         }
-    }
 
 private val Response.given
     get() = selected.isNotEmpty() || written.text.isNotBlank()
@@ -455,7 +485,7 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
 }
 
 @Composable
-private fun ButtonPair(content: @Composable () -> Unit) {
+internal fun ButtonPair(content: @Composable () -> Unit) {
     Layout(content, Modifier.fillMaxWidth()) { buttons, bounds ->
         val gap = 8.dp.roundToPx()
         val half = (bounds.maxWidth - gap) / 2
@@ -540,7 +570,7 @@ private fun RequestButtons(
 }
 
 @Composable
-private fun AnswerButton(
+internal fun AnswerButton(
     text: String,
     tag: String,
     enabled: Boolean,
@@ -595,7 +625,9 @@ private fun ApprovalAnswer(
                     enabled && instead.problem == null,
                     main = true,
                 ) {
-                    instead.send(connection, refusal)
+                    instead.send {
+                        request.answer(connection, Answer.Approval(refusal.id, it))
+                    }
                 }
             } else
                 ApprovalButtons(details.choices, reach, enabled) {

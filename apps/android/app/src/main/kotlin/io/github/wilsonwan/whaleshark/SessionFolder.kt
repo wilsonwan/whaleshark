@@ -5,21 +5,39 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.text.AnnotatedString
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.validFilePath
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 
 /** The folder a conversation is about. Its [path] is null while it is not known. */
 @Immutable
-internal class SessionFolder(val path: String?, val open: ((FilePlace) -> Unit)? = null) {
+internal class SessionFolder(
+    val path: String?,
+    val files: NamedFiles? = null,
+    val open: ((FilePlace) -> Unit)? = null,
+) {
     fun shown(path: String) = pathInside(path, this.path)
 
-    /** The place in the folder that [address] names, or null when no page can show it. */
-    fun place(address: String): FilePlace? {
+    /**
+     * The place in the folder that a [word], or the address of a link, names. It is null when no
+     * page can show it. Only a link counts while the server has not said that there is such a file.
+     */
+    fun place(word: String, link: Boolean): FilePlace? {
         if (open == null) return null
-        val place = filePlace(address) ?: return null
-        return place.copy(path = shown(place.path)).takeIf { validFilePath(it.path) }
+        val place = named(word, link) ?: return null
+        val known = files?.of(place.path)
+        if (known != null) return known.path?.let { place.copy(path = it) }
+        return if (link) place.copy(path = shown(place.path)).takeIf { validFilePath(it.path) }
+        else null
     }
+
+    fun names(words: List<AnnotatedString.Range<String>>) = words.mapNotNull {
+        named(it.item, it.tag == FILE)?.path
+    }
+
+    private fun named(word: String, link: Boolean) =
+        if (link) filePlace(word) else namedPlace(word, alone = true)
 }
 
 internal val LocalSessionFolder = compositionLocalOf { SessionFolder(null) }

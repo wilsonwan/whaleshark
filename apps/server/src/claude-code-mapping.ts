@@ -1,3 +1,4 @@
+import { ClaudeCodeBackground } from "./claude-code-background.ts";
 import { boundedId, ClaudeCodeTasks } from "./claude-code-tasks.ts";
 import type { SessionClock } from "./timeline.ts";
 import { ClaudeCodeUsage } from "./claude-code-usage.ts";
@@ -19,6 +20,11 @@ export interface MappingSink {
   clean: TextCleaner;
   clock?: SessionClock;
   inTurn?(): boolean;
+  /**
+   * Claude Code works while no turn runs. Returns whether it may: the rest of its turn is discarded
+   * otherwise.
+   */
+  ownTurn?(): boolean;
   usageSoFar?: UsageSoFar;
   limitMessage?(message: Fields): void;
   report(event: AdapterEvent): void;
@@ -98,6 +104,7 @@ const silentTypes = new Set([
 export class ClaudeCodeMapping {
   #sink: MappingSink;
   readonly tasks: ClaudeCodeTasks;
+  readonly background: ClaudeCodeBackground;
   #usage: ClaudeCodeUsage;
   #messages = new Map<string, MessageState>();
   #streamingMessage: string | null = null;
@@ -114,6 +121,16 @@ export class ClaudeCodeMapping {
   constructor(sink: MappingSink) {
     this.#sink = sink;
     this.tasks = new ClaudeCodeTasks((event) => sink.report(event), sink.clean, sink.clock);
+    this.background = new ClaudeCodeBackground({
+      report: (works) => sink.report({ type: "background", works }),
+      clean: sink.clean,
+      clock: sink.clock,
+      command: (id) => {
+        const tool = this.#tools.get(id)?.tool;
+        return tool?.kind === "command" ? tool.command : undefined;
+      },
+      subagent: (id) => this.tasks.keyOf(id),
+    });
     this.#usage = new ClaudeCodeUsage(sink.usageSoFar);
   }
 
@@ -154,24 +171,32 @@ export class ClaudeCodeMapping {
 
   #map(message: unknown): void {
     if (!isObject(message)) return this.#sink.drop("a message that is not an object");
-    if (this.#discarding) return this.#discard(message);
+    if (message.type === "system" && message.subtype === "background_tasks_changed")
+      return this.background.message(message);
     if (
       message.type === "system" &&
       typeof message.subtype === "string" &&
       message.subtype.startsWith("task_")
     ) {
       const tool = toolId(message.tool_use_id);
-      return this.tasks.message(
-        message,
-        this.#sink.inTurn?.() ?? true,
-        !!tool && this.#tools.get(tool)?.shown === true,
-      );
+      if (!this.#discarding)
+        this.tasks.message(
+          message,
+          this.#sink.inTurn?.() ?? true,
+          !!tool && this.#tools.get(tool)?.shown === true,
+        );
+      return this.background.message(message);
     }
+    if (this.#discarding) return this.#discard(message);
     if (message.parent_tool_use_id !== undefined && message.parent_tool_use_id !== null) {
       if (message.type === "user") this.#user(message, true);
       return;
     }
     const type = message.type;
+    if ((type === "stream_event" || type === "assistant") && this.#sink.inTurn?.() === false) {
+      this.#discarding = this.#sink.ownTurn?.() === false;
+      if (this.#discarding) return;
+    }
     if (type === "rate_limit_event") return this.#sink.limitMessage?.(message);
     if (type === "assistant" && message.error === "rate_limit") this.#sink.limitMessage?.(message);
     if (type === "stream_event" || type === "assistant" || type === "result") this.#echoed(message);
@@ -618,7 +643,9 @@ export class ClaudeCodeMapping {
       this.#sink.startupFailed(reason, end.error);
     }
     this.#reset();
-    this.#sink.report({ type: "turn-ended", ...end });
+    const { origin } = message;
+    const own = isObject(origin) && origin.kind !== "human";
+    this.#sink.report({ type: "turn-ended", ...end, ...(own && { own }) });
   }
 
   #turnEnd(message: Fields): ReportedTurnEnd {

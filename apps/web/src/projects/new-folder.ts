@@ -2,6 +2,7 @@ import {
   gitFoldersFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
+  projectPlacesFeature,
 } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
 import { useConnection, useSource, type ConnectionStatus, type FolderListing } from "../sessions";
@@ -21,6 +22,9 @@ export const useOffersGitFolders = () => useOffers(gitFoldersFeature);
 
 /** Whether the server can list repositories, and choose where a clone goes. */
 export const useOffersRepositories = () => useOffers(gitHubRepositoriesFeature);
+
+/** Whether the server says where projects may come from, and what of them asks for trust. */
+export const useOffersProjectPlaces = () => useOffers(projectPlacesFeature);
 
 function useOffers(feature: string): boolean {
   const now = offers(useConnection(), feature);

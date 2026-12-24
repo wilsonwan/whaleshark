@@ -16,6 +16,8 @@ Whaleshark has one maintainer. Every change follows the same path:
 2. An AI coding agent implements it in a pull request.
 3. The maintainer reviews the pull request and merges it.
 
+The checks on GitHub run for a pull request into `main`, and again on `main` after the merge.
+
 ## Set up a checkout
 
 Use the Node.js LTS version in `.node-version` and the pnpm version in the root
@@ -54,6 +56,7 @@ small memory limit is stopped with that reason. It is not part of `pnpm check` o
 | `pnpm dev:server`       | Run this checkout's development server in the foreground, with its own data folder in `~/.whaleshark-dev/`. Ctrl+C stops it.                                                                                       |
 | `pnpm build`            | Build the web app and the Electron main and preload bundles.                                                                                                                                                       |
 | `pnpm check`            | Check formatting, lint, types and tests for the apps and repository scripts.                                                                                                                                       |
+| `pnpm test:deep`        | Run the second group of tests, `*.deep.test.ts`: slow ones and those about real programs. Neither `pnpm test` nor the checks on GitHub run them. Takes paths as `pnpm test` does.                                  |
 | `pnpm smoke`            | Start a server on a temporary data folder, launch the built desktop app against it, verify the shell, its bundled fonts, light and dark, the connection and adding a project, and quit. Run after building.        |
 | `pnpm server <command>` | Run a server command: `run [--data-dir <path>]` runs the server in the foreground, `install` and `uninstall` add and remove the user service, and `status [--data-dir <path>]` reports the service and the socket. |
 | `pnpm fmt`              | Format the workspace.                                                                                                                                                                                              |

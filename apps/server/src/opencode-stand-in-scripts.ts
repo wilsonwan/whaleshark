@@ -462,39 +462,17 @@ export class OpenCodeScripts {
           await this.#text("Working");
           return process.exit(1);
         }
-        if (arg === "stop") {
-          await this.#send("session.step.ended", { ...step, cost: 0 });
-          return this.#text("Working");
-        }
-        if (arg === "fail" || arg === "cost") {
-          const error = { type: "provider", message: "No provider available." };
-          await this.#send("session.step.failed", {
-            assistantMessageID: this.#message,
-            error,
-            ...(arg === "cost" ? { cost: 0.25 } : { tokens: usage.tokens }),
-          });
-          return this.#send("session.execution.failed", { error });
-        }
         await this.#send("session.step.ended", { ...step, cost: 1 }, 2);
         await this.#send("session.step.ended", step, 3);
         const assistant = { type: "assistant", time, content: [], model, ...usage };
-        if (arg === "replay" || arg === "idle") {
-          this.#continuing = arg === "replay";
+        if (arg === "replay") {
+          this.#continuing = true;
           this.#messages = [
-            ...(arg === "idle"
-              ? [
-                  {
-                    type: "idle",
-                    outcome: "failed",
-                    error: { type: "provider", message: "No provider available." },
-                  },
-                ]
-              : []),
             {
               ...assistant,
               id: this.#message,
               tokens: { ...usage.tokens, input: 21 },
-              durable: { seq: arg === "idle" ? 4 : 6 },
+              durable: { seq: 6 },
             },
             { ...assistant, id: "msg_child", sessionID: "ses_child" },
             { ...assistant, id: "msg_recovered" },
@@ -627,9 +605,6 @@ export class OpenCodeScripts {
       case "native-title":
         await this.rename("\n Title: “Login\t button colour.”\nDiscarded line");
         await this.rename("Later title");
-        break;
-      case "long-title":
-        await this.rename("x".repeat(100_000));
         break;
       case "drop-stream":
         await this.#disconnect(item.id);

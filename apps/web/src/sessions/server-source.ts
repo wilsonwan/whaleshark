@@ -43,6 +43,7 @@ import {
   sessionsStopSubagentParamsSchema,
   settingsEntityId,
   type AppWork,
+  messageKeysFeature,
 } from "@whaleshark/protocol";
 import type {
   DesktopServer,
@@ -80,10 +81,11 @@ import type {
   TimelineListener,
 } from "./data";
 import { noArchived, noCapabilities } from "./data";
+import { hasFeature } from "./ready";
 import type { SearchInside } from "./conversation-search";
 import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
-  alreadySentText,
+  leftQueueText,
   appFailures,
   checkName,
   checkPath,
@@ -192,6 +194,7 @@ function sessionOf(
     ...(data.plan && { plan: data.plan.map(planStep) }),
     ...(data.suggestion && { suggestion: data.suggestion }),
     hold: data.hold ?? null,
+    ...(data.background?.length && { background: data.background }),
     ...(data.line && { line: data.line }),
     ...(data.earlierAgents?.length && { earlierAgents: data.earlierAgents }),
     worktree: data.worktree ?? null,
@@ -556,6 +559,7 @@ export function createServerSource(
           titleWriter,
           titleApi,
           worktreeFolder,
+          projectsFolder,
           branchPrefix,
           branchNaming,
           branchInstructions,
@@ -587,6 +591,7 @@ export function createServerSource(
           ...(titleWriter !== undefined && { titleWriter }),
           ...(titleApi !== undefined && { titleApi }),
           ...(worktreeFolder !== undefined && { worktreeFolder }),
+          ...(projectsFolder !== undefined && { projectsFolder }),
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(branchNaming !== undefined && { branchNaming }),
           ...(branchInstructions !== undefined && { branchInstructions }),
@@ -1496,7 +1501,15 @@ export function createServerSource(
     return entry.result;
   }
 
-  const send: SessionSource["send"] = async (session, text, delivery, attachments, again) => {
+  /** Says in the app's words that the message a change was for left the queue. */
+  const leftQueue = (outcome: Outcome<undefined>): Outcome<void> =>
+    !outcome.ok &&
+    outcome.failure.code === errorCode.notFound &&
+    outcome.failure.message.startsWith("The session has no queued message ")
+      ? failed(leftQueueText, errorCode.notFound)
+      : outcome;
+
+  const send: SessionSource["send"] = async (session, text, delivery, attachments, again, key) => {
     const sending = measuring.start("app_send", session);
     const reply = await ask(
       "sessions.send",
@@ -1506,6 +1519,7 @@ export function createServerSource(
         ...(delivery !== "start" && { delivery }),
         ...(attachments?.length && { attachments }),
         ...(again && { again }),
+        ...(key && { key }),
       },
       sending && { trace: sending.trace },
     );
@@ -1527,6 +1541,7 @@ export function createServerSource(
     project,
     agent,
     text,
+    key,
     attachments,
     mode,
     model,
@@ -1583,7 +1598,8 @@ export function createServerSource(
         },
       };
     }
-    const sent = await send(session, text, "start", attachments);
+    const taken = key && hasFeature(status, messageKeysFeature) ? key : undefined;
+    const sent = await send(session, text, "start", attachments, undefined, taken);
     return sent.ok
       ? { outcome: "started", ...created }
       : { outcome: "not-sent", ...created, failure: sent.failure };
@@ -1700,6 +1716,7 @@ export function createServerSource(
     },
     snooze: (session, until) => call("sessions.snooze", { session, until }, done),
     wake: (session) => call("sessions.snooze", { session, until: null }, done),
+    goOn: (session, on) => call("sessions.goOn", { session, on }, done),
     archive: (session) => call("sessions.archive", { session, archived: true }, done),
     unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
     markRead: (session) => call("sessions.markRead", { session }, done),
@@ -1768,12 +1785,19 @@ export function createServerSource(
           ...(attachments && { attachments }),
         })),
       ),
-    unqueue: async (session, entry) => {
-      const outcome = await call("sessions.unqueue", { session, entry }, () => undefined);
-      return !outcome.ok && outcome.failure.code === errorCode.notFound && sessions.has(session)
-        ? failed(alreadySentText, errorCode.notFound)
-        : outcome;
+    unqueue: async (session, entry) =>
+      leftQueue(await call("sessions.unqueue", { session, entry }, () => undefined)),
+    editQueued: async (session, entry, text, attachments) => {
+      const params = { session, entry, text, ...(attachments.length > 0 && { attachments }) };
+      const outcome = await call("sessions.editQueued", params, () => undefined);
+      return leftQueue(outcome);
     },
+    moveQueued: async (session, entry, before) =>
+      leftQueue(await call("sessions.moveQueued", { session, entry, before }, () => undefined)),
+    sendQueued: async (session, entry) =>
+      leftQueue(await call("sessions.sendQueued", { session, entry }, () => undefined)),
+    restoreQueued: (session, entry) =>
+      call("sessions.restoreQueued", { session, entry }, () => undefined),
     listModels: (agent, refresh) =>
       call(
         "agents.models",
@@ -1830,6 +1854,8 @@ export function createServerSource(
         return failed("Wait for the conversation to catch up.", errorCode.sessionBusy);
       return connectionCall("sessions.stopSubagent", params.data, done);
     },
+    stopBackground: (session, id) => call("sessions.stopBackground", { session, id }, done),
+    listPorts: (session) => call("ports.list", { session }, ({ ports }) => ports),
     openSideChat: (session, fresh) =>
       call("sideChats.open", fresh ? { session, fresh } : { session }, ({ chat }) => chat),
     askSideChat: (chat, text) => call("sideChats.send", { chat, text }, done),
@@ -1858,6 +1884,7 @@ export function createServerSource(
     },
     requestDetails: requestDetailsOf,
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
     setProjectVariables: (project, env, changed) =>
@@ -2006,6 +2033,14 @@ export function createServerSource(
     listRepositories: (params) =>
       call("forge.repositories", { forge: "github", ...params }, (result) => result, 60_000),
     projectRepositories: () => call("projects.repositories", {}, ({ projects }) => projects),
+    projectPlaces: () => call("projects.places", {}, (result) => result),
+    readRepository: ({ owner, name }) =>
+      call(
+        "forge.repository",
+        { forge: "github", owner, name },
+        ({ repository }) => repository,
+        60_000,
+      ),
     addProject: (path) => {
       const invalid = checkPath(path);
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });

@@ -1,0 +1,396 @@
+import type { KnownItem, SessionEntity } from "@whaleshark/protocol";
+import { afterEach, expect, test } from "vite-plus/test";
+import type { AdapterEvent, BackgroundWork } from "./adapter.ts";
+import { AgentModels } from "./agent-models.ts";
+import { AgentModes } from "./agent-modes.ts";
+import { Directory } from "./directory.ts";
+import { maxProjects, Projects } from "./projects.ts";
+import { backgroundLimitMs } from "./session-background.ts";
+import { idleCloseMs, maxQueued, maxSessions, Sessions, stopTimeoutMs } from "./sessions.ts";
+import { memoryDatabase } from "./test-connection.ts";
+import {
+  MemoryProcesses,
+  TestClock,
+  testAdapter,
+  testAttachments,
+  testPages,
+} from "./test-sessions.ts";
+
+const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
+const secretValue = "hunter2-hunter2";
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const failed: unknown[] = [];
+
+afterEach(() => {
+  expect(failed.splice(0)).toEqual([]);
+});
+
+function setup(db = memoryDatabase()) {
+  db.prepare("INSERT OR IGNORE INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
+    projectId,
+    "Payments API",
+    "/srv/api",
+    "trusted",
+  );
+  const clock = new TestClock();
+  const directory = new Directory();
+  const agent = testAdapter("test", undefined, { subagents: true, stopSubagent: true });
+  const log = () => {};
+  const projects = new Projects({
+    db,
+    directory,
+    log,
+    limit: maxProjects,
+    defaultTrust: () => "ask",
+  });
+  const sessions = new Sessions({
+    db,
+    directory,
+    adapters: [agent.adapter],
+    limit: maxSessions,
+    projects,
+    modes: new AgentModes([agent.adapter], log),
+    defaultMode: () => "full-access",
+    log,
+    rawLog: { write: log },
+    environment: () => Promise.resolve({}),
+    variables: () => ({ env: { KEY: secretValue }, secrets: [secretValue] }),
+    fail: (error) => failed.push(error),
+    processes: new MemoryProcesses(),
+    idleCloseMs,
+    maxQueued,
+    attachments: testAttachments(db, clock),
+    pages: testPages,
+    models: new AgentModels({
+      check: async () => ({ state: "ready", version: null }),
+      environment: () => Promise.resolve({}),
+      clock,
+      log,
+    }),
+    clock,
+  });
+  sessions.recover();
+  projects.load();
+  sessions.load();
+  const { report } = agent;
+  const send = async (session: string, text = "go") => {
+    sessions.send({ session, text });
+    await tick();
+  };
+  const running = async () => {
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    await send(id);
+    return id;
+  };
+  return {
+    db,
+    clock,
+    sessions,
+    agent,
+    report,
+    send,
+    running,
+    done: () => report({ type: "turn-ended", outcome: "done" }),
+    runs: (...works: Partial<BackgroundWork>[]) =>
+      report({
+        type: "background",
+        works: works.map((work, at) => ({
+          key: `work/${at}`,
+          kind: "command",
+          text: `sleep ${at}`,
+          since: clock.now(),
+          ...work,
+        })),
+      }),
+    data: (id: string) => (directory.get("session", id) as SessionEntity).data,
+    items: (id: string) => sessions.fetch({ session: id }).items as KnownItem[],
+    notices: (id: string) =>
+      (sessions.fetch({ session: id }).items as KnownItem[]).flatMap((item) =>
+        item.kind === "notice" ? [item.text] : [],
+      ),
+  };
+}
+
+const ended = (text: string, how: "done" | "failed" = "done"): AdapterEvent => ({
+  type: "turn-started",
+  after: { key: "work/0", kind: "command", text, since: 0, end: { at: 1, how } },
+});
+const says = (key: string, text: string): AdapterEvent => ({
+  type: "item-added",
+  key,
+  content: { kind: "agent", author: "Test agent", model: null, text, streaming: false },
+});
+const asks = (key: string): AdapterEvent => ({
+  type: "request",
+  key,
+  background: true,
+  details: {
+    kind: "approval",
+    title: "Run a command",
+    reason: null,
+    subject: { kind: "command", command: "make" },
+    choices: [
+      { id: "allow", label: "Allow", allows: true },
+      { id: "deny", label: "Deny", allows: false },
+    ],
+  },
+});
+
+test("what runs in the background is listed also between turns, and leaves the session done", async () => {
+  const h = setup();
+  const id = await h.running();
+  expect(h.data(id)).not.toHaveProperty("background");
+  h.runs({ text: `KEY=${secretValue} npm run dev` });
+  h.done();
+  const [entry] = h.data(id).background ?? [];
+  expect(entry).toEqual({
+    id: entry?.id,
+    kind: "command",
+    text: "KEY=[secret] npm run dev",
+    since: h.clock.now(),
+    canStop: true,
+  });
+  expect(h.data(id).state).toBe("done");
+  h.runs({ end: { at: 9, how: "failed" } });
+  expect(h.data(id).background).toMatchObject([
+    { id: entry?.id, canStop: false, end: { at: 9, how: "failed" } },
+  ]);
+});
+
+test("a subagent in the background names its item", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.report({
+    type: "item-added",
+    key: "subagent/1",
+    content: {
+      kind: "subagent",
+      name: "review",
+      description: "Review",
+      depth: 1,
+      status: "running",
+      progress: null,
+      result: null,
+      resultCut: false,
+      duration: null,
+    },
+  });
+  h.runs({ kind: "subagent", text: "Review", subagent: "subagent/1" });
+  h.done();
+  const item = h.items(id).find(({ kind }) => kind === "subagent");
+  expect(item).toMatchObject({ status: "running" });
+  expect(h.data(id).background).toMatchObject([{ kind: "subagent", item: item?.id }]);
+});
+
+test("a turn the agent begins by itself is a turn that says why it began", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.done();
+  h.report(ended("npm test", "failed"));
+  expect(h.data(id).state).toBe("working");
+  h.report(says("m", "Two tests fail."));
+  h.report({
+    type: "usage",
+    model: null,
+    input: 5,
+    output: 7,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: null,
+    cost: 10,
+  });
+  h.report({ type: "turn-ended", outcome: "done", own: true });
+  expect(h.data(id).state).toBe("done");
+  expect(h.items(id).map(({ kind }) => kind)).toEqual(["user", "notice", "agent"]);
+  expect(h.notices(id)).toEqual([
+    "“npm test” failed in the background, so the agent went on by itself.",
+  ]);
+  expect(h.agent.last().turns).toEqual(["go"]);
+  const [, notice] = h.items(id);
+  expect(notice).toMatchObject({ startsTurn: true });
+  expect(h.db.prepare("SELECT turn_seq, input, output FROM usage").all()).toMatchObject([
+    { turn_seq: notice?.seq, input: 5, output: 7 },
+  ]);
+});
+
+test("a message sent in the agent's own turn waits for its end and goes next", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.done();
+  h.report(ended("npm test"));
+  h.sessions.send({ session: id, text: "And now?", delivery: "queue" });
+  h.report({ type: "turn-ended", outcome: "done", own: true });
+  await tick();
+  expect(h.agent.last().turns).toEqual(["go", "And now?"]);
+  expect(h.data(id).state).toBe("working");
+});
+
+test("a message that meets the agent's own turn keeps its turn when that one ends", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.done();
+  h.sessions.send({ session: id, text: "And now?" });
+  h.report(ended("npm test"));
+  h.report({ type: "turn-ended", outcome: "done", own: true });
+  expect(h.data(id).state).toBe("working");
+  await tick();
+  expect(h.agent.last().turns).toEqual(["go", "And now?"]);
+  h.done();
+  expect(h.data(id).state).toBe("done");
+  expect(h.notices(id)).toEqual([]);
+});
+
+test("a request between turns reaches the person, and its answer the agent", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({ kind: "subagent" });
+  h.done();
+  h.report(asks("a"));
+  const { state, request } = h.data(id);
+  expect(state).toBe("needs-you");
+  h.sessions.answer({
+    session: id,
+    request: request?.id ?? "",
+    answer: { kind: "approval", choice: "allow" },
+  });
+  await tick();
+  expect(h.agent.last().answers).toMatchObject([{ key: "a" }]);
+  expect(h.data(id)).toMatchObject({ state: "done", request: null });
+});
+
+test("a request of the background stays open over the end and the start of a turn", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({ kind: "subagent" });
+  h.report(asks("a"));
+  h.done();
+  expect(h.data(id)).toMatchObject({ state: "needs-you", request: { kind: "approval" } });
+  await h.send(id, "more");
+  expect(h.data(id).state).toBe("needs-you");
+  h.report({ type: "request-withdrawn", key: "a" });
+  expect(h.data(id)).toMatchObject({ state: "working", request: null });
+  h.done();
+  expect(h.data(id).state).toBe("done");
+});
+
+test("a stop closes the requests of the background with the turn", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({ kind: "subagent" });
+  h.report(asks("a"));
+  const stopped = h.sessions.stop({ session: id });
+  expect(h.agent.last().interrupts).toBe(1);
+  h.report({ type: "turn-ended", outcome: "interrupted" });
+  await stopped;
+  expect(h.data(id)).toMatchObject({ state: "stopped", request: null });
+});
+
+test("a stop while no turn runs closes the agent, and with it what runs in the background", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({});
+  h.done();
+  await h.sessions.stop({ session: id });
+  expect(h.agent.last().closes).toBe(1);
+  expect(h.data(id)).not.toHaveProperty("background");
+  expect(h.notices(id)).toEqual([]);
+});
+
+test("one is stopped alone, and one that ended cannot be", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({}, {});
+  h.done();
+  const entry = h.data(id).background?.[1]?.id ?? "";
+  const stopping = h.sessions.stopBackground({ session: id, id: entry });
+  expect(h.agent.stops.map(({ key }) => key)).toEqual(["work/1"]);
+  h.runs({}, { end: { at: 3, how: "stopped" } });
+  h.agent.stops[0]?.resolve({ outcome: "stopped" });
+  await stopping;
+  await expect(h.sessions.stopBackground({ session: id, id: entry })).rejects.toMatchObject({
+    code: "invalid_params",
+  });
+  expect(h.agent.last()).toMatchObject({ closes: 0, interrupts: 0 });
+});
+
+test("a stop of one that the agent does not confirm fails after 10 seconds", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({});
+  const entry = h.data(id).background?.[0]?.id ?? "";
+  const stopping = h.sessions.stopBackground({ session: id, id: entry });
+  h.clock.advance(10_000);
+  await expect(stopping).rejects.toMatchObject({ code: "timed_out" });
+});
+
+test("the agent stays open while something runs, until the limit after the last ordinary turn", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({ text: "npm run dev" });
+  h.done();
+  h.clock.advance(backgroundLimitMs - 1000);
+  h.report(ended("npm test"));
+  h.report({ type: "turn-ended", outcome: "done", own: true });
+  expect(h.agent.last().closes).toBe(0);
+  h.clock.advance(1000);
+  expect(h.agent.last().closes).toBe(1);
+  expect(h.notices(id).at(-1)).toBe(
+    "Ended what still ran in the background 4 hours after the last turn: “npm run dev”.",
+  );
+  expect(h.data(id)).not.toHaveProperty("background");
+});
+
+test("once nothing runs, the agent closes for being idle without a word", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({});
+  h.done();
+  h.clock.advance(idleCloseMs);
+  expect(h.agent.last().closes).toBe(0);
+  h.runs({ end: { at: 1, how: "done" } });
+  h.clock.advance(idleCloseMs);
+  expect(h.agent.last().closes).toBe(1);
+  expect(h.notices(id)).toEqual([]);
+});
+
+test("archiving ends what runs in the background, and an agent that is gone says what ended", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({});
+  h.done();
+  await h.sessions.archive({ session: id, archived: true });
+  expect(h.agent.last().closes).toBe(1);
+
+  const other = await h.running();
+  h.done();
+  h.runs({ text: "a" }, { text: "b" });
+  h.report({ type: "exited", code: 1, signal: null });
+  expect(h.notices(other)).toEqual([
+    "The agent ended, and with it what ran in the background: “a”, “b”.",
+  ]);
+  expect(h.data(other)).not.toHaveProperty("background");
+});
+
+test("after a restart nothing is shown as running", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.runs({});
+  h.done();
+  await h.sessions.close();
+  expect(h.agent.last().closes).toBe(1);
+  const next = setup(h.db);
+  expect(next.data(id)).toMatchObject({ state: "done" });
+  expect(next.data(id)).not.toHaveProperty("background");
+});
+
+test("a turn the agent begins while the session is being stopped is refused", async () => {
+  const h = setup();
+  const id = await h.running();
+  const stopped = h.sessions.stop({ session: id });
+  h.report({ type: "turn-ended", outcome: "interrupted" });
+  h.report(ended("npm test"));
+  expect(h.data(id).state).toBe("stopped");
+  expect(h.agent.last().interrupts).toBe(2);
+  h.clock.advance(stopTimeoutMs);
+  await stopped;
+});

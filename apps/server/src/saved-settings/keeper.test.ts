@@ -95,12 +95,21 @@ test("all settings together stay below their limit", () => {
   expect(reply.length).toBeLessThan(2 * maxSavedSettingsBytes);
 });
 
-test("a change kept while the clock was years ahead gives way once the clock is right", () => {
+test("a change kept while the clock was years ahead stays until another one comes", () => {
   const { keeper, setClock } = setup(start + 3650 * day);
   keeper.put([setting("theme", "light", start + 3650 * day)]);
   expect(keeper.list()).toHaveLength(1);
   setClock(start);
-  expect(keeper.list()).toEqual([]);
+  expect(keeper.list()).toEqual([setting("theme", "light", 0)]);
   expect(keeper.put([setting("theme", "dark")]).refused).toEqual([]);
   expect(keeper.list()).toEqual([setting("theme", "dark")]);
+});
+
+test("a value of this server from a clock that was years ahead gives way to an offer", () => {
+  const { keeper, setClock } = setup(start + 3650 * day);
+  keeper.change(new Map([["list/coral", "old"]]), "server-a");
+  setClock(start);
+  const offered = setting("list/coral", "new", 0, 5, "server-a");
+  expect(keeper.offer("list/coral", "new", offered.stamp)).toEqual([offered]);
+  expect(keeper.list()).toEqual([offered]);
 });

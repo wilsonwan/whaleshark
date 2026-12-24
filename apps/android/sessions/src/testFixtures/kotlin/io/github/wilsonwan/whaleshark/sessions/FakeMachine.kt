@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -24,6 +25,7 @@ import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.encodeFrame
@@ -93,6 +95,9 @@ class FakeMachine(
             path: String = "/demo",
             trust: String? = "ask",
             secrets: List<String> = emptyList(),
+            sharedKey: String? = null,
+            address: String? = null,
+            apart: Boolean = false,
         ) = buildJsonObject {
             put("id", id)
             put("seq", 1)
@@ -101,6 +106,9 @@ class FakeMachine(
                 put("name", name)
                 put("path", path)
                 if (trust != null) put("trust", trust)
+                if (sharedKey != null) put("sharedKey", sharedKey)
+                if (address != null) put("address", address)
+                if (apart) put("apart", true)
                 if (secrets.isNotEmpty())
                     putJsonArray("env") {
                         for (name in secrets) addJsonObject {
@@ -214,6 +222,7 @@ class FakeMachine(
     private val subscriptions = mutableSetOf<String>()
     private val failures = mutableMapOf<String, ReplyError>()
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
+    private val stalls = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val scripts = ArrayDeque<Turn>()
     var inspectSecret: (JsonElement) -> Unit = {}
 
@@ -246,6 +255,11 @@ class FakeMachine(
 
     val calls = mutableListOf<Request>()
     var features = emptyList<String>()
+
+    /** The id of the project that was added last. */
+    var added: String? = null
+        private set
+
     override val record = AppRecord()
     val dictation = FakeDictation()
     var setupRuns = emptyList<JsonObject>()
@@ -278,6 +292,45 @@ class FakeMachine(
     fun automations(vararg added: JsonObject) {
         features = features + SCHEDULES
         for (entity in added) entries[EntityKey("schedule", entity.string("id"))] = entity
+    }
+
+    val sideChats = ScriptedSideChats()
+
+    /** Gives the server the `side-chats` feature, and every agent the ability to have one. */
+    fun haveSideChats() {
+        features = features + SIDE_CHATS
+        capabilities("sideChat")
+    }
+
+    private suspend fun tell(chat: JsonObject) = emit(Event("sideChats.changed", chat))
+
+    /** Answers the open question of a side chat. */
+    suspend fun answerAside(chat: String, text: String) {
+        append(chat, "agent") {
+            put("author", "Fake agent")
+            put("model", JsonNull)
+            put("text", text)
+            put("streaming", false)
+        }
+        tell(sideChats.mark(chat, "working", false))
+    }
+
+    private suspend fun aside(call: Request, params: JsonObject): JsonObject {
+        fun chat(value: JsonObject) = buildJsonObject { put("chat", value) }
+        if (call.method == "sideChats.open")
+            return chat(sideChats.open(params.string("session"), "fresh" in params))
+        val id = params.string("chat")
+        when (call.method) {
+            "sideChats.restore" -> return chat(sideChats.restore(id).also { tell(it) })
+            "sideChats.delete" -> tell(sideChats.mark(id, "deleted", true))
+            "sideChats.stop" -> tell(sideChats.mark(id, "working", false))
+            "sideChats.send" -> {
+                append(id, "user") { put("text", params.string("text")) }
+                sideChats.mark(id, "empty", false)
+                tell(sideChats.mark(id, "working", true))
+            }
+        }
+        return JsonObject(emptyMap())
     }
 
     private var mcp: ScriptedMcp? = null
@@ -356,8 +409,16 @@ class FakeMachine(
         put("paths", JsonArray(emptyList()))
         put("complete", true)
     }
+    val locatedFiles = mutableMapOf<String, String>()
     val models = mutableMapOf<String, JsonObject>()
     private val queues = mutableMapOf<String, List<JsonObject>>()
+    private val unqueued = mutableMapOf<String, Pair<JsonObject, List<JsonObject>>>()
+
+    /** The keys of the messages it has. */
+    private val taken = mutableSetOf<String>()
+
+    fun waiting(id: String) = queues[id].orEmpty()
+
     val folders = mutableMapOf<String?, JsonObject>()
     var publishProjects = true
     var cancelledListings = 0
@@ -412,6 +473,11 @@ class FakeMachine(
     fun hold(method: String) =
         CompletableDeferred<Unit>().also { holds.getOrPut(method) { ArrayDeque() }.add(it) }
 
+    /**
+     * The next [method] stays untaken until this completes, and for good if the connection ends.
+     */
+    fun stall(method: String) = CompletableDeferred<Unit>().also { stalls[method] = it }
+
     suspend fun connect() {
         check(peer == null)
         lateinit var client: ClientConnection
@@ -427,7 +493,9 @@ class FakeMachine(
                             calls.add(recorded)
                             val gate = holds[message.method]?.removeFirstOrNull()
                             val error = failures.remove(message.method)
+                            val stall = stalls.remove(message.method)
                             scope.launch {
+                                stall?.await()
                                 if (peer !== client) return@launch
                                 val reply =
                                     if (error != null) Reply.Failure(recorded.id, error)
@@ -831,6 +899,11 @@ class FakeMachine(
                 Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
             }
         }
+        if (call.method.startsWith("sideChats."))
+            return if (SIDE_CHATS in features) ok(aside(call, params))
+            else refused("unknown_method")
+        if (id != null && sideChats[id] != null && call.method == "timeline.subscribe")
+            return ok(subscription(id, params["cursor"]?.jsonObject))
         if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
             return ok(forge.answer(call.method, params))
         if (call.method.startsWith("schedules.")) {
@@ -991,6 +1064,7 @@ class FakeMachine(
             "projects.add",
             "projects.create",
             "projects.rename",
+            "projects.setApart",
             "projects.setTrust" -> {
                 val entity =
                     if (call.method == "projects.add" || call.method == "projects.create") {
@@ -998,27 +1072,35 @@ class FakeMachine(
                             params["path"]?.jsonPrimitive?.content
                                 ?: "/home/projects/${params.string("name")}"
                         project(
-                            "added-${directorySeq+1}",
+                            "added-${directorySeq+1}".also { added = it },
                             path.substringAfterLast('/').ifEmpty { "/" },
                             path,
                         )
                     } else {
-                        val trust = call.method == "projects.setTrust"
+                        val renames = call.method == "projects.rename"
                         val key =
-                            EntityKey("project", params.string(if (trust) "project" else "id"))
+                            EntityKey("project", params.string(if (renames) "id" else "project"))
                         val old = entries[key] ?: return refused("not_found")
-                        val field = if (trust) "trust" else "name"
+                        val field =
+                            when (call.method) {
+                                "projects.rename" -> "name"
+                                "projects.setApart" -> "apart"
+                                else -> "trust"
+                            }
                         old.updated {
+                            val data = old.getValue("data").jsonObject
+                            val value = params.getValue(field)
                             put(
                                 "data",
-                                old.getValue("data").jsonObject.updated {
-                                    put(field, params.string(field))
-                                },
+                                JsonObject(
+                                    if (value == JsonPrimitive(false)) data - field
+                                    else data + (field to value)
+                                ),
                             )
                         }
                     }
                 if (publishProjects) change(entity)
-                if (call.method == "projects.setTrust") return ok()
+                if (call.method in setOf("projects.setTrust", "projects.setApart")) return ok()
                 return ok(
                     buildJsonObject {
                         put(
@@ -1147,6 +1229,16 @@ class FakeMachine(
                     return refused("not_found")
                 return ok(foundFiles)
             }
+            "files.locate" ->
+                return ok(
+                    buildJsonObject {
+                        putJsonArray("paths") {
+                            for (name in params.getValue("names").jsonArray) add(
+                                JsonPrimitive(locatedFiles[name.jsonPrimitive.content])
+                            )
+                        }
+                    }
+                )
             "favorites.add",
             "favorites.remove" -> {
                 val key = EntityKey("favorites", "machine")
@@ -1379,7 +1471,39 @@ class FakeMachine(
                 row["attachments"]?.jsonArray?.forEach {
                     pendingFiles[it.jsonObject.string("id")] = it.jsonObject
                 }
+                unqueued[row.string("id")] = row to rows.drop(rows.indexOf(row) + 1)
                 setQueue(id, rows - row)
+            }
+            "sessions.moveQueued" -> {
+                val rows = queues[id].orEmpty()
+                val row = rows.find { it["id"] == params["entry"] } ?: return refused("not_found")
+                val others = rows - row
+                val at =
+                    if (params["before"] == JsonNull) others.size
+                    else others.indexOfFirst { it["id"] == params["before"] }
+                if (at == -1) return refused("not_found")
+                setQueue(id, others.take(at) + row + others.drop(at))
+            }
+            "sessions.restoreQueued" -> {
+                val (row, after) =
+                    unqueued.remove(params.string("entry")) ?: return refused("not_found")
+                val rows = queues[id].orEmpty()
+                val later = after.map { it["id"] }
+                val at = rows.indexOfFirst { it["id"] in later }.takeIf { it >= 0 } ?: rows.size
+                setQueue(id, rows.take(at) + row + rows.drop(at))
+            }
+            "sessions.sendQueued" -> {
+                val rows = queues[id].orEmpty()
+                val row = rows.find { it["id"] == params["entry"] } ?: return refused("not_found")
+                if (id in running) {
+                    val steer = row.updated { put("kind", "steer") }
+                    setQueue(id, rows.map { if (it === row) steer else it })
+                } else {
+                    running.add(id)
+                    setQueue(id, rows - row)
+                    append(id, "user") { put("text", row.string("text")) }
+                    update(id) { put("state", "working") }
+                }
             }
             "sessions.editQueued" -> {
                 val rows = queues[id].orEmpty()
@@ -1405,6 +1529,8 @@ class FakeMachine(
                 setQueue(id, rows.map { if (it === row) changed else it })
             }
             "sessions.send" -> {
+                val key = params["key"]?.jsonPrimitive?.content?.takeIf { MESSAGE_KEYS in features }
+                if (key != null && key in taken) return ok()
                 val restore = isArchived(id)
                 if (restore && full()) return refused("too_many_sessions")
                 val ids =
@@ -1437,11 +1563,12 @@ class FakeMachine(
                         return refused("unsupported")
                     val row = buildJsonObject {
                         put("kind", if (delivery == "steer") "steer" else "follow-up")
-                        put("id", "entry-${directorySeq+1}")
+                        put("id", key ?: "entry-${directorySeq+1}")
                         put("at", directorySeq)
                         message()
                     }
                     ids.forEach { pendingFiles.remove(it) }
+                    key?.let(taken::add)
                     if (
                         data(id)["unread"] == JsonPrimitive(true) ||
                             data(id)["snoozedUntil"]?.let { it != JsonNull } == true
@@ -1451,7 +1578,8 @@ class FakeMachine(
                     return ok()
                 }
                 ids.forEach { pendingFiles.remove(it) }
-                append(id, "user") { message() }
+                key?.let(taken::add)
+                append(id, "user", key) { message() }
                 update(id) {
                     sent(id)
                     if (restore) put("archivedAt", JsonNull)
@@ -1609,11 +1737,12 @@ class FakeMachine(
     private suspend fun append(
         id: String,
         kind: String,
+        key: String? = null,
         block: JsonObjectBuilder.() -> Unit,
     ): JsonObject {
         val seq = seq(id) + 1
         val row = buildJsonObject {
-            put("id", "item-$seq")
+            put("id", key ?: "item-$seq")
             put("time", seq)
             put("seq", seq)
             put("rev", seq)

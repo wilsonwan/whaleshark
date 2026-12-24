@@ -3,10 +3,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { certificateFiles, expectedDigest, verifySchemes } from "./apk-certificate.ts";
+import { repeatFailedDownloads, type RetryTools } from "./android-download-retries.ts";
 import { readRelease } from "./android-setup-export.ts";
 import { releaseKind } from "./release-manifest.ts";
 import { appVersion, buildVersion, checkVersion, nightlyVariable } from "./release-version.ts";
-import { shownFailure, silentFailure, type StepFailure, type StepResult } from "./step-failure.ts";
+import { shownFailure, silentFailure, type StepResult } from "./step-failure.ts";
 
 const apk = "apps/android/app/build/outputs/apk/release/app-release.apk";
 const signingFolder = "whaleshark-signing";
@@ -91,12 +92,18 @@ export function signingList(env: NodeJS.ProcessEnv) {
   return path;
 }
 
-export function buildSignedApk(
+const buildFailure = "The signed Android release build failed.";
+
+export function buildSignedApk(env: NodeJS.ProcessEnv, run: RunGradle = spawnSync) {
+  const result = runSignedBuild(env, run, { isolated: true });
+  if (result.status !== 0) throw silentFailure(buildFailure, result);
+}
+
+function runSignedBuild(
   env: NodeJS.ProcessEnv,
-  run: RunGradle = spawnSync,
-  options: { isolated?: boolean; failure?: StepFailure } = {},
-) {
-  const { isolated = true, failure = silentFailure } = options;
+  run: RunGradle,
+  { isolated }: { isolated: boolean },
+): StepResult {
   if (releaseKind(buildVersion(appVersion(), env)) === "nightly")
     expectedDigest(certificateFiles.nightly, "nightly");
   const list = signingList(env);
@@ -123,11 +130,10 @@ export function buildSignedApk(
       `--project-cache-dir=${join(directory, "project")}`,
     );
   }
-  const result = run("./gradlew", args, {
+  return run("./gradlew", args, {
     ...gradleOptions,
     env: { ...withoutSigning(env), ...signing },
   });
-  if (result.status !== 0) throw failure("The signed Android release build failed.", result);
 }
 
 export async function packageApk(env: NodeJS.ProcessEnv, source = apk) {
@@ -140,7 +146,31 @@ export async function packageApk(env: NodeJS.ProcessEnv, source = apk) {
   writeFileSync(target + ".sha256", `${hash.digest("hex")}  ${name}\n`);
 }
 
+/** Proves that signing settings that are incomplete, or name no keystore, leave a debug build alone. */
+export function checkDebugBuilds(jobEnv: NodeJS.ProcessEnv, runGradle: RunGradle = spawnSync) {
+  const env = withoutSigning(jobEnv);
+  const incomplete = { ...env, WHALESHARK_SIGNING_KEY_ALIAS: "throwaway" };
+  const missingStore = {
+    ...incomplete,
+    WHALESHARK_SIGNING_KEYSTORE: tempFile(env, storeName),
+    WHALESHARK_SIGNING_STORE_PASSWORD: randomBytes(32).toString("hex"),
+    WHALESHARK_SIGNING_KEY_PASSWORD: randomBytes(32).toString("hex"),
+  };
+  for (const debugEnv of [incomplete, missingStore]) {
+    const debug = runGradle("./gradlew", ["assembleDebug", "--max-workers=4"], {
+      ...gradleOptions,
+      env: { ...debugEnv, [nightlyVariable]: undefined },
+    });
+    if (debug.status !== 0)
+      throw shownFailure(
+        "The debug build failed with incomplete or unusable signing settings.",
+        debug,
+      );
+  }
+}
+
 export interface CheckSigningDeps {
+  retry?: RetryTools;
   runGradle?: RunGradle;
   keytool?: (
     args: string[],
@@ -206,23 +236,6 @@ export async function checkSigning(jobEnv: NodeJS.ProcessEnv, deps: CheckSigning
     return result.stdout;
   };
   const partialEnv = { ...env, WHALESHARK_SIGNING_KEY_ALIAS: testEnv[names.alias] };
-  const missingStore = {
-    ...partialEnv,
-    WHALESHARK_SIGNING_KEYSTORE: tempFile(env, storeName),
-    WHALESHARK_SIGNING_STORE_PASSWORD: testEnv[names.storePassword],
-    WHALESHARK_SIGNING_KEY_PASSWORD: testEnv[names.keyPassword],
-  };
-  for (const debugEnv of [partialEnv, missingStore]) {
-    const debug = runGradle("./gradlew", ["assembleDebug", "--max-workers=4"], {
-      ...gradleOptions,
-      env: { ...debugEnv, [nightlyVariable]: undefined },
-    });
-    if (debug.status !== 0)
-      throw shownFailure(
-        "The debug build failed with incomplete or unusable signing settings.",
-        debug,
-      );
-  }
   const generate = [
     "-genkeypair",
     "-keyalg",
@@ -237,11 +250,17 @@ export async function checkSigning(jobEnv: NodeJS.ProcessEnv, deps: CheckSigning
     names.keyPassword,
   ];
   keytool(generate);
-  buildSignedApk(
-    testEnv,
-    (command, args, options) => runGradle(command, [...args, ":app:testReleaseSigning"], options),
-    { isolated: false, failure: shownFailure },
+  const built = await repeatFailedDownloads(
+    () =>
+      runSignedBuild(
+        testEnv,
+        (command, args, options) =>
+          runGradle(command, [...args, ":app:testReleaseSigning"], options),
+        { isolated: false },
+      ),
+    deps.retry,
   );
+  if (built.status !== 0) throw shownFailure(buildFailure, built);
   checkSchemes(apk);
   const digest = createHash("sha256")
     .update(keytool(["-exportcert"]))

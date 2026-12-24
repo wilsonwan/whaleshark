@@ -2,6 +2,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach } from "vite-plus/test";
 import { resetComments, resetSeenFiles } from "../changes";
 import { resetDrafts } from "../composer/drafts";
+import { resetUnsent } from "../composer";
 import { forgetConversation } from "../conversation";
 import { resetComposerFocus } from "../composer/focus";
 import { forgetAllProjectsAnswers } from "../forge/AllList";
@@ -13,6 +14,7 @@ import { setToolsWide } from "../shell/tools-wide";
 afterEach(() => {
   cleanup();
   resetDrafts();
+  resetUnsent();
   resetComments();
   resetSeenFiles();
   leaveAllComputers();

@@ -23,6 +23,10 @@ internal fun Agent.offers() =
         .distinctBy { it.mode }
         .sortedBy { it.mode }
 
+/** A message of another session keeps no place, as a changed one is the person's own. */
+internal fun QueueEntry.editsInPlace(connection: Connected) =
+    QUEUE_EDITS in connection.features && from == null
+
 internal val Agent.displayName
     get() =
         name.oneLine().takeUnless { text ->
@@ -59,12 +63,31 @@ internal enum class Operation {
 internal class ComposerState(
     override val machine: MachineSessions,
     val id: String,
-    val epoch: String,
+    epoch: String?,
 ) : Dictated {
+    /** Null while the session is only known from the list of the last time. */
+    var epoch by mutableStateOf(epoch)
+        private set
+
+    /** Goes on with the list that the server sent. */
+    fun follow(epoch: String) {
+        this.epoch = epoch
+    }
+
     private val key = DraftKey(machine.machineId, id)
     override var cleanUpFailure by mutableStateOf<String?>(null)
     override val reserved
         get() = machine.drafts.reserved(key)
+
+    /** The order of the queued messages and what was removed from them. */
+    val waiting = WaitingState(this)
+
+    /** The messages of the session that wait on this phone. */
+    val held = HeldState(this)
+
+    /** Whether a queued message can be changed in the box now. */
+    val canEdit
+        get() = !dictating && machine.drafts.canEdit(key)
 
     val canRecover
         get() = !dictating && editing == null && machine.drafts.canReserve(key)
@@ -113,7 +136,11 @@ internal class ComposerState(
             { session()?.agent },
             { place?.project },
         ) { connection ->
-            live(connection)?.let { SuggestionTarget(FileTarget.Session(id), it.agent, epoch) }
+            epoch?.let { epoch ->
+                live(connection)?.let {
+                    SuggestionTarget(FileTarget.Session(id), it.agent, epoch)
+                }
+            }
         }
 
     val modelSheet = AgentSheetState()
@@ -140,6 +167,7 @@ internal class ComposerState(
     }
 
     var request by mutableStateOf<PendingRequest?>(null)
+    val files = TogetherAnswers(this)
 
     /** The message that travels from the box to its place in the conversation, or null. */
     var sent by mutableStateOf<Sent?>(null)
@@ -184,32 +212,53 @@ internal class ComposerState(
     }
 
     fun session(): EntityData.Session? {
-        val snapshot = machine.link.directory.snapshot.value
+        val snapshot = machine.shownDirectory()
         if (snapshot.cursor?.epoch != epoch) return null
         return snapshot.session(id)?.data as? EntityData.Session
     }
 
+    /** Without a [connection] the message waits on this phone, and so does a change to one. */
     fun send(
-        connection: Connected,
+        connection: Connected?,
         sent: Draft,
         agent: String,
         action: SendAction,
         away: Boolean = false,
     ): Boolean {
         val entry = editing
-        fun eligible(row: EntityData.Session): Boolean {
-            if (editing != entry || (entry != null) != (action == SendAction.SAVE)) return false
-            if (dictating || reserved || row.agent != agent || draft !== sent || !sent.sendable)
-                return false
+        if ((entry != null) != (action == SendAction.SAVE)) return false
+        fun ready(row: EntityData.Session) =
+            !dictating && !reserved && row.agent == agent && draft === sent && sent.sendable
+        if (entry != null && !held.changes) {
+            fun eligible(row: EntityData.Session) =
+                editing == entry &&
+                    ready(row) &&
+                    sent.attachmentProblem(machine.agents.agent(checkNotNull(connection), agent)) ==
+                        null
+            return connection != null &&
+                write(connection, Operation.SEND, ::eligible, sent, agent, action, away = away) {
+                    editQueued(id, entry, sent.message, sent.attachments)
+                }
+        }
+        val row = session()?.takeIf(::ready) ?: return false
+        if (entry == null && connection != null) {
             val current = machine.agents.agent(connection, agent)
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
-            return (entry != null || row.sendAction(current) == required) &&
-                sent.attachmentProblem(current) == null
+            if (row.sendAction(current) != required || sent.attachmentProblem(current) != null)
+                return false
         }
-        return write(connection, Operation.SEND, ::eligible, sent, agent, action, away = away) {
-            if (entry != null) editQueued(id, entry, sent.message, sent.attachments)
-            else send(id, sent.message, action.delivery, sent.attachments)
+        input.invalidatePicker()
+        machine.dictation.closeFirstTalk(this)
+        val content = sent.withChips(sent.chips.filter { it.ready != null }).saved()
+        if (entry != null) {
+            if (machine.unsent.replace(id, entry, content)) stopEditing() else lostEdit()
+        } else {
+            failure = null
+            draft = Draft()
+            input.moveCaret(0)
+            machine.unsent.add(id, content, action.delivery, row)
         }
+        return true
     }
 
     /**
@@ -217,11 +266,12 @@ internal class ComposerState(
      * may have started or ended since the press, so [chosen] counts only where it still applies.
      * The [after] is as in [Sent]. False when it could not send.
      */
-    fun sendWritten(connection: Connected, chosen: SendAction, after: () -> Long): Boolean {
+    fun sendWritten(chosen: SendAction, after: () -> Long): Boolean {
         val session = session() ?: return false
+        val connection = machine.connection
+        val agent = connection?.let { machine.agents.agent(it, session.agent) }
         val now =
-            if (editing != null) SendAction.SAVE
-            else session.sendAction(machine.agents.agent(connection, session.agent)) ?: return false
+            if (editing != null) SendAction.SAVE else session.sendAction(agent) ?: return false
         val action = if (chosen == SendAction.INSTEAD && now == SendAction.STEER) chosen else now
         val written = draft
         val place = if (shown) after() else null
@@ -255,10 +305,14 @@ internal class ComposerState(
         }
     }
 
-    /** Takes [entry] to the box, where [stopEditing] or a save ends it. It keeps its place. */
-    private fun edit(entry: QueueEntry) {
-        val draft = entry.asDraft()
-        if (!canRecover || !machine.drafts.beginEdit(key, entry.id, draft)) return
+    private fun edit(entry: QueueEntry) = edit(entry.id, entry.asDraft())
+
+    /**
+     * Takes the message [entry] to the box, where [stopEditing] or a save ends it. It keeps its
+     * place.
+     */
+    fun edit(entry: String, draft: Draft) {
+        if (!canEdit || !machine.drafts.beginEdit(key, entry, draft)) return
         before = draft
         failure = null
         input.moveCaret(draft.text.length)
@@ -269,12 +323,20 @@ internal class ComposerState(
         if (!keep) draft = Draft()
         failure = null
         machine.drafts.endEdit(key)
+        input.moveCaret(draft.text.length)
+        machine.unsent.send(id)
+    }
+
+    /** Puts a message that found no other place into the box, without touching a running edit. */
+    fun giveBack(message: Draft, why: String) {
+        machine.drafts.giveBack(key, message)
+        failure = why
     }
 
     /** Ends a change to a message that left the queue, and keeps what the person changed. */
     fun followQueue(entries: List<QueueEntry>) {
         val entry = editing ?: return
-        if (entries.none { it.id == entry }) lostEdit()
+        if (!held.changes && entries.none { it.id == entry }) lostEdit()
     }
 
     private fun lostEdit() {
@@ -286,10 +348,12 @@ internal class ComposerState(
     }
 
     fun unqueue(connection: Connected, agent: String, entry: QueueEntry, action: QueueAction) {
+        if (action == QueueAction.EDIT && entry.editsInPlace(connection)) {
+            if (waiting.has(connection, entry)) edit(entry)
+            return
+        }
         val operation = QueueOperation(this, connection, agent, entry, action)
         if (busy(Operation.UNQUEUE) || !operation.eligible()) return
-        val inPlace = QUEUE_EDITS in connection.features && entry.from == null
-        if (action == QueueAction.EDIT && inPlace) return edit(entry)
         if (operation.needsDraft && !machine.drafts.reserve(key)) return
         pending += Operation.UNQUEUE
         failure = null
@@ -443,8 +507,6 @@ internal class ComposerState(
                 if (result is SessionResult.Success && sent != null) {
                     session()?.let { machine.used(connection, it.agent, it.choice) }
                     if (draft === sent) stopEditing()
-                    else if (action != SendAction.SAVE && sent.attachments.isNotEmpty())
-                        draft = draft.without(sent.attachments.map { it.id }.toSet())
                 }
                 val inDialog =
                     operation == Operation.COMPACT && dialog != null && contextFor == dialog
@@ -463,10 +525,7 @@ internal class ComposerState(
                     if (!inDialog || result.replyLost)
                         failure = if (sent != null) result.sendFailure(sent) else explain(result)
                     sent?.let(result::markLost)
-                    if (
-                        result.code == ErrorCodes.MODE_UNAVAILABLE ||
-                            (action == SendAction.STEER && result.code == ErrorCodes.UNSUPPORTED)
-                    )
+                    if (result.code == ErrorCodes.MODE_UNAVAILABLE)
                         machine.agents.refresh(connection)
                 }
             } finally {

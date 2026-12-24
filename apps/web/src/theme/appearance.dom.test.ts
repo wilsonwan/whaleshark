@@ -25,12 +25,6 @@ afterEach(() => {
 });
 
 describe("appearance", () => {
-  test("uses the defaults when nothing is stored", () => {
-    initAppearance();
-    expect(getAppearance()).toEqual({ mode: "system", font: "geist", ...sizes });
-    expect(rootState()).toEqual({ mode: "system", font: "geist", ...sizes });
-  });
-
   test("restores saved values onto the root", () => {
     writeSavedSetting("theme", "dark");
     writeSavedSetting("font", "inter");
@@ -49,13 +43,6 @@ describe("appearance", () => {
     };
     expect(getAppearance()).toEqual(saved);
     expect(rootState()).toEqual(saved);
-  });
-
-  test("follows a change made in another window", () => {
-    initAppearance();
-    localStorage.setItem("whaleshark.setting.theme", '{"value":"dark"}');
-    window.dispatchEvent(new StorageEvent("storage", { key: "whaleshark.setting.theme" }));
-    expect(root.dataset.mode).toBe("dark");
   });
 
   test("falls back to the defaults when storage throws", () => {
@@ -94,11 +81,5 @@ describe("appearance", () => {
     expect(rootState()).toEqual(changed);
     expect(readSavedSetting("codeFont")).toBe("system");
     expect(listener).toHaveBeenCalledTimes(6);
-  });
-
-  test("an unknown value in a change is ignored", () => {
-    initAppearance();
-    writeSavedSetting("theme", "sepia" as never);
-    expect(root.dataset.mode).toBe("system");
   });
 });

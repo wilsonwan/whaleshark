@@ -20,6 +20,7 @@ import { computersEvents, computersMethods } from "./computers.ts";
 import { guestEvents, guestMethods } from "./guests.ts";
 import { hubEvents, hubMethods } from "./hub.ts";
 import { phoneEvents, phoneMethods } from "./phones.ts";
+import { projectPlacesMethods } from "./project-places.ts";
 import { sharedProjectMethods } from "./shared-projects.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
@@ -87,6 +88,8 @@ import {
   filesReadResultSchema,
   filesFindParamsSchema,
   filesFindResultSchema,
+  filesLocateParamsSchema,
+  filesLocateResultSchema,
   filesSearchParamsSchema,
   filesSearchResultSchema,
 } from "./files.ts";
@@ -142,6 +145,12 @@ import {
   sessionsCompactResultSchema,
   sessionsEditQueuedParamsSchema,
   sessionsEditQueuedResultSchema,
+  sessionsMoveQueuedParamsSchema,
+  sessionsMoveQueuedResultSchema,
+  sessionsRestoreQueuedParamsSchema,
+  sessionsRestoreQueuedResultSchema,
+  sessionsSendQueuedParamsSchema,
+  sessionsSendQueuedResultSchema,
   sessionsGetParamsSchema,
   sessionsGetResultSchema,
   sessionsMarkReadParamsSchema,
@@ -163,12 +172,16 @@ import {
   sessionsSetModeResultSchema,
   sessionsSetModelParamsSchema,
   sessionsSetModelResultSchema,
+  sessionsGoOnParamsSchema,
+  sessionsGoOnResultSchema,
   sessionsSnoozeParamsSchema,
   sessionsSnoozeResultSchema,
   sessionsStartParamsSchema,
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
   sessionsStopResultSchema,
+  sessionsStopBackgroundParamsSchema,
+  sessionsStopBackgroundResultSchema,
   sessionsStopSubagentParamsSchema,
   sessionsStopSubagentResultSchema,
   sessionsUnqueueParamsSchema,
@@ -222,6 +235,8 @@ import {
   terminalsInputResultSchema,
   terminalsListParamsSchema,
   terminalsListResultSchema,
+  terminalsReadParamsSchema,
+  terminalsReadResultSchema,
   terminalsRemovedSchema,
   terminalsResizeParamsSchema,
   terminalsResizeResultSchema,
@@ -258,6 +273,7 @@ export const methods = {
   ...setupMethods,
   ...cloneMethods,
   ...sharedProjectMethods,
+  ...projectPlacesMethods,
   ...projectCreationMethods,
   ...gitFolderMethods,
   ...serverActivityMethods,
@@ -322,16 +338,37 @@ export const methods = {
     params: sessionsStopSubagentParamsSchema,
     result: sessionsStopSubagentResultSchema,
   },
+  /**
+   * Stops one thing the agent runs in the background, and nothing else. It replies once the agent
+   * confirmed it, and fails with `invalid_params` when that no longer runs.
+   */
+  "sessions.stopBackground": {
+    params: sessionsStopBackgroundParamsSchema,
+    result: sessionsStopBackgroundResultSchema,
+  },
   "sessions.queue": { params: sessionsQueueParamsSchema, result: sessionsQueueResultSchema },
   "sessions.unqueue": { params: sessionsUnqueueParamsSchema, result: sessionsUnqueueResultSchema },
   "sessions.editQueued": {
     params: sessionsEditQueuedParamsSchema,
     result: sessionsEditQueuedResultSchema,
   },
+  "sessions.moveQueued": {
+    params: sessionsMoveQueuedParamsSchema,
+    result: sessionsMoveQueuedResultSchema,
+  },
+  "sessions.sendQueued": {
+    params: sessionsSendQueuedParamsSchema,
+    result: sessionsSendQueuedResultSchema,
+  },
+  "sessions.restoreQueued": {
+    params: sessionsRestoreQueuedParamsSchema,
+    result: sessionsRestoreQueuedResultSchema,
+  },
   /** Sets a session's title, as the user's own. */
   "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },
   "sessions.pin": { params: sessionsPinParamsSchema, result: sessionsPinResultSchema },
   /** Snoozes a session until a time, or wakes it. */
+  "sessions.goOn": { params: sessionsGoOnParamsSchema, result: sessionsGoOnResultSchema },
   "sessions.snooze": { params: sessionsSnoozeParamsSchema, result: sessionsSnoozeResultSchema },
   "sessions.archive": { params: sessionsArchiveParamsSchema, result: sessionsArchiveResultSchema },
   /** Marks a session read, or read up to the timeline `seq` the client has shown. */
@@ -427,6 +464,8 @@ export const methods = {
    */
   "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
   "files.find": { params: filesFindParamsSchema, result: filesFindResultSchema },
+  /** Says which files the names in a text mean. For servers with `file-names`. */
+  "files.locate": { params: filesLocateParamsSchema, result: filesLocateResultSchema },
   ...wordListMethods,
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
@@ -529,6 +568,8 @@ export const methods = {
   "terminals.attach": { params: terminalsAttachParamsSchema, result: terminalsAttachResultSchema },
   "terminals.detach": { params: terminalsDetachParamsSchema, result: terminalsDetachResultSchema },
   "terminals.input": { params: terminalsInputParamsSchema, result: terminalsInputResultSchema },
+  /** What a terminal shows, as text. */
+  "terminals.read": { params: terminalsReadParamsSchema, result: terminalsReadResultSchema },
   "terminals.resize": { params: terminalsResizeParamsSchema, result: terminalsResizeResultSchema },
   /** Hangs up a terminal's shell and removes the terminal. */
   "terminals.close": { params: terminalsCloseParamsSchema, result: terminalsCloseResultSchema },

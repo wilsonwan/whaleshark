@@ -3,7 +3,7 @@ import { errorCode, type ParsedParams, type McpDefinition } from "@whaleshark/pr
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
-import { OAuthHttp, timeout, type Http } from "./http.ts";
+import { OAuthHttp, timeout, Unreachable, type Http } from "./http.ts";
 import { authorize, exchange } from "./oauth-provider.ts";
 import type { SignIn } from "./oauth-data.ts";
 import { oauth, type Secrets } from "./secrets.ts";
@@ -21,6 +21,14 @@ type Attempt = {
 type Transport = McpDefinition["transport"];
 const failed = () =>
   new MethodError(errorCode.authenticationFailed, "MCP sign-in failed. Start sign-in again.");
+const isTemporary = (error: unknown) =>
+  error instanceof Unreachable ||
+  (error instanceof MethodError && error.code === errorCode.timedOut);
+const later = () =>
+  new MethodError(
+    errorCode.timedOut,
+    "The sign-in of this MCP server cannot be renewed now. Try again shortly.",
+  );
 const unsupported = () =>
   new MethodError(
     errorCode.unsupported,
@@ -331,6 +339,7 @@ export class OAuth {
     const result = run()
       .catch((error: unknown) => {
         if (error instanceof MethodError && error.code === errorCode.limitReached) throw error;
+        if (!controller.signal.aborted && isTemporary(error)) throw later();
         if (!controller.signal.aborted) this.#invalidate(id, this.#http(id));
         throw failed();
       })

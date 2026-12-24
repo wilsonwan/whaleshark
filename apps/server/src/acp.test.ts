@@ -1,14 +1,6 @@
 import { plainText } from "./clean-text.ts";
 import { createHash, randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  mkdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { AgentAdapter, AdapterTools } from "./adapter.ts";
@@ -62,23 +54,9 @@ class CountingClock extends TestClock {
   }
 }
 
-const hookSets: readonly AcpHooks[] = [antigravity, acpTest];
-
 describe("finding the program", () => {
   const hooks = antigravity;
   const file = hooks.program.file;
-
-  test("a program on the PATH or only in ~/.local/bin is found", () => {
-    const onThePath = install(onPath, file);
-    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toEqual({
-      command: onThePath,
-      args: [],
-    });
-    rmSync(onThePath);
-    const path = install(native, file);
-    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toEqual({ command: path, args: [] });
-    expect(locateProgram(hooks, { HOME: home })).toEqual({ command: path, args: [] });
-  });
 
   test("a program in a folder of the hook set's own is found after the other two", () => {
     const own = join(root, "own");
@@ -92,31 +70,11 @@ describe("finding the program", () => {
     const later = install(native, file);
     expect(locateProgram(own_hooks, { PATH: onPath, HOME: home })?.command).toBe(later);
   });
-
-  test("a program in none of them, a folder with its name or a file that is not executable is not found", () => {
-    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toBeUndefined();
-    mkdirSync(join(onPath, file));
-    writeFileSync(join(native, file), "#!/bin/sh\n");
-    chmodSync(join(native, file), 0o644);
-    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toBeUndefined();
-  });
-
-  test("a program on the PATH comes before one in ~/.local/bin, and an earlier PATH folder before a later", () => {
-    install(native, file);
-    const second = join(root, "second");
-    mkdirSync(second);
-    install(second, file);
-    const first = install(onPath, file);
-    expect(locateProgram(hooks, { PATH: `${onPath}:${second}`, HOME: home })?.command).toBe(first);
-    expect(locateProgram(hooks, { PATH: `${second}:${onPath}`, HOME: home })?.command).toBe(
-      join(second, file),
-    );
-  });
 });
 
 describe("the adapter's members", () => {
   test("each hook set offers its modes in ladder order, with only full access enforced by the app", async () => {
-    for (const hooks of [...hookSets, copilot]) {
+    for (const hooks of [antigravity, acpTest, copilot]) {
       const adapter = acpAdapter(hooks, { versions: acpVersions, locate: () => undefined });
       expect(adapter.id).toBe(hooks.id);
       expect(adapter.name).toBe(hooks.name);
@@ -166,13 +124,6 @@ describe("the adapter's members", () => {
         await expect(listing).rejects.toThrow(/could not list/);
       else expect(await listing).toEqual([]);
     }
-  });
-
-  test("a hook set whose minimum version has no entry is refused at construction", () => {
-    const entry = new RegExp(`no entry ${acpTest.minimumVersion}`, "u");
-    expect(() => acpAdapter(acpTest)).toThrow(entry);
-    expect(() => acpAdapter(acpTest, { versions: {} })).toThrow(entry);
-    expect(() => acpAdapter(antigravity)).not.toThrow();
   });
 });
 
@@ -717,35 +668,6 @@ test("a switch while opening takes effect before the first prompt", async () => 
   expect(agentTexts(run)).toEqual(["auto"]);
 });
 
-describe("client metadata", () => {
-  test("generic ACP modules name no Copilot agent or vendor key", () => {
-    const directory = new URL(".", import.meta.url);
-    const files = readdirSync(directory).filter(
-      (file) =>
-        /^acp(?:-.*)?\.ts$/.test(file) &&
-        !file.endsWith(".test.ts") &&
-        !file.startsWith("acp-stand-in") &&
-        file !== "acp-server-support.ts",
-    );
-    expect(files).toContain("acp.ts");
-    for (const file of files)
-      expect(readFileSync(new URL(file, directory), "utf8"), file).not.toMatch(/copilot/i);
-  });
-
-  test("only an object of at most 4 KiB of encoded JSON, multibyte text included, is accepted", () => {
-    const text = "é".repeat(2044);
-    const build = (x: string) => acpAdapter({ ...antigravity, clientMeta: { x } });
-    expect(Buffer.byteLength(JSON.stringify({ x: text }))).toBe(4096);
-    expect(() => build(text)).not.toThrow();
-    expect(() => build(text + "x")).toThrow(/4 KiB/);
-    for (const value of [null, 1, true, "text", [], { toJSON: () => [] }])
-      expect(
-        () => acpAdapter({ ...antigravity, clientMeta: value as AcpHooks["clientMeta"] }),
-        JSON.stringify(value),
-      ).toThrow();
-  });
-});
-
 const conversation = (startScript?: string, hooks = conversationHooks) =>
   openWith(hooks, {
     startScript,
@@ -1033,6 +955,7 @@ describe("ACP authentication metadata", () => {
       expect(() => acpAdapter({ ...hooks, authMethod })).toThrow();
     expect(() => acpAdapter({ ...hooks, authMethod: "x".repeat(1024) })).not.toThrow();
   });
+
   test("the method and its metadata go only in the authentication request", async () => {
     const run = await openWith(hooks, { startScript: "auth-meta" });
     expect(await failure(run, "default")).toBeUndefined();

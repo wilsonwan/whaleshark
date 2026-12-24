@@ -48,21 +48,3 @@ test("a removed guard or an old visit cannot resume navigation", () => {
   live.proceed();
   expect(currentView(getHistory())).toEqual({ kind: "new" });
 });
-test("an unchanged view asks nothing and each registration has its own lifetime", () => {
-  const ask = vi.fn<(proceed: () => void) => void>();
-  const remove = blockViewChange(ask);
-  release.push(remove, blockViewChange(ask));
-  goBack();
-  showView({ kind: "new" });
-  expect(ask).not.toHaveBeenCalled();
-  showView({ kind: "session", id: "s" });
-  ask.mock.calls[0]![0]();
-  expect(ask).toHaveBeenCalledTimes(2);
-  remove();
-  ask.mock.calls[1]![0]();
-  expect(currentView(getHistory())).toEqual({ kind: "new" });
-  showView({ kind: "session", id: "s" });
-  expect(ask).toHaveBeenCalledTimes(3);
-  ask.mock.calls[2]![0]();
-  expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
-});

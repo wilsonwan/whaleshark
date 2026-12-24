@@ -146,10 +146,12 @@ test("hidden New, cycling, session switches, selection and Files are independent
 test("restoring a pane, list and create errors, retry, attach failure and loss", async () => {
   localStorage.setItem(layoutStorageKey, JSON.stringify({ bottom: true }));
   const { terminals, user } = await start();
-  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
+  expect(await screen.findByText("This session has no terminal.")).toBeTruthy();
+  expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull();
   terminals.fail("create", { message: "No more shells", code: "too_many_terminals" });
-  await user.click(button("New terminal"));
+  await user.click(button("Start a terminal"));
   expect(screen.getByText("No more shells")).toBeTruthy();
+  expect(screen.queryByText("This session has no terminal.")).toBeNull();
   expect(screen.getByText("Could not start a terminal. No more shells")).toBeTruthy();
   terminals.fail("attach", { message: "Attachment limit" });
   await user.click(button("Try again"));
@@ -326,6 +328,34 @@ test("xterm consumes split UTF-8 and escapes, never opens links or reads the cli
   await act(async () => resolve("stale"));
   expect(f.params("terminals.input")).toEqual([]);
   expect(f.params("terminals.detach")).toEqual([{ transfer: 2147483648 }]);
+});
+test("selected lines can be asked about and copied, but not while the button is still down", async () => {
+  const f = await serverPane();
+  await f.attach("$ pnpm dev\r\nError: port in use\r\n\r\n");
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const bar = () => screen.queryByRole("toolbar", { name: "Selected words" });
+  const waits = () => screen.queryByRole("group", { name: "Words from Terminal 1" });
+  const selectAll = async () => {
+    await f.user.click(button("Terminal actions"));
+    await f.user.click(await screen.findByRole("menuitem", { name: "Select all" }));
+  };
+  expect(bar()).toBeNull();
+  await selectAll();
+  await waitFor(() => expect(bar()).toBeTruthy());
+  expect(waits()).toBeNull();
+  fireEvent.pointerDown(input(), { button: 0 });
+  await waitFor(() => expect(bar()).toBeNull());
+  fireEvent.pointerUp(input(), { button: 0 });
+  await waitFor(() => expect(bar()).toBeTruthy());
+  await f.user.click(button("Ask about this"));
+  expect(waits()?.textContent).toContain("Error: port in use");
+  expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+  await waitFor(() => expect(bar()).toBeNull());
+  await selectAll();
+  await waitFor(() => expect(bar()).toBeTruthy());
+  await f.user.click(within(bar()!).getByText("Copy"));
+  expect(write).toHaveBeenCalledWith("$ pnpm dev\nError: port in use");
+  await waitFor(() => expect(bar()).toBeNull());
 });
 test("disconnect keeps the drawing inert, reconnect lists afresh, and a machine switch abandons a pending attach", async () => {
   const f = await serverPane();

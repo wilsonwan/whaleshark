@@ -7,11 +7,14 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
+import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TerminalChange
 import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
 import io.github.wilsonwan.whaleshark.protocol.TerminalState
+import io.github.wilsonwan.whaleshark.protocol.TerminalText
 import io.github.wilsonwan.whaleshark.protocol.readTerminalChange
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import kotlinx.coroutines.CoroutineStart
@@ -44,6 +47,10 @@ internal class SessionTerminals(
         private set
 
     var starting by mutableStateOf(false)
+        private set
+
+    /** Whether the lines of a terminal can be read, now or once the connection is back. */
+    var readable by mutableStateOf(false)
         private set
 
     /** Why there is no list, or no new terminal. */
@@ -94,6 +101,7 @@ internal class SessionTerminals(
         notice = null
         closing = null
         if (connection == null) return
+        readable = TERMINAL_READ in connection.features
         following =
             machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 machine.link.events.collect { if (source === connection) heard(it) }
@@ -217,6 +225,12 @@ internal class SessionTerminals(
                 }
             }
         }
+    }
+
+    /** What terminal [record] shows, as text. */
+    suspend fun read(record: TerminalRecord): SessionResult<TerminalText> {
+        val connection = source ?: return Failure("Not connected.")
+        return calls.read(connection, session, record.id)
     }
 
     /** Asks first when the terminal still runs. */

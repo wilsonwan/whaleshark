@@ -1,6 +1,6 @@
 import { globSync, readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
-import { jobsForPaths, mergedJobFlags } from "./change-jobs.ts";
+import { eventOf, jobsForPaths, mergedJobFlags } from "./change-jobs.ts";
 import { load } from "./repository-yaml.ts";
 import { changedPaths } from "./changed-paths.ts";
 
@@ -145,6 +145,8 @@ test.each([
   "apps/desktop/src/update/signature.ts",
   "apps/desktop/src/update/signed-list.ts",
   "apps/server/src/phones/authorized-keys-cases.json",
+  "apps/web/package.json",
+  "apps/web/src/new-session/pi.svg",
   "apps/web/src/schedules/sentence-examples.json",
   "apps/web/src/schedules/template-list.ts",
   ".node-version",
@@ -254,8 +256,10 @@ test("gate depends on every job, including Windows, without separate lint or bun
   expect(jobs).toContain("bundle-arm64");
 });
 
+const push = { pullRequest: false };
+
 test("merged job flags cover lint alone, build with lint, bundle alone and package with bundle", () => {
-  expect(mergedJobFlags(none)).toMatchObject({
+  expect(mergedJobFlags(none, push)).toMatchObject({
     build_job: false,
     lint: false,
     build: false,
@@ -264,39 +268,84 @@ test("merged job flags cover lint alone, build with lint, bundle alone and packa
     bundle: false,
     bundle_only: false,
   });
-  expect(mergedJobFlags({ ...none, lint: true })).toMatchObject({
+  expect(mergedJobFlags({ ...none, lint: true }, push)).toMatchObject({
     build_job: true,
     lint: true,
     build: false,
   });
-  expect(mergedJobFlags({ ...none, build: true })).toMatchObject({
+  expect(mergedJobFlags({ ...none, build: true }, push)).toMatchObject({
     build_job: true,
     lint: false,
     build: true,
   });
-  expect(mergedJobFlags({ ...none, lint: true, build: true })).toMatchObject({
+  expect(mergedJobFlags({ ...none, lint: true, build: true }, push)).toMatchObject({
     build_job: true,
     lint: true,
     build: true,
   });
-  expect(mergedJobFlags({ ...none, bundle: true })).toMatchObject({
+  expect(mergedJobFlags({ ...none, bundle: true }, push)).toMatchObject({
     package_job: true,
     package: false,
     bundle: true,
     bundle_only: true,
   });
-  expect(mergedJobFlags({ ...none, package: true, bundle: true })).toMatchObject({
+  expect(mergedJobFlags({ ...none, package: true, bundle: true }, push)).toMatchObject({
     package_job: true,
     package: true,
     bundle: true,
     bundle_only: false,
   });
-  expect(mergedJobFlags({ ...none, package: true })).toMatchObject({
+  expect(mergedJobFlags({ ...none, package: true }, push)).toMatchObject({
     package_job: true,
     package: true,
     bundle: false,
     bundle_only: false,
   });
+});
+
+const conditions = load(readFileSync(".github/workflows/check.yml", "utf8")) as {
+  jobs: Record<string, { if?: string }>;
+};
+
+/** Works out the `if` of a job of `check.yml`, which may only compare the event and the outputs of `changes`. */
+function starts(job: string, event: string, outputs: Readonly<Record<string, boolean>>) {
+  return conditions.jobs[job]!.if!.split(" && ").every((part) => {
+    const [, name, value] = /^(\S+) == '(\w+)'$/.exec(part)!;
+    if (name === "github.event_name") return event === value;
+    const output = name!.replace("needs.changes.outputs.", "");
+    expect(outputs, part).toHaveProperty(output);
+    return String(outputs[output]) === value;
+  });
+}
+
+test.each(
+  ["pull_request", "push"].flatMap((event) =>
+    [true, false].flatMap((android) =>
+      [true, false].map((release) => ({ event, android, release })),
+    ),
+  ),
+)(
+  "the phone app's release is built or rehearsed: $event, phone $android, release $release",
+  ({ event, android, release }) => {
+    const outputs = mergedJobFlags(
+      { ...none, android, release },
+      { pullRequest: event === "pull_request" },
+    );
+    const rehearsed = starts("release-dry-run", event, outputs);
+    expect(rehearsed).toBe(event === "pull_request" && release);
+    expect(starts("android-release", event, outputs)).toBe(android && !rehearsed);
+  },
+);
+
+test.each([
+  { event: "pull_request", path: "apps/android/version.txt", built: false },
+  { event: "pull_request", path: "scripts/android-ci.ts", built: true },
+  { event: "push", path: "apps/android/version.txt", built: true },
+])("a $event that changes $path builds the release by itself: $built", ({ event, path, built }) => {
+  expect(jobsForPaths([path]).android).toBe(true);
+  expect(
+    mergedJobFlags(jobsForPaths([path]), eventOf({ GITHUB_EVENT_NAME: event })).android_release,
+  ).toBe(built);
 });
 
 test("changing only the test shard script or duration table runs the tests", () => {
@@ -388,7 +437,7 @@ test("build runs lint first, package runs bundle check, and each cache key saves
 test("Windows uses the path decision and the read-only pull request workflow", () => {
   const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
   expect(workflow.split("concurrency:")[0]).toBe(
-    "name: check\non:\n  pull_request:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n",
+    "name: check\non:\n  pull_request:\n    branches: [main]\n  push:\n    branches: [main]\npermissions:\n  contents: read\n",
   );
   expect(workflow.match(/^\s*permissions:/gm)).toHaveLength(1);
   expect(workflow).toContain("      windows: ${{ steps.paths.outputs.windows }}");
@@ -437,11 +486,12 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
   expect(names("check")).toEqual({
     changes: "Find what changed",
     links: "Links in the guide",
-    "test-server-1": "Tests: server 1 of 3",
-    "test-server-2": "Tests: server 2 of 3",
-    "test-server-3": "Tests: server 3 of 3",
-    "test-web": "Tests: web",
-    "test-rest": "Tests: desktop, scripts and packages",
+    "test-1": "Tests: 1 of 6",
+    "test-2": "Tests: 2 of 6",
+    "test-3": "Tests: 3 of 6",
+    "test-4": "Tests: 4 of 6",
+    "test-5": "Tests: 5 of 6",
+    "test-6": "Tests: 6 of 6",
     windows: "Tests: Windows",
     "wsl-servers": "Servers for WSL",
     wsl: "Server in WSL",
@@ -449,8 +499,9 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     "package-windows": "Windows installer",
     package: "Linux app and server",
     "bundle-arm64": "Server for ARM",
-    "android-tests-1": "Android: app tests 1 of 2",
-    "android-tests-2": "Android: app tests 2 of 2",
+    "android-tests-1": "Android: app tests 1 of 3",
+    "android-tests-2": "Android: app tests 2 of 3",
+    "android-tests-3": "Android: app tests 3 of 3",
     "android-lint": "Android: lint and debug app",
     "android-release": "Android: release build",
     "release-dry-run": "Release rehearsal: stable",

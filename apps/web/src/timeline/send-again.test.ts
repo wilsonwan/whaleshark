@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import { failed, type SessionSource } from "../sessions";
 import type { TimelineItem } from "./model";
-import { sendAgain } from "./send-again";
+import { goOnText, sendAgain } from "./send-again";
 
 const session = { id: "s", archivedAt: null, project: "p1" };
 const picture = { id: "p", kind: "image", name: "a.png", size: 4 } as const;
@@ -13,7 +13,7 @@ const items = (...list: object[]) => list as unknown as TimelineItem[];
 
 test("the last message goes again with its text and attachments", async () => {
   const send = vi.fn<SessionSource["send"]>(async () => ({ ok: true, value: undefined }));
-  const again = sendAgain({ send }, session, items(message, signedOut));
+  const again = sendAgain({ send, goOn: vi.fn() }, session, items(message, signedOut), false);
   expect(again?.end).toBe("e");
   expect(await again?.send()).toBeNull();
   expect(send.mock.calls).toEqual([["s", "Look", "start", ["p"], true]]);
@@ -22,11 +22,63 @@ test("the last message goes again with its text and attachments", async () => {
 });
 
 test.each([
-  ["another failure", session, items(message, end)],
+  ["a stopped turn", session, items(message, { ...end, outcome: "stopped", error: undefined })],
   ["a message after it", session, items(message, signedOut, message)],
   ["an archived session", { id: "s", archivedAt: 5, project: "p1" }, items(message, signedOut)],
   ["no message in what is shown", session, items(signedOut)],
+  [
+    "a turn that the agent began itself",
+    session,
+    items(
+      message,
+      { ...base, id: "n", kind: "notice", text: "Ended", startsTurn: true },
+      signedOut,
+    ),
+  ],
   ["nothing", session, []],
 ])("nothing goes again with %s", (_, of, list) => {
-  expect(sendAgain({ send: vi.fn() }, of, list)).toBeNull();
+  expect(sendAgain({ send: vi.fn(), goOn: vi.fn() }, of, list, true)).toBeNull();
+});
+
+const done = { ok: true, value: undefined } as const;
+const reply = { ...base, id: "a", kind: "agent", text: "I start" };
+const notice = { ...base, id: "n", kind: "notice", text: "The limit is reached." };
+
+test("a turn in which the agent worked is told to continue, also with a notice after its end", async () => {
+  const send = vi.fn<SessionSource["send"]>(async () => done);
+  const source = { send, goOn: vi.fn() };
+  const again = sendAgain(source, session, items(message, reply, end, notice), false);
+  expect(again).toMatchObject({ end: "e", scheduled: false });
+  expect(again).not.toHaveProperty("goOn");
+  await again?.send();
+  await sendAgain(source, session, items(message, end), false)?.send();
+  await sendAgain(source, session, items(message, reply, end, message, end), false)?.send();
+  await sendAgain(source, session, items(reply, end), false)?.send();
+  const whole = ["s", "Look", "start", ["p"], true];
+  const further = ["s", goOnText, "start"];
+  expect(send.mock.calls).toEqual([further, whole, whole, further]);
+});
+
+const woken = { ...notice, id: "w", startsTurn: true as const };
+
+test("a turn that the agent began itself is told to continue, not given an older message", async () => {
+  const send = vi.fn<SessionSource["send"]>(async () => done);
+  const source = { send, goOn: vi.fn() };
+  await sendAgain(source, session, items(message, reply, woken, end), false)?.send();
+  expect(send).toHaveBeenCalledExactlyOnceWith("s", goOnText, "start");
+  expect(sendAgain(source, session, items(message, end, woken), false)).toBeNull();
+});
+
+test("going on after the limit is asked for and taken back", async () => {
+  const goOn = vi.fn<SessionSource["goOn"]>(async () => done);
+  const waiting = { ...session, limitWait: { resetsAt: 5, action: "continue" as const } };
+  const again = sendAgain({ send: vi.fn(), goOn }, waiting, items(message, end), true);
+  expect(again?.scheduled).toBe(true);
+  expect(await again?.goOn?.(true)).toBeNull();
+  goOn.mockResolvedValue(failed("It moved on", "conflict"));
+  expect(await again?.goOn?.(false)).toBe("It moved on");
+  expect(goOn.mock.calls).toEqual([
+    ["s", true],
+    ["s", false],
+  ]);
 });

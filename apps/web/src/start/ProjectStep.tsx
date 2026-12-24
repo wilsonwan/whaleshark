@@ -1,4 +1,4 @@
-import { Check, FolderOpen, FolderPlus, GitBranch } from "lucide-react";
+import { Check, FolderOpen, FolderPlus } from "lucide-react";
 import { CloneNotices, useOffersNewFolder, useStartsWithNewFolder } from "../projects";
 import type { Project } from "../sessions";
 import { openAddProject } from "../shell";
@@ -31,7 +31,7 @@ export function ProjectStep({
     <Button
       icon={<FolderPlus />}
       variant={startsNew ? "primary" : undefined}
-      onClick={() => openAddProject("start", machine, "new")}
+      onClick={() => openAddProject("start", machine, { newFolder: true })}
     >
       Make a new folder
     </Button>
@@ -66,11 +66,8 @@ export function ProjectStep({
       )}
       <div className="flex flex-wrap gap-2">
         {startsNew && newFolder}
-        <Button icon={<FolderOpen />} onClick={() => openAddProject("start", machine, "existing")}>
-          Another folder
-        </Button>
-        <Button icon={<GitBranch />} onClick={() => openAddProject("start", machine, "github")}>
-          From GitHub
+        <Button icon={<FolderOpen />} onClick={() => openAddProject("start", machine)}>
+          Another folder or repository
         </Button>
         {offersNew && !startsNew && newFolder}
       </div>

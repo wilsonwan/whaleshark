@@ -1,5 +1,6 @@
 import {
   buildSignedApk,
+  checkDebugBuilds,
   checkSigning,
   cleanSigningFiles,
   packageApk,
@@ -23,6 +24,9 @@ try {
       break;
     case "package":
       await packageApk(env);
+      break;
+    case "debug":
+      checkDebugBuilds(env);
       break;
     case "check":
       await checkSigning(env);

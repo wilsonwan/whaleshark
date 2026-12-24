@@ -1,10 +1,12 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
@@ -84,6 +86,7 @@ internal fun Selectable(modifier: Modifier = Modifier, content: @Composable () -
 private fun SelectionBar(words: Rect, selection: SelectionState) {
     val context = LocalContext.current
     val ask = LocalAsk.current
+    val aside = LocalSideChat.current?.ask
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     fun take(use: (String) -> Unit) {
         val text = selection.selectedTexts.joinToString("\n") { it.text }.trim('\n')
@@ -97,7 +100,7 @@ private fun SelectionBar(words: Rect, selection: SelectionState) {
             LocalLookColors.current.raised,
             shadowElevation = 6.dp,
         ) {
-            Row(Modifier.padding(horizontal = 8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
                 BarAction(LineIcons.copy, "Copy", "copy-selection") {
                     take { context.copyText(it) }
                 }
@@ -109,6 +112,15 @@ private fun SelectionBar(words: Rect, selection: SelectionState) {
                         MaterialTheme.colorScheme.primary,
                     ) {
                         take(ask)
+                    }
+                if (aside != null)
+                    BarAction(
+                        LineIcons.messagesSquare,
+                        "Side chat",
+                        "ask-aside",
+                        MaterialTheme.colorScheme.primary,
+                    ) {
+                        take(aside)
                     }
             }
         }

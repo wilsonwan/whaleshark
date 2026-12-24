@@ -95,20 +95,21 @@ internal fun SearchChips(
                 change(HomeFilter(source.id))
             }
         }
-    for (source in sources) {
-        if (filter.connection != null && filter.connection != source.id) continue
-        for (project in source.directory.projectList(null).projects) {
-            val own = ProjectFilter(source.id, project.id ?: continue)
-            key(own) {
-                HeaderChip(
-                    project.name,
-                    "project-${project.id}",
-                    filter.project == own,
-                    label = if (several) "${project.name}, on ${source.name}" else project.name,
-                ) {
-                    change(filter.copy(project = own))
-                }
-            }
+    val about = sources.filter { filter.connection == null || filter.connection == it.id }
+    val projects =
+        remember(about.map { it.id to it.directory }) {
+            joinProjects(about.map { it.id to it.directory })
+        }
+    for (project in projects) key(project.id) {
+        val own = ProjectFilter(project.places.associate { it.machine to it.project.id })
+        val computers = about.filter { it.id in own.places }.joinToString { it.name }
+        HeaderChip(
+            project.name,
+            "project-${project.places.first().project.id}",
+            filter.project == own,
+            label = if (several) "${project.name}, on $computers" else project.name,
+        ) {
+            change(filter.copy(project = own))
         }
     }
 }

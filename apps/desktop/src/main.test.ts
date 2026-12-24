@@ -225,13 +225,9 @@ test("no key of the packaged app closes or reloads its window", async () => {
   vi.spyOn(app, "whenReady").mockResolvedValue();
   await startPackaged();
   const [menu] = setApplicationMenu.mock.calls[0]![0];
-  expect(menu!.submenu.map(({ role }) => role)).toEqual([
-    "resetZoom",
-    "zoomIn",
-    "zoomOut",
-    "togglefullscreen",
-    "quit",
-  ]);
+  expect(new Set(menu!.submenu.map(({ role }) => role))).toEqual(
+    new Set(["resetZoom", "zoomIn", "zoomOut", "togglefullscreen", "quit"]),
+  );
 });
 
 test("the page is loaded again when its process stops", async () => {

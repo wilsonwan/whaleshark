@@ -6,6 +6,7 @@ export {
   canSwitch,
   closeTerminal,
   newTerminal,
+  openTerminals,
   switchTerminal,
   terminalFocus,
   TerminalProvider,

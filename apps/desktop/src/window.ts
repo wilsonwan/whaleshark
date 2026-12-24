@@ -1,4 +1,10 @@
-import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from "electron";
+import type {
+  BrowserWindow,
+  BrowserWindowConstructorOptions,
+  Display,
+  Rectangle,
+  WebContents,
+} from "electron";
 import { backgroundSwitch } from "./background";
 import { startupSwitch, type Startup } from "./server-channels";
 
@@ -56,6 +62,21 @@ export function restoreState(
   if (state === "minimised") window.minimize();
 }
 
+/** The parts of the screens where windows go. Without a screen, Electron tells of one of 0 by 0. */
+export function workAreas(displays: readonly Pick<Display, "workArea">[]): Rectangle[] {
+  return displays
+    .map((display) => display.workArea)
+    .filter(({ width, height }) => width > 0 && height > 0);
+}
+
+/** Without a screen, Electron opens a window at its minimum size, whatever size it is given. */
+export function sizeWithoutScreen(
+  window: Pick<BrowserWindow, "setSize">,
+  { width, height }: Pick<Rectangle, "width" | "height"> = defaultSize,
+) {
+  window.setSize(width, height);
+}
+
 /**
   Without bounds it opens at its default size, or at the size of the screen's work area when that
   is smaller.
@@ -63,15 +84,15 @@ export function restoreState(
 export function windowOptions(
   preload: string,
   smoke: boolean,
-  workArea: { width: number; height: number },
+  workArea: { width: number; height: number } | undefined,
   startup?: Startup,
   icon?: string,
   hidden = false,
   bounds?: Pick<BrowserWindowConstructorOptions, "x" | "y" | "width" | "height">,
 ): BrowserWindowConstructorOptions {
   return {
-    width: Math.min(defaultSize.width, workArea.width),
-    height: Math.min(defaultSize.height, workArea.height),
+    width: Math.min(defaultSize.width, workArea?.width ?? defaultSize.width),
+    height: Math.min(defaultSize.height, workArea?.height ?? defaultSize.height),
     ...bounds,
     minWidth: minimumSize.width,
     minHeight: minimumSize.height,

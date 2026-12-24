@@ -521,7 +521,12 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     streaming: z.boolean(),
   }),
   z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
-  z.object({ kind: z.literal("notice"), text: boundedText(maxNoticeLength) }),
+  z.object({
+    kind: z.literal("notice"),
+    text: boundedText(maxNoticeLength),
+    /** Present when a turn that the agent began by itself starts here, as at a user message. */
+    startsTurn: z.literal(true).optional(),
+  }),
   pageItemSchema,
   z.object({
     kind: z.literal("agent-switch"),
@@ -560,10 +565,13 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       signedOut: z.object({ words: z.string().nullable() }).optional(),
       /** The turn failed because the agent does not run in a project that is not trusted. */
       untrusted: z.literal(true).optional(),
+      /** Why the turn failed, in one plain sentence. Absent when the server cannot tell from `error`. */
+      why: z.string().optional(),
     })
     .refine((end) => end.limit === undefined || end.outcome === "failed")
     .refine((end) => end.signedOut === undefined || end.outcome === "failed")
     .refine((end) => end.untrusted === undefined || end.outcome === "failed")
+    .refine((end) => end.why === undefined || end.outcome === "failed")
     .refine((end) => (end.outcome === "failed") === (end.error !== undefined), {
       path: ["error"],
       message: "expected an error on a failed turn end, and only on one",

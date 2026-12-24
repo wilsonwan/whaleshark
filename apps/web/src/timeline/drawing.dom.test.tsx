@@ -5,14 +5,14 @@ import { agentWith, createAgentSource } from "../test/agents";
 import { session } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";
 import { useDisclosure } from "./Disclosure";
-import { messageTime } from "./time";
+import { ReplyText } from "../pictures";
 import { Timeline } from "./Timeline";
 import { WorkLine } from "./WorkLine";
 
 // The setup file has loaded these modules, and a module that is loaded is not mocked.
 vi.hoisted(() => vi.resetModules());
 vi.mock("./Disclosure", { spy: true });
-vi.mock("./time", { spy: true });
+vi.mock("../pictures", { spy: true });
 vi.mock("./WorkLine", { spy: true });
 
 const turns = 12;
@@ -52,7 +52,7 @@ test("a reply that grows draws its own row and no other row of the conversation"
   );
   await screen.findByText("One");
   expect(screen.getAllByText("1 file changed")).toHaveLength(turns - 1);
-  const messagesDrawn = vi.mocked(messageTime);
+  const messagesDrawn = vi.mocked(ReplyText);
   messagesDrawn.mockClear();
   vi.mocked(WorkLine).mockClear();
   vi.mocked(useDisclosure).mockClear();

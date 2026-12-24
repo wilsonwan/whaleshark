@@ -177,6 +177,11 @@ export const worktreeFolderSchema = bytesBetween(1, maxPathLength)
   .refine((path) => path.startsWith("/"), "expected an absolute path")
   .refine((path) => !controlCharacter.test(path), "expected no control character");
 
+/** The folder for new projects: an absolute path, or one below `~/` in the server's home folder. */
+export const projectsFolderSchema = bytesBetween(1, maxPathLength)
+  .refine((path) => /^(?:\/|~\/[^/])/.test(path), "expected an absolute path or one below ~/")
+  .refine((path) => !controlCharacter.test(path), "expected no control character");
+
 export const branchPrefixSchema = z
   .string()
   .refine(isBranchPrefix, "expected at most 50 bytes that form a valid branch name with a slug");

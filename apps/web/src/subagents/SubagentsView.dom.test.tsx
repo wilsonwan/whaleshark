@@ -68,7 +68,7 @@ test("the session menu offers the subagents, running ones first, each stopped af
     ]),
   );
 
-  await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Show subagents" }));
+  await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Subagents" }));
   expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
   const view = await screen.findByRole("region", { name: "Subagents" });
   await within(view).findByText("Reviewer");
@@ -149,4 +149,21 @@ test("the summary names the subagents that wait, run and are done, those the con
   ).toBe("true");
   await user.click(screen.getByRole("button", { name: "Tester, Needs you: Approval" }));
   expect(currentView(getHistory())).toEqual({ kind: "session", id: "c" });
+});
+
+test("the summary gives no number of further subagents while part of the conversation was not searched", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("a")],
+    timelines: {
+      a: Array.from({ length: 160 }, (_, index): ItemDraft => {
+        if (index < 5 || index >= 155) return { ...finished, id: `t${index}` };
+        return { id: `u${index}`, kind: "user", text: "Go on", time: T0 };
+      }),
+    },
+  });
+  renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  await waitFor(() => expect(listed().at(-1)).toBe("More"));
+  await waitFor(() => expect(listed().at(-1)).toBe("7 more"), { timeout: 3000 });
 });

@@ -222,6 +222,7 @@ function cutStrings(content: ItemContent): ItemContent {
         : {
             ...content,
             error: cutString(content.error),
+            ...(content.why && { why: cutString(content.why) }),
             ...(content.signedOut?.words && {
               signedOut: { words: cutString(content.signedOut.words) },
             }),
@@ -432,6 +433,7 @@ function shrinkable(copy: ItemContent): { holder: Record<string, unknown>; key: 
     consider(copy, "model");
   } else if (copy.kind === "turn-end") {
     consider(copy, "error");
+    consider(copy, "why");
     if (copy.signedOut) consider(copy.signedOut, "words");
   } else if (copy.kind === "tool") {
     for (const key of ["command", "path", "query", "url", "name", "summary", "input"]) {

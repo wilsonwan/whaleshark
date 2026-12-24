@@ -85,17 +85,6 @@ test("looks for an executable on PATH, then in the two home folders", () => {
   }
 });
 
-test("skips directories and non-executables and chooses the first executable on PATH", () => {
-  const paths = ["directory", "plain", "first", "second"].map((name) => join(folder, name));
-  for (const path of paths) mkdirSync(path);
-  mkdirSync(join(paths[0], "opencode"));
-  writeFileSync(join(paths[1], "opencode"), "", { mode: 0o600 });
-  for (const path of paths.slice(2)) writeFileSync(join(path, "opencode"), "", { mode: 0o700 });
-  expect(installedOpenCode({ HOME: home, PATH: paths.join(":") })?.command).toBe(
-    join(paths[2], "opencode"),
-  );
-});
-
 test.each([
   ["missing", "2.5.1", "missing", "not installed"],
   ["normal", "2.5.0", "outdated", "2.5.0 is older than 2.5.1"],

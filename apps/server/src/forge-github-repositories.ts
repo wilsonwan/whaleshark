@@ -70,6 +70,18 @@ export class GitHubRepositories {
     this.#pages.clear();
   }
 
+  async read(
+    { owner, name }: ParsedParams<"forge.repository">,
+    request: ForgeRequest,
+  ): Promise<Result<"forge.repository">> {
+    const path = `repos/${owner}/${name}`;
+    const repository = await this.#runner.api(request, "readRepository", path, (json) =>
+      repositoryOf(json, request.scrub),
+    );
+    if (!repository) throw unreadable();
+    return { repository };
+  }
+
   async list(
     { query, cursor, refresh }: ParsedParams<"forge.repositories">,
     request: ForgeRequest,

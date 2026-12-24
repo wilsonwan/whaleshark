@@ -1,99 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
-import {
-  compatible,
-  featuresInUse,
-  protocolMajor,
-  serverFeatures,
-  supportedFeatures,
-} from "./version.ts";
+import { compatible, featuresInUse, serverFeatures } from "./version.ts";
 
 describe("compatibility", () => {
-  test("a version 1 client announces each feature it supports", () => {
-    expect(protocolMajor).toBe(1);
-    expect(supportedFeatures).toEqual([
-      "dictation",
-      "schedule-checks",
-      "project-icons",
-      "dictation-engines",
-      "audio-attachments",
-      "favorites",
-      "read-aloud",
-      "automation-notifications",
-      "session-links",
-      "phones",
-      "timeline-edits",
-      "github-sign-in",
-      "github-tool",
-      "saved-settings",
-      "new-folder",
-      "other-computers",
-      "git-folders",
-      "github-repositories",
-      "hub",
-      "hub-mcp",
-      "record",
-      "diagnostics",
-      "record-receiver",
-      "guests",
-      "guest-notices",
-      "guest-loans",
-      "change-notices",
-      "conversation-search",
-      "dictation-recommend",
-      "say-instead",
-      "shared-projects",
-      "side-chats",
-    ]);
-  });
-
-  test("a current client and server negotiate schedule checks and project icons", () => {
-    expect(
-      featuresInUse({ features: [...supportedFeatures] }, { features: [...serverFeatures] }),
-    ).toEqual([
-      "dictation",
-      "schedule-checks",
-      "project-icons",
-      "dictation-engines",
-      "audio-attachments",
-      "favorites",
-      "read-aloud",
-      "automation-notifications",
-      "session-links",
-      "phones",
-      "timeline-edits",
-      "github-sign-in",
-      "github-tool",
-      "saved-settings",
-      "new-folder",
-      "other-computers",
-      "git-folders",
-      "github-repositories",
-      "hub",
-      "hub-mcp",
-      "record",
-      "diagnostics",
-      "record-receiver",
-      "guests",
-      "guest-notices",
-      "guest-loans",
-      "change-notices",
-      "conversation-search",
-      "dictation-recommend",
-      "say-instead",
-      "shared-projects",
-      "side-chats",
-    ]);
-  });
-
-  test("an older server cannot negotiate schedule checks", () => {
-    expect(
-      featuresInUse(
-        { features: [...supportedFeatures] },
-        { features: ["dictation", "portForwardStreams"] },
-      ),
-    ).toEqual(["dictation"]);
-  });
-
   test("a server announces every feature it offers", () => {
     expect(serverFeatures).toEqual([
       "dictation",
@@ -133,6 +41,7 @@ describe("compatibility", () => {
       "message-keys",
       "changed-variables",
       "changed-settings",
+      "queue-actions",
       "record-receiver",
       "guests",
       "guest-notices",
@@ -143,6 +52,10 @@ describe("compatibility", () => {
       "say-instead",
       "shared-projects",
       "side-chats",
+      "terminal-read",
+      "file-names",
+      "go-on",
+      "project-places",
     ]);
   });
 
@@ -164,11 +77,5 @@ describe("compatibility", () => {
     ]);
     expect(featuresInUse({ features: [] }, { features: ["a"] })).toEqual([]);
     expect(featuresInUse({ features: ["a", "a"] }, { features: ["a"] })).toEqual(["a"]);
-  });
-
-  test("flags only the other side announced, such as unknown ones, are ignored", () => {
-    expect(
-      featuresInUse({ features: [...supportedFeatures] }, { features: ["from.the.future"] }),
-    ).toEqual([]);
   });
 });

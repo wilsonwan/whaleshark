@@ -5,8 +5,9 @@ export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";
 export { DictatedField } from "./DictatedField";
 export { ExcerptChips } from "./ExcerptChips";
-export { Draft, machineOf, sessionDraft, uploaded } from "./drafts";
+export { Draft, draftFor, keepWords, machineOf, sessionDraft, uploaded } from "./drafts";
 export { joinExcerpts, withExcerpts, type Excerpt } from "./excerpts";
+export { useAsk } from "./ask";
 export { composerOf, focusComposer } from "./focus";
 export { composerColumn } from "./MessageField";
 export { DictationControls } from "./DictationControls";
@@ -16,3 +17,14 @@ export { askInSideChat, sideChatDraft } from "./side-chat";
 export { stopRecording } from "./recording";
 export { Suggestion } from "./Suggestion";
 export { worktreeBlock } from "./worktree-block";
+export { tooLong } from "./length";
+export {
+  arrivedAs,
+  fullText,
+  keepTried,
+  resetUnsent,
+  sendUnsent,
+  type Shown,
+  useUnsent,
+} from "./unsent";
+export { WaitingForConnection } from "./WaitingForConnection";

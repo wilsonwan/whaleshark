@@ -1,11 +1,16 @@
 import type { Entity, Notification, SessionEntity } from "@whaleshark/protocol";
 
-/** A new notification replaces the standing one. "end" removes it and undefined leaves it alone. */
+/**
+  A new notification replaces the standing one. "end" removes it and undefined leaves it alone. With
+  `own`, the agent began the last turn by itself: its end wakes nobody who has not yet seen that an
+  earlier turn finished.
+*/
 export function notificationFor(
   previous: SessionEntity | undefined,
   current: SessionEntity,
   now: number,
-  standing?: Pick<Notification, "request">,
+  standing?: Pick<Notification, "request" | "cause">,
+  own = false,
 ) {
   const before = previous?.data;
   const { state, unread, archivedAt, request, snoozedUntil } = current.data;
@@ -27,6 +32,7 @@ export function notificationFor(
       current.data.parent == null &&
       (before.state === "working" || before.state === "needs-you")
     ) {
+      if (state === "done" && own && standing?.cause === "finished") return;
       if (state === "done") return { cause: "finished", request: null } as const;
       if (state === "error") return { cause: "failed", request: null } as const;
     }

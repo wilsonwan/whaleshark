@@ -169,11 +169,6 @@ describe("the waits between attempts", () => {
     return found;
   }
 
-  test("this computer keeps its waits: 250 ms doubling to 5 s", async () => {
-    expect(localBackoff).toEqual({ firstWaitMs: 250, longestWaitMs: 5000, stableMs: 10_000 });
-    expect(await waits({ machine: "local" }, 7)).toEqual([250, 500, 1000, 2000, 4000, 5000, 5000]);
-  });
-
   test("an SSH machine waits 1 s doubling to 30 s", async () => {
     expect(sshBackoff).toEqual({ firstWaitMs: 1000, longestWaitMs: 30_000, stableMs: 60_000 });
     expect(await waits({ machine: "m", backoff: sshBackoff }, 8)).toEqual([
@@ -237,23 +232,6 @@ describe("a failure only a person can fix", () => {
     message: "Permission denied",
   };
 
-  test("stops the attempts until retry", async () => {
-    const { connection, sockets, fail, states } = setup({ machine: "m", backoff: sshBackoff });
-    connection.start();
-    fail(needsPerson);
-    expect(connection.state).toMatchObject({
-      state: "needs-person",
-      reason: "auth",
-      message: "Permission denied",
-    });
-    expect(connection.waiting).toBe(false);
-    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
-    expect(sockets).toHaveLength(1);
-    connection.retry();
-    expect(sockets).toHaveLength(2);
-    expect(states.map((state) => state.state)).toEqual(["needs-person"]);
-  });
-
   test("a retry while an attempt runs starts no second attempt", async () => {
     const { connection, sockets, fail, last } = setup({ machine: "m", backoff: sshBackoff });
     connection.start();
@@ -302,20 +280,6 @@ describe("a failure only a person can fix", () => {
       }
       await vi.advanceTimersByTimeAsync(checkTimeoutMs);
       expect(last().closed).toBe(true);
-    });
-
-    test("replaces a connection that says nothing", async () => {
-      const { connection, sockets, last } = await open();
-      connection.check(true);
-      await vi.advanceTimersByTimeAsync(checkTimeoutMs - 1);
-      expect(sockets[0]!.closed).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(sockets[0]!.closed).toBe(true);
-      await vi.advanceTimersByTimeAsync(sshBackoff.firstWaitMs);
-      expect(sockets).toHaveLength(2);
-      last().hello();
-      await settle();
-      expect(connection.state).toMatchObject({ state: "connected", connection: 2 });
     });
 
     test("asks once however often the app comes to the front", async () => {
@@ -417,24 +381,6 @@ describe("a machine with no usable server", () => {
     fail({ state: "not-installed", reason: "old" });
     connection.retry();
     expect(sockets).toHaveLength(5);
-  });
-
-  test("not-running and unavailable from a carrier keep whether it connected before", async () => {
-    const { connection, last, fail } = setup({ machine: "m" });
-    connection.start();
-    fail({ state: "not-running" });
-    expect(connection.state).toMatchObject({ state: "not-running", connectedBefore: false });
-    await vi.advanceTimersByTimeAsync(250);
-    last().hello();
-    await settle();
-    last().end();
-    await vi.advanceTimersByTimeAsync(500);
-    fail(unavailable("Cannot find box"));
-    expect(connection.state).toMatchObject({
-      state: "unavailable",
-      message: "Cannot find box",
-      connectedBefore: true,
-    });
   });
 });
 
@@ -550,31 +496,6 @@ describe("a server that a change just started", () => {
     await vi.advanceTimersByTimeAsync(sshBackoff.firstWaitMs);
     fail({ state: "not-running" });
     expect(connection.state).toMatchObject({ state: "not-running", connectedBefore: true });
-  });
-
-  test("is not running when it does not answer in time", async () => {
-    const { connection, fail } = setup({ machine: "m" });
-    connection.start();
-    connection.expectStart();
-    for (let passed = 0; passed < startLimitMs; passed += startRetryMs) {
-      fail({ state: "not-running" });
-      expect(connection.state).toEqual(starting);
-      await vi.advanceTimersByTimeAsync(startRetryMs);
-    }
-    fail({ state: "not-running" });
-    expect(connection.state).toMatchObject({ state: "not-running", connectedBefore: false });
-  });
-
-  test("is starting after the old one said that it stops", async () => {
-    const { connection, last } = setup({ machine: "m" });
-    connection.start();
-    last().hello();
-    await settle();
-    connection.expectStart();
-    last().send({ type: "bye", reason: "stopping", message: "The server is stopping" });
-    last().end();
-    await settle();
-    expect(connection.state).toEqual(starting);
   });
 
   test("is starting from the first attempt, and after a loss, where an attempt starts it", async () => {

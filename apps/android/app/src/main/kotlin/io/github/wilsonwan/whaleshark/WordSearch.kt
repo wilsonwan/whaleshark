@@ -200,7 +200,7 @@ private val Entity.archived
 private fun HomeSource.row(found: Entity, filter: HomeFilter): HomeRow? {
     val entity = directory.session(found.id) ?: found.takeIf { it.archived } ?: return null
     val row = directory.sessionRow(entity) ?: return null
-    val project = filter.project?.project
+    val project = filter.project?.places?.get(id)
     return HomeRow(id, row).takeIf {
         filter.shows(this) && (project == null || row.session.project == project)
     }

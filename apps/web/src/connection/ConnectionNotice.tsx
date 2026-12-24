@@ -97,7 +97,14 @@ function Notice({ title, children }: { title: string; children?: ReactNode }) {
   );
 }
 
-export function ConnectionNotice({ hasData }: { hasData: boolean }) {
+export function ConnectionNotice({
+  hasData,
+  otherwise = null,
+}: {
+  hasData: boolean;
+  /** Stands in while there is nothing to tell or to do about the connection. */
+  otherwise?: ReactNode;
+}) {
   const status = useConnection();
   const machine = useNoticeMachine(status.source === "server" ? status.state : undefined);
   const local = inSentence(useMachineName(localMachine));
@@ -130,7 +137,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
     row?.result?.message ||
     (row?.info?.current && row.info.system && row.info.system.linger !== "yes")
   );
-  if (!text && !result && !show) return null;
+  if (!text && !result && !show) return otherwise;
   const localRetry = text && machine.local && state.state !== "connected";
   return (
     <Notice
