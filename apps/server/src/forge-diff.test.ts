@@ -1,6 +1,6 @@
-import { encodeMessage, type ForgeChangedFile } from "@whaleshark/protocol";
+import { encodeMessage, methods, type ForgeChangedFile } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { fileDiff } from "./forge-diff.ts";
+import { fileDiff, fitDiff } from "./forge-diff.ts";
 
 const file: ForgeChangedFile = {
   path: "a",
@@ -123,6 +123,20 @@ test("patch limits include headers, prefixes and all UTF-8 bytes", () => {
     removed: 1,
     diff: { path: "a", change: "modified", binary: true, linesOmitted: 0 },
   });
+});
+
+test("a mapped result reaching four MiB of escaped JSON loses every hunk", () => {
+  const value = fileDiff(file, patch);
+  const line = value.diff.hunks![0]!.lines[0]!;
+  line.text = "🌊" + '"'.repeat(2_000_000);
+  line.text += "a".repeat(4 * 1024 * 1024 - 1 - bytes(value));
+  expect(bytes(value)).toBe(4 * 1024 * 1024 - 1);
+  expect(fitDiff(value).shown).toBe(true);
+  line.text += "x";
+  const result = fitDiff(value);
+  expect(result.shown).toBe("too-large");
+  expect(result.diff).not.toHaveProperty("hunks");
+  expect(methods["forge.fileDiff"].result.parse(result)).toMatchObject({ added: 1, removed: 1 });
 });
 
 test("unequal unchanged spans hide the entire patch", () => {
