@@ -74,6 +74,7 @@ describe("the dictation methods", () => {
         "shared-projects",
         "side-chats",
         "terminal-read",
+        "file-names",
       ],
     });
   });

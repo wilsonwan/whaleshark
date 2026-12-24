@@ -34,6 +34,8 @@ const missing = () => failed<never>("No such file or folder.", "not_found");
 export function sampleFolder(): SampleFolder {
   const files: SampleFolder = {
     "src/lib/net/connect.ts": { text: "export const connect = () => true;\n" },
+    "packages/ssh/src/tunnel.ts": { text: "export const tunnel = connect();\n" },
+    "packages/ssh/src/ports.ts": { text: "export const ports = [22];\n" },
     "temp.log": { text: "Build complete", ignored: true },
     guide: { link: { to: "file", target: "docs/guide.md" } },
     source: { link: { to: "folder", target: "src" } },
@@ -187,6 +189,15 @@ export function createMockFilesSource(files: SampleFolder = sampleFolder()): Fil
     async find(_session, query) {
       const paths = sampleMatches(query, sampleFilePaths(files));
       return ok({ paths: paths.slice(0, maxFindPaths), complete: true });
+    },
+    async locate(_session, names) {
+      const paths = sampleFilePaths(files);
+      return ok(
+        names.map((name) => {
+          const ends = paths.filter((path) => path === name || path.endsWith("/" + name));
+          return ends.includes(name) ? name : ends.length === 1 ? ends[0]! : null;
+        }),
+      );
     },
     async search(_session, query, { caseSensitive, regex }, path = "") {
       if (!validQuery(query) || (path && !validPath(path)))

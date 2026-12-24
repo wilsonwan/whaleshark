@@ -142,7 +142,7 @@ internal fun ConversationDetails(
     holder.SaveableStateProvider(id) {
         val row = directory.session(id)?.let(directory::sessionRow)
         CompositionLocalProvider(
-            LocalSessionFolder provides rememberSessionFolder(row, sessions, over)
+            LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over)
         ) {
             WithSideChat(id, row, sessions, connected) {
                 ConversationBody(
@@ -454,6 +454,7 @@ private fun ConversationBody(
 
 @Composable
 private fun rememberSessionFolder(
+    id: String,
     row: SessionRow?,
     sessions: MachineSessions?,
     openPage: ((String) -> Unit)?,
@@ -461,9 +462,10 @@ private fun rememberSessionFolder(
     val folder = folderOf(row, sessions)
     val toPage by rememberUpdatedState(openPage)
     val opensFiles = openPage != null
-    return remember(folder, sessions, opensFiles) {
+    return remember(folder, sessions, id, opensFiles) {
         SessionFolder(
             folder,
+            sessions?.namedFiles(id),
             if (sessions == null || !opensFiles) null
             else
                 { file ->

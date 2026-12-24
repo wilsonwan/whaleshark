@@ -453,6 +453,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
       new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log }),
     ),
     "files.find": noProjects,
+    "files.locate": noProjects,
     "forge.lineComment": noProjects,
     "forge.reply": noProjects,
     "forge.review": noProjects,

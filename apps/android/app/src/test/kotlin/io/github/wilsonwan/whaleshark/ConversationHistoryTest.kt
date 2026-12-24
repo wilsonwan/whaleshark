@@ -420,14 +420,14 @@ class ConversationHistoryTest : ConversationFixture() {
         text("more").assertIsDisplayed()
     }
 
-    private fun reply(index: Int, text: String) = buildJsonObject {
+    private fun reply(index: Int, text: String, model: Int? = null) = buildJsonObject {
         put("id", "a$index")
         put("kind", "agent")
         put("seq", index)
         put("rev", index)
         put("author", "Agent")
         put("time", 1)
-        put("model", JsonNull)
+        put("model", model?.toString())
         put("streaming", false)
         put("text", text)
     }
@@ -588,6 +588,53 @@ class ConversationHistoryTest : ConversationFixture() {
         compose.dismissSheet("1 command")
         assertEquals(before, line.getUnclippedBoundsInRoot())
         compose.onNodeWithTag("jump-latest").assertDoesNotExist()
+    }
+
+    @Test
+    fun yourMessageLeadsBackToTheMessageNextAboveTheView() = runTest {
+        open(60, { if (it == 5 || it == 30) row(it) else reply(it, "answer $it\n\nmore") })
+        settle()
+        val back = compose.onNodeWithTag("own-message")
+        back.assertTextEquals("Your message").assertHeightIsAtLeast(48.dp).performClick()
+        settle()
+        text("message 30").assertIsDisplayed()
+        jump().assertIsDisplayed()
+        back.assertDoesNotExist()
+        timeline.performScrollToKey("a11")
+        settle()
+        back.performClick()
+        settle()
+        text("message 5").assertIsDisplayed()
+        back.assertDoesNotExist()
+        jump().performClick()
+        settle()
+        back.assertIsDisplayed()
+    }
+
+    @Test
+    fun yourMessageLoadsTheMessageWhenTheConversationStartsAfterIt() = runTest {
+        val machine = open(150, { if (it == 1) row(it) else reply(it, "answer $it\n\nmore", it) })
+        settle()
+        val loaded = machine.params("timeline.fetch").size
+        compose.onNodeWithTag("own-message").performClick()
+        repeat(4) { settle() }
+        assertTrue(machine.params("timeline.fetch").size > loaded)
+        text("message 1").assertIsDisplayed()
+        compose.onNodeWithTag("own-message").assertDoesNotExist()
+    }
+
+    @Test
+    fun yourMessageIsNotThereForMessagesNoPersonWrote() = runTest {
+        open(
+            40,
+            {
+                if (it == 1) row(it).changed { put("automatic", "schedule") }
+                else reply(it, "answer $it\n\nmore")
+            },
+        )
+        settle()
+        jump().assertDoesNotExist()
+        compose.onNodeWithTag("own-message").assertDoesNotExist()
     }
 
     @Test

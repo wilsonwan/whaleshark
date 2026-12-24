@@ -140,6 +140,7 @@ test("the export holds the major, the limits, the states and every example of ev
     searchContextBefore: 100,
     maxFindQueryLength: 200,
     maxFindPaths: 50,
+    maxLocatedNames: 100,
     maxMessageLength: 100000,
     maxQueueEntryIdLength: 64,
     maxQueueEntryKindLength: 64,

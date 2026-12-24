@@ -45,6 +45,7 @@ describe("compatibility", () => {
       "side-chats",
       "queue-edits",
       "queue-actions",
+      "file-names",
     ]);
   });
 
@@ -86,6 +87,7 @@ describe("compatibility", () => {
       "side-chats",
       "queue-edits",
       "queue-actions",
+      "file-names",
     ]);
   });
 
@@ -149,6 +151,7 @@ describe("compatibility", () => {
       "shared-projects",
       "side-chats",
       "terminal-read",
+      "file-names",
     ]);
   });
 

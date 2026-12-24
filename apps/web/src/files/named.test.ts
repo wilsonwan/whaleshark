@@ -1,0 +1,62 @@
+import { expect, test, vi } from "vite-plus/test";
+import { failed, ok } from "../sessions";
+import { mostNamesAtOnce, NamedFiles } from "./named";
+
+const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+test("names wanted together are asked for once, and a found one is not asked for again", async () => {
+  const locate = vi.fn(async (names: string[]) =>
+    ok(names.map((name) => (name === "a.ts" ? "src/a.ts" : null))),
+  );
+  const files = new NamedFiles(locate);
+  const heard = vi.fn();
+  files.subscribe(heard);
+  for (const name of ["a.ts", "b.ts", "a.ts"]) files.want(name, 1);
+  expect(files.pathOf("a.ts")).toBeNull();
+  await settle();
+  files.want("a.ts", 1);
+  files.want("b.ts", 1);
+  await settle();
+  expect(locate.mock.calls).toEqual([[["a.ts", "b.ts"]]]);
+  expect(files.pathOf("a.ts")).toBe("src/a.ts");
+  expect(files.pathOf("b.ts")).toBeNull();
+  expect(heard).toHaveBeenCalledTimes(1);
+});
+
+test("a name without a file is asked for again later", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const locate = vi.fn(async (names: string[]) => ok(names.map(() => null)));
+    const files = new NamedFiles(locate);
+    files.want("new.ts", 1);
+    await settle();
+    vi.setSystemTime(Date.now() + 11_000);
+    files.want("new.ts", 1);
+    await settle();
+    expect(locate).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("many names go in several requests, and an older server is asked only once on a connection", async () => {
+  const sizes: number[] = [];
+  const many = new NamedFiles(async (names) => {
+    sizes.push(names.length);
+    return ok(names);
+  });
+  for (let i = 0; i < mostNamesAtOnce + 1; i++) many.want(`${i}.ts`, 1);
+  await settle();
+  expect(sizes).toEqual([mostNamesAtOnce, 1]);
+
+  const locate = vi.fn(async () => failed<never>("Too old", "unknown_method"));
+  const old = new NamedFiles(locate);
+  old.want("a.ts", 1);
+  await settle();
+  old.want("b.ts", 1);
+  await settle();
+  expect(locate).toHaveBeenCalledTimes(1);
+  old.want("b.ts", 2);
+  await settle();
+  expect(locate).toHaveBeenCalledTimes(2);
+});
