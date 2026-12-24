@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { useConnection, useSource, type ConnectionStatus, type FolderListing } from "../sessions";
 
 /** Null while the connection cannot tell. */
-function offers(connection: ConnectionStatus, feature: string): boolean | null {
+export function offers(connection: ConnectionStatus, feature: string): boolean | null {
   if (connection.source === "sample") return true;
   const { state } = connection;
   return state.state === "connected" ? state.features.includes(feature) : null;
