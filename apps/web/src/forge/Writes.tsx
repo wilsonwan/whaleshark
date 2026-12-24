@@ -23,7 +23,15 @@ import { registerWrites, repositoryKey } from "./navigation";
 import { useForge } from "./reads";
 import { account, inspect, type Target } from "./identity";
 import type { Reply, Write } from "./source";
-import { classifyFailure, advice, createdNotices, remember, type Edit, type Work } from "./work";
+import {
+  classifyFailure,
+  advice,
+  createdNotices,
+  remember,
+  textWaits,
+  type Edit,
+  type Work,
+} from "./work";
 import { PullActions } from "./PullActions";
 import { pullTerms, submission, retireSubmission } from "./pull-draft";
 type Item = Reply<"issue" | "run" | "pullRequest">;
@@ -674,6 +682,7 @@ export function Writes({
           disabled,
           login,
           comment: issue?.viewer.canComment ? () => open("addComment") : undefined,
+          commentWaits: textWaits(entry, "addComment"),
           edit: issue && {
             labels: editable("setLabels", issue) ? () => open("setLabels") : undefined,
             assignees: editable("setAssignees", issue) ? () => open("setAssignees") : undefined,

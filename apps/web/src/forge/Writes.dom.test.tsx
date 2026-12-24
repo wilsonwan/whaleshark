@@ -67,6 +67,24 @@ describe("issue and run writes", () => {
     await click(row(n));
     return forge;
   }
+  test("a comment begun and left shows that it waits", async () => {
+    await open();
+    await click(within(region()).getByRole("tab", { name: /^Activity/ }));
+    const box = () =>
+      within(region()).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+    const leave = (value: string) => {
+      fireEvent.change(box(), { target: { value } });
+      fireEvent.keyDown(box(), { key: "Escape" });
+    };
+    await press("Write a comment");
+    leave(" ");
+    await press("Write a comment");
+    leave("looks good");
+    await press("Continue your comment");
+    expect(box().value).toBe("looks good");
+    await press("Discard draft");
+    expect(button("Write a comment")).toBeTruthy();
+  });
   test("new issue opens its number and keeps both partial failures even when the issue cannot load", async () => {
     const forge = setup();
     const create = forge.createIssue;
@@ -656,6 +674,24 @@ describe("pull request actions", () => {
     expect(state.mock.calls).toEqual(
       ["closed", "open"].map((state) => [{ ...destination, state }]),
     );
+  });
+  test("a comment begun and left shows that it waits", async () => {
+    await open();
+    await click(within(forgeView()).getByRole("tab", { name: "Activity" }));
+    const box = () =>
+      within(forgeView()).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+    const leave = (value: string) => {
+      fireEvent.change(box(), { target: { value } });
+      fireEvent.keyDown(box(), { key: "Escape" });
+    };
+    await press("Write a comment");
+    leave(" ");
+    await press("Write a comment");
+    leave("looks good");
+    await press("Continue your comment");
+    expect(box().value).toBe("looks good");
+    await press("Discard draft");
+    expect(button("Write a comment")).toBeTruthy();
   });
   test("comment preview, dismissal, repeated keys and double clicks require one explicit send", async () => {
     const forge = await open();

@@ -56,6 +56,8 @@ export interface ItemEdits {
   rerunFailed?: (run: string) => void;
   /** Opens the comment form. */
   comment?: () => void;
+  /** Whether a comment was begun and not posted. */
+  commentWaits?: boolean;
 }
 export const ItemEdits = createContext<ItemEdits>({});
 

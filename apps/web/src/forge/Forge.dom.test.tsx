@@ -196,6 +196,26 @@ describe("lists, search and items", () => {
     expect(accumulate({ ...rows.value, unreadable: 1 }, first).items).toHaveLength(50);
     expect(accumulate({ ...rows.value, unreadable: 52 }, first).items).toHaveLength(0);
   });
+  test("Escape in the search clears it at once, and leaves an empty one alone", async () => {
+    const { forge } = setup();
+    const list = vi.spyOn(forge, "issues");
+    await command("issues");
+    const search = within(region()).getByLabelText<HTMLInputElement>("Search");
+    await change("Search", "sidebar");
+    fireEvent.keyDown(search, { key: "Escape", isComposing: true });
+    expect(search.value).toBe("sidebar");
+    list.mockClear();
+    let passedOn = true;
+    await act(async () => {
+      passedOn = fireEvent.keyDown(search, { key: "Escape" });
+    });
+    expect(passedOn).toBe(false);
+    expect(search.value).toBe("");
+    expect(list).toHaveBeenCalledOnce();
+    expect(list.mock.lastCall?.[0].filter?.query).toBeFalsy();
+    expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(true);
+    expect(list).toHaveBeenCalledOnce();
+  });
   test("account retry, rate limiting, server messages and a non-forge remote", async () => {
     const { forge } = setup();
     const list = vi
