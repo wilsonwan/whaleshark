@@ -289,6 +289,30 @@ test("a message that had to wait is queued even when the connection was away for
   expect(field().value).toBe("");
 });
 
+test("corrections written while the computer was away reach a turn that ended meanwhile in order", async () => {
+  const { user, source } = start([session("a", { state: "working" })]);
+  await openSession();
+  act(() => source.disconnect());
+  for (const text of ["First", "Second", "Third"]) await write(user, text);
+  act(() => source.put({ sessions: [session("a")] }));
+  const taken: unknown[] = [];
+  source.send.mockImplementation(async (_, text, delivery) => {
+    if (delivery === "start" && taken.length) {
+      source.put({ sessions: [session("a", { state: "working" })] });
+      return failed("The session is working", errorCode.sessionBusy);
+    }
+    taken.push([text, delivery]);
+    return done();
+  });
+  await act(async () => source.reconnect());
+  await waitFor(() => expect(taken).toHaveLength(3));
+  expect(taken).toEqual([
+    ["First", "start"],
+    ["Second", "steer"],
+    ["Third", "steer"],
+  ]);
+});
+
 test("a queued message stands once, on this device or on the server", async () => {
   const { user, source } = start([session("a", { state: "working" })]);
   await openSession();
