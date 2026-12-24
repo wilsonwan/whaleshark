@@ -125,6 +125,11 @@ describe("the records of Git's output", () => {
       complete: true,
     });
   });
+
+  test("a record with a line number that is not a positive integer is left out", () => {
+    const found = parse([record("a.txt", 0, 1), record("a.txt", 2, 1)]);
+    expect(found.files[0]!.lines.map((line) => line.line)).toEqual([2]);
+  });
 });
 
 describe("the column", () => {

@@ -121,6 +121,17 @@ describe("the time limit of a search", () => {
     expect([h.files.running, h.files.waiting]).toEqual([0, 0]);
   });
 
+  test("a Git that never answers its first command times out too", async ({ signal }) => {
+    const h = harness(holding("rev-parse"));
+    repository(h);
+    const settled = failure(h.search("needle"));
+    const held = await readPid(pidFile(h, "rev-parse.pid"), signal);
+    h.fakeClock!.advance(15_000);
+    expect((await settled).message).toBe(searchTimedOutMessage);
+    await gone(signal, held);
+    expect(existsSync(pidFile(h, "grep.pid"))).toBe(false);
+  });
+
   test("a time limit the runner reports is given in the search's words", async () => {
     const h = harness({
       wrapGit: (run) => (command) =>
@@ -136,9 +147,39 @@ describe("the time limit of a search", () => {
       message: searchTimedOutMessage,
     });
   });
+
+  test("the limit is 15 seconds from the request, spent waiting or running", async ({ signal }) => {
+    const h = harness(holding("grep"));
+    repository(h);
+    const settled = failure(h.search("needle"));
+    const grep = await readPid(pidFile(h, "grep.pid"), signal);
+    h.fakeClock!.advance(10_000);
+    h.fakeClock!.advance(4_999);
+    expect(h.logs).toEqual([]);
+    h.fakeClock!.advance(1);
+    expect((await settled).code).toBe(errorCode.timedOut);
+    await gone(signal, grep);
+  });
 });
 
 describe("a search that a newer one replaces", () => {
+  test("a running search answers its signal's reason, and its process group is gone", async ({
+    signal,
+  }) => {
+    const h = harness(holding("grep"));
+    repository(h);
+    const controller = new AbortController();
+    const settled = h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error);
+    const grep = await readPid(pidFile(h, "grep.pid"), signal);
+    const child = await readPid(pidFile(h, "grep-child.pid"), signal);
+    const reason = superseded();
+    controller.abort(reason);
+    expect(await settled).toBe(reason);
+    await gone(signal, grep, child);
+    expect([h.files.running, h.files.waiting]).toEqual([0, 0]);
+    expect(h.logs).toEqual([]);
+  });
+
   test("a search ended while Git answers its first command starts no grep", async ({ signal }) => {
     const h = harness(holding("rev-parse"));
     repository(h);
@@ -191,6 +232,40 @@ describe("a search that a newer one replaces", () => {
     expect(h.logs).toEqual([]);
   });
 
+  test("an ended search does not hold the place of the call after it", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const h = harness({ folderGate: gate });
+    repository(h);
+    const running = Array.from({ length: 8 }, () => h.rawRead("a.txt"));
+    expect(h.files.running).toBe(8);
+    const controller = new AbortController();
+    const waiting = h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error);
+    const next = h.rawRead("a.txt");
+    controller.abort(superseded());
+    await waiting;
+    open();
+    await Promise.all(running);
+    expect((await next).size).toBe(7);
+  });
+
+  test("an error that is not a refusal fails the search as internal, and is logged", async ({
+    signal,
+  }) => {
+    const h = harness(holding("grep"));
+    repository(h);
+    const controller = new AbortController();
+    const settled = h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error);
+    await readPid(pidFile(h, "grep.pid"), signal);
+    const reason = new Error("not a refusal");
+    controller.abort(reason);
+    expect(await settled).toBe(reason);
+    expect(h.logs).toHaveLength(1);
+    expect(h.logs[0]).toMatch(/^files\.search on project "p" failed with internal after \d+ ms$/);
+  });
+
   test("a search holds its place only while it opens the folder, not while Git runs", async () => {
     const controllers = Array.from({ length: maxRunningGit }, () => new AbortController());
     let ready!: () => void;
@@ -214,6 +289,38 @@ describe("a search that a newer one replaces", () => {
     for (const controller of controllers) controller.abort(superseded());
     for (const settled of await Promise.allSettled(searches))
       expect(settled).toMatchObject({ reason: expect.any(MethodError) });
+  });
+});
+
+describe("what Git answers to the question of where the folder is", () => {
+  function answering(script: string): HarnessOptions {
+    return {
+      environment: (base, root) => {
+        const bin = join(root, "bin");
+        writeGitWrapper(bin, base, `case "$*" in *" rev-parse "*) ${script}; exit 0;; esac`);
+        return { ...base, PATH: pathWith(base, bin) };
+      },
+    };
+  }
+
+  const refused = { code: errorCode.gitFailed, message: "Git could not search this folder." };
+
+  test("an answer that is neither true nor false is git_failed", async () => {
+    const h = harness(answering("echo maybe"));
+    repository(h);
+    expect(await failure(h.search("needle"))).toEqual(refused);
+  });
+
+  test("an answer of more than 64 KiB is git_failed, not a prefix that nothing starts with", async () => {
+    const h = harness(answering("echo true; head -c 70000 /dev/zero | tr '\\0' a; echo"));
+    repository(h);
+    expect(await failure(h.search("needle"))).toEqual(refused);
+  });
+
+  test("an answer of a prefix that no path starts with finds nothing", async () => {
+    const h = harness(answering("echo true; echo elsewhere/"));
+    repository(h);
+    expect(await h.search("needle")).toEqual({ files: [], complete: true, skipped: 0 });
   });
 });
 
@@ -243,5 +350,13 @@ describe("what a search logs", () => {
         "(",
       ]),
     ).toEqual([]);
+  });
+
+  test("a search that works logs nothing", async () => {
+    const h = harness();
+    repository(h);
+    await h.search("needle");
+    await h.search("absent");
+    expect(h.logs).toEqual([]);
   });
 });

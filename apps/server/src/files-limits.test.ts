@@ -229,6 +229,31 @@ describe("the time limit of ten seconds", () => {
     await withTimeout(h.read("a.txt"), 5000, "a fresh read to finish");
     expect(entered).toBe(8 + 2);
   });
+
+  test("starts no file system call when the limit passes while the working folder is resolved", async () => {
+    const gate = deferred();
+    let calls = 0;
+    const h = harness({
+      clock: "fake",
+      folderGate: gate.promise,
+      system: (base): FilesSystem => ({
+        ...base,
+        realPath: (path) => {
+          calls++;
+          return base.realPath(path);
+        },
+      }),
+    });
+    h.write("a.txt", "x");
+    const outcome = failure(h.rawRead("a.txt"));
+    h.fakeClock!.advance(10_000);
+    expect((await withTimeout(outcome, 5000, "the read to time out")).code).toBe(
+      errorCode.timedOut,
+    );
+    gate.resolve();
+    await vi.waitFor(() => expect(h.files.running).toBe(0), { timeout: 5000 });
+    expect(calls).toBe(0);
+  });
 });
 
 describe("how many calls run and wait", () => {
