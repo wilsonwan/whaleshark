@@ -69,6 +69,15 @@ When a test that starts a server fails, or `pnpm smoke` does, the short answer s
 error. The whole record is then in `dist/failed-records`, for a week. In CI it is with the run:
 `gh run download <run> --pattern 'failed-records-*'` gets it, and `--data-dir` takes any folder in it.
 
+To see whether a change made the server slower or faster, run this on a quiet computer:
+
+```sh
+node scripts/speed.ts --against origin/main
+```
+
+It plays a fixed scenario with the test agent on both versions in turns, about two minutes in all,
+and says which differences are larger than chance.
+
 ## Build the apps
 
 Run these on the system the app is for, in a checkout that is set up.
