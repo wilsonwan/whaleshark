@@ -93,6 +93,7 @@ import {
   startedAgain,
   windowPlace,
 } from "./window";
+import { rememberedPlace, rememberPlace } from "./window-memory";
 import { restartDevExitCode } from "./window-channels";
 import { installWindowControls, reportScreenLock } from "./window-controls";
 
@@ -415,8 +416,16 @@ function keepNewVersion(image: string) {
 async function openWindow() {
   await prepared;
   Menu.setApplicationMenu(Menu.buildFromTemplate(keyMenu(!app.isPackaged)));
-  const place = readPlace(app.commandLine.getSwitchValue(placeSwitch));
-  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const userData = app.getPath("userData");
+  const { workArea } = screen.getPrimaryDisplay();
+  const place =
+    readPlace(app.commandLine.getSwitchValue(placeSwitch)) ??
+    (smoke
+      ? undefined
+      : rememberedPlace(userData, [
+          workArea,
+          ...screen.getAllDisplays().map((display) => display.workArea),
+        ]));
   const window = new BrowserWindow(
     windowOptions(
       join(__dirname, "preload.cjs"),
@@ -440,7 +449,12 @@ async function openWindow() {
       place?.bounds,
     ),
   );
-  if (place) restoreState(window, place.state);
+  if (place) {
+    const restore = () => restoreState(window, place.state);
+    if (startsHidden) window.once("show", restore);
+    else restore();
+  }
+  if (!smoke) window.on("close", () => rememberPlace(userData, window, log));
   background?.attach(window);
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);

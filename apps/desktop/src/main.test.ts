@@ -51,6 +51,8 @@ const handle = vi.fn();
 const showMessageBox =
   vi.fn<(parent: unknown, options: MessageBoxOptions) => Promise<{ response: number }>>();
 const windowEvents = new EventEmitter();
+const display = { workArea: { x: 0, y: 0, width: 1440, height: 900 } };
+const maximize = vi.fn();
 const loadFile = vi.fn<(file: string) => void>();
 const setPermissionCheckHandler = vi.fn<Session["setPermissionCheckHandler"]>();
 const reload = vi.fn();
@@ -70,6 +72,11 @@ vi.mock("electron", () => ({
     on = windowEvents.on.bind(windowEvents);
     once = windowEvents.once.bind(windowEvents);
     isDestroyed = () => false;
+    getNormalBounds = () => ({ x: 30, y: 40, width: 900, height: 700 });
+    isMaximized = () => true;
+    isFullScreen = () => false;
+    isMinimized = () => false;
+    maximize = maximize;
     webContents = contents;
     loadFile = loadFile;
   },
@@ -79,7 +86,7 @@ vi.mock("electron", () => ({
   nativeTheme: {},
   net: {},
   powerMonitor: { on: vi.fn(), off: vi.fn() },
-  screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 900 } }) },
+  screen: { getPrimaryDisplay: () => display, getAllDisplays: () => [display] },
   session: {},
   protocol: { registerSchemesAsPrivileged: vi.fn() },
   shell: {},
@@ -193,6 +200,25 @@ test("the packaged window carries the icon, for a desktop without a menu entry",
   expect(openWindow).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ icon: join(process.resourcesPath, "icon.png") }),
   );
+});
+
+test("the window opens again where it was closed", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  await startPackaged();
+  expect(openWindow).toHaveBeenLastCalledWith(
+    expect.objectContaining({ width: 1440, height: 900 }),
+  );
+  expect(maximize).not.toHaveBeenCalled();
+  mkdirSync(userData, { recursive: true });
+  windowEvents.emit("close", {});
+  app.emit("will-quit");
+  vi.resetModules();
+  await import("./main");
+  await until(() => openWindow.mock.calls.length === 2, "the second window");
+  expect(openWindow).toHaveBeenLastCalledWith(
+    expect.objectContaining({ x: 30, y: 40, width: 900, height: 700 }),
+  );
+  expect(maximize).toHaveBeenCalledOnce();
 });
 
 test("no key of the packaged app closes or reloads its window", async () => {
