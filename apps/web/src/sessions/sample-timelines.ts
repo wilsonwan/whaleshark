@@ -27,9 +27,9 @@ const day = 24 * hour;
 const claude = { author: "Claude Code", model: "Opus (High)" } as const;
 const codex = { author: "Codex", model: null } as const;
 
-export const markdownSession = "s09";
+const markdownSession = "s09";
 /** The session with 2,000 items. */
-export const longSession = "s14";
+const longSession = "s14";
 export const toolSession = "s01";
 export const scriptedSessions = ["s07", "s08"] as const;
 

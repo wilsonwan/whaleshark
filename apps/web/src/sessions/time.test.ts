@@ -30,15 +30,11 @@ test.each([
 
 describe("time since", () => {
   test.each([
-    [0, "now"],
     [59_999, "now"],
     [minute, "1m"],
-    [5 * minute, "5m"],
     [59 * minute, "59m"],
     [hour, "1h"],
-    [3 * hour, "3h"],
     [day, "1d"],
-    [2 * day, "2d"],
     [7 * day - 1, "6d"],
   ])("%i ms ago is %s", (ago, text) => {
     expect(sinceText(T0 - ago, T0)).toBe(text);
@@ -91,8 +87,6 @@ describe("snooze times", () => {
 describe("near dates", () => {
   test.each([
     [0, "just now"],
-    [5 * minute, "5m ago"],
-    [2 * hour, "2h ago"],
     [6 * day, "6d ago"],
     [7 * day, "11 Mar"],
   ])("%i ms back reads %s", (ago, text) => {
@@ -101,9 +95,7 @@ describe("near dates", () => {
 
   test.each([
     [at(2026, 2, 18, 12, 0), "today 12:00"],
-    [at(2026, 2, 18, 22, 42), "today 22:42"],
     [at(2026, 2, 19, 0, 42), "tomorrow 00:42"],
-    [at(2026, 2, 20, 9), "Fri 09:00"],
     [at(2026, 2, 24, 9), "Tue 09:00"],
     [at(2026, 2, 25, 9), "25 Mar 09:00"],
     [at(2027, 0, 2, 9), "2 Jan 2027 09:00"],

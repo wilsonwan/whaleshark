@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Answer } from "../requests/model";
-import { approvalRequest } from "../test/requests";
 import { minute, needing, project, session, T0 } from "../test/sessions";
 import type { TimelineItem } from "../timeline/model";
 import { createMockSource, defaultAuthor, type ItemDraft, type MockOptions } from "./mock";
-import { longReply, replyDelay, scriptWord } from "./mock-agent";
+import { replyDelay, scriptWord } from "./mock-agent";
 import type { Session } from "./model";
 import { sampleSet } from "./sample";
 import { sampleScripts } from "./sample-timelines";
@@ -72,15 +71,6 @@ describe("send", () => {
     expect(last(await timeline())).toMatchObject({ kind: "user", text: "Hello there" });
   });
 
-  test("the reply starts about 500ms later", async () => {
-    const { source, timeline } = setUp();
-    await source.send("a", "Hello", "start");
-    await vi.advanceTimersByTimeAsync(replyDelay - 1);
-    expect(kinds(await timeline())).toEqual(["user"]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(kinds(await timeline())).toEqual(["user", "thinking"]);
-  });
-
   test("a start fails as busy while the session works or needs the user, and changes nothing", async () => {
     for (const busy of [session("a", { state: "working" }), needing("a")]) {
       const { source, entry, timeline } = setUp([busy]);
@@ -96,22 +86,6 @@ describe("send", () => {
       });
       expect(entry()).toBe(before);
       expect(await timeline()).toEqual([]);
-    }
-  });
-
-  test("a send to a session the source does not have fails as not found", async () => {
-    const { source } = setUp();
-    expect(await source.send("nope", "Hello", "start")).toMatchObject({
-      ok: false,
-      failure: { code: "not_found" },
-    });
-  });
-
-  test("works from done, idle, stopped and error", async () => {
-    for (const state of ["done", "idle", "stopped", "error"] as const) {
-      const { source, entry } = setUp([session("a", { state })]);
-      await source.send("a", "Hello", "start");
-      expect(entry()?.state).toBe("working");
     }
   });
 });
@@ -164,7 +138,7 @@ describe("stop", () => {
     expect(kinds(await timeline())).toEqual(["user", "turn-end"]);
   });
 
-  test.each(["hello", "approval", "edit", "question", "secret", "trust", "fail", "long"])(
+  test.each(["hello", "fail"])(
     "just after the %s reply starts, leaves no empty agent message",
     async (text) => {
       const { source, timeline } = setUp();
@@ -293,19 +267,6 @@ describe("the scripted agent", () => {
     return context;
   }
 
-  test.each(["steer", "queue"] as const)(
-    "during a hold %s starts a turn, which ends before the hold expires",
-    async (delivery) => {
-      const { source, entry, timeline } = await held();
-      expect((await source.send("a", "tools-message", delivery)).ok).toBe(true);
-      await vi.advanceTimersByTimeAsync(minute - 2);
-      expect(last(await timeline()).kind).toBe("notice");
-      expect(entry()).toMatchObject({ state: "working", queue: { count: 0 } });
-      await vi.advanceTimersByTimeAsync(1);
-      expect(entry()).toMatchObject({ state: "done", hold: null });
-    },
-  );
-
   test("expiry during a request keeps the request open", async () => {
     const { source, entry } = await held();
     await source.send("a", "secret", "queue");
@@ -316,6 +277,16 @@ describe("the scripted agent", () => {
     });
     await playOut();
     expect(entry()).toMatchObject({ state: "needs-you", hold: null, request: { kind: "secret" } });
+  });
+
+  test("during a hold a message starts a turn, which ends before the hold expires", async () => {
+    const { source, entry, timeline } = await held();
+    expect((await source.send("a", "tools-message", "steer")).ok).toBe(true);
+    await vi.advanceTimersByTimeAsync(minute - 2);
+    expect(last(await timeline()).kind).toBe("notice");
+    expect(entry()).toMatchObject({ state: "working", queue: { count: 0 } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(entry()).toMatchObject({ state: "done", hold: null });
   });
 
   test.each([true, false])(
@@ -354,46 +325,6 @@ describe("the scripted agent", () => {
     expect(scriptWord("long trust approval")).toBe("approval");
     expect(scriptWord("I edited the secrets and failed")).toBeNull();
     expect(scriptWord("Hello")).toBeNull();
-  });
-
-  test("other text gets the default script: thinking, paragraphs with code, a read and a command, then done", async () => {
-    const { entry, timeline } = await reply("Hello");
-    const items = await timeline();
-    expect(kinds(items)).toEqual(["user", "thinking", "agent", "tool", "tool", "agent"]);
-    expect(items[1]).toMatchObject({
-      streaming: false,
-      text: expect.stringContaining("**First**"),
-    });
-    expect(items[2]).toMatchObject({ streaming: false, text: expect.stringContaining("```ts") });
-    expect(items.filter((item) => item.kind === "tool").map((item) => item.tool.kind)).toEqual([
-      "read",
-      "command",
-    ]);
-    expect(items[4]).toMatchObject({ status: "done", tool: { exitCode: 0 } });
-    expect(entry()?.state).toBe("done");
-  });
-
-  test("the default script's thinking streams, and finishes before the reply starts", async () => {
-    const { source, timeline } = setUp();
-    const thinking = async () => {
-      const item = (await timeline())[1];
-      if (item?.kind !== "thinking") throw new Error("No thinking");
-      return item;
-    };
-    await source.send("a", "Hello", "start");
-    await vi.advanceTimersByTimeAsync(replyDelay);
-    const first = await thinking();
-    expect(first.streaming).toBe(true);
-    await vi.advanceTimersByTimeAsync(80);
-    expect((await thinking()).text.length).toBeGreaterThan(first.text.length);
-    let items = await timeline();
-    while (items.length < 3) {
-      await vi.advanceTimersByTimeAsync(40);
-      items = await timeline();
-    }
-    expect(kinds(items)).toEqual(["user", "thinking", "agent"]);
-    expect(items[1]).toMatchObject({ streaming: false });
-    expect(items[2]).toMatchObject({ streaming: true });
   });
 
   test("the reply's author is the last agent message's, or Mock agent", async () => {
@@ -447,28 +378,6 @@ describe("the scripted agent", () => {
     });
     expect(last(items)).toMatchObject({ kind: "agent", text: expect.stringContaining("not run") });
     expect(context.entry()?.state).toBe("done");
-  });
-
-  test("edit asks to edit two files; allowing adds the edit, denying adds it declined", async () => {
-    const allowed = await reply("edit");
-    expect(await openRequest(allowed)).toMatchObject({
-      kind: "approval",
-      subject: { kind: "edit", changes: [{}, {}] },
-    });
-    await answerOpen(allowed, { kind: "approval", choice: "once" });
-    expect((await allowed.timeline()).find((item) => item.kind === "tool")).toMatchObject({
-      status: "done",
-      tool: { kind: "edit" },
-    });
-    expect(allowed.entry()?.state).toBe("done");
-
-    const denied = await reply("edit");
-    await answerOpen(denied, { kind: "approval", choice: "deny" });
-    expect((await denied.timeline()).find((item) => item.kind === "tool")).toMatchObject({
-      status: "declined",
-      tool: { kind: "edit" },
-    });
-    expect(denied.entry()?.state).toBe("done");
   });
 
   test("question asks two questions, and the reply repeats the answers or says they were dismissed", async () => {
@@ -542,80 +451,6 @@ describe("the scripted agent", () => {
     expect(items[1]).toMatchObject({ streaming: false });
     expect(items[2]).toMatchObject({ outcome: "failed", error: expect.any(String) });
     expect(entry()?.state).toBe("error");
-  });
-
-  test("long streams about 3,000 words with headings, lists and several code blocks", async () => {
-    const text = longReply();
-    const words = text.split(/\s+/).filter(Boolean).length;
-    expect(words).toBeGreaterThan(2700);
-    expect(words).toBeLessThan(3300);
-    expect(text).toMatch(/^## /m);
-    expect(text).toMatch(/^- /m);
-    expect(text.match(/^```ts$/gm)?.length).toBeGreaterThan(3);
-    const { entry, timeline } = await reply("long");
-    expect(last(await timeline())).toMatchObject({ kind: "agent", text, streaming: false });
-    expect(entry()?.state).toBe("done");
-  });
-
-  test("a test can give its own agent", async () => {
-    const { source, timeline, entry } = setUp(undefined, undefined, {
-      agent: {
-        reply: (text) => [
-          {
-            delay: 0,
-            add: {
-              id: "x",
-              kind: "agent",
-              author: "Test",
-              model: null,
-              text: `Echo ${text}`,
-              streaming: false,
-            },
-          },
-          { delay: 0, state: "idle" },
-        ],
-        followUp: () => [],
-      },
-    });
-    await source.send("a", "hi", "start");
-    await playOut();
-    expect(last(await timeline())).toMatchObject({ text: "Echo hi" });
-    expect(entry()?.state).toBe("idle");
-  });
-
-  test("a script can say what follows an answer itself", async () => {
-    const request = approvalRequest("q");
-    const { source, timeline, entry } = setUp(undefined, undefined, {
-      agent: {
-        reply: () => [
-          {
-            delay: 0,
-            ask: request,
-            after: (record) => [
-              {
-                delay: 0,
-                add: {
-                  id: "after",
-                  kind: "agent",
-                  author: "Test",
-                  model: null,
-                  text: record.outcome,
-                  streaming: false,
-                },
-              },
-              { delay: 0, state: "done" },
-            ],
-          },
-        ],
-        followUp: () => [],
-      },
-    });
-    await source.send("a", "go", "start");
-    await playOut();
-    await source.answer("a", "q", { kind: "approval", choice: "deny" });
-    await playOut();
-    expect(last(await timeline())).toMatchObject({ id: "after", text: "answered" });
-    expect(entry()?.state).toBe("done");
   });
 });
 

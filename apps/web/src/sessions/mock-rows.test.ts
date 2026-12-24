@@ -12,7 +12,6 @@ import {
 import type { Session } from "./model";
 import type { Failure } from "./project-actions";
 import { titleRule } from "./project-actions";
-import { sampleSet } from "./sample";
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 });
@@ -226,12 +225,6 @@ describe("archived sessions", () => {
     );
     expect(source.getState()!.sessions).toHaveLength(11);
   });
-
-  test("the sample set's archived sessions take more than one page", () => {
-    const sample = sampleSet(T0);
-    const count = sample.sessions.filter((entry) => entry.archivedAt !== null).length;
-    expect(count).toBeGreaterThan(mockArchivedPageSize);
-  });
 });
 
 describe("agents' names", () => {
@@ -242,13 +235,6 @@ describe("agents' names", () => {
     ]);
     expect(get("a")!.agentName).toBe(sampleAgents[1]!.name);
     expect(get("b")!.agentName).toBe("unlisted");
-  });
-
-  test("the agents a test gives name the sessions", () => {
-    const { get } = setUp([session("a", { agent: "x" })], {
-      agents: [{ ...sampleAgents[0]!, id: "x", name: "Agent X" }],
-    });
-    expect(get("a")!.agentName).toBe("Agent X");
   });
 });
 

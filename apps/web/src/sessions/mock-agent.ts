@@ -308,7 +308,7 @@ const sectionTopics = [
 ];
 
 /** A reply of about 3,000 words, with headings, lists and several code blocks. */
-export function longReply(): string {
+function longReply(): string {
   const parts: string[] = ["# A long look at the tunnel", ""];
   for (const [index, topic] of sectionTopics.entries()) {
     parts.push(`## ${topic}`, "");

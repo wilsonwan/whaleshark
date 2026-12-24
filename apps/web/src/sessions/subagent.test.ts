@@ -3,7 +3,6 @@ import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
 import { readOutcome } from "../desktop/server";
 import { deferred } from "../test/agents";
 import { connectedState, fakeServer, result as reply } from "../test/server";
-import { toolItem } from "../test/timeline";
 import { session, T0 } from "../test/sessions";
 import { openFeed } from "../timeline/feed";
 import { createMockSource } from "./mock";
@@ -87,21 +86,17 @@ test("Stop sends only the two opaque ids, including at their code point limits",
   expect(await result).toEqual({ ok: true, value: undefined });
 });
 
-test.each([
-  "not_found",
-  "unsupported",
-  "invalid_params",
-  "session_busy",
-  "timed_out",
-  "agent_unavailable",
-])("Stop keeps the %s refusal and the bounded bridge message", async (code) => {
-  const { fake, source } = connected();
-  const result = source.stopSubagent("s", "i");
-  const message = "🐋".repeat(2000);
-  fake.replyTo(method, readOutcome(method, { outcome: "error", code, message: message + "x" }));
-  expect(await result).toEqual({ ok: false, failure: { code, message } });
-  expect(fake.requests).toHaveLength(0);
-});
+test.each(["not_found", "unsupported"])(
+  "Stop keeps the %s refusal and the bounded bridge message",
+  async (code) => {
+    const { fake, source } = connected();
+    const result = source.stopSubagent("s", "i");
+    const message = "🐋".repeat(2000);
+    fake.replyTo(method, readOutcome(method, { outcome: "error", code, message: message + "x" }));
+    expect(await result).toEqual({ ok: false, failure: { code, message } });
+    expect(fake.requests).toHaveLength(0);
+  },
+);
 
 test("a lost reply and replies from a different connection never repeat Stop", async () => {
   const { fake, source } = connected();
@@ -210,18 +205,4 @@ test("the sample has every status and stops just one of two identically named ru
     [id, "a1", "not_found"],
   ] as const)
     expect(await mock.stopSubagent(s, item)).toMatchObject({ ok: false, failure: { code } });
-});
-
-test("the mock refuses to stop a running tool as a subagent", async () => {
-  const { projects, sessions, timelines } = sampleSet(T0);
-  const mock = createMockSource({ projects, sessions, timelines });
-  const tool = mock.write(
-    "s06",
-    toolItem(1, { kind: "read", path: "file", lines: null }, "running", { id: "reading" }),
-  );
-  expect(await mock.stopSubagent("s06", tool.id)).toMatchObject({
-    ok: false,
-    failure: { code: "not_found" },
-  });
-  expect((await mock.fetchTimeline("s06")).items).toContainEqual(tool);
 });

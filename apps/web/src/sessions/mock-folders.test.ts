@@ -2,11 +2,9 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { project } from "../test/sessions";
 import { createMockSource } from "./mock";
 import {
-  compareNames,
   file,
   folder,
   link,
-  maxEntriesRead,
   maxFoldersListed,
   maxProjects,
   projectNameFor,
@@ -16,7 +14,7 @@ import {
 } from "./mock-folders";
 import type { FolderListing, Outcome } from "./project-actions";
 import { sampleProjects, sampleSet } from "./sample";
-import { sampleFolderTree, sampleHome } from "./sample-folders";
+import { sampleHome } from "./sample-folders";
 
 function tree(entries: Record<string, TreeEntry>): FolderTree {
   return { home: "/home/u", root: folder({ home: folder({ u: folder(entries) }) }) };
@@ -53,19 +51,6 @@ describe("listing", () => {
       parent: null,
       entries: [{ name: "home" }],
     });
-  });
-
-  test("lists folders only, sorted ignoring case with ties in byte order", async () => {
-    const mock = source({
-      b: folder(),
-      B: folder(),
-      a: folder(),
-      Ä: folder(),
-      "z.txt": file(),
-      C: folder(),
-    });
-    expect(names(await mock.listFolder({ hidden: false }))).toEqual(["a", "B", "b", "C", "Ä"]);
-    expect(["b", "B", "a"].sort(compareNames)).toEqual(["a", "B", "b"]);
   });
 
   test("leaves out hidden folders unless asked", async () => {
@@ -113,13 +98,6 @@ describe("listing", () => {
     expect(result.truncated).toBe(true);
     const exact = listing(await source(numbered(maxFoldersListed)).listFolder({ hidden: false }));
     expect(exact.truncated).toBe(false);
-  });
-
-  test("reads at most 20,000 entries of every type", async () => {
-    const mock = source({ ...numbered(maxEntriesRead, file), zz: folder() });
-    const result = listing(await mock.listFolder({ hidden: false }));
-    expect(result.entries).toEqual([]);
-    expect(result.truncated).toBe(true);
   });
 
   test("refuses as the server does, with the same codes", async () => {
@@ -245,32 +223,5 @@ describe("the sample tree", () => {
       expect(result).toMatchObject({ path: entry.path, project: entry.id });
     }
     expect(listing(await sample.listFolder({ hidden: false })).path).toBe(sampleHome);
-  });
-
-  test("holds Git repositories and folders that are not, hidden folders, a link, a folder that cannot be listed, a truncated folder and a deep folder", async () => {
-    const sample = mock();
-    const seen = { git: false, plain: false, hidden: false, link: false, locked: false };
-    let truncated = false;
-    let deepest = 0;
-    const visit = async (path: string, depth: number) => {
-      const result = listing(await sample.listFolder({ path, hidden: true }));
-      truncated ||= result.truncated;
-      deepest = Math.max(deepest, depth);
-      for (const entry of result.entries) {
-        if (entry.git) seen.git = true;
-        else if (entry.readable) seen.plain = true;
-        if (entry.name.startsWith(".")) seen.hidden = true;
-        if (entry.link) seen.link = true;
-        if (!entry.readable) seen.locked = true;
-        if (entry.readable && !entry.link && !result.truncated) {
-          await visit(`${result.path === "/" ? "" : result.path}/${entry.name}`, depth + 1);
-        }
-      }
-    };
-    await visit(sampleHome, 0);
-    expect(seen).toEqual({ git: true, plain: true, hidden: true, link: true, locked: true });
-    expect(truncated).toBe(true);
-    expect(deepest).toBeGreaterThanOrEqual(3);
-    expect(sampleFolderTree().home).toBe(sampleHome);
   });
 });

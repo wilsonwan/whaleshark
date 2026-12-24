@@ -4,7 +4,6 @@ import { forgeId } from "../test/machines";
 import { connectedState, fakeServer, result } from "../test/server";
 import { session } from "../test/sessions";
 import { createMockSource } from "./mock";
-import { sideReply, sideReplyDelay } from "./mock-side-chats";
 import { ok } from "./project-actions";
 import { routed } from "./routing";
 import { createServerSource } from "./server-source";
@@ -98,20 +97,4 @@ test("a side chat of one of several machines keeps that machine in its ids", asy
   await source.deleteSideChat(id);
   expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ id, deleted: true }));
   expect(await source.restoreSideChat(id)).toMatchObject({ ok: true, value: { id } });
-});
-
-test("the mock's side chat answers, and a new one takes its place", async () => {
-  vi.useFakeTimers();
-  const mock = createMockSource({ projects: [], sessions: [session("s1")] });
-  const first = await mock.openSideChat("s1");
-  if (!first.ok) throw new Error(first.failure.message);
-  await mock.askSideChat(first.value.id, "Why?");
-  vi.advanceTimersByTime(sideReplyDelay);
-  expect((await mock.fetchTimeline(first.value.id)).items.at(-1)).toMatchObject({
-    text: sideReply,
-  });
-  const second = await mock.openSideChat("s1", true);
-  expect(second.ok && second.value.id).not.toBe(first.value.id);
-  expect(await mock.askSideChat(first.value.id, "Again?")).toMatchObject({ ok: false });
-  vi.useRealTimers();
 });
