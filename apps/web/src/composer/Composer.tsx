@@ -1,5 +1,4 @@
 import { AgentPicker } from "../agent-line";
-import { waitAction } from "../usage";
 import { joinExcerpts } from "./excerpts";
 import { HeldMessages } from "./HeldMessages";
 import { tooLong } from "./length";
@@ -376,12 +375,12 @@ export function Composer({
     if (dictation && !micBusy(dictation)) draft.update({ dictation: undefined });
     startConversation?.();
   };
-  const next = session.limitWait && waitAction(session.limitWait.action);
+  const snoozed = session.limitWait?.action === "snooze";
 
   return (
     <div className="flex flex-col">
       {children}
-      {next && <p className="box-row text-muted">{next}</p>}
+      {snoozed && <p className="box-row text-muted">Snoozed until the limit resets.</p>}
       <StopDialog key={JSON.stringify(["stop", machine, id])} session={id} machine={machine} />
       <WaitingMessages
         key={JSON.stringify(["waiting", machine, id])}

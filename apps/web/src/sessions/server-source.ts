@@ -1713,6 +1713,7 @@ export function createServerSource(
     },
     snooze: (session, until) => call("sessions.snooze", { session, until }, done),
     wake: (session) => call("sessions.snooze", { session, until: null }, done),
+    goOn: (session, on) => call("sessions.goOn", { session, on }, done),
     archive: (session) => call("sessions.archive", { session, archived: true }, done),
     unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
     markRead: (session) => call("sessions.markRead", { session }, done),

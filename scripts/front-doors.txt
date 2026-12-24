@@ -18,7 +18,6 @@ agent-line/picker.ts <- palette/CommandPalette.tsx
 agents/mock.ts <- notifications/Notifications.dom.test.tsx
 agents/mock.ts <- sessions/mock.ts
 agents/open.ts <- new-session/ComposerPicker.tsx
-agents/open.ts <- timeline/Items.tsx
 agents/preferences.ts <- agent-line/choices.ts
 agents/preferences.ts <- new-session/ComposerPicker.tsx
 agents/preferences.ts <- new-session/agents.ts

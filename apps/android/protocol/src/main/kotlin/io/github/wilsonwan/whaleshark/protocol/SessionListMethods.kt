@@ -35,6 +35,16 @@ fun pinSession(session: String, pinned: Boolean) =
         },
     )
 
+/** Continues the session by itself after its usage limit resets, or takes that back. */
+fun goOnAfterLimit(session: String, on: Boolean) =
+    SessionCall(
+        SessionMethods.goOn,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("on", on)
+        },
+    )
+
 fun snoozeSession(session: String, until: Long?) =
     SessionCall(
         SessionMethods.snooze,

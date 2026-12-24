@@ -1043,6 +1043,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     });
   }
 
+  function goOn(id: string, on: boolean) {
+    return gated("go on", id, (entry) => {
+      const resetsAt = entry.limitWait?.resetsAt ?? null;
+      if (on && resetsAt === null)
+        return refusal("This session cannot go on by itself", errorCode.conflict);
+      if (!entry.limitWait) return done;
+      return change(entry, { limitWait: { resetsAt, action: on ? "continue" : "none" } });
+    });
+  }
+
   const groups = new Map<string, symbol>();
   function archive(id: string, archived: boolean) {
     return gated(archived ? "archive" : "unarchive", id, (entry) => {
@@ -1875,6 +1885,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     rename,
     snooze: (id, until) => snooze(id, until),
     wake: (id) => snooze(id, null),
+    goOn,
     archive: (id) => archive(id, true),
     unarchive: (id) => archive(id, false),
     markRead: (id) => gated("mark as read", id, (entry) => change(entry, { unread: false })),
