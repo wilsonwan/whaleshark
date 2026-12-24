@@ -26,7 +26,7 @@ import {
   packageEnv,
   refusedSandbox,
 } from "./package-check.ts";
-import { mountsOf } from "./package-restart-check.ts";
+import { debuggerOf, mountsOf } from "./package-restart-check.ts";
 import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 
 test("Node loads the package check without a bundler", () => {
@@ -295,4 +295,13 @@ test("an app that runs from an AppImage is found by the name of the image", () =
     "/tmp/.mount_pin-1abc",
     "/tmp/.mount_pin-1def",
   ]);
+});
+
+test("the debugger of an app is known by its own id, and not before the file is whole", () => {
+  expect(debuggerOf("41501\n/devtools/browser/cd36daaa-8564\n")).toEqual({
+    port: 41501,
+    id: "cd36daaa-8564",
+  });
+  for (const part of ["", "41501", "41501\n/devtools/browser/"])
+    expect(debuggerOf(part)).toBeUndefined();
 });

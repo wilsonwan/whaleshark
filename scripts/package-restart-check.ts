@@ -8,7 +8,6 @@ import {
   readlinkSync,
   renameSync,
 } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { checkDisplay } from "./electron-process.ts";
 
@@ -22,14 +21,6 @@ async function until<T>(what: string, look: () => T | Promise<T>): Promise<NonNu
     if (Date.now() > end) throw new Error(`Gave up waiting for ${what}`);
     await new Promise((done) => setTimeout(done, 100));
   }
-}
-
-async function freePort() {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((done) => server.close(done));
-  return port;
 }
 
 /** The folders where the image called `name` is mounted, one for each app that runs from it. */
@@ -58,6 +49,24 @@ interface Target {
   id: string;
   type: string;
   webSocketDebuggerUrl: string;
+}
+
+/**
+ * Chromium writes the port it chose and a new id into this file each time it starts, so two apps
+ * that overlap never answer for each other.
+ */
+export function debuggerOf(portFile: string) {
+  const [, port, id] = /^(\d+)\n\/devtools\/browser\/([\w-]+)$/.exec(portFile.trim()) ?? [];
+  return port && id ? { port: Number(port), id } : undefined;
+}
+
+function runningDebugger(profile: string) {
+  try {
+    return debuggerOf(readFileSync(join(profile, "DevToolsActivePort"), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 async function shownPage(port: number) {
@@ -94,8 +103,10 @@ export async function checkRestart(source: string, root: string) {
   const next = join(folder, ".next");
   copyFileSync(source, path);
   copyFileSync(source, next);
-  const port = await freePort();
-  const app = spawn(path, [...checkDisplay(process.env).args, `--remote-debugging-port=${port}`], {
+  const config = process.env.XDG_CONFIG_HOME;
+  if (!config) throw new Error("Expected a configuration folder of its own");
+  const profile = join(config, "whaleshark");
+  const app = spawn(path, [...checkDisplay(process.env).args, "--remote-debugging-port=0"], {
     cwd: root,
     stdio: "inherit",
     detached: true,
@@ -104,9 +115,13 @@ export async function checkRestart(source: string, root: string) {
   app.once("exit", () => (ended = true));
   app.once("error", () => (ended = true));
   try {
-    const first = await until("the app to open", () => {
+    const old = await until("the app to start", () => {
       if (ended) throw new Error("The AppImage did not start");
-      return shownPage(port);
+      return runningDebugger(profile);
+    });
+    const first = await until("the app to open", () => {
+      if (ended) throw new Error("The AppImage ended before it opened");
+      return shownPage(old.port);
     });
     await until("the page to be ready", async () =>
       JSON.stringify(
@@ -118,7 +133,11 @@ export async function checkRestart(source: string, root: string) {
     renameSync(next, path);
     await evaluate(first, "whaleshark.window.restart()");
     await until("the app that was replaced to end", () => ended);
-    await until("the new app to open", async () => (await shownPage(port))?.id !== undefined);
+    const { port } = await until("the new app to start", () => {
+      const running = runningDebugger(profile);
+      return running?.id === old.id ? undefined : running;
+    });
+    await until("the new app to open", () => shownPage(port));
     await until("the version before to go", () => readdirSync(folder).join() === name);
     await until("the old mount to go", () => {
       const now = mountsOf(name);

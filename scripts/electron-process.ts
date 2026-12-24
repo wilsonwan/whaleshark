@@ -18,14 +18,17 @@ export function checkDisplay(
   return { virtual, args: x11 ? ["--ozone-platform=x11"] : [] };
 }
 
-/** The command and arguments that start a program on the display. A virtual one gets its own size. */
+/**
+ * The command and arguments that start a program on the display. A virtual one gets its own size, and
+ * `-noreset`, since Xvfb otherwise starts over when its last window closes and refuses who comes then.
+ */
 export function onDisplay(
   program: string,
   args: string[],
   display?: CheckDisplay,
 ): [command: string, args: string[]] {
   if (!display?.virtual) return [program, args];
-  return ["xvfb-run", ["-a", "-s", "-screen 0 1280x1024x24", program, ...args]];
+  return ["xvfb-run", ["-a", "-s", "-screen 0 1280x1024x24 -noreset", program, ...args]];
 }
 
 export async function endOfElectron(
