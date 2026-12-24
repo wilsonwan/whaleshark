@@ -280,6 +280,9 @@ describe("on one server", () => {
     ({ server, url, port } = await startWithSink());
     project = await addProject(await connect());
   });
+  beforeEach(() => {
+    sink.messages.length = 0;
+  });
   afterAll(() => sink.close());
 
   describe("the listener", () => {
@@ -614,20 +617,13 @@ describe("on one server", () => {
       expect((await send(port, { headers, body: listRequest })).status).toBe(404);
     });
   });
-});
-
-describe("on a server of its own", () => {
-  useSessionServers();
-
-  beforeEach(async () => {
-    sink = await FakeSink.open(join(root, "sink.sock"));
-  });
-  afterEach(() => sink.close());
 
   test("each row of the checks table gives its answer", async () => {
-    const { url, port } = await startWithSink();
     const client = await connect();
-    const project = await addProject(client);
+    const own = join(root, "distrusted");
+    mkdirSync(own);
+    const project = (await client.client.call("projects.add", { path: own })).project.id;
+    await client.client.call("projects.setTrust", { project, trust: "trusted" });
     const first = await startWithToolsMessage(client, project);
     const second = await startWithToolsMessage(client, project);
     expect(first.token).not.toBe(second.token);
@@ -681,6 +677,95 @@ describe("on a server of its own", () => {
     expect(ended.status).toBe(401);
     expect(ended.body).toBe(unauthorizedBody);
   });
+
+  describe("the token", () => {
+    test("settings exclude live grants from both the caller and other sessions", async () => {
+      const client = await connect();
+      const other = await startWithToolsMessage(client, project);
+      const session = await startSession(client, "fake", project);
+      await client.client.call("sessions.send", { session, text: "tools-secret" });
+      await waitForOpenRequests(client, session);
+      const own = sink.toolsMessages().at(-1)!.token;
+      const { client: writer } = await mcpClient(url, own);
+      const { client: reader } = await mcpClient(url, other.token);
+      const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+      try {
+        for (const model of [own, "prefix" + other.token + "suffix"]) {
+          const price = { agent: null, model, input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
+          const reply = await writer.callTool({
+            name: "settings_update",
+            arguments: { values: { priceOverrides: [price] } },
+          });
+          expect(reply).toMatchObject({
+            isError: true,
+            content: [{ text: expect.stringMatching(/^not_allowed:/) }],
+          });
+          expect(db.prepare("SELECT count(*) AS total FROM settings").get()?.total).toBe(0);
+          const page = await reader.callTool({ name: "settings_read", arguments: {} });
+          const shown = JSON.stringify([
+            reply,
+            page,
+            await entityData(client, "settings", "machine"),
+            await timeline(client, session),
+            server.stdout(),
+            server.stderr(),
+          ]);
+          for (const token of [own, other.token]) expect(shown.includes(token)).toBe(false);
+        }
+      } finally {
+        db.close();
+      }
+    });
+
+    test("is found in no file, log, process argument or environment after tools-message", async () => {
+      const client = await connect();
+      const { token, pid } = await startWithToolsMessage(client, project);
+      const hash = createHash("sha256").update(token).digest();
+      const needles = [
+        Buffer.from(token),
+        Buffer.from(hash.toString("hex")),
+        Buffer.from(hash.toString("base64url")),
+        hash,
+      ];
+      const holds = (bytes: Buffer) => needles.some((needle) => bytes.includes(needle));
+      const files = (folder: string): string[] =>
+        readdirSync(folder, { recursive: true, encoding: "utf8" })
+          .map((name) => join(folder, name))
+          .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true);
+      const scanned = [...files(dataDir), ...files(home)];
+      expect(scanned.length).toBeGreaterThan(0);
+      for (const path of scanned) expect(holds(readFileSync(path)), path).toBe(false);
+      expect(holds(Buffer.from(server.stdout() + server.stderr()))).toBe(false);
+      expect(isRunning(pid)).toBe(true);
+      for (const owner of [pid, server.child.pid as number]) {
+        for (const part of ["cmdline", "environ"]) {
+          expect(holds(readFileSync(`/proc/${owner}/${part}`)), `${owner} ${part}`).toBe(false);
+        }
+      }
+    });
+  });
+
+  test("SIGTERM during a call of the waiting tool: the call gets its error before the server exits", async () => {
+    const client = await connect();
+    const session = await startSession(client, "fake", project);
+    expect(await turn(client, session, "tools-wait")).toBe("done");
+    await waitForNotices(client, session, waitingText, 1);
+    await stop(server);
+    const [ended] = await sink.waitFor(
+      () => (sink.ended("test_wait").length > 0 ? sink.ended("test_wait") : undefined),
+      "the waiting call to end",
+    );
+    expect(ended?.outcome).toBe(`tool error: ${stoppingText}`);
+  });
+});
+
+describe("on a server of its own", () => {
+  useSessionServers();
+
+  beforeEach(async () => {
+    sink = await FakeSink.open(join(root, "sink.sock"));
+  });
+  afterEach(() => sink.close());
 
   describe("session terminals through the tools endpoint", () => {
     async function withHost(run: (host: ReturnType<typeof startHost>) => Promise<void>) {
@@ -761,89 +846,5 @@ describe("on a server of its own", () => {
     expect(code).toBe(1);
     expect(server.stderr()).toContain(`"${badToolName}"`);
     expect(server.stderr()).not.toMatch(/^Listening on /m);
-  });
-
-  test("SIGTERM during a call of the waiting tool: the call gets its error before the server exits", async () => {
-    const { server } = await startWithSink();
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "tools-wait")).toBe("done");
-    await waitForNotices(client, session, waitingText, 1);
-    await stop(server);
-    const [ended] = await sink.waitFor(
-      () => (sink.ended("test_wait").length > 0 ? sink.ended("test_wait") : undefined),
-      "the waiting call to end",
-    );
-    expect(ended?.outcome).toBe(`tool error: ${stoppingText}`);
-  });
-
-  describe("the token", () => {
-    test("settings exclude live grants from both the caller and other sessions", async () => {
-      const { server, url } = await startWithSink();
-      const client = await connect();
-      const project = await addProject(client);
-      const other = await startWithToolsMessage(client, project);
-      const session = await startSession(client, "fake", project);
-      await client.client.call("sessions.send", { session, text: "tools-secret" });
-      await waitForOpenRequests(client, session);
-      const own = sink.toolsMessages().at(-1)!.token;
-      const { client: writer } = await mcpClient(url, own);
-      const { client: reader } = await mcpClient(url, other.token);
-      const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
-      try {
-        for (const model of [own, "prefix" + other.token + "suffix"]) {
-          const price = { agent: null, model, input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
-          const reply = await writer.callTool({
-            name: "settings_update",
-            arguments: { values: { priceOverrides: [price] } },
-          });
-          expect(reply).toMatchObject({
-            isError: true,
-            content: [{ text: expect.stringMatching(/^not_allowed:/) }],
-          });
-          expect(db.prepare("SELECT count(*) AS total FROM settings").get()?.total).toBe(0);
-          const page = await reader.callTool({ name: "settings_read", arguments: {} });
-          const shown = JSON.stringify([
-            reply,
-            page,
-            await entityData(client, "settings", "machine"),
-            await timeline(client, session),
-            server.stdout(),
-            server.stderr(),
-          ]);
-          for (const token of [own, other.token]) expect(shown.includes(token)).toBe(false);
-        }
-      } finally {
-        db.close();
-      }
-    });
-
-    test("is found in no file, log, process argument or environment after tools-message", async () => {
-      const { server } = await startWithSink();
-      const client = await connect();
-      const { token, pid } = await startWithToolsMessage(client);
-      const hash = createHash("sha256").update(token).digest();
-      const needles = [
-        Buffer.from(token),
-        Buffer.from(hash.toString("hex")),
-        Buffer.from(hash.toString("base64url")),
-        hash,
-      ];
-      const holds = (bytes: Buffer) => needles.some((needle) => bytes.includes(needle));
-      const files = (folder: string): string[] =>
-        readdirSync(folder, { recursive: true, encoding: "utf8" })
-          .map((name) => join(folder, name))
-          .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true);
-      const scanned = [...files(dataDir), ...files(home)];
-      expect(scanned.length).toBeGreaterThan(0);
-      for (const path of scanned) expect(holds(readFileSync(path)), path).toBe(false);
-      expect(holds(Buffer.from(server.stdout() + server.stderr()))).toBe(false);
-      expect(isRunning(pid)).toBe(true);
-      for (const owner of [pid, server.child.pid as number]) {
-        for (const part of ["cmdline", "environ"]) {
-          expect(holds(readFileSync(`/proc/${owner}/${part}`)), `${owner} ${part}`).toBe(false);
-        }
-      }
-    });
   });
 });
