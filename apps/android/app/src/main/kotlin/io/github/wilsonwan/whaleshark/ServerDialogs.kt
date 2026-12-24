@@ -23,6 +23,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.setup.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 private enum class ServerPage {
@@ -228,10 +229,10 @@ private fun RollbackConfirmation(
         "Roll back $name from ${plan.from} to ${plan.to}? If the service is installed, the server will try to stop and restart it."
     )
     plan.restoresBackupFrom?.let {
-        val time = LocalDateTime.parse(it, DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss'Z'"))
-        val utc = time.format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss"))
+        val made = LocalDateTime.parse(it, DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss'Z'"))
+        val time = rememberTimeWords().dated(made.toInstant(ZoneOffset.UTC).toEpochMilli())
         Text(
-            "Restoring the backup from $utc UTC loses later changes from the restored database. The newer database is kept beside it."
+            "Restoring the backup from $time loses later changes from the restored database. The newer database is kept beside it."
         )
     }
     IdleHold(name, offer.idle)

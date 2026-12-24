@@ -20,6 +20,18 @@ class PlaceRailTest : ShellFixture() {
     }
 
     @Test
+    fun settingsBelongToNoTab() = runTest {
+        openList()
+        tap("side-sheet-open")
+        tap("settings-open")
+        tag("settings").assertExists()
+        for (place in Place.entries) tag("place-$place").assertIsNotSelected()
+        tap("place-SESSIONS")
+        tag("settings").assertDoesNotExist()
+        tag("place-SESSIONS").assertIsSelected()
+    }
+
+    @Test
     fun largeTextLeavesTheRailTheSameWidth() = runTest {
         RuntimeEnvironment.setFontScale(2f)
         compose.activityRule.scenario.recreate()

@@ -53,6 +53,11 @@ internal val quietText: TextStyle
 internal val lineLimit: Int
     @Composable get() = if (LocalDensity.current.fontScale > 1.3f) 4 else 1
 
+/** A line that ends with a path loses its middle, so that the name of the file stays. */
+@Composable
+internal fun cutOf(endsWithPath: Boolean, lines: Int = lineLimit) =
+    if (endsWithPath && lines == 1) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis
+
 /** One grey line between the messages, with an arrow when it [opens] what stands behind it. */
 @Composable
 internal fun QuietLine(
@@ -63,6 +68,7 @@ internal fun QuietLine(
     hidden: Boolean = true,
     opens: Boolean = true,
     problem: Boolean = false,
+    endsWithPath: Boolean = false,
     end: @Composable RowScope.() -> Unit = {},
     open: () -> Unit,
 ) {
@@ -84,7 +90,7 @@ internal fun QuietLine(
             color = if (problem) MaterialTheme.colorScheme.error else muted,
             inlineContent = marks,
             maxLines = lineLimit,
-            overflow = TextOverflow.Ellipsis,
+            overflow = cutOf(endsWithPath),
             style = quietText,
         )
         end()
@@ -100,12 +106,14 @@ internal fun QuietLine(
 
 @Composable
 internal fun StepsLine(steps: List<TimelineItem>, waiting: Set<String>, open: () -> Unit) {
-    val line = remember(steps, waiting) { stepsLine(steps, waiting) }
+    val folder = LocalSessionFolder.current.path
+    val line = remember(steps, waiting, folder) { stepsLine(steps, waiting, folder) }
     QuietLine(
         line.title,
         "steps",
         line.name,
         problem = line.problem && line.end.isEmpty(),
+        endsWithPath = line.endsWithPath,
         end = {
             if (line.end.isNotEmpty())
                 Text(line.end, color = MaterialTheme.colorScheme.error, style = quietText)
@@ -118,9 +126,7 @@ internal fun StepsLine(steps: List<TimelineItem>, waiting: Set<String>, open: ()
 internal fun ChangesLine(edits: List<TimelineItem>, open: () -> Unit) {
     val changed = remember(edits) { changedFiles(edits) }
     val lines = changed.lines
-    val label =
-        if (lines == null) changed.title
-        else "${changed.title}, ${lines.added} lines added, ${lines.removed} removed"
+    val label = listOfNotNull(changed.title, lines?.words()).joinToString()
     QuietLine(
         changed.title,
         "changes",
@@ -129,8 +135,10 @@ internal fun ChangesLine(edits: List<TimelineItem>, open: () -> Unit) {
             if (lines != null) {
                 val colors = LocalWhalesharkColors.current
                 val style = quietText.copy(textDirection = TextDirection.Ltr)
-                Text("+${lines.added}", color = colors[ColorTokens.diffAddFg], style = style)
-                Text("−${lines.removed}", color = colors[ColorTokens.diffDelFg], style = style)
+                if (lines.added > 0)
+                    Text("+${lines.added}", color = colors[ColorTokens.diffAddFg], style = style)
+                if (lines.removed > 0)
+                    Text("−${lines.removed}", color = colors[ColorTokens.diffDelFg], style = style)
             }
         },
         open = open,
@@ -246,7 +254,7 @@ internal fun WorkingLine(
             color = muted,
             inlineContent = marks,
             maxLines = lineLimit,
-            overflow = TextOverflow.Ellipsis,
+            overflow = cutOf(working.endsWithPath),
             style = quietText,
         )
         Text(

@@ -75,6 +75,13 @@ private const val MAX_COMMIT = 64
 fun listBases(project: String) =
     SessionCall(SessionMethods.bases, buildJsonObject { put("project", entityId(project)) })
 
+/** The folder that a session with a worktree of its own works in. */
+fun worktreeFolder(session: String) =
+    SessionCall(
+        SessionMethods.worktreeFolder,
+        buildJsonObject { put("session", entityId(session)) },
+    )
+
 private fun branchName(name: String) = name.also {
     require(it.isNotEmpty() && it.toByteArray().size <= Limits.MAX_BASE_NAME_BYTES)
 }

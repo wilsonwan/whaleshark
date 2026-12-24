@@ -386,9 +386,10 @@ private fun ForgeRows(
                         focus.requestFocus()
                         overview.lastOpened = null
                     }
+                val time = rememberTimeWords()
                 val description =
-                    remember(row, source) {
-                        "${source.projectName}\n${row.description()}".forgePlain()
+                    remember(row, source, time) {
+                        "${source.projectName}\n${row.description(time)}".forgePlain()
                     }
                 ForgeItem(
                     row,

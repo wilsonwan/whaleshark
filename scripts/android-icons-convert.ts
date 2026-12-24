@@ -44,6 +44,7 @@ export const lucideIcons = {
   circleHelp: "circle-question-mark",
   circlePlay: "circle-play",
   circleSlash: "circle-slash",
+  circleStop: "circle-stop",
   circleX: "circle-x",
   clipboardPaste: "clipboard-paste",
   clock: "clock",

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -41,7 +42,7 @@ class SessionChangesTest : ShellFixture() {
         openFiles()
         tag("tab-changes").assertIsSelected()
         tag("change-0").assert(hasContentDescription("note, Changed, in docs, 2 added, 1 removed"))
-        tag("change-1").assert(hasContentDescription("image.PNG, New, 1 added, 0 removed"))
+        tag("change-1").assert(hasContentDescription("image.PNG, New, 1 added"))
         tag("change-2").assert(hasContentDescription("changes, Changed, 2 added, 1 removed"))
         tap("change-2")
         settle()
@@ -62,6 +63,21 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun theLineCountsOfADiffAreClearOfTheRoundCornerAndSayNoZero() = runTest {
+        val files = openList().files
+        files.status = files.status(files.changed("docs/note"))
+        files.diffs["unstaged:docs/note"] = files.diff("docs/note", listOf("new"))
+        openFiles()
+        compose.onNodeWithText("+1", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("−0", useUnmergedTree = true).assertDoesNotExist()
+        tap("change-0")
+        settle()
+        val sheet = tag("change-diff").getUnclippedBoundsInRoot().top
+        val words = compose.onNodeWithText("1 added").getUnclippedBoundsInRoot().top
+        assertTrue("$sheet $words", words - sheet >= 16.dp)
+    }
+
+    @Test
     fun onlyTheShownFilesAreCounted() = runTest {
         val fake = openList()
         val files = fake.files
@@ -69,12 +85,12 @@ class SessionChangesTest : ShellFixture() {
         files.status = files.status(*paths.map { files.changed(it) }.toTypedArray())
         for (path in paths) files.diffs["unstaged:$path"] = files.diff(path, listOf("a"))
         openFiles()
-        tag("change-0").assert(hasContentDescription("file0, Changed, 1 added, 0 removed"))
+        tag("change-0").assert(hasContentDescription("file0, Changed, 1 added"))
         val first = fake.params("git.diff").size
         assertTrue("$first files were counted", first in 1..25)
         tag("changes").performScrollToKey("file250")
         settleCounts()
-        tag("change-250").assert(hasContentDescription("file250, Changed, 1 added, 0 removed"))
+        tag("change-250").assert(hasContentDescription("file250, Changed, 1 added"))
         val counted = fake.params("git.diff")
         assertTrue("${counted.size} files were counted", counted.size <= 50)
         tag("changes").performScrollToKey("file0")

@@ -26,10 +26,7 @@ import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.setup.Outcome
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.io.File
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -1732,9 +1729,7 @@ class ShellTest : ShellFixture() {
         compose.onAllNodesWithText(project).assertCountEquals(2).onLast().assertIsDisplayed()
         compose.onNodeWithText("office").assertIsDisplayed()
         compose.onNodeWithText("agent").assertIsDisplayed()
-        val date =
-            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-                .withZone(ZoneId.systemDefault())
+        val time = TimeWords(ZoneId.systemDefault(), hours24 = false)
         for ((id, label) in
             mapOf(
                 "ask" to "Ask for everything",
@@ -1751,8 +1746,8 @@ class ShellTest : ShellFixture() {
             compose.onNodeWithText("Needs you: Request").assertIsDisplayed()
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
         }
-        compose.onNodeWithText("${date.format(Instant.ofEpochSecond(12))}").assertIsDisplayed()
-        compose.onNodeWithText("${date.format(Instant.ofEpochSecond(89))}").assertIsDisplayed()
+        compose.onNodeWithText(time.dated(12000)).assertIsDisplayed()
+        compose.onNodeWithText(time.dated(89000)).assertIsDisplayed()
     }
 
     @Test

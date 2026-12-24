@@ -61,7 +61,12 @@ internal fun FilesRoute(
     val directory = machine.directory()
     val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
     val title = row?.title ?: "Session"
-    val files = retain(sessions, id, directory.cursor?.epoch) { SessionFiles(sessions, id) }
+    val files =
+        retain(sessions, id, directory.cursor?.epoch) {
+            val first = sessions.fileToOpen
+            sessions.fileToOpen = null
+            SessionFiles(sessions, id, first)
+        }
     val changes =
         retain(sessions, id, directory.cursor?.epoch) {
             sessions.changes(id).also { it.enter() }
@@ -119,7 +124,12 @@ internal fun FilesScreen(
     val browser = rememberLazyListState()
     val results = rememberLazyListState()
     val change = changes?.opening
-    val tabs = changes != null && book == null && files.view == FileView.BROWSE && change == null
+    val tabs =
+        changes != null &&
+            book == null &&
+            !files.opensFirst &&
+            files.view == FileView.BROWSE &&
+            change == null
     val listingChanges = tabs && changes.showing
     val back = { if (changes?.close() != true && !files.back()) close(null) }
     BackHandler(change != null || book != null || files.view != FileView.BROWSE) { back() }
@@ -127,7 +137,7 @@ internal fun FilesScreen(
     Page(
         when {
             change != null -> "Change"
-            book != null -> "File"
+            book != null || files.opensFirst -> "File"
             files.view == FileView.SEARCH -> "Search in files"
             files.view == FileView.FIND -> "Go to file"
             else -> "Files"
@@ -151,7 +161,7 @@ internal fun FilesScreen(
                 },
             ),
         detail = {
-            val path = change?.path ?: book?.path
+            val path = change?.path ?: book?.path ?: files.first?.path
             Text(
                 fileLabel(path ?: title.prefixPoints(100)),
                 if (path == null) Modifier else Modifier.testTag("file-title"),
@@ -165,7 +175,10 @@ internal fun FilesScreen(
     ) {
         if (change != null) ChangeDiff(changes)
         else
-            Column(Modifier.padding(horizontal = 12.dp)) {
+            Column(
+                Modifier.padding(horizontal = 12.dp)
+                    .padding(top = if (book != null || files.opensFirst) cornerRoom() else 0.dp)
+            ) {
                 if (tabs)
                     Segments(
                         listOf(
@@ -181,7 +194,7 @@ internal fun FilesScreen(
                     if (machine != null) ChangesList(machine, changes)
                     return@Column
                 }
-                if (book == null)
+                if (book == null && !files.opensFirst)
                     when (files.view) {
                         FileView.BROWSE -> {
                             Row(
@@ -210,7 +223,7 @@ internal fun FilesScreen(
                 }
                 if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
                 if (book != null) key(book) { FileLines(files, book) }
-                else
+                else if (!files.opensFirst)
                     when (files.view) {
                         FileView.BROWSE -> Browser(files, browser, changes)
                         else -> Results(files, results)

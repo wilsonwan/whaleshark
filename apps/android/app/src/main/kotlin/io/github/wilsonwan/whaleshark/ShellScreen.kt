@@ -59,6 +59,7 @@ private const val ADD_LISTED = "add/"
 
 /** The page between sending the first message and the conversation. */
 private const val STARTING = "starting"
+private const val SETTINGS_LIST = "settings"
 
 private const val NO_WAY_THERE =
     "This phone has no connection to that computer. Add one under Connections to open the session."
@@ -545,6 +546,7 @@ internal fun ShellScreen(shell: Shell) {
                             half.takeIf { wide },
                             sheet,
                             sources.any { it.trouble != null },
+                            at.takeUnless { wide && pages.firstOrNull() == SETTINGS_LIST },
                             ::tab,
                         )
                     val frame = frameAt(place)
@@ -868,7 +870,7 @@ internal fun ShellScreen(shell: Shell) {
                             all.find { it.entry.id == id }?.let(::compose)
                         }
                     }
-                    val inSettings = pages.firstOrNull() == "settings"
+                    val inSettings = pages.firstOrNull() == SETTINGS_LIST
                     fun openArchive() {
                         split.hidden = false
                         go(Place.SESSIONS)
@@ -1150,7 +1152,7 @@ internal fun ShellScreen(shell: Shell) {
                                                         base.listWidth,
                                                         base.sheet,
                                                         base.attention,
-                                                        base.go,
+                                                        go = base.go,
                                                     )
                                                 val currentStack = latestStack.value
                                                 Box(

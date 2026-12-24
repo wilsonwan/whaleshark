@@ -1,8 +1,11 @@
 package io.github.wilsonwan.whaleshark
 
+import android.provider.Settings
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -43,6 +46,29 @@ class ConversationHeaderTest : ConversationFixture() {
         menu()
         tag("menu-Details").performClick()
         tag("details").assertExists()
+    }
+
+    @Test
+    fun theDetailsSayTimesInTheClockOfThePhoneWithoutSeconds() = runTest {
+        val setting = Settings.System.TIME_12_24
+        val resolver = compose.activity.contentResolver
+        val previous = Settings.System.getString(resolver, setting)
+        val at = LocalDate.of(2026, 12, 2).atTime(13, 5, 6).atZone(ZoneId.systemDefault())
+        try {
+            Settings.System.putString(resolver, setting, "24")
+            open(0) {
+                change(
+                    FakeMachine.session("s").sessionData {
+                        put("lastActivity", at.toInstant().toEpochMilli())
+                    }
+                )
+            }
+            menu()
+            tag("menu-Details").performClick()
+            compose.onNodeWithText("2 Dec 2026, 13:05", substring = true).assertExists()
+        } finally {
+            Settings.System.putString(resolver, setting, previous)
+        }
     }
 
     @Test

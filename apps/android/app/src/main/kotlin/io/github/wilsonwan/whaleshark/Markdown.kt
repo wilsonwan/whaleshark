@@ -134,6 +134,9 @@ internal suspend fun parseMarkdown(
 
 /** Marks where a link or picture leads, in a text that spells it out after its caption. */
 internal const val TARGET = "target"
+
+/** Marks the caption of a link to a file on the computer. */
+internal const val FILE = "file"
 private const val MAX_INDENT_LEVELS = 8
 
 private class MarkdownReader(
@@ -197,14 +200,14 @@ private class MarkdownReader(
                                 .map { row ->
                                     row.children
                                         .filter { it.type == GfmToken.CELL }
-                                        .map { inline(it) }
+                                        .map { inline(it).trimmed() }
                                 }
                         )
                     )
                 Block.PARAGRAPH -> addAll(paragraph(node))
                 else -> {
                     val heading = node.child(Token.ATX_CONTENT) ?: node.child(Token.SETEXT_CONTENT)
-                    if (heading != null) add(MarkdownBlock.Prose(inline(heading), true))
+                    if (heading != null) add(MarkdownBlock.Prose(inline(heading).trimmed(), true))
                     else add(MarkdownBlock.Prose(AnnotatedString(node.raw)))
                 }
             }
@@ -331,8 +334,12 @@ private class MarkdownReader(
             for (part in title.children.drop(1).dropLast(1)) draw(part)
         }
         if (image || !url.isWebAddress()) {
+            val from = length
             caption()
             val start = length
+            if (!image && start > from && filePlace(url) != null)
+                addStringAnnotation(FILE, url, from, start)
+            if (inline(title.children.drop(1).dropLast(1)).text == url) return
             append(" ")
             address(url) { append(url) }
             addStringAnnotation(TARGET, "", start, length)

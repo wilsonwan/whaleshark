@@ -52,16 +52,16 @@ class PicturesTest : ShellFixture() {
         }
     }
 
-    private fun reply(text: String) = buildJsonObject {
+    private fun reply(text: String, streaming: Boolean = false, rev: Int = 2) = buildJsonObject {
         put("kind", "agent")
         put("id", "a2")
         put("seq", 2)
-        put("rev", 2)
+        put("rev", rev)
         put("time", 2)
         put("author", "fake")
         put("model", JsonNull)
         put("text", text)
-        put("streaming", false)
+        put("streaming", streaming)
     }
 
     private suspend fun TestScope.conversation(
@@ -185,6 +185,21 @@ class PicturesTest : ShellFixture() {
                 source.getValue(it).jsonPrimitive.content
             },
         )
+    }
+
+    @Test
+    fun aPictureRefusedWhileTheReplyIsWrittenIsDrawnAtItsEnd() = runTest {
+        val text = "![the map](out/map.png)"
+        val fake = conversation(reply(text, streaming = true))
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            fake.asked().isNotEmpty()
+        }
+        settle()
+        compose.onNodeWithText("the map out/map.png").assertDoesNotExist()
+        fake.images["out/map.png"] = testPng(40, 20)
+        fake.publish("s1", reply(text, rev = 3))
+        shown(1)
     }
 
     @Test

@@ -50,7 +50,6 @@ import java.math.BigInteger
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlin.math.roundToLong
 
 internal val agentColors =
@@ -215,24 +214,27 @@ private fun Small(text: String, modifier: Modifier = Modifier, color: Color? = n
 private fun CardTitle(text: String) =
     Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 
-private fun numbersFrom(at: Long, now: Long): String {
+private fun numbersFrom(at: Long, now: Long, words: TimeWords): String {
     val zone = ZoneId.systemDefault()
     val time = Instant.ofEpochMilli(at).atZone(zone)
-    val words = time.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+    val clock = words.clock(at)
     val today = time.toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     return "Numbers from " +
-        if (today) words else time.format(DateTimeFormatter.ofPattern("d MMM")) + ", $words"
+        if (today) clock else time.format(DateTimeFormatter.ofPattern("d MMM")) + ", $clock"
 }
 
-/** What to know about this connection's numbers, or null when they are complete and current. */
-private fun UsageShown.trouble(now: Long): String? {
+/** Whether this connection's numbers are not complete or not current. */
+private val UsageShown.troubled
+    get() = failure != null || answer != null && !current
+
+private fun UsageShown.trouble(now: Long, time: TimeWords): String {
     val words =
         listOfNotNull(
             failure,
             "Not up to date".takeIf { failure == null && answer != null && !current },
-            answer?.let { numbersFrom(it.at, now) }.takeIf { failure != null || !current },
+            answer?.let { numbersFrom(it.at, now, time) },
         )
-    return if (words.isEmpty()) null else (listOf(source.name) + words).joinToString(" · ")
+    return (listOf(source.name) + words).joinToString(" · ")
 }
 
 private fun LazyListScope.status(
@@ -243,7 +245,7 @@ private fun LazyListScope.status(
     none: String,
 ) {
     for (one in shown) {
-        one.trouble(state.now())?.let { note { MessageLine(it) } }
+        if (one.troubled) note { MessageLine(one.trouble(state.now(), rememberTimeWords())) }
         if (one.old) note { UpdateHere(one.source.sessions) }
         if ((one.answer as? UsageAnswer.Report)?.cut == true)
             note { MessageLine("${one.source.name} · Breakdown truncated") }
@@ -297,13 +299,9 @@ private fun cost(value: Double) = dollars(BigInteger.valueOf((value * 1e6).round
 
 private fun format(value: Double, tokens: Boolean) = if (tokens) compact(value) else cost(value)
 
-private fun dayLabel(at: Long, hourly: Boolean): String =
-    Instant.ofEpochMilli(at)
-        .atZone(ZoneId.systemDefault())
-        .format(
-            if (hourly) DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-            else DateTimeFormatter.ofPattern("d MMM")
-        )
+private fun TimeWords.day(at: Long, hourly: Boolean): String =
+    if (hourly) clock(at)
+    else Instant.ofEpochMilli(at).atZone(zone).format(DateTimeFormatter.ofPattern("d MMM"))
 
 @Composable
 private fun Headline(state: UsageState, answers: List<UsageAnswer.Report>) {
@@ -317,11 +315,12 @@ private fun Headline(state: UsageState, answers: List<UsageAnswer.Report>) {
         }
     val day = state.day?.takeIf { lines.isNotEmpty() }?.let(buckets::nearest)
     val hourly = state.days == 1
+    val time = rememberTimeWords()
     val sessions =
         reports.takeIf { all -> all.all { it.sessions != null } }?.sumOf { it.sessions!! }
     Section(Modifier.testTag("usage-headline"), first = true) {
         Muted(
-            headline(total, tokens) + if (day == null) "" else ", " + dayLabel(buckets[day], hourly)
+            headline(total, tokens) + if (day == null) "" else ", " + time.day(buckets[day], hourly)
         )
         Text(
             if (day == null) amount(total, tokens)
@@ -379,6 +378,7 @@ private fun Chart(
     hourly: Boolean,
     toggle: (Int) -> Unit,
 ) {
+    val time = rememberTimeWords()
     val colors = lines.map { agentColor(it.first) }
     val guide = MaterialTheme.colorScheme.outlineVariant
     val marker = MaterialTheme.colorScheme.onSurfaceVariant
@@ -435,7 +435,7 @@ private fun Chart(
                 Row(Modifier.matchParentSize()) {
                     for (i in 0 until size) {
                         val spoken =
-                            dayLabel(buckets[i], hourly) +
+                            time.day(buckets[i], hourly) +
                                 ": " +
                                 lines.joinToString(", ") { (agent, values) ->
                                     usageAgentName(agent) + " " + format(values[i], tokens)
@@ -466,7 +466,7 @@ private fun Chart(
             Arrangement.SpaceBetween,
         ) {
             for (f in listOf(0.0, 0.5, 1.0)) Small(
-                dayLabel(buckets[((size - 1) * f).toInt()], hourly)
+                time.day(buckets[((size - 1) * f).toInt()], hourly)
             )
         }
     }

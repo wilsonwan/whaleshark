@@ -258,7 +258,12 @@ private fun ForgeRow.details(): String =
     when (this) {
         is ForgePull ->
             "#$number · ${author?.login ?: "ghost"} · $head into $base · " +
-                "+$additions −$deletions in $changedFiles files"
+                listOfNotNull(
+                        "+$additions".takeIf { additions > 0 },
+                        "−$deletions".takeIf { deletions > 0 },
+                        "in ${plural(changedFiles, "file")}",
+                    )
+                    .joinToString(" ")
         is ForgeIssue -> "#$number · ${author?.login ?: "ghost"} · ${plural(comments, "comment")}"
         is ForgeDetail -> "#$number · ${author?.login ?: "ghost"} · ${plural(comments, "comment")}"
         is ForgeRun ->
@@ -380,6 +385,7 @@ internal fun ForgeFacts(facts: List<Pair<String, String>>) {
 /** Who wrote a comment or review and when, with an optional muted note. */
 @Composable
 internal fun ForgeByline(author: String, at: Long, note: String? = null) {
+    val time = rememberTimeWords()
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             remember(author) { forgeLine(author) },
@@ -388,7 +394,7 @@ internal fun ForgeByline(author: String, at: Long, note: String? = null) {
             style = MaterialTheme.typography.bodyMedium,
         )
         Text(
-            listOfNotNull(forgeDate(at), note).joinToString(" · ", prefix = " · "),
+            listOfNotNull(time.dated(at), note).joinToString(" · ", prefix = " · "),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
         )

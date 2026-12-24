@@ -58,23 +58,32 @@ private fun changedFiles(tools: List<Tool>): Int {
 private fun counted(count: Int, status: String) =
     if (count == 1) "1 step $status" else "$count steps $status"
 
-private fun newest(runs: List<ItemContent.ToolRun>, waits: Boolean): String? {
-    val last = runs.lastOrNull()?.line(waits)?.title ?: return null
-    return if (runs.size == 1) last else "$last and ${runs.size - 1} more"
+private fun newest(
+    runs: List<ItemContent.ToolRun>,
+    waits: Boolean,
+    folder: String?,
+): ToolLine? {
+    val last = runs.lastOrNull()?.line(waits, folder) ?: return null
+    return if (runs.size == 1) last
+    else last.copy(title = "${last.title} and ${runs.size - 1} more", endsWithPath = false)
 }
 
 /**
  * What a run of steps did, in the order in which it first did each kind, then what those in
  * [waiting] want to do. What still runs is said only when there is nothing else.
  */
-internal fun stepsLine(steps: List<TimelineItem>, waiting: Set<String> = emptySet()): ToolLine {
+internal fun stepsLine(
+    steps: List<TimelineItem>,
+    waiting: Set<String> = emptySet(),
+    folder: String? = null,
+): ToolLine {
     val (waits, others) =
         steps
             .filter { it.content is ItemContent.ToolRun }
             .partition { it.id in waiting }
             .let { (waits, others) -> waits.runs() to others.runs() }
     val byStatus = others.groupBy { if (it.failed) ToolStatus.FAILED else it.status }
-    val wanted = newest(waits, waits = true)
+    val wanted = newest(waits, waits = true, folder)
     val said = buildList {
         byStatus[ToolStatus.DONE]
             .orEmpty()
@@ -85,22 +94,38 @@ internal fun stepsLine(steps: List<TimelineItem>, waiting: Set<String> = emptySe
         for (status in listOf(ToolStatus.DECLINED, ToolStatus.CANCELLED)) byStatus[status]?.let {
             add(counted(it.size, status.word))
         }
-        if (wanted != null) add(wanted.replaceFirstChar(Char::lowercase))
+        if (wanted != null) add(wanted.title.replaceFirstChar(Char::lowercase))
     }
     val failed = byStatus[ToolStatus.FAILED]?.let { counted(it.size, "failed") }
-    val title =
-        said.joinToString(", ").ifEmpty {
-            failed ?: newest(byStatus[ToolStatus.RUNNING].orEmpty(), waits = false) ?: "Thought"
-        }
+    val running =
+        if (said.isEmpty() && failed == null)
+            newest(byStatus[ToolStatus.RUNNING].orEmpty(), waits = false, folder)
+        else null
+    val title = said.joinToString(", ").ifEmpty { failed ?: running?.title ?: "Thought" }
     return ToolLine(
         title.replaceFirstChar(Char::uppercase),
         "",
         failed.orEmpty().takeIf { said.isNotEmpty() }.orEmpty(),
         problem = failed != null,
+        endsWithPath = (if (said.size == 1) wanted else running)?.endsWithPath == true,
     )
 }
 
 private fun List<TimelineItem>.runs() = map { it.content as ItemContent.ToolRun }
+
+/** Such as "1 line added, 2 removed", or null when no line changed. */
+internal fun LineCounts.words(): String? {
+    val first = if (added > 0) added else removed
+    return said()?.replaceFirst(" ", if (first == 1L) " line " else " lines ")
+}
+
+private fun Long.said(what: String) = if (this > 0) "$this $what" else null
+
+/** Such as "1 added, 2 removed", or null when no line changed. */
+internal fun LineCounts.said(between: String = ", ") =
+    listOfNotNull(added.said("added"), removed.said("removed"))
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString(between)
 
 /** What a turn changed. The line counts are null when some lines were left out. */
 internal data class ChangedFiles(val files: Int, val lines: LineCounts?) {
@@ -141,7 +166,12 @@ internal val Tool.icon
         }
 
 /** What the agent does now, and since when. */
-internal class Working(val words: String, val since: Long)
+internal class Working(
+    val words: String,
+    val since: Long,
+    val step: ItemContent.ToolRun? = null,
+    val endsWithPath: Boolean = false,
+)
 
 internal fun working(
     items: List<TimelineItem>,
@@ -160,5 +190,5 @@ internal fun working(
             (last.content as? ItemContent.Agent)?.streaming == true -> "Writing"
             else -> "Working"
         }
-    return Working(words, asked.time)
+    return Working(words, asked.time, step as? ItemContent.ToolRun)
 }

@@ -90,7 +90,7 @@ internal fun ConversationItem(
                         (content.error?.let { "\n$it" } ?: "")
                 val failed = content.outcome == TurnOutcome.FAILED
                 Mark(
-                    if (failed) LineIcons.circleAlert else LineIcons.square,
+                    if (failed) LineIcons.circleAlert else LineIcons.circleStop,
                     words,
                     if (failed) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -369,7 +369,7 @@ private fun DisclosureRow(
             remember(line.title) { revealHidden(line.title) },
             Modifier.weight(1f),
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = cutOf(line.endsWithPath, lines = 1),
             inlineContent = marks,
             style = quietText,
         )
@@ -413,7 +413,8 @@ private fun DisclosureRow(
 
 @Composable
 private fun ToolRecord(run: ItemContent.ToolRun, waits: Boolean, onParsed: () -> Unit) {
-    val line = remember(run, waits) { run.line(waits) }
+    val folder = LocalSessionFolder.current.path
+    val line = remember(run, waits, folder) { run.line(waits, folder) }
     val tool = run.tool
     val hasDetails =
         tool !is Tool.Other ||

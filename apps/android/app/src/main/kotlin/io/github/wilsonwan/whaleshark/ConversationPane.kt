@@ -13,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -30,10 +29,6 @@ import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import io.github.wilsonwan.whaleshark.sessions.TimelineStore
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -348,9 +343,7 @@ private fun ConversationBody(
             }
         }
         row?.session?.hold?.let {
-            val time =
-                android.text.format.DateFormat.getTimeFormat(LocalContext.current)
-                    .format(java.util.Date(it.until))
+            val time = rememberTimeWords().clock(it.until)
             Column(
                 Modifier.heightIn(max = 96.dp)
                     .verticalScroll(rememberScrollState())
@@ -409,25 +402,43 @@ private fun ConversationBody(
                         ))
                     .associate { it.id to it.title }
             }
-        ConversationHistory(
-            row,
-            directory,
-            id,
-            machine,
-            connected,
-            sessions,
-            showLoading = selected && summary == null,
-            subagents =
-                remember(sessions?.agents?.cached, titles) {
-                    SubagentLinks(
-                        sessions?.agents?.cached.orEmpty().mapTo(HashSet()) { it.id },
-                        titles::get,
-                    ) {
-                        val keys = it.mapTo(HashSet()) { item -> item.id }
-                        subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
-                    }
-                },
-        )
+        val folder = folderOf(row, sessions)
+        val toPage by rememberUpdatedState(openPage)
+        val opensFiles = openPage != null
+        val place =
+            remember(folder, sessions, opensFiles) {
+                SessionFolder(
+                    folder,
+                    if (sessions == null || !opensFiles) null
+                    else
+                        { file ->
+                            sessions.fileToOpen = file
+                            sessions.filesShowChanges = false
+                            toPage?.invoke(FILES)
+                        },
+                )
+            }
+        CompositionLocalProvider(LocalSessionFolder provides place) {
+            ConversationHistory(
+                row,
+                directory,
+                id,
+                machine,
+                connected,
+                sessions,
+                showLoading = selected && summary == null,
+                subagents =
+                    remember(sessions?.agents?.cached, titles) {
+                        SubagentLinks(
+                            sessions?.agents?.cached.orEmpty().mapTo(HashSet()) { it.id },
+                            titles::get,
+                        ) {
+                            val keys = it.mapTo(HashSet()) { item -> item.id }
+                            subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
+                        }
+                    },
+            )
+        }
     }
 }
 
@@ -513,9 +524,7 @@ internal fun PlaceLine(machine: String, project: String?) =
 @Composable
 private fun DetailsSheet(row: SessionRow, machine: String, agent: String, close: () -> Unit) {
     val session = row.session
-    val date = remember {
-        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
-    }
+    val time = rememberTimeWords()
     Sheet("Details", close) {
         Column(
             Modifier.weight(1f, fill = false)
@@ -531,8 +540,8 @@ private fun DetailsSheet(row: SessionRow, machine: String, agent: String, close:
             session.thinkingLevel?.let { Detail("Thinking level", it) }
             row.folder?.let { Folder(it) }
             session.mode?.let { Detail("Permission mode", it.modeName()) }
-            Detail("Created", date.format(Instant.ofEpochMilli(session.created)))
-            Detail("Last activity", date.format(Instant.ofEpochMilli(session.lastActivity)))
+            Detail("Created", time.dated(session.created))
+            Detail("Last activity", time.dated(session.lastActivity))
         }
     }
 }

@@ -13,6 +13,8 @@ import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import io.github.wilsonwan.whaleshark.setup.*
 import io.github.wilsonwan.whaleshark.setup.Action as Operation
 import io.github.wilsonwan.whaleshark.setup.Status as ServerStatus
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -453,8 +455,10 @@ class ServerScreenTest : ShellFixture() {
         assertEquals(ServerCommand.PREVIEW, panel.calls.last())
         panel.preview(plan)
         text("Roll back office from 1.0.1 to 0.8.0?")
+        val made = Instant.parse("2026-12-02T11:05:30Z").toEpochMilli()
+        val time = TimeWords(ZoneId.systemDefault(), hours24 = false).dated(made)
         text(
-            "Restoring the backup from 2026-12-02 11:05:30 UTC loses later changes from the restored database. The newer database is kept beside it."
+            "Restoring the backup from $time loses later changes from the restored database. The newer database is kept beside it."
         )
         tag("server-dismiss").assertIsFocused()
         panel.idle(Idle.BUSY)

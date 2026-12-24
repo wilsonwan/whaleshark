@@ -98,7 +98,12 @@ private sealed interface Destination {
     class Child(val entry: FileEntry) : Destination
 }
 
-internal class SessionFiles(private val machine: MachineSessions, val session: String) {
+/** The files of a [session], or only the [first] one for a page that is opened to show it. */
+internal class SessionFiles(
+    private val machine: MachineSessions,
+    val session: String,
+    first: FilePlace? = null,
+) {
     private val epoch = machine.link.directory.cursor?.epoch
     private val actions = machine.actions
     val pictures = machine.pictures
@@ -135,6 +140,13 @@ internal class SessionFiles(private val machine: MachineSessions, val session: S
 
     var loading by mutableStateOf(false)
         private set
+
+    /** The file the page was opened for, until the person opens another. */
+    var first by mutableStateOf(first)
+        private set
+
+    val opensFirst
+        get() = first != null && book == null
 
     private var visible = false
     private var source: Connected? = null
@@ -197,6 +209,9 @@ internal class SessionFiles(private val machine: MachineSessions, val session: S
     }
 
     private fun resumeView() {
+        first?.let {
+            return read(false, FileBook(it.path, it.line, it.line != null))
+        }
         when (view) {
             FileView.BROWSE -> if (listing == null) browse(path)
             FileView.FIND -> if (found == null) submit()
@@ -209,6 +224,7 @@ internal class SessionFiles(private val machine: MachineSessions, val session: S
 
     fun back(): Boolean {
         reset()
+        if (first != null) return false
         when {
             book != null -> {
                 readCall.cancel()

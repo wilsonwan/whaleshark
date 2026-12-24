@@ -31,6 +31,16 @@ class WorktreesTest {
     }
 
     @Test
+    fun aWorktreeSaysWhichFolderItsSessionWorksIn() {
+        val found = ExportedExamples.root.obj("methods").obj("sessions.worktree").objects("result")
+        val folder = "/home/ada/.whaleshark/worktrees/api-2f4c9a1e/ws-fix-login"
+        assertEquals(
+            listOf(folder, "$folder/services/api"),
+            found.map(SessionMethods.worktreeFolder::result),
+        )
+    }
+
+    @Test
     fun aBaseOfAnUnknownKindIsRefused() {
         val raw = examples.first()
         val other = raw.with("default", buildJsonObject { put("kind", "tag") })

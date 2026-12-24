@@ -449,7 +449,7 @@ internal fun Segments(
         modifier
             .fillMaxWidth()
             .background(
-                if (quiet) Color.Transparent else fillColor(),
+                if (quiet) Color.Transparent else LocalLookColors.current.track ?: fillColor(),
                 if (stacked) RoundedCornerShape(cardCorner) else CircleShape,
             )
     val part: @Composable (Int, Modifier) -> Unit = { index, room ->

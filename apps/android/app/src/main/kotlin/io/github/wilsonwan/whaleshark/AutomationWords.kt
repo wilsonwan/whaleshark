@@ -48,6 +48,7 @@ internal class TimeWords(val zone: ZoneId, val hours24: Boolean) {
     private val clock = pattern(if (hours24) "HH:mm" else "h:mm a")
     private val weekday = pattern("EEE")
     private val date = pattern("EEE d MMM")
+    private val wholeDate = pattern("d MMM yyyy")
 
     fun clock(time: String) =
         try {
@@ -55,6 +56,11 @@ internal class TimeWords(val zone: ZoneId, val hours24: Boolean) {
         } catch (_: DateTimeParseException) {
             time
         }
+
+    fun clock(time: LocalTime): String = time.format(clock)
+
+    /** With the date and its year. */
+    fun dated(at: Long): String = local(at).let { "${it.format(wholeDate)}, ${it.format(clock)}" }
 
     private fun local(at: Long) = Instant.ofEpochMilli(at).atZone(zone)
 

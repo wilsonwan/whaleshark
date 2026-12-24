@@ -42,7 +42,7 @@ class QuietLinesTest : ConversationFixture() {
             put("exitCode", JsonNull)
         }
 
-    private fun edit(seq: Int, path: String) =
+    private fun edit(seq: Int, path: String, kinds: List<String> = listOf("removed", "added")) =
         tool(seq, "done") {
             put("kind", "edit")
             put("changesOmitted", 0)
@@ -57,7 +57,7 @@ class QuietLinesTest : ConversationFixture() {
                             put("oldStart", 1)
                             put("newStart", 1)
                             putJsonArray("lines") {
-                                for (kind in listOf("removed", "added")) addJsonObject {
+                                for (kind in kinds) addJsonObject {
                                     put("kind", kind)
                                     put("text", "$kind line")
                                 }
@@ -147,6 +147,57 @@ class QuietLinesTest : ConversationFixture() {
             )
             .onFirst()
             .assertExists()
+    }
+
+    @Test
+    fun oneAddedLineIsOneAndNothingRemovedIsNotCounted() = runTest {
+        open(1) { publish("s", edit(2, "a.ts", listOf("added"))) }
+        settle()
+        await(hasTestTag("changes"))
+        tag("changes").assertContentDescriptionEquals("1 file changed, 1 line added")
+        compose.onNodeWithText("+1", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("−0", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    private fun read(seq: Int, path: String) =
+        tool(seq, "done") {
+            put("kind", "read")
+            put("path", path)
+            put("lines", JsonNull)
+        }
+
+    @Test
+    fun aStepShowsItsFileFromTheFolderOfTheProject() = runTest {
+        open(1) {
+            publish("s", read(2, "/demo/src/checkout.js"), read(3, "/demolition/plan.txt"))
+        }
+        settle()
+        await(hasTestTag("steps"))
+        tag("steps").performClick()
+        tag("steps-list").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Read src/checkout.js, done").assertExists()
+        compose.onNodeWithContentDescription("Read /demolition/plan.txt, done").assertExists()
+    }
+
+    @Test
+    fun aStepOfAWorktreeShowsItsFileFromThere() = runTest {
+        open(1) {
+            worktreeFolders["s"] = "/trees/lamp"
+            change(
+                FakeMachine.session("s").sessionData {
+                    putJsonObject("worktree") {
+                        put("branch", "ws/lamp")
+                        put("state", "ready")
+                    }
+                }
+            )
+            publish("s", read(2, "/trees/lamp/src/checkout.js"))
+        }
+        settle()
+        await(hasTestTag("steps"))
+        tag("steps").performClick()
+        settle()
+        await(hasContentDescription("Read src/checkout.js, done"))
     }
 
     @Test

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.protocol.ChangeKind
 import io.github.wilsonwan.whaleshark.protocol.ForgeTask
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -32,8 +33,12 @@ class ForgeLinesTest {
 
     @Test
     fun timingIsTheDurationOnceFinishedAndTheStartWhileRunning() {
-        assertEquals("3m 00s", task("completed", "passed", 0, 180_000).timing())
-        assertEquals("started ${forgeDate(1_000)}", task("running", null, 1_000, null).timing())
-        assertNull(task("queued", null, null, null).timing())
+        val time = TimeWords(ZoneOffset.UTC, hours24 = false)
+        assertEquals("3m 00s", task("completed", "passed", 0, 180_000).timing(time))
+        assertEquals(
+            "started 1 Jan 1970, 12:00 AM",
+            task("running", null, 1_000, null).timing(time),
+        )
+        assertNull(task("queued", null, null, null).timing(time))
     }
 }

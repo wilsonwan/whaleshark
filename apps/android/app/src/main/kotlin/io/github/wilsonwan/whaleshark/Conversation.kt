@@ -116,6 +116,7 @@ internal fun Conversation(
     var page by remember(store) { mutableStateOf(Page(TimelineSnapshot())) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     val works = connected && session.state == SessionState.WORKING
+    val folder = LocalSessionFolder.current.path
     val book = if (session.links == null) null else rememberLinkBook(machine, store.session)
     val pulls = book?.links?.pulls.orEmpty()
     val counted by rememberUpdatedState { next: Page ->
@@ -368,14 +369,16 @@ internal fun Conversation(
                     }
                 }
                 val working = displayed.working
+                val step = working?.step?.line(folder = folder)
                 if (works)
                     item(WORKING) {
                         val steps = displayed.rows.lastOrNull { it.part != RowPart.CHANGES }
                         WorkingLine(
-                            remember(working, session.workingSince, session.lastActivity) {
+                            remember(working, session.workingSince, session.lastActivity, folder) {
                                 Working(
-                                    working?.words ?: "Working",
+                                    step?.title ?: working?.words ?: "Working",
                                     session.workingSince ?: working?.since ?: session.lastActivity,
+                                    endsWithPath = step?.endsWithPath == true,
                                 )
                             },
                             open =

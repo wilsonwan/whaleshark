@@ -10,27 +10,37 @@ import java.time.*
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.launch
 
-internal enum class Snooze(val label: String) {
-    HOUR("For 1 hour"),
-    THREE("For 3 hours"),
-    TOMORROW("Until tomorrow at 09:00"),
-    MONDAY("Until Monday at 09:00");
+internal enum class Snooze {
+    HOUR,
+    THREE,
+    TOMORROW,
+    MONDAY;
+
+    fun label(words: TimeWords) =
+        when (this) {
+            HOUR -> "For 1 hour"
+            THREE -> "For 3 hours"
+            TOMORROW -> "Until tomorrow at ${words.clock(MORNING)}"
+            MONDAY -> "Until Monday at ${words.clock(MORNING)}"
+        }
 
     fun until(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): Long {
         val date = now.atZone(zone).toLocalDate()
         return when (this) {
             HOUR -> now.plusSeconds(3600)
             THREE -> now.plusSeconds(10800)
-            TOMORROW -> date.plusDays(1).atTime(9, 0).atZone(zone).toInstant()
+            TOMORROW -> date.plusDays(1).atTime(MORNING).atZone(zone).toInstant()
             MONDAY ->
                 date
                     .with(TemporalAdjusters.next(DayOfWeek.MONDAY))
-                    .atTime(9, 0)
+                    .atTime(MORNING)
                     .atZone(zone)
                     .toInstant()
         }.toEpochMilli()
     }
 }
+
+private val MORNING = LocalTime.of(9, 0)
 
 internal enum class RowAction(val label: String, val icon: ImageVector) {
     PIN("Pin", LineIcons.pin),

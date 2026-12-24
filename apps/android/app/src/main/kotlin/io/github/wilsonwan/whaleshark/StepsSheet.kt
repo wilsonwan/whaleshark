@@ -21,7 +21,8 @@ import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 internal fun StepsSheet(row: ConversationRow, close: () -> Unit) {
     val list = rememberLazyListState()
     val steps by rememberUpdatedState(row.steps)
-    val title = remember(row) { stepsLine(row.steps, row.waiting).title }
+    val folder = LocalSessionFolder.current.path
+    val title = remember(row, folder) { stepsLine(row.steps, row.waiting, folder).title }
     Sheet(title, close) {
         LazyColumn(
             Modifier.weight(1f, fill = false).testTag("steps-list"),

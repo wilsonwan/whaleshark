@@ -19,6 +19,8 @@ import kotlinx.coroutines.sync.withPermit
 
 internal data class LineCounts(val added: Long, val removed: Long)
 
+internal fun ForgeDiff.count() = added?.let { new -> removed?.let { old -> LineCounts(new, old) } }
+
 /** A change as it was at one time, which the [stamp] names. */
 internal class OpenedChange(
     val entry: GitEntry,
@@ -149,10 +151,9 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         if (diffs.any { it == null }) return
         counts[entry.path] =
             diffs.fold<ForgeDiff?, LineCounts?>(LineCounts(0, 0)) { total, read ->
-                val added = read?.added
-                val removed = read?.removed
-                if (total == null || added == null || removed == null) null
-                else LineCounts(total.added + added, total.removed + removed)
+                val count = read?.count()
+                if (total == null || count == null) null
+                else LineCounts(total.added + count.added, total.removed + count.removed)
             }
     }
 

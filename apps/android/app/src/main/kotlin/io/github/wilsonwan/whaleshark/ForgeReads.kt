@@ -187,18 +187,20 @@ private fun FileRow(
                         fontSize = 12.sp,
                     )
             }
-            Text(
-                "+${file.additions}",
-                color = palette[ColorTokens.statusDone],
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                "−${file.deletions}",
-                color = palette[ColorTokens.statusError],
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-            )
+            if (file.additions > 0)
+                Text(
+                    "+${file.additions}",
+                    color = palette[ColorTokens.statusDone],
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            if (file.deletions > 0)
+                Text(
+                    "−${file.deletions}",
+                    color = palette[ColorTokens.statusError],
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
         }
         if (onSeen != null)
             Box(
@@ -331,13 +333,14 @@ internal fun LazyListScope.runItems(
 ) {
     val requested = view.selection.requestedJob
     item {
+        val time = rememberTimeWords()
         with(run.summary) {
             ForgeFacts(
                 listOfNotNull(
                     "Attempt" to "$attempt",
                     "Commit" to headCommit.take(12),
-                    "Created" to forgeDate(createdAt),
-                    startedAt?.let { "Started" to forgeDate(it) },
+                    "Created" to time.dated(createdAt),
+                    startedAt?.let { "Started" to time.dated(it) },
                     "PRs" to
                         (pullRequests.joinToString { "#$it" }.ifEmpty { "None" } +
                             if (pullRequestsMore) ", more on GitHub" else ""),
@@ -360,10 +363,11 @@ internal fun LazyListScope.runItems(
         run.jobs.sortedBy { it.task.result !in setOf("failed", "timed-out", "needs-action") }) {
         item {
             val github = githubOpener(job.url)
+            val time = rememberTimeWords()
             ForgeLine(
                 job.task.forgeState(),
                 fileLabel(job.task.name),
-                job.task.timing()?.let { AnnotatedString(it) },
+                job.task.timing(time)?.let { AnnotatedString(it) },
                 Modifier.padding(top = 8.dp).testTag("log-${job.id}"),
                 enabled = enabled,
                 clickLabel = "Open log",
@@ -377,7 +381,7 @@ internal fun LazyListScope.runItems(
             ForgeLine(
                 step.task.forgeState(),
                 fileLabel("${step.number}. ${step.task.name}"),
-                step.task.timing()?.let { AnnotatedString(it) },
+                step.task.timing(rememberTimeWords())?.let { AnnotatedString(it) },
                 Modifier.padding(start = 32.dp),
                 small = true,
             )
@@ -392,6 +396,7 @@ internal fun LazyListScope.runItems(
 
 @Composable
 internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
+    val time = rememberTimeWords()
     val log = view.selection.log ?: return
     val page = log.page
     val lines = page?.lines.orEmpty()
@@ -492,10 +497,10 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
         items(lines, key = { it.line }) { line ->
             val focus = remember { FocusRequester() }
             val text =
-                remember(line) {
+                remember(line, time) {
                     fileLabel(
                         "${line.line} " +
-                            (line.time?.let { forgeDate(it) + " " } ?: "") +
+                            (line.time?.let { time.dated(it) + " " } ?: "") +
                             line.text +
                             if (line.cut) " · Shortened" else ""
                     )

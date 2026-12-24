@@ -11,11 +11,7 @@ private fun String.unescaped() =
         runCatching { bytes.decodeToString(throwOnInvalidSequence = true) }.getOrDefault(run.value)
     }
 
-/**
- * The path of the picture file that the address of a Markdown image names on the computer, or null
- * for every other address, such as one on the web.
- */
-internal fun picturePath(address: String): String? {
+private fun localPath(address: String): String? {
     val local = fileScheme.replace(address, "")
     if (scheme.containsMatchIn(local) || local.startsWith("//")) return null
     var path = local.unescaped()
@@ -23,5 +19,38 @@ internal fun picturePath(address: String): String? {
     val rooted = path.startsWith('/')
     val parts = path.split('/').filter { it.isNotEmpty() && it != "." }
     if (parts.isEmpty() || ".." in parts || path.any { it.isISOControl() }) return null
-    return parts.joinToString("/", if (rooted) "/" else "").takeIf(::isPictureName)
+    return parts.joinToString("/", if (rooted) "/" else "")
+}
+
+/**
+ * The path of the picture file that the address of a Markdown image names on the computer, or null
+ * for every other address, such as one on the web.
+ */
+internal fun picturePath(address: String): String? = localPath(address)?.takeIf(::isPictureName)
+
+/** A file, and the line of it that a link points at. */
+internal data class FilePlace(val path: String, val line: Long? = null)
+
+private val lineAfterColon = Regex(":([1-9][0-9]{0,8})(?:[:-][0-9]+)*$")
+private val lineAfterHash = Regex("#L([1-9][0-9]{0,8})(?:[-C][^/]*)?$")
+private val section = Regex("#[^/]*$")
+
+/** The file on the computer that the address of a link names, or null for every other address. */
+internal fun filePlace(address: String): FilePlace? {
+    val line = lineAfterColon.find(address) ?: lineAfterHash.find(address)
+    val file = address.removeSuffix(line?.value.orEmpty()).replace(section, "")
+    if (file.isEmpty() || file.startsWith("www.", ignoreCase = true)) return null
+    return localPath(file)?.let { FilePlace(it, line?.groupValues?.get(1)?.toLong()) }
+}
+
+/** The path from [folder] when it lies inside it, otherwise the path unchanged. */
+internal fun pathInside(path: String, folder: String?): String {
+    val root = folder?.trimEnd('/', '\\').orEmpty()
+    if (
+        root.isEmpty() ||
+            !path.startsWith(root) ||
+            path.drop(root.length).take(1) !in listOf("/", "\\")
+    )
+        return path
+    return path.drop(root.length + 1).ifEmpty { path }
 }

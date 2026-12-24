@@ -56,6 +56,8 @@ internal class Frame(
     val listWidth: Dp?,
     val sheet: SideSheetState,
     val attention: Boolean,
+    /** The tab that is marked as the open one, or null while the page belongs to none. */
+    val marked: Place? = place,
     val go: (Place) -> Unit,
 ) {
     val wide
@@ -65,7 +67,7 @@ internal class Frame(
 @Composable
 private fun PlaceItem(place: Place, frame: Frame, label: TextStyle, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val here = place == frame.place
+    val here = place == frame.marked
     val presses = remember { MutableInteractionSource() }
     val fill by
         animateColorAsState(
@@ -188,6 +190,11 @@ internal fun MenuButton(frame: Frame) {
         frame.sheet.open = true
     }
 }
+
+/** The room above text at the top of a sheet, which its round corners would cut. */
+@Composable
+@ReadOnlyComposable
+internal fun cornerRoom() = if (LocalGround.current == Ground.SHEET) 12.dp else 0.dp
 
 /** The room around a switch at the top of a sheet, clear of its round corners. */
 @Composable

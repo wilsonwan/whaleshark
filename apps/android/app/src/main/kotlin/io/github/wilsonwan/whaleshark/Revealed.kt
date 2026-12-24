@@ -131,8 +131,8 @@ internal fun markedText(original: AnnotatedString): AnnotatedString {
             offsets[span.start],
             offsets[span.end],
         )
-        for (link in
-            original.getStringAnnotations("address", 0, original.length)) addStringAnnotation(
+        for (tag in listOf("address", FILE)) for (link in
+            original.getStringAnnotations(tag, 0, original.length)) addStringAnnotation(
             link.tag,
             link.item,
             offsets[link.start],

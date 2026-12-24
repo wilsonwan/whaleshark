@@ -230,7 +230,15 @@ internal fun Markdown(source: MarkdownSource, blocks: List<MarkdownBlock>) {
                 val picture = all[block]
                 val text = @Composable { RichText(block.text, false, source.reveal, open) }
                 if (pictures == null || picture == null) text()
-                else ReplyPicture(pictures, all.values.toList(), picture, block.alt, text)
+                else
+                    ReplyPicture(
+                        pictures,
+                        all.values.toList(),
+                        picture,
+                        block.alt,
+                        source.streaming,
+                        text,
+                    )
             },
             open,
         )
@@ -334,13 +342,33 @@ private fun MarkdownBlocks(
             Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
                 block.rows.forEachIndexed { index, cells ->
                     Row {
-                        for (cell in cells) Box(Modifier.width(144.dp).padding(4.dp)) {
+                        for (cell in cells) Box(
+                            Modifier.width(144.dp).padding(top = 4.dp, end = 8.dp, bottom = 4.dp)
+                        ) {
                             RichText(cell, index == 0, reveal, open)
                         }
                     }
                     HorizontalDivider()
                 }
             }
+    }
+}
+
+/** A file that a tap opens needs no path after its caption. */
+private fun AnnotatedString.withoutPathsOf(folder: SessionFolder): AnnotatedString {
+    val captions =
+        getStringAnnotations(FILE, 0, length)
+            .filter { folder.place(it.item) != null }
+            .mapTo(HashSet()) { it.end }
+    val paths = getStringAnnotations(TARGET, 0, length).filter { it.start in captions }
+    if (paths.isEmpty()) return this
+    return buildAnnotatedString {
+        var at = 0
+        for (path in paths.sortedBy { it.start }) {
+            append(this@withoutPathsOf.subSequence(at, path.start))
+            at = path.end
+        }
+        append(this@withoutPathsOf.subSequence(at, this@withoutPathsOf.length))
     }
 }
 
@@ -352,22 +380,31 @@ private fun RichText(
     open: (String) -> Unit,
     arrivals: Arrivals? = null,
 ) {
-    val text = remember(original, reveal) { if (reveal) markedText(original) else original }
+    val folder = LocalSessionFolder.current
+    val text =
+        remember(original, reveal, folder) {
+            original.withoutPathsOf(folder).let { if (reveal) markedText(it) else it }
+        }
     val color = MaterialTheme.colorScheme.primary
     val formatted =
-        remember(text, color, open) {
-            val links = text.getStringAnnotations("address", 0, text.length)
+        remember(text, color, open, folder) {
+            val links =
+                text.getStringAnnotations("address", 0, text.length).map { it to open } +
+                    text.getStringAnnotations(FILE, 0, text.length).mapNotNull { link ->
+                        val place = folder.place(link.item) ?: return@mapNotNull null
+                        link to { _: String -> folder.open?.invoke(place) ?: Unit }
+                    }
             if (links.isEmpty()) text
             else
                 buildAnnotatedString {
                     append(text)
-                    for (link in links) {
+                    for ((link, follow) in links) {
                         val style =
                             TextLinkStyles(
                                 SpanStyle(color, textDecoration = TextDecoration.Underline)
                             )
                         addLink(
-                            LinkAnnotation.Clickable(link.item, style) { open(link.item) },
+                            LinkAnnotation.Clickable(link.item, style) { follow(link.item) },
                             link.start,
                             link.end,
                         )
