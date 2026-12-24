@@ -205,7 +205,7 @@ test("the lists of ElevenLabs come from its account, page by page", async () => 
   ]);
 });
 
-test("the lists of the other services", async () => {
+test("the lists of the other services, and OpenRouter without models of closed weights", async () => {
   const { access, asked } = await setup(({ path }, response) => {
     if (path === "/v1/tts/voices")
       return void response.end(
@@ -215,13 +215,15 @@ test("the lists of the other services", async () => {
       JSON.stringify({
         data: [
           {
-            id: "a/b",
-            name: "A: B",
+            id: "hexgrad/kokoro-82m",
+            name: "hexgrad: Kokoro 82M",
             output_modalities: [
               { type: "speech", supported_parameters: { voice: { type: "enum", values: ["x"] } } },
             ],
           },
-          { id: "c/d", output_modalities: [{ type: "speech" }] },
+          { id: "c/d", hugging_face_id: "c/d", output_modalities: [{ type: "speech" }] },
+          { id: "closed/voice", name: "Closed", hugging_face_id: null },
+          { id: "closed/other", name: "Closed too", hugging_face_id: "" },
         ],
       }),
     );
@@ -229,10 +231,12 @@ test("the lists of the other services", async () => {
   expect(await modelsOf("xai", access)).toEqual([]);
   expect(await voicesOf("xai", null, access)).toEqual([{ id: "eve", name: "Eve", note: "en" }]);
   expect(await modelsOf("openrouter", access)).toEqual([
-    { id: "a/b", name: "A: B" },
+    { id: "hexgrad/kokoro-82m", name: "hexgrad: Kokoro 82M" },
     { id: "c/d", name: "c/d" },
   ]);
-  expect(await voicesOf("openrouter", "a/b", access)).toEqual([{ id: "x", name: "x" }]);
+  expect(await voicesOf("openrouter", "hexgrad/kokoro-82m", access)).toEqual([
+    { id: "x", name: "x" },
+  ]);
   expect(await voicesOf("openrouter", "c/d", access)).toEqual([]);
   const before = asked.length;
   const [groq] = await modelsOf("groq", access);
