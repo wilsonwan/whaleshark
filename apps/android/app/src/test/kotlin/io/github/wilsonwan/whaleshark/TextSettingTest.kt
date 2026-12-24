@@ -22,7 +22,7 @@ class TextSettingTest {
         var owner by mutableStateOf("a")
         compose.runOnUiThread {
             compose.activity.setContent {
-                TextSetting(owner, "Branch name prefix", "prefix", "ws/", "", enabled = true) {}
+                TextSetting(owner, "Fixed word", "prefix", "ws/", "", enabled = true) {}
             }
         }
         compose.onNodeWithTag("prefix").performTextInput("typed-")

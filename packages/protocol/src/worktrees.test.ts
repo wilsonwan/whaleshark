@@ -46,7 +46,7 @@ describe("the worktree examples", () => {
 
   test("the defaults are the ones the issue names", () => {
     expect(defaultCopyIgnored).toEqual([".env", ".env.*"]);
-    expect(defaultBranchPrefix).toBe("ws/");
+    expect(defaultBranchPrefix).toBe("whaleshark/");
   });
 });
 

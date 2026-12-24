@@ -102,7 +102,7 @@ describe("moving a session into a worktree", () => {
     await scene.call("sessions.rename", { session, title: "A different task" });
     await scene.call("sessions.moveToWorktree", { session });
     const { folder, branch, sessionFolder } = await scene.details(session);
-    expect(branch).toBe("ws/a-different-task");
+    expect(branch).toBe("whaleshark/a-different-task");
     expect(head(folder)).toBe(head(repo));
     expect(sessionFolder).toBe(join(folder, "app"));
     expect(status(folder)).toBe("A  app/b\n");

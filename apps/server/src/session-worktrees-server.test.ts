@@ -72,13 +72,13 @@ describe("a session in a worktree, on a running server", () => {
     expect(file.content).toMatchObject({ kind: "text", text: "one\n" });
     expect(copied).toEqual({ files: 1, bytes: 9, skipped: [], skippedCount: 0, limit: null });
     expect((await entityData(client, "session", session.id)).worktree).toEqual({
-      branch: "ws/fix-login",
+      branch: "whaleshark/fix-login",
       state: "ready",
     });
     const details = await client.client.call("sessions.worktree", { session: session.id });
     expect(details).toMatchObject({
-      folder: join(dataDir, "worktrees", "project", "ws-fix-login"),
-      branch: "ws/fix-login",
+      folder: join(dataDir, "worktrees", "project", "whaleshark-fix-login"),
+      branch: "whaleshark/fix-login",
       state: "ready",
     });
     expect(details.sessionFolder).toBe(details.folder);
@@ -97,7 +97,7 @@ describe("a session in a worktree, on a running server", () => {
     expect(existsSync(details.folder)).toBe(false);
     expect((await terminals.client.call("terminals.list", {})).terminals).toEqual([]);
     expect((await entityData(client, "session", session.id)).worktree).toEqual({
-      branch: "ws/fix-login",
+      branch: "whaleshark/fix-login",
       state: "removed",
     });
     expect(

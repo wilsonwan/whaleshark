@@ -64,7 +64,7 @@ describe("the defaults", () => {
       newSessionAgent: null,
       titleWriter: null,
       worktreeFolder: null,
-      branchPrefix: "ws/",
+      branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
       subagentDepth: 4,
@@ -116,7 +116,7 @@ describe("an update", () => {
       newSessionAgent: null,
       titleWriter: null,
       worktreeFolder: null,
-      branchPrefix: "ws/",
+      branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
       subagentDepth: 4,
@@ -152,7 +152,7 @@ describe("an update", () => {
           newSessionAgent: null,
           titleWriter: null,
           worktreeFolder: null,
-          branchPrefix: "ws/",
+          branchPrefix: "whaleshark/",
           branchNaming: "prefix",
           branchInstructions: "",
           subagentDepth: 4,
@@ -191,7 +191,7 @@ describe("an update", () => {
       newSessionAgent: null,
       titleWriter: null,
       worktreeFolder: null,
-      branchPrefix: "ws/",
+      branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
       subagentDepth: 4,
@@ -248,7 +248,7 @@ describe("an update", () => {
       newSessionAgent: null,
       titleWriter: null,
       worktreeFolder: null,
-      branchPrefix: "ws/",
+      branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
       subagentDepth: 4,
@@ -331,7 +331,7 @@ describe("how branches are named", () => {
     const next = setup(db);
     next.settings.load();
     expect(next.settings.values).toMatchObject({
-      branchPrefix: "ws/",
+      branchPrefix: "whaleshark/",
       branchNaming: "semantic",
       branchInstructions,
     });

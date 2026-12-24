@@ -78,7 +78,7 @@ test("the computer met first gives its values, and one met later takes them and 
       ["server.snoozeUntilLimit", true],
     ]),
   );
-  expect(notice()?.textContent).toContain("They differed in: branch name prefix.");
+  expect(notice()?.textContent).toContain("They differed in: fixed word of branch names.");
   await press("Undo");
   expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ branchPrefix: "forge/", scope: "here" });
   expect(notice()).toBeNull();

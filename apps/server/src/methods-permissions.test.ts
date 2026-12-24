@@ -125,7 +125,7 @@ describe("settings.update", () => {
       newSessionAgent: null,
       titleWriter: null,
       worktreeFolder: null,
-      branchPrefix: "ws/",
+      branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
       subagentDepth: 4,
@@ -156,7 +156,7 @@ describe("settings.update", () => {
       newSessionAgent: null,
       titleWriter: null,
       worktreeFolder: null,
-      branchPrefix: "ws/",
+      branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
       subagentDepth: 4,
@@ -342,7 +342,7 @@ test("a bad price list rejects the whole settings change with a bounded message"
     expect(JSON.stringify(response).length).toBeLessThan(300);
   }
   expect(directory.seq).toBe(seq);
-  expect(directory.get("settings", "machine")?.data.branchPrefix).toBe("ws/");
+  expect(directory.get("settings", "machine")?.data.branchPrefix).toBe("whaleshark/");
   expect(db.prepare("SELECT * FROM settings").all()).toEqual([]);
   expect(logs.join("")).not.toContain(hidden);
 });

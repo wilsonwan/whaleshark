@@ -61,7 +61,7 @@ test("a session starts on its own branch and stays in the directory after remova
       () => session()?.worktree?.state === "ready" && session()?.state === "done",
       "the worktree and completed first turn",
     );
-    expect(session()?.worktree?.branch).toBe("ws/default");
+    expect(session()?.worktree?.branch).toBe("whaleshark/default");
     const check = await source.checkWorktree(start.session);
     if (!check.ok) throw new Error(check.failure.message);
     expect(check.value.present).toBe(true);

@@ -219,7 +219,7 @@ describe("starting a session in a new worktree", () => {
       expect(details).toEqual({
         folder: details.sessionFolder,
         sessionFolder: details.folder,
-        branch: `ws/kind-${index}`,
+        branch: `whaleshark/kind-${index}`,
         base: { given: base, commit },
         state: "ready",
         created: scene.clock.now(),
@@ -228,7 +228,7 @@ describe("starting a session in a new worktree", () => {
       expect(head(details.folder)).toBe(commit);
       expect(readFileSync(join(details.sessionFolder, ".env"), "utf8")).toBe("SECRET=1\n");
       expect((await scene.data(session.id)).worktree).toEqual({
-        branch: `ws/kind-${index}`,
+        branch: `whaleshark/kind-${index}`,
         state: "ready",
       });
       expect(worktreeRow(scene, session.id)).toEqual({
@@ -240,7 +240,7 @@ describe("starting a session in a new worktree", () => {
       expect(scene.agent.last().options.folder).toBe(details.sessionFolder);
     }
     expect(scene.logs).toContain(
-      `Started session ${started[0]} in a new worktree on the branch "ws/kind-0"`,
+      `Started session ${started[0]} in a new worktree on the branch "whaleshark/kind-0"`,
     );
   });
 
@@ -319,8 +319,8 @@ describe("starting a session in a new worktree", () => {
     ]);
     const made = await Promise.all(ids.map((id) => scene.details(id)));
     expect(made.map((details) => details.branch).sort()).toEqual([
-      "ws/fix-login",
-      "ws/fix-login-2",
+      "whaleshark/fix-login",
+      "whaleshark/fix-login-2",
     ]);
     expect(made[0]?.folder).not.toBe(made[1]?.folder);
     expect(worktreeList().sort()).toEqual([repo, ...made.map((details) => details.folder)].sort());
@@ -338,9 +338,9 @@ describe("starting a session in a new worktree", () => {
     expect(failed).toMatchObject({ status: "rejected", reason: { code: errorCode.gitFailed } });
     if (started.status !== "fulfilled") throw new Error("Both starts failed");
     const { folder, branch, state } = await scene.details(started.value);
-    expect({ branch, state }).toEqual({ branch: "ws/fix-login", state: "ready" });
+    expect({ branch, state }).toEqual({ branch: "whaleshark/fix-login", state: "ready" });
     expect(worktreeList()).toEqual([repo, folder]);
-    expect(branches()).toEqual(["main", "ws/fix-login"]);
+    expect(branches()).toEqual(["main", "whaleshark/fix-login"]);
     expect(rows(scene, "worktrees")).toHaveLength(1);
     await scene.turnDone(started.value);
   });
@@ -357,7 +357,10 @@ describe("starting a session in a new worktree", () => {
     await waitForStep(steps, "worktree add", 2);
     steps.open("worktree add");
     const made = await Promise.all((await Promise.all(starting)).map((id) => scene.details(id)));
-    expect(made.map(({ folder }) => basename(folder)).sort()).toEqual(["ws-same", "ws-same-2"]);
+    expect(made.map(({ folder }) => basename(folder)).sort()).toEqual([
+      "whaleshark-same",
+      "whaleshark-same-2",
+    ]);
   });
 
   test("a failed start whose worktree could not be removed keeps its names until a later start-up removes it", async () => {
@@ -370,16 +373,22 @@ describe("starting a session in a new worktree", () => {
     );
     const first = await open({ environment: { ...env, PATH: pathWith(env, bin) } });
     expect((await failure(first.start({ hint: "Stuck" }))).code).toBe(errorCode.gitFailed);
-    expect(rows(first, "worktrees")).toMatchObject([{ state: "creating", branch: "ws/stuck" }]);
-    git(env, repo, "branch", "-D", "ws/stuck");
-    expect((await first.details(await first.start({ hint: "Stuck" }))).branch).toBe("ws/stuck-2");
-    expect(await failure(first.start({ branch: "ws/stuck" }))).toEqual({
+    expect(rows(first, "worktrees")).toMatchObject([
+      { state: "creating", branch: "whaleshark/stuck" },
+    ]);
+    git(env, repo, "branch", "-D", "whaleshark/stuck");
+    expect((await first.details(await first.start({ hint: "Stuck" }))).branch).toBe(
+      "whaleshark/stuck-2",
+    );
+    expect(await failure(first.start({ branch: "whaleshark/stuck" }))).toEqual({
       code: errorCode.branchExists,
-      message: "The branch ws/stuck belongs to another session's worktree.",
+      message: "The branch whaleshark/stuck belongs to another session's worktree.",
     });
     const scene = await open({ db: first.db });
     await vi.waitFor(() => expect(rows(scene, "worktrees")).toMatchObject([{ state: "ready" }]));
-    expect((await scene.details(await scene.start({ hint: "Stuck" }))).branch).toBe("ws/stuck");
+    expect((await scene.details(await scene.start({ hint: "Stuck" }))).branch).toBe(
+      "whaleshark/stuck",
+    );
   });
 
   test("a fifth start while four make their worktrees fails with git_busy, and makes nothing", async () => {
@@ -565,13 +574,13 @@ describe("worktrees at start-up", () => {
     const unmarked = join(root, "unmarked");
     const moved = join(root, "moved");
     const records = [
-      makeCreating(first, { folder: made, branch: "ws/made", commit: base }),
+      makeCreating(first, { folder: made, branch: "whaleshark/made", commit: base }),
       makeCreating(
         first,
-        { folder: unmarked, branch: "ws/unmarked", commit: base },
+        { folder: unmarked, branch: "whaleshark/unmarked", commit: base },
         "before the mark",
       ),
-      makeCreating(first, { folder: moved, branch: "ws/moved", commit: base }),
+      makeCreating(first, { folder: moved, branch: "whaleshark/moved", commit: base }),
     ];
     write(moved, "m.txt", "m\n");
     commitAll(env, moved, "moved on");
@@ -579,14 +588,18 @@ describe("worktrees at start-up", () => {
     mkdirSync(decoy);
     write(decoy, "keep.txt", "keep\n");
     records.push(
-      storeCreating(first, { folder: join(root, "never"), branch: "ws/never", commit: base }),
-      storeCreating(first, { folder: decoy, branch: "ws/decoy", commit: base }),
+      storeCreating(first, {
+        folder: join(root, "never"),
+        branch: "whaleshark/never",
+        commit: base,
+      }),
+      storeCreating(first, { folder: decoy, branch: "whaleshark/decoy", commit: base }),
     );
     const scene = await open({ db: first.db });
     await scene.recovered;
     expect(rows(scene, "worktrees")).toEqual([]);
     expect(worktreeList()).toEqual([repo]);
-    expect(branches()).toEqual(["main", "ws/moved"]);
+    expect(branches()).toEqual(["main", "whaleshark/moved"]);
     expect(existsSync(made)).toBe(false);
     expect(existsSync(unmarked)).toBe(false);
     expect(existsSync(moved)).toBe(false);
@@ -602,9 +615,17 @@ describe("worktrees at start-up", () => {
   test("a roll-back that cannot read the branch keeps its record, and the next start-up deletes the branch", async () => {
     const first = await open();
     const made = join(root, "made");
-    const record = makeCreating(first, { folder: made, branch: "ws/made", commit: head(repo) });
+    const record = makeCreating(first, {
+      folder: made,
+      branch: "whaleshark/made",
+      commit: head(repo),
+    });
     const bin = join(root, "bin");
-    writeGitWrapper(bin, env, `case " $* " in *" refs/heads/ws/made^{commit} "*) exit 128;; esac`);
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" refs/heads/whaleshark/made^{commit} "*) exit 128;; esac`,
+    );
     const failing = await open({
       db: first.db,
       environment: { ...env, PATH: pathWith(env, bin) },
@@ -614,7 +635,7 @@ describe("worktrees at start-up", () => {
       `Could not roll back the worktree ${record}, so it is tried again at the next start: ${errorCode.gitFailed}`,
     );
     expect(rows(failing, "worktrees")).toMatchObject([{ id: record, state: "creating" }]);
-    expect(branches()).toEqual(["main", "ws/made"]);
+    expect(branches()).toEqual(["main", "whaleshark/made"]);
     const scene = await open({ db: first.db });
     await scene.recovered;
     expect(rows(scene, "worktrees")).toEqual([]);
@@ -624,7 +645,11 @@ describe("worktrees at start-up", () => {
   test("a roll-back that fails at start-up is tried again at the next", async () => {
     const first = await open();
     const made = join(root, "made");
-    const record = makeCreating(first, { folder: made, branch: "ws/made", commit: head(repo) });
+    const record = makeCreating(first, {
+      folder: made,
+      branch: "whaleshark/made",
+      commit: head(repo),
+    });
     const failing = await open({ db: first.db, environment: { ...env, PATH: join(root, "none") } });
     await failing.recovered;
     expect(failing.logs).toContain(
@@ -641,8 +666,12 @@ describe("worktrees at start-up", () => {
 
   test("a session started while an earlier roll-back still waits keeps its worktree and files when that runs", async () => {
     const first = await open();
-    const folder = join(dataDir, "worktrees", "repo", "ws-fix-login");
-    const record = storeCreating(first, { folder, branch: "ws/fix-login", commit: head(repo) });
+    const folder = join(dataDir, "worktrees", "repo", "whaleshark-fix-login");
+    const record = storeCreating(first, {
+      folder,
+      branch: "whaleshark/fix-login",
+      commit: head(repo),
+    });
     const away = join(root, "away");
     renameSync(repo, away);
     const second = await open({ db: first.db });
@@ -661,7 +690,7 @@ describe("worktrees at start-up", () => {
     expect(branches()).toEqual(["main", made.branch]);
     expect({ folder: made.folder, branch: made.branch }).toEqual({
       folder: `${folder}-2`,
-      branch: "ws/fix-login-2",
+      branch: "whaleshark/fix-login-2",
     });
     await third.turnDone(id);
   });
@@ -899,12 +928,12 @@ describe("checking and removing a session's worktree", () => {
       write(folder, "work.txt", `${id}\n`);
       commitAll(env, folder, "work");
     }
-    const tip = head(repo, "ws/kept");
+    const tip = head(repo, "whaleshark/kept");
     expect((await scene.call("worktrees.check", { session: kept })).branch.delete).toBe(false);
     expect(await scene.checkThenRemove(kept)).toEqual({ removed: true });
     expect(await scene.checkThenRemove(deleted, true)).toEqual({ removed: true });
-    expect(branches()).toEqual(["main", "ws/kept"]);
-    expect(head(repo, "ws/kept")).toBe(tip);
+    expect(branches()).toEqual(["main", "whaleshark/kept"]);
+    expect(head(repo, "whaleshark/kept")).toBe(tip);
   });
 
   test("a worktree that went missing can still be checked and removed", async () => {
@@ -932,7 +961,7 @@ describe("checking and removing a session's worktree", () => {
     ).toMatchObject(missing);
     const newer = await scene.start({ hint: "Fix login" });
     const made = await scene.details(newer);
-    expect(made.branch).toBe("ws/fix-login-2");
+    expect(made.branch).toBe("whaleshark/fix-login-2");
     git(env, repo, "worktree", "add", "-q", "-b", cleaned.branch, cleaned.folder);
     write(cleaned.folder, "mine.txt", "mine\n");
     expect(
@@ -1102,7 +1131,7 @@ describe("the name of an automatic branch", () => {
   const firstWords = "please-add-a-search-box-to";
 
   test.each([
-    ["a static prefix", {}, "Add search.", "ws/add-search"],
+    ["a static prefix", {}, "Add search.", "whaleshark/add-search"],
     ["a semantic prefix", { branchNaming: "semantic" }, "feat/add-search", "feat/add-search"],
     [
       "custom instructions",
@@ -1182,16 +1211,16 @@ describe("the name of an automatic branch", () => {
   test("gets a suffix when it is taken, and keeps its own name when the model gives the same", async () => {
     let answer = "add-search";
     const scene = await open({ branchName: async () => answer });
-    git(env, repo, "branch", "ws/add-search");
+    git(env, repo, "branch", "whaleshark/add-search");
     const first = await scene.start({ hint });
-    expect((await scene.details(first)).branch).toBe("ws/add-search-2");
+    expect((await scene.details(first)).branch).toBe("whaleshark/add-search-2");
     const second = await scene.start({ hint });
-    expect((await scene.details(second)).branch).toBe("ws/add-search-3");
+    expect((await scene.details(second)).branch).toBe("whaleshark/add-search-3");
     answer = firstWords;
     const third = await scene.start({ hint });
-    expect((await scene.details(third)).branch).toBe(`ws/${firstWords}`);
+    expect((await scene.details(third)).branch).toBe(`whaleshark/${firstWords}`);
     const fourth = await scene.start({ hint });
-    expect((await scene.details(fourth)).branch).toBe(`ws/${firstWords}-2`);
+    expect((await scene.details(fourth)).branch).toBe(`whaleshark/${firstWords}-2`);
   });
 
   test.each([
@@ -1226,7 +1255,7 @@ describe("the name of an automatic branch", () => {
       expect(signal?.aborted).toBe(true);
     });
     const id = await started;
-    expect((await scene.details(id)).branch).toBe(`ws/${firstWords}`);
+    expect((await scene.details(id)).branch).toBe(`whaleshark/${firstWords}`);
     expect(scene.logs).toContain(
       `Waited ${branchNameGraceMs} ms for the name of a new worktree's branch, and none came`,
     );
@@ -1238,7 +1267,7 @@ describe("the name of an automatic branch", () => {
     const typed = await scene.start({ branch: "mine", hint });
     const bare = await scene.start();
     expect((await scene.details(typed)).branch).toBe("mine");
-    expect((await scene.details(bare)).branch).toBe("ws/session");
+    expect((await scene.details(bare)).branch).toBe("whaleshark/session");
     expect(branchName).not.toHaveBeenCalled();
   });
 
@@ -1284,7 +1313,7 @@ describe("the fingerprints a removal takes", () => {
           project: "p",
           worktree: {
             id: session,
-            branch: `ws/${session}`,
+            branch: `whaleshark/${session}`,
             state: "ready",
             folder: `/w/${session}`,
             sessionFolder: `/w/${session}`,
@@ -1296,7 +1325,7 @@ describe("the fingerprints a removal takes", () => {
             "p",
             {
               id: session,
-              branch: `ws/${session}`,
+              branch: `whaleshark/${session}`,
               state: "ready",
               folder: `/w/${session}`,
               sessionFolder: `/w/${session}`,

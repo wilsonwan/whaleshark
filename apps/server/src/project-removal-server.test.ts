@@ -118,12 +118,12 @@ test("removing a project stops and deletes what it owns, keeps usage and work at
     automations: 1,
     variables: 1,
     worktrees: 1,
-    kept: { count: 1, listed: [{ folder: dirtyFolder, branch: "ws/dirty-work" }] },
+    kept: { count: 1, listed: [{ folder: dirtyFolder, branch: "whaleshark/dirty-work" }] },
   });
 
   const from = client.events.length;
   expect(await client.client.call("projects.remove", { id: project })).toEqual({
-    kept: { count: 1, listed: [{ folder: dirtyFolder, branch: "ws/dirty-work" }] },
+    kept: { count: 1, listed: [{ folder: dirtyFolder, branch: "whaleshark/dirty-work" }] },
   });
 
   for (const pid of pids) await waitUntilGone(pid);

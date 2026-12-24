@@ -1380,8 +1380,8 @@ async function checkWorktree() {
   );
   await withSummary(() =>
     until(
-      () => !!document.querySelector('button[aria-label="Branch ws/default"]'),
-      "the summary to name the branch ws/default",
+      () => !!document.querySelector('button[aria-label="Branch whaleshark/default"]'),
+      "the summary to name the branch whaleshark/default",
     ),
   );
   await chooseFromRowMenu(completedWorktreeRow(document)!, "Remove worktree…");

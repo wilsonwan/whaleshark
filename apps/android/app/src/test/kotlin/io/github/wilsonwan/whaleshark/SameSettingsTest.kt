@@ -102,6 +102,23 @@ class SameSettingsTest : ShellFixture() {
     }
 
     @Test
+    fun branchNamesAreFixedSemanticOrCustom() = runTest {
+        val forge = computer()
+        open("forge" to forge)
+        openSettings("worktrees")
+        flush()
+        tag("branch-naming").assert(hasText("Fixed"))
+        tag("branch-prefix").performScrollTo().assert(hasText("whaleshark/"))
+        tap("branch-naming")
+        tag("naming-prefix").assert(hasText("Fixed"))
+        tag("naming-custom").assert(hasText("Custom"))
+        tag("naming-semantic").assert(hasText("Semantic")).performClick()
+        flush()
+        assertEquals("semantic", forge.updates().last()["branchNaming"]?.jsonPrimitive?.content)
+        tag("branch-prefix").assertDoesNotExist()
+    }
+
+    @Test
     fun aSettingForOneComputerSaysSoAndGoesBackToTheSharedValue() = runTest {
         val forge = computer()
         val kiln = computer()
@@ -215,7 +232,9 @@ class SameSettingsTest : ShellFixture() {
         open("forge" to forge, "kiln" to kiln)
         tag("settings-met").assertExists()
         compose
-            .onNodeWithText("They differed in: branch name prefix. Undo lets Kiln keep its own.")
+            .onNodeWithText(
+                "They differed in: fixed word of branch names. Undo lets Kiln keep its own."
+            )
             .assertExists()
         tap("settings-met-undo")
         flush()

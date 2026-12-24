@@ -118,7 +118,7 @@ describe("on the real server", () => {
           newSessionAgent: null,
           titleWriter: null,
           worktreeFolder: null,
-          branchPrefix: "ws/",
+          branchPrefix: "whaleshark/",
           branchNaming: "prefix",
           branchInstructions: "",
           subagentDepth: 4,

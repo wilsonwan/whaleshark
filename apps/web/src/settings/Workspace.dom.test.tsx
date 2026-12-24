@@ -397,13 +397,13 @@ describe("Worktrees", () => {
       const save = vi.spyOn(source, "updateSettings");
       const { user } = renderApp({ source });
       await open("worktrees");
-      const prefix = input("Branch name prefix");
-      expect(prefix.value).toBe("ws/");
+      const prefix = input("Fixed word");
+      expect(prefix.value).toBe("whaleshark/");
       await user.type(prefix, "..");
       expect(save).not.toHaveBeenCalled();
       await user.tab();
       expect(await screen.findByText(/Use at most 50/)).toBeTruthy();
-      expect(prefix.value).toBe("ws/..");
+      expect(prefix.value).toBe("whaleshark/..");
       await user.clear(prefix);
       await user.tab();
       expect(save).toHaveBeenLastCalledWith({ branchPrefix: "", scope: "everywhere" });
@@ -437,30 +437,30 @@ describe("Worktrees", () => {
         await waitFor(() => expect(naming().textContent).toBe(name));
       };
       const field = (name: string) => screen.queryByRole<HTMLInputElement>("textbox", { name });
-      const fields = () => [field("Branch name prefix"), field("Branch name instructions")];
-      expect(naming().textContent).toBe("Prefix");
-      expect(fields().map((each) => each?.value)).toEqual(["ws/", undefined]);
-      await choose("Kind of work");
+      const fields = () => [field("Fixed word"), field("Your rules")];
+      expect(naming().textContent).toBe("Fixed");
+      expect(fields().map((each) => each?.value)).toEqual(["whaleshark/", undefined]);
+      await choose("Semantic");
       expect(fields()).toEqual([null, null]);
       expect(screen.getByText(/like feat\/add-search/)).toBeTruthy();
-      await choose("Your own rules");
+      await choose("Custom");
       expect(fields().map((each) => each?.value)).toEqual([undefined, ""]);
       const text = "Start with the issue number.\nThen a description.";
-      await user.click(field("Branch name instructions")!);
+      await user.click(field("Your rules")!);
       await user.paste(text);
       await user.tab();
       expect(save).toHaveBeenLastCalledWith({ branchInstructions: text, scope: "everywhere" });
       const saves = save.mock.calls.length;
-      fireEvent.change(field("Branch name instructions")!, { target: { value: "é".repeat(241) } });
-      fireEvent.blur(field("Branch name instructions")!);
+      fireEvent.change(field("Your rules")!, { target: { value: "é".repeat(241) } });
+      fireEvent.blur(field("Your rules")!);
       expect(await screen.findByText(/Use at most 480/)).toBeTruthy();
       expect(save).toHaveBeenCalledTimes(saves);
-      fireEvent.change(field("Branch name instructions")!, { target: { value: text } });
-      fireEvent.blur(field("Branch name instructions")!);
-      await choose("Prefix");
-      expect(field("Branch name prefix")!.value).toBe("ws/");
-      await choose("Your own rules");
-      expect(field("Branch name instructions")!.value).toBe(text);
+      fireEvent.change(field("Your rules")!, { target: { value: text } });
+      fireEvent.blur(field("Your rules")!);
+      await choose("Fixed");
+      expect(field("Fixed word")!.value).toBe("whaleshark/");
+      await choose("Custom");
+      expect(field("Your rules")!.value).toBe(text);
     });
 
     test("older servers explain all unavailable settings", async () => {
@@ -475,7 +475,7 @@ describe("Worktrees", () => {
       expect(screen.getAllByText(/The server on .* is too old for this setting/)).toHaveLength(4);
       expect(screen.queryByRole("textbox", { name: "Suggest worktrees not used for" })).toBeNull();
       expect(sweep().hasAttribute("data-disabled")).toBe(true);
-      expect(input("Branch name prefix").disabled).toBe(true);
+      expect(input("Fixed word").disabled).toBe(true);
     });
 
     test("days save on blur only when valid, and the sweep sends its boolean alone, following the directory on refusal or change", async () => {
