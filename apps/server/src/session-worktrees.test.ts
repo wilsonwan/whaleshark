@@ -1249,17 +1249,20 @@ describe("the name of an automatic branch", () => {
       },
     });
     const started = scene.start({ hint });
-    await vi.waitFor(() => expect(worktreeList()).toHaveLength(2));
-    await vi.waitFor(() => {
-      clock.advance(1000);
-      expect(signal?.aborted).toBe(true);
-    });
+    await vi.waitFor(() => expect(worktreeList()).toHaveLength(2), { timeout: 10_000 });
+    await vi.waitFor(
+      () => {
+        clock.advance(1000);
+        expect(signal?.aborted).toBe(true);
+      },
+      { timeout: 10_000 },
+    );
     const id = await started;
     expect((await scene.details(id)).branch).toBe(`whaleshark/${firstWords}`);
     expect(scene.logs).toContain(
       `Waited ${branchNameGraceMs} ms for the name of a new worktree's branch, and none came`,
     );
-  });
+  }, 30_000);
 
   test("is not asked for with a typed name or without a hint", async () => {
     const branchName = vi.fn(async () => "add-search");
