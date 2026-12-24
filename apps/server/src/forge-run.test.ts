@@ -438,6 +438,28 @@ test("a limit reached while calls wait drains the queue without launching a prob
   expect(gh.clock.pending).toBe(0);
 });
 
+test.each([
+  ["dial tcp 192.0.2.1:443: connect: network is unreachable", "network is unreachable"],
+  ["dial tcp: lookup api.github.com: no such host", "no such host"],
+  ["EOF", "EOF"],
+])("a GitHub that cannot be reached is said in plain words: %s", async (cause, reason) => {
+  gh.install();
+  gh.answer({ code: 1, stderr: `Get "https://api.github.com/user": ${cause}\n` });
+  await expect(account()).rejects.toMatchObject({
+    code: "forge_failed",
+    message: `The computer with the server cannot reach GitHub: ${reason}. Check its internet connection, then try again.`,
+  });
+});
+
+test("a GitHub with a problem of its own is said in plain words", async () => {
+  gh.install();
+  gh.answer({ status: 502, code: 1, stdout: "<html></html>", stderr: "gh: HTTP 502\n" });
+  await expect(branch()).rejects.toMatchObject({
+    code: "forge_failed",
+    message: "GitHub has a problem of its own (HTTP 502). Try again in a few minutes.",
+  });
+});
+
 test("an ordinary 403 denies only this call, and headers stay out of errors and logs", async () => {
   gh.install();
   gh.answer({ code: 1, status: 403, json: { message: "Resource not accessible by integration" } });

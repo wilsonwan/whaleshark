@@ -66,6 +66,15 @@ export function pause(w: Watch, error: MethodError, now: number) {
       : Math.min(15, 2 ** Math.min(4, w.retries++));
   w.pause = { reason: signed ? "signed-out" : "unavailable", until: now + delay * 60000 };
 }
+const pauseWords = {
+  "rate-limited": "GitHub's rate limit is used up",
+  "signed-out": "GitHub is not signed in",
+  unavailable: "GitHub could not be read",
+};
+export function pauseNotice(number: number, { reason, until }: NonNullable<Watch["pause"]>) {
+  const time = new Date(until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return `Paused watching #${number}: ${pauseWords[reason]}. Next try at ${time}.`;
+}
 type Linked = StoredPullRequest & { session: string };
 function repository(link: StoredPullRequest) {
   const { owner, name } = link.repository;
@@ -431,11 +440,8 @@ export class Watches {
       saveWatch(db, id, w);
       sessions.publishLinks(session);
       if (notify) {
-        const { reason, until } = w.pause!;
-        sessions.addNotice(
-          session,
-          `Paused watching #${link.pullRequest.number}: ${reason}. Next try at ${new Date(until).toLocaleString("en-GB")}.`,
-        );
+        const { reason } = w.pause!;
+        sessions.addNotice(session, pauseNotice(link.pullRequest.number, w.pause!));
         this.#log(session, reason);
       }
     } finally {
