@@ -1926,6 +1926,39 @@ const projectsBring = {
   params: [{ address: "git@github.com:ada/tide-tables.git" }, { folder: "notes" }],
   result: [{ project: apiId }, { clone: "246811cc-340b-44c3-a90a-0281ec370647" }],
 };
+const projectsPlaces = {
+  params: [{}],
+  result: [
+    {
+      home: "/home/ada",
+      before: [
+        { path: "/home/ada/work/buoy", used: 1770000000000 },
+        { path: "/home/ada/notes", used: null },
+      ],
+      usual: "~/projects",
+      inUsual: [{ path: "/home/ada/projects/api", used: null }],
+      complete: true,
+    },
+    { home: "/home/ada", before: [], usual: "/srv/code", inUsual: [], complete: false },
+  ],
+};
+const forgeRepository = {
+  params: [{ forge: "github", owner: "ada", name: "tide-tables" }],
+  result: [
+    {
+      repository: {
+        owner: "ada",
+        name: "tide-tables",
+        private: true,
+        description: "High and low water for the whole coast",
+      },
+    },
+  ],
+};
+const projectsToTrust = {
+  params: [{ project: apiId }],
+  result: [{ holds: true }, { holds: false }],
+};
 const projectsSetApart = { params: [{ project: apiId, apart: true }], result: [{}] };
 
 const cloneId = "246811cc-340b-44c3-a90a-0281ec370647";
@@ -2536,6 +2569,8 @@ const settingsUpdate = {
     { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" },
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: null },
+    { projectsFolder: "~/code" },
+    { projectsFolder: null },
     {
       newSessionAgent: {
         agent: "fake",
@@ -6025,6 +6060,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.repositories", 224, projectsRepositories.params),
     ...requests("projects.bring", 226, projectsBring.params),
     ...requests("projects.setApart", 229, projectsSetApart.params),
+    ...requests("projects.places", 8301, projectsPlaces.params),
+    ...requests("forge.repository", 8311, forgeRepository.params),
+    ...requests("projects.toTrust", 8321, projectsToTrust.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
@@ -6220,6 +6258,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(224, projectsRepositories.result),
     ...replies(226, projectsBring.result),
     ...replies(229, projectsSetApart.result),
+    ...replies(8301, projectsPlaces.result),
+    ...replies(8311, forgeRepository.result),
+    ...replies(8321, projectsToTrust.result),
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
@@ -7276,6 +7317,9 @@ export const methodExamples: Record<
   "projects.clone": projectsClone,
   "projects.bring": projectsBring,
   "projects.setApart": projectsSetApart,
+  "projects.places": projectsPlaces,
+  "forge.repository": forgeRepository,
+  "projects.toTrust": projectsToTrust,
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,

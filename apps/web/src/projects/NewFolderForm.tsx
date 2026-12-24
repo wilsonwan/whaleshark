@@ -7,34 +7,37 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { entryPath, newProjectsFolder } from "@whaleshark/protocol";
+import { entryPath } from "@whaleshark/protocol";
 import { PathText } from "../git";
 import { useMachineName } from "../machines";
-import { checkFolderName, ready, useConnection, useSource, type Failure } from "../sessions";
-import { newMachine, selectTarget } from "../new-session";
-import { closeAddProject, getOverlays, showAddedProject } from "../shell";
+import {
+  checkFolderName,
+  ready,
+  useConnection,
+  useSource,
+  type Failure,
+  type Project,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
-import { openSession } from "./open-session";
 
-function reason(failure: Failure, name: string, place: string) {
+export function folderReason(failure: Failure, name: string, place: string) {
   return failure.code === "already_exists"
     ? `There is already something named ${name} in ${place}. Choose another name.`
     : failure.message;
 }
 
-/** Makes a folder for a new project from a name alone. What was typed stays while it is hidden. */
+/** Makes a folder for a new project from a name alone. */
 export function NewFolderForm({
-  active,
-  field,
-  lock,
-  onTyped,
+  usual,
+  onMade,
+  onBack,
   browser,
 }: {
-  active: boolean;
-  field: RefObject<HTMLInputElement | null>;
-  lock: (busy: boolean) => void;
-  onTyped: () => void;
+  /** The folder it goes into, unless the person chooses another. */
+  usual: string;
+  onMade: (project: Project) => void;
+  onBack: () => void;
   browser: (
     parent: string | undefined,
     pick: (path?: string) => void,
@@ -44,45 +47,37 @@ export function NewFolderForm({
   const source = useSource();
   const live = ready(useConnection());
   const machine = useMachineName() ?? "this connection";
-  const [opening] = useState(getOverlays().addOpening);
   const id = useId();
   const change = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const isGone = useRef(false);
   const [text, setText] = useState("");
   const [parent, setParent] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const [making, setMaking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const place = parent ?? newProjectsFolder;
+  const place = parent ?? usual;
   const checked = checkFolderName(text);
   const problem = failure ?? (text.trim() === "" ? null : checked.problem);
 
-  useLayoutEffect(() => lock(making || choosing), [lock, making, choosing]);
-  const wasActive = useRef(active);
   useLayoutEffect(() => {
-    if (active && !wasActive.current) field.current?.focus();
-    wasActive.current = active;
-  }, [active, field]);
+    isGone.current = false;
+    field.current?.focus();
+    return () => {
+      isGone.current = true;
+    };
+  }, []);
 
   async function make() {
     const { name } = checked;
     if (name === null || !live || making) return;
-    const { target } = source.getClones();
     setMaking(true);
     setFailure(null);
     const outcome = await source.createProject({ name, parent });
+    if (isGone.current) return;
     setMaking(false);
-    if (
-      target !== source.getClones().target ||
-      getOverlays().addProject === null ||
-      opening !== getOverlays().addOpening
-    )
-      return;
-    if (outcome.ok) {
-      const { id: project } = outcome.value;
-      if (getOverlays().addProject === "elsewhere") return openSession(project, source.machineId);
-      selectTarget(source.machineId ?? newMachine(), project);
-      showAddedProject(project, source);
-    } else setFailure(reason(outcome.failure, name, place));
+    if (outcome.ok) onMade(outcome.value);
+    else setFailure(folderReason(outcome.failure, name, place));
   }
 
   function submitOnEnter(event: KeyboardEvent<HTMLInputElement>) {
@@ -91,7 +86,6 @@ export function NewFolderForm({
     void make();
   }
 
-  if (!active) return null;
   return (
     <div className="flex flex-col gap-3 wrap-anywhere">
       <div className="flex flex-col gap-1.5">
@@ -110,7 +104,6 @@ export function NewFolderForm({
           onChange={(event) => {
             setText(event.currentTarget.value);
             setFailure(null);
-            onTyped();
           }}
           onKeyDown={submitOnEnter}
         />
@@ -135,8 +128,8 @@ export function NewFolderForm({
         </Button>
       </div>
       <div className="flex justify-end gap-2">
-        <Button disabled={making} onClick={closeAddProject}>
-          Cancel
+        <Button disabled={making} onClick={onBack}>
+          Back
         </Button>
         <Button
           variant="primary"
@@ -153,7 +146,6 @@ export function NewFolderForm({
             if (path !== undefined) {
               setParent(path);
               setFailure(null);
-              onTyped();
             }
             setChoosing(false);
           },

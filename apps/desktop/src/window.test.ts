@@ -5,8 +5,10 @@ import {
   installPermissions,
   readPlace,
   restoreState,
+  sizeWithoutScreen,
   windowOptions,
   windowPlace,
+  workAreas,
 } from "./window";
 
 const largeScreen = { width: 2560, height: 1440 };
@@ -53,6 +55,20 @@ describe("window options", () => {
     const options = windowOptions("/p.cjs", false, { width: 1366, height: 728 });
     expect([options.width, options.height]).toEqual([1366, 728]);
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
+  });
+
+  test("opens at 1920 by 1080 while no screen is there", () => {
+    const none = { workArea: { x: 0, y: 0, width: 0, height: 0 } };
+    const areas = workAreas([none, none]);
+    expect(areas).toEqual([]);
+    expect(windowOptions("/p.cjs", false, areas[0])).toMatchObject({ width: 1920, height: 1080 });
+    const setSize = vi.fn();
+    sizeWithoutScreen({ setSize });
+    sizeWithoutScreen({ setSize }, { width: 1200, height: 800 });
+    expect(setSize.mock.calls).toEqual([
+      [1920, 1080],
+      [1200, 800],
+    ]);
   });
 });
 

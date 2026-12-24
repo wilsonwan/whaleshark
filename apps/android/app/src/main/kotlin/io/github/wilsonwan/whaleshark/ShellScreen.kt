@@ -226,6 +226,10 @@ internal fun ShellScreen(shell: Shell) {
             }
         }
     }
+    fun openPlace(machine: Machine, row: SessionRow, to: SessionView) {
+        openSession(machine, row.id)
+        over = machine.sessions?.visit(row, to)
+    }
     fun go(next: Place) {
         pending = null
         if (next == place && next == Place.SESSIONS && pages.isEmpty()) homeView.toTop()
@@ -574,12 +578,8 @@ internal fun ShellScreen(shell: Shell) {
                                                     )
                                                 compose(other)
                                             },
-                                            { show("projects", connection = starting.entry.id) },
                                             {
-                                                own.projects.browse(
-                                                    AddWay.GITHUB,
-                                                    forSession = true,
-                                                )
+                                                own.projects.add()
                                                 show("projects", connection = starting.entry.id)
                                             },
                                             {
@@ -601,14 +601,18 @@ internal fun ShellScreen(shell: Shell) {
                     val latestStarter = rememberUpdatedState(starter)
                     val gettingStarted by rememberUpdatedState(showsGettingStarted(all))
                     val added = about?.let { key(it.entry.id) { it.projectNames() } }.orEmpty()
-                    LaunchedEffect(gettingStarted, start?.step, pages, added.isEmpty()) {
+                    val adds = about?.sessions?.projects?.addsNow == true
+                    LaunchedEffect(gettingStarted, start?.step, pages, added.isEmpty(), adds) {
                         if (
                             gettingStarted &&
                                 start?.step == StartStep.PROJECT &&
                                 pages.lastOrNull() == "projects" &&
-                                added.isNotEmpty()
-                        )
+                                added.isNotEmpty() &&
+                                !adds
+                        ) {
+                            about?.sessions?.projects?.closeAdder()
                             pages = emptyList()
+                        }
                     }
                     val refreshAll =
                         Refresh(homeRefresh.going) {
@@ -648,6 +652,7 @@ internal fun ShellScreen(shell: Shell) {
                                                 ?.open()
                                         }
                                     },
+                                    { row, to -> openPlace(showing, row, to) },
                                 ) {
                                     openSession(showing, it)
                                 }
@@ -681,6 +686,9 @@ internal fun ShellScreen(shell: Shell) {
                                             }
                                             openSession(it, session)
                                         }
+                                    },
+                                    openPlace = { id, row, to ->
+                                        find(id)?.let { openPlace(it, row, to) }
                                     },
                                     filter = { next ->
                                         only = next.connection
@@ -1085,9 +1093,7 @@ internal fun ShellScreen(shell: Shell) {
                                     )
                                 )
                         ) {
-                            for (choice in all) choice.sessions?.watching?.let {
-                                if (!it.menu) WatchFailure(it)
-                            }
+                            for (choice in all) choice.sessions?.watching?.let { WatchFailure(it) }
                             message?.let { text ->
                                 Row(
                                     Modifier.padding(start = 16.dp),
@@ -1307,10 +1313,8 @@ internal fun ShellScreen(shell: Shell) {
                                                                     all,
                                                                     subjected,
                                                                     forgeOverview,
-                                                                    { on, way ->
-                                                                        on.sessions
-                                                                            ?.projects
-                                                                            ?.browse(way)
+                                                                    { on ->
+                                                                        on.sessions?.projects?.add()
                                                                         show(
                                                                             "projects",
                                                                             connection =

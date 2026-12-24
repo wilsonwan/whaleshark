@@ -53,6 +53,11 @@ describe("the window that was closed last", () => {
     });
   });
 
+  test("keeps its size while no screen is there", () => {
+    close();
+    expect(rememberedPlace(folder, [])?.bounds).toEqual({ width: 1300, height: 900 });
+  });
+
   test("is no larger than the screen", () => {
     close(undefined, { x: 0, y: 0, width: 3000, height: 2000 });
     expect(rememberedPlace(folder, screens.slice(0, 1))?.bounds).toEqual({

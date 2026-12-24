@@ -27,6 +27,7 @@ import {
   branchInstructionsSchema,
   branchPrefixSchema,
   codePointsUpTo,
+  projectsFolderSchema,
   worktreeFolderSchema,
 } from "./worktrees.ts";
 
@@ -62,6 +63,8 @@ export type SettingsValues = {
   titleApi?: TitleApi | null;
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
+  /** The folder for new projects. Absent or null for `newProjectsFolder`. */
+  projectsFolder?: string | null;
   branchPrefix: string;
   branchNaming?: BranchNamingChoice;
   branchInstructions?: string;
@@ -124,6 +127,8 @@ export const settingsUpdateParamsSchema = z
     titleApi: titleApiSchema.nullable().optional(),
     /** Null restores the default. */
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
+    /** Null restores the default. */
+    projectsFolder: projectsFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
     branchNaming: branchNamingSchema.optional(),
     branchInstructions: branchInstructionsSchema.optional(),
@@ -161,6 +166,7 @@ export const settingsUpdateParamsSchema = z
       params.titleWriter !== undefined ||
       params.titleApi !== undefined ||
       params.worktreeFolder !== undefined ||
+      params.projectsFolder !== undefined ||
       params.subagentDepth !== undefined ||
       params.subagentsRunning !== undefined ||
       params.subagentFailures !== undefined ||

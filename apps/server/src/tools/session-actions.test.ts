@@ -534,8 +534,8 @@ test.each(["approval", "secret", "trust"])(
         { label: "Test", reason: null },
         new AbortController().signal,
       );
+    await vi.waitFor(() => expect(h.data(session).request?.kind).toBe(kind));
     const request = h.data(session).request!;
-    expect(request.kind).toBe(kind);
     for (const value of [answers, null])
       expect(
         await h.call("session_answer", { session, request: request.id, answers: value }),

@@ -216,6 +216,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     copies: true,
     onlyTools: true,
     projectMcpFiles: () => [".mcp.json"],
+    startsUntrusted: true,
     capabilities: {
       models: true,
       compact: true,

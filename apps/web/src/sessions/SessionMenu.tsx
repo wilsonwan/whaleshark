@@ -1,4 +1,4 @@
-import { Ellipsis, MessagesSquare, PanelBottom, PanelRight, Workflow } from "lucide-react";
+import { Ellipsis, MessagesSquare, PanelRight } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, useHistory } from "../history/history";
@@ -33,21 +33,7 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
   if (!session) return null;
   const { id } = session;
   const sideChat = commandById("session.sideChat");
-  const pane = (id: string, label: string, icon: ReactNode) => {
-    const command = commandById(id);
-    return (
-      <MenuItem
-        icon={icon}
-        hint={command.shortcut}
-        onClick={() => {
-          toPane.current = true;
-          runCommand(command);
-        }}
-      >
-        {label}
-      </MenuItem>
-    );
-  };
+  const toolsPane = commandById("layout.tools");
   return (
     <Menu
       finalFocus={() => {
@@ -81,17 +67,23 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
         }}
         snooze={(until) => actAsRow(id, "snooze", until)}
         onRename={() => renameInHeader(id)}
+        enter={() => {}}
+        places={
+          panesInMenu(window) && (
+            <MenuItem
+              icon={<PanelRight />}
+              hint={toolsPane.shortcut}
+              onClick={() => {
+                toPane.current = true;
+                runCommand(toolsPane);
+              }}
+            >
+              Tools pane
+            </MenuItem>
+          )
+        }
       >
         {children}
-        {panesInMenu(window) && (
-          <>
-            {pane("layout.bottom", "Bottom pane", <PanelBottom />)}
-            {pane("layout.tools", "Tools pane", <PanelRight />)}
-          </>
-        )}
-        <MenuItem icon={<Workflow />} onClick={() => runCommand(commandById("session.subagents"))}>
-          Show subagents
-        </MenuItem>
         {sideChat.available() && (
           <MenuItem
             icon={<MessagesSquare />}

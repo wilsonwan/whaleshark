@@ -171,6 +171,8 @@ object SessionMethods {
     val clones = SessionMethod("clones.subscribe", ::readClones)
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
+    val projectPlaces = SessionMethod("projects.places", ::readProjectPlaces)
+    val projectToTrust = SessionMethod("projects.toTrust") { it.boolean("holds") }
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
     val titleApiState =
         SessionMethod("titleApi.state") {
@@ -333,6 +335,7 @@ object SessionMethods {
                 Forge.signIn,
                 Forge.signInStop,
                 Forge.repositories,
+                Forge.repository,
                 dictationSubscribe,
                 dictationRecommend,
                 dictationBegin,
@@ -381,6 +384,8 @@ object SessionMethods {
                 clones,
                 cancelClone,
                 projectRepositories,
+                projectPlaces,
+                projectToTrust,
                 renameProject,
                 setTrust,
                 setProjectSecret,

@@ -141,6 +141,7 @@ type Operation =
   | "createPullRequest"
   | "defaultBranch"
   | "listRepositories"
+  | "readRepository"
   | "gitProtocol"
   | "checks"
   | "statuses";
@@ -689,7 +690,7 @@ function missingMessage(operation: Operation, mutation?: Mutation) {
     return "GitHub has no such job or log, or this sign-in cannot see it.";
   if (operation === "readRun" || operation === "rerunRun" || operation === "cancelRun")
     return "GitHub has no such run, or this sign-in cannot see it.";
-  if (operation === "createIssue" || operation === "issueLabels")
+  if (operation === "createIssue" || operation === "issueLabels" || operation === "readRepository")
     return "GitHub has no such repository, or this sign-in cannot see it.";
   if (
     operation === "commentTarget" ||

@@ -394,6 +394,7 @@ class GitHubSignInScreenTest : ShellFixture() {
     @Test
     fun aWatchThatWaitsForTheSignInOffersIt() = runTest {
         val fake = open()
+        fake.forge.linked = listOf("s1")
         fake.change(
             linkedRow(
                 "s1",
@@ -407,6 +408,10 @@ class GitHubSignInScreenTest : ShellFixture() {
         )
         flush()
         more("s1")
+        tag("menu-links").assertTextEquals("Linked PRs and issues", "Sign in")
+        press("menu-links")
+        loaded("forge-title")
+        tag("forge-detail").performScrollToNode(hasTestTag("forge-linked"))
         loaded("watch-sign-in")
         press("watch-sign-in")
         tag("github-start").assertExists()

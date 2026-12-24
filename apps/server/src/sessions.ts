@@ -279,7 +279,8 @@ export interface SideChatSource {
   /** Whether a turn of the session runs. */
   working: boolean;
   folder: string;
-  trusted: boolean;
+  /** Whether an agent may start in the folder with what the folder brings along. */
+  trusted: () => Promise<boolean>;
   /** Replaces the secrets the session was given. */
   scrub: Readonly<Record<"content" | "withheld", (content: ItemContent) => ItemContent>>;
 }
@@ -313,6 +314,8 @@ export interface SessionsOptions {
   /** The most sessions this server holds. */
   limit: number;
   projects: SessionsProjects;
+  /** Whether an agent that starts in the folder reads something there by itself. True when absent. */
+  holdsSomethingToTrust?: (folder: string) => Promise<boolean>;
   modes: AgentModes;
   defaultMode: () => PermissionMode;
   log: (line: string) => void;
@@ -548,6 +551,8 @@ interface Live {
   stopVersion: number;
   switching: Set<SwitchKind>;
   stoppingSubagents: Map<string, () => void>;
+  /** Whether the last look into its folder found nothing that needs trust. */
+  needsNoTrust?: boolean;
   /** Why the agent closes when its turn ends, if it does. */
   closeAfterTurn: string | undefined;
   takesOnlyItems: boolean;
@@ -2432,8 +2437,9 @@ export class Sessions implements ToolSessions {
       session: live.record,
       refusal: this.#sideChatRefusal(live),
       working: live.turn !== undefined,
-      folder: this.#owner(id).record.worktree?.sessionFolder ?? project?.path ?? "",
-      trusted: project?.trust === "trusted",
+      folder: this.#folderOf(live),
+      trusted: async () =>
+        project?.trust === "trusted" || (project?.trust === "ask" && !(await this.#mustAsk(live))),
       scrub: {
         content: (content) => secrets.scrubContent(content),
         withheld: (content) => secrets.withheld(content),
@@ -2738,6 +2744,28 @@ export class Sessions implements ToolSessions {
 
   #projectOf(live: Live): { path: string; trust: ProjectTrust } | undefined {
     return this.#options.projects.get(live.record.project);
+  }
+
+  /** The folder where its agent starts. */
+  #folderOf(live: Live) {
+    const { worktree } = this.#owner(live.record.id).record;
+    return worktree?.sessionFolder ?? this.#projectOf(live)?.path ?? "";
+  }
+
+  /** Whether a person has to decide about trust before the session's agent starts. */
+  async #mustAsk(live: Live): Promise<boolean> {
+    if (this.#projectOf(live)?.trust !== "ask") return false;
+    const holds = (await this.#options.holdsSomethingToTrust?.(this.#folderOf(live))) ?? true;
+    live.needsNoTrust = !holds;
+    return holds && this.#projectOf(live)?.trust === "ask";
+  }
+
+  /** Whether what the project's folder brings along may run in the session. */
+  isTrusted(project: string, session: string): boolean {
+    const trust = this.#options.projects.get(project)?.trust;
+    return (
+      trust === "trusted" || (trust === "ask" && this.#sessions.get(session)?.needsNoTrust === true)
+    );
   }
 
   hasRunningTurn(agent: string): boolean {
@@ -3374,6 +3402,11 @@ export class Sessions implements ToolSessions {
       await turn.record.step("earlier_agent", () => opening);
       if (this.#closed || live.turn !== turn) return;
     }
+    if (live.adapter !== undefined && this.#projectOf(live)?.trust === "ask") {
+      const mustAsk = await this.#mustAsk(live);
+      if (this.#closed || live.turn !== turn) return;
+      if (mustAsk) void this.#closeAgent(live, "its folder now holds something to trust");
+    }
     if (live.adapter?.closing) void this.#closeWithLastItems(live);
     const closing = this.#closing.get(live.record.id);
     if (closing) {
@@ -3450,7 +3483,9 @@ export class Sessions implements ToolSessions {
               thinkingLevel: live.record.thinkingLevel,
               ...(live.record.ultracode && { ultracode: true }),
               ...(this.#suggestsIn(live) && { promptSuggestions: true }),
-              trusted: project.trust === "trusted",
+              trusted:
+                project.trust === "trusted" ||
+                (project.trust === "ask" && !adapter.startsUntrusted),
               reference: live.record.reference,
               ...this.#titleOptions(live, generation, turn.firstTitle),
               ...(granted && { tools: granted.tools }),
@@ -3837,12 +3872,16 @@ export class Sessions implements ToolSessions {
 
   async #decided(live: Live, turn: Turn): Promise<boolean> {
     while (this.#projectOf(live)?.trust === "ask") {
-      const trusted = await this.#askTrust(live, turn);
+      const mustAsk = await this.#mustAsk(live);
       if (this.#closed || live.turn !== turn) return false;
-      if (trusted === undefined) {
+      const isStopped =
+        turn.stop !== undefined || (mustAsk && (await this.#askTrust(live, turn)) === undefined);
+      if (this.#closed || live.turn !== turn) return false;
+      if (isStopped) {
         this.#guard(() => this.#settle(live, { kind: "stopped" }));
         return false;
       }
+      if (!mustAsk) return true;
     }
     return true;
   }

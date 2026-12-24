@@ -893,7 +893,7 @@ test("approvals and project trust are left to a person", async () => {
   expect(h.items()).toHaveLength(1);
   const parent = h.sessions.start({ project: "other", agent: "test" }).session.id;
   const trusted = await h.child(parent);
-  expect(h.data(trusted).request?.kind).toBe("trust");
+  await vi.waitFor(() => expect(h.data(trusted).request?.kind).toBe("trust"));
   expect(h.items(parent)).toHaveLength(1);
   expect(h.queue(parent)).toEqual([]);
 });

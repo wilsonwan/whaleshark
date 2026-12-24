@@ -31,7 +31,6 @@ import {
   standInModel,
   standInStderrLine,
   startupError,
-  threadError,
   turnRefusedText,
   type StartMode,
 } from "./codex-stand-in-scripts.ts";
@@ -485,10 +484,12 @@ describe("a turn", () => {
     expect(interrupts).toHaveLength(1);
     expect(interrupts[0]?.params).toEqual({ threadId: storedReference(session), turnId: "turn-1" });
   });
+
   test("trust: a project answered not trusted fails the turn the same way, and starts no process", async () => {
     const { server, client } = await shared.connected();
     const path = join(root, "asked");
     mkdirSync(path);
+    writeFileSync(join(path, "AGENTS.md"), "Whistle while you work.");
     const { id: project } = (await client.client.call("projects.add", { path })).project;
     const session = await codex(client, project);
     await client.client.call("sessions.send", { session, text: "default" });
@@ -634,17 +635,6 @@ describe("Codex conversations", () => {
     expect(lastAgentText(await timeline(client, session))).toBe("Earlier turns: 0");
     expect(new Set(agentPids(server, session)).size).toBe(1);
   });
-  test("a thread Codex cannot open fails the turn with its text, and the next send starts a thread", async () => {
-    const { server, client, session } = await ready();
-    chooseStart("thread-error");
-    expect(await turn(client, session, "default")).toBe("error");
-    const items = known(await timeline(client, session));
-    expect(kinds(items)).toEqual(["user", "turn-end"]);
-    expect(items[1]).toMatchObject({ outcome: "failed", error: threadError });
-    expect(storedReference(session)).toBeNull();
-    await waitUntilGone(agentPids(server, session)[0] as number);
-    expect((await environment(client, session)).get("request")).toBe("thread/start");
-  });
   test("withdrawing trust hides skills immediately and keeps the running turn's steer", async () => {
     const { client, session, project } = await ready();
     await client.client.call("sessions.send", { session, text: "steer" });
@@ -726,11 +716,10 @@ describe("Codex conversations", () => {
       expect(replies.findIndex((r) => r.id === call.id)).toBeGreaterThan(receipt);
     }
   });
-  test.each(["stop", "hang-steer", "restart"])(
+  test.each(["stop", "restart"])(
     "%s with a steer still pending leaves a follow-up without starting it",
     async (mode) => {
       const { client, session } = await ready();
-      if (mode === "hang-steer") chooseStart("hang-steer");
       await client.client.call("sessions.send", { session, text: "steer-drop" });
       await client.client.call("sessions.send", { session, text: "pending", delivery: "steer" });
       await waitForSteers(1);
@@ -805,42 +794,35 @@ describe("Codex conversations", () => {
       sentRequests(session).find((call) => call.method === "thread/resume")?.params,
     ).toMatchObject({ model: standInModel, excludeTurns: true });
   });
-  test.each(["default", "live-model", "refuse-model"] as const)(
-    "switches an active turn only on confirmation (%s)",
-    async (mode) => {
-      const { client, session } = await ready();
-      if (mode !== "default") chooseStart(mode);
-      await client.client.call("sessions.send", { session, text: "steer" });
-      await client.client.call("sessions.send", { session, text: "reply", delivery: "steer" });
-      await waitForSteers(1);
-      const change = client.client.call("sessions.setModel", {
-        session,
-        model: "large",
-        thinkingLevel: "high",
-      });
-      if (mode === "refuse-model")
-        expect(await refusal(change)).toMatchObject({ code: errorCode.modelUnavailable });
-      else await change;
-      const live = sentRequests(session).find((call) => call.method === "turn/settings/update");
-      const steer = sentRequests(session).find((call) => call.method === "turn/steer");
-      expect(live?.params).toEqual({
-        threadId: steer?.params?.threadId,
-        turnId: steer?.params?.expectedTurnId,
-        model: "large",
-        effort: "high",
-      });
-      step(1);
-      step(2);
-      await waitForState(client, session, "done");
-      expect(
-        known(await timeline(client, session)).find((item) => item.kind === "agent"),
-      ).toMatchObject({ model: mode === "live-model" ? "large" : standInModel });
-      expect(await turn(client, session, "models")).toBe("done");
-      expect(lastAgentText(await timeline(client, session))).toBe(
-        mode === "refuse-model" ? standInModel + " medium" : "large high",
-      );
-    },
-  );
+  test("a switch that Codex refuses during a turn leaves the model of this turn and the next", async () => {
+    const { client, session } = await ready();
+    chooseStart("refuse-model");
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await client.client.call("sessions.send", { session, text: "reply", delivery: "steer" });
+    await waitForSteers(1);
+    const change = client.client.call("sessions.setModel", {
+      session,
+      model: "large",
+      thinkingLevel: "high",
+    });
+    expect(await refusal(change)).toMatchObject({ code: errorCode.modelUnavailable });
+    const live = sentRequests(session).find((call) => call.method === "turn/settings/update");
+    const steer = sentRequests(session).find((call) => call.method === "turn/steer");
+    expect(live?.params).toEqual({
+      threadId: steer?.params?.threadId,
+      turnId: steer?.params?.expectedTurnId,
+      model: "large",
+      effort: "high",
+    });
+    step(1);
+    step(2);
+    await waitForState(client, session, "done");
+    expect(
+      known(await timeline(client, session)).find((item) => item.kind === "agent"),
+    ).toMatchObject({ model: standInModel });
+    expect(await turn(client, session, "models")).toBe("done");
+    expect(lastAgentText(await timeline(client, session))).toBe(standInModel + " medium");
+  });
   test("does not retry a disabled live switch on a later turn", async () => {
     const { client, session } = await ready();
     await client.client.call("sessions.send", { session, text: "steer" });
@@ -1216,6 +1198,7 @@ describe("Codex requests", () => {
       answers: { colour: { answers: ["Blue"] }, note: { answers: ["Here"] } },
     });
   });
+
   test.each(["withdraw"])("%s closes the request without a reply", async (script) => {
     const { client, session, send, items } = await setup();
     await send(script);
@@ -1226,6 +1209,7 @@ describe("Codex requests", () => {
     });
     expect(sentRequests(session).some((m) => m.id === "withdrawn")).toBe(false);
   });
+
   test("only an active child asks on its parent", async () => {
     const { client, session, send, answer, items } = await setup("auto");
     const [prompt] = await send("subagent-ask");

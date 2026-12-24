@@ -87,6 +87,10 @@ Review all four values in a pull request. Check that **Release rehearsal: stable
 both server archives, the AppImage, the Windows installer and a throwaway-signed
 test APK, then checks the draft files. Its one-day artefacts are for testing only.
 
+Run `pnpm test:deep` on the commit to release, on Linux and with nothing else heavy on the
+computer. It runs the second group of tests, which the checks on GitHub leave out, and ends with
+a list of what failed. Do not tag before that list is empty.
+
 ## Make a draft
 
 After both public files and the intended version reach `main` and checks pass,

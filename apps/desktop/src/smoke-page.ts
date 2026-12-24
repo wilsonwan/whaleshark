@@ -412,14 +412,6 @@ function addProjectButton(root: ParentNode): HTMLButtonElement | null {
   );
 }
 
-function addButtonIn(dialog: ParentNode): HTMLButtonElement | null {
-  return (
-    [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === "Add project",
-    ) ?? null
-  );
-}
-
 function projectRowShown(root: ParentNode, name: string): boolean {
   const page = dialogTitled(root, "Projects");
   if (!page) return false;
@@ -429,6 +421,12 @@ function projectRowShown(root: ParentNode, name: string): boolean {
     return [...group.querySelectorAll("span")].some((span) => span.textContent === name);
   }
   return false;
+}
+
+function settingsButton(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(
+    'aside[aria-label="Sidebar"] button[aria-label="Settings"]',
+  );
 }
 
 function settingsPageButton(root: ParentNode, title: string): HTMLButtonElement | null {
@@ -728,15 +726,24 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   await until(() => directoryShown() && copies(overSsh), `the directory of ${overSsh} alone`);
   addProjectButton(document)!.click();
   const add = () => dialogTitled(document, "Add project");
+  const elsewhere = `Look elsewhere on ${overSsh}`;
+  await until(
+    () => !!add() && buttonWithText(add()!, elsewhere)?.disabled === false,
+    "the Add project dialog for the stand-in SSH machine",
+  );
+  buttonWithText(add()!, elsewhere)!.click();
+  const browser = () => dialogTitled(document, elsewhere);
   await until(() => {
-    const listing = add()?.querySelector('[role="listbox"]');
+    const listing = browser()?.querySelector('[role="listbox"]');
     return (
       !!listing?.getAttribute("aria-label")?.endsWith(" on " + overSsh) &&
       !!listing.querySelector('[role="option"][aria-label^="' + smokeProjectName + '"]')
     );
   }, "the home folder on the stand-in SSH machine");
-  buttonWithText(add()!, "Cancel")!.click();
-  await until(() => add() === null, "the remote folder browser to close");
+  buttonWithText(browser()!, "Cancel")!.click();
+  await until(() => browser() === null, "the remote folder browser to close");
+  add()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+  await until(() => add() === null, "the Add project dialog to close");
   const everyone = "all connections";
   await filterSessions([everyone, here], everyone);
   await until(() => copies(here, overSsh), "both copies under all connections");
@@ -770,31 +777,32 @@ async function checkAddProject(channel: SmokeChannel) {
   addProjectButton(document)!.click();
   await until(() => dialogTitled(document, "Add project") !== null, "the Add project dialog");
   const dialog = dialogTitled(document, "Add project")!;
-  const existing = () =>
-    [...dialog.querySelectorAll<HTMLElement>('[role="tab"]')].find(
-      (tab) => tab.textContent === "Existing folder",
-    );
-  await until(() => existing() !== undefined, "the tab for a folder that is there");
-  existing()!.click();
-  await until(() => fieldLabelled(dialog, "Folder") !== null, "the folder field");
-  const field = fieldLabelled(dialog, "Folder");
-  if (!field) throw new Error("The Add project dialog has no folder field");
+  const field = dialog.querySelector<HTMLInputElement>('input[aria-label^="A folder"]');
+  if (!field) throw new Error("The Add project dialog has no field");
   typeInto(field, folder);
-  await until(() => {
-    const button = addButtonIn(dialog);
-    return button !== null && !button.disabled;
-  }, "the Add project button to take the typed folder");
-  addButtonIn(dialog)!.click();
+  const row = () => buttonWithText(dialog, smokeProjectName);
+  await until(() => row()?.disabled === false, "the typed folder to be found");
+  row()!.click();
   try {
     await until(
-      () => projectRowShown(document, smokeProjectName),
-      `the Projects page to show a row named ${smokeProjectName}`,
+      () =>
+        dialogTitled(document, "Add project") === null &&
+        viewPickerText(document, "new-session", "Project")?.includes(smokeProjectName) === true,
+      `a new session in ${smokeProjectName}`,
     );
   } catch (error) {
     const said = dialog.querySelector('[role="alert"]')?.textContent;
     if (!said) throw error;
     throw new Error(`Adding ${folder} failed: ${said}`, { cause: error });
   }
+  await untilStill();
+  settingsButton(document)!.click();
+  await until(() => settingsPageButton(document, "Projects") !== null, "the settings to open");
+  settingsPageButton(document, "Projects")!.click();
+  await until(
+    () => projectRowShown(document, smokeProjectName),
+    `the Projects page to show a row named ${smokeProjectName}`,
+  );
 }
 
 const turnTimeoutMs = 30_000;
@@ -1561,9 +1569,7 @@ export function aboutVersion(version: string) {
 async function checkWindows(version: string) {
   if (sampleRowShown(document) || document.body.textContent.includes("This computer"))
     throw Error("Unexpected local or sample connection");
-  document
-    .querySelector<HTMLButtonElement>('aside[aria-label="Sidebar"] button[aria-label="Settings"]')!
-    .click();
+  settingsButton(document)!.click();
   await until(() => settingsPageButton(document, "About") !== null, "the About page's button");
   settingsPageButton(document, "About")!.click();
   await until(() => {

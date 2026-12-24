@@ -122,8 +122,8 @@ sealed interface EntityData {
     /**
      * [defaultPermissionMode] is an open string. [displayName] is null or empty while the machine
      * goes by its host name. Every other nullable value is null when an older server sends none,
-     * apart from [newSessionAgent], which is also null while none is set, and [worktreeFolder],
-     * which is also null for the default folder.
+     * apart from [newSessionAgent], which is also null while none is set, and [worktreeFolder] and
+     * [projectsFolder], which are also null for the default folder.
      */
     data class Settings(
         val defaultPermissionMode: String,
@@ -134,6 +134,7 @@ sealed interface EntityData {
         val titleWriter: TitleWriter? = null,
         val titleApi: TitleApi? = null,
         val worktreeFolder: String? = null,
+        val projectsFolder: String? = null,
         val branchPrefix: String? = null,
         val branchNaming: BranchNaming? = null,
         val branchInstructions: String? = null,
@@ -312,6 +313,10 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     newSessionAgent = data.nullable("newSessionAgent", ::readNewSessionAgent),
                     worktreeFolder =
                         data.nullable("worktreeFolder") { value, path ->
+                            readText(value, path, ProtocolLimits.MAX_PATH_LENGTH)
+                        },
+                    projectsFolder =
+                        data.nullable("projectsFolder") { value, path ->
                             readText(value, path, ProtocolLimits.MAX_PATH_LENGTH)
                         },
                     branchPrefix =

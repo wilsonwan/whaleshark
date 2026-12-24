@@ -23,7 +23,6 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
-import io.github.wilsonwan.whaleshark.protocol.LinkedKind
 import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
@@ -199,8 +198,7 @@ private fun ConversationBody(
     openSession: (String) -> Unit,
 ) {
     val row = directory.session(id)?.let(directory::sessionRow)
-    var details by rememberSaveable { mutableStateOf(false) }
-    var step by rememberSaveable { mutableStateOf<RowAction?>(null) }
+    var menu by rememberSaveable { mutableStateOf<MenuStep?>(null) }
     val state =
         sessions?.link?.state?.collectAsState()?.value.takeIf {
             it !is MachineState.Connected || connected
@@ -237,21 +235,15 @@ private fun ConversationBody(
         else subagentsShown(directory, id, sessions, book, connection, agent?.stopSubagent == true)
     var subagentsView by remember { mutableStateOf<SubagentsView?>(null) }
     val links = sessions?.links
-    val keepsSeveral = links?.supported == true
     val linkBook =
         if (sessions != null && row?.session?.links != null) rememberLinkBook(sessions, id)
         else null
     val only = row?.linked?.takeIf { it.pulls == 1L && it.issues == 0L }
     fun openLinks() {
         val single = linkBook?.links?.pulls?.singleOrNull()
-        val number = row?.session?.pullRequest?.number
-        when {
-            links == null -> Unit
-            !keepsSeveral ->
-                if (number != null) links.chosen = LinkVisit(id, LinkedKind.PULL, number.toInt())
-            only != null && single != null -> links.visit(id, single)
-            else -> links.open(id)
-        }
+        if (links == null || row == null) return
+        if (links.supported && only != null && single != null) links.visit(id, single)
+        else links.openAll(row)
     }
     val box: @Composable (Dp) -> Unit = { room ->
         if (row != null && controls != null)
@@ -295,69 +287,22 @@ private fun ConversationBody(
             }
         },
         Modifier.testTag("conversation"),
-        buildList {
-            if (nextRequest != null) add(nextRequest.entry)
-            if (openPage != null && sessions != null) {
-                fun open(changes: Boolean) {
-                    sessions.filesShowChanges = changes
-                    openPage(FILES)
-                }
-                add(MenuEntry("Files", LineIcons.folder, tag = "session-files") { open(false) })
-                add(
-                    MenuEntry("Changes", LineIcons.squarePen, tag = "session-changes") {
-                        open(true)
-                    }
-                )
-                add(
-                    MenuEntry("Terminal", LineIcons.terminal, tag = "session-terminal") {
-                        openPage(TERMINAL)
-                    }
-                )
-                add(
-                    MenuEntry("Browser", LineIcons.globe, tag = "session-browser") {
-                        openPage(BROWSER)
-                    }
-                )
-            }
-            if (target != null && agent != null && controls != null)
-                contextEntry(controls, agent, target.row.session, false)?.let(::add)
-            if (side != null)
-                add(
-                    MenuEntry("Side chat", LineIcons.messagesSquare, tag = "session-side-chat") {
-                        side.sheet.show()
-                    }
-                )
-            if (keepsSeveral && (row?.linked == null || only != null))
-                add(
-                    MenuEntry("Linked", LineIcons.gitPullRequest, tag = "menu-links") {
-                        links.open(id)
-                    }
-                )
-            if (subagents != null && subagents.found)
-                add(
-                    MenuEntry("Subagents", LineIcons.bot, tag = "menu-subagents") {
-                        subagentsView = SubagentsView()
-                    }
-                )
-            var divided = isNotEmpty()
-            if (target != null)
-                for (action in target.row.session.choices(target.section)) {
-                    if (action == RowAction.ARCHIVE && target.row.session.running) continue
-                    val first = divided
-                    divided = false
-                    add(
-                        MenuEntry(action.label, action.icon, first) {
-                            if (action == RowAction.RENAME || action == RowAction.SNOOZE)
-                                step = action
-                            else target.machine.rowActions.choose(target, action, inside = true)
-                        }
-                    )
-                }
-            if (row != null) add(MenuEntry("Details", LineIcons.info, divided) { details = true })
-        },
+        if (row == null) listOfNotNull(nextRequest?.entry) else emptyList(),
         actions =
             listOfNotNull(
-                row?.linked?.takeIf { links != null }?.let { linkedAction(it, ::openLinks) }
+                row?.linked?.takeIf { links != null }?.let { linkedAction(it, ::openLinks) },
+                row?.let {
+                    HeaderAction("menu") { shape ->
+                        RoundAction(
+                            LineIcons.ellipsisVertical,
+                            "Menu",
+                            "menu-${it.title}",
+                            shape = shape,
+                        ) {
+                            menu = MenuStep.MAIN
+                        }
+                    }
+                },
             ),
         leading = listToggle,
         detail =
@@ -373,12 +318,26 @@ private fun ConversationBody(
         bottom = box,
     ) {
         if (sessions != null) RowFailure(sessions.rowActions)
-        step?.let { chosen ->
-            if (row != null)
-                RowMenu(row, target?.section ?: Section.SESSIONS, machine, target, chosen) {
-                    step = null
-                }
-        }
+        val step = menu
+        if (step != null && row != null)
+            SessionMenu(
+                row,
+                target?.section ?: row.session.section(System.currentTimeMillis()),
+                machine,
+                sessions,
+                target,
+                { place -> sessions?.visit(row, place)?.let { openPage?.invoke(it) } },
+                step,
+                { menu = it },
+                OpenSessionMenu(
+                    controls,
+                    nextRequest,
+                    { subagentsView = SubagentsView() }.takeIf { subagents?.found == true },
+                    side?.let { { it.sheet.show() } },
+                ),
+            ) {
+                menu = null
+            }
         if (row?.session?.archivedAt != null && sessions != null) {
             val connection = linked
             SlimLine(
@@ -439,10 +398,6 @@ private fun ConversationBody(
                     subagentsView = null
                 }
         }
-        if (target != null && agent != null && controls != null)
-            ContextSheet(controls, target.connection, agent, target.row.session)
-        if (details && row != null)
-            DetailsSheet(row, machine, row.agentName(sessions?.agents)) { details = false }
         if (loading) LoadingConversation(summary.kind)
         val titles =
             remember(directory, id) {
@@ -580,31 +535,6 @@ internal fun PlaceLine(machine: String, project: String?) =
         overflow = TextOverflow.Ellipsis,
         style = MaterialTheme.typography.bodySmall,
     )
-
-@Composable
-private fun DetailsSheet(row: SessionRow, machine: String, agent: String, close: () -> Unit) {
-    val session = row.session
-    val time = rememberTimeWords()
-    Sheet("Details", close) {
-        Column(
-            Modifier.weight(1f, fill = false)
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 8.dp)
-                .testTag("details")
-        ) {
-            Detail("State", row.status.words)
-            Detail("Project", row.project)
-            Detail("Connection", machine)
-            Detail("Agent", agent)
-            session.model?.let { Detail("Model", it) }
-            session.thinkingLevel?.let { Detail("Thinking level", it) }
-            row.folder?.let { Folder(it) }
-            session.mode?.let { Detail("Permission mode", it.modeName()) }
-            Detail("Created", time.dated(session.created))
-            Detail("Last activity", time.dated(session.lastActivity))
-        }
-    }
-}
 
 @Composable
 private fun ColumnScope.ConversationHistory(

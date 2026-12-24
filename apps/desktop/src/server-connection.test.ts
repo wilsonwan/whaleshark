@@ -130,6 +130,7 @@ describe("hello and states", () => {
         "file-names",
         "message-keys",
         "go-on",
+        "project-places",
         "devices",
         "portForwardStreams",
         "phoneDoor",

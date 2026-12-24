@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 class SessionMenuTest : ShellFixture() {
@@ -74,7 +75,8 @@ class SessionMenuTest : ShellFixture() {
         rename()
         field.assertTextEquals("Title", "")
         text("Save").assertIsNotEnabled()
-        choose("Cancel")
+        tap("menu-back")
+        compose.dismissSheet()
         val full = "🐋".repeat(201)
         fake.change(FakeMachine.session("s1").sessionData { put("title", full) })
         testScheduler.runCurrent()
@@ -98,7 +100,8 @@ class SessionMenuTest : ShellFixture() {
         assertEquals(JsonPrimitive("ok"), fake.params("sessions.rename").single()["title"])
         rename()
         field.assertTextContains(full)
-        choose("Cancel")
+        tap("menu-back")
+        compose.dismissSheet()
         fake.change(FakeMachine.session("s1").sessionData { put("title", "x".repeat(1001)) })
         testScheduler.runCurrent()
         rename()
@@ -158,8 +161,8 @@ class SessionMenuTest : ShellFixture() {
         )
         testScheduler.runCurrent()
         more("s1")
-        text("Archive").assertIsNotEnabled()
-        choose("Cancel")
+        text("Archive").assertDoesNotExist()
+        compose.dismissSheet()
         more("s2")
         choose("Archive")
         tap("side-sheet-open")
@@ -245,5 +248,113 @@ class SessionMenuTest : ShellFixture() {
         choose("Archive")
         text("Session archived").assertExists()
         tag("conversation").assertIsDisplayed()
+    }
+
+    @Test
+    fun theMenuIsTheSameInTheListAndInTheSession() = runTest {
+        openList()
+        fun rows() =
+            compose
+                .onAllNodes(hasAnyAncestor(isDialog()) and hasClickAction())
+                .fetchSemanticsNodes()
+                .sortedWith(compareBy({ it.positionInRoot.y }, { it.positionInRoot.x }))
+                .map { it.config[SemanticsProperties.Text].first().text }
+        more("s1")
+        val inTheList = rows()
+        assertEquals(
+            listOf("Changes", "Files", "Terminal", "Browser", "Pin", "Rename", "Mark as unread") +
+                listOf("Snooze", "Archive", "Details"),
+            inTheList,
+        )
+        dismissSheet()
+        tap("session-s1")
+        awaitTag("conversation")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        assertEquals(inTheList, rows())
+    }
+
+    @Test
+    fun aLargeButtonInTheListOpensThatPageOfTheSession() = runTest {
+        openList()
+        more("s1")
+        tap("session-files")
+        flush()
+        tag("files").assertIsDisplayed()
+        tap("back")
+        tag("conversation").assertIsDisplayed()
+    }
+
+    @Test
+    fun largeTextPutsTheLargeButtonsInTwoLines() = runTest {
+        RuntimeEnvironment.setFontScale(1.5f)
+        openList()
+        more("s1")
+        val top = { it: String -> tag(it).getUnclippedBoundsInRoot().top }
+        assertEquals(top("session-changes"), top("session-files"))
+        assertTrue(top("session-terminal") > top("session-files"))
+        assertEquals(top("session-terminal"), top("session-browser"))
+    }
+
+    @Test
+    fun backLeadsFromAStepToTheMenuAndThenOut() = runTest {
+        openList()
+        more("s1")
+        choose("Snooze")
+        tap("menu-back")
+        choose("Details")
+        tag("details").assertExists()
+        tap("menu-back")
+        tag("menu-Pin").assertExists()
+        dismissSheet()
+        tag("menu-Pin").assertDoesNotExist()
+    }
+
+    @Test
+    fun theDetailsSayWhatIsLeftOfTheAgentsLimits() = runTest {
+        val fake = openList()
+        val now = System.currentTimeMillis()
+        fake.usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    fake.usage.agentLimits(
+                        "fake",
+                        "max",
+                        fake.usage.window("five", "5h", 18_000_000, 40.0, 7_500_000, from = now),
+                        fake.usage.window("week", "Weekly", 604_800_000, 90.5, null, from = now),
+                    )
+                )
+                add(
+                    fake.usage.agentLimits(
+                        "other",
+                        "max",
+                        fake.usage.window("day", "Daily", 86_400_000, 1.0, null, from = now),
+                    )
+                )
+            }
+        }
+        more("s1")
+        assertTrue(fake.params("usage.limits").isEmpty())
+        choose("Details")
+        flush()
+        compose.onNodeWithText("60% left", substring = true).assertExists()
+        compose.onNodeWithText("Resets in 2h", substring = true).assertExists()
+        compose.onNodeWithText("9.5% left", substring = true).assertExists()
+        compose.onNodeWithText("99% left", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun withoutLimitsTheDetailsSayNothingOfThem() = runTest {
+        val fake = openList()
+        fake.failNext("usage.limits", "unknown_method", "Old server.")
+        more("s1")
+        choose("Details")
+        flush()
+        tag("details").assertExists()
+        tag("limits").assertDoesNotExist()
+        compose.onNodeWithText("Old server.", substring = true).assertDoesNotExist()
+        tap("menu-back")
+        choose("Details")
+        flush()
+        tag("limits").assertDoesNotExist()
     }
 }

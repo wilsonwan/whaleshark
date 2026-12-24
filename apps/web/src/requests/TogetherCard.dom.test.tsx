@@ -1,11 +1,11 @@
 import { act, screen, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import type { Session } from "../sessions";
+import { failed, type Session } from "../sessions";
 import { createMockSource, renderApp, showView, type MockOptions } from "../test/app";
 import { approvalRequest } from "../test/requests";
-import { needing, openItem, project } from "../test/sessions";
-import type { ApprovalDetails } from "./model";
+import { needing, openItem, project, session } from "../test/sessions";
+import { requestClosedText, type ApprovalDetails } from "./model";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 
@@ -189,6 +189,18 @@ test("what to do instead refuses all, and goes with the last one only", async ()
   ).toBeTruthy();
 });
 
+test("what to do instead stands in the message box when the files were answered elsewhere", async () => {
+  const { source, user, answer } = await opened(zod, next);
+  await card("Read 2 files outside the project?");
+  answer.mockResolvedValue(failed(requestClosedText, errorCode.requestClosed));
+  await user.click(screen.getByRole("textbox", { name: "What to do instead" }));
+  await user.paste("Look in the docs");
+  await user.click(button("Send"));
+  await act(async () => source.put({ sessions: [session("a", { state: "working" })] }));
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  expect(box.value).toBe("Look in the docs");
+});
+
 test("when one answer fails, only that file is still asked, and the failure is said", async () => {
   const { source, user, answer } = await opened(zod, next, reading("r3", "/home/ada/hosts"));
   await card("Read 3 files outside the project?");
@@ -200,6 +212,18 @@ test("when one answer fails, only that file is still asked, and the failure is s
   await user.click(button("Allow"));
   expect(answer).toHaveBeenLastCalledWith("a", "r1", yes);
   expect(source.getState()?.sessions[0]?.state).toBe("working");
+});
+
+test("words written after one answer failed are kept when that file is answered elsewhere", async () => {
+  const { source, user, answer } = await opened(zod, next);
+  await card("Read 2 files outside the project?");
+  answer.mockResolvedValueOnce(failed("The server is busy.", errorCode.invalidParams));
+  await user.click(button("Allow 2"));
+  await card("Read /home/ada/types/zod.d.ts?");
+  await user.type(screen.getByRole("textbox", { name: "What to do instead" }), "Skip it");
+  act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  expect(box.value).toBe("Skip it");
 });
 
 test("a file without a tick stays so when the oldest file is answered elsewhere", async () => {

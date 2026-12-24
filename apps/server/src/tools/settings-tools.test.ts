@@ -44,6 +44,7 @@ const protectedNames = [
   "subagentFailures",
 ];
 const privateNames = [
+  "projectsFolder",
   "keepRecord",
   "agentSettingsAccess",
   "agentAnswerScope",
@@ -316,7 +317,7 @@ test.each(["default", "widened"])(
         await h.update({ branchPrefix: "new", worktreeSweep: true, [name]: values[name] }),
       ).toEqual(
         refusal(
-          ["titleApi", "keepRecord", "updateByItself"].includes(name)
+          ["titleApi", "projectsFolder", "keepRecord", "updateByItself"].includes(name)
             ? "invalid_input"
             : "not_allowed",
         ),

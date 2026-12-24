@@ -13,6 +13,7 @@ import { devicesFeature } from "./devices.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
+import { projectPlacesFeature } from "./project-places.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
@@ -78,6 +79,7 @@ export const supportedFeatures: readonly string[] = [
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
+  projectPlacesFeature,
   devicesFeature,
 ];
 
@@ -152,6 +154,9 @@ export const androidAppName = "whaleshark-android";
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
+ * `project-places`: it says where projects may come from with `projects.places`, looks up one
+ * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
+ * for a folder that holds something an agent reads by itself.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -205,6 +210,7 @@ export const serverFeatures: readonly string[] = [
   terminalReadFeature,
   fileNamesFeature,
   goOnFeature,
+  projectPlacesFeature,
   devicesFeature,
 ];
 

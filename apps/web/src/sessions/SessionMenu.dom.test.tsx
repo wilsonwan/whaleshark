@@ -45,16 +45,22 @@ test("the header offers what the row in the sidebar offers, and the items of its
   await user.click(menuButton());
   await screen.findByRole("menu");
   expect(items()).toEqual([
-    "Rename",
+    "Changes",
+    "Files",
+    "Terminal",
+    "Browser",
+    "Linked PRs and issues",
+    "Subagents",
     "Pin",
+    "Rename",
+    "Mark as unread",
     "Snooze",
+    "Archive",
     "What to show",
     "Your messages",
-    "Show subagents",
     "Side chatCtrl+Shift+S",
-    "Mark as unread",
     "Move to worktree…",
-    "Archive",
+    "Details",
   ]);
   expect(items().filter((name) => row.includes(name!))).toEqual(row);
 });

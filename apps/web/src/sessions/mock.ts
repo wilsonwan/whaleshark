@@ -25,6 +25,7 @@ import {
   maxPagesPerSession,
   maxPageVersions,
   maxSnoozeMs,
+  newProjectsFolder,
   sessionsSendParamsSchema,
   sessionsStopSubagentParamsSchema,
   turnedOffText,
@@ -115,7 +116,7 @@ import {
 } from "./project-actions";
 import { sessionMatches } from "./search";
 
-export { folder, repo, type TreeFolder } from "./mock-folders";
+export { file, folder, repo, type FolderTree, type TreeFolder } from "./mock-folders";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -292,6 +293,7 @@ export const sampleSettings: MachineSettings = {
   subagentDepth: 4,
   allowPortForwardStreams: true,
   defaultPermissionMode: "full-access",
+  projectsFolder: null,
   defaultProjectTrust: "ask",
   newSessionAgent: null,
   titleWriter: null,
@@ -1999,6 +2001,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     listFolder: (params) => Promise.resolve(folders.list(params)),
     findGitFolders: (place) => Promise.resolve(folders.repositories(Date.now(), place)),
     ...mockRepositories(options.repositories, () => clones.getClones().clones),
+    projectPlaces: () =>
+      Promise.resolve(
+        folders.places(Date.now(), state.settings?.projectsFolder ?? newProjectsFolder),
+      ),
+    async holdsSomethingToTrust(id) {
+      const project = state.projects.find((candidate) => candidate.id === id);
+      return ok(project !== undefined && folders.holdsInstructions(project.path));
+    },
     addProject(path) {
       const checked = folders.checkProjectFolder(path);
       if (!checked.ok) return Promise.resolve(checked);
@@ -2031,7 +2041,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return Promise.resolve(ok(project));
     },
     createProject({ name, parent }) {
-      const checked = folders.checkParent(parent);
+      const checked = folders.checkParent(parent ?? state.settings?.projectsFolder ?? undefined);
       if (!checked.ok) return Promise.resolve(checked);
       if (!folders.make(checked.value, name, repo()))
         return Promise.resolve(
