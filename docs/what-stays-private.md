@@ -128,9 +128,22 @@ not what they are called. The receiver also sees the internet address the comput
 ## What agents can do
 
 An agent works as your user on the computer with the server. In **Full access** it can read and
-change everything your user can, also outside the project. Choose a
-[permission mode](agents.md#permission-modes) that fits, and give it a user without private files if
-you want more distance.
+change everything your user can, also outside the project and in Whaleshark itself.
+
+In the other [permission modes](agents.md#permission-modes) it asks you first, or decides itself when
+to ask. That helps against mistakes, but a command that you allow outside a sandbox can still do
+everything your user can. [What asking protects](agents.md#what-asking-protects) says which agents
+have a sandbox.
+
+For real distance, run Whaleshark's server and its agents where your files are not:
+
+- as another user of the computer, one that cannot read your files, or
+- in a virtual machine, which keeps more apart.
+
+Do not let that user use `sudo` or Docker: with either, it can reach the whole computer. In a virtual
+machine, do not share your own folders with it. Then [connect to it](connect-a-computer.md) like to
+any other computer, sign in there only to what the agents need, and choose another one as your
+[hub](hub.md).
 
 ## Problem reports
 
