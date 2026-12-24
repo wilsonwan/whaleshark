@@ -85,3 +85,7 @@ test("a title cut at its limit drops the start of a value, and a mark never make
   );
   expect(title).toBe("[secret]" + "x".repeat(292));
 });
+
+test("a session without a secret keeps its links as they are", () => {
+  expect(cleanPull(link, new GivenSecrets())).toBe(link);
+});

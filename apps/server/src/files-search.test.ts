@@ -2,8 +2,17 @@ import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { expectNoneOf, failure, useHarness, type Harness } from "./files-test-support.ts";
+import {
+  expectNoneOf,
+  failure,
+  hasMkfifo,
+  makeFifo,
+  releasePipe,
+  useHarness,
+  type Harness,
+} from "./files-test-support.ts";
 import { commitAll, git, initRepository, pathWith, writeGitWrapper } from "./git-test-support.ts";
+import { withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -12,6 +21,9 @@ const harness = useHarness();
 type Found = Awaited<ReturnType<Harness["search"]>>;
 
 const paths = (found: Found) => found.files.map((file) => file.path);
+
+const latin1PathInProject = (h: Harness, name: string) =>
+  Buffer.concat([Buffer.from(`${h.project}/`), Buffer.from(name, "latin1")]);
 
 describe("what a search finds", () => {
   test("a repository gives tracked and untracked matches, never ignored ones", async () => {
@@ -66,27 +78,31 @@ describe("what a search finds", () => {
     ]);
   });
 
+  test.each(["repository", "plain folder"])(
+    "a path searches only below it, with paths still from the root, in a %s",
+    async (kind) => {
+      const h = harness();
+      if (kind === "repository") initRepository(h.baseEnv, h.project);
+      h.write("root.txt", "needle\n");
+      h.write("a/one.txt", "needle\n");
+      h.write("a/b/two.txt", "needle\n");
+      h.write("c/three.txt", "needle\n");
+      expect(paths(await h.search("needle", { path: "a" }))).toEqual(["a/b/two.txt", "a/one.txt"]);
+      expect(paths(await h.search("needle", { path: "a/b" }))).toEqual(["a/b/two.txt"]);
+      expect(paths(await h.search("needle"))).toEqual([
+        "a/b/two.txt",
+        "a/one.txt",
+        "c/three.txt",
+        "root.txt",
+      ]);
+    },
+  );
+
   test("a folder name that holds a line end is a prefix like any other", async () => {
     const h = harness();
     initRepository(h.baseEnv, h.project);
     h.write("odd\nname/inner.txt", "needle\n");
     expect(paths(await h.search("needle", { path: "odd\nname" }))).toEqual(["odd\nname/inner.txt"]);
-  });
-
-  test("a path searches only below it, with paths still from the root, in a plain folder", async () => {
-    const h = harness();
-    h.write("root.txt", "needle\n");
-    h.write("a/one.txt", "needle\n");
-    h.write("a/b/two.txt", "needle\n");
-    h.write("c/three.txt", "needle\n");
-    expect(paths(await h.search("needle", { path: "a" }))).toEqual(["a/b/two.txt", "a/one.txt"]);
-    expect(paths(await h.search("needle", { path: "a/b" }))).toEqual(["a/b/two.txt"]);
-    expect(paths(await h.search("needle"))).toEqual([
-      "a/b/two.txt",
-      "a/one.txt",
-      "c/three.txt",
-      "root.txt",
-    ]);
   });
 
   test("ignores case unless asked not to", async () => {
@@ -201,6 +217,69 @@ describe("what a search never reads", () => {
       expect(paths(await h.search("needle"))).toEqual(["nested/x.txt", "real.txt"]);
     },
   );
+
+  test("a folder named .GIT is searched by Git and left out, uncounted", async () => {
+    const h = harness();
+    h.write(".GIT/inner.txt", "needle\n");
+    h.write("a/.Git/inner.txt", "needle\n");
+    h.write("kept.txt", "needle\n");
+    expect(await h.search("needle")).toEqual({
+      files: [
+        {
+          path: "kept.txt",
+          lines: [{ line: 1, text: "needle", cut: "none", column: 0, length: 6 }],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 0,
+    });
+  });
+
+  test.skipIf(!hasMkfifo)(
+    "a named pipe with no writer does not hold the search (skipped without mkfifo)",
+    async () => {
+      for (const repository of [true, false]) {
+        const h = harness();
+        if (repository) initRepository(h.baseEnv, h.project);
+        const pipe = join(h.project, "pipe");
+        makeFifo(pipe);
+        h.write("a.txt", "needle\n");
+        try {
+          const found = await withTimeout(h.search("needle"), 10_000, "a search beside a pipe");
+          expect(paths(found)).toEqual(["a.txt"]);
+        } finally {
+          releasePipe(pipe);
+        }
+      }
+    },
+  );
+
+  test("a file name and a line that are not valid UTF-8 are counted in skipped", async () => {
+    const h = harness();
+    h.write("good.txt", "needle one\n");
+    h.write(
+      "mixed.txt",
+      Buffer.concat([Buffer.from("needle bad \xff\xfe\n", "latin1"), Buffer.from("needle fine\n")]),
+    );
+    writeFileSync(latin1PathInProject(h, "bad-\xff-name.txt"), "needle named\nneedle twice\n");
+    const found = await h.search("needle");
+    expect(paths(found)).toEqual(["good.txt", "mixed.txt"]);
+    expect(found.files[1]!.lines.map((line) => line.line)).toEqual([2]);
+    expect(found.skipped).toBe(3);
+    expect(found.complete).toBe(true);
+  });
+
+  test("a folder whose own name is not valid UTF-8 skips what is below it", async () => {
+    const h = harness();
+    const odd = latin1PathInProject(h, "odd-\xff");
+    mkdirSync(odd);
+    writeFileSync(Buffer.concat([odd, Buffer.from("/inner.txt")]), "needle\n");
+    h.write("kept.txt", "needle\n");
+    const found = await h.search("needle");
+    expect(paths(found)).toEqual(["kept.txt"]);
+    expect(found.skipped).toBe(1);
+  });
 });
 
 describe("what a search refuses", () => {
@@ -249,27 +328,54 @@ describe("what a search refuses", () => {
     }
   });
 
-  test("a failing git grep is git_failed with a fixed message, never Git's own", async () => {
+  test.each([
+    ["rev-parse", "rev-parse", "boom in /secret/place"],
+    ["grep", "grep", "fatal: boom in /secret/place"],
+  ])(
+    "a failing git %s is git_failed with a fixed message, never Git's own",
+    async (_, command, stderr) => {
+      const h = harness({
+        environment: (base, root) => {
+          writeGitWrapper(
+            join(root, "bin"),
+            base,
+            `case "$*" in *${command}*) echo "${stderr}" >&2; exit 2;; esac`,
+          );
+          return { ...base, PATH: pathWith(base, join(root, "bin")) };
+        },
+      });
+      initRepository(h.baseEnv, h.project);
+      h.write("secret-name.txt", "needle\n");
+      const refused = await failure(h.search("needle secret"));
+      expect(refused).toEqual({
+        code: errorCode.gitFailed,
+        message: "Git could not search this folder.",
+      });
+      expect(h.logs).toHaveLength(1);
+      expect(h.logs[0]).toMatch(
+        /^files\.search on project "p" failed with git_failed after \d+ ms$/,
+      );
+      expect(expectNoneOf(h.logs, [h.project, h.root, "secret", "needle"])).toEqual([]);
+    },
+  );
+
+  test("a regular expression error is told apart only for a regular expression", async () => {
     const h = harness({
       environment: (base, root) => {
         writeGitWrapper(
           join(root, "bin"),
           base,
-          `case "$*" in *grep*) echo "fatal: boom in /secret/place" >&2; exit 2;; esac`,
+          `case "$*" in *grep*) echo "fatal: -e option, 'x': Unmatched ( or \\\\(" >&2; exit 128;; esac`,
         );
         return { ...base, PATH: pathWith(base, join(root, "bin")) };
       },
     });
-    initRepository(h.baseEnv, h.project);
-    h.write("secret-name.txt", "needle\n");
-    const refused = await failure(h.search("needle secret"));
-    expect(refused).toEqual({
-      code: errorCode.gitFailed,
-      message: "Git could not search this folder.",
+    h.write("a.txt", "x\n");
+    expect(await failure(h.search("x", { regex: true }))).toEqual({
+      code: errorCode.invalidParams,
+      message: "The regular expression is not valid.",
     });
-    expect(h.logs).toHaveLength(1);
-    expect(h.logs[0]).toMatch(/^files\.search on project "p" failed with git_failed after \d+ ms$/);
-    expect(expectNoneOf(h.logs, [h.project, h.root, "secret", "needle"])).toEqual([]);
+    expect((await failure(h.search("x"))).code).toBe(errorCode.gitFailed);
   });
 
   test("a regular expression Git refuses after a warning is still not valid", async () => {

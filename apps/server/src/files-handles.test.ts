@@ -150,6 +150,31 @@ describe("what is checked is what is opened", () => {
     expect(h.logs).toHaveLength(1);
     expect(h.logs[0]).toMatch(/^files\.read on project "p" failed with internal after \d+ ms$/);
   });
+
+  test("a listing fails, and logs, when the open folder's real path cannot be read", async () => {
+    const closes = { count: 0 };
+    const h = harness({
+      system: (base): FilesSystem => ({
+        ...base,
+        openFolder: async (path) => {
+          const folder = await base.openFolder(path);
+          return countedFolder(
+            {
+              ...folder,
+              realPath: () =>
+                Promise.reject(Object.assign(new Error("no /proc"), { code: "ENOENT" })),
+            },
+            closes,
+          );
+        },
+      }),
+    });
+    h.write("a.txt", "a\n");
+    await expect(h.rawList()).rejects.toThrow("The real path of an open handle cannot be read");
+    expect(closes.count).toBe(1);
+    expect(h.logs).toHaveLength(1);
+    expect(h.logs[0]).toMatch(/^files\.list on project "p" failed with internal after \d+ ms$/);
+  });
 });
 
 describe("every handle is closed", () => {

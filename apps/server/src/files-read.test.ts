@@ -1,4 +1,4 @@
-import { utimesSync, writeFileSync } from "node:fs";
+import { rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { errorCode, maxFilePageBytes, type FilesReadResult } from "@whaleshark/protocol";
@@ -195,6 +195,18 @@ describe("files.read changes", () => {
     expect((await h.read("same-size")).version).not.toBe(first.version);
   });
 
+  test("refuses a file deleted after it was listed", async () => {
+    const h = harness();
+    h.write("gone-file.txt", "x");
+    await h.list();
+    rmSync(join(h.project, "gone-file.txt"));
+    expect(await failure(h.read("gone-file.txt"))).toEqual({
+      code: errorCode.notFound,
+      message: "This file does not exist.",
+    });
+    expect(h.logs).toEqual([]);
+  });
+
   test("refuses a file the user cannot read", async () => {
     const h = harness();
     h.write("locked-file.txt", "x");
@@ -248,4 +260,36 @@ describe("files.read special files", () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  test.skipIf(!hasMkfifo)(
+    "answers not_a_file with no wait for a file swapped for a named pipe before the open (skipped without mkfifo)",
+    async () => {
+      let swap: (() => void) | undefined;
+      const h = harness({
+        system: (base): FilesSystem => ({
+          ...base,
+          open: (path) => {
+            swap?.();
+            return base.open(path);
+          },
+        }),
+      });
+      h.write("swapped", "was a file");
+      const target = join(h.project, "swapped");
+      swap = () => {
+        rmSync(target);
+        makeFifo(target);
+      };
+      try {
+        expect(
+          await withTimeout(failure(h.read("swapped")), 3000, "reading a swapped file"),
+        ).toEqual({
+          code: errorCode.notAFile,
+          message: "This is not a regular file, so it cannot be shown.",
+        });
+      } finally {
+        releasePipe(target);
+      }
+    },
+  );
 });

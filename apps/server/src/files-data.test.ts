@@ -34,7 +34,7 @@ test.each([false, true])(
   },
 );
 
-test.each(["read", "list", "search"])(
+test.each(["read", "list", "search", "page"])(
   "%s checks the opened handle after a parent becomes a link into the data folder",
   async (method) => {
     const h = harness({
@@ -65,7 +65,9 @@ test.each(["read", "list", "search"])(
         ? h.rawRead(file)
         : method === "list"
           ? h.rawList(path)
-          : h.rawSearch("sample", { path });
+          : method === "search"
+            ? h.rawSearch("sample", { path })
+            : h.files.readPage("p", file, new AbortController().signal);
     expect((await failure(result)).code).toBe("outside_folder");
   },
 );

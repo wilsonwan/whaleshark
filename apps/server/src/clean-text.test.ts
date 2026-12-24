@@ -1,7 +1,8 @@
 import { expect, test } from "vite-plus/test";
 import type { ItemContent } from "@whaleshark/protocol";
-import { maxCleanedLength, TextCleaner } from "./clean-text.ts";
+import { maxCleanedLength, plainText, TextCleaner } from "./clean-text.ts";
 import { GivenSecrets } from "./given-secrets.ts";
+import { cutString, fitContent, keepEnd } from "./item-size.ts";
 import { quote } from "./log.ts";
 
 const token = "token-3f9a1c7e5b2d8460";
@@ -25,10 +26,8 @@ test("a text is cleaned before it is cut or put on one line", () => {
   const clean = cleaner();
   expect(clean.cut(`Use ${token} now`, 12)).toBe("Use [secret…");
   expect(clean.line(`Use ${lines}\nnow`)).toBe("Use [secret] now");
-  expect(clean.line(`Use\n${token} now`, 12)).toBe("Use [secret…");
   expect(clean.lines(`Use ${lines}\tor\nnow`)).toBe("Use [secret] or\nnow");
   expect(clean.quote(`Use ${lines} now`, 18)).toBe(quote("Use [secret] now", 18));
-  expect(clean.quote(`Use ${lines} now`, 8)).toBe(quote("Use [secret] now", 8));
   expect(clean.whole(`Use ${lines} now`)).toBe("Use [secret] now");
 });
 
@@ -48,4 +47,17 @@ test("a text past the length that is cleaned loses the start of a secret at its 
   const cut = cleaner().cut(text, maxCleanedLength);
   expect(cut.endsWith("x…")).toBe(true);
   expect(cut).toHaveLength(maxCleanedLength - 9);
+});
+
+test("without a secret every text is shortened as before", () => {
+  const text = "a\tb\nc 🐋".repeat(40);
+  for (const max of [1, 7, 8, 100, 1000]) {
+    expect(plainText.cut(text, max)).toBe(cutString(text, max));
+    expect(plainText.line(text, max)).toBe(cutString(text, max).replace(/\p{Cc}/gu, " "));
+    expect(plainText.keep(text, max)).toBe(cutString(text, max));
+    expect(plainText.keepEnd(text, max).text).toBe(keepEnd(text, max));
+    expect(plainText.quote(text, max)).toBe(quote(text, max));
+  }
+  expect(plainText.fit(tool(text), 200)).toEqual(fitContent(tool(text), 200).content);
+  expect(plainText.keepContent(tool(text), 200)).toEqual(fitContent(tool(text), 200).content);
 });

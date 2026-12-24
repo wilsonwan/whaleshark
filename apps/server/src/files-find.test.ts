@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -209,6 +209,16 @@ describe("when Git fails", () => {
 });
 
 describe("the working folder", () => {
+  test("that no longer exists gives not_found with no path", async () => {
+    const h = harness();
+    rmSync(h.project, { recursive: true });
+    expect(await failure(h.rawFind(""))).toEqual({
+      code: errorCode.notFound,
+      message: "The working folder no longer exists.",
+    });
+    expect(h.files.running).toBe(0);
+  });
+
   test("that cannot be entered gives permission_denied with no path", async () => {
     const h = harness();
     h.deny(h.project);
