@@ -25,12 +25,29 @@ export function failuresOf(results: Results, root: string): string[] {
   });
 }
 
-export function summaryOf(failures: readonly string[], exitCode: number): string {
+/** How many tests did not run, such as those that need a program that this computer lacks. */
+export function skippedIn(results: Results): number {
+  return results.testResults
+    .flatMap(({ assertionResults }) => assertionResults)
+    .filter(({ status }) => status !== "passed" && status !== "failed").length;
+}
+
+export function summaryOf(failures: readonly string[], exitCode: number, skipped = 0): string {
+  const left = skipped > 0 ? [`Skipped on this computer: ${skipped}`] : [];
   if (failures.length > 0)
-    return [`Failed: ${failures.length}`, ...failures.map((failure) => `- ${failure}`)].join("\n");
-  return exitCode === 0
-    ? "Every test of the second group passed."
-    : `The second group stopped with code ${exitCode}, and no test is known to have failed.`;
+    return [
+      ...left,
+      `Failed: ${failures.length}`,
+      ...failures.map((failure) => `- ${failure}`),
+    ].join("\n");
+  if (exitCode !== 0)
+    return `The second group stopped with code ${exitCode}, and no test is known to have failed.`;
+  return [
+    ...left,
+    skipped > 0
+      ? "Every other test of the second group passed."
+      : "Every test of the second group passed.",
+  ].join("\n");
 }
 
 /**
@@ -54,10 +71,11 @@ export async function runDeepTests(
         WHALESHARK_COMPILE_CACHE: join(folder, "compiled"),
       },
     );
-    const failures = existsSync(output)
-      ? failuresOf(JSON.parse(readFileSync(output, "utf8")) as Results, process.cwd())
-      : [];
-    print(`\n${summaryOf(failures, exitCode)}`);
+    const results: Results = existsSync(output)
+      ? (JSON.parse(readFileSync(output, "utf8")) as Results)
+      : { testResults: [] };
+    const failures = failuresOf(results, process.cwd());
+    print(`\n${summaryOf(failures, exitCode, skippedIn(results))}`);
     return exitCode;
   } finally {
     removeTree(folder);

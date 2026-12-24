@@ -28,7 +28,7 @@ private const val PREFIX = "server.branchPrefix"
 private const val FAVORITES = "server.favorites/"
 
 /** A phone, a desktop app and servers that are all real, except for the screen and SSH. */
-class PhoneAndDesktopTest {
+class PhoneAndDesktopDeepTest {
     private class World(val servers: RealServers, val scope: CoroutineScope) {
         val storage = MemoryStorage()
         val phone = SharedSettings(storage, scope)
