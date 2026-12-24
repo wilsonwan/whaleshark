@@ -423,6 +423,7 @@ jobs:
         id: snapshot
         continue-on-error: true
       - run: node scripts/android-ci.ts lint
+      - run: node scripts/android-release.ts debug
       - run: node scripts/android-ci.ts added
         if: always() && steps.snapshot.outcome == 'success'
         id: added
