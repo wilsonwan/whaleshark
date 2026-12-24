@@ -6,7 +6,8 @@ import userEvent from "@testing-library/user-event";
 import type { Schedule } from "@whaleshark/protocol";
 import { ok, SourceProvider } from "../sessions";
 import { TooltipProvider } from "../ui/Tooltip";
-import { anotherTime, Editor } from "./Editor";
+import { Editor } from "./Editor";
+import { anotherTime } from "./TimingFields";
 import { test, expect, vi } from "vite-plus/test";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { renderApp } from "../test/app";
@@ -443,7 +444,7 @@ test("creating a new session uses the offered agent, remote fetch default, hint 
   expect(screen.queryByRole("alert")?.textContent).toBeUndefined();
   expect(write).toHaveBeenCalledWith(undefined, "schedules.create", {
     name: "Start work",
-    enabled: false,
+    enabled: true,
     prompt: "Report",
     trigger: {
       kind: "time",
@@ -464,6 +465,65 @@ test("creating a new session uses the offered agent, remote fetch default, hint 
       },
     },
   });
+});
+test("a sentence sets the days, the time and the name, and what is set by hand stays", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const write = vi.spyOn(source.schedules!, "write");
+  const { user } = renderApp({ source });
+  open();
+  await blank(user);
+  const dialog = within(await screen.findByRole("dialog", { name: "New automation" }));
+  const pressed = () =>
+    within(dialog.getByRole("group", { name: "Days" }))
+      .getAllByRole("button", { pressed: true })
+      .map((day) => day.getAttribute("aria-label"));
+  const prompt = dialog.getByLabelText("Prompt");
+  const text = "Every weekday at 8:30, tell me what changed";
+  await user.type(prompt, text);
+  expect(pressed()).toEqual(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]);
+  expect(dialog.getByLabelText<HTMLInputElement>("Time").value).toBe("08:30");
+  expect(dialog.getByText("from what you wrote")).toBeTruthy();
+  expect(dialog.getByLabelText<HTMLInputElement>("Name").placeholder).toBe("Tell me what changed");
+  await user.click(button("Friday"));
+  expect(dialog.getByText("time from what you wrote")).toBeTruthy();
+  await user.clear(prompt);
+  await user.type(prompt, text.replace("8:30", "10:00"));
+  expect(pressed()).toEqual(["Monday", "Tuesday", "Wednesday", "Thursday"]);
+  expect(dialog.getByLabelText<HTMLInputElement>("Time").value).toBe("10:00");
+  await waitFor(() => expect(button("Save").hasAttribute("disabled")).toBe(false));
+  await user.click(button("Save"));
+  expect(write.mock.lastCall?.[2]).toMatchObject({
+    name: "Tell me what changed",
+    enabled: true,
+    prompt: text.replace("8:30", "10:00"),
+    trigger: { time: { days: ["mon", "tue", "wed", "thu"], times: ["10:00"] } },
+  });
+});
+test("an interval is chosen in words, and one that the list lacks stays", async () => {
+  const save = vi.fn();
+  const user = userEvent.setup();
+  const original: Schedule = {
+    ...sample,
+    trigger: { kind: "time", time: { kind: "every", minutes: 45 } },
+  };
+  const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
+  render(
+    <SourceProvider source={source}>
+      <TooltipProvider>
+        <Editor original={original} save={save} disabled={false} />
+      </TooltipProvider>
+    </SourceProvider>,
+  );
+  const often = screen.getByRole("combobox", { name: "How often" });
+  expect(often.textContent).toContain("Every 45 minutes");
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+  await user.type(screen.getByLabelText("Prompt"), "Every day at 9:00, look again");
+  expect(screen.queryByText(/from what you wrote/)).toBeNull();
+  await user.click(often);
+  await user.click(await screen.findByRole("option", { name: "Every 2 hours" }));
+  await waitFor(() => expect(button("Save").hasAttribute("disabled")).toBe(false));
+  await user.click(button("Save"));
+  expect(save.mock.lastCall![0].trigger.time).toEqual({ kind: "every", minutes: 120 });
 });
 test("days are round buttons, times are fields with one more to add, and rare choices stand under More", async () => {
   const source = createMockSource({ projects: [project("p1")], sessions: [] });
@@ -716,8 +776,12 @@ test("an empty connection offers the templates, a template can bring a script, a
   await user.click(within(grid).getByRole("button", { name: /^Morning briefing/ }));
   const dialog = within(screen.getByRole("dialog", { name: "New automation" }));
   expect(dialog.getByLabelText("Name")).toHaveProperty("value", "Morning briefing");
-  expect(dialog.getByText(/^Next: /)).toBeTruthy();
-  expect(dialog.getByRole("switch", { name: "On" }).getAttribute("aria-checked")).toBe("false");
+  const on = dialog.getByRole("switch", { name: "On" });
+  expect(on.getAttribute("aria-checked")).toBe("false");
+  expect(dialog.queryByText(/^Next: /)).toBeNull();
+  await user.click(on);
+  expect(dialog.getByText(/^Next: .*08:30$/)).toBeTruthy();
+  await user.click(on);
   expect(write).not.toHaveBeenCalled();
   await user.click(dialog.getByRole("button", { name: "Save" }));
   expect(write.mock.calls[0]?.[2]).toMatchObject({

@@ -40,28 +40,32 @@ internal data class TimeDraft(
     val kind: TimeKind,
     val zone: String,
     val at: Long? = null,
-    val minutes: String = "60",
+    val minutes: Int = USUAL_MINUTES,
     val times: List<String> = listOf("09:00"),
     val days: List<String> = scheduleDays,
 ) {
-    /** Null while something is missing or is not a number. */
+    /** Null while something is missing. */
     fun time(): ScheduleTime? =
         when (kind) {
             TimeKind.ONCE -> at?.let(ScheduleTime::Once)
-            TimeKind.EVERY -> minutes.trim().toIntOrNull()?.let(ScheduleTime::Every)
+            TimeKind.EVERY -> ScheduleTime.Every(minutes)
             TimeKind.DAILY -> ScheduleTime.Daily(times, scheduleDays.filter { it in days }, zone)
         }
 
     fun choose(kind: TimeKind, now: Long) =
         copy(kind = kind, at = at ?: ((now + MINUTE - 1) / MINUTE + 60) * MINUTE)
+
+    companion object {
+        const val USUAL_MINUTES = 60
+    }
 }
 
 internal fun ScheduleTime.draft(zone: String): TimeDraft =
     when (this) {
         is ScheduleTime.Once -> TimeDraft(TimeKind.ONCE, zone, at = at)
-        is ScheduleTime.Every -> TimeDraft(TimeKind.EVERY, zone, minutes = "$minutes")
+        is ScheduleTime.Every -> TimeDraft(TimeKind.EVERY, zone, minutes = minutes)
         is ScheduleTime.Daily -> TimeDraft(TimeKind.DAILY, this.zone, times = times, days = days)
-        ScheduleTime.Unknown -> TimeDraft(TimeKind.EVERY, zone)
+        ScheduleTime.Unknown -> TimeDraft(TimeKind.DAILY, zone)
     }
 
 /** Where it runs as chosen so far. What is null follows the computer. */
@@ -100,7 +104,10 @@ private fun ScheduleTarget.draft() =
 internal data class AutomationDraft(
     val name: String? = null,
     val prompt: String? = null,
+    /** Without what was read from the message. */
     val time: TimeDraft? = null,
+    /** What of the time the message does not change any more. */
+    val byHand: Set<TimePart> = emptySet(),
     val target: TargetDraft? = null,
     /** An empty script runs none. */
     val script: String? = null,
@@ -122,6 +129,11 @@ internal class AutomationValues(
     val name
         get() = draft.name ?: original?.name.orEmpty()
 
+    private val written by lazy { if (original == null) readSentence(prompt) else null }
+
+    /** The name that it gets when the person gives none. */
+    val suggestedName by lazy { nameFrom(prompt, written) }
+
     val prompt
         get() = draft.prompt ?: original?.prompt.orEmpty()
 
@@ -129,10 +141,20 @@ internal class AutomationValues(
         get() = draft.script ?: original?.script?.text.orEmpty()
 
     val enabled
-        get() = draft.enabled ?: original?.enabled ?: false
+        get() = draft.enabled ?: original?.enabled ?: true
+
+    /** The time without what was read from the message. */
+    val unwrittenTime
+        get() = draft.time ?: original?.time?.draft(zone) ?: TimeDraft(TimeKind.DAILY, zone)
+
+    private val readTime by lazy { unwrittenTime.with(written, draft.byHand) }
 
     val time
-        get() = draft.time ?: original?.time?.draft(zone) ?: TimeDraft(TimeKind.EVERY, zone)
+        get() = readTime.time
+
+    /** Says what of [time] is from the message, or null. */
+    val timeNote
+        get() = readTime.note
 
     val target
         get() = draft.target ?: original?.target?.draft() ?: TargetDraft()
@@ -141,7 +163,7 @@ internal class AutomationValues(
     fun plan(target: ScheduleTarget?): SchedulePlan? {
         val time = if (draft.time == null && original != null) original.time else time.time()
         return SchedulePlan(
-            name,
+            name.ifBlank { suggestedName },
             enabled,
             prompt,
             time ?: return null,
@@ -215,7 +237,7 @@ private fun timeProblem(values: AutomationValues, now: Long): String? {
                 else -> null
             }
         is ScheduleTime.Every ->
-            "Enter 15 to 10,080 whole minutes."
+            "Choose 15 minutes to a week."
                 .takeIf {
                     time.minutes !in SHORTEST_GAP..WEEK_MINUTES
                 }
@@ -227,9 +249,7 @@ private fun timeProblem(values: AutomationValues, now: Long): String? {
                 !time.apart() -> "Choose times at least 15 minutes apart."
                 else -> null
             }
-        null ->
-            if (values.time.kind == TimeKind.EVERY) "Enter 15 to 10,080 whole minutes."
-            else "Choose a date and time."
+        null,
         ScheduleTime.Unknown -> "Choose a date and time."
     }
 }
@@ -253,11 +273,10 @@ internal fun automationProblem(values: AutomationValues, now: Long): AutomationP
                 AutomationField.TARGET,
                 "The branch hint can have at most 500 characters.",
             )
-        !name.within(MAX_SCHEDULE_NAME) || name.any(Char::isISOControl) ->
+        name.isNotBlank() && (!name.within(MAX_SCHEDULE_NAME) || name.any(Char::isISOControl)) ->
             AutomationProblem(
                 AutomationField.NAME,
-                if (name.isEmpty()) "Enter a name."
-                else "The name can have at most 60 characters, on one line.",
+                "The name can have at most 60 characters, on one line.",
             )
         script.isNotEmpty() &&
             (!script.within(MAX_SCHEDULE_SCRIPT) || '\u0000' in script || !script.scalar()) ->
@@ -269,15 +288,15 @@ internal fun automationProblem(values: AutomationValues, now: Long): AutomationP
     }
 }
 
-/** The next three times in words, or null while the time is not complete. */
+/** The next time in words, or null while the time is not complete. */
 internal fun nextWords(time: TimeDraft, words: TimeWords, now: Long): String? =
     try {
         time
             .time()
             ?.takeUnless { it is ScheduleTime.Every && it.minutes !in SHORTEST_GAP..WEEK_MINUTES }
-            ?.next(now, 3)
-            ?.takeIf { it.isNotEmpty() }
-            ?.joinToString(prefix = "Next: ") { words.day(it, now) }
+            ?.next(now, 1)
+            ?.firstOrNull()
+            ?.let { "Next: ${words.next(it, now)}" }
     } catch (_: DateTimeException) {
         null
     }
@@ -292,6 +311,7 @@ internal fun Schedule.copyDraft(zone: ZoneId): AutomationDraft {
         name.take(end) + COPY,
         prompt,
         time.draft(zone.id),
+        TimePart.entries.toSet(),
         target.draft(),
         script?.text,
         enabled = false,
@@ -303,7 +323,7 @@ internal fun AutomationTemplate.draft(now: Long, zone: ZoneId): AutomationDraft 
     val id = zone.id
     val time =
         when (val time = time) {
-            is TemplateTime.Every -> TimeDraft(TimeKind.EVERY, id, minutes = "${time.minutes}")
+            is TemplateTime.Every -> TimeDraft(TimeKind.EVERY, id, minutes = time.minutes)
             is TemplateTime.Daily ->
                 TimeDraft(TimeKind.DAILY, id, times = listOf(time.at), days = time.days)
             is TemplateTime.Tomorrow -> {
@@ -316,7 +336,8 @@ internal fun AutomationTemplate.draft(now: Long, zone: ZoneId): AutomationDraft 
         name,
         prompt,
         time,
-        TargetDraft(continues = continues, worktree = worktree),
-        script,
+        target = TargetDraft(continues = continues, worktree = worktree),
+        script = script,
+        enabled = false,
     )
 }

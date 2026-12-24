@@ -5,40 +5,53 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.MAX_SCHEDULE_PROMPT
+import io.github.wilsonwan.whaleshark.protocol.next
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.cardCorner
 import java.util.Locale
 
 internal const val AUTOMATION_UNKNOWN =
     "It has something that this version of the app does not know, so it cannot be changed here. Update the app to change it."
 private const val HIDDEN_KEY =
     "A key in this automation was not kept. Add it again before you save."
-private const val SCRIPT_RULE =
-    "Exit 0 runs the automation with the script’s output added to the message. Exit 1 skips this run. Anything else counts as failed."
+
+private const val COUNTED_FROM = 0.9
+private const val MESSAGE_LINES = 3
 
 private val side = Modifier.padding(horizontal = 20.dp)
 
@@ -110,7 +123,7 @@ internal fun AutomationForm(
         }
         return
     }
-    val values = AutomationValues(draft, original)
+    val values = remember(draft, original) { AutomationValues(draft, original) }
     val saving = book.saving == key
     fun edit(change: AutomationDraft.() -> AutomationDraft) {
         if (!saving) forms[key] = (forms[key] ?: draft).change().copy(typed = true)
@@ -206,18 +219,11 @@ internal fun AutomationForm(
                         )
                     )
                 }
-            FormText(
-                "Message",
-                "automation-message",
-                values.prompt,
-                problem?.field == AutomationField.PROMPT,
-                !saving,
-                lines = 5,
-                note = promptCount(values.prompt),
-            ) {
+            MessageField(values.prompt, problem?.field == AutomationField.PROMPT, !saving) {
                 edit { copy(prompt = it) }
             }
-            AutomationTiming(values.time, words, now, !saving) { edit { copy(time = it) } }
+            val chooseTime: (TimeDraft) -> Unit = { next -> edit { chooseTime(values, next) } }
+            AutomationTiming(values.time, values.timeNote, words, now, !saving, chooseTime)
             AutomationPlace(
                 source,
                 sources.takeIf { key.id == null && several }.orEmpty(),
@@ -235,22 +241,29 @@ internal fun AutomationForm(
                 values.name,
                 problem?.field == AutomationField.NAME,
                 !saving,
+                hint = values.suggestedName.takeUnless { values.prompt.isBlank() },
             ) {
                 edit { copy(name = it.replace('\n', ' ')) }
             }
-            More(values, problem?.field == AutomationField.SCRIPT, !saving) {
-                edit { copy(script = it) }
-            }
+            AutomationMore(
+                values,
+                target,
+                words,
+                problem?.field,
+                !saving,
+                chooseTime,
+                ::edit,
+            )
             SwitchRow(
                 "On",
                 "automation-form-on",
                 values.enabled,
-                if (values.enabled) nextWords(values.time, words, now)
-                else "Does not run by itself",
+                "Does not run by itself".takeUnless { values.enabled },
                 !saving,
             ) {
                 edit { copy(enabled = it) }
             }
+            if (values.enabled) nextWords(values.time, words, now)?.let { NextLine(it) }
         }
     }
     if (discarding)
@@ -264,9 +277,57 @@ internal fun AutomationForm(
         }
 }
 
-private fun promptCount(prompt: String): String {
+private fun promptCount(prompt: String): String? {
     val count = prompt.codePointCount(0, prompt.length)
+    if (count <= MAX_SCHEDULE_PROMPT * COUNTED_FROM) return null
     return String.format(Locale.US, "%,d of %,d characters", count, MAX_SCHEDULE_PROMPT)
+}
+
+@Composable
+private fun NextLine(text: String) =
+    Text(
+        text,
+        side.fillMaxWidth().padding(vertical = 12.dp).testTag("automation-next"),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+
+@Composable
+private fun MessageField(
+    value: String,
+    wrong: Boolean,
+    enabled: Boolean,
+    change: (String) -> Unit,
+) {
+    val fill = fillColor()
+    val clear = Color.Transparent
+    TextField(
+        value,
+        change,
+        side
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .semantics { contentDescription = "Message" }
+            .testTag("automation-message"),
+        enabled = enabled,
+        placeholder = { Text("Every weekday at 8:30, tell me what changed") },
+        supportingText = promptCount(value)?.let { { Text(it) } },
+        isError = wrong,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        minLines = MESSAGE_LINES,
+        shape = RoundedCornerShape(cardCorner),
+        colors =
+            TextFieldDefaults.colors(
+                focusedContainerColor = fill,
+                unfocusedContainerColor = fill,
+                disabledContainerColor = fill,
+                errorContainerColor = fill,
+                focusedIndicatorColor = clear,
+                unfocusedIndicatorColor = clear,
+                disabledIndicatorColor = clear,
+            ),
+    )
 }
 
 @Composable
@@ -278,6 +339,7 @@ internal fun FormText(
     enabled: Boolean,
     lines: Int = 1,
     note: String? = null,
+    hint: String? = null,
     style: TextStyle = MaterialTheme.typography.bodyLarge,
     keyboard: KeyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
     change: (String) -> Unit,
@@ -289,6 +351,7 @@ internal fun FormText(
         enabled = enabled,
         textStyle = style,
         label = { Text(label) },
+        placeholder = hint?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         supportingText = note?.let { { Text(it) } },
         isError = wrong,
         keyboardOptions = keyboard,
@@ -297,7 +360,7 @@ internal fun FormText(
     )
 
 @Composable
-private fun Warning(text: String, tag: String) =
+internal fun Warning(text: String, tag: String) =
     Text(
         text,
         side.padding(vertical = 8.dp).testTag(tag),
@@ -315,47 +378,4 @@ private fun Changed(keep: () -> Unit, take: () -> Unit) {
         Action("Keep my changes", "automation-keep", Modifier.fillMaxWidth(), onClick = keep)
         Action("Take the new one", "automation-take", Modifier.fillMaxWidth(), onClick = take)
     }
-}
-
-/** What few automations need: a script that decides whether a run starts. */
-@Composable
-private fun More(
-    values: AutomationValues,
-    wrong: Boolean,
-    enabled: Boolean,
-    change: (String) -> Unit,
-) {
-    var open by rememberSaveable { mutableStateOf(values.script.isNotEmpty()) }
-    NavRow(
-        "More",
-        "automation-more",
-        detail = "Run a script first".takeUnless { open },
-        trailing = { RowEnd(if (open) LineIcons.chevronDown else LineIcons.chevronRight) },
-    ) {
-        open = !open
-    }
-    if (!open && !wrong) return
-    FormText(
-        "Script that runs first",
-        "automation-script-field",
-        values.script,
-        wrong,
-        enabled,
-        lines = 4,
-        note = SCRIPT_RULE,
-        style = codeStyle(),
-        keyboard =
-            KeyboardOptions(
-                capitalization = KeyboardCapitalization.None,
-                autoCorrectEnabled = false,
-            ),
-        change = change,
-    )
-    val shown = remember(values.script) { revealHidden(values.script) }
-    if (shown.text != values.script) {
-        Warning("Hidden characters are marked below.", "automation-hidden-characters")
-        Text(shown, side, inlineContent = marks, style = codeStyle())
-    }
-    if (values.original?.script?.approved == false && values.script == values.original.script?.text)
-        Caption(OLD_SCRIPT, side)
 }

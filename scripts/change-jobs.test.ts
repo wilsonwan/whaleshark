@@ -145,6 +145,8 @@ test.each([
   "apps/desktop/src/update/signature.ts",
   "apps/desktop/src/update/signed-list.ts",
   "apps/server/src/phones/authorized-keys-cases.json",
+  "apps/web/src/schedules/sentence-examples.json",
+  "apps/web/src/schedules/template-list.ts",
   ".node-version",
   ".github/actions/install/action.yml",
   ".github/actions/android/action.yml",
