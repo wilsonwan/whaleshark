@@ -473,6 +473,7 @@ class AcpSession implements AdapterSession {
     const { type } = this.#phase;
     if (type === "closed") return;
     if (type !== "ready") throw new Error(acpTexts.didNotStart(this.#hooks.name));
+    if (this.#processGone) return;
     if (this.#prompted && !(await this.#passUpdatesOfLastTurn())) return;
     if (!opening) this.#mapping.beginTurn(manual);
     const link = this.#link;
@@ -494,7 +495,7 @@ class AcpSession implements AdapterSession {
     } finally {
       this.#preparing = false;
     }
-    if (this.#phase.type !== "ready") return;
+    if (this.#phase.type !== "ready" || this.#processGone) return;
     if (!this.#modes.verified) throw new Error(acpTexts.modeUnavailable(this.#hooks.name));
     if (this.#stopAsked) {
       this.#stopAsked = false;
@@ -679,6 +680,10 @@ class AcpSession implements AdapterSession {
     }
     if (this.#modes.verified) this.#requests.verified();
     return result;
+  }
+
+  get #processGone() {
+    return this.#outputEnded || this.#exit !== undefined;
   }
 
   #ended() {

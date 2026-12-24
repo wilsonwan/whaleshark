@@ -78,7 +78,11 @@ interface AgentCase {
   readonly signedOut?: Check;
 }
 
-const detached = { WHALESHARK_TERMINAL_HOST: "detached" };
+const standInEndings = new URL("./stand-in-endings.ts", import.meta.url).href;
+const detached = {
+  WHALESHARK_TERMINAL_HOST: "detached",
+  NODE_OPTIONS: `--import ${standInEndings}`,
+};
 
 const cases: readonly AgentCase[] = [
   {
@@ -363,14 +367,21 @@ describe("every agent", () => {
       expect(lastOf(await items(session), "agent")?.text).toMatch(agent.resume.resumed);
     });
 
-    test.each(["just before the message", "with the message unread"])(
+    test.each([
+      ["just before the message", "SIGKILL"],
+      ["with the message unread", "SIGSTOP"],
+      ["but a program it started keeps its error output open", "SIGUSR2"],
+      ["but a program it started keeps its output open", "SIGIO"],
+    ] as const)(
       "a message is answered by a new agent when the process ended %s",
-      async (when) => {
+      async (_, signal) => {
         const session = await open();
         expect(await turn(client, session, agent.reply.send)).toBe("done");
         const [pid] = agentPids(server as ServerProcess, session) as [number];
-        const unread = when === "with the message unread";
-        process.kill(-pid, unread ? "SIGSTOP" : "SIGKILL");
+        const unread = signal === "SIGSTOP";
+        const outputKeptOpen = signal === "SIGUSR2" || signal === "SIGIO";
+        process.kill(outputKeptOpen ? pid : -pid, signal);
+        if (outputKeptOpen) await waitUntilGone(pid);
         const from = client.events.length;
         const answered = turn(client, session, agent.resume.history);
         if (unread) {
