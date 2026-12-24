@@ -25,6 +25,8 @@ export interface ProjectIcons {
   read: (project: string) => string | null;
   /** Keeps the project's icon current until the returned function is called. */
   watch: (project: string, listener: () => void) => () => void;
+  /** Asks for the project's icon anew, after another one was chosen. */
+  again(project: string): void;
   sync(status: ConnectionStatus): void;
   clear(): void;
   close(): void;
@@ -139,6 +141,12 @@ export function createProjectIcons(
         keepRefreshing();
         trim();
       };
+    },
+    again(project) {
+      const entry = held.get(project);
+      if (!entry) return;
+      entry.asked = undefined;
+      refresh(iconRefreshMs);
     },
     sync(status) {
       const next =

@@ -147,6 +147,10 @@ If the folder holds settings or instructions for agents, Whaleshark asks **Trust
 With more than one computer, tick under **Also on** which others get the project too, as in
 [One project on several computers](get-started.md#one-project-on-several-computers).
 
+Press a project in that list, or **Project** in the details of a session, for
+[its page](get-started.md#the-page-of-a-project): its sessions, **New session here** and how new ones
+start.
+
 ## See which phones are connected
 
 In the app on a computer, open **Settings**, then **Connections**. A computer's row names the phones

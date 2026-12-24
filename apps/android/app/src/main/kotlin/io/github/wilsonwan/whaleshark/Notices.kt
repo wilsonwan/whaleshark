@@ -249,11 +249,12 @@ internal class Notices(
                     extras.getString("epoch").orEmpty(),
                     extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
                     extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
-                    hub = extras.getString("hub")?.let { FromHub(it, 0, null) },
-                    computers = extras.getStringArray("computers").orEmpty().toList(),
+                    extras.getString("asked"),
+                    extras.getString("hub")?.let { FromHub(it, 0, null) },
+                    extras.getStringArray("computers").orEmpty().toList(),
                 )
             children.getValue(key).listed = true
-            if (notice.cause == "needs-you" && children.getValue(key).epoch.isNotEmpty())
+            if (notice.cause == "needs-you" && !n.actions.isNullOrEmpty())
                 render(key, children.getValue(key))
         }
         trim()
@@ -603,22 +604,25 @@ internal class Notices(
 
     /** Leaves out what was asked and how answers start, as the person wants from now on. */
     fun hideTexts() {
-        for ((key, child) in children.toMap()) if (child.ending != null) {
-            val plain =
-                Child(
-                    child.notice,
-                    child.line,
-                    child.token,
-                    child.epoch,
-                    child.title,
-                    child.subText,
-                    hub = child.hub,
-                    computers = child.computers,
-                )
-            child.actions?.cancel()
-            children[key] = plain
-            render(key, plain)
-        }
+        for ((key, child) in children.toMap()) if (child.ending != null) hideText(key, child)
+    }
+
+    private fun hideText(key: NoticeDestination, child: Child) {
+        val plain =
+            Child(
+                child.notice,
+                child.line,
+                child.token,
+                child.epoch,
+                child.title,
+                child.subText,
+                hub = child.hub,
+                computers = child.computers,
+            )
+        plain.listed = child.listed
+        child.actions?.cancel()
+        children[key] = plain
+        render(key, plain)
     }
 
     private fun blocked(n: SessionNotice) =
@@ -676,7 +680,7 @@ internal class Notices(
                     .ifEmpty { null }
                     ?.let(::noticeText),
                 (n.text?.let { noticeText(it, HUB_TEXT) }
-                        ?: row?.session?.ending(n.words())?.takeIf { !needs }
+                        ?: row?.session?.let { if (needs) it.asked() else it.ending(n.words()) }
                         ?: same?.ending)
                     ?.takeIf { !hidden() && asks() },
                 same?.hub,
@@ -712,9 +716,7 @@ internal class Notices(
                 continue
             if (child.actions?.sent == true) continue
             if (hidden() || !asks()) {
-                child.actions?.cancel()
-                if (child.actions != null) render(key, child)
-                child.actions = null
+                if (child.actions != null) hideText(key, child)
                 continue
             }
             val current = machine.link.directory.snapshot.value
@@ -785,6 +787,7 @@ internal class Notices(
                 putString("kind", n.request?.kind)
                 putString("token", token)
                 putString("line", child.line)
+                if (needs) putString("asked", preview?.short ?: child.ending)
                 putString("hub", child.hub?.computer)
                 putStringArray("computers", child.computers.toTypedArray())
             }

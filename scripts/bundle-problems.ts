@@ -1,6 +1,7 @@
 import { closeSync, constants, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { programFiles } from "../apps/server/src/guests/files.ts";
+import { videoProgramFile } from "../apps/server/src/devices/video-program.ts";
 import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
 import { launcherFileName, listTree, type BundleTree } from "../apps/server/src/bundle/manifest.ts";
 import type { BundlePlatform } from "./server-bundle.ts";
@@ -20,6 +21,7 @@ const topLevelFiles: ReadonlySet<string> = new Set([
   launcherFileName,
   libraryFileName,
   noticesFileName,
+  videoProgramFile,
   "package.json",
   "bundle.json",
 ]);
@@ -71,6 +73,7 @@ function layoutProblem(tree: BundleTree, platform: BundlePlatform): string | und
       return `${path} is not part of a bundle's layout`;
     }
   }
+  if (!tree.has(videoProgramFile)) return `${videoProgramFile} is not in the bundle`;
   const missing = Object.keys(programFiles).find((name) => !tree.has(`${guestFolderName}/${name}`));
   return missing && `${guestFolderName}/${missing} is not built`;
 }

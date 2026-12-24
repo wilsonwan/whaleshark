@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.Project
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,10 +19,23 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
-/** [over] tells the default that the choice was made over. It holds until that one changes. */
-internal data class KeptModel(val agent: String, val choice: ModelChoice, val over: String)
+/**
+ * [over] tells the default that the choice was made over. It holds until that one changes. A choice
+ * made in a project with a start of its own counts only there, over that start, which is [own].
+ */
+internal data class KeptModel(
+    val agent: String,
+    val choice: ModelChoice,
+    val over: String,
+    val own: String? = null,
+)
 
-internal data class KeptMode(val mode: PermissionMode, val over: String)
+internal data class KeptMode(val mode: PermissionMode, val over: String, val own: String? = null)
+
+/** Tells the agent and model that a project starts with by itself from others, or null. */
+internal fun Project.ownAgent() = data.startAgent?.let { listOf(id, it).toString() }
+
+internal fun Project.ownMode() = data.startMode?.let { listOf(id, it).toString() }
 
 internal data class Kept(val model: KeptModel? = null, val mode: KeptMode? = null) {
     /** The choices whose default has not changed since. */
@@ -92,12 +106,14 @@ private fun write(kept: Kept) = buildJsonObject {
             put("level", it.choice.level)
             put("fast", it.choice.fast)
             put("over", it.over)
+            it.own?.let { own -> put("own", own) }
         }
     }
     kept.mode?.let {
         putJsonObject("mode") {
             put("mode", it.mode.wire)
             put("over", it.over)
+            it.own?.let { own -> put("own", own) }
         }
     }
 }
@@ -116,11 +132,16 @@ private fun read(text: String): Kept =
                         it["fast"]?.jsonPrimitive?.booleanOrNull == true,
                     ),
                     it.text("over") ?: return@let null,
+                    it.text("own"),
                 )
             },
             stored["mode"]?.jsonObject?.let { entry ->
                 val mode = PermissionMode.entries.find { it.wire == entry.text("mode") }
-                KeptMode(mode ?: return@let null, entry.text("over") ?: return@let null)
+                KeptMode(
+                    mode ?: return@let null,
+                    entry.text("over") ?: return@let null,
+                    entry.text("own"),
+                )
             },
         )
     } catch (_: IllegalArgumentException) {

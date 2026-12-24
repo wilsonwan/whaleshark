@@ -28,11 +28,11 @@ function setup(answers: Partial<Record<string, JoinResult[]>> = {}, hasKey = tru
   const carrying = { "access.ask": () => ({ request, expiresInMs: 1000 }) };
   const connect = (computers = [kiln]) =>
     connectTo(computers, { links: net.links, desktop: { join, device }, joined });
-  const offer = (link: Link, value = accessRandom()) => {
+  const offer = (link: Link, value = accessRandom(), to = request) => {
     net.tell(link, {
       kind: "event",
       name: "access.offered",
-      data: { request, value },
+      data: { request: to, value },
     } as AskedEvent);
     return value;
   };
@@ -157,6 +157,17 @@ test("opens only after another device gave its value, and keeps to the first one
   connecting.compared(true);
   expect(await ended(connecting)).toMatchObject({ end: "connected", connected: ["Kiln"] });
   expect(join.mock.calls.map(([, way]) => way)).toEqual(["try", "let-in"]);
+});
+
+test("an answer to the request of another device is ignored", async () => {
+  const { connect, add, carrying, asked, of, offer } = setup();
+  const link = add(lathe, carrying);
+  connect();
+  await asked();
+  offer(link, accessRandom(), "b".repeat(32));
+  const value = offer(link);
+  await vi.waitFor(() => expect(of("access.open")).toHaveLength(1));
+  expect(of("access.open")[0]!.params).toMatchObject({ value });
 });
 
 test("hears another device that answers before the server's reply to the request", async () => {

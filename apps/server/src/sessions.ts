@@ -131,6 +131,7 @@ import {
   type SessionClock,
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
+import { filesLine, requestFiles, type RequestFiles } from "./files-together.ts";
 import { askWords, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
@@ -286,7 +287,9 @@ export interface SideChatSource {
 }
 
 export interface SessionsProjects {
-  get(id: string): { path: string; trust: ProjectTrust } | undefined;
+  get(
+    id: string,
+  ): { path: string; trust: ProjectTrust; choices?: { startMode?: PermissionMode } } | undefined;
   writeTrust(id: string, trust: ProjectTrust): void;
   trustStored(id: string, trust: ProjectTrust): boolean;
 }
@@ -514,6 +517,7 @@ interface WrittenRequest {
   seq: number;
   at: number;
   line: string;
+  files?: RequestFiles;
   next: SessionRecord;
 }
 
@@ -1040,7 +1044,8 @@ export class Sessions implements ToolSessions {
     const schedule = scheduled(params);
     if (schedule && !params.worktree && this.#movingSource(project.path))
       throw new DeliveryBlockedByMove();
-    const mode = schedule?.mode?.() ?? this.#startMode(params.agent, params.mode);
+    const mode =
+      schedule?.mode?.() ?? this.#startMode(params.agent, params.mode, project.choices?.startMode);
     this.#checkCap();
     return { adapter, mode };
   }
@@ -2787,7 +2792,11 @@ export class Sessions implements ToolSessions {
     return adapter;
   }
 
-  #startMode(agent: string, requested: PermissionMode | undefined): PermissionMode {
+  #startMode(
+    agent: string,
+    requested: PermissionMode | undefined,
+    ofProject: PermissionMode | undefined,
+  ): PermissionMode {
     const { modes, defaultMode } = this.#options;
     if (requested !== undefined) {
       if (!modes.offers(agent, requested)) {
@@ -2796,7 +2805,7 @@ export class Sessions implements ToolSessions {
       return requested;
     }
     const offered = modes.offered(agent).map((offer) => offer.mode);
-    const mode = chooseMode(offered, defaultMode());
+    const mode = chooseMode(offered, ofProject ?? defaultMode());
     if (mode === undefined && offered.length) {
       throw new MethodError(errorCode.modeUnavailable, defaultModeNotOffered);
     }
@@ -3923,7 +3932,8 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
     });
     const line = requestText(details, (text, options) => live.secrets.scrub(text, options));
-    return { id, seq, at, line, next };
+    const files = requestFiles(details);
+    return { id, seq, at, line, ...(files && { files }), next };
   }
 
   #asked(live: Live, details: RequestDetails, context?: RequestContext): RequestDetails {
@@ -5353,7 +5363,8 @@ export class Sessions implements ToolSessions {
 
   #latestLine(live: Live): SessionLine | null {
     const { record, turn, hold } = live;
-    const [oldest] = openRequests(live);
+    const open = openRequests(live);
+    const [oldest] = open;
     if (oldest === undefined && !turn && !hold) {
       if (live.restingLine?.state !== record.state) {
         const line = this.#restingLines.read(record, (text, options) =>
@@ -5364,7 +5375,7 @@ export class Sessions implements ToolSessions {
       return live.restingLine.line;
     }
     live.restingLine = undefined;
-    if (oldest) return { kind: "request", text: oldest.line };
+    if (oldest) return filesLine(open) ?? { kind: "request", text: oldest.line };
     return { kind: "step", text: turn?.step.text ?? holdText(hold?.reason) };
   }
 

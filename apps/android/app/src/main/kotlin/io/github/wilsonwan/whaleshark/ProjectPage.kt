@@ -1,15 +1,15 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -18,12 +18,9 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MAX_RENAME_INPUT
-import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.projectName
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-
-private const val TRUST_WORDS =
-    "A trusted project's own agent settings, hooks and MCP servers run when an agent starts there."
 
 private val side = Modifier.padding(horizontal = 20.dp)
 
@@ -54,6 +51,13 @@ internal fun ProjectPage(
             ?.sessions
             ?.let { change(it.projects, place.project.id) }
     }
+    val reachable =
+        project.places.mapNotNull { place ->
+            val one = machines.find { it.entry.id == place.machine } ?: return@mapNotNull null
+            val linked = key(one.entry.id) { one.state() as? Connected } ?: return@mapNotNull null
+            StartPlace(one, checkNotNull(one.sessions), linked, place.project)
+        }
+    val keeping = reachable.filter { PROJECT_CHOICES in it.connection.features }
     val isJoinedByName = project.address == null && project.places.size > 1
     val isKeptApart =
         project.apart && all.any { it !== project && it.sharedKey == project.sharedKey }
@@ -64,6 +68,13 @@ internal fun ProjectPage(
                 sheet.rename = Draft(data.name)
             }
         )
+        if (keeping.isNotEmpty())
+            add(
+                MenuEntry("Change icon…", LineIcons.image, enabled = enabled, tag = "change-icon") {
+                    sheet.error = null
+                    sheet.choosing = StartPart.ICON
+                }
+            )
         if (isJoinedByName)
             add(
                 MenuEntry(
@@ -100,45 +111,56 @@ internal fun ProjectPage(
             }
         )
     }
-    Page(data.name.marked(), back, Modifier.testTag("project-page"), menu) {
-        Column(
-            Modifier.weight(1f)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(top = 16.dp, bottom = 8.dp),
-            Arrangement.spacedBy(4.dp),
+    val sources = machines.map { key(it.entry.id) { it.source() } }
+    val now = sessionClock(sources)
+    val rows = remember(project, sources, now) { project.sessions(sources, now) }
+    val place = if (several) project.address else data.path
+    Page(
+        data.name.marked(),
+        back,
+        Modifier.testTag("project-page"),
+        menu,
+        detail = place?.let { { PlaceLine(it.marked(), null) } },
+    ) {
+        LazyColumn(
+            Modifier.weight(1f).imePadding().testTag("project-rows"),
+            contentPadding = PaddingValues(vertical = 8.dp),
         ) {
-            if (busy) LinearProgressIndicator(side.fillMaxWidth())
+            if (busy) item("busy") { LinearProgressIndicator(side.fillMaxWidth()) }
             sheet.rename?.let { draft ->
-                Column(side) {
-                    Rename(draft, data, sheet, enabled, busy) {
-                        val others =
-                            project.places.mapNotNull { place ->
-                                machines
-                                    .find { it.entry.id == place.machine && it !== machine }
-                                    ?.takeIf { it.connected() != null }
-                                    ?.sessions
-                                    ?.let { it.projects to place.project.id }
-                            }
-                        connection?.let { projects.rename(sheet, it, others) }
+                item("rename") {
+                    Column(side) {
+                        Rename(draft, data, sheet, enabled, busy) {
+                            val others =
+                                project.places.mapNotNull { place ->
+                                    machines
+                                        .find { it.entry.id == place.machine && it !== machine }
+                                        ?.takeIf { it.connected() != null }
+                                        ?.sessions
+                                        ?.let { it.projects to place.project.id }
+                                }
+                            connection?.let { projects.rename(sheet, it, others) }
+                        }
                     }
                 }
             }
-            sheet.error?.let { Box(side) { MessageLine(it) } }
-            if (several) {
-                project.address?.let { Caption(it.marked(), side) }
-                Computers(project, sheet, machines)
-            } else {
-                Caption(data.path.marked(), side)
-                data.trust?.let { trust ->
-                    Group("Trust", TRUST_WORDS)
-                    TrustChoices(trust, enabled) {
-                        sheet.error = null
-                        projects.setTrust(sheet.id, it, ::failed)
-                    }
+            sheet.error?.let { item("error") { Box(side) { MessageLine(it) } } }
+            if (connection != null)
+                item("new-session") { NewSessionHere { projects.newSession(sheet.id) } }
+            projectSessions(rows, sources, now, several, sheet)
+            if (reachable.isNotEmpty())
+                item("start") {
+                    Column { ProjectStart(sheet, reachable, keeping, several) }
                 }
-            }
+            if (several) item("computers") { Column { Computers(project, sheet, machines) } }
         }
+    }
+    keeping.firstOrNull()?.let { lead ->
+        if (sheet.choosing == StartPart.ICON)
+            ProjectIconSheet(lead, { sheet.choosing = null }) { icon ->
+                sheet.error = null
+                for (one in keeping) one.projects.setIcon(one.project.id, icon, ::failed)
+            }
     }
     if (sheet.removing) RemoveJoinedDialog(projects, sheet, project, machines)
     else
@@ -183,7 +205,12 @@ private fun Computers(project: JoinedProject, sheet: ProjectEditor, machines: Li
             machine.name,
             "project-on-${machine.entry.id}",
             detail = data.path.marked(),
-            value = if (connected) data.trust?.words else "Not connected",
+            value =
+                if (connected)
+                    listOfNotNull(machine.startMode(data), data.trust?.words)
+                        .joinToString(" · ")
+                        .ifEmpty { null }
+                else "Not connected",
             enabled = connected && data.trust != null,
             leading = { ConnectionIcon(machine.icon) },
         ) {
@@ -213,14 +240,26 @@ private fun Computers(project: JoinedProject, sheet: ProjectEditor, machines: Li
     val place = chosen?.let { project.on(it.entry.id) }
     val trust = place?.data?.trust
     val projects = chosen?.sessions?.projects
-    if (trust != null && projects != null)
-        Sheet("Trust on ${chosen.name}", { sheet.trusting = null }) {
-            TrustChoices(trust, chosen.state() is Connected && !projects.busy(place.id)) {
-                sheet.trusting = null
-                projects.setTrust(place.id, it) { message -> sheet.error = message }
+    if (trust != null && projects != null) {
+        val enabled = chosen.state() is Connected && !projects.busy(place.id)
+        val failed: (String) -> Unit = { sheet.error = it }
+        Sheet("On ${chosen.name}", { sheet.trusting = null }) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                if (chosen.startMode(place.data) != null) {
+                    Group("Permissions")
+                    ModeOptions(chosen, place.data, enabled) {
+                        sheet.trusting = null
+                        projects.setMode(place.id, it, failed)
+                    }
+                    Group(OWN_SETTINGS)
+                }
+                TrustOptions(trust, enabled) {
+                    sheet.trusting = null
+                    projects.setTrust(place.id, it, failed)
+                }
             }
-            Caption(TRUST_WORDS, side.padding(vertical = 12.dp))
         }
+    }
 }
 
 @Composable
@@ -254,29 +293,5 @@ private fun MissingComputer(
                 look = Look.TONAL,
                 onClick = add,
             )
-    }
-}
-
-@Composable
-private fun TrustChoices(
-    current: ProjectTrust,
-    enabled: Boolean,
-    choose: (ProjectTrust) -> Unit,
-) {
-    Column(Modifier.selectableGroup().semantics { contentDescription = "Trust" }) {
-        for (trust in ProjectTrust.entries) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("trust-${trust.wire}")
-                    .selectable(trust == current, enabled, Role.RadioButton) { choose(trust) }
-                    .then(side),
-                Arrangement.spacedBy(12.dp),
-                Alignment.CenterVertically,
-            ) {
-                RadioButton(trust == current, null, enabled = enabled)
-                Text(trust.words)
-            }
-        }
     }
 }

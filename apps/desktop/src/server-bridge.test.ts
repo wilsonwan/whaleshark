@@ -68,6 +68,7 @@ function setup() {
       reason: "timeout" as const,
     })),
     dropUpload: vi.fn(),
+    sendData: vi.fn(),
     retry: vi.fn(),
     acknowledge: vi.fn(),
     attachPage: vi.fn((sink: PageSink | undefined) => {
@@ -156,6 +157,8 @@ describe("the server bridge", () => {
     expect(connection.upload).toHaveBeenCalledWith(params, bytes, 3, "local", 5, undefined);
     send(serverChannels.dropUpload, own, 3, "local", 5);
     expect(connection.dropUpload).toHaveBeenCalledWith(3, "local", 5);
+    send(serverChannels.sendData, own, 9, Uint8Array.of(1), "local", 5);
+    expect(connection.sendData).toHaveBeenCalledWith(9, Uint8Array.of(1), "local", 5);
     send(serverChannels.retry, own, "local", 5, 7);
     expect(connection.retry).toHaveBeenCalledExactlyOnceWith("local", 5, 7);
     send(serverChannels.acknowledge, own, 3, "local", 5);
@@ -183,8 +186,10 @@ describe("the server bridge", () => {
       send(serverChannels.upload, event, { name: "n", size: 0 }, new ArrayBuffer(0), 3, "local", 5),
     ).toBeUndefined();
     send(serverChannels.dropUpload, event, 3, "local", 5);
+    send(serverChannels.sendData, event, 9, Uint8Array.of(1), "local", 5);
     expect(connection.upload).not.toHaveBeenCalled();
     expect(connection.dropUpload).not.toHaveBeenCalled();
+    expect(connection.sendData).not.toHaveBeenCalled();
     send(serverChannels.retry, event);
     send(serverChannels.acknowledge, event, 1);
     expect(connection.request).not.toHaveBeenCalled();

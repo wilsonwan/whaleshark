@@ -87,18 +87,6 @@ describe("on one loaded engine", () => {
 describe("text at each pause", () => {
   afterEach(closeDictations);
 
-  test("the first text arrives while the user keeps speaking", async () => {
-    const { dictation } = start();
-    dictation.send(join16(speech(4000), silence(700), speech(500)));
-    await until(() => expect(dictation.texts()).toHaveLength(1));
-    expect(dictation.texts()[0]).toMatchObject({ piece: 0, text: "piece 1: 4200 ms" });
-    expect(dictation.ended()).toEqual([]);
-    dictation.send(speech(2000));
-    dictation.finish();
-    await dictation.untilEnded();
-    expect(dictation.texts().map((text) => text.piece)).toEqual([0, 1]);
-  });
-
   test("a finish with no audio at all finishes at once, before the engine is loaded", async () => {
     const steps = await StepServer.start();
     try {

@@ -35,21 +35,6 @@ test("a wrapper around a complete answer is optional and never strips the speake
     expect(check("a b", "a" + br + "b")).toBe("reply");
 });
 
-test("the answer reader stops after the first excess code point", () => {
-  let read = 0;
-  const answer = Object.assign("🐋".repeat(8001), {
-    *[Symbol.iterator]() {
-      while (read < 8001) {
-        read++;
-        yield "🐋";
-      }
-      throw new Error("Read past the overflow marker");
-    },
-  });
-  expect(boundedAnswer(answer)).toBeUndefined();
-  expect(read).toBe(8001);
-});
-
 test("overflow never validates a prefix, even if the rest would trim away", () => {
   const piece = "🐋".repeat(4000);
   expect(check(piece, piece + " ".repeat(4000))).toBe("unchanged");

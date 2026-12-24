@@ -1,0 +1,262 @@
+import {
+  DevicePictures,
+  encodeDataFrame,
+  encodeDeviceAnswer,
+  errorCode,
+  type Device,
+  type DevicePicture,
+  type Message,
+} from "@whaleshark/protocol";
+import { describe, expect, test } from "vite-plus/test";
+import { setupConnection, setupHandlers } from "../test-connection.ts";
+import { TestClock } from "../test-sessions.ts";
+import { Devices } from "./devices.ts";
+import { createDeviceHandlers } from "./handlers.ts";
+import type { DevicePlatform, VideoQuality, VideoSink } from "./platform.ts";
+
+const pixel: Device = {
+  id: "emulator-5554",
+  name: "Pixel 9",
+  kind: "emulator",
+  platform: "android",
+  version: "17",
+  state: "ready",
+};
+const picture = (time: number, isFull = false): DevicePicture => ({
+  isFull,
+  isImage: false,
+  time,
+  bytes: Uint8Array.of(time),
+});
+
+class FakePlatform implements DevicePlatform {
+  watchers = 0;
+  changed: Parameters<DevicePlatform["watch"]>[0] = () => {};
+  readonly videos: { quality: VideoQuality; sink: VideoSink; renewed: number; stopped: boolean }[] =
+    [];
+  image: Uint8Array | undefined;
+
+  watch(changed: Parameters<DevicePlatform["watch"]>[0]) {
+    this.watchers++;
+    this.changed = changed;
+    queueMicrotask(() => changed("ready", [pixel]));
+    return () => {
+      this.watchers--;
+    };
+  }
+
+  video(_device: string, quality: VideoQuality, sink: VideoSink) {
+    const video = { quality, sink, renewed: 0, stopped: false };
+    this.videos.push(video);
+    return { renew: () => video.renewed++, stop: () => (video.stopped = true) };
+  }
+
+  picture() {
+    return this.image ? Promise.resolve(this.image) : Promise.reject(new Error("No image"));
+  }
+
+  get running() {
+    return this.videos.filter(({ stopped }) => !stopped);
+  }
+}
+
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+function setup() {
+  const platform = new FakePlatform();
+  const clock = new TestClock();
+  const logs: string[] = [];
+  const devices = new Devices({ platform, clock, log: (line) => logs.push(line) });
+  const handlers = { ...setupHandlers(), ...createDeviceHandlers(devices) };
+  const connect = () => {
+    const made = setupConnection({ handlers });
+    made.hello();
+    let id = 0;
+    return {
+      ...made,
+      async call(method: string, params: unknown = {}): Promise<Message | undefined> {
+        const own = ++id;
+        made.request(own, method, params);
+        await settled();
+        return made.sent.find((message) => message.type === "reply" && message.id === own);
+      },
+      events: (name: string) =>
+        made.sent.flatMap((message) =>
+          message.type === "event" && message.name === name ? [message.data] : [],
+        ),
+      seen(transfer: number) {
+        const pictures = new DevicePictures();
+        return made.data
+          .filter((each) => each.transfer === transfer)
+          .flatMap(({ bytes }) => pictures.receive(bytes) ?? [])
+          .map((each) => ("time" in each ? each.time : each));
+      },
+      answer: (transfer: number, answer: Parameters<typeof encodeDeviceAnswer>[0]) =>
+        made.connection.receive(encodeDataFrame(transfer, encodeDeviceAnswer(answer))),
+    };
+  };
+  return { platform, clock, logs, devices, connect };
+}
+
+const attach = { device: pixel.id, transfer: 7, quality: "high" };
+
+describe("the devices of a server", () => {
+  test("are listed, and followed only while somebody watches", async () => {
+    const { platform, connect } = setup();
+    const client = connect();
+    const list = { tools: "ready", devices: [pixel] };
+    expect(await client.call("devices.list")).toMatchObject({ result: list });
+    expect(platform.watchers).toBe(0);
+    expect(await client.call("devices.list", { watch: true })).toMatchObject({ result: list });
+    expect(client.events("devices.changed")).toEqual([]);
+    platform.changed("ready", []);
+    platform.changed("ready", []);
+    expect(client.events("devices.changed")).toEqual([{ tools: "ready", devices: [] }]);
+    await client.call("devices.unwatch");
+    expect(platform.watchers).toBe(0);
+    client.request(98, "devices.list", { watch: true });
+    client.request(99, "devices.unwatch", {});
+    await settled();
+    expect(platform.watchers).toBe(0);
+    await client.call("devices.list", { watch: true });
+    expect(platform.watchers).toBe(1);
+    client.connection.closed();
+    expect(platform.watchers).toBe(0);
+  });
+
+  test("send one video to everybody who looks, and stop it after the last", async () => {
+    const { platform, clock, connect } = setup();
+    const [first, second] = [connect(), connect()];
+    expect(await first.call("devices.attach", attach)).toMatchObject({ result: {} });
+    const { sink } = platform.videos[0]!;
+    sink.size({ width: 576, height: 1280 });
+    sink.picture(picture(1, true));
+    await second.call("devices.attach", attach);
+    clock.advance(1_000);
+    expect(platform.videos).toHaveLength(1);
+    expect(platform.videos[0]!.renewed).toBe(1);
+    sink.picture(picture(2));
+    sink.picture(picture(3, true));
+    expect(first.seen(7)).toEqual([{ width: 576, height: 1280 }, 1, 2, 3]);
+    expect(second.seen(7)).toEqual([{ width: 576, height: 1280 }, 3]);
+    first.answer(7, { type: "renew" });
+    clock.advance(1_000);
+    expect(platform.videos[0]!.renewed).toBe(2);
+
+    await first.call("devices.detach", { transfer: 7 });
+    expect(platform.running).toHaveLength(1);
+    second.connection.closed();
+    expect(platform.running).toHaveLength(0);
+    expect([platform.watchers, clock.pending]).toEqual([0, 0]);
+  });
+
+  test("refuse what is not there, does not run yet, or is shown too often", async () => {
+    const { platform, connect } = setup();
+    const client = connect();
+    const refusal = (code: string) => ({ error: { code } });
+    expect(await client.call("devices.attach", { ...attach, device: "none" })).toMatchObject(
+      refusal(errorCode.notFound),
+    );
+    for (let transfer = 1; transfer <= 4; transfer++)
+      await client.call("devices.attach", { ...attach, transfer });
+    expect(await client.call("devices.attach", attach)).toMatchObject(
+      refusal(errorCode.limitReached),
+    );
+    await client.call("devices.detach", { transfer: 4 });
+    expect(await client.call("devices.attach", { ...attach, transfer: 1 })).toMatchObject(
+      refusal(errorCode.invalidParams),
+    );
+    platform.changed("ready", [{ ...pixel, state: "starting" }]);
+    expect(client.events("devices.ended")).toHaveLength(3);
+    await client.call("devices.list", { watch: true });
+    platform.changed("ready", [{ ...pixel, state: "starting" }]);
+    expect(await client.call("devices.attach", attach)).toMatchObject(refusal(errorCode.failed));
+  });
+
+  test("tell that a device is gone", async () => {
+    const { platform, connect } = setup();
+    const client = connect();
+    await client.call("devices.attach", attach);
+    platform.changed("ready", []);
+    expect(client.events("devices.ended")).toEqual([{ transfer: 7, reason: "gone" }]);
+    expect([platform.running.length, platform.watchers]).toEqual([0, 0]);
+  });
+
+  test("send one more full picture when the screen comes to rest", async () => {
+    const { platform, clock, connect } = setup();
+    await connect().call("devices.attach", attach);
+    const video = platform.videos[0]!;
+    const send = (times: number, everyMs: number) => {
+      for (let i = 0; i < times; i++) {
+        clock.advance(everyMs);
+        video.sink.picture(picture(clock.now(), i === 0));
+      }
+    };
+    send(100, 16);
+    expect(video.renewed).toBe(0);
+    clock.advance(1_000);
+    expect(video.renewed).toBe(1);
+    send(8, 100);
+    clock.advance(20_000);
+    expect(video.renewed).toBe(1);
+    send(30, 16);
+    clock.advance(1_000);
+    expect(video.renewed).toBe(2);
+    send(30, 16);
+    clock.advance(1_000);
+    expect(video.renewed).toBe(2);
+    clock.advance(5_000);
+    expect(video.renewed).toBe(3);
+  });
+
+  test("go on in the low quality when the device cannot encode the high one in time", async () => {
+    const { platform, clock, connect } = setup();
+    const [first, second] = [connect(), connect()];
+    await first.call("devices.attach", attach);
+    await second.call("devices.attach", attach);
+    const { sink } = platform.videos[0]!;
+    const tenPictures = async (startLag: number, lagEach: number) => {
+      for (let i = 0; i < 10; i++) {
+        clock.advance(200);
+        sink.picture(picture(clock.now() - startLag - i * lagEach, i === 0));
+      }
+      await settled();
+    };
+    await tenPictures(5_000, 0);
+    await tenPictures(5_400, 0);
+    await tenPictures(5_000, 90);
+    expect(platform.running.map(({ quality }) => quality)).toEqual(["high"]);
+    await tenPictures(5_600, 100);
+    expect(platform.running.map(({ quality }) => quality)).toEqual(["low"]);
+  });
+
+  test("start a video that ended again, and go over to single images when that does not help", async () => {
+    const { platform, clock, logs, connect } = setup();
+    const client = connect();
+    await client.call("devices.attach", attach);
+    const image = Buffer.alloc(30, "89504e470d0a1a0a", "hex");
+    image.writeUInt32BE(1080, 16);
+    image.writeUInt32BE(2400, 20);
+    platform.image = image;
+    for (let i = 0; i < 4; i++) {
+      const { sink } = platform.videos[i]!;
+      platform.videos[i]!.stopped = true;
+      sink.ended("No encoder");
+      clock.advance(500);
+    }
+    await settled();
+    expect(platform.videos).toHaveLength(4);
+    expect(logs).toEqual(["The high picture of a device failed: No encoder"]);
+    expect(client.seen(7)).toEqual([{ width: 1080, height: 2400 }, expect.any(Number)]);
+
+    clock.advance(1_000);
+    await settled();
+    expect(client.seen(7)).toHaveLength(2);
+    platform.image = undefined;
+    for (let i = 0; i < 4; i++) {
+      clock.advance(1_000);
+      await settled();
+    }
+    expect(client.events("devices.ended")).toEqual([{ transfer: 7, reason: "failed" }]);
+  });
+});

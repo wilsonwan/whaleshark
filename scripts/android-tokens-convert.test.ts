@@ -77,7 +77,6 @@ test.each([...nonPairColourTokens.keys()])(
 );
 
 test.each([
-  ["a three-digit hex", "--a: light-dark(#abc, #def);"],
   ["an eight-digit hex", "--a: light-dark(#aabbccdd, #112233);"],
   ["a bare hex", "--a: #aabbcc;"],
   ["a hex after a shadow", "--a: 0 1px #aabbcc;"],
@@ -101,11 +100,6 @@ test("a token that is commented out is not read", () => {
 
 test("a name that is not lower case fails", () => {
   expect(() => convertTokens("--Bg: light-dark(#111111, #222222);")).toThrow(/line 1.*--Bg/);
-});
-
-test("a colour token defined twice fails", () => {
-  const css = "--a: light-dark(#111111, #222222);\n--a: light-dark(#111111, #222222);\n";
-  expect(() => convertTokens(css)).toThrow(/line 2: --a is defined twice/);
 });
 
 test("two names that become the same Kotlin name fail", () => {

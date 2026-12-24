@@ -113,7 +113,10 @@ internal fun Machine.source(): HomeSource {
 }
 
 @Composable
-private fun sessionClock(sources: List<HomeSource>, currentTime: () -> Long): Long {
+internal fun sessionClock(
+    sources: List<HomeSource>,
+    currentTime: () -> Long = System::currentTimeMillis,
+): Long {
     val phase by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val directories = sources.map { it.directory }
     val now by

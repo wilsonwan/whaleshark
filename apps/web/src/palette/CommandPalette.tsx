@@ -61,6 +61,7 @@ import {
   connectionChoices,
   projectChoice,
   projectGroups,
+  projectPageGroups,
   settingChoice,
   stepCommand,
   stepOf,
@@ -302,6 +303,7 @@ export function CommandPalette() {
   const filters = filterCommands(state, machines);
   const steps = [
     stepCommand("new-session", (state?.projects.length ?? 0) > 0),
+    stepCommand("project", (state?.projects.length ?? 0) > 0),
     stepCommand("appearance", true),
     stepCommand("automation", automations.any),
     stepCommand("connection", filters.length > 0),
@@ -324,18 +326,20 @@ export function CommandPalette() {
     const chosen =
       step === "new-session"
         ? projectGroups(state)
-        : step === "appearance"
-          ? [{ value: "Colour mode", choices: appearanceChoices() }]
-          : step === "automation"
-            ? [
-                {
-                  value: "Automations",
-                  choices: automations.names.map((name) => automationChoice(state, name)),
-                },
-              ]
-            : step === "snooze"
-              ? [{ value: "Snooze", choices: snoozeChoiceList() }]
-              : [{ value: "Connections", choices: connectionChoices(state, machines) }];
+        : step === "project"
+          ? projectPageGroups(state)
+          : step === "appearance"
+            ? [{ value: "Colour mode", choices: appearanceChoices() }]
+            : step === "automation"
+              ? [
+                  {
+                    value: "Automations",
+                    choices: automations.names.map((name) => automationChoice(state, name)),
+                  },
+                ]
+              : step === "snooze"
+                ? [{ value: "Snooze", choices: snoozeChoiceList() }]
+                : [{ value: "Connections", choices: connectionChoices(state, machines) }];
     for (const { value, choices } of chosen) {
       const shown = choices.filter((choice) => choiceMatches(choice, text));
       if (shown.length) groups.push({ value, items: choiceItems(shown) });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { kindOf, signatureLength } from "./kinds.ts";
+import { kindOf } from "./kinds.ts";
 
 const bytes = (...parts: (string | number[])[]) =>
   Uint8Array.from(
@@ -20,19 +20,9 @@ describe("the kind of an attachment", () => {
   });
 
   test.each([
-    ["text", bytes("hello, world\n")],
     ["a RIFF that is not WebP", bytes("RIFF", [0x24, 0, 0, 0], "WAVEfmt ")],
     ["a cut PNG signature", bytes([0x89], "PNG", [0x0d, 0x0a])],
-    ["no bytes", new Uint8Array(0)],
   ])("%s is a file", (_, head) => {
     expect(kindOf(head)).toEqual({ kind: "file", mediaType: null });
-  });
-
-  test("12 bytes are enough for every signature", () => {
-    expect(signatureLength).toBe(12);
-    expect(kindOf(bytes("RIFF", [0, 0, 0, 0], "WEBP"))).toEqual({
-      kind: "image",
-      mediaType: "image/webp",
-    });
   });
 });

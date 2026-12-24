@@ -88,6 +88,7 @@ internal fun SessionItem(
     openPlace: (SessionRow, SessionView) -> Unit,
     found: FoundPlace? = null,
     swipes: Swipes? = null,
+    showProject: Boolean = true,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
@@ -149,7 +150,7 @@ internal fun SessionItem(
                 }
             }
             val label = buildString {
-                append(row.label(agent, watch?.state))
+                append(row.label(agent, watch?.state, showProject))
                 if (showConnection && !away) append(", on ${source.name}")
                 if (found != null)
                     append(", ${revealHidden(found.line.joinToString("") { it.text }).text}")
@@ -194,7 +195,10 @@ internal fun SessionItem(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Sentence(
                             row,
-                            source.name.takeIf { showConnection && !away },
+                            listOfNotNull(
+                                source.name.takeIf { showConnection && !away },
+                                row.project.takeIf { showProject },
+                            ),
                             found,
                             Modifier.weight(1f),
                         )
@@ -319,7 +323,7 @@ private fun Dot(color: Color, modifier: Modifier) {
 @Composable
 private fun Sentence(
     row: SessionRow,
-    connection: String?,
+    places: List<String>,
     found: FoundPlace?,
     modifier: Modifier,
 ) {
@@ -337,20 +341,21 @@ private fun Sentence(
             background = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
         )
     val text =
-        remember(row, connection, color, found, highlight) {
+        remember(row, places, color, found, highlight) {
             buildAnnotatedString {
-                append(listOfNotNull(connection, row.project).joinToString(" · "))
+                append(places.joinToString(" · "))
                 if (found != null) {
                     append(" · ")
                     for (piece in found.line) if (piece.found)
                         withStyle(highlight) { append(revealHidden(piece.text)) }
                     else append(revealHidden(piece.text))
                 } else if (row.sentence != null) {
-                    append(" · ")
+                    if (places.isNotEmpty()) append(" · ")
                     withStyle(SpanStyle(color)) { append(revealHidden(row.sentence)) }
                 }
             }
         }
+    if (text.isEmpty()) return
     Text(
         text,
         modifier,

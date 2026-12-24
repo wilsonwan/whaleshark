@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.Base
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.NewSessionAgent
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
 import io.github.wilsonwan.whaleshark.protocol.ScheduleWorktree
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -114,19 +115,22 @@ internal class AutomationTarget(
     }
 }
 
-private fun EntityData.Settings.agent() = newSessionAgent?.let {
-    it.agent to ModelChoice(it.model, it.thinkingLevel, it.fast)
-}
+private fun NewSessionAgent.choice() = ModelChoice(model, thinkingLevel, fast)
 
-/** The agent of a new automation that names none, as a new session would start. */
+/** The agent of a new automation that names none, as a new session in [project] would start. */
 private fun MachineSessions.startingAgent(
-    settings: EntityData.Settings?
+    settings: EntityData.Settings?,
+    project: EntityData.Project?,
 ): Pair<Agent, ModelChoice>? {
     val preferences = agentPreferences.current
     val ready = agents.cached.filter { it.state == AgentState.READY && !preferences.off(it.id) }
-    val preset = settings?.agent()
-    val chosen = ready.find { it.id == preset?.first }
-    if (chosen != null && preset != null) return chosen to preset.second
+    val connection = connection
+    for (preset in listOfNotNull(project?.startAgent, settings?.newSessionAgent)) {
+        val chosen = ready.find { it.id == preset.agent } ?: continue
+        val models = connection?.let { this.models.offered(it, chosen.id) }
+        val isMissing = models != null && !preset.choice().offeredBy(models)
+        if (preset !== project?.startAgent || !isMissing) return chosen to preset.choice()
+    }
     return ready.firstOrNull()?.let { it to ModelChoice(preferences?.get(it.id)?.startWith) }
 }
 
@@ -159,7 +163,10 @@ internal fun rememberAutomationTarget(
             }
     val settings =
         directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
-    val start = if (draft.agent == null) sessions.startingAgent(settings) else null
+    val start =
+        if (draft.agent == null)
+            sessions.startingAgent(settings, project?.id?.let(directory::project))
+        else null
     val agent = start?.first ?: sessions.agents.cached.find { it.id == draft.agent }
     val agentId = agent?.id ?: draft.agent
     val read = sessions.agents.current(connection)

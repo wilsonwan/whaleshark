@@ -846,6 +846,109 @@ class NewSessionTest {
         assertEquals(PermissionMode.FULL_ACCESS, kept.on("office").mode?.mode)
     }
 
+    private fun ownStart(agent: String?, model: String?, mode: String?, id: String = "own") =
+        projectEntry(id, "Own").sessionData {
+            agent?.let {
+                putJsonObject("startAgent") {
+                    put("agent", it)
+                    put("model", model)
+                    put("thinkingLevel", JsonNull)
+                    put("fast", false)
+                }
+            }
+            mode?.let { put("startMode", it) }
+        }
+
+    private suspend fun TestScope.withOwnStart(
+        own: JsonObject
+    ): Pair<FakeMachine, MachineSessions> {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), own, FakeMachine.settings()),
+                agents = catalogue(capable("one", "models"), capable("two", "models")),
+            )
+        fake.models["one"] = fullList
+        fake.models["two"] = fullList
+        fake.connect()
+        val machine =
+            MachineSessions(
+                fake,
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+                keptChoices = KeptChoices(),
+            )
+        return fake to machine
+    }
+
+    private fun TestScope.openIn(machine: MachineSessions, project: String) {
+        machine.newSession.open(project)
+        testScheduler.runCurrent()
+    }
+
+    private fun MachineSessions.starts() =
+        choices().let { Triple(it.agent?.id, it.choice.model, it.mode) }
+
+    @Test
+    fun theStartOfAProjectWinsOverWhatWasChosenInAnother() = runTest {
+        val (fake, machine) = withOwnStart(ownStart("two", "b", "full-access"))
+        openIn(machine, "p")
+        machine.newSession.chooseModelOf("one", "c")
+        machine.newSession.chooseMode(machine.choices().agent!!, PermissionMode.ASK)
+        testScheduler.runCurrent()
+        openIn(machine, "own")
+        assertEquals(Triple("two", "b", PermissionMode.FULL_ACCESS), machine.starts())
+        machine.newSession.edit("go")
+        machine.tap()
+        testScheduler.runCurrent()
+        val sent = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive("two"), sent["agent"])
+        assertEquals(JsonPrimitive("full-access"), sent["mode"])
+        openIn(machine, "p")
+        assertEquals(Triple("one", "c", PermissionMode.ASK), machine.starts())
+    }
+
+    @Test
+    fun aChoiceOverTheStartOfAProjectCountsOnlyThereUntilThatStartChanges() = runTest {
+        val (fake, machine) = withOwnStart(ownStart("two", "b", "full-access"))
+        openIn(machine, "own")
+        machine.newSession.chooseModelOf("one", "c")
+        testScheduler.runCurrent()
+        machine.newSession.chooseMode(machine.choices().agent!!, PermissionMode.ASK)
+        assertEquals(Triple("one", "c", PermissionMode.ASK), machine.starts())
+        openIn(machine, "p")
+        assertNotEquals("c", machine.choices().choice.model)
+        openIn(machine, "own")
+        assertEquals(Triple("one", "c", PermissionMode.ASK), machine.starts())
+        fake.change(ownStart("two", "a", "ask"))
+        testScheduler.runCurrent()
+        openIn(machine, "own")
+        assertEquals(Triple("two", "a", PermissionMode.ASK), machine.starts())
+    }
+
+    @Test
+    fun aComputerWithoutTheAgentOrModelOfAProjectStartsWithItsDefault() = runTest {
+        for (own in listOf(ownStart("gone", "b", null), ownStart("two", "gone", null))) {
+            val (_, machine) = withOwnStart(own)
+            openIn(machine, "own")
+            assertEquals("one", machine.choices().agent?.id)
+            assertNotEquals("gone", machine.choices().choice.model)
+            assertEquals(PermissionMode.ASK, machine.choices().mode)
+        }
+    }
+
+    @Test
+    fun permissionsOfAProjectThatThisAppDoesNotKnowAreAskedFor() = runTest {
+        val (_, machine) = withOwnStart(ownStart(null, null, "later-mode"))
+        openIn(machine, "own")
+        assertNull(machine.choices().mode)
+        assertNotNull(machine.choices().modeProblem)
+        machine.newSession.chooseMode(machine.choices().agent!!, PermissionMode.ASK)
+        assertEquals(PermissionMode.ASK, machine.choices().mode)
+    }
+
     @Test
     fun aProjectJustMadeStaysTheChosenOneUntilAnotherIsChosen() = runTest {
         val entries = listOf(projectEntry("old", "Old"), FakeMachine.session("s", "old"))

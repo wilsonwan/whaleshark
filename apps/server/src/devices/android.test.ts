@@ -1,0 +1,170 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Device, DevicePicture } from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { until } from "../terminals/test-terminals.ts";
+import { systemSessionClock } from "../timeline.ts";
+import { Android } from "./android.ts";
+import { adbPortOf, findAdb } from "./android-tools.ts";
+import type { PlatformTools } from "./platform.ts";
+import { FakeAdb, type FakeDevice } from "./test-adb.ts";
+import { codec, packet, session } from "./test-video.ts";
+
+let folder: string;
+let fake: FakeAdb;
+let port: number;
+
+beforeEach(async () => {
+  folder = mkdtempSync(join(tmpdir(), "ws-android-"));
+  fake = new FakeAdb();
+  port = await fake.listen();
+});
+afterEach(async () => {
+  await fake.close();
+  rmSync(folder, { recursive: true });
+});
+
+function android(env: Record<string, string> = {}) {
+  const videoProgram = join(folder, "scrcpy-server");
+  writeFileSync(videoProgram, "the program");
+  return new Android({
+    environment: async () => ({ ANDROID_ADB_SERVER_PORT: String(port), PATH: "", ...env }),
+    home: folder,
+    clock: systemSessionClock,
+    log: () => {},
+    videoProgram,
+  });
+}
+
+const emulator = (details: string, more: Partial<FakeDevice> = {}): FakeDevice => ({
+  serial: "emulator-5554",
+  state: "device",
+  shell: (command) => (command.startsWith("getprop") ? details : undefined),
+  ...more,
+});
+
+function watching(platform: Android) {
+  const told: { tools: PlatformTools; devices: readonly Device[] }[] = [];
+  const stop = platform.watch((tools, devices) => told.push({ tools, devices }));
+  return { told, stop };
+}
+
+describe("the Android devices of a computer", () => {
+  test("lists running emulators by name, and no phones", async () => {
+    fake.set(emulator("Pixel_9\n17\n1\n"), { serial: "0A1B2C", state: "device" });
+    const { told, stop } = watching(android());
+    await until(() => told.length > 0, "the first list");
+    const pixel = { id: "emulator-5554", name: "Pixel 9", kind: "emulator", platform: "android" };
+    expect(told).toEqual([
+      { tools: "ready", devices: [{ ...pixel, version: "17", state: "ready" }] },
+    ]);
+    fake.set(emulator("Pixel_9\n17\n1\n", { state: "offline" }));
+    await until(() => told.length > 1, "the second list");
+    expect(told[1]!.devices).toEqual([{ ...pixel, version: "17", state: "starting" }]);
+    fake.set();
+    await until(() => told.length > 2, "the third list");
+    expect(told[2]).toEqual({ tools: "ready", devices: [] });
+    stop();
+    await until(() => fake.openSockets === 0, "every connection to end");
+  });
+
+  test("says that an emulator starts until its system is up", async () => {
+    let details = "Pixel_9\n17\n\n";
+    fake.set({ ...emulator(""), shell: () => details });
+    const { told, stop } = watching(android());
+    await until(() => told.length > 0, "the first list");
+    expect(told[0]!.devices[0]!.state).toBe("starting");
+    details = "Pixel_9\n17\n1\n";
+    await until(() => told.at(-1)!.devices[0]!.state === "ready", "the emulator to be up");
+    stop();
+  });
+
+  test("starts adb's server when there is one, and else says that it is missing", async () => {
+    await fake.close();
+    const without = watching(android());
+    await until(() => without.told.length > 0, "the first list");
+    expect(without.told).toEqual([{ tools: "missing", devices: [] }]);
+    without.stop();
+
+    const tools = join(folder, "Android", "Sdk", "platform-tools");
+    mkdirSync(tools, { recursive: true });
+    writeFileSync(join(tools, "adb"), `#!/bin/sh\necho "$@" > "${folder}/started"\nexit 1\n`);
+    chmodSync(join(tools, "adb"), 0o755);
+    expect(await findAdb({}, folder)).toBe(join(tools, "adb"));
+    const failing = watching(android());
+    await until(() => failing.told.length > 0, "the first list");
+    expect(failing.told).toEqual([{ tools: "failed", devices: [] }]);
+    failing.stop();
+    fake = new FakeAdb();
+    await fake.listen();
+  });
+
+  test("uses the port of the person's own adb", () => {
+    expect(adbPortOf({})).toBe(5037);
+    expect(adbPortOf({ ANDROID_ADB_SERVER_PORT: "5138" })).toBe(5138);
+    expect(adbPortOf({ ANDROID_ADB_SERVER_PORT: "no" })).toBe(5037);
+  });
+
+  test("shows the screen as video, asks for a new full picture, and leaves nothing behind", async () => {
+    const sockets: Socket[] = [];
+    const names = new Set<string>();
+    const written: Buffer[] = [];
+    const open = (name: string, socket: Socket) => {
+      names.add(name);
+      sockets.push(socket);
+      socket.on("data", (bytes: Buffer) => written.push(bytes));
+      if (sockets.length > 1) return;
+      socket.write(Buffer.concat([codec, session(576, 1280)]));
+      socket.write(packet({ full: true, micros: 1_000n }, [7]));
+    };
+    fake.set(emulator("Pixel_9\n17\n1\n", { open }));
+    const platform = android();
+    const { told, stop } = watching(platform);
+    await until(() => told.length > 0, "the first list");
+
+    const seen: unknown[] = [];
+    const video = platform.video!("emulator-5554", "low", {
+      size: (size) => seen.push(size),
+      picture: ({ time }: DevicePicture) => seen.push(time),
+      ended: (problem) => seen.push(problem),
+    });
+    await until(() => sockets.length === 2 && seen.length === 2, "the first picture");
+    expect(seen).toEqual([{ width: 576, height: 1280 }, 1]);
+    const run = /^scrcpy_([0-9a-f]{8})$/.exec([...names].join())![1]!;
+    expect(fake.pushed).toEqual([
+      { path: `/data/local/tmp/whaleshark-${run}.jar,33188`, bytes: Buffer.from("the program") },
+    ]);
+    expect(fake.commands.at(-1)).toContain(`scid=${run} `);
+    expect(fake.commands.at(-1)).toContain("max_size=1024 video_bit_rate=1000000 max_fps=30");
+    await until(() => {
+      video.renew();
+      return written.length > 0;
+    }, "the request for a full picture");
+    expect(written[0]![0]).toBe(17);
+
+    video.stop();
+    stop();
+    await until(() => fake.openSockets === 0, "every connection to end");
+    expect(seen).toHaveLength(2);
+  });
+
+  test("says why a video ended", async () => {
+    const shell = (command: string) =>
+      command.startsWith("getprop") ? "Pixel_9\n17\n1\n" : "[server] ERROR: No encoder\n";
+    fake.set(emulator("", { shell }));
+    const platform = android();
+    const { told, stop } = watching(platform);
+    await until(() => told.length > 0, "the first list");
+    const problems: string[] = [];
+    platform.video!("emulator-5554", "high", {
+      size: () => {},
+      picture: () => {},
+      ended: (problem) => problems.push(problem),
+    });
+    await until(() => problems.length > 0, "the end");
+    expect(problems).toEqual(["No encoder"]);
+    stop();
+  });
+});

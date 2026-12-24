@@ -144,6 +144,34 @@ class SharedSettingsTest {
     }
 
     @Test
+    fun aChangeWhileTheConnectionIsLostGoesOutWhenItIsBack() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        kiln.drop()
+        runCurrent()
+        phone[Settings.theme] = "dark"
+        quiet()
+        kiln.connect()
+        runCurrent()
+        assertEquals(dark, kiln.savedSettings[theme])
+    }
+
+    @Test
+    fun aChoiceTakenAwayGoesOutToo() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        val name = Settings.dictationWith.name
+        phone[Settings.dictationWith] = "cloud"
+        quiet()
+        assertEquals(text("cloud"), kiln.savedSettings[name])
+        phone[Settings.dictationWith] = null
+        quiet()
+        assertEquals(JsonNull, kiln.savedSettings[name])
+    }
+
+    @Test
     fun aValueFromBeforeThereWereStampsLosesToAnyOtherAndADefaultIsNotSent() = runTest {
         val storage =
             MemoryStorage()

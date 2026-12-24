@@ -2,7 +2,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { failuresOf, runDeepTests, summaryOf } from "./deep-tests.ts";
+import { failuresOf, runDeepTests, skippedIn, summaryOf } from "./deep-tests.ts";
 
 const results = {
   testResults: [
@@ -27,6 +27,20 @@ test("the list names each failed test, and a file that failed outside its tests"
       "- tests/b.deep.test.ts: failed outside its tests",
     ].join("\n"),
   );
+});
+
+test("tests that this computer cannot run are counted and do not pass as run", () => {
+  const assertionResults = ["passed", "skipped", "pending"].map((status) => ({
+    fullName: status,
+    status,
+  }));
+  const some = {
+    testResults: [{ name: "/repo/a.deep.test.ts", status: "passed", assertionResults }],
+  };
+  expect(summaryOf(failuresOf(some, "/repo"), 0, skippedIn(some))).toBe(
+    "Skipped on this computer: 2\nEvery other test of the second group passed.",
+  );
+  expect(summaryOf([], 0)).toBe("Every test of the second group passed.");
 });
 
 test("the list comes last, the result is kept and nothing stays in the temporary folder", async () => {

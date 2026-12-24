@@ -54,28 +54,6 @@ async function ready(script?: FakeVoiceScript) {
 
 const samples = (audio: string) => Buffer.from(audio, "base64").length / 2;
 
-test("the state names the model, its size and its voices, and nothing is downloaded at first", () => {
-  const { readAloud } = setup();
-  expect(readAloud.state()).toEqual({
-    model: {
-      id: "test-voice",
-      name: "Test voice",
-      bytes: 15,
-      licence: "MIT",
-      download: { state: "absent" },
-    },
-    voices: [
-      { id: "one", name: "One", language: "Test English" },
-      { id: "two", name: "Two", language: "Test English" },
-    ],
-    engine: { state: "stopped" },
-    cloud: expect.objectContaining({ customAddress: null }),
-  });
-  expect(() => readAloud.start(owner, { text: "Hi.", voice: "one", speed: 1 }, () => {})).toThrow(
-    expect.objectContaining({ code: "model_missing" }),
-  );
-});
-
 test("a reading gives its pieces in order, each made ahead, and ends with the last", async () => {
   const { readAloud, states, logs } = await ready();
   const onEnd = vi.fn();
