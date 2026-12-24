@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** A page of Settings, or a place in the side sheet that only search shows here. */
@@ -298,15 +299,38 @@ internal fun ConnectionPage(
     val directory = machine.directory()
     val panel = machine.server
     val connected = state is MachineState.Connected
-    val offersServer = panel != null && state.needsServerCard()
+    val installs = machine.installs()
+    val showsServer =
+        panel != null &&
+            (installs || state.needsServerCard() || !connected && machine.installFailed())
     Page(machine.name, back, Modifier.testTag("connection"), icon = machine.icon) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 Arrangement.spacedBy(6.dp),
             ) {
-                val installs = machine.installs()
                 if (!installs) ConnectionStatus(state, !connected && directory.cursor != null)
+                if (showsServer) ServerCard(machine, panel, dialogs)
+                else UpdateSection(machine, look = Look.FILLED)
+                val goesOn =
+                    machine.updateStage().let {
+                        it is UpdateStage.Waiting || it is UpdateStage.Updating
+                    }
+                if (!connected && !installs && !goesOn && state !is MachineState.Connecting)
+                    Action(
+                        trouble(machine.name, state)?.takeIf { it.connects }?.action ?: "Connect",
+                        "connect",
+                        look = if (showsServer) Look.OUTLINED else Look.FILLED,
+                        onClick = connect,
+                    )
+                val start = LocalStart.current
+                if (connected && start.finished == false)
+                    Action(
+                        "Continue getting started",
+                        "continue-start",
+                        look = Look.FILLED,
+                        onClick = start::goOn,
+                    )
                 InStepLine(machine.entry.id)
                 directory.machine?.awakeProblem?.let {
                     Text(
@@ -328,22 +352,6 @@ internal fun ConnectionPage(
                     )
                     Text("Server version ${state.server.version.oneLine()}")
                 }
-                if (!connected && !installs && state !is MachineState.Connecting)
-                    Action(
-                        "Connect",
-                        "connect",
-                        look = if (offersServer) Look.OUTLINED else Look.FILLED,
-                        onClick = connect,
-                    )
-                if (offersServer) ServerCard(machine, panel, dialogs) else UpdateSection(machine)
-                val start = LocalStart.current
-                if (connected && start.finished == false)
-                    Action(
-                        "Continue getting started",
-                        "continue-start",
-                        look = Look.FILLED,
-                        onClick = start::goOn,
-                    )
             }
             machine.settingsTarget()?.let { target ->
                 target.settings.updateByItself?.let { on ->
@@ -357,7 +365,7 @@ internal fun ConnectionPage(
             NavRow("Name and icon", "identify", LineIcons.pencil, onClick = identify)
             NavRow("Connection settings", "configure", LineIcons.settings) { open("edit") }
             NavRow("Connection help", "check-connection", LineIcons.circleHelp) { open("help") }
-            if (panel != null && !offersServer)
+            if (panel != null && !showsServer)
                 NavRow("Server", "server", LineIcons.terminal) { open("server") }
         }
     }

@@ -60,6 +60,7 @@ class HomePaneTest : ShellFixture() {
                             { connection, session -> events += "open $connection $session" },
                             { filter.value = it },
                             { events += "add $it" },
+                            { events += "connection $it" },
                             Starter(false, { events += "start $it" }) {},
                             refresh = Refresh(false) { events += "refresh" },
                         ),

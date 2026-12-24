@@ -56,7 +56,7 @@ class ServerUpdatesTest : ShellFixture() {
     @Test
     fun theRowTellsEachStateAndOnePressStartsIt() = runTest {
         val updates = office()
-        tap("side-sheet-open")
+        openSettings("connections")
         tag("server-update-m").assertDoesNotExist()
         updates.stage.value = older
         text("The server is older").assertExists()
@@ -88,6 +88,41 @@ class ServerUpdatesTest : ShellFixture() {
         tag("server-update-m").assertDoesNotExist()
     }
 
+    private val doing =
+        setOf(
+            "server-update-m",
+            "server-update-all",
+            "server-now-m",
+            "server-cancel-m",
+            "server-offer-m",
+            "fix-m",
+        )
+
+    @Test
+    fun theSideMenuOnlyTellsTheStateAndLeadsToThePage() = runTest {
+        val updates = office(session("a", "Paint the shed", "needs-you"))
+        tap("side-sheet-open")
+        val lines =
+            listOf(
+                older to "Update available",
+                UpdateStage.Waiting(busy = true, keepOpen = true) to
+                    "Updates when its work is done",
+                UpdateStage.Updating(keepOpen = true) to "Updating…",
+                UpdateStage.Failed("There was no room.", asks = false) to "Update did not work",
+            )
+        for ((stage, line) in lines) {
+            updates.stage.value = stage
+            tag("open-m").assert(hasText(line)).assert(hasStateDescription("Connected"))
+            text("Keep the app open.").assertDoesNotExist()
+            for (name in doing) tag(name).assertDoesNotExist()
+        }
+        updates.stage.value = older
+        tap("open-m")
+        tag("connection").assertExists()
+        tag("server-update-m").assertIsDisplayed().performClick()
+        assertEquals(listOf("update"), updates.calls)
+    }
+
     @Test
     fun updateNowAsksOnlyWhileSomethingRunsAndNamesIt() = runTest {
         val updates =
@@ -96,7 +131,7 @@ class ServerUpdatesTest : ShellFixture() {
                 session("b", "Sort the seeds", "idle"),
             )
         updates.stage.value = UpdateStage.Waiting(busy = true, keepOpen = false)
-        tap("side-sheet-open")
+        openSettings("connections")
         tap("server-now-m")
         tag("server-update-question")
             .assertTextEquals("This stops the work in “Paint the shed” on office.")
@@ -115,7 +150,7 @@ class ServerUpdatesTest : ShellFixture() {
     fun aWaitingUpdateSaysWhichSessionNeedsThePerson() = runTest {
         val updates = office(session("a", "Paint the shed", "needs-you"))
         updates.stage.value = UpdateStage.Waiting(busy = true, keepOpen = false)
-        tap("side-sheet-open")
+        openSettings("connections")
         text("Updates when its work is done. “Paint the shed” needs you").assertExists()
         assertEquals(
             "Updates when its work is done. 2 sessions need you",

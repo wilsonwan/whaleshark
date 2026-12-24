@@ -73,6 +73,7 @@ class ListMotionTest : ShellFixture() {
                             { _, _ -> },
                             {},
                             {},
+                            {},
                             null,
                             refresh = Refresh(refresh.value) { refresh.value = true },
                         ),

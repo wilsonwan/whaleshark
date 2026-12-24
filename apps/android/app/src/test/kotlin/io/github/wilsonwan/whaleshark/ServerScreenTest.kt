@@ -150,7 +150,7 @@ class ServerScreenTest : ShellFixture() {
         state: MachineState = connectedServer,
         initial: ServerOffer? = offer(),
         release: String? = "2.0.0",
-        menu: Boolean = true,
+        rows: Boolean = true,
     ): ScriptedPanel {
         val panel = ScriptedPanel(state, initial, release)
         app.panels["m"] = panel
@@ -163,7 +163,7 @@ class ServerScreenTest : ShellFixture() {
             MachineSessions(link, connection.entry.name, backgroundScope, project)
         }
         openSavedMachine()
-        if (menu) tap("side-sheet-open")
+        if (rows) openSettings("connections")
         return panel
     }
 
@@ -361,7 +361,7 @@ class ServerScreenTest : ShellFixture() {
 
     @Test
     fun theSessionsPageShowsTheInstallOfAnAddedConnection() = runTest {
-        val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED), menu = false)
+        val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED), rows = false)
         compose.runOnIdle { app.start.finish() }
         tag("install-m").assertDoesNotExist()
         panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
@@ -871,7 +871,7 @@ class ServerScreenTest : ShellFixture() {
     }
 
     private fun TestScope.setup(initial: ServerOffer): ScriptedPanel {
-        val panel = machine(missing, initial, menu = false)
+        val panel = machine(missing, initial, rows = false)
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
         tap("start-next")

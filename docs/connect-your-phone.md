@@ -89,8 +89,8 @@ has run there for a minute. If that did not work, the computer's row says so, an
 it once more. Press the computer to see why. To decide yourself, open **Settings**, then
 **Connections**, then the computer, and switch off **Update by itself**.
 
-You can also press **Update** next to the computer, or on a page that needs a newer server.
-**Update all** does every computer at once.
+You can also press **Update** next to the computer there, on its own page, or on a page that needs a
+newer server. **Update all**, above the computers, does every one at once.
 
 - If something runs there, the update waits until that is done. **Update now** does not wait, and says
   first what it would stop. **Cancel** drops it.

@@ -165,6 +165,9 @@ internal fun CancelInstall(
 @Composable
 internal fun Machine.installs() = server?.let { key(it) { it.view() } }?.installing == true
 
+@Composable
+internal fun Machine.installFailed() = server?.let { key(it) { it.view() } }?.installFailed == true
+
 /** What the page a person is on tells about the install on a computer that was just added. */
 @Composable
 internal fun InstallNotice(machine: Machine, dialogs: ServerDialogs) {

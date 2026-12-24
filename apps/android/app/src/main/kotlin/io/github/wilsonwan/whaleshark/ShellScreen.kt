@@ -542,26 +542,6 @@ internal fun ShellScreen(shell: Shell) {
                         )
                     val frame = frameAt(place)
                     val latestFrame = rememberUpdatedState(frame)
-                    fun connectionActions(
-                        vararg under: String,
-                        opening: () -> Unit = {},
-                    ): ConnectionActions {
-                        fun open(id: String) {
-                            opening()
-                            show(*under, "connection", connection = id)
-                        }
-                        return ConnectionActions(
-                            ::open,
-                            {
-                                opening()
-                                show(*under, "add")
-                            },
-                        ) { id, trouble ->
-                            if (trouble.connects)
-                                all.find { it.entry.id == id }?.let { connect(it.entry) }
-                            else open(id)
-                        }
-                    }
                     val starter =
                         starting?.sessions?.let { own ->
                             fun open() {
@@ -699,6 +679,7 @@ internal fun ShellScreen(shell: Shell) {
                                                 ?.project
                                     },
                                     addProject = { show("projects", connection = it) },
+                                    openConnection = { show("connection", connection = it) },
                                     start = starter.takeUnless { wide },
                                     newSession =
                                         if (wide && opened != null && starter != null)
@@ -1014,7 +995,20 @@ internal fun ShellScreen(shell: Shell) {
                                         all,
                                         dialogs,
                                         leaveConnections,
-                                        connectionActions("settings", "connections"),
+                                        ConnectionActions(
+                                            {
+                                                show(
+                                                    "settings",
+                                                    "connections",
+                                                    "connection",
+                                                    connection = it,
+                                                )
+                                            },
+                                            { show("settings", "connections", "add") },
+                                        ) { id ->
+                                            all.find { it.entry.id == id }
+                                                ?.let { connect(it.entry) }
+                                        },
                                         app?.others,
                                         shell,
                                     ) {
@@ -1039,7 +1033,6 @@ internal fun ShellScreen(shell: Shell) {
                             SideMenu(
                                 sources,
                                 all,
-                                dialogs,
                                 SideMenuActions(
                                     {
                                         sheet.open = false
@@ -1049,7 +1042,14 @@ internal fun ShellScreen(shell: Shell) {
                                         sheet.open = false
                                         openArchive()
                                     },
-                                    connectionActions { sheet.open = false },
+                                    {
+                                        sheet.open = false
+                                        show("connection", connection = it)
+                                    },
+                                    {
+                                        sheet.open = false
+                                        show("add")
+                                    },
                                 ),
                             )
                         },
