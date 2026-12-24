@@ -107,7 +107,7 @@ test("explicit open starts once, attaches, keeps shell keys, passes app shortcut
   fireEvent.keyDown(input(), { key: "b", ctrlKey: true, altKey: true });
   expect(getLayout().state.tools).toBe(true);
   fireEvent.keyDown(input(), { key: "f", ctrlKey: true, shiftKey: true });
-  expect(screen.getByRole("searchbox", { name: "Search in files" })).toBeTruthy();
+  expect(screen.getByRole("searchbox", { name: "Name, or words in a file" })).toBeTruthy();
   fireEvent.keyDown(input(), { key: "g", ctrlKey: true, shiftKey: true });
   expect(tab("Git").getAttribute("aria-selected")).toBe("true");
   fireEvent.keyDown(input(), { key: ",", ctrlKey: true });

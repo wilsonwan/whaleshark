@@ -1705,9 +1705,11 @@ export function createServerSource(
       ),
     readPicture: async (session, { kind, item, id }) => {
       const source: Params<"images.read">["source"] =
-        kind === "sent"
-          ? { kind, session, item, attachment: id }
-          : { kind, session, item, address: id };
+        kind === "file"
+          ? { kind, session, path: id, version: item }
+          : kind === "sent"
+            ? { kind, session, item, attachment: id }
+            : { kind, session, item, address: id };
       let bytes = "";
       let after: Params<"images.read">["after"];
       for (;;) {

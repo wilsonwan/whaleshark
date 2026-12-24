@@ -226,29 +226,23 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         machine.scope.launch { read(entry) }
     }
 
-    /** What the files of [folder], a path in the session's working folder, hold of the changes. */
-    fun marks(folder: String): Map<String, FileMark> {
-        val current = status ?: return emptyMap()
-        val repository = current.repository ?: return emptyMap()
-        val root = repository.root.trimEnd('/')
-        if (current.folder.trimEnd('/') != root && !current.folder.startsWith("$root/"))
-            return emptyMap()
-        val inside = current.folder.removePrefix(root).trim('/')
-        val marks = mutableMapOf<String, FileMark>()
-        for (entry in repository.entries) {
-            val path =
-                if (inside.isEmpty()) entry.path
-                else entry.path.takeIf { it.startsWith("$inside/") }?.removePrefix("$inside/")
-            if (path == null) continue
-            val rest =
-                if (folder.isEmpty()) path
-                else path.takeIf { it.startsWith("$folder/") }?.removePrefix("$folder/")
-            if (rest == null) continue
-            val name = rest.substringBefore('/')
-            val mark = if (name == rest && entry.isNew) FileMark.NEW else FileMark.CHANGED
-            if (marks[name] != FileMark.CHANGED) marks[name] = mark
+    /** What changed in the session's working folder, by path. */
+    val marks by derivedStateOf {
+        val folder = status?.folder?.trimEnd('/').orEmpty()
+        val repository = status?.repository
+        val root = repository?.root?.trimEnd('/')
+        if (repository == null || folder != root && !folder.startsWith("$root/")) emptyMap()
+        else {
+            val inside =
+                folder.removePrefix(root.orEmpty()).trim('/').let {
+                    if (it.isEmpty()) "" else "$it/"
+                }
+            repository.entries
+                .filter { it.path.startsWith(inside) }
+                .associate {
+                    it.path.removePrefix(inside) to if (it.isNew) FileMark.NEW else FileMark.CHANGED
+                }
         }
-        return marks
     }
 
     private companion object {

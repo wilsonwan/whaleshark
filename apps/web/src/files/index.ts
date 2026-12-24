@@ -1,6 +1,5 @@
 export { FilesView } from "./FilesView";
 export {
-  connectionId,
   FilesProvider,
   openFile,
   refreshFiles,
@@ -10,6 +9,7 @@ export {
   treeTarget,
   viewerTarget,
 } from "./context";
+export type { FilePictureProps } from "./Viewer";
 export { useFileMatches } from "./finder";
 export { workingPath } from "./git-path";
 export { createFilesServerSource } from "./server-source";

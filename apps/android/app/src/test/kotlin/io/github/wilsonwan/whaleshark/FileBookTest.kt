@@ -135,15 +135,13 @@ class FileBookTest {
         assertEquals(
             listOf(
                 "Ignored files could not be marked.",
-                "Showing 0 of 4 or more entries. Use Go to file or Search to find others.",
+                "Showing 0 of 4 or more entries. Search to find others.",
                 "Names skipped because they are not UTF-8: 1",
             ),
             folder.notes(),
         )
         assertEquals(1, folder.copy(truncated = false, ignored = Ignored.NONE).notes().size)
-        assertEquals(listOf("No results"), FileSearch(emptyList(), true, 0).summary())
-        assertFalse("No results" in FileSearch(emptyList(), false, 0).summary())
-        assertFalse("No results" in FileSearch(emptyList(), true, 1).summary())
+        assertEquals(emptyList<String>(), FileSearch(emptyList(), true, 0).summary())
         assertEquals("12 KB", fileSize(12288))
     }
 

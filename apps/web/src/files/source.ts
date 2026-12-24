@@ -4,6 +4,7 @@ import {
   maxFindQueryLength,
   maxFindPaths,
   type FileEntry,
+  type FilesFindResult,
   type FilesListResult,
   type FilesReadResult,
   type FilesSearchResult,
@@ -11,7 +12,14 @@ import {
 } from "@whaleshark/protocol";
 import type { Outcome } from "../sessions";
 
-export type { FileEntry, FilesListResult, FilesReadResult, FilesSearchResult, SearchLine };
+export type {
+  FileEntry,
+  FilesFindResult,
+  FilesListResult,
+  FilesReadResult,
+  FilesSearchResult,
+  SearchLine,
+};
 export { maxFindQueryLength, maxFindPaths };
 export const validPath = (path: string) => gitPathSchema.safeParse(path).success;
 export const validQuery = (query: string) =>
@@ -21,6 +29,9 @@ export const validQuery = (query: string) =>
   !query.includes("\r") &&
   !query.includes("\n") &&
   Array.from(query).length <= maxSearchQueryLength;
+
+export const validFindQuery = (query: string) =>
+  query.length <= maxFindQueryLength * 2 && Array.from(query).length <= maxFindQueryLength;
 
 export interface SearchOptions {
   caseSensitive: boolean;
@@ -35,6 +46,8 @@ export interface FilesSource {
     offset: number,
     known?: string,
   ): Promise<Outcome<FilesReadResult>>;
+  /** The files whose path matches, best match first. */
+  find(session: string, query: string): Promise<Outcome<FilesFindResult>>;
   search(
     session: string,
     query: string,

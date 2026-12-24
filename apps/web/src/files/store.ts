@@ -1,8 +1,10 @@
 import type { Failure, Outcome } from "../sessions";
 import { OpenFile, lineHeight } from "./document";
 import {
+  validFindQuery,
   validQuery,
   type FilesSource,
+  type FilesFindResult,
   type FilesListResult,
   type FilesSearchResult,
   type SearchLine,
@@ -58,6 +60,8 @@ export class FilesStore {
   query = "";
   options: SearchOptions = { caseSensitive: false, regex: false };
   results?: Outcome<FilesSearchResult>;
+  /** The files whose name matches. Those of the text before stay until the new ones are known. */
+  found?: Outcome<FilesFindResult>;
   #searchId = 0;
   #searchAt = 0;
   #delay?: ReturnType<typeof setTimeout>;
@@ -262,6 +266,7 @@ export class FilesStore {
     this.query = query;
     this.options = options;
     this.results = undefined;
+    if (!validFindQuery(query) || !validQuery(query)) this.found = undefined;
     this.#publish();
     this.#searchAt = Date.now() + 300;
     this.#scheduleSearch();
@@ -281,5 +286,11 @@ export class FilesStore {
       this.results = result;
       this.#publish();
     });
+    if (validFindQuery(this.query))
+      void this.source.find(this.session, this.query).then((found) => {
+        if (this.#searchId !== id) return;
+        this.found = found;
+        this.#publish();
+      });
   };
 }
