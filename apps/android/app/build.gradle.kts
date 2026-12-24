@@ -171,7 +171,13 @@ android {
         abortOnError = true
     }
 
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            // Robolectric closes file descriptors through this package of the JDK.
+            all { it.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED") }
+        }
+    }
 }
 
 val testReleaseSigning =
