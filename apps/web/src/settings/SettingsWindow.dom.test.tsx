@@ -570,8 +570,12 @@ describe("Applies to, with two connections", () => {
     { kind: "settings", id: settingsEntityId, seq, data: settings } as unknown as Entity,
   ];
 
-  async function start({ desk = {} as Settings, harbor = {} as Settings | null } = {}) {
-    const local = localSummary(connectedState(1), { name: "desk" });
+  async function start({
+    desk = {} as Settings,
+    harbor = {} as Settings | null,
+    name = "desk",
+  } = {}) {
+    const local = localSummary(connectedState(1), { name });
     const state = connectedState(1, "1", [], forgeId);
     const remote = sshSummary(forgeId, "harbor", undefined, { state });
     const machines = fakeMachines(harbor ? [local, remote] : [local]);
@@ -587,7 +591,7 @@ describe("Applies to, with two connections", () => {
     });
     await act(async () => {
       const directory = { epoch: "e", seq: 1, reset: true };
-      a.subscribed(1, { ...directory, entities: entities(1, "desk", { ...base, ...desk }) });
+      a.subscribed(1, { ...directory, entities: entities(1, name, { ...base, ...desk }) });
       if (harbor)
         b.subscribed(1, { ...directory, entities: entities(1, "harbor", { ...base, ...harbor }) });
     });
@@ -713,6 +717,14 @@ describe("Applies to, with two connections", () => {
     ]);
     await user.click(limit());
     expect([updates(a), updates(b)]).toEqual([[{ continueAfterLimit: true }], []]);
+  });
+
+  test("the line about several that are away begins with a capital letter", async () => {
+    const { a, lose } = await start({ name: "This computer" });
+    await lose();
+    act(() => a.setState({ state: "connecting", ...onLocal }));
+    await page("sessions", "Sessions");
+    expect(await screen.findByText(/^This computer and harbor are not connected/)).toBeTruthy();
   });
 
   test("a shared setting changes everywhere, but not where a connection has its own", async () => {
