@@ -76,6 +76,7 @@ internal fun Sheet(
     heading: Boolean = true,
     secure: Boolean = false,
     middle: Boolean = false,
+    under: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     CoverConversation()
@@ -153,6 +154,7 @@ internal fun Sheet(
                                     Modifier.padding(horizontal = 16.dp).semantics { heading() },
                                     style = MaterialTheme.typography.titleLarge,
                                 )
+                            under()
                         }
                         CompositionLocalProvider(LocalSheetWindow provides window) { content() }
                     }

@@ -98,7 +98,7 @@ describe("hidden characters", () => {
         search: 5,
         fetch: 3,
         other: 4,
-        edit: 1,
+        edit: 2,
       };
       expect([kind, marks(article)]).toEqual([kind, Array(counts[kind]).fill(name)]);
       expect(onLine).toBeGreaterThan(0);

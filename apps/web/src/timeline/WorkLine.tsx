@@ -37,6 +37,7 @@ export function WorkLine({
 }) {
   const waiting = useWaitingSteps();
   const now = live ? activityOf(steps, waiting) : null;
+  const told = workWords(steps, waiting);
   const words = now ? (
     <>
       <span className="min-w-0 truncate">
@@ -58,8 +59,20 @@ export function WorkLine({
   ) : live ? (
     <Working since={since} />
   ) : (
-    <span className="min-w-0 truncate">
-      <Revealed text={workWords(steps, waiting)} />
+    <span className="flex min-w-0">
+      {told.words && (
+        <span className="min-w-0 truncate">
+          <Revealed text={told.words} />
+        </span>
+      )}
+      {told.failed && (
+        <span className="shrink-0 whitespace-pre">
+          {told.words && " · "}
+          <span data-failed className="text-error">
+            {told.failed}
+          </span>
+        </span>
+      )}
     </span>
   );
   const line = "flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 text-small text-muted";

@@ -48,7 +48,7 @@ test("the steps between two texts are one row", () => {
 });
 
 describe("what the steps did", () => {
-  const words = (...items: TimelineItem[]) => workWords(stepsOf(...items));
+  const words = (...items: TimelineItem[]) => workWords(stepsOf(...items)).words;
 
   test("is said in the order it was first done", () => {
     expect(words(run("a"), run("b"), edit("a.ts"), edit("a.ts"))).toBe(
@@ -62,10 +62,19 @@ describe("what the steps did", () => {
     expect(words(thought("Hm"))).toBe("Thought");
   });
 
-  test("does not claim what failed or was refused", () => {
-    expect(words(edit("a.ts", "failed"), run("a", 2, "failed"))).toBe(
-      "1 step failed, ran a command",
-    );
+  test("counts what failed apart, and does not claim what failed or was refused", () => {
+    const told = (...items: TimelineItem[]) => workWords(stepsOf(...items));
+    expect(told(run("a"), run("b", 1), edit("a.ts"))).toEqual({
+      words: "Ran 2 commands, edited a file",
+      failed: "1 failed",
+    });
+    expect(told(edit("a.ts", "failed"), run("a", 2, "failed"))).toEqual({
+      words: "Ran a command",
+      failed: "2 failed",
+    });
+    expect(told(edit("a.ts", "failed"))).toEqual({ words: "", failed: "1 step failed" });
+    expect(told(edit("a.ts", "failed"), edit("b.ts", "failed")).failed).toBe("2 steps failed");
+    expect(told(run("a")).failed).toBe("");
     expect(words(run("a", null, "declined"), run("b", null, "cancelled"))).toBe(
       "1 step declined, 1 step cancelled",
     );
@@ -94,7 +103,7 @@ describe("a step that waits for an answer", () => {
   });
   const command = (text: string) => ({ kind: "command", command: text }) as const;
   const words = (request: TimelineItem, ...items: TimelineItem[]) =>
-    workWords(stepsOf(...items), waitingSteps([...items, request]));
+    workWords(stepsOf(...items), waitingSteps([...items, request])).words;
 
   test("says what the agent wants to do, after what was done", () => {
     expect(words(asks(command("npm test")), run("npm test", null, "running"))).toBe(
@@ -121,7 +130,7 @@ describe("a step that waits for an answer", () => {
     const waits = run("a", null, "running");
     const waiting = waitingSteps([waits, asks(command("a"))]);
     expect(activityOf(stepsOf(waits), waiting)).toBeNull();
-    expect(workWords(stepsOf(run("b", null, "running")))).toBe("Running b");
+    expect(workWords(stepsOf(run("b", null, "running"))).words).toBe("Running b");
   });
 });
 

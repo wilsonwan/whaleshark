@@ -104,23 +104,33 @@ function newest(calls: readonly ToolCall[], state: "running" | "waiting"): strin
   return [words.charAt(0).toLowerCase() + words.slice(1) + more];
 }
 
+export interface WorkWords {
+  /** Empty when nothing but failed steps can be told. */
+  words: string;
+  /** Such as "1 failed", or empty when nothing did. */
+  failed: string;
+}
+
 /**
   What the steps did, in the order they first did it, then what those in `waiting` want to do:
   "Ran 2 commands, wants to edit a.ts". What still runs is said only when there is nothing else.
+  A failed command counts among those that ran, and other failed steps only as failed.
 */
 export function workWords(
   steps: readonly StepRow[],
   waiting: ReadonlySet<string> = nothingWaits,
-): string {
+): WorkWords {
   const open = callsOf(steps).filter((call) => call.status === "running");
   const done = new Map<string, Set<string>>();
+  let failures = 0;
   const note = (what: string, name: string) =>
     done.set(what, (done.get(what) ?? new Set()).add(name));
   for (const call of callsOf(steps)) {
     const { tool, status, id } = call;
     if (status === "running") continue;
+    if (hasFailed(call)) failures++;
     if (endedWords[status]) note(status, id);
-    else if (status === "failed" && tool.kind !== "command") note("failed", id);
+    else if (status === "failed" && tool.kind !== "command") continue;
     else if (tool.kind === "edit") for (const { path } of tool.changes) note("edit", path);
     else if (tool.kind === "read") note("read", tool.path);
     else if (tool.kind === "other") {
@@ -155,9 +165,16 @@ export function workWords(
       "waiting",
     ),
   );
-  if (parts.length === 0) parts.push(...newest(open, "running"));
-  const words = parts.join(", ") || "thought";
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  if (parts.length === 0 && failures === 0) parts.push(...newest(open, "running"));
+  const words = parts.join(", ") || (failures ? "" : "thought");
+  return {
+    words: words.charAt(0).toUpperCase() + words.slice(1),
+    failed: !failures
+      ? ""
+      : words
+        ? `${count(failures)} failed`
+        : counted(failures, "1 step failed", "# steps failed"),
+  };
 }
 
 /** When a running step started, moved on by the time it waited for the person. */

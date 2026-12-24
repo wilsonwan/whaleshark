@@ -399,15 +399,16 @@ class ConversationRulesTest {
         )
         val failed = run(Tool.Search("q", null, null, none), ToolStatus.FAILED)
         assertEquals(
-            "Ran 2 commands, read a file, edited 3 files, 1 step failed",
+            "Ran 2 commands, read a file, edited 3 files, 1 failed",
             line(command, read, command, read, edit("f", "g", omitted = 1), failed),
         )
         assertEquals("1 step failed", line(failed))
-        assertEquals("Ran a command, 2 steps failed", line(failed, command, failed))
+        assertEquals("Ran a command, 2 failed", line(failed, command, failed))
         val refused = command.copy(status = ToolStatus.FAILED)
-        assertEquals("Ran a command, 1 step failed", line(command, refused))
+        assertEquals("Ran 2 commands, 1 failed", line(command, refused))
+        assertEquals("Ran a command, 1 failed", line(refused))
         val broken = run(Tool.Command("a", none, 1))
-        assertEquals("Ran a command, 1 step failed", line(command, broken))
+        assertEquals("Ran 2 commands, 1 failed", line(command, broken))
         val stopped = command.copy(status = ToolStatus.CANCELLED)
         val steps = stepsLine(rowsOf(command, stopped).single().steps)
         assertEquals("Ran a command, 1 step stopped", steps.name)
