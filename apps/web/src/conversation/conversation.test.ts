@@ -159,6 +159,30 @@ describe("a voice conversation", () => {
     expect(t.phase()).toBe("working");
   });
 
+  test("an answer that comes while the person talks waits, and is dropped once they said something", async () => {
+    for (const heard of ["Also check the docs", ""]) {
+      const t = setup({ running: true, heard: [heard] });
+      await settle();
+      await t.speak(joined(hush(600), voice(600)));
+      t.conversation.turnEnded({ answer: { text: "All green.", item: "a1" }, outcome: "done" });
+      expect(t.said).toEqual([]);
+      expect(t.phase()).toBe("listening");
+      await t.speak(joined(voice(600), hush(1200)));
+      expect(t.log).toEqual(heard ? [`send ${heard}`] : []);
+      expect(t.said.map((entry) => entry.text)).toEqual(heard ? [] : ["All green."]);
+      expect(t.phase()).toBe(heard ? "working" : "speaking");
+    }
+  });
+
+  test("an answer that waited for the person is read when they mute", async () => {
+    const t = setup({ running: true });
+    await settle();
+    await t.speak(joined(hush(600), voice(600)));
+    t.conversation.turnEnded({ answer: { text: "All green.", item: "a1" }, outcome: "done" });
+    t.conversation.mute();
+    expect(t.said.map((entry) => entry.text)).toEqual(["All green."]);
+  });
+
   test("speaking over the answer stops it and is the next message", async () => {
     const t = setup({ heard: ["First", "Wait, use the other branch"] });
     await settle();
