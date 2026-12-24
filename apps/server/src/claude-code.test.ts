@@ -20,10 +20,12 @@ import {
   claudeCodeAdapter,
   installedClaudeCode,
   interruptOptions,
+  firstLineMs,
   modelNotRestoredText,
   notInstalledText,
   readSignedIn,
   unreadableAttachmentText,
+  silentText,
 } from "./claude-code.ts";
 import { maxOpenMessages } from "./claude-code-mapping.ts";
 import * as itemSize from "./item-size.ts";
@@ -811,6 +813,23 @@ describe("models and effort", () => {
     expect(await run.session.setModel("default", "bogus")).toMatchObject({ outcome: "refused" });
     expect(run.events.slice(-2)).toEqual([
       { type: "turn-ended", outcome: "failed", error: modelNotRestoredText },
+      expect.objectContaining({ type: "exited" }),
+    ]);
+  });
+
+  test("Claude Code that never writes is ended, and its turn fails with a text that says why", async () => {
+    const clock = new TestClock();
+    const locate = () => standIn(standInVersion, "mute");
+    const run = await openSession("full-access", true, {
+      adapter: claudeCodeAdapter({ locate, clock }),
+    });
+    await run.session.startTurn("hello", []);
+    clock.advance(firstLineMs - 1);
+    expect(run.events).toEqual([]);
+    clock.advance(1);
+    await vi.waitFor(() => expect(ofType(run, "exited")).toHaveLength(1), wait);
+    expect(run.events).toEqual([
+      { type: "turn-ended", outcome: "failed", error: silentText },
       expect.objectContaining({ type: "exited" }),
     ]);
   });
