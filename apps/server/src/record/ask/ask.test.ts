@@ -83,7 +83,10 @@ test("lengths are told from single times and from counts of quick work", () => {
 
 test.each([
   [0.4, "under 1 ms"],
+  [120, "120 ms"],
+  [3200, "3.2 s"],
   [59_600, "1 min"],
+  [250_000, "4 min 10 s"],
   [2 * hour + 5 * 60_000, "2 h 5 min"],
   [2 * hour - 1000, "2 h"],
 ])("%d ms is told as %s", (ms, words) => expect(took(ms)).toBe(words));
