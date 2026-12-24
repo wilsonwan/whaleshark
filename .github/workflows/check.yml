@@ -515,7 +515,6 @@ jobs:
       - run: node scripts/android-ci.ts snapshot
         id: snapshot
         continue-on-error: true
-      - run: node scripts/android-ci.ts release
       - run: node scripts/android-release.ts check
       - run: node scripts/android-release.ts clean
         if: always()
