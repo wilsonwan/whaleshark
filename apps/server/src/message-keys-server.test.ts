@@ -1,0 +1,131 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "vite-plus/test";
+import {
+  addProject,
+  connect,
+  known,
+  refusal,
+  start,
+  startSession,
+  stop,
+  timeline,
+  useSessionServers,
+  waitForAgentItem,
+  waitForEmptyQueue,
+  waitForState,
+} from "./test-session-server.ts";
+import type { ProtocolClient } from "./test-support.ts";
+
+useSessionServers();
+
+type Delivery = "start" | "queue" | "steer";
+
+const send = (
+  client: ProtocolClient,
+  session: string,
+  text: string,
+  key?: string,
+  delivery?: Delivery,
+) => client.client.call("sessions.send", { session, text, key, delivery });
+
+async function users(client: ProtocolClient, session: string) {
+  return known(await timeline(client, session)).flatMap((item) =>
+    item.kind === "user" ? [{ id: item.id, text: item.text }] : [],
+  );
+}
+
+const queued = async (client: ProtocolClient, session: string) =>
+  (await client.client.call("sessions.queue", { session })).entries.map(({ id, kind }) => ({
+    id,
+    kind,
+  }));
+
+test("a message whose reply was lost is sent again with its key and is there once, also after a restart", async () => {
+  const server = await start();
+  const client = await connect();
+  const session = await startSession(client);
+  const key = randomUUID();
+  const lost = await connect();
+  await send(lost, session, "silent once", key);
+  lost.close();
+  await waitForState(client, session, "done");
+
+  expect(await send(client, session, "silent once", key)).toEqual({});
+  expect(await users(client, session)).toEqual([{ id: key, text: "silent once" }]);
+  await stop(server);
+
+  await start();
+  const later = await connect();
+  expect(await send(later, session, "silent once", key)).toEqual({});
+  expect(await users(later, session)).toEqual([{ id: key, text: "silent once" }]);
+  await send(later, session, "silent once", randomUUID());
+  expect(await users(later, session)).toHaveLength(2);
+});
+
+test("a message that waits keeps its key through a restart, its own turn and being removed", async () => {
+  const server = await start();
+  const client = await connect();
+  const session = await startSession(client);
+  const [first, removed] = [randomUUID(), randomUUID()];
+  await send(client, session, "slow");
+  for (let time = 0; time < 2; time++) {
+    await send(client, session, "silent first", first, "queue");
+    await send(client, session, "silent removed", removed, "queue");
+  }
+  const entry = { id: first, kind: "follow-up" };
+  expect(await queued(client, session)).toEqual([entry, { id: removed, kind: "follow-up" }]);
+  await client.client.call("sessions.unqueue", { session, entry: removed });
+  await send(client, session, "silent removed", removed, "queue");
+  expect(await queued(client, session)).toEqual([entry]);
+  await stop(server);
+
+  await start();
+  const later = await connect();
+  await send(later, session, "silent first", first);
+  expect(await queued(later, session)).toEqual([entry]);
+  await send(later, session, "silent now");
+  await waitForEmptyQueue(later, session);
+  await send(later, session, "silent first", first, "queue");
+  expect(await users(later, session)).toEqual([
+    expect.objectContaining({ text: "slow" }),
+    expect.objectContaining({ text: "silent now" }),
+    { id: first, text: "silent first" },
+  ]);
+});
+
+test("a message that steers is taken once", async () => {
+  await start("sessions", { WHALESHARK_FAKE_PACED: "1" });
+  const client = await connect();
+  const session = await startSession(client);
+  const key = randomUUID();
+  await send(client, session, "late-steer");
+  await waitForAgentItem(client, session);
+  for (let time = 0; time < 2; time++) await send(client, session, "use the helper", key, "steer");
+  await waitForState(client, session, "done");
+  await send(client, session, "use the helper", key, "steer");
+  expect(await users(client, session)).toEqual([
+    expect.objectContaining({ text: "late-steer" }),
+    { id: key, text: "use the helper" },
+  ]);
+});
+
+test("a message that was refused is taken when it comes again, and a key counts for its own session", async () => {
+  await start();
+  const client = await connect();
+  const project = await addProject(client);
+  const session = await startSession(client, "fake", project);
+  const other = await startSession(client, "fake", project);
+  const key = randomUUID();
+  await send(client, session, "slow");
+  expect(await refusal(send(client, session, "silent", key, "start"))).toMatchObject({
+    code: "session_busy",
+  });
+  await client.client.call("sessions.stop", { session });
+  await send(client, session, "silent", key);
+  await send(client, other, "silent", key);
+  expect((await users(client, session)).at(-1)).toEqual({ id: key, text: "silent" });
+  expect(await users(client, other)).toEqual([{ id: key, text: "silent" }]);
+  expect(await refusal(send(client, session, "silent", "not-a-uuid"))).toMatchObject({
+    code: "invalid_params",
+  });
+});

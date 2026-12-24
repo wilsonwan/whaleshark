@@ -138,6 +138,7 @@ describe("hello and ping", () => {
         "record",
         "diagnostics",
         "queue-edits",
+        "message-keys",
         "record-receiver",
         "guests",
         "guest-notices",
