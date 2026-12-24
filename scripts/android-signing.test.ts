@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   buildSignedApk,
   checkDebugBuilds,
@@ -450,9 +450,9 @@ test("a real signed build says that a download failed, but repeats none of Gradl
 });
 
 test.each([
-  { call: 0, summary: "The signed Android release build failed." },
-  { call: 1, summary: "Gradle did not reject incomplete signing settings as expected." },
-])("Gradle run $call of checkSigning shows why it failed", async ({ call, summary }) => {
+  { signed: true, summary: "The signed Android release build failed." },
+  { signed: false, summary: "Gradle did not reject incomplete signing settings as expected." },
+])("checkSigning shows why a build failed (signed: $signed)", async ({ signed, summary }) => {
   const check = (stderr: string) => {
     const fixture = signingCheckFixture();
     return checkSigning(
@@ -461,8 +461,11 @@ test.each([
         ...fixture.deps,
         runGradle: (command, args, options) => {
           const result = fixture.deps.runGradle(command, args, options);
-          return fixture.gradleCalls.length === call + 1 ? { status: 1, stderr } : result;
+          return fixture.gradleCalls.at(-1)!.hasKeystore === signed
+            ? { status: 1, stderr }
+            : result;
         },
+        retry: { pause: async () => {}, output: { write: () => true } },
       },
     );
   };
@@ -474,6 +477,26 @@ test.each([
       `The end of the output:\n${failedGradleDownload}\n\n${summary} A download failed. Run the job again.`,
     ),
   );
+});
+
+test("checkSigning builds again after a pause when a download failed", async () => {
+  const fixture = signingCheckFixture();
+  const pause = vi.fn(async () => {});
+  const failures = [failedGradleDownload, failedGradleDownload];
+  await checkSigning(
+    { RUNNER_TEMP: root },
+    {
+      ...fixture.deps,
+      runGradle: (command, args, options) => {
+        const stderr = failures.pop();
+        return stderr ? { status: 1, stderr } : fixture.deps.runGradle(command, args, options);
+      },
+      retry: { pause, output: { write: () => true }, random: () => 0.5 },
+    },
+  );
+  expect(pause.mock.calls).toEqual([[30_000], [60_000]]);
+  expect(fixture.gradleCalls).toHaveLength(2);
+  expect(fixture.verifiedCalls).toHaveLength(2);
 });
 
 test("checkSigning shows what keytool wrote to either stream", async () => {
