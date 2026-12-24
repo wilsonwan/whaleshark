@@ -16,7 +16,7 @@ import { Revealed } from "../ui/Revealed";
 import { plainText } from "../git";
 import { savePicture } from "./save";
 import type { PictureRef } from "./store";
-import { usePicture } from "./use-picture";
+import { paperOf, usePicture } from "./use-picture";
 
 export interface NamedPicture extends PictureRef {
   name: string;
@@ -76,7 +76,7 @@ function Stage({
         draggable={false}
         src={url}
         onClick={toggle}
-        style={zoom ? { width: zoom.width } : undefined}
+        style={{ ...paperOf(url), width: zoom?.width }}
         className={cx(
           "m-auto",
           zoom ? "max-w-none shrink-0 cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in",

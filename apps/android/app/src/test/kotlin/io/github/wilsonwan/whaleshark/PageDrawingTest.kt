@@ -7,6 +7,7 @@ import android.webkit.ConsoleMessage.MessageLevel
 import android.webkit.WebView
 import io.github.wilsonwan.whaleshark.connection.CannotDrawException
 import io.github.wilsonwan.whaleshark.protocol.*
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -253,5 +254,113 @@ class PageDrawingTest {
         pass(3500)
         assertEquals(2, PageCalls.loaded.size)
         for (check in checks) assertTrue(check.seen().end is VisualEnd.Drawn)
+    }
+
+    private fun svg(room: PictureRoom = PictureRoom(400, 300)) = scope.async {
+        drawing.draw("<svg/>".encodeToByteArray(), room)
+    }
+
+    private fun Deferred<DecodedPicture?>.drawn(): DecodedPicture? {
+        assertTrue(isCompleted)
+        return runBlocking { await() }
+    }
+
+    private fun say(text: String) =
+        shadowOf(view())
+            .webChromeClient
+            .onConsoleMessage(ConsoleMessage(text, "", 1, MessageLevel.LOG))
+
+    private fun gives(picture: ByteArray) {
+        PageCalls.answers["picture"] =
+            "\"data:image/png;base64,${Base64.getEncoder().encodeToString(picture)}\""
+    }
+
+    @Test
+    fun anSvgIsDrawnInItsOwnProcessByAPageWithoutANetwork() {
+        gives(testPng(400, 200))
+        val svg = svg()
+        pass(100)
+        assertTrue(view().settings.blockNetworkLoads)
+        assertFalse(view().isAttachedToWindow)
+        assertFalse(view().resources.configuration.isNightModeActive)
+        val response = view().request()!!
+        val html = response.data.readBytes().decodeToString()
+        assertFalse("<svg" in html)
+        assertTrue("image.src = \"data:image/svg+xml;base64,PHN2Zy8+\"" in html)
+        assertTrue("willReadFrequently: true" in html)
+        assertTrue("img-src data:;" in response.responseHeaders.values.first())
+        assertEquals(403, view().request("https://other.invalid")!!.statusCode)
+        say("size 200 100")
+        pass(100)
+        val drawn = svg.drawn()!!
+        assertEquals(200 to 100, drawn.size.width to drawn.size.height)
+        assertEquals(400 to 200, drawn.bitmap.width to drawn.bitmap.height)
+        assertTrue(shadowOf(view()).wasDestroyCalled())
+        assertFalse(drawing.busy)
+    }
+
+    @Test
+    fun anSvgNeverAsksForMorePixelsThanAnyOtherPictureTakes() {
+        val html = svgPage("<svg/>".encodeToByteArray(), fullRoom).decodeToString()
+        val (width, height) =
+            Regex("Math.min\\((\\d+) / width, (\\d+) / height\\)").find(html)!!.destructured
+        assertTrue(width.toLong() * height.toLong() in 7_900_000..MAX_DRAWN_PIXELS)
+    }
+
+    @Test
+    fun whatAPageGivesInPlaceOfAPictureIsNone() {
+        for (answer in listOf("null", "\"\"", "\"data:image/png;base64,AAAA\"", "\"%\"")) {
+            PageCalls.answers["picture"] = answer
+            val svg = svg()
+            pass(100)
+            say("size 200 100")
+            pass(100)
+            assertNull(answer, svg.drawn())
+        }
+    }
+
+    @Test
+    fun anSvgThatIsBrokenLosesItsProcessOrHasNoWebViewIsNone() {
+        val broken = svg()
+        pass(100)
+        say("size 0 0")
+        pass(600)
+        assertNull(broken.drawn())
+        val lost = svg()
+        pass(100)
+        shadowOf(view()).webViewClient.onRenderProcessGone(view(), null)
+        pass(1_100)
+        assertNull(lost.drawn())
+        provider("151.0")
+        val old = svg()
+        pass(1_100)
+        assertNull(old.drawn())
+    }
+
+    @Test
+    fun anSvgThatTakesTooLongIsEnded() {
+        PageCalls.hanging = true
+        val svg = svg()
+        pass(5_900)
+        assertFalse(svg.isCompleted)
+        pass(1_300)
+        assertNull(svg.drawn())
+        assertTrue(view().calls.ended)
+    }
+
+    @Test
+    fun anSvgWaitsWhileTheAppIsNotShownAndStartsAgain() {
+        val svg = svg()
+        pass(100)
+        visible.value = false
+        pass(100)
+        assertFalse(drawing.busy)
+        visible.value = true
+        gives(testPng(4, 2))
+        pass(100)
+        assertEquals(2, PageCalls.loaded.size)
+        say("size 200 100")
+        pass(600)
+        assertNotNull(svg.drawn())
     }
 }

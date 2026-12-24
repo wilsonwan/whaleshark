@@ -3,7 +3,7 @@ import { plainText } from "../git";
 import { cx } from "../ui/classes";
 import { useScrollRoot } from "../ui/keep-in-place";
 import type { PictureRef } from "./store";
-import { usePicture } from "./use-picture";
+import { paperOf, usePicture } from "./use-picture";
 
 /** Whether the element was within a screen of what is in view. */
 function useNear() {
@@ -66,6 +66,7 @@ export function PictureButton({
             draggable={false}
             src={read.url}
             onError={() => setBroken(true)}
+            style={paperOf(read.url)}
             className={classes.image}
           />
         </button>

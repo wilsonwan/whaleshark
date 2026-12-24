@@ -98,15 +98,36 @@ test("the picture files of an answer show and open, by the address the answer gi
   expect(shown.getByText("night.webp")).toBeTruthy();
 });
 
-test("a picture from the web, an SVG and a file outside are never read", async () => {
+test("a picture from the web and a file outside are never read", async () => {
   const { reply, readPicture } = await answer(
-    "![Web](https://example.org/a.png) ![Drawing](a.svg) ![Above](../a.png)",
+    "![Web](https://example.org/a.png) ![Above](../a.png)",
     async () => ok(url("x")),
   );
   expect(within(reply).getByRole("link", { name: "Web" })).toBeTruthy();
-  expect(reply.textContent).toContain("Drawing Above");
+  expect(reply.textContent).toContain("Above");
   expect(reply.querySelector("img")).toBeNull();
   expect(readPicture).not.toHaveBeenCalled();
+});
+
+test("an SVG is only ever an image of its data, on white", async () => {
+  const drawing = `data:image/svg+xml;base64,${btoa("<svg><script>steal()</script></svg>")}`;
+  const { reply, user } = await answer("![Mug](public/mug.svg)", async () => ok(drawing));
+  await user.click(await within(reply).findByRole("button", { name: "Open picture, Mug" }));
+  for (const place of [reply, viewer()!]) {
+    const image = place.querySelector("img")!;
+    expect(image.src).toBe(drawing);
+    expect(image.style.backgroundColor).toBe("white");
+    expect(place.querySelector("script, iframe, object, embed")).toBeNull();
+  }
+});
+
+test("an SVG that the browser cannot draw is its words", async () => {
+  const { reply } = await answer("See ![the mug](mug.svg) here", async () =>
+    ok("data:image/svg+xml;base64,AAAA"),
+  );
+  const button = await within(reply).findByRole("button", { name: "Open picture, the mug" });
+  fireEvent.error(button.querySelector("img")!);
+  expect(reply.textContent).toContain("See the mug here");
 });
 
 test("a picture of an answer that cannot be read is its words", async () => {

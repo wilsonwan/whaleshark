@@ -53,6 +53,9 @@ internal class MachineSessions(
     /** Whether a visual is drawn out of sight, in the process that draws the shown ones too. */
     var drawing: () -> Boolean = { false }
 
+    /** Draws an SVG for a room, or gives null when it cannot be drawn. */
+    var drawSvg: suspend (ByteArray, PictureRoom) -> DecodedPicture? = { _, _ -> null }
+
     var uploads by mutableIntStateOf(0)
 
     /**

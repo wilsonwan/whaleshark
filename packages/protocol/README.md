@@ -2456,9 +2456,9 @@ With the `audio-attachments` feature in use, a client can send a recording as it
 
 A server that announces `image-read` gives the bytes of a picture that a session holds, for a client that shows it. Without the flag a client shows the picture's name.
 
-| Method        | Params                                                                                                       | Result                                                                                                                                                                                                                                |
-| ------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `images.read` | `source`: what holds the picture. `after`, optional: the `version` and `offset` of the page before this one. | `mediaType`: `image/png`, `image/jpeg`, `image/gif` or `image/webp`. `version`. `size`: the whole picture in bytes. `data`: the page in base64, at most 262,144 bytes before the encoding. `next`: the next page's offset, or `null`. |
+| Method        | Params                                                                                                                                                                           | Result                                                                                                                                                                                                                                                                                       |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `images.read` | `source`: what holds the picture. `after`, optional: the `version` and `offset` of the page before this one. `svg`, optional: `true` from a client that can show an SVG drawing. | `mediaType`: `image/png`, `image/jpeg`, `image/gif` or `image/webp`, or `image/svg+xml` for a client that asked with `svg`. `version`. `size`: the whole picture in bytes. `data`: the page in base64, at most 262,144 bytes before the encoding. `next`: the next page's offset, or `null`. |
 
 `source` names the session and what in it holds the picture. The server checks it again for every page:
 
@@ -2470,7 +2470,9 @@ A server that announces `image-read` gives the bytes of a picture that a session
 | `change` | `session`, `path`, `side`, `end` | Git reports the file as different on that `side`, as in `git.diff`. `end` is `before` or `after`.                                                                   |
 
 - A file is read under the rules of [Files](#files): only inside the session's working folder or its repository, never in a `.git` folder, and a link that leads outside is `outside_folder`.
-- The type comes from the first bytes, never from the name. Anything else, an SVG included, is `invalid_params`.
+- The type comes from what is in the file, never from the name. Anything else is `invalid_params`.
+- An SVG drawing is given only for a `reply`, and only with `svg` `true`. An older server ignores that field and answers `invalid_params`, as it does for any other text. A drawing is at most 1 MiB, else `too_large`. It is `invalid_params` when it is not whole, valid XML in UTF-8, when it declares entities, when it holds data other than pictures and fonts, or when it has too much to draw, counting what it refers to each time it is drawn. One that does not state its size comes with a size written into it, so every client draws it alike.
+- A drawing can still hold scripts and addresses. A client gives it only to an image element, or to something else that runs no script and loads nothing, and never puts it into a page.
 - A picture over 10 MiB is `too_large`. A client asks for one page after the other, so other messages get through between two pages.
 - When the picture is no longer the one of `after`, or of `version`, the call fails with `changed`, and the client starts again. What the session does not hold is `not_found`.
 - The server does not decode a picture. A client limits the pixels it decodes itself.

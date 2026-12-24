@@ -18,7 +18,7 @@ private const val LONGEST_NAME = 80
 internal fun pictureFileName(name: String, type: String): String {
     val ending = type.substringAfter('/').replace("jpeg", "jpg")
     val last = name.replace('\\', '/').substringAfterLast('/')
-    val stem = if (isPictureName(last)) last.substringBeforeLast('.') else last
+    val stem = if (isPictureName(last) || isSvgName(last)) last.substringBeforeLast('.') else last
     val safe =
         revealHidden(stem)
             .text

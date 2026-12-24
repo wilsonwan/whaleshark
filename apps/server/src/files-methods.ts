@@ -127,7 +127,7 @@ export class Files {
     session: string,
     pathIn: (root: string) => string,
     after: ImageStart | undefined,
-    root?: string,
+    { root, drawings }: { root?: string; drawings?: boolean } = {},
   ): Promise<ImagePage> {
     return this.#call(
       "images.read",
@@ -138,7 +138,7 @@ export class Files {
         unloggedCode: errorCode.notFound,
         root,
       },
-      (call) => readImageFile(call, pathIn(call.root.toString()), after),
+      (call) => readImageFile(call, pathIn(call.root.toString()), after, drawings),
     );
   }
 

@@ -96,7 +96,7 @@ private fun PictureBar(
     fun CoroutineScope.with(work: suspend (PictureFile) -> String?) = launch {
         busy = true
         problem =
-            when (val read = store.read(picture)) {
+            when (val read = store.export(picture)) {
                 is PictureRead.Failed -> read.words
                 is PictureRead.Ready -> work(read.file)
             }

@@ -356,7 +356,7 @@ internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
             if (visual.asked != null) continue
             val asked = machine.clock.markNow()
             visual.asked = asked
-            visual.frame?.ask { if (visual.asked === asked) visual.asked = null }
+            visual.frame?.ask("0") { _ -> if (visual.asked === asked) visual.asked = null }
         }
     }
 

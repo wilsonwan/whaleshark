@@ -9,6 +9,7 @@ test("the address of a picture file on the computer gives its path", () => {
     ["/home/mia/map.jpg", "/home/mia/map.jpg"],
     ["file:///home/mia/map.jpeg", "/home/mia/map.jpeg"],
     ["file:///C:/work/map.gif", "C:/work/map.gif"],
+    ["out/map.svg", "out/map.svg"],
     ["100%.png", "100%.png"],
     ["%FF.png", "%FF.png"],
   ])
@@ -25,7 +26,6 @@ test("every other address gives none", () => {
     "../map.png",
     "out/%2E%2E/map.png",
     "out/%00map.png",
-    "drawing.svg",
     "notes.txt",
     ".png",
     "",

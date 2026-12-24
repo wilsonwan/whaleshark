@@ -1131,7 +1131,7 @@ class FakeMachine(
                 val next = minOf(image.size, offset + imagePage)
                 return ok(
                     buildJsonObject {
-                        put("mediaType", "image/png")
+                        put("mediaType", if (key.endsWith(".svg")) "image/svg+xml" else "image/png")
                         put("version", "v${image.contentHashCode()}")
                         put("size", image.size)
                         put(

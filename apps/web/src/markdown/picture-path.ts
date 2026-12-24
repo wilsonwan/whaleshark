@@ -1,4 +1,4 @@
-const pictureName = /[^/]\.(?:png|jpe?g|gif|webp)$/i;
+const pictureName = /[^/]\.(?:png|jpe?g|gif|webp|svg)$/i;
 
 function unescaped(address: string) {
   return address.replaceAll(/(?:%[0-9a-f]{2})+/gi, (run) => {

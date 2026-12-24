@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { connectionId } from "../files";
 import { useConnection, useSource } from "../sessions";
 import { type PictureRef, picturesOf } from "./store";
@@ -7,6 +7,12 @@ export type PictureState =
   | { state: "waiting" }
   | { state: "shown"; url: string }
   | { state: "missing"; message: string; retry: () => void };
+
+/** A drawing has no ground of its own. It is made for the white page of a browser. */
+export const paperOf = (url: string): CSSProperties | undefined =>
+  url.startsWith("data:image/svg+xml;")
+    ? { backgroundColor: "white", colorScheme: "light" }
+    : undefined;
 
 const waiting: PictureState = { state: "waiting" };
 

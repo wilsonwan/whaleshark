@@ -410,7 +410,8 @@ class SessionActions(
         offset: Int = 0,
     ) =
         withContext(dispatcher) {
-            client.call(readImage(source, version, offset), writeOn = connection)
+            val call = readImage(source, version, offset, svg = source is ImageSource.Reply)
+            client.call(call, writeOn = connection)
         }
 
     suspend fun projectRemoval(connection: Connected, project: String) =

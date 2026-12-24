@@ -20,7 +20,7 @@ internal val fullRoom = PictureRoom(4096, 4096)
  */
 private const val MAX_JPEG_PIXELS = 128_000_000L
 private const val MAX_OTHER_PIXELS = 40_000_000L
-private const val MAX_DRAWN_PIXELS = 8_000_000L
+internal const val MAX_DRAWN_PIXELS = 8_000_000L
 
 /** By how much a picture of [size] is made smaller for [room], as a whole number. */
 internal fun sampleFor(size: IntSize, room: PictureRoom): Int {
