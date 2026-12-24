@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 import * as paths from "../git/paths";
-import { automationLines, display, lines } from "./display";
+import { automationLines, display, guestLines, lines } from "./display";
 import { notificationChoices } from "./settings";
 
 const defaults = notificationChoices();
@@ -95,4 +95,21 @@ test("a failed automation run is shown unless switched off, and not on first con
     title: "Nightly",
     body: "Automation failed · Test machine",
   });
+});
+
+test("a notice about guests says who can see what, as plain text", () => {
+  const notice = {
+    id: "n",
+    guest: "g",
+    cause: "guest-link",
+    title: "A guest link was made for <b>Kim</b>",
+    text: "For a day, for “Kite”",
+    request: null,
+    at: 0,
+  };
+  expect(guestLines(notice, "Test machine")).toEqual({
+    title: "A guest link was made for <b>Kim</b>",
+    body: "For a day, for “Kite” · Test machine",
+  });
+  expect(guestLines({ ...notice, text: undefined }, undefined).body).toBe("");
 });

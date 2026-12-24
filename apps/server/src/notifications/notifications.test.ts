@@ -36,7 +36,7 @@ function setup(send?: (notification: Notification) => void) {
   const clock = new TestClock();
   const sent: Notification[] = [];
   const logs: string[] = [];
-  const snapshot = observeNotifications(
+  const observed = observeNotifications(
     directory,
     clock,
     {
@@ -47,6 +47,8 @@ function setup(send?: (notification: Notification) => void) {
     },
     (line) => logs.push(line),
   );
+  const snapshot = (automations = false) =>
+    observed.snapshot(({ schedule }) => automations || schedule === undefined);
   return { directory, clock, sent, logs, snapshot, put: directory.put.bind(directory) };
 }
 

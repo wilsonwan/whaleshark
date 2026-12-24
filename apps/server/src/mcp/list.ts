@@ -88,6 +88,13 @@ export class McpList {
     );
   }
 
+  /** Every secret value of every server that can be read. */
+  allSecrets(): string[] {
+    return [...this.#servers.values()].flatMap(({ id, transport }) =>
+      this.#secrets.all(id, transport),
+    );
+  }
+
   hasShortCredential(id: string) {
     const { transport } = this.#get(id);
     return this.#secrets.hasShortCredential(id, transport);

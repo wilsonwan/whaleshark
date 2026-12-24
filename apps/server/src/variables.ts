@@ -189,6 +189,13 @@ export class Variables {
     }
   }
 
+  /** Every secret value of every owner that can be read. */
+  allSecrets(): string[] {
+    return [...this.#owners.all()].flatMap(([owner, rows]) =>
+      rows.filter(isSecret).flatMap((row) => this.#secrets.value(owner, kind, row.name) ?? []),
+    );
+  }
+
   /** Throws `MissingSecretError` when a listed secret has no readable value. */
   values(owner: string): AgentVariableValues {
     const env: Record<string, string> = {};

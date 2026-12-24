@@ -21,6 +21,7 @@ export * from "./forge.ts";
 export * from "./frame.ts";
 export * from "./git.ts";
 export * from "./github-repositories.ts";
+export * from "./guests.ts";
 export * from "./hub.ts";
 export * from "./key-shapes.ts";
 export * from "./mcp.ts";

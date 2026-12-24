@@ -60,6 +60,8 @@ describe("the dictation methods", () => {
         "diagnostics",
         "queue-edits",
         "record-receiver",
+        "guests",
+        "guest-notices",
       ],
     });
   });

@@ -52,6 +52,7 @@ class ProtocolSessionTest {
                     "portForwardStreams",
                     "schedule-checks",
                     "automation-notifications",
+                    "guest-notices",
                     "agent-fields",
                     "github-sign-in",
                     "github-tool",

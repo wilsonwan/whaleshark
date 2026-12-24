@@ -393,6 +393,36 @@ describe("the checks", () => {
     expect(ended.body).toBe(unauthorizedBody);
   });
 
+  test("an agent finds no tool for guest links, and none of its calls makes one", async () => {
+    const { url, port } = await startWithSink();
+    const client = await connect();
+    const { token, session } = await startWithToolsMessage(client);
+    const { client: mcp, sessionId } = await mcpClient(url, token);
+    const { tools } = await mcp.listTools();
+    const found = await mcp.callTool({
+      name: "find_tools",
+      arguments: { query: "guest link share" },
+    });
+    expect(JSON.stringify([tools, found])).not.toMatch(/guest/i);
+    const params = { session, name: "Kim", scope: "all" };
+    for (const name of ["guests.make", "guests_make", "guests.switch", "make_guest_link"])
+      await expect(mcp.callTool({ name, arguments: params })).rejects.toThrow("Unknown tool");
+    const direct = await send(port, {
+      headers: { ...json(token), "mcp-session-id": sessionId },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "guests.make", params }),
+    });
+    expect(direct.body).toContain('"code":-32601');
+    const written = await mcp.callTool({
+      name: "settings_read",
+      arguments: { names: ["guests"] },
+    });
+    expect(written.isError).toBe(true);
+    expect(await client.client.call("guests.subscribe", {})).toMatchObject({
+      on: false,
+      links: [],
+    });
+  });
+
   test("a settings call with a prototype key fails as a whole over HTTP", async () => {
     const { port } = await startWithSink();
     const client = await connect();

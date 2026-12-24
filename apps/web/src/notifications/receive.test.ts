@@ -299,3 +299,25 @@ test("an automation's notification needs no session, and its standing one is not
     "next",
   ]);
 });
+
+test("each notice about guests is passed on, with no session of its own", async () => {
+  const { fake, receive } = await start();
+  await directory(fake);
+  const guest = (id: string, about: string): Notification => ({
+    id,
+    guest: about,
+    cause: "guest-link",
+    title: "A guest link was made for Kim",
+    request: null,
+    at: 1,
+  });
+  list(fake, [guest("one", "a"), guest("two", "b")]);
+  await settle();
+  sent(fake, guest("two", "b"));
+  sent(fake, guest("three", "c"));
+  expect(receive.mock.calls.map(([notification]) => (notification as Notification).id)).toEqual([
+    "one",
+    "two",
+    "three",
+  ]);
+});

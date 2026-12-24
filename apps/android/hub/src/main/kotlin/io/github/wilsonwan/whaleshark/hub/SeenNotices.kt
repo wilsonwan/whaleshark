@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.hub
 
+import io.github.wilsonwan.whaleshark.protocol.NoticeAbout
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
 import io.github.wilsonwan.whaleshark.saved.SettingsStorage
 import kotlinx.serialization.SerializationException
@@ -14,6 +15,14 @@ private const val MAX_COMPUTERS = 64
 
 /** As many as the hub keeps of one computer. */
 private const val MAX_SUBJECTS = 100
+
+/** How each is stored. The first two are what older versions of the app wrote. */
+private val names =
+    mapOf(
+        NoticeAbout.SESSION to "false",
+        NoticeAbout.AUTOMATION to "true",
+        NoticeAbout.GUEST to "guest",
+    )
 
 /** The last notices about each session and automation that this phone had, by any way. */
 class SeenNotices internal constructor(private val storage: SettingsStorage) {
@@ -60,7 +69,7 @@ class SeenNotices internal constructor(private val storage: SettingsStorage) {
                     JsonArray(
                         listOf(
                             JsonPrimitive(subject.id),
-                            JsonPrimitive(subject.automation),
+                            JsonPrimitive(names.getValue(subject.about)),
                             JsonPrimitive(seen.last),
                             JsonPrimitive(seen.before.orEmpty()),
                         )
@@ -72,14 +81,17 @@ class SeenNotices internal constructor(private val storage: SettingsStorage) {
     private fun read(text: String): LinkedHashMap<NoticeSubject, Seen>? =
         try {
             Json.parseToJsonElement(text).jsonArray.associateTo(linkedMapOf()) { row ->
-                val (id, automation, last, before) = row.jsonArray.map { it.jsonPrimitive.content }
-                NoticeSubject(id, automation.toBoolean()) to Seen(last, before.ifEmpty { null })
+                val (id, name, last, before) = row.jsonArray.map { it.jsonPrimitive.content }
+                NoticeSubject(id, names.entries.first { it.value == name }.key) to
+                    Seen(last, before.ifEmpty { null })
             }
         } catch (_: SerializationException) {
             null
         } catch (_: IllegalArgumentException) {
             null
         } catch (_: IndexOutOfBoundsException) {
+            null
+        } catch (_: NoSuchElementException) {
             null
         }
 }

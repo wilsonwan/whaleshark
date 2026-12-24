@@ -4,7 +4,7 @@ import { Directory } from "../directory.ts";
 import { TestClock } from "../test-sessions.ts";
 import { notificationHandlers } from "./handlers.ts";
 
-type Subscribe = ReturnType<typeof notificationHandlers>["notifications.subscribe"];
+type Subscribe = ReturnType<typeof notificationHandlers>["handlers"]["notifications.subscribe"];
 
 const id = "a".repeat(22);
 const schedule = (outcome: string, at: number) =>
@@ -27,7 +27,7 @@ function subscriber(subscribe: Subscribe, features: string[]) {
 
 test("only a client that announced automation notifications gets them", () => {
   const directory = new Directory("epoch");
-  const subscribe = notificationHandlers(directory, new TestClock(), () => undefined)[
+  const subscribe = notificationHandlers(directory, new TestClock(), () => undefined).handlers[
     "notifications.subscribe"
   ];
   directory.put(schedule("starting", 1) as never);

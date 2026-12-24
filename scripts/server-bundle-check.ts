@@ -1,3 +1,4 @@
+import { checkGuestProgram } from "./guest-program-check.ts";
 import { checkPiExtension } from "./pi-extension-check.ts";
 import { fork, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import {
@@ -555,6 +556,8 @@ export async function checkServerBundle(options: {
 
     await checkPiExtension(join(copy, "lib/pi-extension.js"), root, node);
     log("ok: the Pi extension registers the supplied server");
+
+    log(`ok: ${await checkGuestProgram(copy, env, root)}`);
 
     const engine = observe(
       fork(builtEngineProgram(copy), ["real"], {

@@ -31,9 +31,11 @@ import { serverPlatforms, type ServerPlatform } from "../apps/server/src/bundle/
 import { buildIdPattern, parseVersion } from "../apps/server/src/bundle/version.ts";
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
 import { readPrices } from "../apps/server/src/usage/prices.ts";
+import { buildProgram } from "../apps/server/src/guests/files.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
 import {
   bundleProblem,
+  guestFolderName,
   libraryFileName,
   maxBundleBytes,
   noticesFileName,
@@ -323,6 +325,13 @@ export async function buildLib(
   return files.flatMap((file) => file.moduleIds ?? []);
 }
 
+/** The program for guests is not part of `lib`, so that it holds no code of the server. */
+export function writeGuestProgram(source: string, into: string): void {
+  mkdirSync(into, { mode: folderMode });
+  for (const [name, text] of buildProgram(source))
+    writeFileSync(join(into, name), text, { mode: fileMode });
+}
+
 function copyPackage(source: string, destination: string, skip: readonly string[]): void {
   const copy = (relative: string) => {
     for (const entry of readdirSync(join(source, relative), { withFileTypes: true })) {
@@ -471,6 +480,10 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
       join(partial, noticesFileName),
       noticesText(ownLicence(options.checkout), entries),
       { mode: fileMode },
+    );
+    writeGuestProgram(
+      join(options.checkout, "apps", "server", "src", "guests"),
+      join(partial, guestFolderName),
     );
     log("Copying the native packages");
     copyKeptPackages(

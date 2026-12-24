@@ -380,6 +380,16 @@ test("a computer that is the hub itself keeps its own notices without SSH", asyn
   expect(kiln.state().link).toBeUndefined();
 });
 
+test("another computer has nothing to say of the guests of the hub", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  const phone = client(kiln.hub);
+  phone.call("hub.follow", {});
+  const { session: _session, ...about } = notice(1);
+  const claimed = { ...about, guest: "a", cause: "guest-link", request: null, title: "Made" };
+  phone.call("hub.take", { member: lines[0], notices: [claimed, notice(2)] });
+  expect(phone.notices()).toEqual([{ seq: 1, computer: lampId, notice: notice(2) }]);
+});
+
 test("the sender is the line, whatever a notice says", async () => {
   const { kiln, lines } = await hubWith(lampId, thirdId);
   const phone = client(kiln.hub);

@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { parseManifest, readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
+import { programFiles } from "../apps/server/src/guests/files.ts";
 import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
@@ -537,6 +538,7 @@ describe("building the whole bundle", () => {
       "NODE-LICENSE",
       "NOTICES.txt",
       "bundle.json",
+      "guest",
       "lib",
       "libatomic.so.1",
       "node",
@@ -544,6 +546,7 @@ describe("building the whole bundle", () => {
       "package.json",
       "whaleshark",
     ]);
+    expect(readdirSync(join(outDir, "guest")).sort()).toEqual(Object.keys(programFiles).sort());
     expect(packed).toEqual([
       { bundleDir: outDir, version: result.version, arch: "x64", mtime: expect.any(Number) },
     ]);

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import type { BundleManifest } from "../apps/server/src/bundle/manifest.ts";
+import { programFiles } from "../apps/server/src/guests/files.ts";
 import { encodeMessage, preamble, protocolMajor } from "../packages/protocol/src/index.ts";
 import { keptPackages } from "../apps/server/src/bundle/native.ts";
 import { licenceText } from "./licences/entries.ts";
@@ -75,6 +76,7 @@ async function standInBundle(
     "NODE-LICENSE": licenceText("node.txt"),
     "NOTICES.txt": notices,
     "package.json": "{}",
+    ...Object.fromEntries(Object.keys(programFiles).map((name) => [`guest/${name}`, name])),
     "lib/main.js": "export {};",
     "lib/engine-program.js": "export {};",
     ...extra,

@@ -331,6 +331,8 @@ export interface SessionsOptions {
   pages: PageStorage;
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
+  /** How guests may watch a session now, or undefined when none may. */
+  shared?: (id: string) => { links: number; watching: number } | undefined;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -4844,7 +4846,22 @@ export class Sessions implements ToolSessions {
       line,
     );
     if (live.turn && live.turn.askedAt === undefined) data.workingSince = live.turn.workingSince;
+    const shared = this.#options.shared?.(live.record.id);
+    if (shared) data.shared = shared;
     return data;
+  }
+
+  /** Tells the apps how guests may watch a session now, as the option `shared` says. */
+  sharedChanged(id: string): void {
+    const live = this.#find(id);
+    if (live) this.#put(live);
+  }
+
+  /** The text without every secret that was given to an agent of any open session. */
+  hideGiven(text: string, options?: ScrubOptions): string {
+    for (const sessions of [this.#sessions, this.#heldArchived])
+      for (const { secrets } of sessions.values()) text = secrets.scrub(text, options);
+    return text;
   }
 
   #latestLine(live: Live): SessionLine | null {

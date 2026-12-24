@@ -1,6 +1,7 @@
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
+import { guestNoticesFeature, guestsFeature } from "./guests.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
@@ -49,6 +50,8 @@ export const supportedFeatures: readonly string[] = [
   recordFeature,
   diagnosticsFeature,
   recordReceiverFeature,
+  guestsFeature,
+  guestNoticesFeature,
 ];
 
 /**
@@ -99,6 +102,9 @@ export const androidAppName = "whaleshark-android";
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `record-receiver`: it can send its record to a receiver of the person, with the methods
  * `record.receiver`, `record.setReceiver`, `record.removeReceiver` and `record.testReceiver`.
+ * `guests`: as the hub it lets a guest watch one session in a browser, with the `guests.*` methods.
+ * `guest-notices`: it also notifies when a link was made or links were switched on, with a
+ * notification that names neither a session nor an automation.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -136,6 +142,8 @@ export const serverFeatures: readonly string[] = [
   diagnosticsFeature,
   queueEditsFeature,
   recordReceiverFeature,
+  guestsFeature,
+  guestNoticesFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

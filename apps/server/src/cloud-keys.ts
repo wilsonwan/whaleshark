@@ -1,4 +1,9 @@
-import { errorCode, type KeySharing } from "@whaleshark/protocol";
+import {
+  cloudProviders,
+  errorCode,
+  readAloudServices,
+  type KeySharing,
+} from "@whaleshark/protocol";
 import { join } from "node:path";
 import { CloudAccess, type Service } from "./dictation/cloud-access.ts";
 import { providers } from "./dictation/cloud-providers.ts";
@@ -81,6 +86,13 @@ export class FeatureKeys {
 export interface CloudKeys {
   dictation: FeatureKeys;
   readAloud: FeatureKeys;
+}
+
+/** Every key of either feature. */
+export function allKeys({ dictation, readAloud }: CloudKeys): string[] {
+  return [...cloudProviders, ...readAloudServices]
+    .flatMap((service) => [dictation.access.readKey(service), readAloud.access.readKey(service)])
+    .filter((key) => key !== undefined);
 }
 
 export function openCloudKeys(dataDir: string, log: (line: string) => void): CloudKeys {

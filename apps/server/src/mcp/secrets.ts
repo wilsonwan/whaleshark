@@ -183,6 +183,16 @@ export class Secrets {
     });
   }
 
+  /** The values and tokens that can be read, also when others cannot. */
+  all(id: string, transport: Transport): string[] {
+    const { kind, names } = credentials(transport);
+    const current = this.current(id, transport);
+    const found = names.map((name) => this.#read(id, kind, name));
+    return [...found, current?.access, current?.refreshToken].filter(
+      (value) => value !== undefined,
+    );
+  }
+
   values(id: string, transport: Transport) {
     const { kind, names } = credentials(transport);
     const entries: [string, string][] = [];

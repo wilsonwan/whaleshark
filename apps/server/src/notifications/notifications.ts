@@ -16,10 +16,12 @@ export interface NotificationSender {
 
 const sessionKey = (id: string) => "session " + id;
 const scheduleKey = (id: string) => "schedule " + id;
+/** A notification about guests stands for so long, as nothing that happens later ends it. */
+const guestStandsMs = 24 * 60 * 60_000;
 
 /**
   Watches the directory for changes that make or end a notification. The snapshot it returns holds
-  the notifications still standing, those about automations only when `automations` is true.
+  the notifications still standing that `reads` takes, and `guest` makes one about guests.
 */
 export function observeNotifications(
   directory: Directory,
@@ -78,10 +80,20 @@ export function observeNotifications(
     },
   });
 
-  return (automations = false) => ({
-    epoch: directory.epoch,
-    notifications: [...standing.values()].filter(
-      (notification) => automations || notification.schedule === undefined,
-    ),
-  });
+  return {
+    snapshot(reads: (notification: Notification) => boolean) {
+      const oldest = clock.now() - guestStandsMs;
+      for (const [key, { guest, at }] of standing)
+        if (guest !== undefined && at < oldest) standing.delete(key);
+      return { epoch: directory.epoch, notifications: [...standing.values()].filter(reads) };
+    },
+    guest(notice: Pick<Notification, "guest" | "cause" | "title" | "text">) {
+      make(
+        `guest ${notice.guest}`,
+        "guests",
+        { id: randomUUID(), ...notice, request: null, at: clock.now() },
+        "none",
+      );
+    },
+  };
 }

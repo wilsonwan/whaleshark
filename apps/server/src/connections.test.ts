@@ -372,7 +372,8 @@ describe("the pool's total", () => {
 
   test("an event sent to many connections is held once, and goes when the last has sent it", async () => {
     const { pool, directory, logs, connect } = setupPool(128 * 1024);
-    const sockets = await Promise.all(Array.from({ length: 200 }, () => connect()));
+    const sockets: PoolSocket[] = [];
+    while (sockets.length < 200) sockets.push(await connect());
     let id = 1;
     const cursor = { epoch: directory.epoch, seq: directory.seq };
     for (const socket of sockets)

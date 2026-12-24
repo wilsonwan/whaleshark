@@ -34,6 +34,8 @@ describe("compatibility", () => {
       "record",
       "diagnostics",
       "record-receiver",
+      "guests",
+      "guest-notices",
     ]);
   });
 
@@ -64,6 +66,8 @@ describe("compatibility", () => {
       "record",
       "diagnostics",
       "record-receiver",
+      "guests",
+      "guest-notices",
     ]);
   });
 
@@ -113,6 +117,8 @@ describe("compatibility", () => {
       "diagnostics",
       "queue-edits",
       "record-receiver",
+      "guests",
+      "guest-notices",
     ]);
   });
 

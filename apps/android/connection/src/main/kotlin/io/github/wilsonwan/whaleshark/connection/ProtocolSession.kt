@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
+import io.github.wilsonwan.whaleshark.protocol.GUEST_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubMcp
@@ -104,6 +105,7 @@ internal class ProtocolSession(
             PORT_STREAMS,
             SCHEDULES,
             AUTOMATION_NOTICES,
+            GUEST_NOTICES,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

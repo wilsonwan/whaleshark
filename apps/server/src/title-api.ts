@@ -132,6 +132,10 @@ export class TitleService {
     return { keySet, canWriteTitles: !!saved && (saved.kind === "openai" || keySet) };
   }
 
+  get key(): string | undefined {
+    return this.#access.readKey("title-api");
+  }
+
   setKey(params: ParsedParams<"titleApi.setKey">) {
     if (!matches(this.#saved(), params))
       throw new MethodError(

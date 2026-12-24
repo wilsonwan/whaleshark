@@ -34,7 +34,7 @@ import type { Directory } from "./directory.ts";
 import { Favorites } from "./favorites.ts";
 import { createReadAloudHandlers, type ReadAloudHandlerOptions } from "./read-aloud/handlers.ts";
 import { Files } from "./files-methods.ts";
-import { openCloudKeys } from "./cloud-keys.ts";
+import { allKeys, openCloudKeys } from "./cloud-keys.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { createProject } from "./new-folder.ts";
@@ -57,6 +57,10 @@ import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
+import { Guests } from "./guests/index.ts";
+import { foldersOf } from "./guests/folders.ts";
+import { Hider } from "./guests/hide.ts";
+import { unitLauncher, type Launcher } from "./guests/launch.ts";
 import { Hub } from "./hub/index.ts";
 import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
@@ -213,6 +217,8 @@ export interface HandlerOptions {
   sleepBlock?: (clock: SessionClock) => SleepBlock;
   /** Where phones are let in. Without it the server lets none in, and touches no SSH file. */
   phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user">;
+  /** How the program that serves guests is started. Under the service manager when absent. */
+  guestLauncher?: Launcher;
 }
 
 export function createProjectHandlers(
@@ -539,6 +545,7 @@ function serverHandlers(
       readPage: (id, path, signal) => files.readPage(id, path, signal),
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
+    shared: (id) => guests?.shared(id),
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -554,6 +561,7 @@ function serverHandlers(
       ...(options.presenceFiles ? { files: options.presenceFiles } : {}),
     }),
   });
+  let guests: Guests | undefined;
   const browser = new BrowserShares(sessions, sessionClock);
   const visuals = new VisualChecks(sessionClock);
   const forwards = new PortForwards({
@@ -932,9 +940,42 @@ function serverHandlers(
     { ...parts, keys: keys.readAloud },
     { clock: sessionClock, ...options.readAloud },
   );
+  const guestLinks = new Guests({
+    db: parts.db,
+    directory: parts.directory,
+    sessions,
+    around: (session) => ({
+      folders: foldersOf(parts.db, projects, session),
+      home: parts.home,
+    }),
+    hider: new Hider({
+      clock: sessionClock,
+      known: () => [
+        ...variables.allSecrets(),
+        ...projectVariables.allSecrets(),
+        ...mcp.list.allSecrets(),
+        ...allKeys(keys),
+        ...(titleApi.key ? [titleApi.key] : []),
+      ],
+      given: (text, options) => sessions.hideGiven(text, options),
+      isToken: (text) => parts.tools.containsToken(text),
+    }),
+    launcher:
+      options.guestLauncher ??
+      unitLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
+    clock: sessionClock,
+    home: parts.home,
+    log: parts.log,
+    isHub: () => hub.isHub,
+    notify: (notice) => notifications.guest(notice),
+  });
+  guests = guestLinks;
+  hub.onChosen(() => guestLinks.hubChanged());
+  parts.onStop(async () => guestLinks.stop());
+  guestLinks.start();
   return {
     ...directoryHandlers(parts.directory),
-    ...notifications,
+    ...notifications.handlers,
     ...handlers,
     "projects.create": async (params) => ({
       project: clientProject(
@@ -961,6 +1002,7 @@ function serverHandlers(
     ...phones.handlers,
     ...others.handlers,
     ...hub.handlers,
+    ...guestLinks.handlers,
     ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
     "titleApi.state": () => titleApi.state(),

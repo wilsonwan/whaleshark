@@ -13,6 +13,7 @@ import type {
 } from "./data";
 import { FollowSlots } from "./follow-slots";
 import { mergedArchive, type ArchivePart } from "./merged-archive";
+import { noticeField } from "../notifications";
 import { ready } from "./ready";
 import { bind, routed } from "./routing";
 import { createServerSource } from "./server-source";
@@ -210,10 +211,8 @@ export function mergedSource(
     if (!notifications.size || part.stopNotifications) return;
     part.stopNotifications = part.source.subscribeNotifications((item, first) => {
       if (part.retired.aborted) return;
-      const subject =
-        item.session === undefined
-          ? { schedule: part.translate.key(item.schedule!) }
-          : { session: part.translate.key(item.session) };
+      const field = noticeField(item);
+      const subject = { [field]: part.translate.key(item[field]!) };
       pending.push({ part, item: { ...item, ...subject }, first });
       schedule();
     });

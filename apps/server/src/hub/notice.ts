@@ -9,15 +9,17 @@ import {
 import type { Directory } from "../directory.ts";
 
 type Entities = Pick<Directory, "get">;
-type About = Pick<Notification, "session" | "schedule">;
+type About = Pick<Notification, "session" | "schedule" | "guest">;
 
-/** The session or automation that a notice is about, as one text. */
-export function subjectOf({ session, schedule }: About): string {
+/** What a notice is about, as one text. */
+export function subjectOf({ session, schedule, guest }: About): string {
+  if (guest !== undefined) return `guest ${guest}`;
   return session === undefined ? `schedule ${schedule}` : `session ${session}`;
 }
 
-/** Whether a person still has to see this. */
+/** Whether a person still has to see this. One about guests stays, also when its link ended. */
 export function stands(notice: Notification, directory: Entities, now: number): boolean {
+  if (notice.guest !== undefined) return true;
   if (notice.schedule !== undefined) {
     const outcome = directory.get("schedule", notice.schedule)?.data.lastRun?.outcome;
     return outcome === "failed" || outcome === "starting";
@@ -50,6 +52,7 @@ export function withWords(
   directory: Entities,
   automationName: (id: string) => string | undefined,
 ): HubNotice {
+  if (notice.guest !== undefined) return notice;
   const { id, session, schedule, cause, request, at } = notice;
   const base = { id, session, schedule, cause, request, at };
   if (schedule !== undefined)

@@ -36,6 +36,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.LinkedKind
+import io.github.wilsonwan.whaleshark.protocol.NoticeAbout
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.MainScope
@@ -167,7 +168,7 @@ internal fun ShellScreen(shell: Shell) {
         if (shownAutomation != null)
             NoticeDestination(
                 shownAutomation.automationMachine(),
-                NoticeSubject(shownAutomation.automationId(), automation = true),
+                NoticeSubject(shownAutomation.automationId(), NoticeAbout.AUTOMATION),
             )
         else if (uncovered && currentMachine != null)
             session?.let { NoticeDestination(currentMachine.entry.id, it) }
@@ -273,7 +274,7 @@ internal fun ShellScreen(shell: Shell) {
             machine?.sessions?.visuals?.closeFull()
             selected = machine?.entry?.id
             session = null
-            pending = target?.id.takeIf { machine != null }
+            pending = target?.takeIf { machine != null && !it.subject.guest }?.id
             over = null
             composing = false
             pages = emptyList()

@@ -4,9 +4,14 @@ import type { RequestOutcome } from "../desktop/server";
 type Sent = Extract<KnownEvent, { name: "notifications.sent" }>["data"];
 type Listener = (notification: Notification, first: boolean) => void;
 
-/** What a notification is about: its session's id, or its automation's id marked as one. */
-export function subjectOf({ session, schedule }: Notification): string {
-  return session ?? "schedule:" + schedule;
+/** The field that names what a notification is about. */
+export const noticeField = ({ session, schedule }: Notification) =>
+  session !== undefined ? "session" : schedule !== undefined ? "schedule" : "guest";
+
+/** What a notification is about: its session's id, or another id marked as what it is of. */
+export function subjectOf(item: Notification): string {
+  const field = noticeField(item);
+  return field === "session" ? item.session! : `${field}:${item[field]}`;
 }
 
 export function receiveNotifications(

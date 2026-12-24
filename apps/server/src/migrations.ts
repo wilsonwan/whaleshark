@@ -906,6 +906,39 @@ export const migrations: readonly Migration[] = [
         ) STRICT;`);
     },
   },
+  {
+    number: 46,
+    name: "keep the links of guests",
+    run(db) {
+      db.exec(`
+        CREATE TABLE guests (
+          only INTEGER PRIMARY KEY CHECK (only = 1),
+          active INTEGER NOT NULL,
+          port INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE guest_links (
+          id TEXT PRIMARY KEY,
+          session TEXT NOT NULL,
+          name TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          after INTEGER NOT NULL,
+          lasts TEXT NOT NULL,
+          suggest INTEGER NOT NULL,
+          made INTEGER NOT NULL,
+          until INTEGER NOT NULL,
+          secret TEXT NOT NULL,
+          cookie TEXT,
+          opened INTEGER,
+          seen INTEGER
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE guest_suggestions (
+          id TEXT PRIMARY KEY,
+          link TEXT NOT NULL REFERENCES guest_links (id) ON DELETE CASCADE,
+          at INTEGER NOT NULL,
+          text TEXT
+        ) STRICT, WITHOUT ROWID;`);
+    },
+  },
 ];
 
 /**

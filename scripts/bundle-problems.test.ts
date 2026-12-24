@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { programFiles } from "../apps/server/src/guests/files.ts";
 import { bundleProblem, foreignHeaderProblem } from "./bundle-problems.ts";
 import { bundlePlatforms } from "./server-bundle.ts";
 
@@ -28,7 +29,12 @@ function elf(options: { bits?: number; data?: number; machine?: number } = {}): 
   return header;
 }
 
+const guest = Object.fromEntries(
+  Object.keys(programFiles).map((name) => [`guest/${name}`, "a file of the guest program"]),
+);
+
 const good = {
+  ...guest,
   node: elf(),
   "NODE-LICENSE": "licence",
   "libatomic.so.1": elf(),
@@ -42,6 +48,14 @@ const good = {
 test("a bundle of a Linux x64 program, its code and the kept packages has no problem", () => {
   put(good);
   expect(bundleProblem(dir, x64)).toBeUndefined();
+});
+
+test("the program for guests is there whole, with nothing of the server beside it", () => {
+  put(good);
+  rmSync(join(dir, "guest/web.mjs"));
+  expect(bundleProblem(dir, x64)).toBe("guest/web.mjs is not built");
+  put({ ...good, "guest/server.mjs": "export {};" });
+  expect(bundleProblem(dir, x64)).toBe("guest/server.mjs is not part of the program for guests");
 });
 
 test("a symbolic link is a problem", () => {
@@ -149,6 +163,7 @@ test("a bundle of exactly the limit passes", () => {
 });
 
 const goodArm64 = {
+  ...guest,
   node: elf({ machine: 0xb7 }),
   "NODE-LICENSE": "licence",
   "libatomic.so.1": elf({ machine: 0xb7 }),

@@ -1,0 +1,679 @@
+import { once } from "node:events";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { connect } from "node:net";
+import { homedir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { systemSessionClock } from "../timeline.ts";
+import { readProgram } from "./files.ts";
+import { Host, type GuestAnswer } from "./host.ts";
+import { maxWrongTriesOfOne } from "./program/links.ts";
+import {
+  connectionWindow,
+  controlFrame,
+  dataFrame,
+  Frames,
+  maxAnswerBytes,
+  maxConnections,
+  maxStreams,
+  maxSuggestionLength,
+  maxSuggestionsAnHour,
+  tries,
+  type CopyItem,
+  type Answer,
+  type LinkOrder,
+  type Proof,
+} from "./program/wire.ts";
+import { hashed, idOf, rawGuest, secretOf, TestGuest } from "./test-guest.ts";
+import { plainLauncher } from "./test-launcher.ts";
+
+let host: Host;
+let answers: GuestAnswer[];
+let guests: TestGuest[];
+let proofs: Proof[];
+let launcher: ReturnType<typeof plainLauncher>;
+/** What the server says to a browser that wants to be the first. */
+let first: boolean;
+
+async function serve(change: (name: string, text: string) => string = (_name, text) => text) {
+  answers = [];
+  proofs = [];
+  first = true;
+  guests = [];
+  launcher = plainLauncher(
+    () => new Map([...readProgram()].map(([name, text]) => [name, change(name, text)])),
+  );
+  host = new Host({
+    launcher,
+    clock: systemSessionClock,
+    log: () => {},
+    home: homedir(),
+    port: () => 0,
+    listening: () => {},
+    up: () => {},
+    answered(answer) {
+      answers.push(answer);
+      if (answer.kind === "opened") host.send({ kind: "opened", link: answer.link, ok: first });
+      if (answer.kind === "suggestion")
+        host.send({ kind: "suggested", link: answer.link, answer: "taken" });
+    },
+    changed: () => {},
+    proved: (proof) => proofs.push(proof),
+  });
+  expect(await host.ready()).toBeUndefined();
+}
+
+afterEach(() => {
+  for (const guest of guests ?? []) guest.close();
+  host?.end();
+});
+
+function browser(): TestGuest {
+  const guest = new TestGuest(host.port as number);
+  guests.push(guest);
+  return guest;
+}
+
+const line = (n: number, text: string, more: Partial<CopyItem> = {}): CopyItem => ({
+  n,
+  rev: n,
+  kind: "answer",
+  text,
+  state: "done",
+  ...more,
+});
+
+function share(items: CopyItem[] = [line(1, "Hello")], more: Partial<LinkOrder> = {}) {
+  const id = idOf();
+  const secret = secretOf();
+  host.send({
+    kind: "link",
+    link: {
+      id,
+      secret: hashed(secret),
+      cookie: null,
+      until: Date.now() + 60_000,
+      title: "Fly the kite",
+      suggest: false,
+      copy: "one",
+      ...more,
+    },
+  });
+  host.send({ kind: "items", link: id, items, first: 1 });
+  return { id, secret };
+}
+
+async function opened(link: { id: string; secret: string }): Promise<TestGuest> {
+  const guest = browser();
+  const { status } = await guest.post("/open", link);
+  expect(status).toBe(200);
+  return guest;
+}
+
+const watchOf = (guest: TestGuest, body: string) =>
+  `POST /watch HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\nOrigin: ${guest.origin}\r\n` +
+  `Content-Type: application/json\r\nCookie: ${guest.cookie}\r\nContent-Length: ${body.length}\r\n\r\n${body}`;
+
+const cookieHashes = () =>
+  answers.flatMap((answer) => (answer.kind === "opened" ? [answer.cookie] : []));
+
+describe("the real program", () => {
+  beforeEach(() => serve());
+
+  test("is refused all it must not do, and holds no file, process or variable", async () => {
+    expect(proofs).toHaveLength(2);
+    const [before, after] = proofs as [Proof, Proof];
+    for (const name of tries) if (name !== "own") expect(before[name]).toBe("ERR_ACCESS_DENIED");
+    expect(before.own).toBe("worked");
+    for (const name of tries) expect(after[name]).not.toBe("worked");
+    const [pid] = launcher.pids;
+    const limits = readFileSync(`/proc/${pid}/limits`, "utf8");
+    for (const name of ["Max open files", "Max processes", "Max file size"])
+      expect(limits).toMatch(new RegExp(`${name}\\s+0\\s+0`));
+    expect(readFileSync(`/proc/${pid}/environ`, "utf8")).toBe("");
+    const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+    expect(readFileSync(`/proc/${pid}/status`, "utf8")).toMatch(/^Seccomp:\s+2$/m);
+    expect(command).toContain("--permission");
+    expect(command.filter((word) => word.startsWith("--allow"))).toHaveLength(1);
+  });
+
+  test("leaves nothing of itself once it ended", async () => {
+    const [pid] = launcher.pids;
+    const command = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    const folder = /--allow-fs-read=([^\0]+)\/program/.exec(command)?.[1] ?? "";
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    host.end();
+    while (existsSync(folder)) await sleep(10);
+    expect(existsSync(`/proc/${pid}/exe`)).toBe(false);
+  });
+
+  test("shows the page with every header that keeps it closed", async () => {
+    const response = await browser().send("GET", "/");
+    expect(response.statusCode).toBe(200);
+    const { headers } = response;
+    const policy = String(headers["content-security-policy"]).split("; ");
+    for (const rule of [
+      "default-src 'none'",
+      "script-src 'self'",
+      "style-src 'self'",
+      "connect-src 'self'",
+      "frame-ancestors 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "require-trusted-types-for 'script'",
+    ])
+      expect(policy).toContain(rule);
+    expect(String(policy)).not.toMatch(/unsafe|\*|data:|blob:/);
+    expect(headers).toMatchObject({
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+      "x-robots-tag": "noindex, nofollow",
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-resource-policy": "same-origin",
+    });
+    response.resume();
+    const page = readProgram().get("index.html") ?? "";
+    expect(page).not.toMatch(/<script(?![^>]*src=)|<style|\son\w+=|style=/);
+  });
+
+  test("answers a few fixed paths and gives every other the same 404", async () => {
+    const guest = browser();
+    for (const path of ["/", "/page.css", "/page.mjs", "/markdown.mjs"])
+      expect((await guest.send("GET", path)).statusCode).toBe(200);
+    const seen = new Set<string>();
+    for (const [method, path] of [
+      ["GET", "/main.mjs"],
+      ["GET", "/wire.mjs"],
+      ["GET", "/../../etc/passwd"],
+      ["GET", "/%2e%2e/main.mjs"],
+      ["GET", "//page.mjs"],
+      ["GET", "/?a"],
+      ["GET", "/watch"],
+      ["GET", "/__proto__"],
+      ["POST", "/__proto__"],
+      ["POST", "/constructor"],
+      ["POST", "/"],
+      ["DELETE", "/"],
+      ["OPTIONS", "/watch"],
+    ] as const) {
+      const response = await guest.send(method, path, {
+        headers: { Origin: guest.origin, "Content-Type": "application/json" },
+      });
+      expect({ method, path, status: response.statusCode }).toEqual({ method, path, status: 404 });
+      delete response.headers.date;
+      seen.add(JSON.stringify(response.headers));
+      response.resume();
+    }
+    expect(seen.size).toBe(1);
+  });
+
+  test("lets one browser in, live, and gives it a cookie that no script and no other site gets", async () => {
+    const link = share();
+    const guest = browser();
+    const reply = await guest.post("/open", link);
+    expect(reply.status).toBe(200);
+    const [cookie = ""] = reply.headers["set-cookie"] ?? [];
+    expect(cookie).toMatch(
+      /^__Host-guest-[\w-]{16}=[\w-]{43}; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Strict$/,
+    );
+    expect(cookie).not.toContain(link.secret);
+    expect(reply.body).toBe('{"say":"open"}');
+    const value = /=([\w-]{43});/.exec(cookie)?.[1] ?? "";
+    expect(cookieHashes()).toEqual([hashed(value)]);
+
+    const page = await guest.watch(link.id);
+    await page.has("Hello");
+    expect(page.lines[0]).toMatchObject({ kind: "start", title: "Fly the kite", fresh: true });
+    host.send({ kind: "items", link: link.id, items: [line(2, "Live")], first: 1 });
+    await page.has("Live");
+    host.send({ kind: "title", link: link.id, title: "Land the kite" });
+    await page.until(() => page.lines.some(({ kind }) => kind === "title"));
+  });
+
+  test("tells a second browser that the link was opened, and shows it nothing", async () => {
+    const link = share();
+    await opened(link);
+    const second = browser();
+    const reply = await second.post("/open", link);
+    expect([reply.status, reply.body]).toEqual([409, '{"say":"opened"}']);
+    expect(reply.headers["set-cookie"]).toBeUndefined();
+    expect((await second.watch(link.id)).status).toBe(404);
+  });
+
+  test("lets only one of two browsers in that open the link at once", async () => {
+    const link = share();
+    const replies = await Promise.all(
+      Array.from({ length: 8 }, () => browser().post("/open", link)),
+    );
+    expect(replies.map(({ status }) => status).sort((a, b) => a - b)).toEqual([
+      200,
+      ...Array(7).fill(409),
+    ]);
+    expect(cookieHashes()).toHaveLength(1);
+  });
+
+  test("lets nobody in when the server says that another browser was first", async () => {
+    first = false;
+    const reply = await browser().post("/open", share());
+    expect(reply.status).toBe(409);
+    expect(reply.headers["set-cookie"]).toBeUndefined();
+  });
+
+  test("ends the open page at once when the link is stopped, and a stolen cookie is worth nothing", async () => {
+    const link = share();
+    const guest = await opened(link);
+    const page = await guest.watch(link.id);
+    await page.has("Hello");
+    const start = performance.now();
+    host.stop(link.id);
+    await page.until(() => page.over);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(page.lines.at(-1)).toEqual({ kind: "ended" });
+    const thief = browser();
+    thief.cookie = guest.cookie;
+    expect((await thief.watch(link.id)).status).toBe(404);
+    expect((await thief.post("/older", { id: link.id, before: 9 })).status).toBe(404);
+    expect((await thief.post("/open", link)).status).toBe(404);
+  });
+
+  test("ends a link by itself once its time is over", async () => {
+    const link = share([line(1, "Hello")], { until: Date.now() + 300 });
+    const guest = await opened(link);
+    await sleep(350);
+    expect((await guest.watch(link.id)).status).toBe(404);
+    expect((await browser().post("/open", link)).status).toBe(404);
+  });
+
+  test("a cookie opens its own link and no other", async () => {
+    const mine = share([line(1, "Mine")]);
+    const other = share([line(1, "Other")]);
+    const guest = await opened(mine);
+    await opened(other);
+    expect((await guest.watch(other.id)).status).toBe(404);
+    const [, value = ""] = guest.cookie.split("=");
+    guest.cookie = `__Host-guest-${other.id}=${value}`;
+    expect((await guest.watch(other.id)).status).toBe(404);
+  });
+
+  test("says the same of a wrong, a stopped and an unknown link", async () => {
+    const link = share();
+    const stopped = share();
+    host.stop(stopped.id);
+    const replies = [];
+    for (const body of [
+      { id: link.id, secret: secretOf() },
+      { id: link.id },
+      { id: link.id, secret: 7 },
+      stopped,
+      { id: idOf(), secret: secretOf() },
+    ]) {
+      const { status, body: text, headers } = await browser().post("/open", body);
+      delete headers.date;
+      replies.push(JSON.stringify([status, text, headers]));
+    }
+    expect(new Set(replies).size).toBe(1);
+    expect(replies[0]).toContain("404");
+  });
+
+  test("refuses another site that opens the stream or sends anything", async () => {
+    const link = share([line(1, "Hello")], { suggest: true });
+    const guest = await opened(link);
+    const others: Record<string, string | undefined>[] = [
+      { Origin: "https://evil.example" },
+      { Origin: "null" },
+      { Origin: undefined },
+      { Origin: `https://127.0.0.1:${guest.port}` },
+      { Origin: `http://127.0.0.1:${guest.port}.evil.example` },
+      { "Sec-Fetch-Site": "cross-site" },
+      { "Sec-Fetch-Site": "same-site" },
+      { "Sec-Fetch-Site": "none" },
+      { "Content-Type": "text/plain" },
+      { "Content-Type": "application/x-www-form-urlencoded" },
+    ];
+    for (const headers of others)
+      for (const path of ["/watch", "/older", "/open", "/suggest"]) {
+        const reply = await guest.post(path, { id: link.id, text: "a", before: 9 }, headers);
+        expect({ headers, path, status: reply.status }).toEqual({ headers, path, status: 403 });
+        expect(reply.headers["access-control-allow-origin"]).toBeUndefined();
+      }
+    expect(answers.filter(({ kind }) => kind === "suggestion")).toEqual([]);
+  });
+
+  test("refuses every request under another name, whatever a proxy says of it", async () => {
+    const guest = browser();
+    for (const name of [
+      "evil.example",
+      `evil.example:${guest.port}`,
+      "127.0.0.1",
+      `127.0.0.1:${guest.port + 1}`,
+      `127.0.0.1:${guest.port}.`,
+    ])
+      for (const more of [{}, { "X-Forwarded-Host": `127.0.0.1:${guest.port}` }]) {
+        const response = await guest.send("GET", "/", { headers: { Host: name, ...more } });
+        expect({ name, status: response.statusCode }).toEqual({ name, status: 421 });
+        response.resume();
+      }
+    for (const names of [
+      `Host: 127.0.0.1:${guest.port}\r\nHost: evil.example\r\n`,
+      "Host:\r\n",
+      "",
+    ]) {
+      const { socket, heard } = await rawGuest(guest.port);
+      socket.write(`GET / HTTP/1.1\r\n${names}\r\n`);
+      await once(socket, "close");
+      expect(heard()).not.toContain("200 OK");
+    }
+  });
+
+  test("stops a flood of wrong tries, and never the guest who is in", async () => {
+    const link = share();
+    const guest = await opened(link);
+    const statuses: number[] = [];
+    for (let round = 0; round < 6; round++) {
+      const replies = await Promise.all(
+        Array.from({ length: 10 }, () =>
+          browser().post(
+            "/open",
+            { id: link.id, secret: secretOf() },
+            { "X-Forwarded-For": "9.9.9.9" },
+          ),
+        ),
+      );
+      statuses.push(...replies.map(({ status }) => status));
+    }
+    expect(statuses.filter((status) => status === 429).length).toBeGreaterThanOrEqual(25);
+    expect(statuses.filter((status) => status === 404).length).toBeLessThanOrEqual(35);
+    const page = await guest.watch(link.id);
+    await page.has("Hello");
+    await expect
+      .poll(() => answers.some(({ kind }) => kind === "refused"), { timeout: 5000 })
+      .toBe(true);
+    const refused = answers.flatMap((answer) => (answer.kind === "refused" ? [answer.count] : []));
+    expect(refused.reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(35);
+  });
+
+  test(`shows a link in ${maxStreams} places and no more, and says how many watch`, async () => {
+    const link = share();
+    const guest = await opened(link);
+    const pages = [];
+    for (let n = 0; n < maxStreams; n++) pages.push(await guest.watch(link.id));
+    expect((await guest.watch(link.id)).status).toBe(429);
+    const counts = () =>
+      answers.flatMap((answer) => (answer.kind === "watching" ? [answer.count] : []));
+    await expect.poll(() => counts().at(-1), { timeout: 5000 }).toBe(maxStreams);
+    guest.close();
+    await expect.poll(() => counts().at(-1), { timeout: 5000 }).toBe(0);
+    expect((await guest.watch(link.id)).status).toBe(200);
+  });
+
+  test("holds the last items at first and gives older ones when asked", async () => {
+    const items = Array.from({ length: 450 }, (_, index) => line(index + 1, `line ${index + 1}`));
+    const link = share(items);
+    const guest = await opened(link);
+    const page = await guest.watch(link.id);
+    await page.has("line 450");
+    expect(page.texts).toHaveLength(200);
+    expect(page.lines[0]).toMatchObject({ older: true });
+    const older = JSON.parse((await guest.post("/older", { id: link.id, before: 251 })).body) as {
+      items: CopyItem[];
+      older: boolean;
+    };
+    expect(older.items.map(({ n }) => n)).toEqual(Array.from({ length: 200 }, (_, n) => n + 51));
+    expect(older.older).toBe(true);
+    for (const before of [-1, 1.5, "1", null, {}])
+      expect((await guest.post("/older", { id: link.id, before })).status).toBe(400);
+  });
+
+  test("a page that comes back gets what it missed alone, and all of it from a new copy", async () => {
+    const link = share([line(1, "one"), line(2, "two")]);
+    const guest = await opened(link);
+    const back = await guest.watch(link.id, { copy: "one", rev: 1 });
+    await back.has("two");
+    expect(back.texts).toEqual(["two"]);
+    expect(back.lines[0]).toMatchObject({ fresh: false });
+    const anew = await guest.watch(link.id, { copy: "older copy", rev: 1 });
+    await anew.has("two");
+    expect(anew.texts).toEqual(["one", "two"]);
+    expect(anew.lines[0]).toMatchObject({ fresh: true });
+  });
+
+  test("lets a new guest in while others try wrong secrets", async () => {
+    const link = share();
+    const wrong = () => browser().post("/open", { id: link.id, secret: secretOf() });
+    let last = 0;
+    for (let tries = 0; last !== 429 && tries < 3 * maxWrongTriesOfOne; tries++)
+      last = (await wrong()).status;
+    expect(last).toBe(429);
+    const guest = await opened(link);
+    await (await guest.watch(link.id)).has("Hello");
+    expect((await wrong()).status).toBe(429);
+  });
+
+  test("cuts off a reader that is too slow, which catches up when it comes back", async () => {
+    const link = share();
+    const guest = await opened(link);
+    const slow = await rawGuest(guest.port);
+    const body = JSON.stringify({ id: link.id });
+    slow.socket.write(watchOf(guest, body));
+    await once(slow.socket, "data");
+    slow.socket.pause();
+    const other = await guest.watch(link.id);
+    const [pid] = launcher.pids;
+    for (let n = 2; n < 300; n++) {
+      host.send({
+        kind: "items",
+        link: link.id,
+        first: Math.max(1, n - 5),
+        items: [line(n, `${n} ${"x".repeat(60_000)}`)],
+      });
+      if (n % 20 === 0) await other.has(`${n} x`);
+    }
+    await other.has("299 x");
+    const memory = Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1]);
+    expect(memory).toBeLessThan(200 * 1024);
+    slow.socket.resume();
+    if (!slow.socket.destroyed) await once(slow.socket, "close");
+    expect(slow.heard()).not.toContain("299 x");
+    const back = await guest.watch(link.id, { copy: "one", rev: 298 });
+    await back.has("299 x");
+    expect(back.texts).toHaveLength(1);
+  });
+
+  test("ends a request with too much in its header or body", async () => {
+    const link = share();
+    const guest = await opened(link);
+    const { socket, heard } = await rawGuest(guest.port);
+    socket.write(
+      `GET / HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\nX: ${"a".repeat(9000)}\r\n\r\n`,
+    );
+    await once(socket, "close");
+    expect(heard()).toBe("");
+    const large = await guest.post("/open", { ...link, more: "a".repeat(40_000) });
+    expect(large.status).toBe(400);
+    for (const body of ["", "null", "[]", "{", '"a"', "{}", '{"id":["a"]}', '{"id":"../../x"}'])
+      expect((await guest.post("/open", body)).status).toBe(400);
+  });
+
+  test("refuses to become another protocol and ends what is not HTTP", async () => {
+    const { port } = browser();
+    for (const text of [
+      `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
+      `CONNECT 127.0.0.1:22 HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`,
+      "\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03",
+      "SSH-2.0-OpenSSH_10\r\n",
+    ]) {
+      const { socket, heard } = await rawGuest(port);
+      socket.write(text, "latin1");
+      await once(socket, "close");
+      expect(heard()).not.toMatch(/ (?:101|200) /);
+    }
+    expect(host.up).toBe(true);
+  });
+
+  test("passes on a suggestion within its limits, and only where the link has the switch", async () => {
+    const quiet = share();
+    const guest = await opened(quiet);
+    expect((await guest.post("/suggest", { id: quiet.id, text: "Turn left" })).status).toBe(400);
+    const link = share([line(1, "Hello")], { suggest: true });
+    const helper = await opened(link);
+    for (const text of ["", "  ", 7, null, "a".repeat(maxSuggestionLength + 1)])
+      expect((await helper.post("/suggest", { id: link.id, text })).status).toBe(400);
+    const replies = [];
+    for (let n = 0; n <= maxSuggestionsAnHour; n++)
+      replies.push(await helper.post("/suggest", { id: link.id, text: `Turn left ${n}` }));
+    expect(replies.map(({ status }) => status)).toEqual([
+      ...Array(maxSuggestionsAnHour).fill(200),
+      429,
+    ]);
+    const told = answers.flatMap((answer) => (answer.kind === "suggestion" ? [answer.text] : []));
+    expect(told).toHaveLength(maxSuggestionsAnHour);
+    expect(told[0]).toBe("Turn left 0");
+  });
+
+  test("a guest still gets in while somebody holds every connection and says nothing", async () => {
+    const link = share();
+    const guest = await opened(link);
+    const page = await guest.watch(link.id);
+    const silent = Array.from({ length: maxConnections * 2 }, () => {
+      const socket = connect(guest.port, "127.0.0.1");
+      socket.on("error", () => {});
+      return socket;
+    });
+    await sleep(1500);
+    expect(host.connections).toBeLessThanOrEqual(maxConnections);
+    const late = await opened(share());
+    expect((await late.send("GET", "/")).statusCode).toBe(200);
+    host.send({ kind: "items", link: link.id, items: [line(2, "Still live")], first: 1 });
+    await page.has("Still live");
+    for (const socket of silent) socket.destroy();
+  });
+});
+
+describe("the real program with shorter times", () => {
+  beforeEach(() =>
+    serve((name, text) => {
+      if (name !== "web.mjs") return text;
+      const quick = text
+        .replace("requestMs = 15_000", "requestMs = 300")
+        .replace("betweenMs = 10_000", "betweenMs = 200")
+        .replace("aliveMs = 20_000", "aliveMs = 100");
+      expect(quick).toContain("requestMs = 300");
+      expect(quick).toContain("betweenMs = 200");
+      expect(quick).toContain("aliveMs = 100");
+      return quick;
+    }),
+  );
+
+  test("ends a request that comes byte by byte, and a connection that says nothing", async () => {
+    const { port } = browser();
+    const quiet = await rawGuest(port);
+    const drip = await rawGuest(port);
+    const text = `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nX: ${"a".repeat(500)}`;
+    let at = 0;
+    const timer = setInterval(() => drip.socket.write(text[at++] ?? "a"), 20);
+    await Promise.all([once(quiet.socket, "close"), once(drip.socket, "close")]);
+    clearInterval(timer);
+    expect(drip.heard()).toBe("");
+    const body = await rawGuest(port);
+    body.socket.write(
+      `POST /open HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 900\r\n\r\n{`,
+    );
+    await once(body.socket, "close");
+    expect(body.heard()).toBe("");
+  });
+
+  test("ends a connection that asks nothing more, and keeps one that watches", async () => {
+    const link = share();
+    const guest = await opened(link);
+    const page = await guest.watch(link.id);
+    const { socket, heard } = await rawGuest(guest.port);
+    socket.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\n\r\n`);
+    await once(socket, "close");
+    expect(heard()).toContain("200 OK");
+    await page.until(() => page.lines.filter(({ kind }) => kind === "alive").length > 6);
+    expect(page.over).toBe(false);
+  });
+});
+
+test("a guest who reads nothing any more is gone soon after the link, and the program stays", async () => {
+  await serve((name, text) =>
+    name === "web.mjs"
+      ? text
+          .replace("aliveMs = 20_000", "aliveMs = 20")
+          .replace("maxPending = 1024 * 1024", "maxPending = 64 * 1024 * 1024")
+      : text,
+  );
+  const link = share();
+  const guest = await opened(link);
+  const deaf = await rawGuest(guest.port);
+  deaf.socket.write(watchOf(guest, JSON.stringify({ id: link.id })));
+  await once(deaf.socket, "data");
+  deaf.socket.pause();
+  const connected = host.connections;
+  for (let n = 2; n < 100; n++) {
+    host.send({
+      kind: "items",
+      link: link.id,
+      first: n,
+      items: [line(n, `${n} ${"é".repeat(60_000)}`)],
+    });
+    await sleep(5);
+  }
+  await sleep(500);
+  expect(host.connections).toBe(connected);
+  const start = performance.now();
+  host.stop(link.id);
+  await expect.poll(() => host.connections, { timeout: 5000 }).toBeLessThan(connected);
+  expect(performance.now() - start).toBeLessThan(2500);
+  await sleep(200);
+  expect(host.up).toBe(true);
+  expect(launcher.pids).toHaveLength(1);
+  deaf.socket.destroy();
+});
+
+test("the end of a link passes the bytes for guests, and a cut connection takes its own along", async () => {
+  const program = plainLauncher().start();
+  try {
+    const link = idOf();
+    program.stdin.write(
+      controlFrame({ kind: "begin", origins: ["http://127.0.0.1:1", "http://localhost:1"] }),
+    );
+    const request = "GET /page.mjs HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n".repeat(90);
+    for (let connection = 1; connection <= 40; connection++) {
+      program.stdin.write(controlFrame({ kind: "open", connection, address: "127.0.0.1" }));
+      program.stdin.write(dataFrame(connection, Buffer.from(request)));
+    }
+    await sleep(1000);
+    program.stdin.write(controlFrame({ kind: "stop", link }));
+    program.stdin.write(controlFrame({ kind: "close", connection: 10 }));
+    await sleep(200);
+    const sizes = new Map<number, number>();
+    let isClosed = false;
+    let bytes = 0;
+    let before: number | undefined;
+    const frames = new Frames(
+      {
+        control(message) {
+          const answer = message as Answer;
+          if (answer.kind === "stopped") before = bytes;
+          if (answer.kind === "close" && answer.connection === 10) isClosed = true;
+        },
+        data(connection, piece) {
+          sizes.set(connection, (sizes.get(connection) ?? 0) + piece.length);
+          bytes += piece.length;
+        },
+      },
+      maxAnswerBytes,
+    );
+    program.stdout.on("data", (chunk: Buffer) => frames.feed(chunk));
+    await expect.poll(() => bytes, { timeout: 10_000 }).toBeGreaterThan(8 * 1024 * 1024);
+    expect(before).toBeLessThan(1024 * 1024);
+    await expect.poll(() => isClosed).toBe(true);
+    await expect.poll(() => sizes.get(9)).toBe(connectionWindow);
+    expect(sizes.get(10) ?? 0).toBeLessThan(connectionWindow / 2);
+  } finally {
+    program.kill();
+    await program.ended;
+  }
+});

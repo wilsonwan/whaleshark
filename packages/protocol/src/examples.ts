@@ -552,7 +552,93 @@ const hubNotices = [
     title: "Nightly checks",
   },
   { id: "3f1c2b7a-9d4e-4f60-8a15-6b2c7d8e9f01", session: "7Qm1Zr0bT5yXv2Lk9Wd3Ha", ended: true },
+  {
+    id: "8b1f6c2d-4a3e-4d5c-b6a7-1c2d3e4f5a6b",
+    guest: "Zr0bT5yXv2Lk9Wd3",
+    cause: "guest-link",
+    request: null,
+    at: 1765451220000,
+    title: "A guest link was made for Ada",
+    text: "For “Fix the login page”, for a day",
+  },
 ];
+const guestLink = {
+  id: "Zr0bT5yXv2Lk9Wd3",
+  session: "7Qm1Zr0bT5yXv2Lk9Wd3Ha",
+  name: "Ada",
+  scope: "all",
+  lasts: "day",
+  suggest: true,
+  madeAt: 1765451220000,
+  until: 1765537620000,
+  openedAt: null,
+  lastSeenAt: null,
+  watching: 0,
+};
+const guestStates = [
+  { on: false, links: [] },
+  { on: false, closed: "Only the hub can share sessions with guests.", links: [] },
+  {
+    on: true,
+    links: [
+      {
+        ...guestLink,
+        openedAt: 1765451280000,
+        lastSeenAt: 1765451400000,
+        watching: 1,
+        suggestion: {
+          id: "k9Wd3Ha7Qm1Zr0bT",
+          text: "Try it with an empty cart.",
+          at: 1765451460000,
+        },
+      },
+      {
+        ...guestLink,
+        id: "T5yXv2Lk9Wd3Ha7Q",
+        name: "Grace",
+        scope: "new",
+        lasts: "hour",
+        suggest: false,
+        problem: "The page for guests stopped working. It starts again in a moment.",
+      },
+    ],
+  },
+];
+const madeGuestLink = {
+  link: guestLink,
+  address: "http://127.0.0.1:43117/#Zr0bT5yXv2Lk9Wd3.an-example-and-not-a-secret",
+};
+const guestExamples = {
+  "guests.subscribe": { params: [{}], result: guestStates },
+  "guests.switch": { params: [{ on: true }, { on: false }], result: [{}] },
+  "guests.make": {
+    params: [
+      {
+        session: "7Qm1Zr0bT5yXv2Lk9Wd3Ha",
+        name: "Ada",
+        scope: "all",
+        lasts: "day",
+        suggest: false,
+        files: false,
+      },
+      {
+        session: "7Qm1Zr0bT5yXv2Lk9Wd3Ha",
+        name: "Grace",
+        scope: "new",
+        lasts: "week",
+        suggest: true,
+        files: false,
+      },
+    ],
+    result: [madeGuestLink],
+  },
+  "guests.renew": { params: [{ link: guestLink.id }], result: [madeGuestLink] },
+  "guests.stop": { params: [{ link: guestLink.id }], result: [{}] },
+  "guests.closeSuggestion": {
+    params: [{ link: guestLink.id, suggestion: "k9Wd3Ha7Qm1Zr0bT" }],
+    result: [{}],
+  },
+};
 const hubKept = hubNotices.map((notice, index) => ({
   seq: index + 1,
   computer: lampId,
@@ -636,8 +722,8 @@ const hubExamples = {
   "hub.follow": {
     params: [{}, { after: { epoch: hubEpoch, seq: 2 } }],
     result: [
-      { epoch: hubEpoch, seq: 3, notices: hubKept },
-      { epoch: hubEpoch, seq: 3, notices: hubKept.slice(2) },
+      { epoch: hubEpoch, seq: 4, notices: hubKept },
+      { epoch: hubEpoch, seq: 4, notices: hubKept.slice(2) },
     ],
   },
 };
@@ -889,6 +975,14 @@ const notificationsSent = [
     cause: "future-cause",
     request: null,
     at: 1765451100900,
+  },
+  {
+    id: "0d4c1b9e-7f2a-4c3b-9d8e-5a6b7c8d9e0f",
+    guest: "switch",
+    cause: "guests-on",
+    request: null,
+    at: 1765451200000,
+    title: "Guest links were switched on",
   },
 ].map((notification) => ({ epoch, notification }));
 
@@ -5695,6 +5789,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(hubExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8900 + index * 10, examples.params),
     ),
+    ...Object.entries(guestExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 9100 + index * 10, examples.params),
+    ),
   ],
   reply: [
     ...replies(3400, announce.result),
@@ -5962,6 +6059,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(hubExamples).flatMap((examples, index) =>
       replies(8900 + index * 10, examples.result),
     ),
+    ...Object.values(guestExamples).flatMap((examples, index) =>
+      replies(9100 + index * 10, examples.result),
+    ),
     refusal(8441, "model_missing", "The voice model is not downloaded."),
     refusal(8442, "limit_reached", "Too many readings are open."),
     refusal(8302, "limit_reached", "There is no room for another favorite model."),
@@ -5983,6 +6083,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...hubStates.map((data) => ({ type: "event", name: "hub.changed", data })),
     ...hubArrivals.map((data) => ({ type: "event", name: "hub.notices", data })),
     { type: "event", name: "hub.gone", data: {} },
+    ...guestStates.map((data) => ({ type: "event", name: "guests.changed", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
@@ -6776,6 +6877,7 @@ export const methodExamples: Record<
   ...computersExamples,
   ...accessExamples,
   ...hubExamples,
+  ...guestExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
     result: [...mcpExamples["mcp.add"].result, registeredServer],
@@ -6930,6 +7032,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "hub.changed": hubStates,
   "hub.notices": hubArrivals,
   "hub.gone": [{}],
+  "guests.changed": guestStates,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.revised": dictationRevised,

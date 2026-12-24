@@ -26,6 +26,7 @@ internal const val READING = "read-aloud"
 private const val GROUP = "sessions"
 private const val BACKGROUND = "background"
 private const val AUTOMATIONS = "automations"
+private const val GUESTS = "guests"
 private const val HUB = "hub"
 private const val MAX_CHILDREN = 24
 
@@ -33,11 +34,13 @@ private const val MAX_CHILDREN = 24
 private const val HUB_GRACE = 10_000L
 private const val HUB_TEXT = 140
 private const val AN_AUTOMATION = "An automation"
+private const val GUEST_LINK = "guest-link"
 
 private val SessionNotice.channel
     get() =
         when {
             subject.automation -> AUTOMATIONS
+            subject.guest -> GUESTS
             cause == "needs-you" -> "needs-you"
             else -> "turns"
         }
@@ -56,17 +59,24 @@ internal data class NoticeDestination(val machine: String, val subject: NoticeSu
 
     /** The name under which an intent or a notification carries [id]. */
     fun into(intent: Intent): Intent =
-        intent
-            .putExtra("machine", machine)
-            .putExtra(if (subject.automation) "automation" else "session", id)
+        intent.putExtra("machine", machine).putExtra(subject.about.extra, id)
 }
 
+private val NoticeAbout.extra
+    get() = name.lowercase()
+
 private val NoticeSubject.extra
-    get() = if (automation) "automation/" else ""
+    get() = if (about == NoticeAbout.SESSION) "" else "${about.extra}/"
 
 private fun subject(read: (String) -> String?): NoticeSubject? =
-    read("automation")?.let { NoticeSubject(it, automation = true) }
-        ?: read("session")?.let(::NoticeSubject)
+    NoticeAbout.entries.asReversed().firstNotNullOfOrNull { about ->
+        read(about.extra)?.let { NoticeSubject(it, about) }
+    }
+
+/** What a notice about guests says while app lock hides who and which session it is about. */
+private fun SessionNotice.guestTitle(hidden: Boolean) =
+    title.takeUnless { hidden }
+        ?: if (cause == GUEST_LINK) "A guest link was made" else "Guest links were switched on"
 
 internal class Opening(val target: NoticeDestination?)
 
@@ -154,6 +164,7 @@ internal class Notices(
         channel("needs-you", "Needs you", NotificationManager.IMPORTANCE_HIGH)
         channel("turns", "Finished turns", NotificationManager.IMPORTANCE_DEFAULT)
         channel(AUTOMATIONS, "Failed automations", NotificationManager.IMPORTANCE_DEFAULT)
+        channel(GUESTS, "Guest links", NotificationManager.IMPORTANCE_DEFAULT)
         channel(BACKGROUND, "Background connection", NotificationManager.IMPORTANCE_LOW)
         channel(HUB, "Connection to the hub", NotificationManager.IMPORTANCE_LOW)
         channel(READING, "Read aloud", NotificationManager.IMPORTANCE_LOW)
@@ -397,6 +408,7 @@ internal class Notices(
         }
         val title =
             when {
+                n.subject.guest -> n.notice.guestTitle(hidden())
                 n.subject.automation && (hidden() || n.title == null) -> AN_AUTOMATION
                 hidden() -> n.project?.let { "Session in $it" } ?: "A session"
                 else -> n.title ?: "New session"
@@ -412,7 +424,12 @@ internal class Notices(
                 "",
                 title,
                 noticeText(listOfNotNull(name.take(202), n.project).joinToString(" · ")),
-                text?.let { noticeText(hideKeys(if (needs) it else "$words: $it"), HUB_TEXT) },
+                text?.let {
+                    noticeText(
+                        hideKeys(if (needs || n.subject.guest) it else "$words: $it"),
+                        HUB_TEXT,
+                    )
+                },
                 FromHub(computer, elapsed(), directory),
             )
         put(target, child, silent)
@@ -478,12 +495,14 @@ internal class Notices(
         val old = children[key]
         if (old?.epoch == epoch && old.notice.id == n.id) return false
         val row = directory.session(n.subject.id)?.let(directory::sessionRow)
-        if (row == null && !n.subject.automation || !n.matches(directory)) return false
+        if (row == null && n.subject.about == NoticeAbout.SESSION || !n.matches(directory))
+            return false
         val needs = n.cause == "needs-you"
         if (blocked(n)) return false
         if (!allowed) return !granted && needs
         val title =
             when {
+                n.subject.guest -> noticeText(n.guestTitle(hidden()))
                 row == null -> noticeText(automation.takeUnless { hidden() } ?: AN_AUTOMATION)
                 hidden() -> "Session in " + noticeText(row.project)
                 else -> noticeText(row.title)
@@ -501,9 +520,10 @@ internal class Notices(
                     .joinToString(" · ")
                     .ifEmpty { null }
                     ?.let(::noticeText),
-                (row?.session?.ending(n.words())?.takeIf { !needs } ?: same?.ending)?.takeIf {
-                    !hidden() && asks()
-                },
+                (n.text?.let { noticeText(it, HUB_TEXT) }
+                        ?: row?.session?.ending(n.words())?.takeIf { !needs }
+                        ?: same?.ending)
+                    ?.takeIf { !hidden() && asks() },
                 same?.hub,
             )
         put(key, child, silent = mode == NoticeDelivery.SILENT || same != null)
@@ -512,7 +532,7 @@ internal class Notices(
 
     /** Puts the name of an automation on its notice, once it was read. */
     fun named(machine: String, id: String, name: String) {
-        val key = NoticeDestination(machine, NoticeSubject(id, automation = true))
+        val key = NoticeDestination(machine, NoticeSubject(id, NoticeAbout.AUTOMATION))
         val old = children[key]?.takeIf { it.title == AN_AUTOMATION } ?: return
         if (hidden()) return
         val title = noticeText(name)
@@ -612,6 +632,7 @@ internal class Notices(
         val publicText =
             when {
                 n.subject.automation -> "An automation failed"
+                n.subject.guest -> n.guestTitle(hidden = true)
                 needs -> "A session needs you"
                 else -> "A session " + n.cause
             }
@@ -660,7 +681,7 @@ internal class Notices(
             privateBuilder("turns", "Session notifications")
                 .setSilent(true)
                 .setContentText(
-                    if (children.keys.any { it.subject.automation })
+                    if (children.keys.any { it.subject.about != NoticeAbout.SESSION })
                         "${children.size} notifications"
                     else if (children.size == 1) "1 session" else "${children.size} sessions"
                 )
