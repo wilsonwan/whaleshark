@@ -5,8 +5,10 @@ import {
   installPermissions,
   readPlace,
   restoreState,
+  sizeWithoutScreen,
   windowOptions,
   windowPlace,
+  workAreas,
 } from "./window";
 
 const largeScreen = { width: 2560, height: 1440 };
@@ -53,6 +55,15 @@ describe("window options", () => {
     const options = windowOptions("/p.cjs", false, { width: 1366, height: 728 });
     expect([options.width, options.height]).toEqual([1366, 728]);
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
+  });
+
+  test("opens at 1920 by 1080 while no screen is there", () => {
+    const none = { workArea: { x: 0, y: 0, width: 0, height: 0 } };
+    const areas = workAreas([none, none]);
+    expect(areas).toEqual([]);
+    const setSize = vi.fn();
+    sizeWithoutScreen({ setSize }, windowOptions("/p.cjs", false, areas[0]));
+    expect(setSize).toHaveBeenCalledExactlyOnceWith(1920, 1080);
   });
 });
 
