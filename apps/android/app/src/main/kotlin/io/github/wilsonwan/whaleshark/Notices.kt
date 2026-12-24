@@ -465,15 +465,18 @@ internal class Notices(
         put(target, child, silent)
     }
 
-    /** Computers that tell the same change after each other are named in one quiet notice. */
+    /**
+     * Each computer tells by itself that it let a device in, and one quiet notice names them all.
+     * Every other change comes here once.
+     */
     fun showChange(n: SessionNotice, computer: String) {
         if (!allowed || blocked(n)) return
         val key = NoticeDestination(ALL_COMPUTERS, n.subject)
         val at = elapsed()
-        val before = changesTold[n.subject]?.takeIf { at - it < SAME_CHANGE }
+        val before = lettingIn[n.subject]?.takeIf { at - it < SAME_CHANGE }
         val old = children[key]?.takeIf { before != null && posted(key, it) }
         if (before != null && old == null) return
-        changesTold[n.subject] = at
+        if (n.cause == "device-let-in") lettingIn[n.subject] = at
         val computers = (old?.computers.orEmpty() + computer.take(100)).distinct()
         val title = noticeText(n.changeTitle(hidden()))
         val names = noticeText(where(computers)).takeUnless { n.cause == "hub-changed" }
@@ -492,7 +495,7 @@ internal class Notices(
         put(key, child, silent = true)
     }
 
-    private val changesTold = mutableMapOf<NoticeSubject, Long>()
+    private val lettingIn = mutableMapOf<NoticeSubject, Long>()
 
     /** This phone has a connection to [computer] now, so its notices belong to that one. */
     fun belong(computer: String, connection: String) {

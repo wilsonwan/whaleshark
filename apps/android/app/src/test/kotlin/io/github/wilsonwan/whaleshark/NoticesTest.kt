@@ -464,6 +464,15 @@ class NoticesTest {
     }
 
     @Test
+    fun aSecondChangeOfTheHubIsToldAlsoWhenTheFirstWasPutAway() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        notices.showChange(change("1", "hub", "hub-changed"), "Lamp")
+        manager.cancelAll()
+        notices.showChange(change("2", "hub", "hub-changed"), "Kiln")
+        assertEquals(1, active.count { it.id == 1 })
+    }
+
+    @Test
     fun appLockKeepsNamesOutOfAChange() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         Notices(app) { true }.showChange(change("1"), "Lamp")

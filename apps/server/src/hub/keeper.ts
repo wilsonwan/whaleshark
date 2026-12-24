@@ -157,7 +157,8 @@ export class Keeper {
 
   /**
    * Keeps notices under the computer whose line it is, whatever they say. Of guests a computer can
-   * say only that a link was made to what it lends, and the hub puts that in its own words. Only the hub itself shares MCP servers.
+   * say only that a link was made to what it lends, and the hub puts that in its own words. Only
+   * the hub itself shares MCP servers.
    */
   takeFrom({ member: line, notices }: ParsedParams<"hub.take">): Result<"hub.take"> {
     const computer = this.computerOf(line);
