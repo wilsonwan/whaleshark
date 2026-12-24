@@ -1,10 +1,9 @@
 import type { SessionLinks } from "@whaleshark/protocol";
 import { PageHeader } from "../shell";
 import { PicturesSession } from "../pictures";
-import { QuoteContext, selectedMessage } from "../composer/quote";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useModelList } from "../new-session/models";
-import { composerOf, machineOf, Suggestion } from "../composer";
+import { composerOf, joinExcerpts, machineOf, Suggestion, type Excerpt } from "../composer";
 import { sessionDraft } from "../composer/drafts";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderItems, useReader } from "./ReaderControls";
@@ -41,6 +40,8 @@ import { RequestButton } from "./RequestButton";
 import { openedPulls, withPulls } from "./opened-pulls";
 import { OpenedPulls, PullsReader } from "./OpenedPulls";
 import { StepView, WorkView } from "./Rows";
+import { AskContext } from "./selection";
+import { SelectionBar } from "./SelectionBar";
 import { groupWork, itemsOf, type StepRow, type TimelineRow } from "./work";
 import { useFeed, useSubagentStop } from "./use-feed";
 
@@ -146,27 +147,21 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const reader = useReader(session.id);
   const source = useSource();
   const connection = useConnection();
-  const canQuote =
+  const canAsk =
     session.archivedAt === null &&
     (!source.forMachine || connection.source !== "server" || connection.live);
-  const quote = useCallback(
-    (text: string, focus: boolean) => {
+  const ask = useCallback(
+    (excerpt: Excerpt) => {
       const field = composerOf(session.id);
       if (!field || field.readOnly || field.disabled) return;
       const draft = sessionDraft(source, session.id);
-      if (draft.read().taking || !canQuote) return;
-      draft.update({ quote: text, failure: null });
-      if (focus) {
-        document.getSelection()?.removeAllRanges();
-        field.focus();
-      }
+      if (draft.read().taking || !canAsk) return;
+      draft.update({ excerpts: joinExcerpts(draft.read().excerpts, [excerpt]), failure: null });
+      document.getSelection()?.removeAllRanges();
+      field.focus();
     },
-    [session.id, source, canQuote],
+    [session.id, source, canAsk],
   );
-  function quoteSelection(root: HTMLElement) {
-    const selected = selectedMessage(root);
-    if (selected && canQuote) quote(selected.text, false);
-  }
   const again = useMemo(
     () =>
       sendAgain(
@@ -211,15 +206,6 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     scroller.current = element;
     setScrollRoot(element);
   }, []);
-  useEffect(() => {
-    if (!canQuote || !scrollRoot || !globalThis.matchMedia?.("(pointer: coarse)").matches) return;
-    const change = () => {
-      const part = selectedMessage(scrollRoot);
-      if (part) quote(part.text, false);
-    };
-    document.addEventListener("selectionchange", change);
-    return () => document.removeEventListener("selectionchange", change);
-  }, [canQuote, quote, scrollRoot]);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [followingShown, setFollowingShown] = useState(true);
@@ -656,12 +642,6 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       <section
         ref={scrollerRef}
         aria-label="Conversation"
-        onPointerUp={(event) => {
-          if (event.button === 0) quoteSelection(event.currentTarget);
-        }}
-        onKeyUp={(event) => {
-          if (event.shiftKey || event.key === "Shift") quoteSelection(event.currentTarget);
-        }}
         tabIndex={0}
         className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
@@ -690,7 +670,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
               <SessionFolderProvider value={folder}>
                 <KeepInPlaceContext.Provider value={keepInPlace}>
                   <ScrollRootContext.Provider value={scrollRoot}>
-                    <QuoteContext.Provider value={canQuote ? quote : null}>
+                    <AskContext.Provider value={canAsk ? ask : null}>
                       <ReadingSession.Provider value={reading}>
                         <PicturesSession.Provider value={session.id}>
                           <SubagentStopContext.Provider value={stop}>
@@ -702,7 +682,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                           </SubagentStopContext.Provider>
                         </PicturesSession.Provider>
                       </ReadingSession.Provider>
-                    </QuoteContext.Provider>
+                    </AskContext.Provider>
                   </ScrollRootContext.Provider>
                 </KeepInPlaceContext.Provider>
               </SessionFolderProvider>
@@ -712,6 +692,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
           </div>
         )}
       </section>
+      <SelectionBar root={scrollRoot} ask={canAsk ? ask : null} />
       {request && requestWay ? (
         <RequestButton session={session} details={known} way={requestWay} onClick={showRequest} />
       ) : null}

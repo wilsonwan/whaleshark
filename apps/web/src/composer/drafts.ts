@@ -26,7 +26,7 @@ import {
   type SavedDraft,
   type StartedFrom,
 } from "./draft-store";
-import { quotedReply } from "./quote";
+import { joinExcerpts, withExcerpts, type Excerpt } from "./excerpts";
 
 /** The key the New session composer registers under, which no session's id can equal. */
 export const newSessionKey = "";
@@ -86,12 +86,12 @@ export interface Insertion {
 
 export interface Outgoing {
   text: string;
-  quote?: string;
+  excerpts: readonly Excerpt[];
   chips: readonly Chip[];
 }
 
 interface DraftState {
-  quote?: string;
+  excerpts: readonly Excerpt[];
   issue?: { project: string; number: number };
   /** The forge item the session is started from, sent to the server with the start. */
   from?: StartedFrom;
@@ -109,29 +109,29 @@ interface DraftState {
   failure: string | null;
 }
 
-type SavedPart = Pick<DraftState, "text" | "quote" | "issue" | "from" | "base" | "chips">;
+type SavedPart = Pick<DraftState, "text" | "excerpts" | "issue" | "from" | "base" | "chips">;
 
 function reopened(saved: SavedDraft | null): SavedPart {
-  const { text = "", quote, issue, from, base, files = [] } = saved ?? {};
+  const { text = "", excerpts = [], issue, from, base, files = [] } = saved ?? {};
   const oldest = Date.now() - pendingAttachmentKeepMs;
   const chips = files.map(({ file, since }): Chip =>
     since > oldest ? { state: "ready", file, since } : gone(file),
   );
-  return { text, quote, issue, from, base, chips };
+  return { text, excerpts, issue, from, base, chips };
 }
 
 const joined = (...texts: (string | undefined)[]) => texts.filter(Boolean).join("\n");
 
 function sentText({ outgoing }: DraftState) {
-  return joined(...outgoing.map((message) => quotedReply(message.quote, message.text)));
+  return joined(...outgoing.map((message) => withExcerpts(message.excerpts, message.text)));
 }
 
 function toSave(state: DraftState, project: string | undefined) {
   const { outgoing, issue, from, base } = state;
   const [first] = outgoing;
-  const lone = outgoing.length === 1 && !state.text && !state.quote ? first : undefined;
+  const lone = outgoing.length === 1 && !state.text && !state.excerpts.length ? first : undefined;
   const text = lone ? lone.text : joined(sentText(state), state.text);
-  const quote = lone ? lone.quote : state.quote;
+  const excerpts = lone ? lone.excerpts : state.excerpts;
   const chips = [...outgoing.flatMap((message) => message.chips), ...state.chips];
   const files = chips.flatMap((chip) =>
     chip.state === "ready"
@@ -140,8 +140,8 @@ function toSave(state: DraftState, project: string | undefined) {
         ? [{ file: chip.file, since: 0 }]
         : [],
   );
-  if (!text && !quote && !files.length) return null;
-  return { text, quote, issue, from, base, project, ...(files.length && { files }) };
+  if (!text && !excerpts.length && !files.length) return null;
+  return { text, excerpts, issue, from, base, project, ...(files.length && { files }) };
 }
 
 /** Both texts, or the one that holds the other. */
@@ -159,6 +159,7 @@ function bothChips(mine: readonly Chip[], theirs: readonly Chip[]) {
 export class Draft {
   #state: DraftState = {
     spans: [],
+    excerpts: [],
     outgoing: [],
     text: "",
     taking: null,
@@ -222,16 +223,12 @@ export class Draft {
 
   #join(theirs: SavedPart) {
     const mine = this.#state;
-    const sameQuote = !mine.quote || !theirs.quote || mine.quote === theirs.quote;
-    const text = bothTexts(
-      mine.text,
-      sameQuote ? theirs.text : quotedReply(theirs.quote, theirs.text),
-    );
+    const text = bothTexts(mine.text, theirs.text);
     this.#state = {
       ...mine,
       text,
       spans: editSpans(mine.spans, mine.text, text),
-      quote: mine.quote ?? theirs.quote,
+      excerpts: joinExcerpts(mine.excerpts, theirs.excerpts),
       issue: mine.issue ?? theirs.issue,
       from: mine.from ?? theirs.from,
       base: mine.base ?? theirs.base,
@@ -282,7 +279,7 @@ export class Draft {
       kind === "transcribing" ||
       kind === "recording" ||
       !!this.#state.text ||
-      !!this.#state.quote ||
+      this.#state.excerpts.length > 0 ||
       this.#state.chips.length > 0 ||
       this.#state.taking !== null
     );

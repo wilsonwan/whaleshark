@@ -171,6 +171,8 @@ class ConversationTest {
         await(hasText("Done"))
         compose.onNodeWithTag("read-aloud").performClick()
         assertEquals(1, read)
+        compose.onNodeWithTag("copy-answer").performClick()
+        assertEquals("**Done**", copied())
     }
 
     @Test
@@ -427,7 +429,7 @@ class ConversationTest {
         text("Show all").assertDoesNotExist()
         assertEquals(13, lineCount())
         text(value).performTouchInput { longClick() }
-        text("Copy text").performClick()
+        text("Copy").performClick()
         assertEquals(value, copied())
     }
 
@@ -437,9 +439,6 @@ class ConversationTest {
         val source = "Body of the message.\n\n[visit]($url)\n\n```kotlin\n  a  \n\tb\n```"
         render(examples.first().copy(content = ItemContent.Agent("Agent", null, source, false)))
         await(hasText("kotlin"))
-        text("Body of the message.").performTouchInput { longClick() }
-        text("Copy as Markdown").performClick()
-        assertEquals(source, copied())
         compose.onNodeWithContentDescription("Copy code").performClick()
         assertEquals("  a  \n\tb", copied())
         val activity = shadowOf(compose.activity)
@@ -558,7 +557,7 @@ class ConversationTest {
                         compose
                             .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
                             .performSemanticsAction(SemanticsActions.OnLongClick)
-                        text("Copy text").performClick()
+                        text("Copy").performClick()
                         assertEquals("output$hidden", copied())
                     }
             }

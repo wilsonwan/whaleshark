@@ -10,6 +10,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,8 +51,6 @@ internal fun Context.openPage(url: String) =
 @Composable
 internal fun Copyable(
     text: String,
-    markdown: Boolean = false,
-    speech: Speech? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -59,37 +58,22 @@ internal fun Copyable(
     Box(
         Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { show = true }) }
             .semantics {
-                onLongClick("Copy text") {
+                onLongClick("Copy") {
                     show = true
                     true
                 }
-                if (speech != null)
-                    customActions =
-                        listOf(
-                            CustomAccessibilityAction(speech.label) {
-                                speech.toggle()
-                                true
-                            }
-                        )
             }
     ) {
         content()
         DropdownMenu(show, { show = false }) {
             CoverConversation()
-            fun copy() {
-                context.copyText(text)
-                show = false
-            }
-            DropdownMenuItem(text = { Text("Copy text") }, onClick = ::copy)
-            if (markdown) DropdownMenuItem(text = { Text("Copy as Markdown") }, onClick = ::copy)
-            if (speech != null)
-                DropdownMenuItem(
-                    text = { Text(speech.label) },
-                    onClick = {
-                        speech.toggle()
-                        show = false
-                    },
-                )
+            DropdownMenuItem(
+                text = { Text("Copy") },
+                onClick = {
+                    context.copyText(text)
+                    show = false
+                },
+            )
         }
     }
 }
@@ -294,12 +278,14 @@ private fun MarkdownBlocks(
         }
         is MarkdownBlock.Indented ->
             Row {
-                Text(
-                    if (reveal) revealHidden(block.marker) else AnnotatedString(block.marker),
-                    Modifier.padding(start = 6.dp, end = 12.dp),
-                    inlineContent = marks,
-                    style = conversationText,
-                )
+                DisableSelection {
+                    Text(
+                        if (reveal) revealHidden(block.marker) else AnnotatedString(block.marker),
+                        Modifier.padding(start = 6.dp, end = 12.dp),
+                        inlineContent = marks,
+                        style = conversationText,
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     MarkdownBlocks(block.body, reveal, picture = picture, open = open)
                 }
@@ -320,7 +306,9 @@ private fun MarkdownBlocks(
                     ) {
                         Box(Modifier.weight(1f)) {
                             ProvideTextStyle(MaterialTheme.typography.labelMedium) {
-                                block.language?.let { if (reveal) Revealed(it) else Text(it) }
+                                DisableSelection {
+                                    block.language?.let { if (reveal) Revealed(it) else Text(it) }
+                                }
                             }
                         }
                         IconAction(

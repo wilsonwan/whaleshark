@@ -196,6 +196,11 @@ internal class MessageInput(
         machine.drafts[key] = shown.withChips(shown.chips - chip)
     }
 
+    fun remove(shown: Draft, excerpt: Excerpt) {
+        if (!editable() || machine.drafts.sending(key) || draft !== shown) return
+        machine.drafts[key] = shown.withExcerpts(shown.excerpts - excerpt)
+    }
+
     fun moveCaret(index: Int) {
         selection = TextRange(index)
         composition = null

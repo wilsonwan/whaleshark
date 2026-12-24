@@ -102,8 +102,6 @@ composer/focus.ts <- terminals/context.tsx
 composer/focus.ts <- test/dom-setup.ts
 composer/focus.ts <- worktrees/Move.tsx
 composer/focus.ts <- worktrees/SessionWorktree.tsx
-composer/quote.ts <- timeline/Items.tsx
-composer/quote.ts <- timeline/Timeline.tsx
 composer/recording.ts <- new-session/NewSessionView.tsx
 composer/worktree-block.ts <- conversation/VoiceConversation.tsx
 desktop/callable.ts <- browser/desktop.ts

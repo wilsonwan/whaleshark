@@ -299,7 +299,14 @@ internal fun Conversation(
         else if (from < top.floatValue) list.dispatchRawDelta(grown)
     }
     ShowVisuals(visuals)
-    val lastAnswer = if (works) null else rows.lastOrNull { it.isAnswer }?.key
+    val running = works || session.state == SessionState.NEEDS_YOU
+    val closing = remember(rows, running) { rows.closingAnswers(running) }
+    val ask =
+        remember(controls, session.archivedAt, agent) {
+            controls
+                ?.takeIf { session.archivedAt == null }
+                ?.let { { text: String -> it.ask(Excerpt(ExcerptKind.QUOTE, agent, text)) } }
+        }
     Box(Modifier.fillMaxSize()) {
         MessageText {
             LazyColumn(
@@ -329,7 +336,10 @@ internal fun Conversation(
                                         keepPlace(grown, from)
                                     }
                             }
-                        CompositionLocalProvider(LocalSessionPictures provides pictures) {
+                        CompositionLocalProvider(
+                            LocalSessionPictures provides pictures,
+                            LocalAsk provides ask,
+                        ) {
                             ConversationItem(
                                 row,
                                 agent,
@@ -360,7 +370,7 @@ internal fun Conversation(
                                             )
                                 },
                                 rememberSpeech(machine.machineId, store.session, row),
-                                row.key == lastAnswer,
+                                row.key in closing,
                             ) {
                                 if (near && !page.snapshot.detached)
                                     list.requestScrollToItem(counted(page))

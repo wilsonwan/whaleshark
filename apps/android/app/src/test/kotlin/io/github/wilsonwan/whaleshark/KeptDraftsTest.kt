@@ -98,6 +98,22 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun excerptsAreKeptAndAKeyInThemIsNotWritten() {
+        val key = "ghp_" + "a1B2".repeat(9)
+        val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before")
+        val drafts = load()
+        drafts[inSession] = Draft().withExcerpts(listOf(quote, quote.copy(text = key)))
+        saveUntil(drafts) { kept().isNotEmpty() }
+        assertFalse(key in kept().single())
+        val again = load()
+        assertEquals(
+            listOf("before", "ghp_••••••••a1B2"),
+            again[inSession].excerpts.map { it.text },
+        )
+        assertTrue(again.warnings.getValue(inSession).contains("was not kept"))
+    }
+
+    @Test
     fun aKeyIsNeverWrittenAndThePersonIsTold() {
         val key = "ghp_" + "a1B2".repeat(9)
         val drafts = load()

@@ -402,7 +402,7 @@ private fun ColumnScope.SubagentDetail(
                         )
                     }
                 MessageText {
-                    Copyable(result, markdown = true) { Markdown(source, cache) {} }
+                    Copyable(result) { Markdown(source, cache) {} }
                 }
                 if (content.resultCut)
                     Text(

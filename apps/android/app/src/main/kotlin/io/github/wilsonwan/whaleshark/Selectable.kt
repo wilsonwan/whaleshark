@@ -1,0 +1,156 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
+import kotlin.math.roundToInt
+import kotlinx.coroutines.awaitCancellation
+
+/** Puts words into the message box, or null where there is none to take them. */
+internal val LocalAsk = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+private class SelectionBarProvider : TextContextMenuProvider {
+    var shown by mutableStateOf<TextContextMenuDataProvider?>(null)
+        private set
+
+    override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+        shown = dataProvider
+        try {
+            awaitCancellation()
+        } finally {
+            if (shown === dataProvider) shown = null
+        }
+    }
+}
+
+/** Lets a person select words in the [content], with a bar for what to do with them. */
+@Composable
+internal fun Selectable(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val selection = remember { SelectionState() }
+    val bar = remember { SelectionBarProvider() }
+    var place by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
+    CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides bar) {
+        Box(modifier.onGloballyPositioned { place = it }) {
+            SelectionContainer(selection) { content() }
+            val shown = bar.shown
+            val within = place?.takeIf { it.isAttached }
+            if (shown != null && within != null)
+                SelectionBar(shown.contentBounds(within), selection)
+        }
+    }
+}
+
+@Composable
+private fun SelectionBar(words: Rect, selection: SelectionState) {
+    val context = LocalContext.current
+    val ask = LocalAsk.current
+    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    fun take(use: (String) -> Unit) {
+        val text = selection.selectedTexts.joinToString("\n") { it.text }.trim('\n')
+        selection.clear()
+        if (text.isNotBlank()) use(text)
+    }
+    Popup(remember(words, gap) { BesideWords(words, gap) }) {
+        Surface(
+            Modifier.testTag("selection-bar"),
+            CircleShape,
+            LocalLookColors.current.raised,
+            shadowElevation = 6.dp,
+        ) {
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                BarAction(LineIcons.copy, "Copy", "copy-selection") {
+                    take { context.copyText(it) }
+                }
+                if (ask != null)
+                    BarAction(
+                        LineIcons.messageCircleQuestionMark,
+                        "Ask about this",
+                        "ask-selection",
+                        MaterialTheme.colorScheme.primary,
+                    ) {
+                        take(ask)
+                    }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarAction(
+    icon: ImageVector,
+    label: String,
+    tag: String,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    act: () -> Unit,
+) {
+    TextButton(act, Modifier.heightIn(min = touchTarget).testTag(tag)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, Modifier.size(20.dp), tint = color)
+            Text(label, Modifier.padding(start = 8.dp), color = color, maxLines = 1)
+        }
+    }
+}
+
+/** Stands over the [words], or under them where there is no room, and always in the window. */
+private class BesideWords(private val words: Rect, private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val above = anchorBounds.top + words.top.roundToInt() - popupContentSize.height - gap
+        val below = anchorBounds.top + words.bottom.roundToInt() + gap
+        val left = anchorBounds.left + words.center.x.roundToInt() - popupContentSize.width / 2
+        fun within(value: Int, size: Int, room: Int) =
+            value.coerceIn(gap, maxOf(gap, room - size - gap))
+        return IntOffset(
+            within(left, popupContentSize.width, windowSize.width),
+            within(
+                if (above >= gap) above else below,
+                popupContentSize.height,
+                windowSize.height,
+            ),
+        )
+    }
+}

@@ -28,6 +28,7 @@ internal data class SavedDraft(
     val hidden: Boolean = false,
     /** The queued message that this one replaces, or null. */
     val edits: String? = null,
+    val excerpts: List<Excerpt> = emptyList(),
 )
 
 /** The unsent messages on this phone, one file for each. */
@@ -60,7 +61,9 @@ internal class DraftFiles(folder: () -> File) {
     fun write(draft: SavedDraft) {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for the drafts.")
         val text = hideKeys(draft.text)
-        val saved = draft.copy(text = text, hidden = text != draft.text)
+        val excerpts = draft.excerpts.map { it.copy(text = hideKeys(it.text)) }
+        val hidden = text != draft.text || excerpts != draft.excerpts
+        val saved = draft.copy(text = text, hidden = hidden, excerpts = excerpts)
         val temporary = Files.createTempFile(folder.toPath(), "draft", ".tmp")
         try {
             Files.write(temporary, encode(saved).toString().toByteArray())
@@ -91,6 +94,13 @@ internal class DraftFiles(folder: () -> File) {
             origin.from?.let {
                 put("pull", it.pull)
                 put("number", it.number)
+            }
+        }
+        putJsonArray("excerpts") {
+            for (excerpt in draft.excerpts) addJsonObject {
+                put("kind", excerpt.kind.name)
+                put("source", excerpt.source)
+                put("text", excerpt.text)
             }
         }
         putJsonArray("files") {
@@ -133,6 +143,15 @@ internal class DraftFiles(folder: () -> File) {
                 },
                 row.needed("hidden").toBooleanStrict(),
                 row["edits"]?.jsonPrimitive?.contentOrNull,
+                row["excerpts"]?.jsonArray.orEmpty().map {
+                    val excerpt = it.jsonObject
+                    Excerpt(
+                        ExcerptKind.entries.find { it.name == excerpt.needed("kind") }
+                            ?: ExcerptKind.QUOTE,
+                        excerpt.needed("source"),
+                        excerpt.needed("text"),
+                    )
+                },
             )
         return row.needed("at").toLong() to draft
     }

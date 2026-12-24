@@ -16,15 +16,31 @@ internal class Draft(
     val attempted: Int? = null,
     attachments: List<Attachment> = emptyList(),
     val chips: List<UploadChip> = attachments.map(::UploadChip),
+    val excerpts: List<Excerpt> = emptyList(),
 ) {
     val attachments
         get() = chips.mapNotNull { it.ready }
 
-    fun withChips(next: List<UploadChip>) = Draft(text, attempted, chips = next)
+    fun withChips(next: List<UploadChip>) =
+        Draft(text, attempted, chips = next, excerpts = excerpts)
+
+    fun withExcerpts(next: List<Excerpt>) =
+        Draft(text, attempted, chips = chips, excerpts = next.distinct())
+
+    /** What goes to the agent. */
+    val message
+        get() = excerpts.with(text)
+
+    /** Whether the excerpts leave no room for the [text]. */
+    val overfull
+        get() =
+            excerpts.isNotEmpty() &&
+                message.let { it.codePointCount(0, it.length) } > ProtocolLimits.MAX_MESSAGE_LENGTH
 
     fun edit(value: String, limit: Int): Draft {
         val count = value.codePointCount(0, value.length)
-        return if (count > limit) Draft(text, count, chips = chips) else Draft(value, chips = chips)
+        return if (count > limit) Draft(text, count, chips = chips, excerpts = excerpts)
+        else Draft(value, chips = chips, excerpts = excerpts)
     }
 
     fun warning(subject: String, limit: Int) = attempted?.let {
@@ -38,11 +54,12 @@ internal class Draft(
     }
 
     val empty
-        get() = text.isEmpty() && attempted == null && chips.isEmpty()
+        get() = text.isEmpty() && attempted == null && chips.isEmpty() && excerpts.isEmpty()
 
     val sendable
         get() =
             attempted == null &&
+                !overfull &&
                 chips.all { it.ready != null || it.gone } &&
                 validMessage(text, attachments.isNotEmpty()) &&
                 validAttachments(attachments)
@@ -116,7 +133,7 @@ internal class Drafts(
                 val chips =
                     if (saved.edits == null) saved.files.map(::UploadChip)
                     else saved.files.map { UploadChip(it.attachment) }
-                saved.key to Draft(saved.text, chips = chips)
+                saved.key to Draft(saved.text, chips = chips, excerpts = saved.excerpts)
             } + entries
         edits = back.mapNotNull { saved -> saved.edits?.let { saved.key to it } }.toMap() + edits
         origins =
@@ -143,9 +160,12 @@ internal class Drafts(
                     origins[key],
                     draft.chips.mapNotNull { it.saved },
                     edits = edits[key],
+                    excerpts = draft.excerpts,
                 )
             }
-            .filterValues { it.text.isNotEmpty() || it.files.isNotEmpty() }
+            .filterValues {
+                it.text.isNotEmpty() || it.files.isNotEmpty() || it.excerpts.isNotEmpty()
+            }
 
     private fun save(files: DraftFiles, next: Map<DraftKey, SavedDraft>) {
         for (key in written.keys - next.keys) files.delete(key)

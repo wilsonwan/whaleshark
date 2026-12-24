@@ -5,6 +5,7 @@ export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";
 export { DictatedField } from "./DictatedField";
 export { Draft, machineOf, uploaded } from "./drafts";
+export { joinExcerpts, type Excerpt } from "./excerpts";
 export { composerOf, focusComposer } from "./focus";
 export { composerColumn } from "./MessageField";
 export { DictationControls } from "./DictationControls";

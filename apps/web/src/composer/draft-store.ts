@@ -5,6 +5,7 @@ import {
   type Attachment,
   type WorktreeBase,
 } from "@whaleshark/protocol";
+import { isExcerptKind, type Excerpt } from "./excerpts";
 
 export interface Place {
   machine: string;
@@ -21,7 +22,7 @@ export interface SavedDraft {
   /** When it was saved, in milliseconds since the epoch. */
   at: number;
   text: string;
-  quote?: string;
+  excerpts?: readonly Excerpt[];
   issue?: { project: string; number: number };
   from?: StartedFrom;
   base?: WorktreeBase;
@@ -66,6 +67,18 @@ function itemOf(value: unknown) {
     : undefined;
 }
 
+/** Older versions of the app saved one `quote`. */
+function excerptsOf({ quote, excerpts }: Record<string, unknown>): Excerpt[] {
+  if (typeof quote === "string")
+    return [{ kind: "quote", source: "the conversation", text: quote }];
+  return (Array.isArray(excerpts) ? (excerpts as unknown[]) : []).flatMap((row) => {
+    const { kind, source, text } = record(row) ?? {};
+    return typeof source === "string" && typeof text === "string"
+      ? [{ kind: isExcerptKind(kind) ? kind : "quote", source, text }]
+      : [];
+  });
+}
+
 function parse(raw: string): SavedDraft | null {
   let value: Record<string, unknown> | undefined;
   try {
@@ -85,7 +98,7 @@ function parse(raw: string): SavedDraft | null {
   return {
     at: value.at,
     text: value.text,
-    quote: string(value.quote),
+    excerpts: excerptsOf(value),
     issue: itemOf(value.issue),
     ...(from && (kind === "issue" || kind === "pullRequest") && { from: { ...from, kind } }),
     ...(base.success && { base: base.data }),
@@ -160,12 +173,14 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"
       return null;
     }
     const text = hideKeys(draft.text);
-    const quote = draft.quote && hideKeys(draft.quote);
+    const excerpts = draft.excerpts?.map((row) => ({ ...row, text: hideKeys(row.text) }));
+    const hidden =
+      text !== draft.text || excerpts?.some((row, i) => row.text !== draft.excerpts?.[i]?.text);
     const raw = JSON.stringify({
       ...draft,
       text,
-      quote,
-      ...((text !== draft.text || quote !== draft.quote) && { hidden: true }),
+      excerpts,
+      ...(hidden && { hidden: true }),
       at: Date.now(),
     } satisfies SavedDraft);
     const isNew = localStorage.getItem(key) === null;

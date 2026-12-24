@@ -22,13 +22,16 @@ internal fun Attachment.description() = description(kind, name, size)
 
 @Composable
 internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) {
-    if (draft.chips.isEmpty()) return
+    if (draft.chips.isEmpty() && draft.excerpts.isEmpty()) return
     Row(
         Modifier.fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(start = 8.dp, top = 8.dp, end = 8.dp),
         Arrangement.spacedBy(8.dp),
     ) {
+        for ((index, excerpt) in draft.excerpts.withIndex()) key(excerpt) {
+            ExcerptChip(excerpt, index, !busy) { input.remove(draft, excerpt) }
+        }
         for ((index, chip) in draft.chips.withIndex()) key(chip) {
             DraftAttachment(input, draft, chip, index, busy)
         }

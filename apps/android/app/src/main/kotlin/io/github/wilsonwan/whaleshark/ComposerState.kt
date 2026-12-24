@@ -96,6 +96,15 @@ internal class ComposerState(
             )
     }
 
+    /**
+     * Puts words from elsewhere beside the message, and the person in the box to write about them.
+     */
+    fun ask(excerpt: Excerpt) {
+        if (reserved || sending) return
+        draft = draft.withExcerpts(draft.excerpts + excerpt)
+        wantsFocus = true
+    }
+
     override val input: MessageInput =
         MessageInput(
             machine,
@@ -198,8 +207,8 @@ internal class ComposerState(
                 sent.attachmentProblem(current) == null
         }
         return write(connection, Operation.SEND, ::eligible, sent, agent, action, away = away) {
-            if (entry != null) editQueued(id, entry, sent.text, sent.attachments)
-            else send(id, sent.text, action.delivery, sent.attachments)
+            if (entry != null) editQueued(id, entry, sent.message, sent.attachments)
+            else send(id, sent.message, action.delivery, sent.attachments)
         }
     }
 
@@ -222,7 +231,8 @@ internal class ComposerState(
     }
 
     fun showSent(draft: Draft, action: SendAction, after: Long) {
-        if (action == SendAction.SEND || action == SendAction.STEER) sent = Sent(draft.text, after)
+        if (action == SendAction.SEND || action == SendAction.STEER)
+            sent = Sent(draft.message, after)
     }
 
     /** Sends an earlier [message] again as it was, and leaves the draft alone. */

@@ -45,7 +45,9 @@ internal fun Composer(
     val agents = controls.machine.agents
     val agent = connection?.let { agents.listed(it) }?.find { it.id == session.agent }
     val known = agents.cached.find { it.id == session.agent }
-    val problem = draft.attachmentProblem(agent)
+    val problem =
+        if (draft.overfull) "This is too long with the words you added. Remove some of them."
+        else draft.attachmentProblem(agent)
     val reserved = controls.reserved
     var confirm by remember(controls, hold, connection, session.running) { mutableStateOf(false) }
     val offline = if (connection == null) "Not connected to $name." else null
@@ -55,7 +57,11 @@ internal fun Composer(
     val editing = controls.editing != null
     val action = if (editing) SendAction.SAVE else session.sendAction(agent)
     val unwritten = draft.text.isBlank() && !draft.sendable
-    val something = draft.text.isNotBlank() || draft.chips.isNotEmpty() || draft.attempted != null
+    val something =
+        draft.text.isNotBlank() ||
+            draft.chips.isNotEmpty() ||
+            draft.excerpts.isNotEmpty() ||
+            draft.attempted != null
     val permitting = rememberSaveable { mutableStateOf(false) }
     val choosing = controls.modelSheet
     val prediction =
