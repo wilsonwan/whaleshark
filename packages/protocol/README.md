@@ -516,7 +516,7 @@ The server looks in the project's folder first, then in folders with names such 
 
 ### What a restart would interrupt
 
-`server.activity` takes `{}` and returns `{ busy }`. `busy` is true while a program runs in front in a terminal, or a job in one, and while an install, a download, a clone, a sign-in, a dictation or a reading aloud is going on. The desktop app asks before it updates the server of its own computer by itself. It does not cover the sessions, which the directory already tells. An older server answers `unknown_method`, and is then not updated by itself.
+`server.activity` takes `{}` and returns `{ busy }`. `busy` is true while a program runs in front in a terminal, or a job in one, and while an install, a download, a clone, a sign-in, a dictation, a reading aloud, an automation or a change of a worktree or branch is going on. The desktop app asks before it updates the server of its own computer by itself. It does not cover the sessions, which the directory already tells. An older server answers `unknown_method`, and is then not updated by itself.
 
 ### Making a new folder
 
