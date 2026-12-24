@@ -660,6 +660,25 @@ describe("session cards", () => {
     ).toBeTruthy();
   });
 
+  test("pinning and unpinning a session each offer Undo", async () => {
+    const { source, user } = startCards();
+    const pin = vi.spyOn(source, "pin");
+    const unpin = vi.spyOn(source, "unpin");
+    const act = async (title: string, name: string) => {
+      await user.hover(card(title));
+      await user.click(within(card(title).parentElement!).getByRole("button", { name }));
+    };
+    await act("Restore", "Pin");
+    expect(await screen.findByText("Session pinned")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(unpin).toHaveBeenCalledExactlyOnceWith("plain"));
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await act("Pinned work", "Unpin");
+    expect(await screen.findByText("Session unpinned")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(pin).toHaveBeenLastCalledWith("pinned"));
+  });
+
   test("a session whose computer is not connected has its own mark and says so to a screen reader", () => {
     startCards({ ...studio, active: false });
     const away = card("Restore");
@@ -1033,7 +1052,12 @@ describe("row actions", () => {
       await waitFor(() => expect(pin).toHaveBeenCalledTimes(2));
       expect(pin.mock.calls.map(([id]) => id)).toEqual(["b", "a"]);
       await ctrlClick(user, "a", "b");
-      expect(barButton("Unpin")).toBeTruthy();
+      await user.click(barButton("Unpin"));
+      const unpinned = await screen.findByText("2 sessions unpinned");
+      await user.click(within(unpinned.parentElement!).getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(pin).toHaveBeenCalledTimes(4));
+      expect(pin.mock.calls.slice(2).map(([id]) => id)).toEqual(["b", "a"]);
+      await ctrlClick(user, "a", "b");
       await ctrlClick(user, "w");
       await user.click(barButton("Archive"));
       await waitFor(() => expect(archive).toHaveBeenCalledTimes(2));
