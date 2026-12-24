@@ -31,7 +31,7 @@ import { whole } from "./Links";
 import { hidden, ScriptText } from "./Script";
 import { FieldError, Line, Part } from "./EditorParts";
 import { nameFrom, readSentence } from "./sentence";
-import { Timing } from "./Timing";
+import { Timing } from "./TimingFields";
 import { blankTime, choose, readNote, timeFrom, type Chosen } from "./written";
 import { oldScriptAdvice } from "./source";
 import { TooOld } from "../connection";

@@ -7,7 +7,7 @@ import type { Schedule } from "@whaleshark/protocol";
 import { ok, SourceProvider } from "../sessions";
 import { TooltipProvider } from "../ui/Tooltip";
 import { Editor } from "./Editor";
-import { anotherTime } from "./Timing";
+import { anotherTime } from "./TimingFields";
 import { test, expect, vi } from "vite-plus/test";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { renderApp } from "../test/app";
