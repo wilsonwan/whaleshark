@@ -529,6 +529,22 @@ test("shutdown during a held permissions patch removes the allows before the pro
   await session.close();
 });
 
+test("an interrupt before preparation keeps the grant for the next turn", async () => {
+  const { session, state, requests, tools, finish } = preparingTools();
+  await session.setMode("ask");
+  const first = session.startTurn("stopped");
+  session.interrupt();
+  await first;
+  expect(state.puts).toBe(0);
+  expect(requests).toEqual([]);
+  expect(tools.release).not.toHaveBeenCalled();
+  await session.startTurn("next");
+  await finish();
+  expect(state.puts).toBe(1);
+  expect(requests).toEqual([withTools, "prompt"]);
+  await session.close();
+});
+
 test("stderr marks withheld lines and does not print either piece of a split token", () => {
   const { http, raw } = setup();
   const { token } = grant();
@@ -1294,6 +1310,17 @@ test("a recovered row masks a password that continues in a delta or a replacemen
     true,
   );
   expect(events.filter((e) => e.type === "text-appended" && e.text === "[hidden]")).toHaveLength(2);
+});
+
+test("sixteen requests can be open, a seventeenth closes the connection", async () => {
+  const { session, begin, send, events, close } = transport();
+  await session.startTurn("test");
+  begin();
+  for (let n = 0; n < 17; n++)
+    send("permission.asked", { ...permission, id: String(n).padStart(1024, "_") });
+  await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "failed" }));
+  expect(events.filter((e) => e.type === "request")).toHaveLength(16);
+  expect(close).toHaveBeenCalledOnce();
 });
 
 test("an invalid request id cannot become a route", async () => {

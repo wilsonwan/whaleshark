@@ -2,7 +2,7 @@ import { plainText } from "./clean-text.ts";
 import { itemContentSchema, type ItemContent } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent, ReportedContent } from "./adapter.ts";
-import { CodexMapping, maxEarlyNotifications } from "./codex-mapping.ts";
+import { CodexMapping, maxEarlyNotifications, maxOpenItems } from "./codex-mapping.ts";
 import { unknownErrorText } from "./codex-rpc.ts";
 import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { SessionStore } from "./session-store.ts";
@@ -844,6 +844,22 @@ describe("what is broken never fails the session", () => {
       expect(run.events).toEqual([{ type: "turn-ended", outcome: "done" }]);
     },
   );
+
+  test("a message that throws when it is read is dropped and does not throw", () => {
+    const run = start();
+    const hostile = {
+      threadId: thread,
+      turnId: turn,
+      get item(): never {
+        throw new Error("boom");
+      },
+    };
+    expect(() => run.note("item/started", hostile)).not.toThrow();
+    expect(() => run.note("item/agentMessage/delta", hostile)).not.toThrow();
+    expect(() => run.note("turn/completed", hostile)).not.toThrow();
+    expect(run.drops).toHaveLength(3);
+    expect(run.events).toEqual([]);
+  });
 });
 
 describe("the end of a turn", () => {
@@ -993,5 +1009,14 @@ describe("the real timeline and long outputs", () => {
     expect(tools.map((tool) => [tool.output.length, tool.outputTruncated])).toEqual(
       Array(6).fill([990_003, false]),
     );
+  });
+});
+
+describe("what the mapping remembers", () => {
+  test("of 1,001 items started and never completed the 1,001st is refused", () => {
+    const run = start();
+    for (let index = 0; index <= maxOpenItems; index++) run.started(command(`c${index}`));
+    expect(run.events).toHaveLength(maxOpenItems);
+    expect(run.drops).toEqual([`an item from Codex past the ${maxOpenItems} open at once`]);
   });
 });
