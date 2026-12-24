@@ -6,8 +6,9 @@ export const serverActivityMethods = {
     params: z.object({}),
     result: z.object({
       /**
-       * A program runs in a terminal, or an install, a download, a clone, a sign-in, a dictation or
-       * a reading aloud is going on. What the sessions do is in the directory.
+       * A program runs in a terminal, or an install, a download, a clone, a sign-in, a dictation, a
+       * reading aloud, an automation or a change of a worktree or branch is going on. What the
+       * sessions do is in the directory.
        */
       busy: z.boolean(),
     }),
