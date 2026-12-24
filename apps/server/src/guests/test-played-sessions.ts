@@ -1,0 +1,81 @@
+import { errorCode, type SessionEntity, type TimelineItem } from "@whaleshark/protocol";
+import type { Directory } from "../directory.ts";
+import { MethodError } from "../method-error.ts";
+import type { GuestsOptions } from "./index.ts";
+
+type Follower = (change: { items: TimelineItem[] }) => void;
+
+/** Sessions whose agents say what a test wants. What was said outlasts a restart of the server. */
+export class PlayedSessions {
+  readonly #items = new Map<string, TimelineItem[]>();
+  #followers = new Map<string, Set<Follower>>();
+  #directory: Directory | undefined;
+  #seq = 0;
+  /** How often a session was looked into. */
+  reads = 0;
+
+  put(id: string, changes: Partial<SessionEntity["data"]> = {}): void {
+    const data: SessionEntity["data"] = {
+      agent: "fake",
+      project: "project",
+      title: "Fly the kite",
+      created: 1,
+      lastActivity: 1,
+      state: "done",
+      unread: false,
+      request: null,
+      ...changes,
+    };
+    this.#directory?.put({ kind: "session", id, data });
+  }
+
+  items(id: string): TimelineItem[] {
+    return this.#items.get(id) ?? [];
+  }
+
+  say(id: string, text: string, more: { item?: string; streaming?: boolean } = {}): TimelineItem {
+    const rev = ++this.#seq;
+    const all = this.items(id);
+    const before = all.find((item) => item.id === more.item);
+    const item = {
+      id: more.item ?? `i-${rev}`,
+      seq: before?.seq ?? rev,
+      rev,
+      time: 1,
+      kind: "agent",
+      author: "Otter",
+      model: null,
+      text,
+      streaming: more.streaming ?? false,
+    } as TimelineItem;
+    this.#items.set(id, [...all.filter((one) => one !== before), item]);
+    for (const follower of this.#followers.get(id) ?? []) follower({ items: [item] });
+    return item;
+  }
+
+  /** The sessions as a server that starts with this directory gives them. */
+  start(directory: Directory, shared: (id: string) => void): GuestsOptions["sessions"] {
+    this.#directory = directory;
+    this.#followers = new Map();
+    const followers = this.#followers;
+    const subscribe = ({ session }: { session: string }, follower: Follower) => {
+      this.reads++;
+      const all = followers.get(session) ?? new Set();
+      followers.set(session, all.add(follower));
+      const items = this.items(session);
+      const seq = items.reduce((most, item) => Math.max(most, item.seq), 0);
+      return {
+        result: { epoch: "e", seq, reset: true, older: false, items },
+        unsubscribe: () => all.delete(follower),
+      };
+    };
+    return {
+      check(id) {
+        if (!directory.get("session", id)) throw new MethodError(errorCode.notFound, "No session");
+      },
+      subscribe: subscribe as unknown as GuestsOptions["sessions"]["subscribe"],
+      fetch: () => ({ items: [], older: false }),
+      sharedChanged: shared,
+    };
+  }
+}

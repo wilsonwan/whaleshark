@@ -2,30 +2,36 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   errorCode,
   maxGuestLinks,
-  maxNoticeTitleLength,
-  maxSessionLineLength,
   type GuestLink,
   type Guests as GuestsState,
-  type Notification,
   type ParsedParams,
   type Result,
-  type TimelineItem,
 } from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
 import type { Directory } from "../directory.ts";
-import { visibleLine } from "../hub/notice.ts";
 import { MethodError } from "../method-error.ts";
 import type { Handlers } from "../methods.ts";
 import { guestsChanged } from "../record/guests.ts";
 import type { Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
-import { GuestCopy, inPieces } from "./copy.ts";
+import { inPieces, type CopyChange } from "./copy.ts";
 import type { Hider } from "./hide.ts";
 import { Host, type GuestAnswer } from "./host.ts";
 import type { Launcher } from "./launch.ts";
-import { withoutPlaces, type Surroundings } from "./places.ts";
-import { maxCopyItems, maxSuggestionsAnHour } from "./program/wire.ts";
-import { GuestStore, lengths, type StoredLink } from "./store.ts";
+import { Lending, type LendingOptions } from "./lending.ts";
+import { LoanDesk, type LentSession } from "./loan-desk.ts";
+import {
+  copyOf,
+  isOpen,
+  linkNotice,
+  newestOf,
+  type CopyOptions,
+  type GuestNotice,
+  type OwnCopy,
+} from "./own-copy.ts";
+import type { Surroundings } from "./places.ts";
+import { maxSuggestionsAnHour } from "./program/wire.ts";
+import { GuestStore, lengths, type LentFrom, type StoredLink } from "./store.ts";
 
 type GuestHandlers = Pick<
   Handlers,
@@ -35,13 +41,11 @@ type GuestHandlers = Pick<
   | "guests.renew"
   | "guests.stop"
   | "guests.closeSuggestion"
+  | "guests.lend"
+  | "guests.takeBack"
 >;
 
 const hourMs = 60 * 60_000;
-/** A live answer reaches guests this often, and a long one less often. */
-const quickMs = 200;
-const slowMs = 1000;
-const longText = 8 * 1024;
 /** How long the program stays after the last link ended, to tell the open pages. */
 const farewellMs = 1000;
 const longestTimer = 2 ** 31 - 1;
@@ -51,9 +55,26 @@ const notHubText =
 const offText = "Guest links are switched off on this computer.";
 const goneText = "This guest link has ended.";
 const noSessionText = "No such session";
-const spans = { hour: "an hour", day: "a day", week: "a week" } as const;
+const awayText = "The computer of this session is not connected to the hub now.";
+const noComputerText = "This computer has not joined the hub.";
+const otherLoanText =
+  "The computer lent something else than this link is for. Lend the session again.";
+const noLoanText = "This link is not to a session of another computer.";
+const lendAgainText = "Lend the session again on its computer to renew this link.";
 
-export type GuestNotice = Pick<Notification, "guest" | "cause" | "title" | "text">;
+/** What the part of the server that knows the hub gives to the guests of lent sessions. */
+export interface HubForGuests {
+  /** The hub that is chosen, or null. */
+  readonly id: string | null;
+  readonly isHub: boolean;
+  /** Whether other computers can join this one. */
+  readonly canBeJoined: boolean;
+  /** How this computer reaches the hub, once it joined. */
+  way: LendingOptions["way"];
+  /** The computer whose line in `authorized_keys` this is, while it may use the hub. */
+  computerOf: (line: string) => string | undefined;
+  isMember: (computer: string) => boolean;
+}
 
 export interface GuestsOptions {
   db: DatabaseSync;
@@ -65,34 +86,43 @@ export interface GuestsOptions {
   launcher: Launcher;
   clock: SessionClock;
   home: string;
+  dataDir: string;
   log: (line: string) => void;
-  isHub: () => boolean;
+  hub: HubForGuests;
+  startSsh?: LendingOptions["start"];
   notify: (notice: GuestNotice) => void;
 }
 
 interface Live {
   link: StoredLink;
-  title: string;
   watching: number;
-  copy: GuestCopy;
-  /** Later versions of items that no guest was sent yet. */
-  waiting: Map<string, TimelineItem>;
-  timer: unknown;
-  end: () => void;
+  source: ({ of: "own" } & Pick<OwnCopy, "rename">) | { of: "lent"; lent: LentSession };
+  shown: Pick<OwnCopy, "title" | "copy" | "end">;
 }
+
+type Choices = Pick<StoredLink, "session" | "name" | "scope" | "lasts" | "suggest" | "from">;
 
 const token = (bytes: number) => randomBytes(bytes).toString("base64url");
 const hashOf = (text: string) => createHash("sha256").update(text).digest("base64");
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+function checkLent({ about }: LentSession, { session, scope, lasts }: Choices): void {
+  if (about?.session !== session || about.scope !== scope || about.lasts !== lasts)
+    throw new MethodError(errorCode.failed, otherLoanText);
+}
+
 /**
- * The links with which guests watch a session each. It decides what a guest may see and makes the
+ * The links with which guests watch a session each, of this computer or lent by another one, and
+ * what this computer lends itself. It decides what a guest may see and makes the
  * copy of it. The program that talks to guests is given that copy and nothing else.
  */
 export class Guests {
   readonly #options: GuestsOptions;
   readonly #store: GuestStore;
   readonly #host: Host;
+  readonly #copies: CopyOptions;
+  readonly #desk: LoanDesk;
+  readonly #lending: Lending;
   readonly #live = new Map<string, Live>();
   readonly #followers = new Set<(state: GuestsState) => void>();
   #making = 0;
@@ -120,6 +150,27 @@ export class Guests {
         this.#changed();
       },
     });
+    const { directory, sessions, around, hider, clock, log, home, dataDir, hub } = options;
+    this.#copies = { directory, sessions, around, hider, clock };
+    this.#desk = new LoanDesk({
+      dataDir,
+      clock,
+      log,
+      computerOf: (line) => hub.computerOf(line),
+      cleaning: { hider, around: { folders: [], home } },
+    });
+    this.#lending = new Lending({
+      ...this.#copies,
+      db: options.db,
+      sessions,
+      log,
+      way: () => hub.way(),
+      hub: () => ({ id: hub.id, isHere: hub.isHub }),
+      notify: options.notify,
+      start: options.startSsh,
+      changed: () => this.#changed(),
+      sharedChanged: (session) => this.#sharedChanged(session),
+    });
   }
 
   /** Call it once the directory holds every session. */
@@ -129,38 +180,81 @@ export class Guests {
       removed: (session) => this.#endOf(session),
       changed: (_previous, { id, data }) => {
         if (data.archivedAt != null) return this.#endOf(id);
-        for (const live of this.#live.values())
-          if (live.link.session === id) this.#name(live, data.title);
+        for (const { link, source, shown } of this.#live.values())
+          if (source.of === "own" && link.session === id && source.rename(data.title))
+            this.#host.send({ kind: "title", link: link.id, title: shown.title });
+        this.#lending.renamed(id, data.title);
       },
     });
+    this.#lending.start();
     const now = this.#options.clock.now();
-    if (!this.#options.isHub()) return this.hubChanged();
+    if (!this.#options.hub.isHub) return this.#useRole();
     for (const link of this.#store.links())
       if (link.until <= now || !this.#serve(link)) this.#store.remove(link.id);
     this.#plan();
     if (this.#live.size) this.#host.want();
+    this.#openDesk();
   }
 
   /** Ends the program. The links go on after the next start. */
-  stop(): void {
+  async stop(): Promise<void> {
     const { clock } = this.#options;
     clock.clearTimeout(this.#expiry);
     clock.clearTimeout(this.#farewell);
-    for (const live of this.#live.values()) this.#leave(live);
+    this.#lending.stop();
+    const closed = this.#desk.stop();
+    for (const { shown } of this.#live.values()) shown.end();
     this.#live.clear();
     this.#host.end();
+    await closed;
   }
 
-  /** A computer that is not the hub any more has no guests. */
+  /** Call it when another hub was chosen, or none. */
   hubChanged(): void {
-    if (!this.#options.isHub()) this.#switchOff();
+    this.#lending.hubChanged();
+    this.#useRole();
+  }
+
+  /** Call it when this computer joined its hub, maybe at another address than before. */
+  joined(): void {
+    this.#lending.joined();
     this.#changed();
   }
 
+  /** Ends the links to what a computer lent that was removed from this hub. */
+  computerRemoved(computer: string): void {
+    for (const { link } of this.#live.values())
+      if (link.from?.computer === computer) this.#end(link.id);
+    this.#desk.remove(computer);
+  }
+
+  /** Whether a link of this hub uses a loan. No other computer has anything to say of guests. */
+  uses(computer: string, loan: string): boolean {
+    return this.#desk.uses(computer, loan);
+  }
+
   shared(session: string): { links: number; watching: number } | undefined {
-    const of = [...this.#live.values()].filter(({ link }) => link.session === session);
-    if (!of.length) return undefined;
-    return { links: of.length, watching: of.reduce((sum, { watching }) => sum + watching, 0) };
+    const { links, watching } = this.#lending.shared(session);
+    const of = [...this.#live.values()].filter(
+      ({ link, source }) => source.of === "own" && link.session === session,
+    );
+    if (!of.length && !links) return undefined;
+    return {
+      links: links + of.length,
+      watching: of.reduce((sum, live) => sum + live.watching, watching),
+    };
+  }
+
+  /** A computer that is not the hub any more has no guests. */
+  #useRole(): void {
+    if (!this.#options.hub.isHub) this.#switchOff();
+    this.#openDesk();
+    this.#changed();
+  }
+
+  #openDesk(): void {
+    const { isHub, canBeJoined } = this.#options.hub;
+    void this.#desk.open(isHub && canBeJoined);
   }
 
   /** Waits until the directory passed on the change that this may come from. */
@@ -170,23 +264,27 @@ export class Guests {
 
   get #state(): GuestsState {
     const closed = this.#closed();
+    const loans = this.#lending.state;
     return {
-      on: this.#store.active && this.#options.isHub(),
+      on: this.#store.active && this.#options.hub.isHub,
       ...(closed && { closed }),
       links: [...this.#live.values()].map((live) => this.#shown(live)),
+      ...(loans && { loans }),
     };
   }
 
   #closed(): string | undefined {
-    return this.#options.isHub() ? this.#options.launcher.problem() : notHubText;
+    return this.#options.hub.isHub ? this.#options.launcher.problem() : notHubText;
   }
 
-  #shown({ link, watching }: Live): GuestLink {
+  #shown({ link, watching, source }: Live): GuestLink {
     const suggestion = this.#store.suggestion(link.id);
-    const { problem } = this.#host;
+    const isAway = source.of === "lent" && !source.lent.isHere;
+    const problem = this.#host.problem ?? (isAway ? awayText : undefined);
     return {
       id: link.id,
       session: link.session,
+      ...(link.from && { from: link.from }),
       name: link.name,
       scope: link.scope,
       lasts: link.lasts,
@@ -214,14 +312,18 @@ export class Guests {
   }
 
   #checkOn(): void {
-    if (!this.#options.isHub()) throw new MethodError(errorCode.notAllowed, notHubText);
+    if (!this.#options.hub.isHub) throw new MethodError(errorCode.notAllowed, notHubText);
     if (!this.#store.active) throw new MethodError(errorCode.notAllowed, offText);
   }
 
-  #checkSession(session: string): void {
-    this.#options.sessions.check(session);
-    const data = this.#options.directory.get("session", session)?.data;
-    if (!data || data.archivedAt != null) throw new MethodError(errorCode.notFound, noSessionText);
+  #checkSession({ session, from }: Choices): void {
+    const { sessions, directory, hub } = this.#options;
+    if (from) {
+      if (!hub.isMember(from.computer)) throw new MethodError(errorCode.notFound, noComputerText);
+      return;
+    }
+    sessions.check(session);
+    if (!isOpen(directory, session)) throw new MethodError(errorCode.notFound, noSessionText);
   }
 
   #checkRoom(name: string): void {
@@ -234,43 +336,56 @@ export class Guests {
       throw new MethodError(errorCode.conflict, `${name} has a guest link already.`);
   }
 
-  async #make(
-    params: Pick<StoredLink, "session" | "name" | "scope" | "lasts" | "suggest">,
-    replaced?: string,
-  ): Promise<Result<"guests.make">> {
+  async #make(params: Choices, replaced?: string): Promise<Result<"guests.make">> {
     const check = () => {
       this.#checkOn();
-      this.#checkSession(params.session);
+      this.#checkSession(params);
       if (replaced === undefined) this.#checkRoom(params.name);
       else this.#get(replaced);
     };
     check();
     this.#making++;
+    let lent: LentSession | undefined;
     try {
       const problem = await this.#host.ready();
       check();
       if (problem) throw new MethodError(errorCode.failed, problem);
-      return this.#add(params, replaced);
+      if (params.from) {
+        lent = this.#desk.borrow(params.from);
+        const missing = await this.#desk.firstOf(lent);
+        check();
+        if (missing) throw new MethodError(errorCode.failed, missing);
+        checkLent(lent, params);
+      }
+      const made = this.#add(params, replaced, lent);
+      lent = undefined;
+      return made;
     } finally {
+      lent?.end();
       this.#making--;
       this.#rest();
     }
   }
 
   #add(
-    params: Pick<StoredLink, "session" | "name" | "scope" | "lasts" | "suggest">,
+    params: Choices,
     replaced: string | undefined,
+    lent: LentSession | undefined,
   ): Result<"guests.make"> {
-    const { clock, notify } = this.#options;
+    const { clock, notify, sessions } = this.#options;
     const now = clock.now();
     const secret = token(32);
     const before = replaced === undefined ? undefined : this.#get(replaced).link;
     const link: StoredLink = {
       ...params,
       id: token(12),
-      after: before ? before.after : params.scope === "all" ? 0 : this.#newest(params.session),
+      after: before
+        ? before.after
+        : params.scope === "all" || lent
+          ? 0
+          : newestOf(sessions, params.session),
       made: now,
-      until: now + lengths[params.lasts],
+      until: now + Math.min(lengths[params.lasts], lent?.about?.left ?? Infinity),
       secret: hashOf(secret),
       cookie: null,
       opened: null,
@@ -278,7 +393,7 @@ export class Guests {
     };
     if (before) this.#end(before.id);
     this.#store.add(link);
-    const live = this.#serve(link);
+    const live = this.#serve(link, lent);
     if (!live) {
       this.#store.remove(link.id);
       throw new MethodError(errorCode.notFound, noSessionText);
@@ -286,90 +401,53 @@ export class Guests {
     this.#introduce(live);
     this.#plan();
     guestsChanged("made");
-    const about = live.title ? `“${live.title}”` : "a session without a title";
-    notify({
-      guest: link.id,
-      cause: "guest-link",
-      title: visibleLine(`A guest link was made for ${link.name}`, maxNoticeTitleLength),
-      text: visibleLine(`For ${spans[link.lasts]}, for ${about}`, maxSessionLineLength),
-    });
-    this.#sharedChanged(link.session);
+    if (!lent) {
+      notify(linkNotice(link.id, link, live.shown.title));
+      this.#sharedChanged(link.session);
+    }
     this.#changed();
     const address = `http://127.0.0.1:${this.#store.port}/#${link.id}.${secret}`;
     return { link: this.#shown(live), address };
   }
 
-  #newest(session: string): number {
-    const { result, unsubscribe } = this.#options.sessions.subscribe({ session }, () => {});
-    unsubscribe();
-    return result.seq;
-  }
-
   /** Copies the session of a link and follows it. Undefined when there is no such session. */
-  #serve(link: StoredLink): Live | undefined {
-    const { sessions, directory, around, hider, clock } = this.#options;
-    const { session } = link;
-    const data = directory.get("session", session)?.data;
-    if (!data || data.archivedAt != null) return undefined;
-    const waiting = new Map<string, TimelineItem>();
-    const { result, unsubscribe } = sessions.subscribe({ session }, ({ items }) => {
-      for (const item of items) if (item.seq > link.after) waiting.set(item.id, item);
-      if (!waiting.size || live.timer !== undefined) return;
-      const isLong = items.some((item) => item.kind === "agent" && item.text.length > longText);
-      live.timer = clock.setTimeout(
-        () => {
-          live.timer = undefined;
-          this.#pass(live);
-        },
-        isLong ? slowMs : quickMs,
-      );
-    });
-    const items = [...result.items];
-    for (let { older } = result; older && items.length < maxCopyItems;) {
-      const before = items.reduce((least, { seq }) => Math.min(least, seq), Infinity);
-      if (before <= link.after) break;
-      const page = sessions.fetch({ session, before });
-      if (!page.items.length) break;
-      items.push(...page.items);
-      ({ older } = page);
-    }
-    const copy = new GuestCopy({ around: () => around(session), hider, after: link.after });
-    copy.take(items);
-    const live: Live = {
-      link,
-      title: this.#clean(session, data.title),
-      watching: 0,
-      copy,
-      waiting,
-      timer: undefined,
-      end: unsubscribe,
-    };
-    this.#live.set(link.id, live);
+  #serve(link: StoredLink, borrowed?: LentSession): Live | undefined {
+    const live = link.from ? this.#serveLent(link, link.from, borrowed) : this.#serveOwn(link);
+    if (live) this.#live.set(link.id, live);
     return live;
   }
 
-  #clean(session: string, title: string): string {
-    const { around, hider } = this.#options;
-    return visibleLine(withoutPlaces(hider.hide(title), around(session)), 200) ?? "";
+  #serveOwn(link: StoredLink): Live | undefined {
+    const own = copyOf(this.#copies, link, (change) => this.#pass(link.id, change));
+    return own && { link, watching: 0, source: { of: "own", rename: own.rename }, shown: own };
   }
 
-  #name(live: Live, given: string): void {
-    const title = this.#clean(live.link.session, given);
-    if (title === live.title) return;
-    live.title = title;
-    this.#host.send({ kind: "title", link: live.link.id, title });
+  #serveLent(link: StoredLink, from: LentFrom, borrowed?: LentSession): Live | undefined {
+    if (!this.#options.hub.isMember(from.computer)) return undefined;
+    const lent = borrowed ?? this.#desk.borrow(from);
+    lent.events = {
+      copied: () => {
+        this.#host.send({ kind: "copy", link: link.id, copy: lent.copy.name });
+        this.#pass(link.id, lent.copy.all);
+        this.#host.send({ kind: "copied", link: link.id });
+      },
+      items: (change) => this.#pass(link.id, change),
+      title: () => this.#host.send({ kind: "title", link: link.id, title: lent.title }),
+      here: () => {
+        this.#host.send({ kind: "away", link: link.id, away: !lent.isHere });
+        this.#changed();
+      },
+      over: () => this.#end(link.id),
+    };
+    return { link, watching: 0, source: { of: "lent", lent }, shown: lent };
   }
 
-  #pass(live: Live): void {
-    const change = live.copy.take([...live.waiting.values()]);
-    live.waiting.clear();
-    if (!change.items.length) return;
-    for (const piece of inPieces(change))
-      this.#host.send({ kind: "items", link: live.link.id, ...piece });
+  #pass(link: string, change: CopyChange): void {
+    for (const piece of inPieces(change)) this.#host.send({ kind: "items", link, ...piece });
   }
 
   /** Tells a program that just started everything about a link. */
-  #introduce({ link, title, copy }: Live): void {
+  #introduce({ link, source, shown: { title, copy } }: Live): void {
     this.#host.send({
       kind: "link",
       link: {
@@ -380,33 +458,30 @@ export class Guests {
         title,
         suggest: link.suggest,
         copy: copy.name,
+        away: source.of === "lent" && !source.lent.isHere,
       },
     });
-    for (const piece of inPieces(copy.all))
-      this.#host.send({ kind: "items", link: link.id, ...piece });
-  }
-
-  #leave(live: Live): void {
-    live.end();
-    this.#options.clock.clearTimeout(live.timer);
+    this.#pass(link.id, copy.all);
   }
 
   #end(id: string): void {
     const live = this.#live.get(id);
     if (!live) return;
     this.#live.delete(id);
-    this.#leave(live);
+    live.shown.end();
     this.#store.remove(id);
     this.#host.stop(id);
     guestsChanged("ended");
-    this.#sharedChanged(live.link.session);
+    if (live.source.of === "own") this.#sharedChanged(live.link.session);
     this.#plan();
     this.#rest();
     this.#changed();
   }
 
   #endOf(session: string): void {
-    for (const { link } of this.#live.values()) if (link.session === session) this.#end(link.id);
+    this.#lending.endOf(session);
+    for (const { link } of this.#live.values())
+      if (!link.from && link.session === session) this.#end(link.id);
   }
 
   #switchOff(): void {
@@ -461,7 +536,8 @@ export class Guests {
         live.watching = answer.count;
         live.link = { ...link, seen: now };
         this.#store.saw(link.id, now);
-        this.#sharedChanged(link.session);
+        if (live.source.of === "lent") live.source.lent.watching = answer.count;
+        else this.#sharedChanged(link.session);
         break;
       case "suggestion":
         this.#host.send({
@@ -515,17 +591,20 @@ export class Guests {
       this.#changed();
       return {};
     },
-    "guests.make": ({ files, ...params }: ParsedParams<"guests.make">) => {
+    "guests.make": ({ files, from, ...params }: ParsedParams<"guests.make">) => {
       if (files)
         throw new MethodError(
           errorCode.notAllowed,
           "Guests cannot be shown changes and files yet.",
         );
-      return this.#make(params);
+      return this.#make({ ...params, from: from ?? null });
     },
-    "guests.renew": ({ link }) => {
-      const { session, name, scope, lasts, suggest } = this.#get(link).link;
-      return this.#make({ session, name, scope, lasts, suggest }, link);
+    "guests.renew": ({ link, loan }) => {
+      const { session, name, scope, lasts, suggest, from } = this.#get(link).link;
+      if (from ? loan === undefined : loan !== undefined)
+        throw new MethodError(errorCode.notAllowed, from ? lendAgainText : noLoanText);
+      const next: LentFrom | null = from && { computer: from.computer, loan: loan! };
+      return this.#make({ session, name, scope, lasts, suggest, from: next }, link);
     },
     "guests.stop": ({ link }) => {
       this.#get(link);
@@ -536,6 +615,11 @@ export class Guests {
       if (!this.#store.closeSuggestion(this.#get(link).link.id, suggestion))
         throw new MethodError(errorCode.notFound, "This suggestion was closed already.");
       this.#changed();
+      return {};
+    },
+    "guests.lend": (params) => this.#lending.lend(params),
+    "guests.takeBack": ({ loan }) => {
+      this.#lending.takeBack(loan);
       return {};
     },
   };

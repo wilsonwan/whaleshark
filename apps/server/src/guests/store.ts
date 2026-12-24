@@ -8,9 +8,16 @@ export const lengths: Readonly<Record<GuestLinkLasts, number>> = {
   week: 7 * 24 * hourMs,
 };
 
+export interface LentFrom {
+  computer: string;
+  loan: string;
+}
+
 export interface StoredLink {
   id: string;
   session: string;
+  /** Where the session is lent from, or null for a session of this computer. */
+  from: LentFrom | null;
   name: string;
   scope: "all" | "new";
   /** Items of the session up to this one are never copied. */
@@ -68,6 +75,10 @@ export class GuestStore {
       .map((row) => ({
         id: String(row.id),
         session: String(row.session),
+        from:
+          row.computer === null || row.loan === null
+            ? null
+            : { computer: String(row.computer), loan: String(row.loan) },
         name: String(row.name),
         scope: row.scope === "all" ? "all" : "new",
         after: Number(row.after),
@@ -86,8 +97,8 @@ export class GuestStore {
     this.#db
       .prepare(
         `INSERT INTO guest_links
-          (id, session, name, scope, after, lasts, suggest, made, until, secret, cookie, opened, seen)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, session, name, scope, after, lasts, suggest, made, until, secret, cookie, opened, seen, computer, loan)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         link.id,
@@ -103,6 +114,8 @@ export class GuestStore {
         link.cookie,
         link.opened,
         link.seen,
+        link.from?.computer ?? null,
+        link.from?.loan ?? null,
       );
   }
 
@@ -154,5 +167,87 @@ export class GuestStore {
       )
       .run(link, id);
     return Number(changes) === 1;
+  }
+}
+
+export interface StoredLoan {
+  id: string;
+  session: string;
+  name: string;
+  scope: "all" | "new";
+  /** Items of the session up to this one are never copied. */
+  after: number;
+  lasts: GuestLinkLasts;
+  made: number;
+  until: number;
+  /** Whether the hub was ever sent something of it. */
+  used: boolean;
+  /** Whether it ended and the hub may not know that yet. */
+  over: boolean;
+}
+
+/** What this computer lends to the hub `hub`, as it outlasts a restart. */
+export class LoanStore {
+  readonly #db: DatabaseSync;
+
+  constructor(db: DatabaseSync) {
+    this.#db = db;
+  }
+
+  /** Forgets what was lent to any other hub. */
+  loans(hub: string | null): StoredLoan[] {
+    this.#db.prepare("DELETE FROM guest_loans WHERE hub IS NOT ?").run(hub);
+    return this.#db
+      .prepare("SELECT * FROM guest_loans ORDER BY made, id")
+      .all()
+      .map((row) => ({
+        id: String(row.id),
+        session: String(row.session),
+        name: String(row.name),
+        scope: row.scope === "all" ? "all" : "new",
+        after: Number(row.after),
+        lasts: String(row.lasts) as GuestLinkLasts,
+        made: Number(row.made),
+        until: Number(row.until),
+        used: row.used === 1,
+        over: row.over === 1,
+      }));
+  }
+
+  add(hub: string, loan: StoredLoan): void {
+    this.#db
+      .prepare(
+        `INSERT INTO guest_loans
+          (id, hub, session, name, scope, after, lasts, made, until, used, over)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        loan.id,
+        hub,
+        loan.session,
+        loan.name,
+        loan.scope,
+        loan.after,
+        loan.lasts,
+        loan.made,
+        loan.until,
+        Number(loan.used),
+        Number(loan.over),
+      );
+  }
+
+  use(id: string): void {
+    this.#db.prepare("UPDATE guest_loans SET used = 1 WHERE id = ?").run(id);
+  }
+
+  /** Keeps nothing of it but that it ended, until the hub knows. */
+  over(id: string): void {
+    this.#db
+      .prepare("UPDATE guest_loans SET over = 1, name = '', session = '', after = 0 WHERE id = ?")
+      .run(id);
+  }
+
+  remove(id: string): void {
+    this.#db.prepare("DELETE FROM guest_loans WHERE id = ?").run(id);
   }
 }

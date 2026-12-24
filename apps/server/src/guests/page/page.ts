@@ -19,10 +19,12 @@ type Line =
       suggest: boolean;
       fresh: boolean;
       older: boolean;
+      away: boolean;
       items: Item[];
     }
   | { kind: "items"; rev: number; items: Item[] }
   | { kind: "title"; title: string }
+  | { kind: "away"; away: boolean }
   | { kind: "ended" }
   | { kind: "alive" };
 
@@ -66,6 +68,7 @@ export class Page {
   readonly #text = part("suggestion", HTMLTextAreaElement);
   readonly #answer = part("answer", HTMLElement);
   readonly #quiet = part("quiet", HTMLElement);
+  readonly #away = part("away", HTMLElement);
   readonly #until = part("until", HTMLElement);
   readonly #id: string;
   readonly #shown = new Map<number, HTMLElement>();
@@ -180,7 +183,8 @@ export class Page {
         this.#form.hidden = !line.suggest;
         this.#endAt(line.until);
         this.#put(line.items);
-        this.#say(this.#shown.size ? "" : "Nothing was said yet.");
+        this.#away.hidden = !line.away;
+        this.#say(this.#shown.size || line.away ? "" : "Nothing was said yet.");
         return;
       case "items":
         this.#rev = line.rev;
@@ -189,6 +193,9 @@ export class Page {
         return;
       case "title":
         this.#name(line.title);
+        return;
+      case "away":
+        this.#away.hidden = !line.away;
         return;
       case "ended":
         this.end(endedText);
@@ -215,6 +222,7 @@ export class Page {
   #clear(): void {
     this.#shown.clear();
     this.#items.replaceChildren();
+    this.#away.hidden = true;
     this.#older.hidden = true;
     this.#down.hidden = true;
     this.#copy = undefined;

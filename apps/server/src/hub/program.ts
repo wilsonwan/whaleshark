@@ -20,11 +20,15 @@ export const hubSocketName = "hub.sock";
 /** What a computer asks the program for to let devices reach it through the hub. */
 export const hubReachWord = "hub-reach";
 export const reachSocketName = "reach.sock";
+/** What a computer asks the program for to lend its sessions to the guests of the hub. */
+export const hubGuestsWord = "hub-guests";
+export const guestsSocketName = "guests.sock";
 
 /** The words that lead to a socket of the server. */
 export const hubSockets: ReadonlyMap<string | undefined, string> = new Map([
   [hubMcpWord, hubSocketName],
   [hubReachWord, reachSocketName],
+  [hubGuestsWord, guestsSocketName],
 ]);
 
 const memberPrefix = "WHALESHARK-MEMBER 1 ";

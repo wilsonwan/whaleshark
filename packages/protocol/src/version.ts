@@ -1,7 +1,7 @@
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
-import { guestNoticesFeature, guestsFeature } from "./guests.ts";
+import { guestLoansFeature, guestNoticesFeature, guestsFeature } from "./guests.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
@@ -52,6 +52,7 @@ export const supportedFeatures: readonly string[] = [
   recordReceiverFeature,
   guestsFeature,
   guestNoticesFeature,
+  guestLoansFeature,
 ];
 
 /**
@@ -105,6 +106,8 @@ export const androidAppName = "whaleshark-android";
  * `guests`: as the hub it lets a guest watch one session in a browser, with the `guests.*` methods.
  * `guest-notices`: it also notifies when a link was made or links were switched on, with a
  * notification that names neither a session nor an automation.
+ * `guest-loans`: it lends its sessions to its hub with `guests.lend`, and as the hub it lets guests
+ * watch what other computers lend.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -144,6 +147,7 @@ export const serverFeatures: readonly string[] = [
   recordReceiverFeature,
   guestsFeature,
   guestNoticesFeature,
+  guestLoansFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

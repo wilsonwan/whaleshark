@@ -85,6 +85,7 @@ const phonesHandlers = (parts: ServerParts): Handlers =>
     dictation: fakeDictation,
     tools: firstTools(),
     phones: loopbackPhones(parts),
+    guestLauncher: plainLauncher(),
     sessionClock: clockOfTest(),
   });
 
@@ -476,6 +477,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "guests.renew": noSessions,
     "guests.stop": noSessions,
     "guests.closeSuggestion": noSessions,
+    "guests.lend": noSessions,
+    "guests.takeBack": noSessions,
     "phones.subscribe": noSessions,
     "phones.pair": noSessions,
     "phones.answer": noSessions,

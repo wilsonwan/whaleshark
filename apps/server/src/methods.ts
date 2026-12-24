@@ -965,13 +965,14 @@ function serverHandlers(
       unitLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
     clock: sessionClock,
     home: parts.home,
+    dataDir: parts.dataDir,
     log: parts.log,
-    isHub: () => hub.isHub,
+    hub: hub.forGuests,
     notify: (notice) => notifications.guest(notice),
   });
   guests = guestLinks;
-  hub.onChosen(() => guestLinks.hubChanged());
-  parts.onStop(async () => guestLinks.stop());
+  hub.useGuests(guestLinks);
+  parts.onStop(() => guestLinks.stop());
   guestLinks.start();
   return {
     ...directoryHandlers(parts.directory),

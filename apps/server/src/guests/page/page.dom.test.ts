@@ -46,6 +46,7 @@ const start = (more: object = {}) => ({
   suggest: false,
   fresh: true,
   older: false,
+  away: false,
   items: [
     { n: 1, rev: 1, kind: "person", text: "Fly it", state: "done" },
     { n: 2, rev: 2, kind: "answer", text: "**Done**", state: "done" },
@@ -94,6 +95,25 @@ test("it hands its secret in once and shows the session with its quiet line", as
   });
   expect(shown("items").children).toHaveLength(2);
   expect(shown("items").textContent).toBe("Fly itLanded");
+});
+
+test("it says that nothing is live while the computer of the session is away", async () => {
+  const live = stream();
+  replies = { watch: [{ status: 200, body: live.readable }] };
+  void new Page(`#${id}`).run();
+  await vi.advanceTimersByTimeAsync(10);
+  await live.say(start({ away: true, title: "", items: [] }));
+  expect(shown("away").hidden).toBe(false);
+  expect(shown("away").textContent).toBe("This is not live now. It goes on by itself.");
+  expect(shown("message").hidden).toBe(true);
+  await live.say(start({ away: true }));
+  await live.say({ kind: "away", away: false });
+  expect(shown("away").hidden).toBe(true);
+  await live.say({ kind: "away", away: true });
+  expect(shown("away").hidden).toBe(false);
+  expect(shown("items").textContent).toContain("Fly it");
+  await live.say({ kind: "ended" });
+  expect(shown("away").hidden).toBe(true);
 });
 
 test("nothing of the session is left on the page once the link ended", async () => {

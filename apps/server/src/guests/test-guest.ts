@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import type { ProtocolClient } from "../test-support.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { request, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
@@ -181,3 +183,18 @@ export async function rawGuest(port: number): Promise<{ socket: Socket; heard: (
 export const secretOf = () => randomBytes(32).toString("base64url");
 export const idOf = () => randomBytes(12).toString("base64url");
 export const hashed = (text: string) => createHash("sha256").update(text).digest("base64");
+
+/** How long a small question of the person takes, in milliseconds, sorted. */
+export async function answersOf(client: ProtocolClient, ms: number): Promise<number[]> {
+  const times: number[] = [];
+  for (const end = performance.now() + ms; performance.now() < end;) {
+    const asked = performance.now();
+    await client.client.call("ping");
+    times.push(performance.now() - asked);
+    await sleep(5);
+  }
+  return times.sort((a, b) => a - b);
+}
+/** The answer that this share of them was faster than. */
+export const at = (times: number[], share: number) =>
+  times[Math.floor((times.length - 1) * share)] ?? 0;

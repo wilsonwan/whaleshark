@@ -96,6 +96,7 @@ function share(items: CopyItem[] = [line(1, "Hello")], more: Partial<LinkOrder> 
       title: "Fly the kite",
       suggest: false,
       copy: "one",
+      away: false,
       ...more,
     },
   });
@@ -436,6 +437,45 @@ describe("the real program", () => {
     await anew.has("two");
     expect(anew.texts).toEqual(["one", "two"]);
     expect(anew.lines[0]).toMatchObject({ fresh: true });
+  });
+
+  test("another copy replaces what open pages hold once it is whole, and not before", async () => {
+    const link = share([line(1, "One"), line(2, "Two")]);
+    const guest = await opened(link);
+    const page = await guest.watch(link.id);
+    await page.has("Two");
+    host.send({ kind: "copy", link: link.id, copy: "two" });
+    host.send({ kind: "items", link: link.id, items: [line(1, "Uno")], first: 1 });
+    host.send({ kind: "title", link: link.id, title: "Mend the kite" });
+    await page.until(() => page.lines.at(-1)?.kind === "title");
+    expect(page.texts).toEqual(["One", "Two"]);
+    host.send({ kind: "copied", link: link.id });
+    await page.has("Uno");
+    expect(page.lines.at(-1)).toMatchObject({
+      kind: "start",
+      copy: "two",
+      fresh: true,
+      title: "Mend the kite",
+      items: [{ n: 1, text: "Uno" }],
+    });
+    host.send({ kind: "items", link: link.id, items: [line(2, "Due")], first: 1 });
+    await page.has("Due");
+    expect(page.lines.at(-1)).toMatchObject({ kind: "items" });
+    expect(page.over).toBe(false);
+  });
+
+  test("tells the pages whether the computer of the session is away, also a new one", async () => {
+    const link = share(undefined, { away: true });
+    const guest = await opened(link);
+    const page = await guest.watch(link.id);
+    await page.has("Hello");
+    expect(page.lines[0]).toMatchObject({ kind: "start", away: true });
+    host.send({ kind: "away", link: link.id, away: false });
+    await page.until(() => page.lines.at(-1)?.kind === "away");
+    expect(page.lines.at(-1)).toEqual({ kind: "away", away: false });
+    const next = await guest.watch(link.id);
+    await next.has("Hello");
+    expect(next.lines[0]).toMatchObject({ away: false });
   });
 
   test("lets a new guest in while others try wrong secrets", async () => {

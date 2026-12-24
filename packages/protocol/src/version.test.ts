@@ -36,6 +36,7 @@ describe("compatibility", () => {
       "record-receiver",
       "guests",
       "guest-notices",
+      "guest-loans",
     ]);
   });
 
@@ -68,6 +69,7 @@ describe("compatibility", () => {
       "record-receiver",
       "guests",
       "guest-notices",
+      "guest-loans",
     ]);
   });
 
@@ -119,6 +121,7 @@ describe("compatibility", () => {
       "record-receiver",
       "guests",
       "guest-notices",
+      "guest-loans",
     ]);
   });
 

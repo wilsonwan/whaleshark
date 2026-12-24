@@ -575,6 +575,16 @@ const guestLink = {
   lastSeenAt: null,
   watching: 0,
 };
+const guestLoan = {
+  id: "m1Zr0bT5yXv2Lk9W",
+  session: "7Qm1Zr0bT5yXv2Lk9Wd3Ha",
+  name: "Edsger",
+  scope: "all",
+  lasts: "day",
+  until: 1765537620000,
+  used: false,
+  watching: 0,
+};
 const guestStates = [
   { on: false, links: [] },
   { on: false, closed: "Only the hub can share sessions with guests.", links: [] },
@@ -600,6 +610,27 @@ const guestStates = [
         lasts: "hour",
         suggest: false,
         problem: "The page for guests stopped working. It starts again in a moment.",
+      },
+      {
+        ...guestLink,
+        id: "Ha7Qm1Zr0bT5yXv2",
+        name: "Edsger",
+        from: { computer: lampId, loan: "m1Zr0bT5yXv2Lk9W" },
+      },
+    ],
+  },
+  {
+    on: false,
+    closed: "Only the hub can share sessions with guests.",
+    links: [],
+    loans: [
+      { ...guestLoan, used: true, watching: 2 },
+      {
+        ...guestLoan,
+        id: "Xv2Lk9Wd3Ha7Qm1Z",
+        name: "Grace",
+        scope: "new",
+        problem: "This computer cannot reach the hub now. It tries again by itself.",
       },
     ],
   },
@@ -629,10 +660,36 @@ const guestExamples = {
         suggest: true,
         files: false,
       },
+      {
+        session: "7Qm1Zr0bT5yXv2Lk9Wd3Ha",
+        name: "Edsger",
+        scope: "all",
+        lasts: "day",
+        suggest: false,
+        from: { computer: lampId, loan: guestLoan.id },
+        files: false,
+      },
     ],
     result: [madeGuestLink],
   },
-  "guests.renew": { params: [{ link: guestLink.id }], result: [madeGuestLink] },
+  "guests.renew": {
+    params: [{ link: guestLink.id }, { link: guestLink.id, loan: guestLoan.id }],
+    result: [madeGuestLink],
+  },
+  "guests.lend": {
+    params: [
+      { session: guestLoan.session, name: "Edsger", scope: "all", lasts: "day" },
+      {
+        session: guestLoan.session,
+        name: "Edsger",
+        scope: "all",
+        lasts: "week",
+        renews: guestLoan.id,
+      },
+    ],
+    result: [{ loan: guestLoan }],
+  },
+  "guests.takeBack": { params: [{ loan: guestLoan.id }], result: [{}] },
   "guests.stop": { params: [{ link: guestLink.id }], result: [{}] },
   "guests.closeSuggestion": {
     params: [{ link: guestLink.id, suggestion: "k9Wd3Ha7Qm1Zr0bT" }],

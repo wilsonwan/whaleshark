@@ -48,6 +48,8 @@ export interface KeeperOptions {
   changed: () => void;
   /** Hears of a computer that was removed, before anything else happens to it. */
   removed: (computer: string) => void;
+  /** Whether a guest link of this hub uses a loan of that computer. */
+  lends: (computer: string, loan: string) => boolean;
 }
 
 /** The hub: the computers that joined, with a line for each in `authorized_keys`, and their notices. */
@@ -152,8 +154,8 @@ export class Keeper {
   }
 
   /**
-   * Keeps notices under the computer whose line it is, whatever they say. Only the hub has guests,
-   * so another computer has nothing to say of them.
+   * Keeps notices under the computer whose line it is, whatever they say. Of guests a computer has
+   * nothing to say but that a link was made to what it lends.
    */
   takeFrom({ member: line, notices }: ParsedParams<"hub.take">): Result<"hub.take"> {
     const computer = this.computerOf(line);
@@ -163,7 +165,12 @@ export class Keeper {
       .run(this.#options.clock.now(), computer);
     this.take(
       computer,
-      notices.filter((each) => !(typeof each === "object" && each !== null && "guest" in each)),
+      notices.filter((each) => {
+        if (typeof each !== "object" || each === null || !("guest" in each)) return true;
+        const { guest } = each;
+        const isOfLink = "cause" in each && each.cause === "guest-link";
+        return isOfLink && typeof guest === "string" && this.#options.lends(computer, guest);
+      }),
     );
     this.#options.changed();
     return { state: "taken" };

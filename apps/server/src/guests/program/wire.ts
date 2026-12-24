@@ -44,6 +44,8 @@ export interface LinkOrder {
   suggest: boolean;
   /** Names the numbering of the items. Another one makes a page start over. */
   copy: string;
+  /** Whether the computer of the session is away, so that nothing new can come. */
+  away: boolean;
 }
 
 export type SuggestionAnswer = "taken" | "waiting" | "limit";
@@ -54,6 +56,11 @@ export type Order =
   | { kind: "link"; link: LinkOrder }
   | { kind: "opened"; link: string; ok: boolean }
   | { kind: "title"; link: string; title: string }
+  /** The items start over with another numbering. Those that follow are all there are. */
+  | { kind: "copy"; link: string; copy: string }
+  /** The pages of the link start again with the items that came since `copy`. */
+  | { kind: "copied"; link: string }
+  | { kind: "away"; link: string; away: boolean }
   /** Every item before `first` is gone from the copy. */
   | { kind: "items"; link: string; items: CopyItem[]; first: number }
   | { kind: "stop"; link: string }

@@ -1,20 +1,25 @@
 import { z } from "zod";
 import { plainNameSchema } from "./computers.ts";
-import { entityIdSchema } from "./directory.ts";
+import { entityIdSchema, serverIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
 
 /** A server that announces it can let a guest watch one session in a browser, as the hub. */
 export const guestsFeature = "guests";
+/** A server that announces it lends its sessions to the hub, and shares lent ones as the hub. */
+export const guestLoansFeature = "guest-loans";
 /** Both sides announce it when notices about guest links can be shown. */
 export const guestNoticesFeature = "guest-notices";
 
 /** The most links that work at one time. */
 export const maxGuestLinks = 10;
+/** The most loans of one computer at one time. A link that is renewed has two for a moment. */
+export const maxGuestLoans = 20;
 export const maxGuestNameLength = 60;
 /** The most characters in a suggestion of a guest. */
 export const maxGuestSuggestionLength = 4000;
 
 const linkId = z.string().regex(/^[A-Za-z0-9_-]{16}$/);
+const loanId = z.string().regex(/^[A-Za-z0-9_-]{16}$/);
 const suggestionId = z.string().regex(/^[A-Za-z0-9_-]{16}$/);
 const name = plainNameSchema(maxGuestNameLength);
 /** `all`: the whole session. `new`: only what comes after the link was made. */
@@ -22,9 +27,14 @@ const scope = z.enum(["all", "new"]);
 const lasts = z.enum(["hour", "day", "week"]);
 export type GuestLinkLasts = z.output<typeof lasts>;
 
+/** A session of another computer, which its person lent there with `guests.lend`. */
+const fromSchema = z.object({ computer: serverIdSchema, loan: loanId });
+
 const guestLinkSchema = z.object({
   id: linkId,
   session: entityIdSchema,
+  /** Where the session is lent from. Absent for a session of the hub itself. */
+  from: fromSchema.optional(),
   /** Who the person made it for. The guest does not see it. */
   name,
   scope,
@@ -39,7 +49,7 @@ const guestLinkSchema = z.object({
   lastSeenAt: safeCount().nullable(),
   /** How many pages show it now. */
   watching: safeCount(),
-  /** Why the guest cannot be served now, in words for the person. */
+  /** Why the guest cannot be served now or sees nothing new, in words for the person. */
   problem: boundedText(300).optional(),
   /** What the guest suggests, until the person takes it over or dismisses it. */
   suggestion: z
@@ -48,6 +58,23 @@ const guestLinkSchema = z.object({
 });
 export type GuestLink = z.output<typeof guestLinkSchema>;
 
+const guestLoanSchema = z.object({
+  id: loanId,
+  session: entityIdSchema,
+  /** Who the person lent it for. */
+  name,
+  scope,
+  lasts,
+  until: safeCount(),
+  /** Whether the hub was sent a copy. A loan that never was used ends after five minutes. */
+  used: z.boolean(),
+  /** How many pages show it now, as the hub says. */
+  watching: safeCount(),
+  /** Why the hub cannot be reached for it, in words for the person. */
+  problem: boundedText(300).optional(),
+});
+export type GuestLoan = z.output<typeof guestLoanSchema>;
+
 const guestsSchema = z.object({
   /** Whether links can be made. A person switches it on, and only on the hub. */
   on: z.boolean(),
@@ -55,6 +82,8 @@ const guestsSchema = z.object({
   closed: boundedText(300).optional(),
   /** The links that work, the oldest first. One that ended is gone. */
   links: z.array(guestLinkSchema).max(maxGuestLinks),
+  /** The sessions that this computer lends to the hub. Absent on the hub and without one. */
+  loans: z.array(guestLoanSchema).max(maxGuestLoans).optional(),
 });
 export type Guests = z.output<typeof guestsSchema>;
 
@@ -71,6 +100,24 @@ export const guestMethods = {
   /** Switching it off stops every link. Fails with `not_allowed` where this is not the hub. */
   "guests.switch": { params: z.object({ on: z.boolean() }), result: z.object({}) },
   /**
+   * Lends one session of this computer to the hub, for one link. Nothing leaves this computer until
+   * the hub asks for the loan by its id. With `renews`, a loan of the same session, "from now on"
+   * goes on from where that one began. Fails with `not_allowed` on the hub and where no hub was
+   * joined, and with `limit_reached` when there are too many.
+   */
+  "guests.lend": {
+    params: z.object({
+      session: entityIdSchema,
+      name,
+      scope,
+      lasts: lasts.default("day"),
+      renews: loanId.optional(),
+    }),
+    result: z.object({ loan: guestLoanSchema }),
+  },
+  /** Ends a loan at once, and the link that uses it. Without a line to the hub it ends there later. */
+  "guests.takeBack": { params: z.object({ loan: loanId }), result: z.object({}) },
+  /**
    * Makes a link to one session. Fails with `limit_reached` when there are too many, `conflict` when
    * a guest of this name has one, and `failed` with the reason when guests cannot be served.
    */
@@ -81,13 +128,21 @@ export const guestMethods = {
       scope,
       lasts: lasts.default("day"),
       suggest: z.boolean().default(false),
+      /** For a session of another computer, with what `guests.lend` was given for it there. */
+      from: fromSchema.optional(),
       /** Shows changes and files too. Fails with `not_allowed`: no server can do it yet. */
       files: z.boolean().default(false),
     }),
     result: madeSchema,
   },
-  /** Stops a link and makes a new one for the same guest, with the same choices and full time. */
-  "guests.renew": { params: z.object({ link: linkId }), result: madeSchema },
+  /**
+   * Stops a link and makes a new one for the same guest, with the same choices and full time. One to
+   * a lent session needs another loan of it.
+   */
+  "guests.renew": {
+    params: z.object({ link: linkId, loan: loanId.optional() }),
+    result: madeSchema,
+  },
   /** Ends a link at once, with what open pages of it show. */
   "guests.stop": { params: z.object({ link: linkId }), result: z.object({}) },
   /** Closes a suggestion, once the person took it over or does not want it. */
