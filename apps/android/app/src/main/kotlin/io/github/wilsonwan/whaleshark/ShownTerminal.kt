@@ -166,6 +166,14 @@ internal class ShownTerminal(
         wanted.tryEmit(size)
     }
 
+    /** Presses [sign] with Ctrl, whatever is held. */
+    fun command(sign: Char) {
+        take()
+        held.alt = false
+        held.ctrl = true
+        drawing.press(sign)
+    }
+
     fun changed(next: TerminalRecord) {
         record = next
         when {

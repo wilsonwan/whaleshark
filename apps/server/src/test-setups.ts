@@ -430,6 +430,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "terminals.attach": noProjects,
     "terminals.detach": noProjects,
     "terminals.input": noProjects,
+    "terminals.read": noProjects,
     "terminals.resize": noProjects,
     "terminals.close": noProjects,
     "files.search": noProjects,

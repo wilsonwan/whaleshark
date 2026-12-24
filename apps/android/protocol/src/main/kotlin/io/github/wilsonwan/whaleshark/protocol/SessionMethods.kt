@@ -284,6 +284,7 @@ object SessionMethods {
                 TerminalMethods.attach,
                 TerminalMethods.detach,
                 TerminalMethods.input,
+                TerminalMethods.read,
                 TerminalMethods.resize,
                 TerminalMethods.close,
                 PullWrites.lineComment,

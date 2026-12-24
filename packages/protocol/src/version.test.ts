@@ -143,6 +143,7 @@ describe("compatibility", () => {
       "say-instead",
       "shared-projects",
       "side-chats",
+      "terminal-read",
     ]);
   });
 

@@ -69,6 +69,7 @@ class ProtocolSessionTest {
                     "hub-reach",
                     "record",
                     "queue-edits",
+                    "terminal-read",
                 ),
                 (server.received.first() as Hello).features,
             )
