@@ -36,9 +36,12 @@ private val lineAfterColon = Regex(":([1-9][0-9]{0,8})(?:[:-][0-9]+)*$")
 private val lineAfterHash = Regex("#L([1-9][0-9]{0,8})(?:[-C][^/]*)?$")
 private val section = Regex("#[^/]*$")
 
+/** What of [text] points at a line of the file before it. Its first group is the line. */
+internal fun lineOf(text: String) = lineAfterColon.find(text) ?: lineAfterHash.find(text)
+
 /** The file on the computer that the address of a link names, or null for every other address. */
 internal fun filePlace(address: String): FilePlace? {
-    val line = lineAfterColon.find(address) ?: lineAfterHash.find(address)
+    val line = lineOf(address)
     val file = address.removeSuffix(line?.value.orEmpty()).replace(section, "")
     if (file.isEmpty() || file.startsWith("www.", ignoreCase = true)) return null
     return localPath(file)?.let { FilePlace(it, line?.groupValues?.get(1)?.toLong()) }

@@ -632,7 +632,8 @@ class SessionExamplesTest {
             "files.list",
             "files.read",
             "files.search",
-            "files.find" -> {
+            "files.find",
+            "files.locate" -> {
                 val t = p.obj("target")
                 val target =
                     if ("session" in t) FileTarget.Session(t.str("session"))
@@ -654,6 +655,11 @@ class SessionExamplesTest {
                             path,
                             p["regex"]?.jsonPrimitive?.boolean,
                             p["caseSensitive"]?.jsonPrimitive?.boolean,
+                        )
+                    "files.locate" ->
+                        locateFiles(
+                            target,
+                            p.getValue("names").jsonArray.map { it.jsonPrimitive.content },
                         )
                     else -> findFiles(target, p.str("query"))
                 }
@@ -1005,6 +1011,7 @@ class SessionExamplesTest {
                 "files.read",
                 "files.search",
                 "files.find",
+                "files.locate",
                 "sessions.worktree",
                 "images.read",
                 "ports.list",
@@ -1420,6 +1427,15 @@ class SessionExamplesTest {
                             compareFields(raw["voices"], result)
                             continue
                         }
+                        if (method == SessionMethods.locateFiles) {
+                            assertEquals(
+                                raw.getValue("paths").jsonArray.map {
+                                    it.jsonPrimitive.contentOrNull
+                                },
+                                result,
+                            )
+                            continue
+                        }
                         if (
                             method == SessionMethods.models ||
                                 method == SessionMethods.checkTitleApi
@@ -1540,6 +1556,7 @@ class SessionExamplesTest {
                 "files.read",
                 "files.search",
                 "files.find",
+                "files.locate",
                 "agents.models",
                 "pages.list",
                 "pages.read",

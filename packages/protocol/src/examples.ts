@@ -7148,6 +7148,14 @@ const filesFind = {
   ],
 };
 
+const filesLocate = {
+  params: [
+    { target: { session: sessionId }, names: ["src/client.ts", "client.ts", "/etc/hosts"] },
+    { target: { project: apiId }, names: ["README.md"] },
+  ],
+  result: [{ paths: ["src/client.ts", "src/client.ts", null] }, { paths: ["README.md"] }],
+};
+
 export const methodExamples: Record<
   MethodName,
   { params: readonly unknown[]; result: readonly unknown[] }
@@ -7305,6 +7313,7 @@ export const methodExamples: Record<
   "files.read": filesRead,
   "files.search": filesSearch,
   "files.find": filesFind,
+  "files.locate": filesLocate,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,

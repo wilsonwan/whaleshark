@@ -83,11 +83,11 @@ export function refreshFiles() {
   opened()?.refresh();
   showToolsTab("files");
 }
-export function openFile(path: string) {
+export function openFile(path: string, line?: number) {
   const store = opened();
   if (!store) return;
   store.edit("");
   store.reveal(path);
-  store.open(path);
+  store.open(path, line);
   show(viewerTarget);
 }

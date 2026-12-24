@@ -109,6 +109,7 @@ describe("client connection", () => {
           "side-chats",
           "queue-edits",
           "queue-actions",
+          "file-names",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

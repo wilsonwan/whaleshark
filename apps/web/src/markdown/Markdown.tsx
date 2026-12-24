@@ -1,9 +1,18 @@
 import { Square, SquareCheck } from "lucide-react";
-import { type ComponentType, memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  type ComponentType,
+  Fragment,
+  memo,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { Revealed } from "../ui/Revealed";
 import { cx } from "../ui/classes";
 import { ArrivingContext, ArrivingText } from "./ArrivingText";
 import { CodeBlock } from "./CodeBlock";
+import { type FileName, namedPieces } from "./file-names";
 import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
 
 /*
@@ -34,16 +43,42 @@ export interface PictureProps {
   children: ReactNode;
 }
 
+/** Words that name a file. Whether it exists is for the component to find out. */
+export interface FileLinkProps {
+  file: FileName;
+  children: ReactNode;
+}
+
 interface Options {
+  FileLink: ComponentType<FileLinkProps> | undefined;
   Picture: ComponentType<PictureProps> | undefined;
   breaks: boolean;
   reveal: boolean;
   streaming: boolean;
 }
 
-function inlines(nodes: readonly Inline[], options: Options): ReactNode[] {
-  const text = (value: string, key?: number) =>
+function inlines(nodes: readonly Inline[], options: Options, linked = false): ReactNode[] {
+  const { FileLink } = options;
+  const words = (value: string, key?: number) =>
     options.reveal ? <Revealed key={key} text={value} /> : value;
+  const text = (value: string, key?: number, code = false) => {
+    if (!FileLink || linked) return words(value, key);
+    const pieces = namedPieces(value, code);
+    if (!pieces.some(({ file }) => file)) return words(value, key);
+    return (
+      <Fragment key={key}>
+        {pieces.map((piece, at) =>
+          piece.file ? (
+            <FileLink key={at} file={piece.file}>
+              {words(piece.text)}
+            </FileLink>
+          ) : (
+            words(piece.text, at)
+          ),
+        )}
+      </Fragment>
+    );
+  };
   return nodes.map((node, index) => {
     switch (node.type) {
       case "text":
@@ -57,43 +92,53 @@ function inlines(nodes: readonly Inline[], options: Options): ReactNode[] {
       case "softbreak":
         return options.breaks ? <br key={index} /> : "\n";
       case "emphasis":
-        return <em key={index}>{inlines(node.children, options)}</em>;
+        return <em key={index}>{inlines(node.children, options, linked)}</em>;
       case "strong":
         return (
           <strong key={index} className="font-semibold">
-            {inlines(node.children, options)}
+            {inlines(node.children, options, linked)}
           </strong>
         );
       case "delete":
-        return <del key={index}>{inlines(node.children, options)}</del>;
+        return <del key={index}>{inlines(node.children, options, linked)}</del>;
       case "code":
         return (
           <code key={index} className="rounded-mark bg-control px-1 py-px font-code text-[0.9em]">
-            {text(node.value)}
+            {text(node.value, undefined, true)}
           </code>
         );
       case "link":
         return (
           <Link key={index} href={node.href}>
-            {inlines(node.children, options)}
+            {inlines(node.children, options, true)}
           </Link>
         );
+      case "file": {
+        const children = inlines(node.children, options, true);
+        return FileLink ? (
+          <FileLink key={index} file={node.file}>
+            {children}
+          </FileLink>
+        ) : (
+          <Fragment key={index}>{children}</Fragment>
+        );
+      }
       case "image":
         return node.href ? (
           <Link key={index} href={node.href}>
-            {text(node.text)}
+            {words(node.text)}
           </Link>
         ) : (
-          text(node.text, index)
+          words(node.text, index)
         );
       case "picture": {
         const { Picture } = options;
         return Picture ? (
           <Picture key={index} address={node.address} name={node.name} label={node.text}>
-            {text(node.text)}
+            {words(node.text)}
           </Picture>
         ) : (
-          text(node.text, index)
+          words(node.text, index)
         );
       }
     }
@@ -259,6 +304,7 @@ export const Markdown = memo(function Markdown({
   breaks = false,
   reveal = false,
   Picture,
+  FileLink,
 }: {
   text: string;
   /** Whether a line ending inside a paragraph breaks the line, as people expect when they type. */
@@ -268,6 +314,8 @@ export const Markdown = memo(function Markdown({
   streaming?: boolean;
   /** Draws the picture files that the text names. Without it, their words stand there. */
   Picture?: ComponentType<PictureProps>;
+  /** Draws the words that may name a file. Without it, they are plain words. */
+  FileLink?: ComponentType<FileLinkProps>;
 }) {
   const tree = useMemo(() => parseMarkdown(text), [text]);
   const [arriving, setArriving] = useState(text.length <= firstWords);
@@ -275,7 +323,7 @@ export const Markdown = memo(function Markdown({
   return (
     <ArrivingContext.Provider value={arriving}>
       <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
-        {blocks(tree, { breaks, reveal, streaming: streaming && !reveal, Picture })}
+        {blocks(tree, { breaks, reveal, streaming: streaming && !reveal, Picture, FileLink })}
       </div>
     </ArrivingContext.Provider>
   );

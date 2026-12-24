@@ -25,6 +25,15 @@ should be and what must stay as it is.
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
 
+## Read a long answer
+
+- The name of a file in an answer is a link when the file is in the project. Press it to open the file,
+  at the line when the answer says one. A name that several files share stays plain, unless the answer
+  also writes the path of one of them.
+- **Your message** takes you back to what you asked, when it has scrolled away.
+  **Jump to latest** takes you to the end.
+- Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
+
 ## Ask about a part of an answer
 
 Select some words of an answer. On the phone, hold a word and pull the handles, also across

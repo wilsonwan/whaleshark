@@ -407,6 +407,7 @@ class FakeMachine(
         put("paths", JsonArray(emptyList()))
         put("complete", true)
     }
+    val locatedFiles = mutableMapOf<String, String>()
     val models = mutableMapOf<String, JsonObject>()
     private val queues = mutableMapOf<String, List<JsonObject>>()
     private val unqueued = mutableMapOf<String, Pair<JsonObject, List<JsonObject>>>()
@@ -1216,6 +1217,16 @@ class FakeMachine(
                     return refused("not_found")
                 return ok(foundFiles)
             }
+            "files.locate" ->
+                return ok(
+                    buildJsonObject {
+                        putJsonArray("paths") {
+                            for (name in params.getValue("names").jsonArray) add(
+                                JsonPrimitive(locatedFiles[name.jsonPrimitive.content])
+                            )
+                        }
+                    }
+                )
             "favorites.add",
             "favorites.remove" -> {
                 val key = EntityKey("favorites", "machine")
