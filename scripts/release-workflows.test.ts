@@ -72,6 +72,7 @@ const assembly = (apk: string, kind = "") => [
   download("release-windows" + kind, "incoming/windows"),
   download("release-server-x64" + kind, "incoming/x64"),
   download("release-server-arm64" + kind, "incoming/arm64"),
+  download("release-guest-way" + kind, "incoming/way"),
   download("server-release" + kind, "incoming/list"),
   download(apk, "incoming/android"),
   'run: node scripts/release-collect.ts incoming files "$VERSION"',
@@ -133,6 +134,7 @@ jobs:
     "version",
     "server-x64",
     "server-arm64",
+    "guest-way",
     "release-list",
     "linux",
     "windows",
@@ -221,6 +223,21 @@ test("both cold native builds supply the one list to both desktop packages", () 
   }
 });
 
+test("the way for guests is built once for each processor and stays out of the apps", () => {
+  expect(job(build, "guest-way")).toEqual([
+    steps("Way for guests", "version", 15, nightlyEnv),
+    checkout,
+    workspace,
+    "run: pnpm way build",
+    upload(
+      "release-guest-way" + suffix,
+      `apps/guest-way/dist/whaleshark-guest-way-${version}-linux-*.gz`,
+    ),
+  ]);
+  for (const name of ["server-x64", "server-arm64", "release-list", "linux", "windows"])
+    expect(job(build, name).join("\n")).not.toContain("guest-way");
+});
+
 const prepareAndroid = "uses: ./.github/actions/android";
 
 test("only the Android rehearsal of a pull request restores Gradle caches, and it saves none", () => {
@@ -252,7 +269,7 @@ test("the disposable signing path cleans up and stops after recording a draft", 
   expect(job(build, "assemble-test")).toEqual([
     steps(
       "Assemble the release",
-      "[version, linux, windows, android-test]",
+      "[version, guest-way, linux, windows, android-test]",
       10,
       `    env:\n      VERSION: ${version}\n`,
       "ubuntu-latest",
@@ -315,6 +332,7 @@ test("a nightly run is planned, built, signed and published by scripts, one run 
 on:
   schedule:
     - cron: "23 * * * *"
+    - cron: "53 4 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -322,7 +340,17 @@ concurrency:
   group: nightly
   cancel-in-progress: false
 jobs:`);
-  expect(jobs(nightly)).toEqual(["plan", "build", "android", "sign", "publish"]);
+  expect(jobs(nightly)).toEqual(["plan", "build", "android", "sign", "publish", "guest-way"]);
+  expect(job(nightly, "guest-way")).toEqual([
+    `    name: Repairs for the way for guests
+    if: github.event.schedule == '53 4 * * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:`,
+    checkout,
+    workspace,
+    "run: pnpm way news",
+  ]);
   expect(job(nightly, "plan")).toEqual([
     `    permissions:
       contents: read

@@ -44,6 +44,7 @@ const names = [
   "server-release.json",
   apk,
   apk + ".sha256",
+  ...["arm64", "x64"].map((arch) => `whaleshark-guest-way-${version}-linux-${arch}.gz`),
   ...["arm64", "x64"].map((arch) => `whaleshark-server-${version}-linux-${arch}.tar.gz`),
 ];
 const file = (name: string) => join(folder, name);
@@ -65,7 +66,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-test("assembly writes exactly seven sorted lines and the unsigned check is explicit", () => {
+test("assembly writes exactly nine sorted lines and the unsigned check is explicit", () => {
   const expected = sums();
   assemble(folder, version);
   expect(readFileSync(file(sumsName), "utf8")).toBe(expected);
@@ -104,16 +105,20 @@ test.each(names)("reject missing, misnamed, empty, linked and oversized %s", (na
   }
   renameSync(saved, path);
   const size = readFileSync(path).length;
-  const key = (["linux", "windows", "list", "android", "sidecar", "server", "server"] as const)[
-    names.indexOf(name)
-  ];
+  const key = (
+    ["linux", "windows", "list", "android", "sidecar", "way", "way", "server", "server"] as const
+  )[names.indexOf(name)];
   expect(() => assemble(folder, version, { ...limits, [key]: size - 1 })).toThrow();
   expect(existsSync(file(sumsName))).toBe(false);
   assemble(folder, version, {
     ...limits,
     [key]:
-      key === "server"
-        ? Math.max(...names.slice(-2).map((n) => readFileSync(file(n)).length))
+      key === "server" || key === "way"
+        ? Math.max(
+            ...names
+              .filter((n) => n.startsWith(name.slice(0, 14)))
+              .map((n) => readFileSync(file(n)).length),
+          )
         : size,
   });
   writeFileSync(path, "changed");

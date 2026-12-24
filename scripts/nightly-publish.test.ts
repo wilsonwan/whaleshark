@@ -53,12 +53,12 @@ function publishPrevious() {
   github.point(previous);
 }
 
-test("the first nightly becomes a pre-release with nine files, then the feed names it", () => {
+test("the first nightly becomes a pre-release with eleven files, then the feed names it", () => {
   publish();
   expect(tags()).toEqual(["v" + version, "nightly-feed"]);
   const [nightly, feed] = github.releases;
   expect(nightly).toMatchObject({ draft: false, prerelease: true, latest: "false", commit: head });
-  expect(nightly.assets).toHaveLength(9);
+  expect(nightly.assets).toHaveLength(11);
   expect(nightly.notes.startsWith(downloads(version))).toBe(true);
   expect(nightly.notes).toContain("This is the first nightly.");
   const linked = [...nightly.notes.matchAll(/releases\/download\/([^/]+)\/([^)]+)\)/g)];
@@ -103,7 +103,7 @@ test("a draft that lacks a file or holds a wrong one is never published", () => 
       if (args[1] === "view") change();
       return undefined;
     };
-    expect(() => publish()).toThrow("nine files");
+    expect(() => publish()).toThrow("eleven files");
     expect(tags()).toEqual(["v" + previous, "nightly-feed"]);
   }
   expect(github.calls.some((call) => call.includes("edit"))).toBe(false);

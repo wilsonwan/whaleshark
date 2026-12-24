@@ -17,7 +17,7 @@ const lines = payload(version).map(({ name }) => entry(name));
 const sums = lines.join("");
 const read = (text: string) => readSums(Buffer.from(text, "latin1"));
 
-test("the release tools read exactly the release's seven files in order", () => {
+test("the release tools read exactly the release's nine files in order", () => {
   const { version: found, entries } = read(sums);
   expect(found).toBe(version);
   expect(entries.map(({ name, digest }) => digest + "  " + name + "\n")).toEqual(lines);
@@ -84,7 +84,7 @@ test.each([
   expect(() => read(text)).toThrow();
 });
 
-test("a nightly release has the same seven files, named with its version", () => {
+test("a nightly release has the same nine files, named with its version", () => {
   const nightly = "0.0.1-nightly.20261222.1";
   const names = payload(nightly).map(({ name }) => name);
   expect(names).toEqual([
@@ -93,6 +93,8 @@ test("a nightly release has the same seven files, named with its version", () =>
     "server-release.json",
     "whaleshark-android-0.0.1-nightly.20261222.1.apk",
     "whaleshark-android-0.0.1-nightly.20261222.1.apk.sha256",
+    "whaleshark-guest-way-0.0.1-nightly.20261222.1-linux-arm64.gz",
+    "whaleshark-guest-way-0.0.1-nightly.20261222.1-linux-x64.gz",
     "whaleshark-server-0.0.1-nightly.20261222.1-linux-arm64.tar.gz",
     "whaleshark-server-0.0.1-nightly.20261222.1-linux-x64.tar.gz",
   ]);

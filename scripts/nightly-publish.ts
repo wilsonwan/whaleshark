@@ -75,7 +75,7 @@ function checkDraft(tag: string, commit: string, paths: readonly string[], run?:
     draft.targetCommitish !== commit ||
     attached.sort().join("\n") !== expected.sort().join("\n")
   )
-    throw new Error("The draft does not hold exactly the release's nine files.");
+    throw new Error("The draft does not hold exactly the release's eleven files.");
 }
 
 function createDraft(

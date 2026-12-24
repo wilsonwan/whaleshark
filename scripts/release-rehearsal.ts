@@ -50,7 +50,7 @@ function rehearsePublishing(folder: string, version: string, log: Log) {
   } catch (error) {
     refusal = (error as Error).message;
   }
-  if (!refusal.includes("nine files") || github.releases.length || github.tags.size)
+  if (!refusal.includes("eleven files") || github.releases.length || github.tags.size)
     throw new Error("A draft that lacks a file was not refused and removed.");
 
   github.outcome = () => undefined;
@@ -58,10 +58,10 @@ function rehearsePublishing(folder: string, version: string, log: Log) {
   publish();
   for (const call of github.calls) log(["Test only", ...call].join(" "));
   if (
-    github.releases[0].assets.length !== 9 ||
+    github.releases[0].assets.length !== 11 ||
     github.pointer !== JSON.stringify({ version }) + "\n"
   )
-    throw new Error("The nightly was not published with its nine files and the pointer.");
+    throw new Error("The nightly was not published with its eleven files and the pointer.");
 }
 
 function checkSigned(folder: string, version: string, log: Log) {
