@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vite-plus/test";
+import config from "../vite.config.ts";
 import { load } from "./repository-yaml.ts";
 import {
   assignShards,
@@ -24,6 +25,16 @@ import {
   testJobCount,
   updateDurationsFromLog,
 } from "./test-shards.ts";
+
+test("page tests run first and never beside the others, which start servers and programs", () => {
+  const order = Object.fromEntries(
+    config.test!.projects!.map((project) => {
+      const { name, sequence } = (project as { test: { name: string; sequence: object } }).test;
+      return [name, sequence];
+    }),
+  );
+  expect(order).toEqual({ dom: { groupOrder: 0 }, node: { groupOrder: 1 } });
+});
 
 const checkJobs = (
   load(readFileSync(".github/workflows/check.yml", "utf8")) as {
