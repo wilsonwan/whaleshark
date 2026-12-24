@@ -428,6 +428,21 @@ test("a sign-out that the program reports ends what an earlier turn showed", asy
   }
 });
 
+test("an agent is checked again after the clock was put back", async () => {
+  const { adapter, pending } = adapterWith("one");
+  const { checks, clock } = setup([adapter]);
+  const first = checks.get(adapter);
+  await settled();
+  pending[0]!.resolve(signedOut);
+  await first;
+  clock.jump(-1);
+  const second = checks.get(adapter);
+  await settled();
+  expect(pending).toHaveLength(2);
+  pending[1]!.resolve(ready);
+  expect(await second).toEqual(ready);
+});
+
 test("the list says that a sign-in is unknown, and only then", async () => {
   const one = adapterWith("one");
   const two = adapterWith("two");
