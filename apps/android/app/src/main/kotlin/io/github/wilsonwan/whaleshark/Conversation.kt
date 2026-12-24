@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -41,6 +42,7 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -301,6 +303,7 @@ internal fun Conversation(
     }
     val controls = machine.composer?.takeIf { it.id == store.session }
     val sent = controls?.sent
+    val onTheirWay = controls?.held?.onTheirWay(state.items).orEmpty()
     val arriving = remember(rows, sent) { sent?.let { rows.lastOrNull(it::isIn)?.key } }
     LaunchedEffect(arriving) {
         if (arriving != null && !near) controls?.sent = null
@@ -308,7 +311,7 @@ internal fun Conversation(
     LaunchedEffect(near, state.cursor?.epoch, state.appended) {
         if (near) seen = state.appended
     }
-    if (state.current && rows.isEmpty() && !works)
+    if (state.current && rows.isEmpty() && !works && onTheirWay.isEmpty())
         Quiet(LineIcons.messagesSquare, "No messages yet.")
     val open = remember { { key: String -> opened = key } }
     val mendable =
@@ -324,13 +327,23 @@ internal fun Conversation(
     val offered = machine.pictures.offers(source)
     var resting by remember(list) { mutableStateOf(following) }
     LaunchedEffect(list) {
-        snapshotFlow { near to list.isScrollInProgress }
-            .collect { (atEnd, moves) -> if (atEnd || moves) resting = atEnd }
+        var before = list.firstVisibleItemIndex
+        snapshotFlow { Triple(near, list.isScrollInProgress, list.firstVisibleItemIndex) }
+            .collect { (atEnd, moves, first) ->
+                if (atEnd || moves || first < before) resting = atEnd
+                before = first
+            }
     }
     val top = remember { mutableFloatStateOf(0f) }
     val keepPlace by rememberUpdatedState { grown: Float, from: Float ->
         if (resting && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         else if (from < top.floatValue) list.dispatchRawDelta(grown)
+    }
+    val newest = onTheirWay.lastOrNull()
+    LaunchedEffect(newest?.key) {
+        if (newest == null || !resting || page.snapshot.detached) return@LaunchedEffect
+        delay(SHOWN_AFTER)
+        list.requestScrollToItem(counted(page))
     }
     ShowVisuals(visuals)
     val running = works || session.state == SessionState.NEEDS_YOU
@@ -438,7 +451,19 @@ internal fun Conversation(
                                     ?.let { { opened = it.key } },
                         )
                     }
-                item { Spacer(Modifier.height(roomBelow)) }
+                item {
+                    Column(
+                        Modifier.onSizeChanged {
+                            if (resting && !page.snapshot.detached)
+                                list.requestScrollToItem(counted(page))
+                        }
+                    ) {
+                        for (message in onTheirWay) key(message.key) {
+                            SendingMessage(message, connected) { controls?.sent = null }
+                        }
+                        Spacer(Modifier.height(roomBelow))
+                    }
+                }
             }
         }
         if (side != null) PullHint(side, Modifier.align(Alignment.BottomCenter))

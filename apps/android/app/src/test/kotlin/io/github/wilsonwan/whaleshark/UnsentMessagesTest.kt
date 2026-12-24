@@ -1,0 +1,390 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import java.io.File
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class UnsentMessagesTest {
+    @get:Rule val phone = TemporaryFolder()
+
+    private val place = DraftKey("test", "s")
+    private lateinit var machine: FakeMachine
+    private lateinit var owner: MachineSessions
+
+    private val outbox
+        get() = owner.drafts.outbox
+
+    private val held
+        get() = outbox[place]
+
+    private val sends
+        get() = machine.params("sessions.send")
+
+    private val controls
+        get() = checkNotNull(owner.composer)
+
+    private fun kept() = phone.root.resolve("outbox").listFiles().orEmpty().map(File::readText)
+
+    private fun load() = Outbox(OutboxFiles { phone.root }).also { runBlocking { it.load() } }
+
+    private var app: CoroutineScope? = null
+
+    /** Closes the app that was open, and opens it again. */
+    private fun TestScope.follow(link: MachineLink = machine) {
+        app?.cancel()
+        val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
+        app = scope
+        owner =
+            MachineSessions(
+                link,
+                "test",
+                scope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+                drafts = Drafts(outbox = load()),
+            )
+        owner.selected.value = "s"
+        rest()
+    }
+
+    private suspend fun TestScope.open(vararg features: String = arrayOf(MESSAGE_KEYS)) {
+        machine =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s"), FakeMachine.session("o")),
+            )
+        machine.features = features.toList()
+        machine.connect()
+        follow()
+    }
+
+    /** The outbox writes its files on another thread. */
+    private fun TestScope.rest() =
+        repeat(20) {
+            testScheduler.runCurrent()
+            Thread.sleep(2)
+        }
+
+    private suspend fun TestScope.away() {
+        machine.drop()
+        rest()
+    }
+
+    private suspend fun TestScope.back() {
+        machine.connect()
+        rest()
+    }
+
+    private fun TestScope.write(text: String, action: SendAction = SendAction.SEND) {
+        controls.draft = Draft(text)
+        assertTrue(controls.send(owner.connection, controls.draft, "fake", action))
+        rest()
+    }
+
+    private fun texts() = sends.map { it.getValue("text").jsonPrimitive.content }
+
+    private fun keys() = sends.map { it["key"]?.jsonPrimitive?.content }
+
+    private suspend fun arrived() =
+        (owner.actions.timelinePage(checkNotNull(owner.connection), "s", null)
+                as SessionResult.Success)
+            .value
+            .items
+            .mapNotNull { item -> (item.content as? ItemContent.User)?.let { item.id to it.text } }
+
+    @Test
+    fun aMessageOutlivesTheAppAndGoesOutOnceWhenTheComputerIsBack() = runTest {
+        open()
+        away()
+        write("while away")
+        assertTrue(controls.draft.empty)
+        assertTrue(sends.isEmpty())
+        val key = held.single().key
+        assertEquals(UnsentState.WAITING, held.single().state)
+        assertTrue(kept().single().contains(key))
+        follow()
+        assertEquals(key, held.single().key)
+        back()
+        assertEquals(listOf<String?>(key), keys())
+        assertEquals(listOf(key to "while away"), arrived())
+        assertTrue(held.isEmpty())
+        assertTrue(kept().isEmpty())
+    }
+
+    private suspend fun TestScope.changeOf(text: String, to: String) {
+        away()
+        write(text)
+        write("the next one")
+        controls.held.edit(held.first())
+        controls.draft = Draft(to)
+    }
+
+    @Test
+    fun aMessageThatIsChangedWaitsOnlyWhileItsSessionIsOpen() = runTest {
+        open()
+        changeOf("first words", "better words")
+        back()
+        assertTrue(sends.isEmpty())
+        owner.selected.value = "o"
+        rest()
+        assertEquals(listOf("first words"), texts())
+        assertEquals("the next one", held.single().text)
+        owner.selected.value = "s"
+        rest()
+        controls.followQueue(emptyList())
+        assertNull(controls.editing)
+        assertEquals("better words", controls.draft.text)
+        assertTrue(checkNotNull(controls.failure).contains("Your version is still in the box."))
+    }
+
+    @Test
+    fun aMessageThatWasOpenedAndNotChangedLeavesNothingInTheBox() = runTest {
+        open()
+        changeOf("first words", "first words")
+        owner.selected.value = "o"
+        back()
+        assertEquals(listOf("first words"), texts())
+        assertEquals("the next one", held.single().text)
+        owner.selected.value = "s"
+        rest()
+        assertNull(controls.editing)
+        assertTrue(controls.draft.empty)
+        assertNull(controls.failure)
+    }
+
+    @Test
+    fun aChangeIsKeptWhenItsMessageNoLongerWaits() = runTest {
+        for (gone in listOf(true, false)) {
+            open()
+            changeOf("first words", "better words")
+            outbox.change(place) { all ->
+                if (gone) all.drop(1) else all.map { it.copy(state = UnsentState.TRIED) }
+            }
+            if (gone) controls.followQueue(emptyList())
+            else assertTrue(controls.send(null, controls.draft, "fake", SendAction.SAVE))
+            assertNull(controls.editing)
+            assertEquals("better words", controls.draft.text)
+            assertTrue(checkNotNull(controls.failure).contains("no longer"))
+            assertTrue(held.none { it.text == "better words" })
+        }
+    }
+
+    @Test
+    fun aLostAnswerSendsTheSameKeyAgainAndAddsNothing() = runTest {
+        open()
+        val gate = machine.hold("sessions.send")
+        write("only once")
+        assertEquals(UnsentState.TRIED, held.single().state)
+        assertEquals(held, controls.held.onTheirWay(emptyList()))
+        away()
+        gate.complete(Unit)
+        back()
+        assertEquals(2, sends.size)
+        assertEquals(1, keys().distinct().size)
+        assertEquals(1, arrived().size)
+        assertTrue(controls.draft.empty)
+        assertNull(controls.failure)
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun theAppMayCloseWhileTheAnswerIsOnItsWay() = runTest {
+        open()
+        machine.hold("sessions.send")
+        write("only once")
+        assertTrue(kept().single().contains("TRIED"))
+        away()
+        follow()
+        back()
+        assertEquals(2, sends.size)
+        assertEquals(1, arrived().size)
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun aServerWithoutKeysIsAskedForTheMessageBeforeItGoesOutAgain() = runTest {
+        open()
+        machine.features = emptyList()
+        away()
+        back()
+        val gate = machine.hold("sessions.send")
+        write("only once")
+        assertNull(keys().single())
+        away()
+        gate.complete(Unit)
+        back()
+        assertEquals(1, sends.size)
+        val unsure = held.single()
+        assertEquals(UnsentState.UNSURE, unsure.state)
+        assertFalse(owner.unsent.sends("s"))
+        machine.change(FakeMachine.session("s"))
+        controls.held.again(unsure)
+        rest()
+        assertEquals(2, sends.size)
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun aMessageThatAnOlderServerShowsIsNotSentAgain() = runTest {
+        open()
+        val now = System.currentTimeMillis()
+        val message = UnsentMessage("k", now, SavedText("known", emptyList(), emptyList()))
+        fun item(text: String, time: Long) =
+            TimelineItem("item", 1, 1, time, ItemContent.User(text), 0)
+        assertTrue(message.isIn(item("known", now + 100)))
+        assertFalse(message.isIn(item("other", now + 100)))
+        assertFalse(message.isIn(item("known", now - 60_000)))
+        assertTrue(message.isIn(item("changed by the server", 0).copy(id = "k")))
+    }
+
+    @Test
+    fun messagesGoOutInTheirOrderAndLaterOnesWaitForTheTurn() = runTest {
+        open()
+        machine.setQueue("s", emptyList())
+        rest()
+        away()
+        write("first")
+        write("second")
+        val old = System.currentTimeMillis() - 60_000
+        outbox.change(place) { all -> all.map { it.copy(at = old) } }
+        back()
+        assertEquals(listOf("first", "second"), texts().distinct())
+        assertEquals(listOf("first"), arrived().map { it.second })
+        assertEquals(
+            listOf("second"),
+            machine.waiting("s").map { it.getValue("text").jsonPrimitive.content },
+        )
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun aWaitingMessageCanBeChangedRemovedAndPutBack() = runTest {
+        open()
+        away()
+        for (text in listOf("one", "two", "three")) write(text)
+        val rows = controls.held.rows(emptyList())
+        assertEquals(listOf("one", "two", "three"), rows.map { it.text })
+        controls.held.remove(rows[1], 6000)
+        assertEquals(listOf("one", "three"), held.map { it.text })
+        assertEquals(rows, controls.held.rows(emptyList()))
+        assertTrue(controls.held.removed(rows[1]))
+        controls.held.undo(rows[1])
+        assertEquals(rows, held)
+        controls.held.remove(rows[1], 6000)
+        testScheduler.advanceTimeBy(6001)
+        rest()
+        assertEquals(listOf("one", "three"), controls.held.rows(emptyList()).map { it.text })
+        controls.draft = Draft("something else")
+        controls.held.edit(rows[0])
+        assertTrue(controls.held.changes)
+        assertEquals("one", controls.draft.text)
+        back()
+        assertTrue(sends.isEmpty())
+        away()
+        write("changed", SendAction.SAVE)
+        assertEquals("something else", controls.draft.text)
+        assertEquals(listOf("changed", "three"), held.map { it.text })
+        assertNotEquals(rows[0].key, held.first().key)
+        back()
+        assertEquals("changed", texts().first())
+    }
+
+    @Test
+    fun aRefusedMessageReturnsToTheBoxWithTheReason() = runTest {
+        open()
+        machine.failNext("sessions.send", "internal", "disk full")
+        write("keep me")
+        assertEquals("keep me", controls.draft.text)
+        assertEquals("disk full", controls.failure)
+        assertTrue(held.isEmpty())
+        val first = keys().single()
+        write("keep me")
+        assertNotEquals(first, keys().last())
+    }
+
+    @Test
+    fun theWordsForAnArchivedOrMissingSessionAreKept() = runTest {
+        for (gone in listOf(false, true)) {
+            open()
+            away()
+            write("keep my words")
+            app?.cancel()
+            machine.connect()
+            if (!gone) machine.archive("s")
+            else {
+                machine.removeSession("s")
+                machine.removeProject("p")
+            }
+            follow()
+            assertTrue(sends.isEmpty())
+            assertTrue(held.isEmpty())
+            val box = if (gone) DraftKey("test", null) else place
+            assertEquals("keep my words", owner.drafts[box].text)
+            val why = checkNotNull(owner.drafts.warnings[box])
+            assertTrue(why, if (gone) "is gone" in why else "was archived" in why)
+        }
+    }
+
+    @Test
+    fun aKeyInTheTextIsNotKeptOnThePhoneAndSuchAMessageIsNotSentAsIs() = runTest {
+        open()
+        away()
+        val secret = "sk-ant-api03-" + "A1b2C3d4".repeat(12)
+        write("use $secret")
+        assertFalse(secret in kept().single())
+        follow()
+        back()
+        assertTrue(sends.isEmpty())
+        assertTrue(controls.draft.text.startsWith("use "))
+        assertEquals(HIDDEN_IN_DRAFT, controls.failure)
+    }
+
+    @Test
+    fun aMessageGoesOutWhileAnotherSessionIsOpen() = runTest {
+        open()
+        away()
+        write("while away")
+        owner.selected.value = null
+        rest()
+        back()
+        assertEquals(listOf("while away"), texts())
+    }
+
+    @Test
+    fun theLastWordsBeforeALostConnectionGoToTheNextOne() = runTest {
+        open()
+        val states = MutableStateFlow(machine.state.value)
+        follow(
+            object : MachineLink by machine {
+                override val state = states
+            }
+        )
+        states.value = MachineState.Idle
+        write("between two")
+        assertTrue(sends.isEmpty())
+        states.value = machine.state.value
+        rest()
+        assertEquals(listOf("between two"), texts())
+    }
+
+    @Test
+    fun removingAComputerRemovesItsMessages() = runTest {
+        open()
+        away()
+        write("while away")
+        owner.drafts.removeMachine("test")
+        outbox.save()
+        assertTrue(held.isEmpty())
+        assertTrue(kept().isEmpty())
+    }
+}

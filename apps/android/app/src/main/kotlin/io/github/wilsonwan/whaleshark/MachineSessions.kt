@@ -135,6 +135,7 @@ internal class MachineSessions(
     val icons = ProjectIcons(this)
     val pictures = PictureStore(this)
     val queue = OpenQueue(this)
+    val unsent = UnsentMessages(this)
     val newSession = NewSessionState(this)
 
     /** What was last chosen for a new session on this connection. */
@@ -216,9 +217,16 @@ internal class MachineSessions(
     fun pendingRequest(id: String, epoch: String) =
         composers[id]?.takeIf { it.epoch == epoch }?.request
 
-    fun composerFor(id: String, epoch: String): ComposerState {
+    /** What the lists show, which is the list of the last time until the server sent one. */
+    fun shownDirectory(): DirectorySnapshot {
+        val directory = link.directory.snapshot.value
+        return last?.until(directory) ?: directory
+    }
+
+    fun composerFor(id: String, epoch: String?): ComposerState {
         val previous = composers[id]
-        if (previous?.epoch == epoch) return previous
+        if (previous != null && previous.epoch == null && epoch != null) previous.follow(epoch)
+        if (previous != null && previous.epoch == epoch) return previous
         previous?.request?.leave()
         return ComposerState(this, id, epoch).also { composers[id] = it }
     }
@@ -228,6 +236,7 @@ internal class MachineSessions(
     }
 
     init {
+        unsent.follow()
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
@@ -239,11 +248,13 @@ internal class MachineSessions(
                 agents.observe(id, snapshot, state as? Connected)
                 projects.observe()
                 val epoch = snapshot.cursor?.epoch
-                fun session(key: String) = snapshot.session(key)?.data as? EntityData.Session
+                val shown = last?.until(snapshot) ?: snapshot
+                fun session(key: String) = shown.session(key)?.data as? EntityData.Session
                 composers.entries.removeAll { (key, controls) ->
                     val row = session(key)
                     val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
-                    val removed = controls.epoch != epoch || row == null && key != id
+                    val known = controls.epoch
+                    val removed = known != null && known != epoch || row == null && key != id
                     if (removed || controls.request?.summary != summary) {
                         controls.request?.let { old ->
                             if (summary != null) controls.files.carry(old, summary)
@@ -278,8 +289,7 @@ internal class MachineSessions(
                         else -> it.observe()
                     }
                 }
-                val controls =
-                    if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
+                val controls = if (id != null && row != null) composerFor(id, epoch) else null
                 if (composer !== controls) {
                     composer?.request?.leave()
                     composer?.input?.focus(false)
@@ -294,7 +304,9 @@ internal class MachineSessions(
                 queue.observe()
                 models.observe()
                 if (
-                    controls != null && row?.state == SessionState.NEEDS_YOU && row.request != null
+                    controls?.epoch != null &&
+                        row?.state == SessionState.NEEDS_YOU &&
+                        row.request != null
                 ) {
                     val request =
                         controls.request

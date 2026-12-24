@@ -39,8 +39,8 @@ class NextRequestTest : ShellFixture() {
         menu.performClick()
         val sessions = if (count == 1) "session" else "sessions"
         if (count == 0) next.assertDoesNotExist()
-        else next.assertTextEquals("Next request · $count other $sessions waiting")
-        compose.closeMenu()
+        else next.assertTextEquals("Next request", "$count other $sessions waiting")
+        dismissSheet()
     }
 
     private fun goToNext() {

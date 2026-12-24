@@ -73,6 +73,7 @@ class ProtocolSessionTest {
                     "queue-edits",
                     "terminal-read",
                     "queue-actions",
+                    "message-keys",
                 ),
                 (server.received.first() as Hello).features,
             )

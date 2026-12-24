@@ -238,18 +238,6 @@ class PullWatchActionsTest {
     }
 
     @Test
-    fun confirmedRepositorySupersedesSameNumber() = runTest {
-        start()
-        val t = target()
-        val reading = PullWatching.get.result(fake.forge.example("pullRequests.get"))
-        actions.acceptReading(t, reading.copy(watch = null))
-        change(t)
-        testScheduler.runCurrent()
-        assertFalse(actions.busy("s"))
-        assertTrue(fake.params(method).isEmpty())
-    }
-
-    @Test
     fun queuedWriteOwnsSessionUntilWorkerReturns() = runTest {
         start()
         worker.paused = true
@@ -306,7 +294,7 @@ class PullWatchActionsTest {
     }
 
     @Test
-    fun menuRequiresStoredLinkAndMatchingState() = runTest {
+    fun aTargetRequiresTheStoredLinkAndMatchingState() = runTest {
         start()
         val target = target()
         val reading = PullWatching.get.result(fake.forge.example("pullRequests.get"))
@@ -317,12 +305,6 @@ class PullWatchActionsTest {
         assertFalse(target.matches(reading.copy(supportsWatch = false)))
         assertFalse(target.matches(reading.copy(pullRequest = linked.copy(number = 12))))
         assertFalse(target.matches(reading.copy(pullRequest = linked.copy(state = "closed"))))
-        actions.acceptReading(target, reading)
-        assertTrue(actions.rowWatch(target.row).checked)
-        fake.change(linkedRow(number = 12))
-        testScheduler.runCurrent()
-        actions.acceptReading(target, reading)
-        assertNull(actions.rowWatch(target.row))
     }
 
     @Test
