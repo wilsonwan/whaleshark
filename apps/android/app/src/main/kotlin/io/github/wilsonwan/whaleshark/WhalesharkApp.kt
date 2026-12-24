@@ -371,6 +371,7 @@ internal class Shell(
     private val firstLists = mutableMapOf<String, DirectorySnapshot>()
     private val writing = Mutex()
     @Volatile private var seen = emptyMap<String, Identity>()
+    private val made = mutableMapOf<String, Int>()
     private val told = mutableMapOf<String, ToldServer>()
     val addState = MutableStateFlow<AddState>(AddState.Idle)
 
@@ -435,6 +436,7 @@ internal class Shell(
                     else
                         connection?.let {
                             createSessions(it, project).also { sessions ->
+                                sessions.made = made.merge(entry.id, 1, Int::plus) ?: 1
                                 keepList(entry.id, sessions)
                                 follow(entry.id, sessions)
                             }

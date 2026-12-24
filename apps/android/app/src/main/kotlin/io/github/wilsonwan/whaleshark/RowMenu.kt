@@ -5,10 +5,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
+import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import io.github.wilsonwan.whaleshark.protocol.sessionTitle
 
 @Composable
@@ -27,10 +30,11 @@ internal fun RowMenu(
             target.connection === target.machine.connection &&
             !target.machine.rowActions.busy(row.id)
     val original = target?.row ?: row
-    var title by remember {
-        mutableStateOf(original.session.title.takeIf(::fitsTitleInput).orEmpty())
-    }
-    var oversized by remember { mutableStateOf(!fitsTitleInput(original.session.title)) }
+    var title by
+        rememberSaveable(stateSaver = Saver({ hideKeys(it) }, { it })) {
+            mutableStateOf(original.session.title.takeIf(::fitsTitleInput).orEmpty())
+        }
+    var oversized by rememberSaveable { mutableStateOf(!fitsTitleInput(original.session.title)) }
     fun submit(action: RowAction, until: Long? = null) {
         dismiss()
         if (target != null) actions?.choose(target, action, title, until)
