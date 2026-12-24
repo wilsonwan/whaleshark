@@ -357,7 +357,7 @@ describe("stopping background work", () => {
     source.setQueue("a", [queueEntry("q1")]);
     await openSession();
     expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send now" })).toBeTruthy();
     expect(commandById("session.compact").available()).toBe(false);
     await user.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
     expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Next", "steer");
@@ -589,7 +589,6 @@ describe("where a session comes from", () => {
       screen.getByText("Queued messages wait.", { selector: '[data-view="session"] p' }),
     ).toBeTruthy();
     expect(rows()[1]!.textContent).toContain("Waiting for the agent");
-    expect(rows()[2]!.textContent).toContain("Queued:");
     for (const row of rows().slice(1)) expect(within(row).getAllByRole("button")).toHaveLength(1);
     act(() => source.setQueue("a", [steer, held]));
     await waitFor(() =>
@@ -601,10 +600,9 @@ describe("where a session comes from", () => {
     await user.click(action(1, "Remove"));
     expect(source.unqueue).toHaveBeenLastCalledWith("a", "f");
     act(() => source.setQueue("a", [{ ...held, id: "next" }]));
-    await waitFor(() => expect(rows()).toHaveLength(1));
-    await user.click(action(0, "Send now"));
-    expect(source.unqueue).toHaveBeenLastCalledWith("a", "next");
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", held.text, "start");
+    await waitFor(() => expect(rows().map((row) => row.textContent)).toContain("Removed·Undo"));
+    await user.click(screen.getByRole("button", { name: "Send now" }));
+    expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "next");
   });
 
   const question = questionRequest();

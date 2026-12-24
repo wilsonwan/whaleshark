@@ -22,11 +22,11 @@ internal fun Failure.sendFailure(draft: Draft) =
         else -> displayMessage()
     }
 
-private fun Failure.removalFailure() =
+internal fun Failure.removalFailure() =
     when {
         replyLost -> "${displayMessage()} Check the queue before resending."
-        code == ErrorCodes.NOT_FOUND || code == ErrorCodes.ALREADY_SENT ->
-            "That message was already sent to the agent."
+        code == ErrorCodes.ALREADY_SENT -> "That message was already sent to the agent."
+        code == ErrorCodes.NOT_FOUND -> "That message is no longer waiting."
         else -> displayMessage()
     }
 

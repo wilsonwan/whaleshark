@@ -22,6 +22,7 @@ import {
   maxGetSessions,
   maxPageBytes,
   maxSessionQueue,
+  queueRestoreMs,
   maxSettingsBytes,
   maxTitleLength,
   maxWorktreeBranchBytes,
@@ -3626,6 +3627,116 @@ describe("the follow-up queue", () => {
       await ends(context);
       expect(context.last().turns).toEqual(["go", "one"]);
       expect(context.state(id)).toBe("done");
+    });
+  });
+
+  describe("order, sending now and putting back", () => {
+    const texts = (context: Context, id: string) => queueOf(context, id).map(({ text }) => text);
+    const threeQueued = async (context: Context) => {
+      const id = await context.running();
+      for (const text of ["one", "two", "three"]) queueSend(context, id, text);
+      return { id, entries: queueOf(context, id).map((entry) => entry.id) };
+    };
+
+    test("a moved message is sent in its new place, also after a restart", async () => {
+      const context = setup();
+      const { sessions } = context;
+      const { id, entries } = await threeQueued(context);
+      const [one, two, three] = entries as [string, string, string];
+      const states = sessionChanges(context, id);
+      sessions.moveQueued({ session: id, entry: three, before: one });
+      expect(texts(context, id)).toEqual(["three", "one", "two"]);
+      expect(states).toEqual(["working"]);
+      sessions.moveQueued({ session: id, entry: one, before: null });
+      sessions.moveQueued({ session: id, entry: two, before: two });
+      expect(texts(context, id)).toEqual(["three", "two", "one"]);
+      expect(summary(context, id)).toEqual({ count: 3, version: 5 });
+      expect(
+        refusalOf(() => sessions.moveQueued({ session: id, entry: one, before: "gone" })),
+      ).toMatchObject({ code: "not_found" });
+      steerSend(context, id, "steer");
+      const steer = queueOf(context, id).at(-1)!.id;
+      expect(
+        refusalOf(() => sessions.moveQueued({ session: id, entry: steer, before: one })),
+      ).toMatchObject({ code: "already_sent" });
+      await sessions.close();
+      const next = setup({ db: context.db, clock: context.clock });
+      expect(texts(next, id)).toEqual(["steer", "three", "two", "one"]);
+    });
+
+    test("send now hands a waiting message to the running turn, and starts a turn when none runs", async () => {
+      const context = setup();
+      const { sessions } = context;
+      const { id, entries } = await threeQueued(context);
+      const [, two, three] = entries as [string, string, string];
+      sessions.sendQueued({ session: id, entry: two });
+      expect(queueOf(context, id).map(({ kind, text }) => [text, kind])).toEqual([
+        ["one", "follow-up"],
+        ["two", "steer"],
+        ["three", "follow-up"],
+      ]);
+      expect(refusalOf(() => sessions.sendQueued({ session: id, entry: two }))).toMatchObject({
+        code: "already_sent",
+      });
+      const stopping = sessions.stop({ session: id });
+      context.report({ type: "turn-ended", outcome: "interrupted" });
+      await stopping;
+      expect(context.state(id)).toBe("stopped");
+      sessions.sendQueued({ session: id, entry: three });
+      await tick();
+      expect(context.state(id)).toBe("working");
+      expect(userTexts(context, id)).toEqual(["go", "three"]);
+      expect(texts(context, id)).toEqual(["two", "one"]);
+    });
+
+    test("send now is refused while the agent runs and cannot be steered", async () => {
+      const context = setup({ capabilities: { steer: false } });
+      const { id, entries } = await threeQueued(context);
+      expect(
+        refusalOf(() => context.sessions.sendQueued({ session: id, entry: entries[0]! })),
+      ).toMatchObject({ code: "unsupported" });
+      expect(texts(context, id)).toEqual(["one", "two", "three"]);
+    });
+
+    test("removed messages come back to their places in either order", async () => {
+      const context = setup();
+      const { sessions } = context;
+      const { id, entries } = await threeQueued(context);
+      const [one, two] = entries as [string, string, string];
+      for (const back of [
+        [one, two],
+        [two, one],
+      ]) {
+        sessions.unqueue({ session: id, entry: one });
+        sessions.unqueue({ session: id, entry: two });
+        expect(texts(context, id)).toEqual(["three"]);
+        for (const entry of back) sessions.restoreQueued({ session: id, entry });
+        expect(texts(context, id)).toEqual(["one", "two", "three"]);
+      }
+      const { version } = summary(context, id)!;
+      sessions.restoreQueued({ session: id, entry: one });
+      expect(summary(context, id)).toEqual({ count: 3, version });
+    });
+
+    test("a message put back after the turn ended is sent, and one removed too long ago stays away", async () => {
+      const context = setup();
+      const { sessions, clock } = context;
+      const id = await context.running();
+      queueSend(context, id, "one");
+      const entry = queueOf(context, id)[0]!.id;
+      sessions.unqueue({ session: id, entry });
+      await ends(context);
+      expect(context.state(id)).toBe("done");
+      sessions.restoreQueued({ session: id, entry });
+      await tick();
+      expect(userTexts(context, id)).toEqual(["go", "one"]);
+      queueSend(context, id, "two");
+      const late = queueOf(context, id)[0]!.id;
+      sessions.unqueue({ session: id, entry: late });
+      clock.advance(queueRestoreMs + 1);
+      expect(refusalOf(() => sessions.restoreQueued({ session: id, entry: late }))).toMatchObject({
+        code: "not_found",
+      });
     });
   });
 

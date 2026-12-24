@@ -83,7 +83,7 @@ import { noArchived, noCapabilities } from "./data";
 import type { SearchInside } from "./conversation-search";
 import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
-  alreadySentText,
+  leftQueueText,
   appFailures,
   checkName,
   checkPath,
@@ -1496,6 +1496,14 @@ export function createServerSource(
     return entry.result;
   }
 
+  /** Says in the app's words that the message a change was for left the queue. */
+  const leftQueue = (outcome: Outcome<undefined>): Outcome<void> =>
+    !outcome.ok &&
+    outcome.failure.code === errorCode.notFound &&
+    outcome.failure.message.startsWith("The session has no queued message ")
+      ? failed(leftQueueText, errorCode.notFound)
+      : outcome;
+
   const send: SessionSource["send"] = async (session, text, delivery, attachments, again) => {
     const sending = measuring.start("app_send", session);
     const reply = await ask(
@@ -1768,12 +1776,19 @@ export function createServerSource(
           ...(attachments && { attachments }),
         })),
       ),
-    unqueue: async (session, entry) => {
-      const outcome = await call("sessions.unqueue", { session, entry }, () => undefined);
-      return !outcome.ok && outcome.failure.code === errorCode.notFound && sessions.has(session)
-        ? failed(alreadySentText, errorCode.notFound)
-        : outcome;
+    unqueue: async (session, entry) =>
+      leftQueue(await call("sessions.unqueue", { session, entry }, () => undefined)),
+    editQueued: async (session, entry, text, attachments) => {
+      const params = { session, entry, text, ...(attachments.length > 0 && { attachments }) };
+      const outcome = await call("sessions.editQueued", params, () => undefined);
+      return leftQueue(outcome);
     },
+    moveQueued: async (session, entry, before) =>
+      leftQueue(await call("sessions.moveQueued", { session, entry, before }, () => undefined)),
+    sendQueued: async (session, entry) =>
+      leftQueue(await call("sessions.sendQueued", { session, entry }, () => undefined)),
+    restoreQueued: (session, entry) =>
+      call("sessions.restoreQueued", { session, entry }, () => undefined),
     listModels: (agent, refresh) =>
       call(
         "agents.models",

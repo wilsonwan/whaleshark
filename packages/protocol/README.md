@@ -742,7 +742,7 @@ A client that loses the connection after a `sessions.send` cannot know whether t
 - The key becomes the `id` of the queue entry and of the `user` item that the message turns into.
 - A `sessions.send` that failed took nothing, so the same key may be sent again.
 - A client uses a new key for every new message, and the same one for each try of it. The person's change to the text of a message that may have arrived makes a new message.
-- A message that was taken off the queue stays gone when its key comes again, until the server restarts.
+- A message that was taken off the queue stays gone when its key comes again, until the server restarts. `sessions.restoreQueued` puts it back with the same id.
 - An older server ignores `key` and takes the message again.
 
 ### The follow-up queue

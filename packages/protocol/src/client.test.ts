@@ -107,6 +107,8 @@ describe("client connection", () => {
           "say-instead",
           "shared-projects",
           "side-chats",
+          "queue-edits",
+          "queue-actions",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

@@ -223,6 +223,7 @@ class MachineSshTest {
                     "record",
                     "queue-edits",
                     "terminal-read",
+                    "queue-actions",
                 ),
                 AppInfo("whaleshark-android", AttachFixture.APP_VERSION),
             ),

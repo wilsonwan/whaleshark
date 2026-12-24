@@ -445,8 +445,11 @@ class QueueStateTest {
             } else {
                 assertTrue(controls.draft.empty)
                 assertEquals(
-                    if (code == "internal") "safe failure"
-                    else "That message was already sent to the agent.",
+                    when (code) {
+                        "internal" -> "safe failure"
+                        "not_found" -> "That message is no longer waiting."
+                        else -> "That message was already sent to the agent."
+                    },
                     controls.failure,
                 )
                 assertEquals(entry, rows.single())

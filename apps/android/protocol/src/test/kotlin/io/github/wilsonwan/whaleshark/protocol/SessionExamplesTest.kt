@@ -817,6 +817,14 @@ class SessionExamplesTest {
                 )
             "sessions.queue" -> readQueue(session())
             "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))
+            "sessions.moveQueued" ->
+                moveQueuedMessage(
+                    session(),
+                    p.str("entry"),
+                    p.getValue("before").jsonPrimitive.contentOrNull,
+                )
+            "sessions.sendQueued" -> sendQueuedMessage(session(), p.str("entry"))
+            "sessions.restoreQueued" -> restoreQueuedMessage(session(), p.str("entry"))
             "sessions.editQueued" ->
                 editQueuedMessage(
                     session(),
@@ -1025,6 +1033,9 @@ class SessionExamplesTest {
                 "sessions.queue",
                 "sessions.unqueue",
                 "sessions.editQueued",
+                "sessions.moveQueued",
+                "sessions.sendQueued",
+                "sessions.restoreQueued",
                 "sessions.answer",
                 "sessions.rename",
                 "sessions.pin",

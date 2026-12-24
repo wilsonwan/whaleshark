@@ -29,6 +29,7 @@ import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
@@ -131,6 +132,7 @@ internal class ProtocolSession(
             AppRecord.FEATURE,
             QUEUE_EDITS,
             TERMINAL_READ,
+            QUEUE_ACTIONS,
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {
