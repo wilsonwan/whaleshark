@@ -397,6 +397,7 @@ export class Timeline {
     this.#held.delete(request);
     entry.held += now - entry.heldSince;
     entry.heldSince = undefined;
+    if (entry.open && entry.held > 0) this.#mark(entry, now);
   }
 
   #trackable() {
@@ -695,7 +696,16 @@ export class Timeline {
     const shown = growing
       ? (this.#options.withhold?.(entry.content) ?? entry.content)
       : entry.content;
-    const item = { id: entry.id, seq: entry.seq, rev, time: entry.time, ...shown };
+    const item = {
+      id: entry.id,
+      seq: entry.seq,
+      rev,
+      time: entry.time,
+      ...shown,
+      ...(shown.kind === "tool" &&
+        shown.status === "running" &&
+        entry.held > 0 && { waited: entry.held }),
+    };
     return {
       seq: entry.seq,
       id: entry.id,

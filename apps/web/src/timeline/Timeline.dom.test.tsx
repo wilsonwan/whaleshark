@@ -108,6 +108,12 @@ describe("tool lines", () => {
   const end = () => article().querySelector("[data-end]");
   const status = () => article().querySelector("[data-status]")!.getAttribute("data-status");
 
+  test("a running line leaves out what the step waited for an answer", () => {
+    const time = Date.now() - 600_000;
+    draw(toolItem(1, tools.command, "running", { time, waited: 535_000 }));
+    expect(article().textContent).toMatch(/1m\s*0?5s/);
+  });
+
   test("each kind of line shows its verb and subject, and its duration once it ends", () => {
     for (const kind of Object.keys(tools) as Array<keyof typeof tools>) {
       const { rerender, unmount } = draw(toolItem(1, tools[kind], "running"));
