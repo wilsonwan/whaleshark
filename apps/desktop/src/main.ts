@@ -45,7 +45,7 @@ import { appThatStartedThis, storageHeldMessage, waitForStorage } from "./app-be
 import { keyMenu } from "./key-menu";
 import { instanceFor, startInstance, takeOverSwitch } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
-import { windowOpenHandler } from "./links";
+import { allowOwnWindows, ownWindowProblem } from "./own-windows";
 import {
   installBackgroundBridge,
   installBrowserBridge,
@@ -164,12 +164,12 @@ const windows =
         },
       )
     : undefined;
-const mainWindow = () => BrowserWindow.getAllWindows()[0];
+let appWindow: BrowserWindow | undefined;
 const successor = new Successor(process.argv, process.env);
 const appImage =
   app.isPackaged && platform.name === "linux" ? process.env.APPIMAGE || undefined : undefined;
 async function replaceWith(image: string) {
-  const window = mainWindow();
+  const window = appWindow;
   if (!window) throw new Error("The app has no window");
   await successor.start(image, windowPlace(window));
   window.webContents.session.flushStorageData();
@@ -184,7 +184,7 @@ const sandboxOff = startInstance(
   app,
   instance,
   (args) => {
-    if (!successor.sees(args)) startedAgain(mainWindow(), args);
+    if (!successor.sees(args)) startedAgain(appWindow, args);
   },
   (code) => process.exit(code),
   platform,
@@ -228,8 +228,7 @@ const linuxPhones =
     log,
   });
 const showMainWindow = () => {
-  const window = mainWindow();
-  if (window) showWindow(window);
+  if (appWindow) showWindow(appWindow);
 };
 const background =
   linux &&
@@ -276,7 +275,7 @@ const updater =
           log(`The new version did not start: ${String(error)}`);
           throw new NotStarted();
         });
-      const own = ownArguments(process.argv, mainWindow()?.isVisible() === false);
+      const own = ownArguments(process.argv, appWindow?.isVisible() === false);
       app.relaunch({
         execPath,
         args: token ? [...own, `--${updateTokenSwitch}=${token}`] : own,
@@ -446,6 +445,7 @@ async function openWindow() {
       place?.bounds,
     ),
   );
+  appWindow = window;
   if (!areas.length) sizeWithoutScreen(window, place?.bounds);
   if (place) {
     const restore = () => restoreState(window, place.state);
@@ -456,7 +456,11 @@ async function openWindow() {
   background?.attach(window);
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
-  window.once("closed", reportScreenLock(window, powerMonitor));
+  const stopReporting = reportScreenLock(window, powerMonitor);
+  window.once("closed", () => {
+    appWindow = undefined;
+    stopReporting();
+  });
   checkWhenBack(registry, window, powerMonitor);
   installWindowControls(ipcMain, window, () => {
     if (smoke) return;
@@ -558,7 +562,10 @@ async function openWindow() {
     );
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
-  window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
+  allowOwnWindows(window.webContents, (url) => shell.openExternal(url), {
+    show: !smoke,
+    ...(linuxIcon && { icon: linuxIcon }),
+  });
 
   if (smoke) {
     if (app.commandLine.hasSwitch("smoke-shown")) window.show();
@@ -568,6 +575,7 @@ async function openWindow() {
       machineName: () => registry.machines.list().find((row) => row.kind === "local")?.name,
       clientVersion: platform.localServer ? undefined : app.getVersion(),
       label: basename(dataDir),
+      ownWindowProblem: () => ownWindowProblem(window.webContents),
       fail,
       pass: () => {
         notePassed(app.getPath("userData"));

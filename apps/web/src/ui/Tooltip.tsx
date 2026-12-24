@@ -1,5 +1,6 @@
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
-import type { ReactElement, ReactNode } from "react";
+import { useContext, type ReactElement, type ReactNode } from "react";
+import { OwnWindowBody } from "./own-window-body";
 import { takeReturnedFocus } from "./returned-focus";
 
 export interface TooltipProps {
@@ -18,6 +19,7 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
 }
 
 export function Tooltip({ content, children, side = "bottom" }: TooltipProps) {
+  const container = useContext(OwnWindowBody);
   return (
     <BaseTooltip.Root
       onOpenChange={(open, details) => {
@@ -26,7 +28,7 @@ export function Tooltip({ content, children, side = "bottom" }: TooltipProps) {
       }}
     >
       <BaseTooltip.Trigger render={children} />
-      <BaseTooltip.Portal>
+      <BaseTooltip.Portal container={container}>
         <BaseTooltip.Positioner side={side} sideOffset={6} className="z-50">
           <BaseTooltip.Popup className="floating-layer max-w-80 rounded-row px-2.5 py-1.5 text-small">
             {content}

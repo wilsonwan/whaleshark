@@ -67,11 +67,17 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   let destroyed = false;
   const window = { webContents: sender, isDestroyed: () => destroyed } as unknown as BrowserWindow;
   const pass = vi.fn();
+  const ownWindowProblem = vi
+    .fn<() => Promise<string | undefined>>()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce("It reaches the app")
+    .mockRejectedValueOnce(new Error("gone"));
   const fail = vi.fn();
   installSmokeChecks(window, {
     project: "project",
     machineName: () => "studio",
     label: "test",
+    ownWindowProblem,
     pass,
     fail,
   });
@@ -115,8 +121,7 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   expect(executeJavaScript).toHaveBeenCalledExactlyOnceWith(
     "window.whaleshark.notifications.supported()",
   );
-  await Promise.resolve();
-  expect(pass).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(pass).toHaveBeenCalledOnce());
   expect(fail.mock.calls).toEqual([
     ["CSP violation: script-src file"],
     ["Smoke check failed: error"],
@@ -130,4 +135,13 @@ test("only the main frame of the live smoke window can use the smoke channels", 
     ["No notification support answer"],
     ["Could not check the notifications interface"],
   ]);
+  executeJavaScript.mockResolvedValue(true);
+  ipc.emit("smoke-passed", own, "test");
+  ipc.emit("smoke-passed", own, "test");
+  await vi.waitFor(() => expect(fail).toHaveBeenCalledTimes(6));
+  expect(fail.mock.calls.slice(4)).toEqual([
+    ["It reaches the app"],
+    ["Could not check a window that the page opens"],
+  ]);
+  expect(pass).toHaveBeenCalledOnce();
 });

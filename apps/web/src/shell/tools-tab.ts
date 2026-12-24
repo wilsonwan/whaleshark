@@ -51,4 +51,8 @@ export function showToolsTab(tab: ToolsTab) {
   updateLayout((state) => withTools(state, true));
 }
 
+export function hideToolsPane() {
+  updateLayout((state) => withTools(state, false));
+}
+
 export const toolsPaneFits = (view: View) => view.kind !== "forge" && view.kind !== "schedules";

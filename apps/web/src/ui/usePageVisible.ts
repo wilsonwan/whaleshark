@@ -1,10 +1,15 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useContext, useSyncExternalStore } from "react";
+import { OwnWindowBody } from "./own-window-body";
 
-function subscribe(listener: () => void) {
-  document.addEventListener("visibilitychange", listener);
-  return () => document.removeEventListener("visibilitychange", listener);
+/** False while the window that holds the component is hidden, as when it is minimised. */
+export function usePageVisible(): boolean {
+  const page = useContext(OwnWindowBody)?.ownerDocument ?? document;
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      page.addEventListener("visibilitychange", listener);
+      return () => page.removeEventListener("visibilitychange", listener);
+    },
+    [page],
+  );
+  return useSyncExternalStore(subscribe, () => page.visibilityState !== "hidden");
 }
-
-/** False while the window is hidden, as when it is minimised or behind another tab. */
-export const usePageVisible = () =>
-  useSyncExternalStore(subscribe, () => document.visibilityState !== "hidden");
