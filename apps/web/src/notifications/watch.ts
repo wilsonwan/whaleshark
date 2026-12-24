@@ -3,7 +3,7 @@ import { gatherChanges } from "./changes";
 import { showView, subscribeHistory } from "../history/history";
 import type { MachinesStore } from "../machines/store";
 import { projectName, type SessionSource, type Session, openSession } from "../sessions";
-import { type Asked, askedBy, endedWith, readRequest } from "./asked";
+import { type Asked, askedBy, endedWith, filesAsked, readRequest } from "./asked";
 import type { Request } from "../requests";
 import type { DesktopNotifications, Given } from "../desktop";
 import { automationLines, changeLines, display, guestLines, lines } from "./display";
@@ -261,8 +261,9 @@ export function watchNotifications(
       if (!source || !session || !choice) return forget();
       const { words, silent, urgency } = choice;
       const project = projectName(source.getState(), session.project);
-      const answers = answerable(key, read);
-      const said = answers?.offer.whole ?? asked ?? words;
+      const files = read && filesAsked(session);
+      const answers = answerable(key, files ? undefined : read);
+      const said = files ?? answers?.offer.whole ?? asked ?? words;
       void desktop
         .show({
           key,

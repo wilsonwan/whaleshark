@@ -386,6 +386,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             fieldRef={field}
             key={machine}
             draft={inputs}
+            agent={chosenAgent?.id}
             capabilities={chosenAgent?.capabilities ?? noCapabilities}
             target={project ? { project } : null}
             focusKey={newSessionKey}

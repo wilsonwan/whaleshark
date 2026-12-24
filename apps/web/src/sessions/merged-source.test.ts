@@ -159,6 +159,13 @@ test("all session and project calls strip only the owning prefix", async () => {
     [{ session: raw }, "q"],
     [{ project: raw }, "p"],
   ]);
+  const skills = vi.spyOn(target, "listSkills");
+  await source.listSkills("codex", { session: key });
+  await source.listSkills("codex", { project: key });
+  expect(skills.mock.calls).toEqual([
+    ["codex", { session: raw }],
+    ["codex", { project: raw }],
+  ]);
   const copied = { files: 2, bytes: 1, limit: null, skipped: [], skippedCount: 0 };
   const start = vi.spyOn(target, "startSession");
   const request = {

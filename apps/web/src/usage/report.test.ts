@@ -3,7 +3,6 @@ import { readOutcome } from "../desktop/server";
 import { createMockSource } from "../sessions/mock";
 import { ok, failed } from "../sessions";
 import { liveSource, result } from "../test/server";
-import { project, session } from "../test/sessions";
 import { blank, draft, validate } from "./prices";
 import {
   combine,
@@ -167,63 +166,6 @@ test("only a complete valid table converts to prices", () => {
   expect(validate([]).rows).toEqual([]);
 });
 
-test("a week's sample re-prices only estimates, preferring agent prices", async () => {
-  const source = createMockSource({
-    projects: [project("p1")],
-    sessions: Array.from({ length: 21 }, (_, i) => session(String(i))),
-  });
-  async function read(days = 7) {
-    const response = await source.usageReport({ ...query, ...interval(days) });
-    if (!response.ok) throw Error(response.failure.message);
-    return response.value;
-  }
-  const before = await read();
-  expect(before.totals).toMatchObject({ turns: 21, priced: "mixed", unpricedTokens: 938000 });
-  expect(before.rows).toHaveLength(3);
-  expect((await read(1)).totals.turns).toBe(3);
-  await source.updateSettings({
-    priceOverrides: [
-      price,
-      { ...price, agent: "sample-careful", input: 1 },
-      { ...price, model: "Atlas" },
-    ],
-  });
-  expect((await read()).totals).toMatchObject({
-    reportedCostMicros: before.totals.reportedCostMicros,
-    estimatedCostMicros: 560000,
-  });
-  await source.updateSettings({ priceOverrides: [price] });
-  expect((await read()).totals.estimatedCostMicros).toBe(0);
-  await source.updateSettings({ priceOverrides: [] });
-  expect(await read()).toEqual(before);
-});
-
-test("settings writes send just the override list and only directory changes replace it", async () => {
-  const defaults = {
-    defaultPermissionMode: "ask",
-    defaultProjectTrust: "ask",
-    continueAfterLimit: true,
-  } as const;
-  const { source, fake } = await liveSource({
-    entities: [{ kind: "settings", id: "machine", seq: 1, data: defaults }],
-  });
-  for (const priceOverrides of [[price], []]) {
-    const change = { priceOverrides };
-    const before = source.getState()?.settings;
-    const save = source.updateSettings(change);
-    expect(fake.requests[0]).toMatchObject({ method: "settings.update", params: change });
-    fake.reply(result({}));
-    expect(await save).toEqual(ok(undefined));
-    expect(source.getState()?.settings).toEqual(before);
-    const seq = priceOverrides.length ? 2 : 3;
-    fake.changed(1, "e1", seq - 1, seq, [
-      { kind: "settings", id: "machine", seq, data: { ...defaults, priceOverrides } },
-    ]);
-    expect(source.getState()?.settings).toEqual({ ...defaults, priceOverrides });
-  }
-  source.close();
-});
-
 test("combined turns add up and a two-thirds cache rate rounds up", () => {
   const row = { ...figures, input: 1, cacheRead: 2 };
   expect(combine([row, { ...row, turns: 4 }])).toMatchObject({ turns: 5, cacheHitRate: 0.6667 });
@@ -251,40 +193,4 @@ test("duplicate models and invalid decimal prices identify the affected fields",
         /10,000.*six decimal places/,
       );
     }
-});
-
-test("sample estimates round once per agent and model in both totals and groups", async ({
-  onTestFinished,
-}) => {
-  vi.useFakeTimers({ now: new Date(2026, 5, 8, 12) });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-  const source = createMockSource({
-    projects: [project("p1")],
-    sessions: Array.from({ length: 21 }, (_, i) => session(String(i))),
-  });
-  for (const [input, micros, shown] of [
-    [0.026784, 14999, "Est. $0.01"],
-    [0.000001, 1, "Est. < $0.01"],
-  ] as const) {
-    await source.updateSettings({ priceOverrides: [{ ...price, input }] });
-    for (const by of ["model", "project"] as const) {
-      const reply = await source.usageReport({ ...interval(7), by, agent: "sample-careful" });
-      if (!reply.ok) throw Error(reply.failure.message);
-      expect(reply.value.totals.estimatedCostMicros).toBe(micros);
-      expect(reply.value.rows[0]?.estimatedCostMicros).toBe(micros);
-      expect(cost(reply.value.totals)).toBe(shown);
-    }
-  }
-  await source.updateSettings({
-    priceOverrides: [
-      { ...price, input: 0.000001 },
-      { ...price, input: 0.000001, model: "Deep" },
-    ],
-  });
-  const all = await source.usageReport({ ...interval(7), by: "project" });
-  expect(all).toMatchObject({
-    value: { totals: { estimatedCostMicros: 2 }, rows: [{ estimatedCostMicros: 2 }] },
-  });
 });

@@ -1,4 +1,5 @@
 import { nodeForPi } from "./agent-setup/pi-node.ts";
+import { piSkills } from "./skills/folders.ts";
 import { piProviders } from "./agent-setup/pi-providers.ts";
 import { piBranchName, piTitle } from "./pi-title.ts";
 import { extensionExists, giveTools, piExtension } from "./pi-grant.ts";
@@ -17,6 +18,7 @@ import {
   checkPi,
   installedPi,
   piArguments,
+  piFolder,
   piVersion,
   refreshPiModels,
   type PiProgram,
@@ -73,6 +75,7 @@ export function piAdapter(
       audio: false,
       commands: true,
     },
+    skills: piSkills(piFolder),
     async title(options) {
       const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
       if (checked.state !== "ready") throw new Error(checked.message);

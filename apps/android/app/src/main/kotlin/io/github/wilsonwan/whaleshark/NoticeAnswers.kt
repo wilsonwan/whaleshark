@@ -60,7 +60,9 @@ internal class NoticeAnswers(
         composer.request?.takeIf { it.summary == summary }
             ?: PendingRequest(composer, summary).also { composer.request = it }
     private val tokens = mutableMapOf<String, NoticeButton>()
+    private var asked: RequestDetails? = null
     private var details: RequestDetails? = null
+    private var filesShown: String? = null
     private var read: Job? = null
     private var lost = false
 
@@ -78,8 +80,13 @@ internal class NoticeAnswers(
         read?.cancel()
         expiry?.cancel()
         tokens.clear()
+        asked = null
         details = null
     }
+
+    /** What the session asks when its card is about several files. */
+    private fun filesAsked() =
+        directory.snapshot.value.sessionData(key.id)?.line?.takeIf { it.files != null }?.text
 
     private fun current(connection: Connected): Boolean {
         val snapshot = directory.snapshot.value
@@ -109,7 +116,11 @@ internal class NoticeAnswers(
             return
         }
         val next = machine.connection?.takeIf { directory.activity.value.current && saved() }
-        if (source === next) return
+        if (source === next) {
+            val held = asked ?: return
+            if (!request.busy && filesAsked() != filesShown) show(held)
+            return
+        }
         read?.cancel()
         if (source != null && !lost) show()
         source = next
@@ -124,7 +135,11 @@ internal class NoticeAnswers(
     private fun show(value: RequestDetails? = null, status: String? = null) {
         tokens.clear()
         lost = status == LOST_ANSWER
-        val preview = value?.noticePreview()
+        if (value != null) asked = value
+        filesShown = filesAsked()
+        val preview =
+            filesShown?.takeIf { value != null }?.let { NoticePreview(it, it, emptyList()) }
+                ?: value?.noticePreview()
         details = value?.takeIf { !preview?.buttons.isNullOrEmpty() }
         render(status, preview, preview?.buttons.orEmpty().map(::action))
     }

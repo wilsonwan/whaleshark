@@ -1,4 +1,5 @@
 import type { ForwardSocketFactory } from "./forward-socket.ts";
+import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
@@ -1364,6 +1365,16 @@ function serverHandlers(
       return { ports: await listSessionPorts({ folder: path, agents, background }) };
     },
     ...recordHandlers(parts.dataDir, receiver),
+    ...skillsHandlers({
+      adapters: options.adapters,
+      home: parts.home,
+      environment: () => environments.get(),
+      variables: readVariables,
+      folder: async (target) => {
+        const { path, project } = await gitTargets.workingFolder(target);
+        return { path, trusted: projects.get(project)?.trust === "trusted" };
+      },
+    }),
     "files.find": (params) => files.find(params),
     "files.locate": (params) => files.locate(params),
     "worktrees.bases": (params) => worktrees.bases(params),

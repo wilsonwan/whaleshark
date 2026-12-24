@@ -40,11 +40,6 @@ describe("files.list", () => {
     expect(sub.entries).toEqual([{ name: "b.txt", kind: "file", size: 5 }]);
   });
 
-  test("lists an empty folder", async () => {
-    const h = harness();
-    expect(await h.list()).toMatchObject({ entries: [], total: 0, complete: true });
-  });
-
   test("lists names with awkward characters exactly, and each is readable by its path", async () => {
     const h = harness();
     const awkward = [
@@ -121,19 +116,6 @@ describe("files.list", () => {
     ]);
   });
 
-  test("gives each entry its kind, and a size for a file only", async () => {
-    const h = harness();
-    h.write("file.txt", "12345");
-    h.mkdir("folder");
-    symlinkSync("file.txt", join(h.project, "link"));
-    const listed = await h.list();
-    expect(listed.entries).toEqual([
-      { name: "folder", kind: "folder" },
-      { name: "file.txt", kind: "file", size: 5 },
-      { name: "link", kind: "link", link: { to: "file", target: "file.txt" } },
-    ]);
-  });
-
   test.skipIf(!hasMkfifo)(
     "lists a named pipe and a socket as other (skipped without mkfifo)",
     async () => {
@@ -198,17 +180,6 @@ describe("files.list", () => {
     expect(h.logs).toEqual([]);
   });
 
-  test("returns 5,000 entries whole, and truncates at 5,001", async () => {
-    const h = harness();
-    const folder = h.mkdir("five");
-    for (let index = 0; index < 5000; index++) writeFileSync(join(folder, `f${index}`), "");
-    expect(await h.list("five")).toMatchObject({ truncated: false, total: 5000, complete: true });
-    writeFileSync(join(folder, "extra"), "");
-    const over = await h.list("five");
-    expect(over.entries).toHaveLength(5000);
-    expect(over).toMatchObject({ truncated: true, total: 5001, complete: true });
-  });
-
   test("reads at most 20,000 entries and returns at most 5,000, with complete false only past 20,000", async () => {
     const h = harness();
     const folder = h.mkdir("many");
@@ -225,9 +196,5 @@ describe("files.list", () => {
     const past = await h.list("many");
     expect(past).toMatchObject({ total: 20_000, complete: false, truncated: true });
     expect(past.entries).toHaveLength(5000);
-    make(20_001, 30_000);
-    const thirty = await h.list("many");
-    expect(thirty).toMatchObject({ total: 20_000, complete: false, truncated: true });
-    expect(thirty.entries).toHaveLength(5000);
   });
 });

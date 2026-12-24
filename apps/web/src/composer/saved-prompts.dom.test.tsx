@@ -115,7 +115,7 @@ test("the menu writes the sign that lists files or skills", async () => {
   await user.click(await screen.findByRole("option", { name: /plan.md/ }));
   expect(field().value).toBe("Read @src/plan.md ");
   await choose(user, "Skills");
-  expect(field().value).toBe("/ Read @src/plan.md ");
+  expect(field().value).toBe("Read @src/plan.md /");
   expect(document.activeElement).toBe(field());
   expect(await screen.findByRole("listbox")).toBeTruthy();
 });
