@@ -27,7 +27,7 @@ import {
 import type { ProtocolClient, ServerProcess } from "./test-support.ts";
 import { acpOldStandInVersion, oldCodexVersion, oldStandInVersion } from "./test-setups.ts";
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 60_000, maxConcurrency: 16 });
 
 const acpAgents = ["antigravity", "acptest", "copilot", "grok"];
 
@@ -272,6 +272,9 @@ function expectOneTurnOnANewProcess(session: string, pids: number[]) {
   ]);
 }
 
+/** The signal that ends an agent, or that its stand-in ends itself on. */
+type AgentEnd = "SIGKILL" | "SIGSTOP" | "SIGUSR2" | "SIGIO";
+
 describe("every agent", () => {
   useSessionServers("all");
 
@@ -344,39 +347,49 @@ describe("every agent", () => {
       expect(await turn(client, session, agent.resume.history)).toBe("done");
       expect(lastOf(await items(session), "agent")?.text).toMatch(agent.resume.resumed);
     });
+  });
 
-    test.each([
-      ["just before the message", "SIGKILL"],
-      ["with the message unread", "SIGSTOP"],
-      ["but a program it started keeps its error output open", "SIGUSR2"],
-      ["but a program it started keeps its output open", "SIGIO"],
-    ] as const)(
-      "a message is answered by a new agent when the process ended %s",
-      async (_, signal) => {
-        const session = await open(agent);
-        expect(await turn(client, session, agent.reply.send)).toBe("done");
-        const [pid] = agentPids(server as ServerProcess, session) as [number];
-        const unread = signal === "SIGSTOP";
-        const outputKeptOpen = signal === "SIGUSR2" || signal === "SIGIO";
-        process.kill(outputKeptOpen ? pid : -pid, signal);
-        if (outputKeptOpen) await waitUntilGone(pid);
-        const from = client.events.length;
-        const answered = turn(client, session, agent.resume.history);
-        if (unread) {
-          await waitForState(client, session, "working", from);
-          await sleep(200);
-          process.kill(-pid, "SIGKILL");
-        }
-        const state = await answered;
-        const all = await items(session);
-        expect(all.filter((item) => item.kind === "turn-end")).toEqual([]);
-        expect(state).toBe("done");
-        expect(all.filter((item) => item.kind === "user")).toHaveLength(2);
-        expect(lastOf(all, "agent")?.text).toMatch(agent.resume.resumed);
-        const pids = agentPids(server as ServerProcess, session);
-        expect(pids).toHaveLength(2);
-        await vi.waitFor(() => expectOneTurnOnANewProcess(session, pids), 10_000);
-      },
+  describe("a message is answered by a new agent when the process ended", () => {
+    async function answersOnANewProcess(agent: AgentCase, end: AgentEnd) {
+      const session = await open(agent);
+      expect(await turn(client, session, agent.reply.send)).toBe("done");
+      const [pid] = agentPids(server as ServerProcess, session) as [number];
+      const unread = end === "SIGSTOP";
+      const outputKeptOpen = end === "SIGUSR2" || end === "SIGIO";
+      process.kill(outputKeptOpen ? pid : -pid, end);
+      if (outputKeptOpen) await waitUntilGone(pid);
+      const from = client.events.length;
+      const answered = turn(client, session, agent.resume.history);
+      if (unread) {
+        await waitForState(client, session, "working", from);
+        await sleep(200);
+        process.kill(-pid, "SIGKILL");
+      }
+      const state = await answered;
+      const all = await items(session);
+      expect(all.filter((item) => item.kind === "turn-end")).toEqual([]);
+      expect(state).toBe("done");
+      expect(all.filter((item) => item.kind === "user")).toHaveLength(2);
+      expect(lastOf(all, "agent")?.text).toMatch(agent.resume.resumed);
+      const pids = agentPids(server as ServerProcess, session);
+      expect(pids).toHaveLength(2);
+      await vi.waitFor(() => expectOneTurnOnANewProcess(session, pids), 10_000);
+    }
+
+    test.each(
+      oneOfEachAdapter.flatMap((agent) => [
+        { agent, name: agent.name, when: "just before the message", end: "SIGKILL" as const },
+        { agent, name: agent.name, when: "with the message unread", end: "SIGSTOP" as const },
+      ]),
+    )("$name, $when", async ({ agent, end }) => answersOnANewProcess(agent, end));
+
+    test.concurrent.each(
+      oneOfEachAdapter.flatMap((agent) => [
+        { agent, name: agent.name, open: "its error output", end: "SIGUSR2" as const },
+        { agent, name: agent.name, open: "its output", end: "SIGIO" as const },
+      ]),
+    )("$name, but a program it started keeps $open open", async ({ agent, end }) =>
+      answersOnANewProcess(agent, end),
     );
   });
 
