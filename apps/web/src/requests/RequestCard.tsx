@@ -1017,7 +1017,10 @@ function useFocusAfter(session: string) {
 
 const alone: readonly PlacedApproval[] = [];
 
-/** Sends the answers and says which were taken: a request that has ended needs none. */
+/**
+ * Sends the answers and says which were taken: a request that has ended needs none. What is written
+ * goes with the last answer, so `wordsTaken` is whether the server took that one.
+ */
 async function answerEach(
   answers: readonly Answered[],
   inOrder: boolean,
@@ -1025,10 +1028,12 @@ async function answerEach(
 ) {
   const taken: string[] = [];
   let failure: Failure | null = null;
+  let wordsTaken = false;
   const give = async (some: readonly Answered[]) => {
     await Promise.all(
       some.map(async (answered) => {
         const outcome = await send(answered);
+        if (answered === answers.at(-1)) wordsTaken = outcome.ok;
         if (outcome.ok || outcome.failure.code === errorCode.requestClosed)
           taken.push(answered.request);
         else failure ??= outcome.failure;
@@ -1038,7 +1043,7 @@ async function answerEach(
   const last = inOrder ? answers.length - 1 : answers.length;
   await give(answers.slice(0, last));
   if (!failure) await give(answers.slice(last));
-  return { taken, failure: failure as Failure | null };
+  return { taken, failure: failure as Failure | null, wordsTaken };
 }
 
 /** How long a row has to be in sight before a button may answer for it, in milliseconds. */
@@ -1112,7 +1117,7 @@ export function RequestCard({
       void source.answer(session.id, id, answer).then((outcome) => {
         const failure: Failure | null = outcome.ok ? null : outcome.failure;
         const busy = outcome.ok || failure?.code === errorCode.requestClosed;
-        answering.update({ busy, sending: null, failure });
+        answering.update({ busy, sending: null, failure, wordsTaken: outcome.ok });
       });
     },
     sendEach(button, answers, inOrder = false) {
@@ -1120,9 +1125,15 @@ export function RequestCard({
       answering.update({ busy: true, sending: button, failure: null });
       void answerEach(answers, inOrder, ({ request, answer }) =>
         source.answer(session.id, request, answer),
-      ).then(({ taken, failure }) => {
+      ).then(({ taken, failure, wordsTaken }) => {
         const all = new Set([...answering.read().taken, ...taken]);
-        answering.update({ busy: failure === null, sending: null, failure, taken: all });
+        answering.update({
+          busy: failure === null,
+          sending: null,
+          failure,
+          wordsTaken,
+          taken: all,
+        });
       });
     },
   };

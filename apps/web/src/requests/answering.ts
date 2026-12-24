@@ -1,4 +1,4 @@
-import { closeBox, Draft, keepWords, sessionDraft, stopRecording } from "../composer";
+import { closeBox, Draft, draftFor, keepWords, machineOf, stopRecording } from "../composer";
 import { ready, type Failure, type SessionSource } from "../sessions";
 import type { Question, RequestSummary } from "./model";
 
@@ -9,6 +9,8 @@ export interface AnswerState {
   /** The button whose answer is on its way. */
   sending: string | null;
   failure: Failure | null;
+  /** Whether the server took what is written here. */
+  wordsTaken: boolean;
   /** The options chosen for each question, by place. */
   chosen: ReadonlyArray<readonly number[]>;
   /** The id of the choice that says how far a yes reaches, once one was picked. */
@@ -28,6 +30,7 @@ const untouched: AnswerState = {
   busy: false,
   sending: null,
   failure: null,
+  wordsTaken: false,
   chosen: [],
   scope: null,
   refused: new Set(),
@@ -44,10 +47,10 @@ export class Answering {
   #instead: Draft | undefined;
   #touched: () => void;
   #about = new Map<string, number>();
-  #messageBox: Draft;
+  #messageBox: () => Draft | undefined;
   #closed = false;
 
-  constructor(request: Placed, messageBox: Draft, touched: () => void) {
+  constructor(request: Placed, messageBox: () => Draft | undefined, touched: () => void) {
     this.#touched = touched;
     this.#messageBox = messageBox;
     this.add([request]);
@@ -131,10 +134,8 @@ export class Answering {
 
   #end() {
     this.#closed = false;
-    const { busy, failure } = this.#state;
-    const taken = busy && failure === null;
     const end = (fields: readonly Draft[], reason: string) => {
-      if (taken) {
+      if (this.#state.wordsTaken) {
         for (const field of fields) stopRecording(field, "cancel");
         return;
       }
@@ -142,7 +143,8 @@ export class Answering {
         .filter((field) => !closeBox(field, reason))
         .map((field) => field.read().text)
         .filter((text) => text.trim());
-      if (written.length) keepWords(this.#messageBox, written.join("\n"), `${reason} ${keptText}`);
+      const box = written.length ? this.#messageBox() : undefined;
+      if (box) keepWords(box, written.join("\n"), `${reason} ${keptText}`);
     };
     end(this.#fields, closedText);
     if (this.#instead) end([this.#instead], closedApprovalText);
@@ -167,7 +169,12 @@ export function answeringOf(
   const held = bySession.get(place);
   if (held?.isAbout(request)) return held;
   let tracked = false;
-  const answering = new Answering(request, sessionDraft(source, session), () => {
+  const machine = machineOf(source.getConnection());
+  const messageBox = () =>
+    source.getState()?.sessions.some(({ id }) => id === session)
+      ? draftFor(session, machine)
+      : undefined;
+  const answering = new Answering(request, messageBox, () => {
     if (tracked) return;
     tracked = true;
     bySession.set(place, answering);

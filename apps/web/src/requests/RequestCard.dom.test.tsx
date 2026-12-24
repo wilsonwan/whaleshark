@@ -1118,6 +1118,11 @@ describe("a written answer that nothing took", () => {
     answer.mockResolvedValueOnce(done());
     await send("In time");
     await waitFor(() => expect(answer).toHaveBeenCalledTimes(3));
+    const away = { ...source.getConnection(), source: "server", state: { state: "waiting" } };
+    const connection = vi.spyOn(source, "getConnection");
+    connection.mockReturnValue(away as unknown as ConnectionStatus);
+    act(() => source.put({ sessions: [asking(questionRequest("r2"), "a", T0)] }));
+    connection.mockRestore();
     act(() => source.put({ sessions: [session("a", { state: "working" })] }));
     expect(queryCard()).toBeNull();
     expect(box().value).toBe("");

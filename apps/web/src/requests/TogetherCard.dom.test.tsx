@@ -1,11 +1,11 @@
 import { act, screen, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import type { Session } from "../sessions";
+import { failed, type Session } from "../sessions";
 import { createMockSource, renderApp, showView, type MockOptions } from "../test/app";
 import { approvalRequest } from "../test/requests";
-import { needing, openItem, project } from "../test/sessions";
-import type { ApprovalDetails } from "./model";
+import { needing, openItem, project, session } from "../test/sessions";
+import { requestClosedText, type ApprovalDetails } from "./model";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 
@@ -187,6 +187,18 @@ test("what to do instead refuses all, and goes with the last one only", async ()
   expect(
     await screen.findByRole("button", { name: "You denied reading 2 files: “Look in the docs”" }),
   ).toBeTruthy();
+});
+
+test("what to do instead stands in the message box when the files were answered elsewhere", async () => {
+  const { source, user, answer } = await opened(zod, next);
+  await card("Read 2 files outside the project?");
+  answer.mockResolvedValue(failed(requestClosedText, errorCode.requestClosed));
+  await user.click(screen.getByRole("textbox", { name: "What to do instead" }));
+  await user.paste("Look in the docs");
+  await user.click(button("Send"));
+  await act(async () => source.put({ sessions: [session("a", { state: "working" })] }));
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  expect(box.value).toBe("Look in the docs");
 });
 
 test("when one answer fails, only that file is still asked, and the failure is said", async () => {
