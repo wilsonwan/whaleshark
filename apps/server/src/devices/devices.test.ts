@@ -182,6 +182,33 @@ describe("the devices of a server", () => {
     expect([platform.running.length, platform.watchers]).toEqual([0, 0]);
   });
 
+  test("send one more full picture when the screen comes to rest", async () => {
+    const { platform, clock, connect } = setup();
+    await connect().call("devices.attach", attach);
+    const video = platform.videos[0]!;
+    const send = (times: number, everyMs: number) => {
+      for (let i = 0; i < times; i++) {
+        clock.advance(everyMs);
+        video.sink.picture(picture(clock.now(), i === 0));
+      }
+    };
+    send(100, 16);
+    expect(video.renewed).toBe(0);
+    clock.advance(1_000);
+    expect(video.renewed).toBe(1);
+    send(8, 100);
+    clock.advance(20_000);
+    expect(video.renewed).toBe(1);
+    send(30, 16);
+    clock.advance(1_000);
+    expect(video.renewed).toBe(2);
+    send(30, 16);
+    clock.advance(1_000);
+    expect(video.renewed).toBe(2);
+    clock.advance(5_000);
+    expect(video.renewed).toBe(3);
+  });
+
   test("go on in the low quality when the device cannot encode the high one in time", async () => {
     const { platform, clock, connect } = setup();
     const [first, second] = [connect(), connect()];

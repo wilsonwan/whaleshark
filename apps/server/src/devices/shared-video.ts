@@ -8,6 +8,11 @@ const renewEveryMs = 250;
 const againMs = 500;
 const withinMs = 60_000;
 const maxEnds = 4;
+const restMs = 600;
+/** scrcpy repeats the picture of a resting screen every 100 ms for a while, which is no change. */
+const repeatMs = 80;
+const repeatsMs = 2_000;
+const sharpenEveryMs = 5_000;
 const maxLagMs = 500;
 const lagsForMs = 1_000;
 
@@ -31,6 +36,9 @@ export class SharedVideo {
   #renewTimer: unknown;
   #renewsAt = 0;
   #renewedAt = -Infinity;
+  #restTimer: unknown;
+  #sharpenedAt = -Infinity;
+  #pictureAt = -Infinity;
   #shortestWay = Infinity;
   #lagsSince: number | undefined;
 
@@ -64,6 +72,7 @@ export class SharedVideo {
     this.#renewTimer = clock.setTimeout(() => {
       this.#renewTimer = undefined;
       this.#renewedAt = clock.now();
+      clock.clearTimeout(this.#restTimer);
       this.#video?.renew();
     }, at - now);
   }
@@ -72,10 +81,26 @@ export class SharedVideo {
     const { clock } = this.#options;
     clock.clearTimeout(this.#startTimer);
     clock.clearTimeout(this.#renewTimer);
+    clock.clearTimeout(this.#restTimer);
     this.#renewTimer = undefined;
     this.#video?.stop();
     this.#video = undefined;
     this.#size = undefined;
+  }
+
+  /** The pictures of a moving screen are rough, and a screen that rests sends no better ones. */
+  #sharpenAtRest(): void {
+    const { clock } = this.#options;
+    const now = clock.now();
+    const isRepeated = now - this.#pictureAt > repeatMs && now - this.#renewedAt < repeatsMs;
+    this.#pictureAt = now;
+    if (isRepeated) return;
+    clock.clearTimeout(this.#restTimer);
+    const wait = Math.max(restMs, this.#sharpenedAt + sharpenEveryMs - now);
+    this.#restTimer = clock.setTimeout(() => {
+      this.#sharpenedAt = clock.now();
+      this.renew();
+    }, wait);
   }
 
   /** The clock of the device is not ours, so the picture that came fastest is the measure. */
@@ -101,9 +126,11 @@ export class SharedVideo {
       picture: (picture: DevicePicture) => {
         for (const line of this.#lines) line.picture(picture);
         this.#measureLag(picture.time);
+        if (!picture.isImage) this.#sharpenAtRest();
       },
       ended: (problem) => {
         this.#video = undefined;
+        clock.clearTimeout(this.#restTimer);
         const now = clock.now();
         this.#ends = [...this.#ends.filter((at) => now - at < withinMs), now];
         if (this.#ends.length >= maxEnds) this.#options.failed(problem);
