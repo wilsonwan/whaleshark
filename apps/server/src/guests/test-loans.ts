@@ -1,3 +1,4 @@
+import { noWay } from "./way/test-way.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { connect, type Socket } from "node:net";
@@ -82,6 +83,7 @@ export class Computer {
         isToken: () => false,
       }),
       launcher: this.launcher,
+      outside: noWay,
       clock: world.clock,
       home,
       dataDir: world.dataDir,

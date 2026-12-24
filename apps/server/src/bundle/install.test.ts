@@ -687,7 +687,7 @@ describe("after an install", () => {
     await status(fake.context, join(root, "data"));
     expect(fake.out[1]).toBe(`Program: bundle 0.0.4 at ${program()}`);
     fake.out.length = 0;
-    expect(uninstall(fake.context)).toBe(0);
+    expect(uninstall(fake.context, join(fake.context.home, ".whaleshark"))).toBe(0);
     expect(existsSync(unitPath(fake.context))).toBe(false);
     expect(existsSync(installed("0.0.4"))).toBe(true);
     expect(fake.out.at(-1)).toBe(

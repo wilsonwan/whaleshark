@@ -166,14 +166,15 @@ test("both cold native builds supply the one list to both desktop packages", () 
     expect(job(build, "server-" + arch)).toEqual([
       steps(
         arch === "x64" ? "Server for x64" : "Server for ARM",
-        "version",
+        "[version, guest-way]",
         15,
         nightlyEnv,
         arch === "x64" ? "ubuntu-latest" : "ubuntu-24.04-arm",
       ),
       checkout,
       workspace,
-      "run: pnpm bundle:server" + (arch === "x64" ? "" : " --platform linux-arm64"),
+      download("release-guest-way" + suffix, "way"),
+      `run: pnpm bundle:server${arch === "x64" ? "" : " --platform linux-arm64"} --way way`,
       "run: pnpm check:bundle",
       "run: pnpm check:bare",
       upload(
@@ -203,7 +204,7 @@ test("both cold native builds supply the one list to both desktop packages", () 
     expect(job(build, os)).toEqual([
       steps(
         linux ? "Linux app" : "Windows app",
-        "[version, release-list]",
+        linux ? "[version, guest-way, release-list]" : "[version, release-list]",
         30,
         env,
         linux ? "ubuntu-latest" : "windows-latest",
@@ -211,7 +212,9 @@ test("both cold native builds supply the one list to both desktop packages", () 
       checkout,
       workspace,
       download("server-release" + suffix, "list"),
-      "run: pnpm package",
+      ...(linux
+        ? [download("release-guest-way" + suffix, "way"), "run: pnpm package --way way"]
+        : ["run: pnpm package"]),
       ...(linux
         ? [
             'run: node scripts/allow-electron-userns.ts "$WHALESHARK_PACKAGE_CHECK_DIR/squashfs-root/whaleshark"',
@@ -223,7 +226,7 @@ test("both cold native builds supply the one list to both desktop packages", () 
   }
 });
 
-test("the way for guests is built once for each processor and stays out of the apps", () => {
+test("the way for guests is built once for each processor, and only what holds a server gets it", () => {
   expect(job(build, "guest-way")).toEqual([
     steps("Way for guests", "version", 15, nightlyEnv),
     checkout,
@@ -234,7 +237,7 @@ test("the way for guests is built once for each processor and stays out of the a
       `apps/guest-way/dist/whaleshark-guest-way-${version}-linux-*.gz`,
     ),
   ]);
-  for (const name of ["server-x64", "server-arm64", "release-list", "linux", "windows"])
+  for (const name of ["release-list", "windows"])
     expect(job(build, name).join("\n")).not.toContain("guest-way");
 });
 

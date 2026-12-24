@@ -1057,6 +1057,20 @@ export const migrations: readonly Migration[] = [
         ) STRICT, WITHOUT ROWID;`);
     },
   },
+  {
+    number: 52,
+    name: "let guests in from outside",
+    run(db) {
+      db.exec(`
+        CREATE TABLE guest_outside (
+          only INTEGER PRIMARY KEY CHECK (only = 1),
+          audience TEXT NOT NULL,
+          name TEXT,
+          port INTEGER NOT NULL,
+          leaving INTEGER NOT NULL
+        ) STRICT;`);
+    },
+  },
 ];
 
 /**

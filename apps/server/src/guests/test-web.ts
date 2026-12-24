@@ -14,6 +14,7 @@ export let proofs: Proof[];
 export let launcher: ReturnType<typeof plainLauncher>;
 /** What the server says to a browser that wants to be the first. */
 let first: boolean;
+let outside: string | undefined;
 
 export async function serve(
   change: (name: string, text: string) => string = (_name, text) => text,
@@ -21,6 +22,7 @@ export async function serve(
   answers = [];
   proofs = [];
   first = true;
+  outside = undefined;
   guests = [];
   launcher = plainLauncher(
     () => new Map([...readProgram()].map(([name, text]) => [name, change(name, text)])),
@@ -32,6 +34,7 @@ export async function serve(
     home: homedir(),
     port: () => 0,
     listening: () => {},
+    outside: () => outside,
     up: () => {},
     answered(answer) {
       answers.push(answer);
@@ -47,6 +50,11 @@ export async function serve(
 
 export function anotherWasFirst(): void {
   first = false;
+}
+
+export function allowOutside(origin: string | undefined): void {
+  outside = origin;
+  host.moved();
 }
 
 /** Ends the program and closes the browsers after each test of the file. */
