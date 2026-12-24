@@ -1,6 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -100,7 +104,18 @@ internal fun ConversationBar(conversation: VoiceConversation) {
                 .build()
         if (audio?.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_FAILED)
             conversation.interrupt(SOUND_TAKEN_LINE)
+        val unplugged =
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) =
+                    conversation.interrupt(HEADPHONES_LINE)
+            }
+        context.registerReceiver(
+            unplugged,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            Context.RECEIVER_NOT_EXPORTED,
+        )
         onDispose {
+            context.unregisterReceiver(unplugged)
             audio?.abandonAudioFocusRequest(focus)
             conversation.left()
         }

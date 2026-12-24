@@ -64,6 +64,8 @@ internal const val REST_ON_SCREEN = "The rest is on screen."
 internal const val LEFT_LINE = "The conversation ended when the session left the screen."
 internal const val SOUND_TAKEN_LINE =
     "The conversation ended because a call or another app took the sound."
+internal const val HEADPHONES_LINE =
+    "The conversation ended because the headphones were disconnected."
 internal const val REQUEST_LINE = "Something waits for you on the screen."
 internal const val LOST_LINE = "The conversation ended because the connection was lost."
 internal const val TYPED_LINE = "The conversation ended because the message box has text."

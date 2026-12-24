@@ -286,6 +286,24 @@ class DictationControlsTest : ConversationFixture() {
     }
 
     @Test
+    fun takingTheHeadphonesOffEndsTheConversationBeforeItGoesOnOutLoud() = runTest {
+        show()
+        val speaker = SilentSpeaker()
+        sessions.speaker = { speaker }
+        compose.onNodeWithTag("talk").performClick()
+        settle()
+        compose.onNodeWithTag("conversation-phase").assertExists()
+        compose.activity.sendBroadcast(
+            Intent(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        )
+        settle()
+        compose.onNodeWithTag("conversation-phase").assertDoesNotExist()
+        compose.onNodeWithText(HEADPHONES_LINE).assertExists()
+        assertTrue(speaker.closed)
+        assertEquals(1, mic.releases)
+    }
+
+    @Test
     fun localCancelShowsOnlyOneTerminalWarning() = runTest {
         val fake = show()
         button.performClick()
