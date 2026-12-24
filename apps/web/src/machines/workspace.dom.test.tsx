@@ -56,6 +56,28 @@ async function search(user: ReturnType<typeof renderApp>["user"], query: string)
     .map((option) => option.textContent);
 }
 
+test("while the sidebar is limited, the palette offers the other choices and the settings still cover every connection", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  act(() => workspace.store!.desktop.choose("local"));
+  await waitFor(() => expect(notice()?.textContent).toContain("Only workstation"));
+  expect(await search(user, "show sessions from")).toEqual([
+    "Show sessions from all connections",
+    "Show sessions from build-linux",
+    "Show sessions from vps-eu",
+  ]);
+  await user.keyboard("{Escape}");
+  await user.click(button("Settings"));
+  await user.click(button("Projects"));
+  const projects = [...document.querySelectorAll<HTMLElement>("[data-project-id]")];
+  expect(projects.length).toBeGreaterThan(0);
+  expect(new Set(projects.map((p) => p.dataset.projectId!.split("/")[0])).size).toBe(3);
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connections" }));
+  const connections = within(await screen.findByRole("dialog", { name: "Connections" }));
+  expect(connections.queryByText("Local")).toBeNull();
+});
+
 test("the palette limits the sidebar to one connection without leaving a conversation or moving its recording, and the sidebar ends it", async () => {
   writeSavedSetting("dictation.computer", build);
   const workspace = createWorkspace({});
@@ -100,21 +122,6 @@ test("the palette limits the sidebar to one connection without leaving a convers
   expect(cancel).not.toHaveBeenCalled();
   expect(button("Stop dictation")).toBeTruthy();
   await user.click(button("Stop dictation"));
-  expect(await search(user, "show sessions from")).toEqual([
-    "Show sessions from all connections",
-    "Show sessions from build-linux",
-    "Show sessions from vps-eu",
-  ]);
-  await user.keyboard("{Escape}");
-  await user.click(button("Settings"));
-  await user.click(button("Projects"));
-  const projects = [...document.querySelectorAll<HTMLElement>("[data-project-id]")];
-  expect(projects.length).toBeGreaterThan(0);
-  expect(new Set(projects.map((p) => p.dataset.projectId!.split("/")[0])).size).toBe(3);
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connections" }));
-  const connections = within(await screen.findByRole("dialog", { name: "Connections" }));
-  expect(connections.queryByText("Local")).toBeNull();
-  await user.keyboard("{Escape}");
   await user.click(button("Show all"));
   await waitFor(() => expect(notice()).toBeNull());
   expect(row(id)).toBeTruthy();
