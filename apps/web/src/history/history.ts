@@ -74,7 +74,7 @@ export function withBack(history: ViewHistory): ViewHistory {
   return history.index > 0 ? { ...history, index: history.index - 1 } : history;
 }
 
-export function withForward(history: ViewHistory): ViewHistory {
+function withForward(history: ViewHistory): ViewHistory {
   return history.index < history.views.length - 1
     ? { ...history, index: history.index + 1 }
     : history;

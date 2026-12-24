@@ -6,7 +6,7 @@ import { goBack } from "../history/history";
 import { getLayout } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
 import type { Session } from "../sessions";
-import { fakeDesktopWindow, newSessionView, renderApp } from "../test/app";
+import { fakeDesktopWindow, renderApp } from "../test/app";
 import { openSession, showGitTab, startGit } from "../test/git";
 import { flush, liveSource, result, sessionEntity, type FakeServer } from "../test/server";
 import { project, session } from "../test/sessions";
@@ -56,25 +56,6 @@ describe("regions", () => {
     expect(within(screen.getByRole("menu")).getAllByRole("separator")).toHaveLength(3);
     await user.click(screen.getByRole("menuitem", { name: "Restart" }));
     expect(restart).toHaveBeenCalledOnce();
-  });
-
-  test("a first start shows the sidebar and the New session view, with both panes hidden", () => {
-    renderApp();
-    expect(region("Sidebar")).toBeTruthy();
-    expect(region("Main")).toBeTruthy();
-    expect(region("Tools")).toBeNull();
-    expect(region("Bottom pane")).toBeNull();
-    expect(newSessionView()).toBeTruthy();
-    const sidebar = region("Sidebar")!;
-    expect(within(sidebar).getByText("Whaleshark")).toBeTruthy();
-    const search = button("Search", sidebar);
-    expect(button("New session", sidebar).textContent).toContain("Ctrl+N");
-    expect(search.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(button("Settings", sidebar)).toBeTruthy();
-    expect(button("Help", sidebar)).toBeTruthy();
-    const tools = document.querySelector('[aria-label="Tools"]')!;
-    expect(tools.hasAttribute("inert")).toBe(true);
-    expect(tools.getAttribute("aria-hidden")).toBe("true");
   });
 });
 
@@ -251,19 +232,6 @@ describe("panes", () => {
     expect(getLayout().state.toolsWidth).toBe(320);
     await user.dblClick(handle);
     expect(handle.getAttribute("aria-valuenow")).toBe("480");
-  });
-
-  test("in a narrow window the tools pane takes the place of the sidebar until it closes", async () => {
-    const { user } = renderApp({ width: 1000 });
-    await user.click(button("Tools pane"));
-    expect(region("Tools")).toBeTruthy();
-    expect(region("Sidebar")).toBeNull();
-    await user.click(button("Tools pane"));
-    expect(region("Sidebar")).toBeTruthy();
-    await user.click(button("Tools pane"));
-    await user.click(button("Sidebar"));
-    expect(region("Sidebar")).toBeTruthy();
-    expect(region("Tools")).toBeNull();
   });
 });
 

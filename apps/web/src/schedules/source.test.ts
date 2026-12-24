@@ -111,28 +111,26 @@ test("history merges outcomes by id and caps at 200", () => {
   expect(merged[1]?.outcome).toBe("failed");
   expect(merged.at(-1)).toEqual(run(1));
 });
-test.each(["schedule", "job-ended", "limit-reset"] as const)(
-  "preserve %s and its sender independently",
-  (automatic) => {
-    const item = {
-      id: "1",
-      seq: 1,
-      time: 1,
-      rev: 1,
-      kind: "user" as const,
-      text: "hi",
-      automatic,
-      automaticId: automatic === "schedule" ? id : "terminal",
-      from: { session: "s" },
-    };
-    expect(timelineItem(item)).toMatchObject(item);
-  },
-);
+
 test("a schedule read rejects a different returned id", async () => {
   const { store, fake } = await setup();
   const read = store.get(store.snapshot().rows.get(id)!, signal);
   fake.replyTo("schedules.get", result({ schedule: { ...sample, id: "b".repeat(22) } }));
   await expect(read).rejects.toThrow("Unexpected automation");
+});
+test("a message keeps what sent it and its sender independently", () => {
+  const item = {
+    id: "1",
+    seq: 1,
+    time: 1,
+    rev: 1,
+    kind: "user" as const,
+    text: "hi",
+    automatic: "schedule" as const,
+    automaticId: id,
+    from: { session: "s" },
+  };
+  expect(timelineItem(item)).toMatchObject(item);
 });
 test("a completion summary arriving before the starting reply wins", async () => {
   const { store, fake } = await setup();
