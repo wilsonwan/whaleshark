@@ -810,7 +810,7 @@ describe("suggestions", () => {
     const { source, user } = startTwo();
     const ask = vi.spyOn(source, "listCommands");
     const find = vi.spyOn(source, "findFiles").mockResolvedValue(files("My Notes/plan.md"));
-    await screen.findByRole("button", { name: /^Add (files|a saved prompt)/ });
+    await screen.findByRole("button", { name: "Add to the message" });
     typeInto("/");
     expect(ask).not.toHaveBeenCalled();
     typeInto("@pl");
@@ -893,7 +893,7 @@ describe("attachments", () => {
     await openSession();
     const input = screen.getByLabelText<HTMLInputElement>("Choose files or images");
     const open = vi.spyOn(input, "click");
-    await user.click(control("Add files, images or a saved prompt"));
+    await user.click(control("Add to the message"));
     await user.click(await screen.findByRole("menuitem", { name: attach }));
     expect(open).toHaveBeenCalledOnce();
     expect(input.multiple).toBe(true);
@@ -1115,7 +1115,7 @@ describe("attachments", () => {
     await screen.findByText("+2 attachments");
     expect(screen.getByText("+1 attachment")).toBeTruthy();
     await user.click(screen.getAllByRole("button", { name: "Edit" })[1]!);
-    await user.click(control("Add files, images or a saved prompt"));
+    await user.click(control("Add to the message"));
     const item = await screen.findByRole("menuitem", { name: attach });
     expect(item.hasAttribute("data-disabled")).toBe(true);
     await user.keyboard("{Escape}");

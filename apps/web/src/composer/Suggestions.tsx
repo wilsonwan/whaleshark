@@ -216,6 +216,18 @@ export function useSuggestions(
     change(next);
     field.current?.focus();
   };
+  /** Writes the sign that opens a list, at the caret or, for a command, where it counts. */
+  const start = (sign: "@" | "/") => {
+    const element = field.current;
+    if (!element) return;
+    const [from, to] = sign === "/" ? [0, 0] : [element.selectionStart, element.selectionEnd];
+    const [before, after] = [value.slice(0, from), value.slice(to)];
+    const written = (/\S$/u.test(before) ? " " : "") + sign;
+    afterPick.current = from + written.length;
+    setCaret(afterPick.current);
+    setIndex(0);
+    change(before + written + (/^\S/u.test(after) ? " " : "") + after);
+  };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!word || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     const row = rows[active];
@@ -234,6 +246,7 @@ export function useSuggestions(
   };
   return {
     open: !!word,
+    start,
     keyDown,
     props: {
       ...(word && {

@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { matchKey, maxMessageLength, type GitTarget } from "@whaleshark/protocol";
-import { BookMarked, Paperclip, Plus } from "lucide-react";
+import { AtSign, BookBookmark, Paperclip, Plus, SquareSlash } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -80,16 +80,23 @@ export function MessageField({
   const restore = useRef<typeof insertion>(undefined);
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const skilled = target?.session && capabilities.commands ? agent : undefined;
   const suggestions = useSuggestions(
     field,
     value,
     onChange,
     readOnly || offline ? null : target,
-    target?.session && capabilities.commands ? agent : undefined,
+    skilled,
   );
   const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
   const canAttach = capabilities.images || capabilities.files;
   const [prompts, setPrompts] = useState(false);
+  /** Whether the menu closes to go on writing in the box. */
+  const writes = useRef(false);
+  const write = (sign: "@" | "/") => {
+    writes.current = true;
+    suggestions.start(sign);
+  };
   const sessions = useSourceState()?.sessions;
   const project =
     target?.project ?? sessions?.find((session) => session.id === target?.session)?.project;
@@ -103,6 +110,14 @@ export function MessageField({
     setPastedKey(null);
     caret.current = start + text.length;
     onChange(value.slice(0, start) + text + value.slice(end));
+  };
+  const putIn = (text: string) => {
+    const element = field.current!;
+    const before = value.slice(0, element.selectionStart);
+    const after = value.slice(element.selectionEnd);
+    const start = before + (/\S$/u.test(before) ? "\n" : "") + text;
+    caret.current = start.length;
+    onChange(start + (/^\S/u.test(after) ? "\n" : "") + after);
   };
   const add = (files: FileList | null) => {
     if (!files?.length || readOnly || taking !== null) return;
@@ -334,13 +349,11 @@ export function MessageField({
             />
           )}
           <Menu
-            trigger={
-              <IconButton
-                label={canAttach ? "Add files, images or a saved prompt" : "Add a saved prompt"}
-                icon={<Plus />}
-                disabled={readOnly}
-              />
-            }
+            trigger={<IconButton label="Add to the message" icon={<Plus />} disabled={readOnly} />}
+            finalFocus={() => (writes.current ? field.current! : true)}
+            onOpenChange={(open) => {
+              if (open) writes.current = false;
+            }}
           >
             {canAttach && (
               <MenuItem
@@ -351,11 +364,27 @@ export function MessageField({
                 Attach files or images
               </MenuItem>
             )}
-            <MenuItem icon={<BookMarked />} onClick={() => setPrompts(true)}>
+            {target && (
+              <MenuItem icon={<AtSign />} disabled={!!offline} onClick={() => write("@")}>
+                A file of the project
+              </MenuItem>
+            )}
+            {target && skilled && (
+              <MenuItem icon={<SquareSlash />} disabled={!!offline} onClick={() => write("/")}>
+                Skills
+              </MenuItem>
+            )}
+            <MenuItem icon={<BookBookmark />} onClick={() => setPrompts(true)}>
               Saved prompts
             </MenuItem>
           </Menu>
-          <SavedPrompts open={prompts} onOpenChange={setPrompts} />
+          <SavedPrompts
+            open={prompts}
+            onOpenChange={setPrompts}
+            text={value}
+            onPick={putIn}
+            box={field}
+          />
           <KeyDialog
             pasted={pastedKey}
             pasteAsIs={() => insertPasted(pastedKey?.text ?? "")}

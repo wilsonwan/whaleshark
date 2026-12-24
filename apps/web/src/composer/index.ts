@@ -28,3 +28,5 @@ export {
   useUnsent,
 } from "./unsent";
 export { WaitingForConnection } from "./WaitingForConnection";
+export { OfferedPrompt } from "./PromptForm";
+export { offerPrompt } from "./saved-prompts";

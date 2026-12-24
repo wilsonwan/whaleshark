@@ -57,6 +57,7 @@ export * from "./sessions.ts";
 export * from "./subagent-word.ts";
 export * from "./schedules.ts";
 export * from "./schedule-time.ts";
+export * from "./saved-prompts.ts";
 export * from "./saved-settings.ts";
 export * from "./settings-sync.ts";
 export * from "./server-settings.ts";
