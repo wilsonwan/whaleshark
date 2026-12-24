@@ -57,7 +57,7 @@ afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-const slowCall = (method: "ping" | "git.status") => {
+const slowCall = (method: "ping" | "git.status" | "agents.list") => {
   const span = record.start("call", { "whaleshark.method": method });
   clock.jump(500);
   span.end();
@@ -199,6 +199,7 @@ test("a receiver that is away holds a bounded part of the record, the newest", a
     }
     await record.flushed();
   }
+  await slowCall("agents.list");
   service = await startProvider(
     async (request, response) => {
       got.push({ path: request.url!, headers: request.headers, body: await text(request) });
@@ -207,8 +208,8 @@ test("a receiver that is away holds a bounded part of the record, the newest", a
     Number(new URL(origin).port),
   );
   clock.advance(longestWaitMs);
+  await vi.waitFor(() => expect(got.at(-1)?.body).toContain("call agents.list"), 20_000);
   await problem(undefined);
-  await vi.waitFor(() => expect(got.at(-1)!.path).toBe("/v1/traces"));
   const arrived = got.reduce((sum, { body }) => sum + body.length, 0);
   expect(arrived).toBeLessThanOrEqual(maxWaitingBytes);
   expect(arrived).toBeGreaterThan(maxWaitingBytes / 2);
