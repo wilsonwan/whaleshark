@@ -609,6 +609,17 @@ describe("settling", () => {
   describe("a message sent to an agent whose process has ended", () => {
     const exited = { type: "exited", code: 1, signal: null } as const;
 
+    const noUsage = {
+      type: "usage",
+      model: null,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: null,
+      cost: null,
+    } as const;
+
     async function sentAgain() {
       const run = setup();
       const id = await run.running();
@@ -626,6 +637,7 @@ describe("settling", () => {
         [{ type: "turn-ended", outcome: "failed", error: "Lost", untaken: true }, exited],
       ],
       ["its context and the exit", [{ type: "context", used: 1, limit: 2 }, exited]],
+      ["totals of earlier turns and the exit", [{ ...noUsage, totalsOnly: true }, exited]],
     ])("goes to a new agent once, after %s", async (_, events) => {
       const { id, report, items, state, opened } = await sentAgain();
       for (const event of events) report(event);

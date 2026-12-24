@@ -530,7 +530,7 @@ function besideTheTurn(event: AdapterEvent): boolean {
     case "prompt-suggestion":
       return true;
     case "usage":
-      return event.late === true;
+      return event.late === true || event.totalsOnly === true;
     default:
       return false;
   }
