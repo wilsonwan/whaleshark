@@ -52,6 +52,10 @@ const cachePaths = {
     "~/.gradle/caches/build-cache-*",
     "!~/.gradle/caches/build-cache-*/*.lock",
     "!~/.gradle/caches/build-cache-*/gc.properties",
+    "~/.gradle/caches/*/kotlin-dsl/accessors",
+    "~/.gradle/caches/*/kotlin-dsl/scripts",
+    "!~/.gradle/caches/*/kotlin-dsl/**/*.lock",
+    "!~/.gradle/caches/*/kotlin-dsl/**/gc.properties",
   ],
 };
 
@@ -222,6 +226,22 @@ test("save only new distributions, artifacts and build results", ({ onTestFinish
   expect(step("added")).toBe("downloads=false\nbuild=true");
 });
 
+test("a build script that Gradle compiled is saved with the build results", ({
+  onTestFinished,
+}) => {
+  const { step, add } = cacheSteps(onTestFinished);
+  step("snapshot");
+  add("caches/9.9.4/kotlin-dsl/scripts/.internal/gc.properties");
+  add("caches/9.9.4/kotlin-dsl/scripts/.internal/scripts.lock");
+  expect(step("added")).toBe("downloads=false\nbuild=false");
+  add("caches/9.9.4/kotlin-dsl/scripts/2497f4f9ef2bdc66132a7a2aa01b7941/metadata.bin");
+  expect(step("added")).toBe("downloads=false\nbuild=true");
+  step("snapshot");
+  expect(step("added")).toBe("downloads=false\nbuild=false");
+  add("caches/9.9.4/kotlin-dsl/accessors/42f60e086e4127c67e893847cee10439/metadata.bin");
+  expect(step("added")).toBe("downloads=false\nbuild=true");
+});
+
 test("a pull request saves no Gradle cache, whatever it built", ({ onTestFinished }) => {
   const { step, add } = cacheSteps(onTestFinished);
   step("snapshot");
@@ -250,6 +270,23 @@ test.runIf(process.platform === "linux")(
     const added = add("caches/build-cache-1/38a1c1b6a4c5f3d29e1f0b7a6c5d4e3f");
     step("added", mainPush, "success");
     expect([used, unused, added].filter(existsSync)).toEqual([used, added]);
+  },
+);
+
+test.runIf(process.platform === "linux")(
+  "a passed job on main drops a compiled build script, with its whole folder, that no build used",
+  ({ onTestFinished }) => {
+    const { step, add } = cacheSteps(onTestFinished);
+    const scripts = "caches/9.9.4/kotlin-dsl/scripts";
+    const [used, unused] = ["2497f4f9", "42f60e08"].map((name) => ({
+      metadata: add(`${scripts}/${name}/metadata.bin`),
+      code: add(`${scripts}/${name}/classes/Build_gradle.class`),
+    })) as [Record<"metadata" | "code", string>, Record<"metadata" | "code", string>];
+    step("snapshot");
+    utimesSync(used.metadata, new Date(), statSync(used.metadata).mtime);
+    step("added", mainPush, "success");
+    expect(Object.values(used).every(existsSync)).toBe(true);
+    expect(existsSync(dirname(unused.metadata))).toBe(false);
   },
 );
 
