@@ -45,7 +45,7 @@ import { appThatStartedThis, storageHeldMessage, waitForStorage } from "./app-be
 import { keyMenu } from "./key-menu";
 import { instanceFor, startInstance, takeOverSwitch } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
-import { windowOpenHandler } from "./links";
+import { allowOwnWindows } from "./own-windows";
 import {
   installBackgroundBridge,
   installBrowserBridge,
@@ -558,7 +558,7 @@ async function openWindow() {
     );
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
-  window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
+  allowOwnWindows(window.webContents, (url) => shell.openExternal(url), linuxIcon);
 
   if (smoke) {
     if (app.commandLine.hasSwitch("smoke-shown")) window.show();

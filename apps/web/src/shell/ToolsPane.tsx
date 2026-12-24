@@ -1,7 +1,7 @@
 import { Button } from "@base-ui/react/button";
 import { Browser, BrowserLabel } from "../browser/Browser";
 import { ChangesView } from "../changes";
-import { DeviceView, useShowsDevices } from "../devices";
+import { DeviceTab, useShowsDevices } from "../devices";
 import { FilesView } from "../files";
 import { FilePicture } from "../pictures";
 import { Maximize2, Minimize2, Plus } from "lucide-react";
@@ -48,6 +48,7 @@ import {
 } from "./tool-tabs";
 import {
   getToolsTabShows,
+  hideToolsPane,
   showToolsTab,
   subscribeToolsTab,
   useToolsTab,
@@ -58,7 +59,13 @@ import { goneWorktree, goneWorktreeText, type GoneWorktree } from "../worktrees/
 
 interface ToolsTabEntry {
   value: ToolTab;
-  panel: (session: Session | null, branch?: string, gone?: GoneWorktree) => ReactNode;
+  panel: (
+    session: Session | null,
+    branch: string | undefined,
+    gone: GoneWorktree | undefined,
+    /** Closes the tab, and the pane when nothing else is in it. */
+    leave: () => void,
+  ) => ReactNode;
 }
 
 function GoneWorktreeNotice({ state }: { state: GoneWorktree }) {
@@ -127,7 +134,9 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   },
   {
     value: "device",
-    panel: (session) => <DeviceView key={session?.id} session={session} />,
+    panel: (session, _branch, _gone, leave) => (
+      <DeviceTab key={session?.id} session={session} leave={leave} />
+    ),
   },
   {
     value: "subagents",
@@ -328,6 +337,10 @@ export function ToolsPane({
     }
     closeToolTab(key, entry);
   };
+  const leave = (entry: ToolTab) => {
+    closeTab(entry);
+    if (values.length === 1) hideToolsPane();
+  };
   const openTab = (entry: ToolTab) => {
     if (entry === "side-chat") return openSideChat();
     showToolsTab(entry);
@@ -365,7 +378,8 @@ export function ToolsPane({
         },
       },
       close: { label: "Close " + toolTabLabels[value], onClose: () => closeTab(value) },
-      panel: shown && selected === value ? entry.panel(session, branch, gone) : null,
+      panel:
+        shown && selected === value ? entry.panel(session, branch, gone, () => leave(value)) : null,
     };
   });
   if (visuals)

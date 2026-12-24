@@ -10,6 +10,7 @@ import {
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history";
+import { moveDevicesOut } from "./moved-out";
 import type { Desktop } from "../desktop";
 import { fakeMachines, localSummary } from "../test/machines";
 import { createWorkspace, renderApp, resetToolTabs } from "../test/app";
@@ -30,11 +31,15 @@ const drawImage = vi.fn();
 beforeEach(() => {
   localStorage.clear();
   resetToolTabs();
+  moveDevicesOut(null);
   drawImage.mockClear();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as never);
   vi.stubGlobal("createImageBitmap", async () => ({ width: 1080, height: 2400, close() {} }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 async function start(features = ["devices"]) {
   const state = connectedState(1, "0.0.0", features);
@@ -302,4 +307,51 @@ test("a picture of the screen goes into the message, and one that does not come 
     await flush();
   });
   screen.getByText("The picture of the device did not come.");
+});
+
+/** A frame stands in for the second window, as it too has a document of its own. */
+function secondWindow() {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const own = frame.contentWindow!;
+  const page = own.document;
+  const close = vi.fn(() => void own.dispatchEvent(new Event("pagehide")));
+  own.close = close;
+  const open = vi.spyOn(window, "open").mockReturnValue(own);
+  return { page, own, close, open, inside: within(page.body) };
+}
+
+async function movedOut() {
+  const second = secondWindow();
+  const at = await start(["devices", "device-input"]);
+  await openTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer } = await at.attached();
+  await at.user.click(screen.getByRole("button", { name: "Open in a window of its own" }));
+  expect(at.requests("devices.detach").map(({ params }) => params)).toEqual([{ transfer }]);
+  await at.list({ tools: "ready", devices: [pixel] });
+  second.inside.getByRole("img", { name: "Screen of Pixel 9" });
+  expect(screen.queryByRole("img", { name: "Screen of Pixel 9" })).toBeNull();
+  return { ...at, ...second };
+}
+
+test("the device moves into a window of its own and back beside the conversation", async () => {
+  const at = await movedOut();
+  expect(at.open.mock.calls[0]![0]).toBe("about:blank");
+  expect(at.page.title).toBe("Device · Whaleshark");
+  expect(at.page.documentElement.dataset.mode).toBe(document.documentElement.dataset.mode);
+  await act(async () => showView({ kind: "new" }));
+  expect(at.close).not.toHaveBeenCalled();
+  await at.user.click(at.inside.getByRole("button", { name: "Back beside the conversation" }));
+  expect(at.close).toHaveBeenCalledOnce();
+  await at.list({ tools: "ready", devices: [pixel] });
+  await screen.findByRole("img", { name: "Screen of Pixel 9" });
+});
+
+test("closing the window ends the view, and the tab says where the device is until then", async () => {
+  const at = await movedOut();
+  await openTab(at.user);
+  screen.getByText("The device has a window of its own");
+  await act(async () => at.own.dispatchEvent(new Event("pagehide")));
+  expect(screen.queryByText("The device has a window of its own")).toBeNull();
+  expect(at.requests("devices.detach")).toHaveLength(2);
 });

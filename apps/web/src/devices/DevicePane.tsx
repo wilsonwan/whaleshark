@@ -4,6 +4,7 @@ import { ArrowLeft, Camera, Circle, RotateCwSquare } from "lucide-react";
 import { useAttach } from "../composer";
 import { hasFeature, useConnection, type Session } from "../sessions";
 import { IconButton } from "../ui/IconButton";
+import { Bar } from "./Bar";
 import { DeviceScreen, type ScreenHandle } from "./DeviceScreen";
 import { photograph } from "./photo";
 import type { DevicePort } from "./source";
@@ -19,11 +20,17 @@ export function DevicePane({
   port,
   device,
   session,
+  isWindow,
+  end,
   children,
 }: {
   port: DevicePort;
   device: Device;
   session: Session;
+  isWindow: boolean;
+  /** Buttons at the end of the bar. */
+  end: ReactNode;
+  /** The name of the device. */
   children: ReactNode;
 }) {
   const screen = useRef<ScreenHandle>(null);
@@ -39,7 +46,7 @@ export function DevicePane({
   };
   return (
     <>
-      <div className="flex min-h-9 min-w-0 items-center gap-1 px-2.5">
+      <Bar isWindow={isWindow}>
         <div className="flex min-w-0 flex-1">{children}</div>
         {takesInput &&
           buttons.map(({ label, icon, input }) => (
@@ -60,7 +67,8 @@ export function DevicePane({
             onClick={() => void take()}
           />
         )}
-      </div>
+        {end}
+      </Bar>
       <DeviceScreen
         ref={screen}
         port={port}
