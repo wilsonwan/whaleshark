@@ -256,6 +256,32 @@ class VoiceConversationTest {
     }
 
     @Test
+    fun theAnswerIsReadWhenTheTurnEndsAndThenItListensAgain() = runTest {
+        val t = talk()
+        t.speak("run the tests")
+        t.fake.write("s", "All green.")
+        t.run()
+        assertEquals(emptyList<String>(), t.speaker.said)
+        t.fake.play("s", Turn.TOOL)
+        t.run()
+        assertEquals(listOf("All green."), t.speaker.said)
+        kotlinx.coroutines.delay(1_000)
+        t.run()
+        assertEquals(TalkPhase.LISTENING, t.conversation.phase)
+        assertEquals(2, t.mic.starts)
+    }
+
+    @Test
+    fun aRequestInTheMiddleOfTheTurnIsAnnounced() = runTest {
+        val t = talk()
+        t.speak("run the tests")
+        t.fake.play("s", Turn.APPROVAL)
+        t.run()
+        assertEquals(listOf(REQUEST_LINE), t.speaker.said)
+        assertEquals(TalkPhase.WORKING, t.conversation.phase)
+    }
+
+    @Test
     fun aLostConnectionEndsTheConversationWithAReason() = runTest {
         val t = talk(start = false)
         t.fake.play("s", Turn.APPROVAL)

@@ -354,12 +354,9 @@ internal class VoiceConversation(
         composer.spokenSent++
         phase = TalkPhase.WORKING
         withTimeoutOrNull(TURN_START_MS) {
-            snapshotFlow {
-                composer.session()?.let {
-                    it.running || started && it.state != SessionState.IDLE
-                } == true
+            sessions(composer).first {
+                it != null && (it.running || started && it.state != SessionState.IDLE)
             }
-                .first { it }
         } ?: return
         answer(composer, before, started)
     }
@@ -412,7 +409,8 @@ internal class VoiceConversation(
             }
         val requests =
             machine.scope.launch {
-                snapshotFlow { composer.session()?.request?.id }
+                sessions(composer)
+                    .map { it?.request?.id }
                     .filterNotNull()
                     .distinctUntilChanged()
                     .collect {
@@ -421,7 +419,7 @@ internal class VoiceConversation(
                     }
             }
         merge(
-                snapshotFlow { composer.session()?.running != true },
+                sessions(composer).map { it?.running != true },
                 machine.link.state.map { it !== connection },
             )
             .first { it }
@@ -430,7 +428,7 @@ internal class VoiceConversation(
         speaker.stop()
         val state = composer.session()?.state
         phase = TalkPhase.SPEAKING
-        if (started) awaitTimeline(composer)
+        awaitTimeline(composer, before)
         val text =
             when (state) {
                 SessionState.ERROR -> FAILED_LINE
@@ -444,6 +442,9 @@ internal class VoiceConversation(
         if (!text.isNullOrBlank()) delay(AFTER_SPEAKING_MS)
     }
 
+    private fun sessions(composer: ComposerState) =
+        machine.link.directory.snapshot.map { composer.session() }
+
     private fun agentItems(composer: ComposerState) =
         machine.timeline.value
             ?.takeIf { it.session == composer.id }
@@ -454,15 +455,20 @@ internal class VoiceConversation(
             .filter { it.content is ItemContent.Agent }
 
     /**
-     * The timeline of a session that was just started may arrive after a quick answer has ended.
+     * The end of a turn may arrive before the last words of its answer, or before the timeline of a
+     * session that was just started.
      */
-    private suspend fun awaitTimeline(composer: ComposerState) {
+    private suspend fun awaitTimeline(composer: ComposerState, before: Long) {
         withTimeoutOrNull(TIMELINE_MS) {
             machine.timeline
                 .filterNotNull()
                 .first { it.session == composer.id }
                 .snapshot
-                .first { agentText(composer, -1) != null }
+                .first {
+                    val written = agentItems(composer).filter { it.seq > before }
+                    written.isNotEmpty() &&
+                        written.none { (it.content as ItemContent.Agent).streaming }
+                }
         }
     }
 
