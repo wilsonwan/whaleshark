@@ -837,9 +837,14 @@ async function chooseMode(view: View, label: string) {
 }
 
 async function chooseModel(view: View, model: string, level: string) {
+  const models = await openPopup(() => agentPicker(document, view), agentPickerLabel);
+  await until(() => choiceIn(models, model) !== null, `the model ${model}`);
+  choiceIn(models, model)!.click();
+  await until(
+    () => popup(document, agentPickerLabel) === null,
+    `${agentPickerLabel} to close on the choice of ${model}`,
+  );
   const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
-  await until(() => choiceIn(picker, model) !== null, `the model ${model}`);
-  choiceIn(picker, model)!.click();
   const effort = () => picker.querySelector<HTMLInputElement>('input[aria-label="Effort"]');
   const chosen = () => effort()?.getAttribute("aria-valuetext") ?? "";
   await until(() => effort()?.disabled === false, `the effort of ${model}`);

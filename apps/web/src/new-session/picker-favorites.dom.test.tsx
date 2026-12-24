@@ -128,7 +128,6 @@ test("another list stays until the picker closes, and so do the favorites withou
   const { user } = app([favorite("fir", "Cone")]);
   const popup = await open(user);
   await user.click(popup.getByRole("button", { name: "Fir" }));
-  await user.click(popup.getByRole("button", { name: "Bark" }));
   expect(names()).toEqual(all);
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
