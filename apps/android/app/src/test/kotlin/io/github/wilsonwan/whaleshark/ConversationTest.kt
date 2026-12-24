@@ -249,6 +249,7 @@ class ConversationTest {
                 79 to "Message from fake",
                 781 to "Failed\nYou are not signed in to Pi.",
                 782 to "Failed\nCodex cannot run in a project that is not trusted yet.",
+                783 to "Failed\nThe agent was stopped from outside",
                 80 to "You: Continue where you stopped.",
                 81 to "Subagent: Check the build, Running",
                 82 to "Subagent: Check the build",

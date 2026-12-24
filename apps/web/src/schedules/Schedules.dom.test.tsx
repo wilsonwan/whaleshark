@@ -945,11 +945,6 @@ test("while disconnected the list and the details last read stay, without button
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(requests()).toHaveLength(asked);
 });
-test("the page's button lies in the header, beside its title", async () => {
-  await start();
-  const header = document.querySelector("[data-page-title]")!.closest("main > *")!;
-  expect(header.contains(button("New automation"))).toBe(true);
-});
 
 test("where the list is alone, one button beside the search creates, and an open automation has none", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(344);

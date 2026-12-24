@@ -1,5 +1,3 @@
-import type { Session } from "../sessions";
-import { useMinuteClock } from "../sessions";
 import { messageTime } from "../timeline/time";
 
 export function duration(ms: number) {
@@ -27,23 +25,10 @@ export function resetTime(time: number | null, now: number, unknown = "Reset tim
     : `Resets at ${messageTime(time, now)} (in ${duration(time - now)})`;
 }
 
-/** What happens after the limit resets, or an empty text when nothing does by itself. */
-export function waitAction(action: NonNullable<Session["limitWait"]>["action"]) {
-  switch (action) {
-    case "continue":
-      return "Continuation scheduled one minute after the reset. Sending a message cancels it.";
-    case "snooze":
-      return "Snoozed until the limit resets.";
-    case "none":
-      return "";
-  }
-}
-
-export function LimitStop({ resetsAt }: { resetsAt: number | null }) {
-  const now = useMinuteClock();
-  return (
-    <p className="text-small text-muted">
-      A usage limit stopped this turn. {resetTime(resetsAt, now, "The reset time is not known.")}
-    </p>
-  );
+/** What stopped a turn, and until when. */
+export function limitWords(resetsAt: number | null, now: number) {
+  if (!usable(resetsAt)) return "The usage limit is reached. The agent did not say when it ends.";
+  return resetsAt <= now
+    ? "The usage limit that stopped the agent has ended."
+    : `The usage limit is reached. It ends at ${messageTime(resetsAt, now)}, in ${duration(resetsAt - now)}.`;
 }

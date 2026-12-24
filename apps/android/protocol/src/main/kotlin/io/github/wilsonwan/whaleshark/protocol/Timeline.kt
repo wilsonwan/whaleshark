@@ -91,7 +91,13 @@ sealed interface ItemContent {
         val signedOut: SignedOut? = null,
         /** Whether it failed because its project is not trusted. */
         val untrusted: Boolean = false,
+        val limit: UsageLimit? = null,
+        /** Why it failed, in one plain sentence. */
+        val why: String? = null,
     ) : ItemContent
+
+    /** A usage limit that stopped a turn. [resetsAt] is null while the agent did not say it. */
+    data class UsageLimit(val resetsAt: Long?)
 
     /**
      * A turn that failed because no one is signed in to the agent, with the agent's own [words].
@@ -437,6 +443,14 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                     if (outcome != TurnOutcome.FAILED) invalid(path, "expected a failed turn end")
                     f.boolean("untrusted")
                 } ?: false,
+                f.optional("limit") { _, path ->
+                    if (outcome != TurnOutcome.FAILED) invalid(path, "expected a failed turn end")
+                    ItemContent.UsageLimit(f.fields("limit").orNull("resetsAt", ::readCount))
+                },
+                f.optional("why") { value, path ->
+                    if (outcome != TurnOutcome.FAILED) invalid(path, "expected a failed turn end")
+                    readString(value, path)
+                },
             )
         }
         "request" -> readRequestItem(f)

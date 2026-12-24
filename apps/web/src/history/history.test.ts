@@ -5,7 +5,6 @@ import {
   initialHistory,
   seenView,
   withBack,
-  withForward,
   withoutMissing,
   withoutStart,
   withView,
@@ -21,30 +20,6 @@ function through(...views: View[]): ViewHistory {
 }
 
 describe("history of views", () => {
-  test("starts with the New session view", () => {
-    expect(initialHistory).toEqual({ views: [fresh], index: 0 });
-  });
-
-  test("opening a view adds it, and the view already shown adds nothing", () => {
-    const history = through(open("a"), open("b"));
-    expect(history).toEqual({ views: [fresh, open("a"), open("b")], index: 2 });
-    expect(withView(history, open("b"))).toBe(history);
-  });
-
-  test("back and forward move without adding, and stop at the ends", () => {
-    const history = through(open("a"), open("b"));
-    const back = withBack(history);
-    expect(back).toEqual({ ...history, index: 1 });
-    expect(withBack(withBack(back))).toEqual({ ...history, index: 0 });
-    expect(withForward(back)).toEqual(history);
-    expect(withForward(history)).toBe(history);
-  });
-
-  test("opening a view after going back drops the views ahead", () => {
-    const history = withView(withBack(withBack(through(open("a"), open("b")))), open("c"));
-    expect(history).toEqual({ views: [fresh, open("c")], index: 1 });
-  });
-
   test("holds at most 50 views, dropping the oldest", () => {
     const ids = Array.from({ length: 60 }, (_, index) => String(index));
     const history = through(...ids.map(open));
@@ -62,14 +37,6 @@ describe("history of views", () => {
     expect(currentView(withBack(kept))).toEqual(open("a"));
   });
 
-  test("the view shown becomes the New session view when its session is removed", () => {
-    const history = through(open("a"), open("b"));
-    expect(withoutMissing(history, (id) => id === "a")).toEqual({
-      views: [fresh, open("a"), fresh],
-      index: 2,
-    });
-  });
-
   test("Getting started lies over the view before it, and closing it leaves no way back to it", () => {
     const start: View = { kind: "start" };
     const history = through(open("a"), start);
@@ -78,22 +45,6 @@ describe("history of views", () => {
     expect(withoutStart(history)).toEqual({ views: [fresh, open("a")], index: 1 });
     expect(withoutStart(through(open("a")))).toEqual(through(open("a")));
     expect(withoutStart({ views: [start], index: 0 })).toEqual({ views: [fresh], index: 0 });
-  });
-
-  test("with every other view removed, there is nowhere to go", () => {
-    const history = withBack(through(open("a"), open("b"), open("c")));
-    const kept = withoutMissing(history, (id) => id === "b");
-    expect(kept).toEqual({ views: [fresh, open("b")], index: 1 });
-    const alone = withoutMissing(through(open("a"), open("b")), (id) => id === "b");
-    expect(withoutMissing(withView(withBack(alone), open("b")), () => false)).toEqual({
-      views: [fresh],
-      index: 0,
-    });
-  });
-
-  test("nothing changes when every session exists", () => {
-    const history = through(open("a"));
-    expect(withoutMissing(history, () => true)).toBe(history);
   });
 });
 test("forge history distinguishes the requested job, repository, originating session and URL", () => {

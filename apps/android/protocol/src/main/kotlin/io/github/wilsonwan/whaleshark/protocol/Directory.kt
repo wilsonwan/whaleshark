@@ -109,6 +109,8 @@ sealed interface EntityData {
         val startedBy: String? = null,
         val schedule: String? = null,
         val background: List<SessionBackground>? = null,
+        /** Null unless a usage limit stopped the session's last turn. */
+        val limitAction: LimitAction? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -216,6 +218,13 @@ enum class SessionLineKind(val wire: String) {
 
 /** One sentence about what goes on in a session. */
 data class SessionLine(val kind: SessionLineKind, val text: String)
+
+/** What the server does with a session when its usage limit ends. */
+enum class LimitAction {
+    CONTINUE,
+    SNOOZE,
+    NONE,
+}
 
 data class SessionContext(val used: Long, val limit: Long)
 
@@ -449,6 +458,11 @@ internal fun readSession(data: Fields): EntityData.Session {
                 readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
             },
         background = readBackground(data),
+        limitAction =
+            data.nullable("limitWait") { value, path ->
+                val action = Fields(readObject(value, path), path).string("action")
+                LimitAction.entries.find { it.name.lowercase() == action } ?: LimitAction.NONE
+            },
     )
 }
 

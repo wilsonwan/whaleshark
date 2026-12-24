@@ -32,7 +32,7 @@ const prepare = readYaml(".github/actions/android/action.yml") as {
   outputs: Record<string, { value: string }>;
   runs: { steps: Step[] };
 };
-const androidJobs = Object.keys(gradleTasks) as AndroidJob[];
+const androidJobs = [...(Object.keys(gradleTasks) as AndroidJob[]), "release"];
 const lines = (text = "") => text.trim().split("\n");
 const runs = "${{ github.run_id }}-${{ github.run_attempt }}";
 
@@ -89,14 +89,20 @@ test("every Android job restores the downloads, the libraries and its own build 
 test("each Android job saves its own build results, and only the lint job saves what all share", () => {
   for (const name of androidJobs) {
     const { if: condition, steps = [] } = jobs[`android-${name}`]!;
-    expect(condition).toBe("needs.changes.outputs.android == 'true'");
+    expect(condition).toBe(
+      `needs.changes.outputs.${name === "release" ? "android_release" : "android"} == 'true'`,
+    );
     expect(steps.find(({ id }) => id === "android")).toMatchObject({
       uses: "./.github/actions/android",
       with: { "build-cache": name },
     });
     const commands = steps.flatMap(({ run }) => run ?? []);
     expect(commands[0]).toBe("node scripts/android-ci.ts snapshot");
-    expect(commands[1]).toBe(`node scripts/android-ci.ts ${name}`);
+    expect(commands[1]).toBe(
+      name === "release"
+        ? "node scripts/android-release.ts check"
+        : `node scripts/android-ci.ts ${name}`,
+    );
     expect(commands.at(-1)).toBe("node scripts/android-ci.ts added");
     expect(steps.find(({ id }) => id === "added")!.if).toBe(
       "always() && steps.snapshot.outcome == 'success'",
@@ -327,7 +333,7 @@ function build(...failures: string[]) {
     run,
     pause,
     log: () => log,
-    start: (random = () => 0.5) => runAndroidChecks("release", run, pause, output, random),
+    start: (random = () => 0.5) => runAndroidChecks("lint", run, { pause, output, random }),
   };
 }
 
@@ -343,7 +349,7 @@ test("the Android checks retry a rate-limited download and report both attempts"
   expect(run).toHaveBeenCalledTimes(2);
   expect(run).toHaveBeenCalledWith(
     "./gradlew",
-    [...gradleTasks.release, "--info"],
+    [...gradleTasks.lint, "--info"],
     expect.objectContaining({ cwd: "apps/android" }),
   );
   expect(pause).toHaveBeenCalledExactlyOnceWith(30_000);

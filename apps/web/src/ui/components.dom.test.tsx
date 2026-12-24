@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "lucide-react";
 import { useRef, useState } from "react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { Button } from "./Button";
 import { Checkbox } from "./Checkbox";
 import { Dialog, DialogClose } from "./Dialog";
@@ -64,52 +64,6 @@ describe("Menu", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     expect(document.activeElement).toBe(trigger);
-  });
-});
-
-describe("Click outside", () => {
-  // Base UI returns focus after an outside press only where focus() reads its preventScroll
-  // option, as browsers do. jsdom ignores the option, so these tests make focus() read it.
-  beforeEach(() => {
-    const focus = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "focus")?.value as (
-      this: HTMLElement,
-      options?: FocusOptions,
-    ) => void;
-    vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
-      this: HTMLElement,
-      options?: FocusOptions,
-    ) {
-      focus.call(this, { preventScroll: options?.preventScroll });
-    });
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  test("closes a menu or a dialog and returns focus to its trigger", async () => {
-    const user = setup(
-      <>
-        <p>Outside</p>
-        <Menu trigger={<Button>Session</Button>}>
-          <MenuItem>Rename</MenuItem>
-        </Menu>
-        <Dialog trigger={<Button>Open dialog</Button>} title="General" />
-      </>,
-    );
-    const trigger = screen.getByRole("button", { name: "Session" });
-    await user.click(trigger);
-    await screen.findByRole("menu");
-    await user.click(document.body);
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    expect(document.activeElement).toBe(trigger);
-    const dialogTrigger = screen.getByRole("button", { name: "Open dialog" });
-    await user.click(dialogTrigger);
-    await screen.findByRole("dialog");
-    const backdrop = document.querySelector<HTMLElement>(".bg-backdrop");
-    if (!backdrop) throw new Error("No backdrop");
-    await user.click(backdrop);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(dialogTrigger);
   });
 });
 

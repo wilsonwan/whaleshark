@@ -59,13 +59,13 @@ import {
   modeSwitchMs,
   lateModelSwitchText,
   lateSwitchText,
-  noErrorGiven,
   Sessions,
   type SessionsOptions,
   stopTimeoutMs,
 } from "./sessions.ts";
 import { manyChanges } from "./test-adapters.ts";
 import { memoryDatabase } from "./test-connection.ts";
+import { noErrorGiven } from "./failure-words.ts";
 import { signedOutError } from "./signed-out.ts";
 import { batchMs, largeItemIntervalMs } from "./timeline.ts";
 import {
@@ -96,6 +96,7 @@ function setup(
     reopenMode?: (mode: PermissionMode) => { mode: PermissionMode; text: string } | undefined;
     turnEnded?: (session: string) => void;
     signInSeen?: SessionsOptions["signInSeen"];
+    computerName?: SessionsOptions["computerName"];
     onEnvironment?: () => void;
     prepareTools?: SessionsOptions["prepareTools"];
     variables?: SessionsOptions["variables"];
@@ -127,6 +128,7 @@ function setup(
   const attachments = testAttachments(db, clock, options.attachments);
   const sessions = new Sessions({
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
+    ...(options.computerName && { computerName: options.computerName }),
     ...(options.signInSeen && { signInSeen: options.signInSeen }),
     ...(options.variables ? { variables: options.variables } : {}),
     ...(options.prepareTools && { prepareTools: options.prepareTools }),
@@ -410,6 +412,28 @@ describe("settling", () => {
       signedOut: { words },
     });
     expect(seen).toEqual(["test signed-out"]);
+  });
+
+  test("a failed turn says why in plain words beside the agent's own, and names the computer", async () => {
+    const { running, report, items } = setup({
+      capabilities: { limitStop: true },
+      computerName: () => "office",
+    });
+    const id = await running();
+    report({ type: "turn-ended", outcome: "failed", error: "ENOSPC: no space left on device" });
+    expect(items(id).at(-1)).toMatchObject({
+      error: "ENOSPC: no space left on device",
+      why: "The agent stopped: the disk of office is full.",
+    });
+    for (const end of [
+      { error: "Something odd happened" },
+      { error: "429 Too Many Requests", limit: { resetsAt: null } },
+      { error: "Not logged in" },
+    ]) {
+      const next = await running();
+      report({ type: "turn-ended", outcome: "failed", ...end });
+      expect(items(next).at(-1)).not.toHaveProperty("why");
+    }
   });
 
   test("a plan limit, another failure and a stop show nothing about the sign-in, and a worked turn does", async () => {
