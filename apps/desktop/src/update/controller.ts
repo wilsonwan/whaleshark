@@ -67,7 +67,7 @@ export class Updates {
     this.state = { revision: 0, automatic: true, canDownload: !!options.image, kind: "idle" };
     this.pending = false;
     try {
-      const saved = options.store.read();
+      const saved = options.store.start();
       this.state.automatic = saved.automatic;
       this.pending = !!saved.attempt || !!saved.windows;
       if (saved.started !== undefined && saved.started > Date.now())

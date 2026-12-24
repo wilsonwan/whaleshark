@@ -172,7 +172,7 @@ test("turning off cancels the coalesced automatic check even if its reply arrive
   expect(restart).toHaveBeenCalledOnce();
 });
 
-test("broken, excessive, linked or unwritable preferences prevent automatic checks", async () => {
+test("broken, excessive, linked or read-only preferences are put aside, and checks go on", async () => {
   const other = join(root, "other");
   const valid = '{"automatic":true}';
   writeFileSync(other, valid);
@@ -203,13 +203,19 @@ test("broken, excessive, linked or unwritable preferences prevent automatic chec
     if (Buffer.isBuffer(bad)) expect(() => store.read()).toThrow(TypeError);
     const { updates } = await launch();
     await updates.check(true);
-    expect(updates.snapshot().problem).toBe("storage");
-    expect(feed.check).not.toHaveBeenCalled();
+    expect(updates.snapshot()).toMatchObject({ kind: "available", automatic: true });
+    expect(updates.snapshot().problem).toBeUndefined();
+    expect(store.read()).toEqual({ automatic: true, started: expect.any(Number) });
+    expect(existsSync(store.path + ".damaged")).toBe(true);
     rmSync(store.path);
   }
   writeFileSync(store.path, valid.padEnd(16384));
   expect(store.read().automatic).toBe(true);
   expect(readFileSync(other, "utf8")).toBe(valid);
+  feed.check.mockClear();
+});
+
+test("preferences that cannot be written pause automatic checks", async () => {
   const { updates } = await launch();
   vi.spyOn(store, "save").mockImplementation(() => {
     throw Error();

@@ -137,6 +137,37 @@ export class UpdateStore {
     return value;
   }
 
+  /**
+    Reads what is saved at the start of the app. A file that cannot be used is put aside as
+    `update.json.damaged`, and a new one keeps the choice about automatic checks where that can
+    still be read. Throws when the file or its folder cannot be reached or written.
+  */
+  start(): Saved {
+    try {
+      return this.read();
+    } catch (error) {
+      if (error instanceof Error && "syscall" in error) throw error;
+      const automatic = !this.#turnedOff();
+      const damaged = this.path + ".damaged";
+      renameSync(this.path, damaged);
+      try {
+        this.save({ automatic });
+      } catch (failure) {
+        renameSync(damaged, this.path);
+        throw failure;
+      }
+      return { automatic };
+    }
+  }
+
+  #turnedOff() {
+    try {
+      return /"automatic"\s*:\s*false/.test(readBoundedBytes(this.path, limit).toString());
+    } catch {
+      return false;
+    }
+  }
+
   /** Undefined when nothing was found, and when what is there cannot be read. */
   found(): Found | undefined {
     try {
