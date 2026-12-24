@@ -357,6 +357,17 @@ describe("Dictation page", () => {
   describe("Clean-up by model", () => {
     const toggle = () => screen.getByRole("switch", { name: "Clean-up by model" });
 
+    test("the model API writer note tells people where clean-up text goes", async () => {
+      const source = createMockSource({ projects: [], sessions: [] });
+      await source.updateSettings({ titleWriter: "api" });
+      const { dictation } = mockDictation();
+      await dictation.configure({ provider: "openai" });
+      await dictation.consent({ provider: "openai", given: true });
+      renderApp({ source, dictation });
+      act(() => openSettings("dictation"));
+      expect(await screen.findByText(/It gets the text you dictate/)).toBeTruthy();
+    });
+
     test("sends just the setting in both directions", async () => {
       const source = createMockDictationSource({ ticker: () => () => {} });
       await source.configure({ provider: "openai" });
@@ -665,6 +676,11 @@ describe("Cloud transcription", () => {
 
   test.each([
     ["borrowed", "Uses the key from read aloud", null],
+    [
+      "lent",
+      "Key saved on this server. Read aloud uses it too.",
+      "Read aloud uses this key too. Without it, neither can use Groq on this server.",
+    ],
     ["separate", "Key saved on this server", "The key from read aloud is used from then on."],
   ] as const)("a %s key says what read aloud has to do with it", async (...row) => {
     const [keySharing, line, warning] = row;
@@ -776,6 +792,21 @@ describe("Cloud transcription", () => {
     expect(screen.getByText("Not allowed")).toBeTruthy();
     await view(user, "Groq");
     expect(screen.queryByText("Refused.")).toBeNull();
+  });
+
+  test("withdrawal during a recording with that provider ends the recording", async () => {
+    const { source, user } = await shown();
+    const listener = vi.fn();
+    await act(async () => {
+      await source.setKey({ provider: "openai", key: "dummy" });
+      await source.begin(listener, { engine: "openai" });
+    });
+    await user.click(button("Withdraw"));
+    expect(listener).toHaveBeenCalledExactlyOnceWith({
+      name: "dictation.ended",
+      data: { dictation: "sample-1", reason: "cancelled", message: null },
+    });
+    expect(source.state()).toMatchObject({ state: { dictating: false } });
   });
 });
 

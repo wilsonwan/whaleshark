@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { startingMode } from "./modes";
+import { modeName, startingMode } from "./modes";
 
 describe("the mode a new session starts in", () => {
   test("is the preferred mode when the agent offers it", () => {
@@ -18,4 +18,13 @@ describe("the mode a new session starts in", () => {
     expect(startingMode(["ask", "full-access"], null)).toBe("full-access");
     expect(startingMode(["ask", "accept-edits"], "plan")).toBe("accept-edits");
   });
+
+  test("is none when nothing is offered", () => {
+    expect(startingMode([], "ask")).toBeNull();
+  });
+});
+
+test("a mode this app does not know is named by its id", () => {
+  expect(modeName("accept-edits")).toBe("Accept edits");
+  expect(modeName("yolo")).toBe("yolo");
 });

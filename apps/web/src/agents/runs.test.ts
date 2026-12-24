@@ -118,7 +118,9 @@ test.each([
   ["session_busy", []],
   ["setup_busy", ["agents.setupRuns"]],
   ["invalid_params", ["agents.list"]],
+  ["unsupported", ["agents.list"]],
   ["agent_unavailable", ["agents.list"]],
+  ["unknown_agent", ["agents.list"]],
 ] as const)(
   "a %s refusal refreshes only the affected data, without retrying",
   async (code, requests) => {
@@ -208,12 +210,60 @@ test("a refresh replaces shared history, applies pending writes once and leaves 
   expect(store.active()[0]?.text).toBe("prefix\n20%\nnextnext");
 });
 
+test("the first install snapshot already includes earlier output and later writes are appended", async () => {
+  const run = running("first", "install");
+  const { store, fake, output } = await follow();
+  store.refresh();
+  output(run, "early");
+  fake.replyTo("agents.setupRuns", result({ runs: [{ ...run, text: "before early" }] }));
+  await flush();
+  expect(store.active()[0]?.text).toBe("before early");
+  output(run, " and more");
+  expect(store.active()[0]?.text).toBe("before early and more");
+});
+
 test("an already ended Start result requests a fresh agent check", async () => {
   const { start, fake, store } = await follow();
   const run = await start({ ...running("first"), state: "failed", check: "unknown", ended: 1 });
   expect(run.summary.state).toBe("failed");
   expect(store.active()).toEqual([]);
   expect(fake.waiting()).toEqual(["agents.list"]);
+});
+
+test("a repeated write following an unchanged snapshot is still output", async () => {
+  const run = running("first", "install");
+  const { store, fake, output } = await follow([{ ...run, text: "line\n" }]);
+  store.refresh();
+  fake.replyTo("agents.setupRuns", result({ runs: [{ ...run, text: "line\n" }] }));
+  output(run, "line\n");
+  await flush();
+  expect(store.active()[0]?.text).toBe("line\nline\n");
+});
+
+test("a reconnect can repeat the last line immediately after the history arrives", async () => {
+  const run = running("installer", "install");
+  const { store, fake } = await follow([{ ...run, text: "step\n" }]);
+  fake.setState(connectedState(2));
+  fake.replyTo("agents.setupRuns", result({ runs: [{ ...run, text: "step\nstep\n" }] }, 2));
+  fake.emit({
+    kind: "event",
+    connection: 2,
+    name: "agents.setupOutput",
+    data: { run: run.id, text: "step\n" },
+  });
+  await flush();
+  expect(store.active()[0]?.text).toBe("step\nstep\nstep\n");
+});
+
+test("only writes after the reply extend its history", async () => {
+  const run = running("installer", "install");
+  const { store, fake, output } = await follow([{ ...run, text: "A" }]);
+  store.refresh();
+  output(run, "B");
+  fake.replyTo("agents.setupRuns", result({ runs: [{ ...run, text: "AB" }] }));
+  output(run, "C");
+  await flush();
+  expect(store.active()[0]?.text).toBe("ABC");
 });
 
 test("a reconnect restores the offline part even if the install ends in the same turn", async () => {

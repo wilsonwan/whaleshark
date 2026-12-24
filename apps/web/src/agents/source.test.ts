@@ -1,6 +1,6 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { type SetupEvent, ok } from "../sessions";
-import { sampleAgents } from "../sessions/mock";
+import { createMockSource, sampleAgents } from "../sessions/mock";
 import { liveSource, result } from "../test/server";
 import { sampleSetup } from "./mock";
 
@@ -58,4 +58,65 @@ test("the server source carries the offers, run UUIDs, refusals and only current
     ok: false,
     failure: { code: "unsupported", message: "Server refusal" },
   });
+});
+
+test("sample installation and sign-in stream output and update only their source", async () => {
+  vi.useFakeTimers();
+  try {
+    const source = createMockSource({ sessions: [], projects: [] });
+    const events: SetupEvent[] = [];
+    source.subscribeSetup((event) => events.push(event));
+    const agent = "sample-missing";
+    const start = await source.setupStart({ agent, action: "install" });
+    if (!start.ok) throw new Error("Install refused");
+    expect(await source.setupRuns()).toMatchObject({
+      value: [{ ...start.value, text: "Downloading…\nInstalling…\n" }],
+    });
+    vi.runAllTimers();
+    const login = await source.setupStart({ agent, action: "signIn" });
+    if (!login.ok) throw new Error("Sign-in refused");
+    expect(events).toMatchObject([
+      { data: { run: start.value } },
+      { data: { run: start.value.id, text: expect.any(String) } },
+      { data: { text: "Installed.\n" } },
+      { data: { run: { state: "succeeded", check: "signed-out" } } },
+      { data: { run: login.value } },
+      { data: { link: "https://example.org/sign-in" } },
+      { name: "agents.setupStep", data: { run: login.value.id } },
+    ]);
+    expect(await source.setupInput({ run: login.value.id, text: "sample" })).toEqual(ok(undefined));
+    expect(events.at(-1)).toMatchObject({ data: { run: { state: "succeeded", check: "ready" } } });
+    expect(await source.listAgents()).toMatchObject({
+      value: expect.arrayContaining([expect.objectContaining({ id: agent, state: "ready" })]),
+    });
+    expect(sampleAgents.find((a) => a.id === agent)?.state).toBe("missing");
+    const retry = await source.setupStart({ agent, action: "signIn" });
+    if (!retry.ok) throw new Error("Sign-in refused");
+    await source.setupStop({ run: retry.value.id });
+    expect(events.at(-1)).toMatchObject({ data: { run: { state: "stopped" } } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the sample keeps the last eight results for ten minutes", async () => {
+  vi.useFakeTimers();
+  try {
+    const source = createMockSource({ sessions: [], projects: [] });
+    const ids = [];
+    for (let i = 0; i < 9; i++) {
+      const start = await source.setupStart({ agent: "sample-ready", action: "signIn" });
+      if (!start.ok) throw new Error("Start refused");
+      ids.push(start.value.id);
+      await source.setupStop({ run: start.value.id });
+    }
+    vi.advanceTimersByTime(599999);
+    const listed = await source.setupRuns();
+    if (!listed.ok) throw new Error("Listing refused");
+    expect(listed.value.map((run) => run.id)).toEqual(ids.slice(1).reverse());
+    vi.advanceTimersByTime(1);
+    expect(await source.setupRuns()).toEqual(ok([]));
+  } finally {
+    vi.useRealTimers();
+  }
 });
