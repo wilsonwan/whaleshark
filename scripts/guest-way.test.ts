@@ -95,7 +95,7 @@ test("the licences of the program are complete, and those of Go and Tailscale ar
 
 const modules = [
   { name: "Go", version: "1.27.5", licence: "", text: "" },
-  { name: "tailscale.com", version: "1.106.7", licence: "", text: "" },
+  { name: "tailscale.com", version: "1.106.8", licence: "", text: "" },
 ];
 const now = Date.parse("2026-12-24T12:00:00Z");
 const before = "2026-12-01T00:00:00Z";
@@ -110,7 +110,7 @@ const answers =
     if (url.startsWith("https://go.dev/"))
       return (change.go ?? ["1.27.5", "1.26.12"]).map((version) => ({ version: `go${version}` }));
     if (url.startsWith("https://proxy.golang.org/")) {
-      const times = change.tailscale ?? { "1.106.7": before };
+      const times = change.tailscale ?? { "1.106.8": before };
       const version = /v([\d.]+)\.info$/.exec(url)?.[1];
       if (version) return { Time: times[version] };
       return [...Object.keys(times).map((each) => `v${each}`), "v1.999.0-pre", ""].join("\n");
@@ -131,19 +131,19 @@ test.each<[string, Parameters<typeof answers>[0], string[]]>([
   [
     "a newer Tailscale",
     { tailscale: { "1.106.9": before, "1.106.10": before } },
-    ["Tailscale 1.106.10 is newer than 1.106.7."],
+    ["Tailscale 1.106.10 is newer than 1.106.8."],
   ],
   ["one of today", { tailscale: { "1.108.0": yesterday } }, []],
   [
     "one that a newer one hides",
     { tailscale: { "1.106.9": before, "1.108.0": yesterday } },
-    ["Tailscale 1.106.9 is newer than 1.106.7."],
+    ["Tailscale 1.106.9 is newer than 1.106.8."],
   ],
   ["an older Tailscale", { tailscale: { "1.98.9": before } }, []],
   [
     "notices",
     { notices: [{}, { vulns: [{ id: "GO-1" }, { id: "GO-2" }] }] },
-    ["tailscale.com 1.106.7 has notices on https://pkg.go.dev/vuln/: GO-1, GO-2"],
+    ["tailscale.com 1.106.8 has notices on https://pkg.go.dev/vuln/: GO-1, GO-2"],
   ],
 ])("the look for news finds %s", async (_, change, news) => {
   expect(await wayNews(modules, answers(change), now)).toEqual(news);
