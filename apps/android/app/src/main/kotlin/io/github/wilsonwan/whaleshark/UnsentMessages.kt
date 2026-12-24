@@ -57,13 +57,24 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         row: EntityData.Session,
         key: String = UUID.randomUUID().toString(),
         state: UnsentState = UnsentState.WAITING,
+        replaces: String? = null,
     ) {
         val place = place(session)
         if (reachable() == null || outbox[place].isNotEmpty()) waited += key
         val at = maxOf(System.currentTimeMillis(), (outbox[place].lastOrNull()?.at ?: 0) + 1)
         val archived = row.archivedAt != null
         change(place) {
-            it + UnsentMessage(key, at, content, delivery, state, row.project, archived)
+            it +
+                UnsentMessage(
+                    key,
+                    at,
+                    content,
+                    delivery,
+                    state,
+                    row.project,
+                    archived,
+                    replaces = replaces,
+                )
         }
     }
 
@@ -167,7 +178,8 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         connection: Connected,
         row: EntityData.Session,
     ): Boolean {
-        val late = message.key in waited || System.currentTimeMillis() - message.at > LATE
+        val waited = message.key in waited || System.currentTimeMillis() - message.at > LATE
+        val late = waited && message.replaces == null
         val delivery = if (late) message.delivery.now(row) else message.delivery
         if (late && row.running && row.queue == null) return false
         mark(place, message, UnsentState.TRIED)
@@ -181,7 +193,9 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                     message.text,
                     chosen,
                     message.content.files.map { it.attachment },
+                    again = message.content.files.any { it.again },
                     key = message.key.takeIf { MESSAGE_KEYS in connection.features },
+                    replaces = message.replaces,
                 )
             }
         }
@@ -241,7 +255,12 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         box: DraftKey = place,
         draft: Draft = message.content.draft(),
     ): Boolean {
-        machine.drafts.giveBack(box, draft, why)
+        machine.drafts.giveBack(
+            box,
+            draft,
+            why,
+            replaces = message.replaces.takeIf { box == place },
+        )
         outbox.change(place) { all -> all.filter { it.key != message.key } }
         outbox.save()
         return true

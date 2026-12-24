@@ -312,8 +312,8 @@ internal fun Conversation(
     LaunchedEffect(near, state.cursor?.epoch, state.appended) {
         if (near) seen = state.appended
     }
-    if (state.current && rows.isEmpty() && !works && onTheirWay.isEmpty())
-        Quiet(LineIcons.messagesSquare, "No messages yet.")
+    val nothing = rows.isEmpty() && onTheirWay.isEmpty() && session.wentBack == null
+    if (state.current && nothing && !works) Quiet(LineIcons.messagesSquare, "No messages yet.")
     val open = remember { { key: String -> opened = key } }
     val mendable =
         remember(state, session.archivedAt) {
@@ -359,6 +359,16 @@ internal fun Conversation(
                 ?.takeIf { session.archivedAt == null }
                 ?.let { { text: String -> it.ask(Excerpt(ExcerptKind.QUOTE, agent, text)) } }
         }
+    val goingBack = machine.goingBack(store.session)
+    val actions =
+        rememberMessageActions(
+            goingBack,
+            controls,
+            session,
+            source.takeIf { connected },
+            remember(rows) { rows.ownMessages().lastOrNull()?.let { rows[it].item.id } },
+        )
+    goingBack.question?.let { LostFilesDialog(it, goingBack::dismissQuestion) }
     val density = LocalDensity.current
     val keyboard = WindowInsets.ime
     val side = LocalSideChat.current?.sheet
@@ -398,6 +408,7 @@ internal fun Conversation(
                         CompositionLocalProvider(
                             LocalSessionPictures provides pictures,
                             LocalAsk provides ask,
+                            LocalMessageActions provides actions,
                         ) {
                             ConversationItem(
                                 row,
@@ -485,6 +496,8 @@ internal fun Conversation(
                         for (message in onTheirWay) key(message.key) {
                             SendingMessage(message, connected) { controls?.sent = null }
                         }
+                        if (session.wentBack != null)
+                            WentBackLine(connected && !goingBack.busy, goingBack::undo)
                         Spacer(Modifier.height(roomBelow))
                     }
                 }

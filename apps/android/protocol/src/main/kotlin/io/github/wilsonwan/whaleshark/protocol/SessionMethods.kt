@@ -475,6 +475,7 @@ object SessionMethods {
                 unsubscribe,
             )
             .plus(SideChats.methods)
+            .plus(GoingBack.methods)
             .associateBy { it.name }
 }
 

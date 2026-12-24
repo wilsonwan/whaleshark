@@ -28,18 +28,28 @@ internal sealed interface ChipState {
     class Gone(val attachment: Attachment) : ChipState
 }
 
-internal class UploadChip private constructor(private var source: PickedFile?, initial: ChipState) {
+internal class UploadChip
+private constructor(
+    private var source: PickedFile?,
+    initial: ChipState,
+    /** Whether an earlier message holds the file, which therefore stays on the server. */
+    val again: Boolean = false,
+) {
     constructor(file: PickedFile) : this(file, ChipState.Waiting)
 
-    constructor(attachment: Attachment) : this(null, ChipState.Ready(attachment))
+    constructor(
+        attachment: Attachment,
+        again: Boolean = false,
+    ) : this(null, ChipState.Ready(attachment), again)
 
     constructor(
         saved: SavedFile
     ) : this(
         null,
-        if (System.currentTimeMillis() - saved.since < KEPT_BY_SERVER_MS)
+        if (saved.again || System.currentTimeMillis() - saved.since < KEPT_BY_SERVER_MS)
             ChipState.Ready(saved.attachment, saved.since)
         else ChipState.Gone(saved.attachment),
+        saved.again,
     )
 
     var state by mutableStateOf(initial)
@@ -59,7 +69,7 @@ internal class UploadChip private constructor(private var source: PickedFile?, i
     val saved
         get() =
             when (val state = state) {
-                is ChipState.Ready -> SavedFile(state.attachment, state.since)
+                is ChipState.Ready -> SavedFile(state.attachment, state.since, again)
                 is ChipState.Gone -> SavedFile(state.attachment, 0)
                 else -> null
             }

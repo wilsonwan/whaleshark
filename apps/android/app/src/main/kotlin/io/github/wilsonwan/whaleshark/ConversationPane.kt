@@ -430,6 +430,12 @@ private fun ConversationBody(
                         ))
                     .associate { it.id to it.title }
             }
+        val copied = sessions?.goingBack(id)?.copied
+        LaunchedEffect(copied) {
+            if (copied == null) return@LaunchedEffect
+            sessions.goingBack(id).showedCopy()
+            openSession(copied)
+        }
         ConversationHistory(
             row,
             directory,
