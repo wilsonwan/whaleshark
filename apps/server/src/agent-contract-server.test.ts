@@ -348,6 +348,7 @@ describe("every agent", () => {
     test.each([
       ["just before the message", "SIGKILL"],
       ["with the message unread", "SIGSTOP"],
+      ["but a program it started keeps its error output open", "SIGUSR2"],
       ["but a program it started keeps its output open", "SIGIO"],
     ] as const)(
       "a message is answered by a new agent when the process ended %s",
@@ -356,7 +357,7 @@ describe("every agent", () => {
         expect(await turn(client, session, agent.reply.send)).toBe("done");
         const [pid] = agentPids(server as ServerProcess, session) as [number];
         const unread = signal === "SIGSTOP";
-        const outputKeptOpen = signal === "SIGIO";
+        const outputKeptOpen = signal === "SIGUSR2" || signal === "SIGIO";
         process.kill(outputKeptOpen ? pid : -pid, signal);
         if (outputKeptOpen) await waitUntilGone(pid);
         const from = client.events.length;
