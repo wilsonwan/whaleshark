@@ -38,7 +38,7 @@ import {
 } from "../git/source";
 import { shownHunks } from "../requests/model";
 import { useSavedSetting } from "../saved-settings";
-import { agentRunning, type Session } from "../sessions";
+import { agentRunning, type Outcome, type Session } from "../sessions";
 import { pathInside, useSessionFolder } from "../timeline/session-folder";
 import { useEarlier, useFeed } from "../timeline/use-feed";
 import { Button } from "../ui/Button";
@@ -429,6 +429,8 @@ type DiffRead =
 const diffReadsAtOnce = 8;
 const diffFilesPerRequest = 16;
 
+const isFromConnection = (outcome: Outcome<unknown>) => !outcome.ok && !outcome.failure.code;
+
 const sameDiff = (a: DiffRead, b: DiffRead) =>
   a.kind === "read" && b.kind === "read" && JSON.stringify(a.result) === JSON.stringify(b.result);
 
@@ -459,9 +461,13 @@ function useDiff(
           ? { kind: "gone" }
           : { kind: "failed", message: outcome.failure.message };
       const show = () =>
-        setRead((before) =>
-          before?.key === key && sameDiff(before.value, value) ? before : { key, value },
-        );
+        setRead((before) => {
+          const keeps =
+            before?.key === key &&
+            (sameDiff(before.value, value) ||
+              (before.value.kind === "read" && isFromConnection(outcome)));
+          return keeps ? before : { key, value };
+        });
       if (inView.current) show();
       else startTransition(show);
     });
@@ -633,9 +639,10 @@ function DiffSection({
 function useFolderStatus(session: Session, branch: string | undefined) {
   const source = useGitSource();
   const store = gitStoreFor(source, session.id, branch);
-  const { status } = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const readStatus = () => store.getSnapshot().status;
+  const status = useSyncExternalStore(store.subscribe, readStatus, readStatus);
   const running = agentRunning(session);
-  useEffect(() => store.attach(), [store]);
+  useEffect(() => store.attach("changes"), [store]);
   useEffect(() => store.observeSession(running), [store, running]);
   const last =
     status.kind === "shown" ? status.status : status.kind === "failed" ? status.lastShown : null;
@@ -725,12 +732,14 @@ function AgainstBase({
     let live = true;
     void source.baseFiles(session.id).then((outcome) => {
       if (!live) return;
-      setRead({
-        key,
-        value: outcome.ok
-          ? { kind: "read", files: outcome.value }
-          : { kind: "failed", message: outcome.failure.message },
-      });
+      const value: BaseRead = outcome.ok
+        ? { kind: "read", files: outcome.value }
+        : { kind: "failed", message: outcome.failure.message };
+      setRead((before) =>
+        before?.key === key && before.value.kind === "read" && isFromConnection(outcome)
+          ? before
+          : { key, value },
+      );
     });
     return () => {
       live = false;

@@ -352,6 +352,8 @@ describe.each(["Not committed", "Against base branch"])("%s", (name) => {
 
   test("shows what the agent changed again and added once its turn ends, and the lines before until they are read", async () => {
     const { source, git, panel, lines, edit } = await startIn("one\nfirst edit\n");
+    const messagesAsked = () => git.calls.filter(({ action }) => action === "writeMessage").length;
+    const askedBefore = messagesAsked();
     edit("one\nsecond edit\n", ["src/added.ts"]);
     git.setHold(["diff"]);
     act(() => source.put({ sessions: [session("s1", { title: "Alpha", state: "idle" })] }));
@@ -364,6 +366,20 @@ describe.each(["Not committed", "Against base branch"])("%s", (name) => {
     });
     await waitFor(() => expect(lines()).toContain("second edit"));
     expect(lines()).not.toContain("first edit");
+    expect(messagesAsked()).toBe(askedBefore);
+  });
+
+  test("keeps the lines when the connection drops while they are read again, and shows the new ones once it is back", async () => {
+    const { git, lines, edit } = await startIn("one\nfirst edit\n");
+    edit("one\nsecond edit\n");
+    git.setHold(["diff"]);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(git.pending()).not.toEqual([]));
+    await act(async () => git.setConnected(false));
+    expect(lines()).toContain("first edit");
+    git.setHold(false);
+    await act(async () => git.setConnected(true));
+    await waitFor(() => expect(lines()).toContain("second edit"));
   });
 
   test("shows what changed while the person was in another window", async () => {

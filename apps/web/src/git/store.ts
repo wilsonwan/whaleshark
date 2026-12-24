@@ -105,8 +105,9 @@ export interface GitStore {
   /**
     Called while the view is shown. It reads the status now, and until the returned function
     is called it reads again when the window gains focus and when the app connects again.
+    For a view of the changes alone, `only` leaves out the pull request and the commit message.
   */
-  attach: () => () => void;
+  attach: (only?: "changes") => () => void;
   isAttached: () => boolean;
   /** A turn that ends reads the status again. */
   observeSession: (agentRunning: boolean) => void;
@@ -189,6 +190,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   let typed = snapshot.message !== "";
   let edits = 0;
   let textWanted = false;
+  let attachedWhole = 0;
   let comparedAt = 0;
 
   function comparisonChanged(patch: Partial<GitSnapshot>) {
@@ -633,17 +635,20 @@ export function createGitStore(source: GitSource, session: string): GitStore {
 
   const writable = () => repository() !== null && writeAvailability(moment()).enabled;
 
-  function attach() {
+  function attach(only?: "changes") {
     if (disposed) return () => {};
     attached++;
-    textWanted = true;
-    showPublishResult(true);
+    if (!only) {
+      attachedWhole++;
+      textWanted = true;
+      showPublishResult(true);
+    }
     if (attached === 1) {
       agentWasRunning = null;
       connectionSeen = source.connection();
       const onFocus = () => {
         requestRead();
-        reads.request("automatic");
+        if (attachedWhole) reads.request("automatic");
       };
       const onConnection = () => {
         const now = source.connection();
@@ -653,7 +658,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         if (now === null) reads.invalidate();
         if (now !== null && now !== before) {
           requestRead();
-          reads.request("show");
+          if (attachedWhole) reads.request("show");
         }
       };
       window.addEventListener("focus", onFocus);
@@ -664,11 +669,12 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       };
     }
     if (!reading) startRead();
-    reads.request("show");
+    if (!only) reads.request("show");
     let detached = false;
     return () => {
       if (detached) return;
       detached = true;
+      if (!only) attachedWhole--;
       if (--attached === 0) {
         removeListeners?.();
         removeListeners = null;
@@ -718,7 +724,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       const ended = agentWasRunning === true && !agentRunning;
       agentWasRunning = agentRunning;
       if (!ended || attached === 0) return;
-      textWanted = true;
+      if (attachedWhole) textWanted = true;
       requestRead();
     },
     refresh: () => {
