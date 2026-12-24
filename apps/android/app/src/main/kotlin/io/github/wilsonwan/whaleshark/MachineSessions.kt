@@ -45,6 +45,10 @@ internal class MachineSessions(
     val dictation = ComposerDictation(this)
     var microphone: io.github.wilsonwan.whaleshark.dictation.Microphone? = null
 
+    /** What reads answers in a voice conversation instead of this phone's own voice. */
+    var speaker: (() -> Speaker)? = null
+    var speakers: () -> SoundOutput = { Speakers() }
+
     /** Whether a new worktree from a remote branch fetches it first, as this phone is set. */
     var fetchFirst: () -> Boolean = { true }
 

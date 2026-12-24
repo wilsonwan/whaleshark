@@ -111,6 +111,7 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
             ::visible,
         )
     }
+    WhenReady(owner, conversation = false, ::press)
     val click by rememberUpdatedState { if (enabled) press() }
     Box(
         Modifier.sizeIn(minWidth = touchTarget, minHeight = touchTarget)
@@ -256,7 +257,7 @@ internal fun RecordingLevel(owner: Dictated, modifier: Modifier = Modifier) {
 internal fun DictationNotes(owner: Dictated) {
     val controller = owner.machine.dictation
     val attempt = controller.current(owner)
-    RetainedEffect(owner) { onRetire { controller.dismissOffer(owner) } }
+    RetainedEffect(owner) { onRetire { controller.closeFirstTalk(owner) } }
     attempt?.notice?.let { MessageLine(it) }
     attempt?.moved?.let {
         val open = LocalOpenSettings.current
@@ -275,22 +276,9 @@ internal fun DictationNotes(owner: Dictated) {
             Modifier.testTag("live-text"),
         )
     }
-    controller.offer(owner)?.let { model ->
-        val download = model.download
-        val progress =
-            if (download.state == "downloading")
-                "${fileSize(download.received)} of ${fileSize(download.total)}"
-            else fileSize(model.bytes)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${model.name.dictationMessage()} · $progress", Modifier.weight(1f))
-            IconAction(LineIcons.x, "Dismiss", "dismiss-offer") { controller.dismissOffer(owner) }
-        }
-        download.message?.let { MessageLine(it.dictationMessage()) }
-        if (controller.ours(model))
-            Action("Cancel", "cancel-download") { controller.download(owner, model, true) }
-        else if (download.state != "downloading")
-            Action("Download", "download") { controller.download(owner, model, false) }
-    }
+    controller.firstTalk
+        ?.takeIf { it.owner === owner }
+        ?.let { FirstTalkSheet(it) { controller.closeFirstTalk(owner) } }
     owner.cleanUpFailure?.let {
         MessageLine(it)
         Action("Dismiss", "dismiss-clean-up") { owner.cleanUpFailure = null }

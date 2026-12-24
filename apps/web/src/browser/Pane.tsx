@@ -59,11 +59,15 @@ export function Pane({
   const body = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>();
   const [edit, setEdit] = useState<string>();
+  /** What was opened last. It stays in the field when the page did not load. */
+  const [last, setLast] = useState("");
   const [invalid, setInvalid] = useState(false);
   const attempt = useRef(0);
   const active = view && ["loading", "loaded", "blocked"].includes(view.state) ? view : undefined;
   const ready = !!active?.address && active.state !== "loading" && !problem;
   const address = view?.address ?? "";
+  const written = edit ?? (address || last);
+  const again = !!last && !!view && !active && !!connection && !problem;
   const on = view?.sharing === "starting" || view?.sharing === "shared";
   const reason = problem
     ? "Sharing needs a live session and connection."
@@ -97,6 +101,7 @@ export function Pane({
   function run(index: number, v?: View) {
     const action = controls[index];
     if (action === "address") focus();
+    else if (action === "reload" && again) void submit(last);
     else if (action && v && v.state !== "loading") pane?.control(v, action);
   }
   const runShortcut = useEffectEvent(run);
@@ -109,6 +114,7 @@ export function Pane({
     const off = pane.watch({ machine, session, route }, registered, (event) => {
       if (event.shortcut === undefined) {
         setView(event);
+        if (event.address) setLast(event.address);
         setInvalid(false);
         return;
       }
@@ -132,13 +138,15 @@ export function Pane({
     return placeNative(body.current, (rect) => pane.place(active, rect));
   });
   useLayoutEffect(() => placeView(), [pane, viewId, load, ready]);
-  async function submit() {
+  async function submit(text: string) {
     if (!connection || !pane || problem) return;
     const n = ++attempt.current;
-    const ok = await pane.load(target, connection, edit ?? address);
+    const ok = await pane.load(target, connection, text);
     if (n !== attempt.current) return;
     setInvalid(!ok);
-    if (ok) setEdit(undefined);
+    if (!ok) return;
+    setEdit(undefined);
+    setLast(text);
   }
   const status = problem
     ? !connection
@@ -186,14 +194,14 @@ export function Pane({
           <IconButton
             label="Reload"
             icon={<RotateCw />}
-            disabled={!ready}
+            disabled={!ready && !again}
             onClick={() => run(2, view)}
           />
           <form
             className="min-w-0 flex-1"
             onSubmit={(e) => {
               e.preventDefault();
-              void submit();
+              void submit(written);
             }}
           >
             <Input
@@ -202,7 +210,7 @@ export function Pane({
               aria-label="Browser address"
               placeholder={forwarded ? "Forwarded port or URL" : "Loopback port or URL"}
               disabled={!pane || !!problem || !connection}
-              value={edit ?? address}
+              value={written}
               aria-invalid={invalid}
               onChange={(e) => {
                 attempt.current++;
@@ -224,6 +232,7 @@ export function Pane({
             onClick={() => {
               if (active) pane?.control(active, "dismiss");
               setEdit(undefined);
+              setLast("");
               focus();
             }}
           />

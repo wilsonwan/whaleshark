@@ -432,7 +432,7 @@ internal class ComposerState(
         val dialog = contextFor
         if (operation == Operation.SEND) {
             input.invalidatePicker()
-            machine.dictation.dismissOffer(this)
+            machine.dictation.closeFirstTalk(this)
             machine.drafts.beginSend(key)
         } else pending += operation
         if (operation == Operation.COMPACT) compactFailure = null

@@ -516,7 +516,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val origin = visit
         input.focus(false)
         pending = sent
-        machine.dictation.dismissOffer(this)
+        machine.dictation.closeFirstTalk(this)
         failure = null
         fetchFailed = false
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {

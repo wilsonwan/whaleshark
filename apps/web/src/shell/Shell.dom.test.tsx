@@ -89,21 +89,11 @@ describe("sidebar", () => {
     expect(document.querySelector(".floating-layer")).toBeNull();
   });
 
-  test("its toggle and Ctrl+B hide it, and the toggle, main menu and instance badge then sit in the centre top bar", async () => {
+  test("its toggle and Ctrl+B hide it, and the toggle and instance badge then sit in the centre top bar", async () => {
     const { user } = renderApp({ desktop: { instance: { kind: "other", label: "dev-1" } } });
     const badge = () => within(region("Main")!).getByRole("note", { name: "Instance dev-1" });
-    const openMainMenu = async (area: string) => {
-      await user.click(button("Main menu", region(area)!));
-      expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
-        "File",
-        "Edit",
-        "View",
-        "Help",
-      ]);
-      await user.keyboard("{Escape}");
-    };
     expect(badge()).toBeTruthy();
-    await openMainMenu("Sidebar");
+    expect(within(region("Sidebar")!).queryByRole("button", { name: "Main menu" })).toBeNull();
     const toggle = button("Sidebar", region("Sidebar")!);
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     await user.click(toggle);
@@ -112,7 +102,7 @@ describe("sidebar", () => {
     const moved = button("Sidebar", region("Main")!);
     expect(moved.getAttribute("aria-pressed")).toBe("false");
     expect(document.activeElement).toBe(moved);
-    await openMainMenu("Main");
+    expect(within(region("Main")!).queryByRole("button", { name: "Main menu" })).toBeNull();
     await user.click(moved);
     expect(region("Sidebar")).toBeTruthy();
     expect(within(region("Main")!).queryByRole("button", { name: "Sidebar" })).toBeNull();

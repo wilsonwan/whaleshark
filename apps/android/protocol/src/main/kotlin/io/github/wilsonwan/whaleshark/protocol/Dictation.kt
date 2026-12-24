@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,6 +18,8 @@ data class DictationState(
     val engineFailure: String?,
     /** The cloud providers this server offers, empty on a server without cloud dictation. */
     val cloud: List<CloudProvider> = emptyList(),
+    /** Where the custom provider is, or null until the person sets it. */
+    val customAddress: String? = null,
 )
 
 /**
@@ -38,6 +41,8 @@ data class DictationModel(
     val id: String,
     val name: String,
     val bytes: Long,
+    /** In words, such as `14 languages`. */
+    val languages: String,
     val download: DictationDownload,
 )
 
@@ -104,6 +109,11 @@ private fun Fields.model(key: String) =
         if (!modelId.matches(it)) invalid(at(key), "invalid model id")
     }
 
+internal fun readSpeechModelId(value: JsonElement, path: String) =
+    readText(value, path, Limits.MAX_DICTATION_MODEL_ID_LENGTH).also {
+        if (!modelId.matches(it)) invalid(path, "invalid model id")
+    }
+
 private fun Fields.allowEmpty(key: String, max: Int) =
     string(key).also {
         if (it.codePointCount(0, it.length) > max) invalid(at(key), "text too long")
@@ -126,20 +136,29 @@ internal fun readDownload(f: Fields): DictationDownload =
 
 private fun readDictationModel(f: Fields): DictationModel {
     f.text("licence", Limits.MAX_DICTATION_MODEL_TEXT_LENGTH)
-    f.text("languages", Limits.MAX_DICTATION_MODEL_TEXT_LENGTH)
     f.boolean("wordList")
     f.boolean("liveText")
     return DictationModel(
         f.model("id"),
         f.text("name", Limits.MAX_DICTATION_MODEL_TEXT_LENGTH),
         f.count("bytes"),
+        f.text("languages", Limits.MAX_DICTATION_MODEL_TEXT_LENGTH),
         readDownload(f.fields("download")),
     )
 }
 
-private fun readProvider(f: Fields): Pair<String, List<CloudProvider>> {
+private class CloudDictation(
+    val provider: String,
+    val offered: List<CloudProvider>,
+    val address: String?,
+)
+
+private fun readProvider(f: Fields): CloudDictation {
     f.boolean("cloudFallback")
-    f.orNull("customAddress") { value, path -> readText(value, path, MAX_CUSTOM_ADDRESS_LENGTH) }
+    val address =
+        f.orNull("customAddress") { value, path ->
+            readText(value, path, MAX_CUSTOM_ADDRESS_LENGTH)
+        }
     readDownload(f.fields("voiceDetection"))
     val offered =
         f.list("providers", max = providers.size) { entry ->
@@ -160,7 +179,7 @@ private fun readProvider(f: Fields): Pair<String, List<CloudProvider>> {
         f.string("provider").also {
             if (it != "local" && it !in providers) invalid(f.at("provider"), "invalid provider")
         }
-    return provider to offered
+    return CloudDictation(provider, offered, address)
 }
 
 internal fun readEngineFailure(engine: Fields): String? =
@@ -193,9 +212,10 @@ internal fun readDictationState(f: Fields): DictationState {
         f.list("models", max = Limits.MAX_DICTATION_MODELS, read = ::readDictationModel),
         f.boolean("dictating"),
         f.optional("cleanUp") { _, _ -> f.boolean("cleanUp") },
-        cloud?.first ?: "local",
+        cloud?.provider ?: "local",
         failure,
-        cloud?.second.orEmpty(),
+        cloud?.offered.orEmpty(),
+        cloud?.address,
     )
 }
 

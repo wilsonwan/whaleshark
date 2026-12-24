@@ -119,6 +119,7 @@ class SessionMethod<T> internal constructor(val name: String, private val read: 
 
 object SessionMethods {
     val dictationSubscribe = SessionMethod("dictation.subscribe", ::readDictationState)
+    val dictationRecommend = SessionMethod("dictation.recommend", ::readRecommendedModel)
     val dictationBegin = SessionMethod("dictation.begin", ::readDictationBegin)
     val dictationAudio = SessionMethod("dictation.audio") { Unit }
     val dictationFinish = SessionMethod("dictation.finish") { Unit }
@@ -317,6 +318,7 @@ object SessionMethods {
                 Forge.signInStop,
                 Forge.repositories,
                 dictationSubscribe,
+                dictationRecommend,
                 dictationBegin,
                 dictationAudio,
                 dictationFinish,

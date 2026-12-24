@@ -115,6 +115,12 @@ export const notInstalledText =
   "Claude Code is not installed on this connection. Install it, then send the message again.";
 export const unreadableAttachmentText =
   "Whaleshark could not read an attachment of the message, so it did not send the message to Claude Code.";
+/** How long Claude Code has for its first line, which it writes before it does anything slow. */
+export const firstLineMs = 60_000;
+
+export const silentText =
+  "Claude Code did not answer, so Whaleshark ended it. Send the message again to start it again.";
+
 export const modelNotRestoredText =
   "Claude Code refused the thinking level and would not go back to the model it had, so Whaleshark closed it. Send the message again.";
 export const unreadableVersionText =
@@ -384,6 +390,7 @@ class ClaudeCodeSession implements AdapterSession {
   #agent: AgentProcess | undefined;
   #process: SdkProcess | undefined;
   #exit: ProcessExit | undefined;
+  #silence: unknown;
   #turnRunning = false;
   #closed = false;
   #closing: Promise<void> | undefined;
@@ -888,6 +895,7 @@ class ClaudeCodeSession implements AdapterSession {
   async #close(): Promise<void> {
     this.#mapping.tasks.close();
     this.#closed = true;
+    this.#clock.clearTimeout(this.#silence);
     this.#servers?.cancel();
     this.#limits.close();
     this.#endPending();
@@ -921,6 +929,10 @@ class ClaudeCodeSession implements AdapterSession {
     const sdkProcess = new SdkProcess(agent);
     this.#agent = agent;
     this.#process = sdkProcess;
+    this.#silence = this.#clock.setTimeout(() => {
+      open.log(`Claude Code in session ${open.sessionId} wrote nothing, so it is ended`);
+      void this.#endProcess({ type: "turn-ended", outcome: "failed", error: silentText });
+    }, firstLineMs);
     agent.started.catch((error: unknown) => sdkProcess.failToStart(toError(error)));
     return sdkProcess;
   }
@@ -932,6 +944,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #processEnded(exit: ProcessExit): void {
+    this.#clock.clearTimeout(this.#silence);
     this.#lines.end();
     this.#output.flush();
     this.#exit = exit;
@@ -1032,6 +1045,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   #line(line: string): void {
     if (line.trim() === "") return;
+    this.#clock.clearTimeout(this.#silence);
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
@@ -1040,15 +1054,12 @@ class ClaudeCodeSession implements AdapterSession {
       this.#drop("a line from Claude Code that is not JSON");
       return;
     }
-    if (
-      !this.#servers ||
-      !(
-        typeof parsed === "object" &&
-        parsed !== null &&
-        "type" in parsed &&
-        parsed.type === "control_response"
-      )
-    )
+    if (typeof parsed !== "object" || parsed === null) {
+      this.#output.raw(line);
+      this.#drop("a line from Claude Code that is not an object");
+      return;
+    }
+    if (!this.#servers || !("type" in parsed && parsed.type === "control_response"))
       this.#output.raw(line, parsed);
     this.#process?.writeLine(this.#preAllowed ? initializationLine(parsed, line) : line);
   }

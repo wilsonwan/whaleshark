@@ -160,6 +160,7 @@ describe("on one server", () => {
       expect(dropped).toEqual(
         [
           "a line from Claude Code that is not JSON",
+          "a line from Claude Code that is not an object",
           "a message of an unknown type",
           "an assistant message that does not match its schema",
           "a tool result for a tool call never seen",

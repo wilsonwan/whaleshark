@@ -158,6 +158,8 @@ export const sessionsCompactResultSchema = z.object({});
 export const deliveries = ["start", "steer", "queue"] as const;
 export type Delivery = (typeof deliveries)[number];
 
+export const messageKeySchema = z.uuid();
+
 export const sessionsSendParamsSchema = z
   .object({
     session: entityIdSchema,
@@ -169,6 +171,11 @@ export const sessionsSendParamsSchema = z
     attachments: z.array(attachmentIdSchema).max(maxMessageAttachments).optional(),
     /** Sends an earlier message again: its attachments may be those already on that message. */
     again: z.literal(true).optional(),
+    /**
+     * Made by the client for this message. A message whose key the session already has is not taken
+     * again, and gets the same result.
+     */
+    key: messageKeySchema.optional(),
   })
   .refine(textOrAttachments, noText);
 

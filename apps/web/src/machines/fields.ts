@@ -16,6 +16,8 @@ export const messages = {
   hostEmpty: "Enter a host.",
   hostDash: "A host cannot start with -.",
   host: "Use a host name, an address, an alias from your SSH configuration, or an IPv6 address in [ ].",
+  twoUsers: (named: string, user: string) =>
+    `The host names the user ${named}, but the User field says ${user}.`,
   user: "Use at most 32 letters, digits, dots, underscores and dashes, not starting with a dash.",
   port: "Use a port from 1 to 65535.",
   identityFile: "Use an absolute path or one starting with ~/, at most 1,024 bytes.",
@@ -119,6 +121,13 @@ export interface DraftCheck {
   entry?: MachineEntryInput;
 }
 
+/** The user and the host of `user@host`, as `ssh` takes it. */
+function parted(text: string): { host: string; named?: string } {
+  const at = text.lastIndexOf("@");
+  const named = text.slice(0, Math.max(at, 0));
+  return at > 0 && !rules.user(named, true) ? { host: text.slice(at + 1), named } : { host: text };
+}
+
 /** `others` is the number of connections saved besides this one. */
 export function checkDraft(
   draft: EntryDraft,
@@ -126,10 +135,11 @@ export function checkDraft(
   id?: string,
   sshMultiplexing = true,
 ): DraftCheck {
-  const host = draft.host.trim();
+  const { host, named } = parted(draft.host.trim());
+  const user = draft.user.trim();
   const trimmed = {
     host,
-    user: draft.user.trim(),
+    user: user || (named ?? ""),
     port: draft.port.trim(),
     identityFile: sshMultiplexing ? draft.identityFile.trim() : draft.identityFile,
   };
@@ -138,6 +148,7 @@ export function checkDraft(
     const message = rules[field](trimmed[field], sshMultiplexing);
     if (message) errors[field] = message;
   }
+  if (named && user && named !== user) errors.host = messages.twoUsers(named, user);
   const tooMany = others >= maxEntries;
   if (tooMany || Object.keys(errors).length > 0) {
     return { errors, ...(tooMany ? { formError: messages.tooMany } : {}) };

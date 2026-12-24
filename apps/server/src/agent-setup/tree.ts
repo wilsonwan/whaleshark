@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { readProcess } from "../agent-records.ts";
+import { readProcess } from "../process-stat.ts";
 
 export const setupVariable = "WHALESHARK_SETUP";
 

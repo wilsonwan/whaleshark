@@ -31,6 +31,7 @@ export const refusalReasons = [
   "mismatch",
   "late",
   "missing",
+  "ended",
   "malformed",
   "differing",
 ] as const;

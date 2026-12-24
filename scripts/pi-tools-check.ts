@@ -5,7 +5,8 @@ import { hash } from "node:crypto";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { ClientConnection, TimelineItem } from "../packages/protocol/src/index.ts";
-import { agentRecordsFolder, parseProcessStat } from "../apps/server/src/agent-records.ts";
+import { agentRecordsFolder } from "../apps/server/src/agent-records.ts";
+import { parseProcessStat } from "../apps/server/src/process-stat.ts";
 import {
   compareVersions,
   minimumVersions,

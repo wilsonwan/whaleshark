@@ -126,6 +126,7 @@ describe("compatibility", () => {
       "record",
       "diagnostics",
       "queue-edits",
+      "message-keys",
       "record-receiver",
       "guests",
       "guest-notices",

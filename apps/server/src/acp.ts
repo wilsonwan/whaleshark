@@ -757,6 +757,7 @@ class AcpSession implements AdapterSession {
   }
 
   #unconfirmed() {
+    if (this.#evidence?.reason === "ended") return acpTexts.didNotStart(this.#hooks.name);
     return acpTexts.unconfirmed(
       this.#hooks.name,
       this.#modes.mode,
@@ -922,7 +923,7 @@ class AcpSession implements AdapterSession {
         onOutputEnd: () => {
           if (this.#link !== link) return;
           this.#outputEnded = true;
-          if (evidence && this.#phase.type === "opening") evidence.refuse();
+          if (evidence && this.#phase.type === "opening") evidence.refuse("ended");
           else evidence?.finish();
           this.#tools.release(this.#phase.type === "opening");
           if (this.#phase.type === "opening" && (open.tools || evidence)) link.close();
