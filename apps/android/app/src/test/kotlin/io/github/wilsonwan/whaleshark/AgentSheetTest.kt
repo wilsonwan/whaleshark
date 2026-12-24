@@ -59,6 +59,7 @@ class AgentSheetTest : ConversationFixture() {
         tag("starred-other-o").assertDoesNotExist()
         tap("starred-fake-a")
         settle()
+        tap("model")
         tag("short-fake-a").assertIsSelected()
         assertTrue(fake.params("sessions.setModel").isEmpty())
         tag("model")
@@ -149,6 +150,7 @@ class AgentSheetTest : ConversationFixture() {
         )
         tag("switch-page").assertDoesNotExist()
         assertEquals(setModel("s", "o", null).params, fake.params("sessions.setModel").single())
+        tap("model")
         tag("short-other-o").assertIsSelected()
     }
 

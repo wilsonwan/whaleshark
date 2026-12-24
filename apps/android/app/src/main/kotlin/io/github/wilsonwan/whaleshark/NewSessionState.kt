@@ -16,6 +16,13 @@ internal fun startingMode(offers: List<OfferedMode>, preferred: String?): Permis
     return offers.lastOrNull { it.mode <= limit }?.mode
 }
 
+/** The newest session that a person started. */
+private fun DirectorySnapshot.lastUsed() =
+    entities.values
+        .mapNotNull { it.data as? EntityData.Session }
+        .filter { it.parent == null && it.startedBy == null && it.schedule == null }
+        .maxByOrNull { it.created }
+
 /** The project [id], made while the lists showed the project [under], if only one. */
 internal data class MadeProject(val id: String, val under: String?)
 
@@ -227,7 +234,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     private fun followModel() {
         val kept = machine.kept.model
         followed = kept
-        val agent = kept?.agent ?: settings()?.newSessionAgent?.agent
+        val agent = kept?.agent ?: settings()?.newSessionAgent?.agent ?: directory.lastUsed()?.agent
         agentId = agent
         resetModel(agent)
         if (kept != null) {
@@ -306,12 +313,19 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.models.observe()
     }
 
-    /** Starts [agent] with the model set or saved for it, until the person chooses. */
+    /** Starts [agent] with the model set, used last or saved for it, until the person chooses. */
     private fun resetModel(agent: String?) {
         val preset = settings()?.newSessionAgent
         if (preset != null && preset.agent == agent) {
             chosen = ModelChoice(preset.model, preset.thinkingLevel, preset.fast)
             savedModel = false
+            unavailable = false
+            return
+        }
+        val used = directory.lastUsed().takeIf { preset == null && it?.agent == agent }
+        if (used != null) {
+            chosen = used.choice.copy(ultracode = false)
+            savedModel = true
             unavailable = false
             return
         }
@@ -373,6 +387,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val ready = list.filter { it.state == AgentState.READY && !preferences.off(it.id) }
         return ready.find { it.id == agentId }
             ?: ready.find { it.id == settings()?.newSessionAgent?.agent }
+            ?: ready.find { it.id == directory.lastUsed()?.agent }
             ?: ready.firstOrNull()
     }
 
