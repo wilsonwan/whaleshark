@@ -89,7 +89,9 @@ test("every Android job restores the downloads, the libraries and its own build 
 test("each Android job saves its own build results, and only the lint job saves what all share", () => {
   for (const name of androidJobs) {
     const { if: condition, steps = [] } = jobs[`android-${name}`]!;
-    expect(condition).toBe("needs.changes.outputs.android == 'true'");
+    expect(condition).toBe(
+      `needs.changes.outputs.${name === "release" ? "android_release" : "android"} == 'true'`,
+    );
     expect(steps.find(({ id }) => id === "android")).toMatchObject({
       uses: "./.github/actions/android",
       with: { "build-cache": name },
