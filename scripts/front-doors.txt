@@ -194,7 +194,6 @@ dictation/choose.ts <- machines/workspace.ts
 dictation/cloud-actions.ts <- machines/workspace.ts
 dictation/cloud-actions.ts <- settings/Transcription.tsx
 dictation/display.ts <- commands/registry.ts
-dictation/display.ts <- composer/DictationBar.tsx
 dictation/display.ts <- composer/Suggestion.tsx
 dictation/display.ts <- composer/dictate.ts
 dictation/display.ts <- connection/ServerSetup.tsx
@@ -883,7 +882,6 @@ settings/confirmations.ts <- schedules/SchedulesView.tsx
 settings/confirmations.ts <- sessions/SessionLists.tsx
 settings/confirmations.ts <- terminals/list.ts
 settings/machine-save.ts <- usage/PriceOverrides.tsx
-settings/reveal.ts <- conversation/VoiceConversation.tsx
 settings/reveal.ts <- update/Updates.tsx
 settings/scope.ts <- App.tsx
 settings/scope.ts <- agents/Agents.tsx

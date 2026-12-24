@@ -3,6 +3,7 @@ export {
   dictationShortcut,
   downloadPercent,
   formatSize,
+  providerNames,
   unavailableLines,
 } from "./display";
 export {
@@ -17,7 +18,14 @@ export {
 } from "./measures";
 export { finishOngoing, forgetOngoing, ongoingSound, startOngoing, usedHere } from "./ongoing";
 export { movedSpeech, recordingsTurnedOn } from "./moved";
+export { DictationTerms } from "./DictationTerms";
+export type { Microphone } from "./microphone";
 export {
+  chooseSpeech,
+  cloudReady,
+  missingForCloud,
+  readSpeechChoice,
+  shownProvider,
   type SpeechTarget,
   useSessionSpeechTarget,
   useSpeechMachines,
@@ -26,6 +34,7 @@ export {
 export { createSoundFeed, useUnheard } from "./sound";
 export { registerDictation, toggleDictation } from "./shortcut";
 export {
+  type CloudSettings,
   type DictationSource,
   type MachineDictation,
   type UnavailableReason,

@@ -9,6 +9,7 @@ export * from "./client.ts";
 export * from "./commands.ts";
 export * from "./computers.ts";
 export * from "./dictation.ts";
+export * from "./speech-recommendation.ts";
 export * from "./directory.ts";
 export * from "./examples.ts";
 export * from "./favorites.ts";

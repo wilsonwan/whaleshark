@@ -1,4 +1,9 @@
-import type { MethodName, Params, Result } from "@whaleshark/protocol";
+import {
+  speechRecommendationFeature,
+  type MethodName,
+  type Params,
+  type Result,
+} from "@whaleshark/protocol";
 import { wordListCache } from "./word-list-cache";
 import { browserMicrophone } from "./microphone";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
@@ -27,7 +32,9 @@ const unavailable = (reason: UnavailableReason): DictationStatus => ({
 
 export function createDictationServerSource(server: DesktopServer): DictationServerSource {
   let status: DictationStatus = unavailable("not-connected");
-  let connection: { id: number; machine: string; engines: boolean } | undefined;
+  let connection:
+    | { id: number; machine: string; engines: boolean; recommends: boolean }
+    | undefined;
   let active: { id: string; listener: DictationListener } | undefined;
   type Ending = Extract<DictationEvent, { name: "dictation.ended" }>;
   const opening = new Set<{ ended?: Ending }>();
@@ -78,6 +85,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
         id: next.connection,
         machine: next.machine,
         engines: next.features.includes(enginesFeature),
+        recommends: next.features.includes(speechRecommendationFeature),
       };
       publish(unavailable("subscribing"));
       subscribe();
@@ -213,6 +221,11 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     cancelDownload: (model) => call("dictation.cancelDownload", { model }),
     deleteModel: (model) => call("dictation.deleteModel", { model }),
     resetGpu: () => call("dictation.resetGpu", {}),
+    async recommend(languages) {
+      if (status.status === "available" && !connection?.recommends) return ok(status.state.model);
+      const reply = await request("dictation.recommend", { languages: [...languages] });
+      return reply.ok ? ok(reply.value.model) : reply;
+    },
     close() {
       stateSeen = true;
       connection = undefined;

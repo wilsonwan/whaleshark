@@ -434,38 +434,6 @@ test("Send finishes first and sends once, but a worktree or agent change meanwhi
   expect(field().readOnly).toBe(false);
 });
 
-test("first use downloads with progress, survives a failed cancel, then waits for a fresh start", async () => {
-  const { tick, start, dictation } = await setup();
-  await dictation.deleteModel("cohere-2-nano");
-  await press();
-  expect(bar().textContent).toContain(
-    "Cohere Transcribe 2 Nano is not downloaded on test machine.",
-  );
-  expect(button("Choose another")).toBeTruthy();
-  await click("Download");
-  await tick(4);
-  expect(bar().textContent).toContain("Downloading Cohere Transcribe 2 Nano: 40% of 528 MB");
-  const reply = deferred<Outcome<void>>();
-  vi.spyOn(dictation, "cancelDownload").mockReturnValueOnce(reply.promise);
-  await click("Cancel");
-  expect(bar().textContent).toContain("Downloading");
-  await act(async () => reply.resolve(failed("Could not cancel")));
-  await tick();
-  expect(bar().textContent).toContain("50%");
-  expect(bar().textContent).toContain("Could not cancel");
-  expect(announced()).toContain("Could not cancel");
-  await click("Cancel");
-  idle();
-  await click("Dictate");
-  await click("Download");
-  await tick(10);
-  expect(announced()).toContain("Ready. Press Ctrl+Shift+D to dictate.");
-  expect(start).not.toHaveBeenCalled();
-  await click("Dictate");
-  expect(start).toHaveBeenCalledOnce();
-  escape();
-});
-
 test("a microphone that fails to start or a busy machine never starts the server and says why", async () => {
   const { dictation, start, release } = await setup();
   const begin = vi.spyOn(dictation, "begin");

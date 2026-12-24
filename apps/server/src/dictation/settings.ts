@@ -16,6 +16,8 @@ import type { ModelList } from "./models.ts";
 
 export interface DictationSettings {
   model: string;
+  /** Whether a person chose the model. */
+  modelChosen: boolean;
   device: DictationDevice;
   provider: "local" | CloudProvider;
   cloudModels: Partial<Record<CloudProvider, string>>;
@@ -37,6 +39,7 @@ const maxRecordTextLength = 200;
 export function defaultSettings(list: ModelList): DictationSettings {
   return {
     model: list.models[0]?.id ?? "",
+    modelChosen: false,
     device: "auto",
     provider: "local",
     cloudModels: {},
@@ -88,6 +91,7 @@ export function readSettings(
   }
   return {
     model: model ?? defaults.model,
+    modelChosen: model !== undefined && (value.modelChosen === true || model !== defaults.model),
     device: device ?? defaults.device,
     provider: provider.success ? provider.data : "local",
     cloudModels,

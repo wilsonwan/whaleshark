@@ -12,6 +12,7 @@ import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
+import { speechRecommendationFeature } from "./speech-recommendation.ts";
 
 /**
  * The protocol major version. Two peers can talk when theirs are equal. It goes up only for a
@@ -57,6 +58,7 @@ export const supportedFeatures: readonly string[] = [
   guestLoansFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  speechRecommendationFeature,
 ];
 
 /**
@@ -115,6 +117,7 @@ export const androidAppName = "whaleshark-android";
  * `change-notices`: it also notifies when a device was let in, the hub was changed or an MCP server
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
+ * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -157,6 +160,7 @@ export const serverFeatures: readonly string[] = [
   guestLoansFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  speechRecommendationFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

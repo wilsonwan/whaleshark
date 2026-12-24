@@ -1,4 +1,5 @@
 import type { CleanupTarget } from "../worktrees/cleanup";
+import type { FirstTalk } from "../first-talk";
 import type { SessionSource } from "../sessions";
 import { useSyncExternalStore } from "react";
 
@@ -53,6 +54,8 @@ export interface Overlays {
   wordList?: { machine: string; project: string | null; route: string | undefined };
   /** Where the Add project dialog was opened from, or null when it is closed. */
   addProject: AddProjectFrom | null;
+  /** What a first dictation or voice conversation still needs, or null when it is not asked for. */
+  firstTalk: FirstTalk | null;
   /** A project the Projects page brings into view once it lists it. */
   reveal: string | null;
   /**
@@ -68,6 +71,7 @@ const closed: Overlays = {
   fileMode: false,
   settings: null,
   addProject: null,
+  firstTalk: null,
   reveal: null,
   focusAddProject: false,
 };
@@ -112,8 +116,21 @@ export function overlayOpen() {
     current.cleanup !== null ||
     current.palette ||
     current.settings !== null ||
-    current.addProject !== null
+    current.addProject !== null ||
+    current.firstTalk !== null
   );
+}
+
+export function openFirstTalk(firstTalk: FirstTalk) {
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({ ...closed, firstTalk });
+}
+
+export function closeFirstTalk() {
+  if (current.firstTalk) publish(closed);
 }
 
 export function openCleanup(target: CleanupTarget) {

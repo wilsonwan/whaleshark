@@ -13,6 +13,7 @@ import { Dictation } from "./dictation.ts";
 import type { DownloadSource } from "./download-source.ts";
 import type { ModelList } from "./models.ts";
 import { cutText } from "./piece-text.ts";
+import type { SpeechComputer } from "./recommendation.ts";
 import { Recording } from "./recording.ts";
 
 export interface DictationHandlerOptions {
@@ -21,6 +22,7 @@ export interface DictationHandlerOptions {
   source?: DownloadSource;
   freeSpace?: (path: string) => Promise<number | undefined>;
   clock?: SessionClock;
+  computer?: () => SpeechComputer;
 }
 
 export type DictationHandlers = Pick<
@@ -39,6 +41,7 @@ export type DictationHandlers = Pick<
   | "dictation.cancelDownload"
   | "dictation.deleteModel"
   | "dictation.resetGpu"
+  | "dictation.recommend"
   | "dictation.begin"
   | "dictation.audio"
   | "dictation.finish"
@@ -138,6 +141,7 @@ export function createDictationHandlers(
         dictation.resetGpu();
         return {};
       },
+      "dictation.recommend": ({ languages }) => ({ model: dictation.recommend(languages) }),
       "dictation.begin": ({ project, agent, engine, terms }, call) => {
         if (current !== undefined) {
           throw new MethodError(

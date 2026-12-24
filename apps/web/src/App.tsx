@@ -30,6 +30,7 @@ import {
   subscribeHistory,
   useHistory,
 } from "./history/history";
+import { FirstTalkSheet } from "./first-talk";
 import { GitHubSignInHost } from "./github";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { PromptDialog } from "./machines/PromptDialog";
@@ -257,6 +258,7 @@ function AppContent({
                                     desktopWindow={desktop.window}
                                     pages={desktop.pages}
                                   />
+                                  <FirstTalkSheet />
                                 </Voice>
                               </TerminalProvider>
                             </FilesProvider>

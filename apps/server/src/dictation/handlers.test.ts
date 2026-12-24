@@ -65,6 +65,7 @@ describe("the dictation methods", () => {
         "guest-loans",
         "change-notices",
         "conversation-search",
+        "dictation-recommend",
       ],
     });
   });
@@ -99,6 +100,19 @@ describe("the dictation methods", () => {
         error: { code: errorCode.invalidParams },
       });
     }
+  });
+
+  test("a model is recommended for the languages of the person", () => {
+    const { sent, request } = connect();
+    request(1, "dictation.configure", { model: "parakeet-tdt-v3" });
+    request(2, "dictation.recommend", { languages: ["sv-SE", "en"] });
+    request(3, "dictation.recommend", { languages: ["not a tag"] });
+    expect(sent.find((message) => message.type === "reply" && message.id === 2)).toMatchObject({
+      result: { model: "parakeet-tdt-v3" },
+    });
+    expect(sent.find((message) => message.type === "reply" && message.id === 3)).toMatchObject({
+      error: { code: errorCode.invalidParams },
+    });
   });
 
   test("nothing to cancel and no GPU failure to forget are not errors", () => {

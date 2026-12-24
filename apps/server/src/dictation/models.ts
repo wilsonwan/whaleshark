@@ -28,6 +28,8 @@ export interface ModelEntry extends HubFile {
   name: string;
   licence: string;
   languages: string;
+  /** The languages it hears, as ISO 639 codes. */
+  hears: readonly string[];
   /** What the list claims. The loaded library's answer replaces it. */
   wordList: boolean;
   /** What the list claims. The loaded library's answer replaces it. */
@@ -41,11 +43,19 @@ export interface ModelList {
   voiceDetection: HubFile;
 }
 
+const cohereLanguages = "en fr de it es pt el nl pl zh ja ko vi ar".split(" ");
+const parakeetLanguages =
+  "bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro ru sk sl es sv uk".split(" ");
+const qwenLanguages =
+  "zh en yue ar de fr es pt id it ko ru th vi ja tr hi ms nl sv da fi pl cs fil fa el ro hu mk".split(
+    " ",
+  );
+
 /**
  * The models, in order. Each revision is the newest commit of its repository on 2026-12-11, and
  * each size and SHA-256 is the one that commit's file listing gives. What is measured is what the
  * publisher's model card gives for the Q8_0 file: `wer_fleurs_en` and `rtf_ryzen_4750u`, read on
- * 2026-12-23.
+ * 2026-12-23. The languages it hears are those of `language` on the same card, read on 2026-12-24.
  */
 export const modelList: ModelList = {
   models: [
@@ -59,6 +69,7 @@ export const modelList: ModelList = {
       sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
       licence: "Apache-2.0",
       languages: "14 languages",
+      hears: cohereLanguages,
       wordList: false,
       liveText: false,
       measured: { wordErrors: 4.05, cpuSpeed: 18.93, gpuSpeed: 31.34 },
@@ -73,6 +84,7 @@ export const modelList: ModelList = {
       sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
       licence: "Apache-2.0",
       languages: "14 languages",
+      hears: cohereLanguages,
       wordList: false,
       liveText: false,
       measured: { wordErrors: 3.27, cpuSpeed: 5.08, gpuSpeed: 9.41 },
@@ -87,6 +99,7 @@ export const modelList: ModelList = {
       sha256: "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
       licence: "NVIDIA Open Model Licence",
       languages: "English",
+      hears: ["en"],
       wordList: true,
       liveText: true,
       measured: { wordErrors: 3.99, cpuSpeed: 13.96, gpuSpeed: 25.28 },
@@ -101,6 +114,7 @@ export const modelList: ModelList = {
       sha256: "f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa",
       licence: "CC-BY-4.0",
       languages: "English",
+      hears: ["en"],
       wordList: true,
       liveText: false,
       measured: { wordErrors: 4.11, cpuSpeed: 14.27, gpuSpeed: 27.44 },
@@ -115,6 +129,7 @@ export const modelList: ModelList = {
       sha256: "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
       licence: "CC-BY-4.0",
       languages: "25 languages",
+      hears: parakeetLanguages,
       wordList: true,
       liveText: false,
       measured: { wordErrors: 4.83, cpuSpeed: 13.66, gpuSpeed: 25.06 },
@@ -129,6 +144,7 @@ export const modelList: ModelList = {
       sha256: "f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8",
       licence: "Apache-2.0",
       languages: "30 languages",
+      hears: qwenLanguages,
       wordList: true,
       liveText: false,
       measured: { wordErrors: 4.23, cpuSpeed: 5.29, gpuSpeed: 9.71 },
@@ -143,6 +159,7 @@ export const modelList: ModelList = {
       sha256: "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7",
       licence: "Apache-2.0",
       languages: "30 languages",
+      hears: qwenLanguages,
       wordList: true,
       liveText: false,
       measured: { wordErrors: 3.23, cpuSpeed: 2.47, gpuSpeed: 4.08 },

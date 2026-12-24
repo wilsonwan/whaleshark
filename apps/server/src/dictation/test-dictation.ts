@@ -27,6 +27,7 @@ const testEntry = (id: string, name: string, content: Buffer, liveText: boolean)
   name,
   licence: "MIT",
   languages: "English",
+  hears: ["en"],
   wordList: liveText,
   liveText,
 });

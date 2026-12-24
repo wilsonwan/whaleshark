@@ -1,16 +1,13 @@
 import { begin } from "../update/current";
-import { cloudProviders, type DictationModel } from "@whaleshark/protocol";
-import {
-  dictationMessage,
-  providerNames,
-  dictationShortcut,
-  unavailableLines,
-} from "../dictation/display";
+import { cloudProviders } from "@whaleshark/protocol";
+import { dictationMessage, providerNames, unavailableLines } from "../dictation/display";
 import { busyMessage, record, type Recording, type SetupCode } from "../dictation/record";
-import { watchSpeechChoice, type SpeechTarget } from "../dictation/place";
+import type { SpeechTarget } from "../dictation/place";
 import type { Microphone } from "../dictation/microphone";
 import type { DictationSource, WordList } from "../dictation/source";
+import { localMachine } from "../machines";
 import { type SessionSource, splitId } from "../sessions";
+import { openFirstTalk } from "../shell";
 import { moveSpans, spanLimit, type Span } from "./spans";
 import type { Draft, Insertion } from "./drafts";
 import { movedSpeech, usedHere } from "../dictation";
@@ -39,7 +36,6 @@ export interface Active {
 
 export type Bar =
   | Active
-  | { kind: "downloading"; model: DictationModel; cancel: () => void; failure?: string }
   | {
       kind: "error";
       message: string;
@@ -51,7 +47,6 @@ export type Bar =
       /** Offers to choose another place for dictation. */
       choose?: boolean;
     }
-  | { kind: "missing"; message: string; download: () => void; choose: boolean }
   | {
       kind: "recording";
       since: number;
@@ -62,15 +57,11 @@ export type Bar =
       cancel: () => void;
       /** Says that another device chose to send recordings as they are. */
       moved?: string;
-    }
-  | { kind: "ready"; message: string };
+    };
 
-/** Whether the microphone, or a download for it, is in use for the draft. */
+/** Whether the microphone is in use for the draft. */
 export const micBusy = (bar: Bar | undefined) =>
-  bar?.kind === "listening" ||
-  bar?.kind === "transcribing" ||
-  bar?.kind === "recording" ||
-  bar?.kind === "downloading";
+  bar?.kind === "listening" || bar?.kind === "transcribing" || bar?.kind === "recording";
 
 /** Whether the microphone is on for the draft, and not only a recording made before. */
 export const hearsMicrophone = (
@@ -96,23 +87,6 @@ function error(draft: Draft, message: string, code?: SetupCode) {
   draft.update({ dictation: { kind: "error", message: dictationMessage(message), code } });
 }
 
-function offerDownload(
-  draft: Draft,
-  source: DictationSource,
-  model: DictationModel,
-  machine: string,
-  choose: boolean,
-) {
-  draft.update({
-    dictation: {
-      kind: "missing",
-      message: `${model.name} is not downloaded on ${machine}.`,
-      download: () => download(draft, source, model),
-      choose,
-    },
-  });
-}
-
 /** The terms of a project's word list, or none when they cannot be read. */
 export function readTerms(list: WordList): Promise<{ term: string; heardAs: string[] }[]> {
   return new Promise((resolve) => {
@@ -131,63 +105,6 @@ export function readTerms(list: WordList): Promise<{ term: string; heardAs: stri
   });
 }
 
-function download(draft: Draft, source: DictationSource, model: DictationModel) {
-  const { id } = model;
-  let failure: string | undefined;
-  let downloading = model.download.state === "downloading";
-  const stopSource = source.subscribe(() => {
-    const status = source.state();
-    if (status.status === "unavailable") {
-      unsubscribe();
-      error(draft, unavailableLines[status.reason]);
-      return;
-    }
-    const current = status.state.models.find((m) => m.id === id);
-    if (current?.download.state === "downloading") {
-      downloading = true;
-      draft.update({ dictation: { kind: "downloading", model: current, cancel, failure } });
-    } else if (current?.download.state === "ready") {
-      unsubscribe();
-      draft.update({
-        dictation: { kind: "ready", message: `Ready. Press ${dictationShortcut} to dictate.` },
-      });
-    } else if (current?.download.state === "failed") {
-      unsubscribe();
-      error(draft, current.download.message);
-    } else if (downloading) {
-      unsubscribe();
-      draft.update({ dictation: undefined });
-    }
-  });
-  const stopChoice = watchSpeechChoice(() => {
-    unsubscribe();
-    if (draft.read().dictation?.kind === "downloading") draft.update({ dictation: undefined });
-  });
-  function unsubscribe() {
-    stopSource();
-    stopChoice();
-  }
-  function cancel() {
-    void source.cancelDownload(id).then((reply) => {
-      const current = draft.read().dictation;
-      if (!reply.ok && current?.kind === "downloading" && current.cancel === cancel) {
-        failure = dictationMessage(reply.failure.message);
-        draft.update({ dictation: { ...current, failure } });
-      }
-    });
-  }
-  draft.update({ dictation: { kind: "downloading", model, cancel } });
-  if (!downloading) {
-    void source.download(id).then((reply) => {
-      const current = draft.read().dictation;
-      if (!reply.ok && current?.kind === "downloading" && current.cancel === cancel) {
-        unsubscribe();
-        error(draft, reply.failure.message);
-      }
-    });
-  }
-}
-
 /** Sound to dictate from instead of the microphone, and what to do once it became text. */
 export interface Replay {
   microphone: Microphone;
@@ -202,7 +119,7 @@ export type SpokenField = Pick<
 
 /**
  * Dictates into the draft of the session `id`, whose own connection's dictation is `home`, where
- * `target` says.
+ * `target` says. Without a speech model there it first asks for one.
  */
 export function dictate(
   draft: Draft,
@@ -232,14 +149,23 @@ export function dictate(
   const elsewhere = source !== home;
   const status = source.state();
   if (status.status === "unavailable") return error(draft, unavailableLines[status.reason]);
+  const getModel = () => {
+    draft.update({ dictation: undefined });
+    openFirstTalk({
+      kind: "dictation",
+      machine: sessions.machineId ?? localMachine,
+      target,
+      model: true,
+      voice: null,
+      start: (now) => dictate(draft, now, home, sessions, id, field, newSession, replay),
+    });
+  };
   const { models, model } = status.state;
   const chosen = models.find((m) => m.id === model);
   const provider = target.engine ?? status.state.cloud?.provider ?? "local";
   if (provider === "local") {
     if (!chosen) return error(draft, unavailableLines.unreadable);
-    if (chosen.download.state === "downloading") return download(draft, source, chosen);
-    if (chosen.download.state !== "ready")
-      return offerDownload(draft, source, chosen, machine, true);
+    if (chosen.download.state !== "ready") return getModel();
   }
   const local = chosen?.name ?? "Local model";
   const label = provider === "local" ? local : `${providerNames[provider]} (cloud)`;
@@ -394,7 +320,7 @@ export function dictate(
       if (latest.status === "unavailable") error(draft, unavailableLines[latest.reason]);
       else if (provider !== "local") error(draft, message);
       else if (!selected) error(draft, unavailableLines.unreadable);
-      else offerDownload(draft, source, selected, machine, true);
+      else getModel();
       ongoing.end();
     },
     ended: (reason, message, code, cleanUp) => {

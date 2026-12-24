@@ -12,6 +12,7 @@ import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
 import { favoritesMethods } from "./favorites.ts";
 import { readAloudEvents, readAloudMethods } from "./read-aloud.ts";
+import { speechRecommendationMethods } from "./speech-recommendation.ts";
 import { mcpMethods } from "./mcp.ts";
 import { agentVariableMethods } from "./agent-variables.ts";
 import { accessEvents, accessMethods } from "./access.ts";
@@ -246,6 +247,7 @@ export const methods = {
   ...favoritesMethods,
   ...savedSettingsMethods,
   ...readAloudMethods,
+  ...speechRecommendationMethods,
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
   ...cloneMethods,
