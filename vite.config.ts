@@ -173,6 +173,7 @@ export default defineConfig({
           include: [...testFilePatterns],
           exclude: [domTestPattern],
           setupFiles: ["apps/server/src/test-record-setup.ts"],
+          sequence: { groupOrder: 1 },
         },
       },
       {
@@ -181,6 +182,7 @@ export default defineConfig({
           include: [domTestPattern],
           environment: "jsdom",
           setupFiles: ["apps/web/src/test/dom-setup.ts"],
+          sequence: { groupOrder: 0 },
         },
       },
     ],
