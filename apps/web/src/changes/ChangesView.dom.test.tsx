@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { FileChange } from "../diff";
+import { createRepository } from "../git/mock-repository";
 import { createMockGitSource } from "../git/mock-source";
 import { createMockSource } from "../sessions/mock";
 import { showToolsTab } from "../shell/tools-tab";
@@ -321,6 +322,72 @@ test("Edits that could not be read are read again on Try again", async () => {
   await user.click(within(panel).getByRole("button", { name: "Try again" }));
   await within(panel).findByRole("region", { name: edited[0] });
   expect(files(panel)).toEqual(edited);
+});
+
+describe.each(["Not committed", "Against base branch"])("%s", (name) => {
+  const folder = (worktree: string, more: string[] = []) => ({
+    files: [
+      { path: "src/app.ts", head: "one\n", index: "one\n", worktree },
+      ...more.map((path) => ({ path, worktree: "new\n" })),
+    ],
+  });
+  async function startIn(first: string) {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [session("s1", { title: "Alpha", state: "working" })],
+      timelines: { s1: [userItem(1)] },
+    });
+    const git = createMockGitSource({ repositories: { s1: repositoryOf(folder(first)) } });
+    const { user } = renderApp({ source, git });
+    const panel = await showChanges();
+    await chooseRange(user, panel, name);
+    const lines = () => within(panel).getByRole("region", { name: "src/app.ts" }).textContent;
+    await waitFor(() => expect(lines()).toContain("first edit"));
+    const edit = (worktree: string, more?: string[]) =>
+      git.edit("s1", (repo) =>
+        Object.assign(repo, createRepository(repositoryOf(folder(worktree, more)))),
+      );
+    return { source, git, panel, lines, edit };
+  }
+
+  test("shows what the agent changed again and added once its turn ends, and the lines before until they are read", async () => {
+    const { source, git, panel, lines, edit } = await startIn("one\nfirst edit\n");
+    const messagesAsked = () => git.calls.filter(({ action }) => action === "writeMessage").length;
+    const askedBefore = messagesAsked();
+    edit("one\nsecond edit\n", ["src/added.ts"]);
+    git.setHold(["diff"]);
+    act(() => source.put({ sessions: [session("s1", { title: "Alpha", state: "idle" })] }));
+    await within(panel).findByRole("region", { name: /^src\/added\.ts/ });
+    expect(lines()).toContain("first edit");
+    await act(async () => {
+      git.setHold(false);
+      for (const call of git.pending()) call.release();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(lines()).toContain("second edit"));
+    expect(lines()).not.toContain("first edit");
+    expect(messagesAsked()).toBe(askedBefore);
+  });
+
+  test("keeps the lines when the connection drops while they are read again, and shows the new ones once it is back", async () => {
+    const { git, lines, edit } = await startIn("one\nfirst edit\n");
+    edit("one\nsecond edit\n");
+    git.setHold(["diff"]);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(git.pending()).not.toEqual([]));
+    await act(async () => git.setConnected(false));
+    expect(lines()).toContain("first edit");
+    git.setHold(false);
+    await act(async () => git.setConnected(true));
+    await waitFor(() => expect(lines()).toContain("second edit"));
+  });
+
+  test("shows what changed while the person was in another window", async () => {
+    const { lines, edit } = await startIn("one\nfirst edit\n");
+    edit("one\nsecond edit\n");
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(lines()).toContain("second edit"));
+  });
 });
 
 describe("seen files", () => {
