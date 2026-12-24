@@ -28,7 +28,7 @@ export const gradleTasks = {
     "--exclude-task",
     appTests,
   ],
-  release: ["assembleDebug", ":app:compileReleaseSources", ":app:lintVitalAnalyzeRelease"],
+  release: [":app:compileReleaseSources", ":app:lintVitalAnalyzeRelease"],
 } as const;
 export type AndroidJob = keyof typeof gradleTasks;
 
