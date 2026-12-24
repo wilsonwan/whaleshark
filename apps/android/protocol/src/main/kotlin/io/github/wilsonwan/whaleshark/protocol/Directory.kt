@@ -76,7 +76,9 @@ sealed interface EntityData {
      * when nothing is linked and when an older server sends none. [line] is null when an older
      * server sends none. [parent] is the session whose agent started this one, if any.
      * [workingSince] is when the turn started, moved on by the time it waited for answers. It is
-     * null while no turn works and when an older server sends none.
+     * null while no turn works and when an older server sends none. [background] is what the agent
+     * runs beside the conversation, with the few that ended last. It is null when there is nothing
+     * and when an older server sends none.
      */
     data class Session(
         val project: String,
@@ -107,6 +109,7 @@ sealed interface EntityData {
         val workingSince: Long? = null,
         val startedBy: String? = null,
         val schedule: String? = null,
+        val background: List<SessionBackground>? = null,
         /** Null unless a usage limit stopped the session's last turn. */
         val limitAction: LimitAction? = null,
     ) : EntityData {
@@ -463,6 +466,7 @@ internal fun readSession(data: Fields): EntityData.Session {
             data.nullable("schedule") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
             },
+        background = readBackground(data),
         limitAction =
             data.nullable("limitWait") { value, path ->
                 val action = Fields(readObject(value, path), path).string("action")

@@ -74,11 +74,12 @@ describe("the dictation methods", () => {
         "shared-projects",
         "side-chats",
         "terminal-read",
+        "devices",
         "file-names",
         "go-on",
         "project-places",
         "skills",
-        "devices",
+        "project-choices",
       ],
     });
   });

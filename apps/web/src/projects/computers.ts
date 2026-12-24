@@ -1,7 +1,9 @@
 import { useMemo } from "react";
 import {
+  failed,
   ready,
   type JoinedProject,
+  type Outcome,
   type Project,
   type SessionSource,
   type SourceMachine,
@@ -51,4 +53,23 @@ export function changeable(
       ? [{ project, source: forMachine(project.machine) }]
       : [];
   });
+}
+
+/** Makes one change to a project on each of its computers that is connected. */
+export function useChangeAll(entry: JoinedProject) {
+  const root = useSource();
+  const machines = useSourceState()?.machines;
+  return async (
+    change: (target: { project: Project; source: SessionSource }) => Promise<Outcome<void>>,
+  ): Promise<Outcome<void>> => {
+    const targets = changeable(root, machines, entry);
+    if (!targets.length) {
+      const names = entry.projects.map(
+        ({ machine }) => machines?.find(({ id }) => id === machine)?.name ?? machine,
+      );
+      return failed(`${names.join(" and ")} is not connected.`);
+    }
+    const outcomes = await Promise.all(targets.map(change));
+    return outcomes.find(({ ok }) => !ok) ?? outcomes[0]!;
+  };
 }

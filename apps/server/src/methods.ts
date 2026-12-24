@@ -1407,6 +1407,11 @@ function serverHandlers(
     "worktrees.cleanupPlan": () => cleanup.plan(),
     "worktrees.cleanUp": (params) => cleanup.cleanUp(params),
     "projects.icon": (params) => projectIcons.read(params),
+    "projects.icons": (params) => projectIcons.choices(params),
+    "projects.setChoices": async (params) => {
+      await shared.setChoices(params);
+      return {};
+    },
     "projects.setWorktreeSettings": async (params) => {
       await shared.setWorktreeSettings(params);
       return {};

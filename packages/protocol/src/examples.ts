@@ -1696,6 +1696,26 @@ const scheduleDirectory = [
     seq: 37,
     entities: [{ kind: "project", id: webId, seq: 37, data: { removed: true } }],
   },
+  {
+    epoch,
+    previous: 37,
+    seq: 38,
+    entities: [
+      {
+        kind: "project",
+        id: apiId,
+        seq: 38,
+        data: {
+          name: "api",
+          path: "/home/ada/code/api",
+          trust: "ask",
+          startAgent: { agent: "claudecode", model: "opus", thinkingLevel: "high", fast: false },
+          startMode: "ask",
+          icon: "public/logo.png",
+        },
+      },
+    ],
+  },
 ];
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
 const agentAccess = { agentSettingsAccess: "widened", agentAnswerScope: "any" };
@@ -1958,6 +1978,30 @@ const forgeRepository = {
 const projectsToTrust = {
   params: [{ project: apiId }],
   result: [{ holds: true }, { holds: false }],
+};
+const projectsSetChoices = {
+  params: [
+    {
+      project: apiId,
+      startAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: false },
+      startMode: "ask",
+      icon: "public/logo.svg",
+    },
+    { project: apiId, startAgent: null, startMode: null, icon: null },
+    { project: apiId, icon: "" },
+  ],
+  result: [{}],
+};
+const projectsIcons = {
+  params: [{ project: apiId }, { project: apiId, types: ["image/png"] }],
+  result: [
+    {
+      icons: [
+        { path: "public/logo.png", version: "5f2b9c", type: "image/png", data: "iVBORw0KGgo=" },
+      ],
+    },
+    { icons: [] },
+  ],
 };
 const projectsSetApart = { params: [{ project: apiId, apart: true }], result: [{}] };
 
@@ -6079,6 +6123,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.places", 8301, projectsPlaces.params),
     ...requests("forge.repository", 8311, forgeRepository.params),
     ...requests("projects.toTrust", 8321, projectsToTrust.params),
+    ...requests("projects.setChoices", 8322, projectsSetChoices.params),
+    ...requests("projects.icons", 8326, projectsIcons.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
@@ -6277,6 +6323,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8301, projectsPlaces.result),
     ...replies(8311, forgeRepository.result),
     ...replies(8321, projectsToTrust.result),
+    ...replies(8322, projectsSetChoices.result),
+    ...replies(8326, projectsIcons.result),
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
@@ -7336,6 +7384,8 @@ export const methodExamples: Record<
   "projects.places": projectsPlaces,
   "forge.repository": forgeRepository,
   "projects.toTrust": projectsToTrust,
+  "projects.setChoices": projectsSetChoices,
+  "projects.icons": projectsIcons,
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,

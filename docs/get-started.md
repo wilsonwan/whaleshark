@@ -148,6 +148,19 @@ all with **Add everywhere**. Choose one computer at the top to add what your oth
 counts for all computers. Whether you trust the folder is decided on each computer. When you remove a
 project, choose from which computers. The folders stay.
 
+## The page of a project
+
+Each project has a page with its sessions and **New session here**. To open it, press the name of the
+project above a session, or choose **Go to project…** in the command palette.
+
+Under **New sessions here** you choose how sessions in this project start: the agent and model, the
+permissions, whether they work in a new worktree, and whether agents may use the project's own
+settings and hooks. Its name, its icon and **Remove project…** are in the menu at the top.
+
+On several computers, the name, the icon, the agent and model, and the worktree are the same
+everywhere. Permissions and the project's own settings and hooks stay with each computer. **Add**
+brings the project to a computer that does not have it yet.
+
 ## Start a session
 
 1. **Start** opens a new session in your project. Later, press **New session** and choose a project.

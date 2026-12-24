@@ -15,11 +15,13 @@ export {
   type Copied,
   type Delivery,
   type ForgeSignInSource,
+  type IconChoice,
   type MachineSettings,
   type Model,
   type MoveResult,
   noCapabilities,
   projectName,
+  type ProjectChoices,
   type QueueEntry,
   type SessionSource,
   type MessagePicture,
@@ -47,7 +49,7 @@ export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-se
 export { moved, putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
-export { entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
+export { entryNamed, entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
 export { defaultMachine } from "./default-machine";
 export { linkIssue, rememberIssue } from "./issue-link";
 export { type LinkedItem, linkedItemIcons, useLinkedItems } from "./linked-items";

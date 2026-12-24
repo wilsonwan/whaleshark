@@ -176,7 +176,11 @@ export function Editor({
   const { list, reload } = useOfferedAgents(source, start?.agent);
   useListAgentsWhenShown(source, "schedules");
   const agents = list.status === "listed" ? list.agents : [];
-  const preset = usePreset(source, list.status === "listed" ? list.agents : null);
+  const preset = usePreset(
+    source,
+    list.status === "listed" ? list.agents : null,
+    projects.find((row) => row.id === project)?.startAgent,
+  );
   const set = !place.agent && !preset.problem && preset.agent ? preset.choice : null;
   const agent =
     place.agent ?? set?.agent ?? startingAgent(agents, pickedIn(memory).model?.agent ?? null);

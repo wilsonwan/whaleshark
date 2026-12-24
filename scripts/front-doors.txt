@@ -628,7 +628,6 @@ new-session/memory.ts <- start/GettingStarted.tsx
 new-session/memory.ts <- test/app.tsx
 new-session/memory.ts <- worktrees/SessionWorktree.tsx
 new-session/models.ts <- agent-line/AgentPicker.tsx
-new-session/models.ts <- agent-line/ModelPickers.tsx
 new-session/models.ts <- agent-line/choices.test.ts
 new-session/models.ts <- agent-line/choices.ts
 new-session/models.ts <- agents/AgentDetail.tsx

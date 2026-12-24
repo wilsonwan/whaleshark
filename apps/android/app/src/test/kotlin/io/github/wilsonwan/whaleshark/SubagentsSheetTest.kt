@@ -42,12 +42,17 @@ class SubagentsSheetTest : ConversationFixture() {
         compose.waitForIdle()
     }
 
+    private fun openMenuList() {
+        compose.onNodeWithContentDescription("Menu").performClick()
+        press("menu-subagents")
+    }
+
     @Test
     fun aLineOpensOneSubagentWithItsReport() = runTest {
         open(2, { if (it == 1) row(1) else subagent(2, done) })
         settle()
         tag("subagents").assertContentDescriptionEquals("Subagent: Check the build")
-        tag("show-subagents").assertDoesNotExist()
+        tag("show-background").assertDoesNotExist()
         press("subagents")
         compose.onAllNodesWithText("Check the build").assertCountEquals(2)
         text("Done 0s").assertExists()
@@ -74,10 +79,10 @@ class SubagentsSheetTest : ConversationFixture() {
     }
 
     @Test
-    fun aRunningOneIsFoundFromTheTopAndStops() = runTest {
+    fun aRunningOneIsFoundFromTheMenuAndStops() = runTest {
         val machine = open(1, { subagent(1, running) }) { capabilities("stopSubagent") }
         settle()
-        press("show-subagents")
+        openMenuList()
         press("stop-i1")
         text("Check the build stops where it is. What it has already changed stays.").assertExists()
         press("cancel-stop")
@@ -89,7 +94,7 @@ class SubagentsSheetTest : ConversationFixture() {
         tag("stop-i1").assertDoesNotExist()
         tag("subagent-i1")
             .assert(hasAnyDescendant(hasText("Stopped", true)) or hasText("Stopped", true))
-        tag("show-subagents").assertDoesNotExist()
+        tag("show-background").assertDoesNotExist()
     }
 
     @Test
@@ -97,7 +102,7 @@ class SubagentsSheetTest : ConversationFixture() {
         val machine = open(1, { subagent(1, running) }) { capabilities("stopSubagent") }
         machine.failNext("sessions.stopSubagent", "timed_out", "The agent did not confirm")
         settle()
-        press("show-subagents")
+        openMenuList()
         press("stop-i1")
         press("confirm-stop")
         settle()
@@ -109,7 +114,7 @@ class SubagentsSheetTest : ConversationFixture() {
     fun anAgentThatCannotStopOneOffersNoStop() = runTest {
         open(1, { subagent(1, running) })
         settle()
-        press("show-subagents")
+        openMenuList()
         tag("subagent-i1").assertExists()
         tag("stop-i1").assertDoesNotExist()
     }
@@ -129,9 +134,9 @@ class SubagentsSheetTest : ConversationFixture() {
                 change(child("c", "working", "Tides"))
             }
         settle()
-        text("1 subagent running").assertExists()
+        text("1 running").assertExists()
         tag("subagents").assertContentDescriptionEquals("Subagent: Tides, Running")
-        press("show-subagents")
+        openMenuList()
         tag("subagent-i1").assertDoesNotExist()
         press("stop-c")
         press("confirm-stop")
@@ -188,8 +193,7 @@ class SubagentsSheetTest : ConversationFixture() {
     fun lookingFurtherBackFindsTheOlderOnes() = runTest {
         open(900, { if (it in setOf(3, 890)) subagent(it, done) else row(it) })
         settle()
-        compose.onNodeWithContentDescription("Menu").performClick()
-        press("menu-subagents")
+        openMenuList()
         tag("subagent-i3").assertDoesNotExist()
         repeat(4) {
             if (compose.onAllNodesWithTag("look-back").fetchSemanticsNodes().isNotEmpty()) {

@@ -7,6 +7,7 @@ import { showView } from "../history/history";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import type { MachinesStore } from "../machines/store";
 import { newMachine, newSessionKey, selectTarget } from "../new-session/memory";
+import { showProject } from "../projects";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
   joinProjects,
@@ -23,10 +24,17 @@ import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import type { Mode } from "../theme";
 import type { AutomationName } from "./automations";
 
-export type Step = "new-session" | "appearance" | "automation" | "connection" | "snooze";
+export type Step =
+  | "new-session"
+  | "project"
+  | "appearance"
+  | "automation"
+  | "connection"
+  | "snooze";
 
 export const stepTitles: Record<Step, string> = {
   "new-session": "New session in…",
+  project: "Go to project…",
   appearance: "Colour mode…",
   automation: "Open automation…",
   connection: "Go to connection…",
@@ -35,6 +43,7 @@ export const stepTitles: Record<Step, string> = {
 
 const stepWords: Record<Step, readonly string[]> = {
   "new-session": ["start", "create", "project", "chat", "task"],
+  project: ["page", "go", "show"],
   appearance: ["theme", "color", "dark", "light", "system", "appearance"],
   automation: ["schedule", "find", "show"],
   connection: ["machine", "computer", "server", "switch", "filter"],
@@ -108,6 +117,21 @@ export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
     {
       value: "Projects",
       choices: isAlone ? choices.map((choice) => ({ ...choice, detail: undefined })) : choices,
+    },
+  ];
+}
+
+/** The projects, each to open its page. */
+export function projectPageGroups(state: SourceState | undefined): ChoiceGroup[] {
+  return [
+    {
+      value: "Projects",
+      choices: joinProjects(state?.projects ?? []).map((entry) => ({
+        key: `project-page:${entry.id}`,
+        title: entry.name,
+        icon: <ProjectIcon project={entry.projects[0]!.id} name={entry.name} />,
+        run: () => showProject(entry.id),
+      })),
     },
   ];
 }

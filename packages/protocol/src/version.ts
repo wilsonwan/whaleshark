@@ -14,6 +14,7 @@ import { devicesFeature } from "./devices.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
+import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature } from "./project-places.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
 import { sideChatsFeature } from "./side-chats.ts";
@@ -77,12 +78,13 @@ export const supportedFeatures: readonly string[] = [
   sideChatsFeature,
   queueEditsFeature,
   queueActionsFeature,
+  devicesFeature,
   fileNamesFeature,
   messageKeysFeature,
   goOnFeature,
   projectPlacesFeature,
   skillsFeature,
-  devicesFeature,
+  projectChoicesFeature,
 ];
 
 /**
@@ -160,6 +162,8 @@ export const androidAppName = "whaleshark-android";
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
  * for a folder that holds something an agent reads by itself.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
+ * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
+ * icon, with `projects.setChoices` and `projects.icons`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -211,11 +215,12 @@ export const serverFeatures: readonly string[] = [
   sharedProjectsFeature,
   sideChatsFeature,
   terminalReadFeature,
+  devicesFeature,
   fileNamesFeature,
   goOnFeature,
   projectPlacesFeature,
   skillsFeature,
-  devicesFeature,
+  projectChoicesFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */
