@@ -6,7 +6,7 @@ import { root, useSessionServers } from "./test-session-server.ts";
 import { sha } from "./pull-request-test-support.ts";
 import { failedRun, failedStatus, state } from "./watch-test-support.ts";
 import { eligible, observe, type Reading, type Watch, type Comment } from "./watch-state.ts";
-import { nextCheck, offset, pause } from "./watches.ts";
+import { nextCheck, offset, pause, pauseNotice } from "./watches.ts";
 import { MethodError } from "./method-error.ts";
 import { RateLimit } from "./forge-run.ts";
 import { message } from "./watch-message.ts";
@@ -88,6 +88,14 @@ test("pauses use the rate deadline, sign-in interval or capped exponential delay
       until: (reset ? Math.min(reset, 3600000) : 60000) + 13000,
     });
   }
+});
+test("the notice of a pause says why in plain words, and when the next try is", () => {
+  const until = new Date(2026, 5, 1, 16, 5).getTime();
+  expect(pauseNotice(7, { reason: "unavailable", until })).toBe(
+    "Paused watching #7: GitHub could not be read. Next try at 16:05.",
+  );
+  expect(pauseNotice(7, { reason: "rate-limited", until })).toContain("rate limit is used up");
+  expect(pauseNotice(7, { reason: "signed-out", until })).toContain("GitHub is not signed in");
 });
 test("a failure is kept once per id and head including dropped events, and overflow is refused", () => {
   const w = empty();

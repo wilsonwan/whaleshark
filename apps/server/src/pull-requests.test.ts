@@ -578,6 +578,15 @@ test("a push bypasses the interval and refresh failure keeps the stored link", a
     code: "forge_failed",
     message: "The forge could not complete this action.",
   });
+  gh.answer({
+    code: 1,
+    stderr: 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host',
+  });
+  await expect(refresh(true)).rejects.toMatchObject({
+    code: "forge_failed",
+    message:
+      "The computer with the server cannot reach GitHub: no such host. Check its internet connection, then try again.",
+  });
   expect((await get()).pullRequest).toEqual(pullRequest);
   expect(directory.seq).toBe(before);
 });
