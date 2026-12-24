@@ -28,8 +28,8 @@ import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
-import io.github.wilsonwan.whaleshark.sessions.TimelineStore
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -243,7 +243,7 @@ private fun ConversationBody(
                 if (summary?.kind == "secret" && request != null)
                     key(request) { SecretSheet(request, state, name, row.project, machine) }
                 val store = sessions.timeline.collectAsState().value
-                val waiting = openRequests(store?.takeIf { it.session == id })
+                val waiting = openRequests(store?.takeIf { it.session == id }?.snapshot)
                 val answered = controls.files.asking
                 val files =
                     if (connection == null || summary == null && answered == null) emptyList()
@@ -512,12 +512,12 @@ private val TimelineSnapshot.subagents
 
 /** The requests of the conversation that wait for an answer. */
 @Composable
-private fun openRequests(store: TimelineStore?): List<TimelineItem> {
-    val open =
-        remember(store) {
-            store?.snapshot?.map { it.openRequests }?.distinctUntilChanged() ?: flowOf(emptyList())
-        }
-    return open.collectAsState(store?.snapshot?.value?.openRequests.orEmpty()).value
+internal fun openRequests(snapshot: StateFlow<TimelineSnapshot>?): List<TimelineItem> {
+    val open = remember(snapshot) { mutableStateOf(snapshot?.value?.openRequests.orEmpty()) }
+    LaunchedEffect(snapshot) {
+        snapshot?.map { it.openRequests }?.distinctUntilChanged()?.collect { open.value = it }
+    }
+    return open.value
 }
 
 private val TimelineSnapshot.openRequests
