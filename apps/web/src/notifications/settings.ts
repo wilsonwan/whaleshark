@@ -6,7 +6,7 @@ import {
   watchSavedSettings,
   writeSavedSetting,
 } from "../saved-settings/store";
-import type { DesktopNotifications } from "./desktop";
+import type { DesktopNotifications } from "../desktop";
 import type { Kind, Setting } from "./display";
 
 const everyKindOff: Record<Kind, Setting> = {

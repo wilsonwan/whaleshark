@@ -1,3 +1,19 @@
+/** How a notice can be answered. The shell leaves out what the system cannot show. */
+export interface Answerable {
+  /** Names this notice in the answer. */
+  token: string;
+  buttons: readonly string[];
+  /** The words in the field for a written answer, where the notice takes one. */
+  reply?: string;
+}
+
+/** An answer given in a notice: the place of a button, or a written answer. */
+export interface Given {
+  token: string;
+  button?: number;
+  reply?: string;
+}
+
 export interface DesktopNotifications {
   supported(): Promise<boolean>;
   focused(): Promise<boolean>;
@@ -9,10 +25,19 @@ export interface DesktopNotifications {
     body: string;
     silent: boolean;
     urgency: "normal" | "low";
+    answer?: Answerable;
   }): Promise<void>;
   close(key: string): void;
   setBadge(count: number): Promise<boolean>;
   onClick(listener: (key: string) => void): () => void;
+  onAnswer?(listener: (given: Given) => void): () => void;
+}
+
+function readGiven(value: unknown): Given | undefined {
+  const { token, button, reply } = (value ?? {}) as Record<string, unknown>;
+  if (typeof token !== "string") return;
+  if (typeof reply === "string") return { token, reply };
+  if (typeof button === "number") return { token, button };
 }
 
 export function readNotifications(value: unknown): DesktopNotifications | undefined {
@@ -70,5 +95,14 @@ export function readNotifications(value: unknown): DesktopNotifications | undefi
           if (typeof key === "string") listener(key);
         }),
       ),
+    ...(typeof raw.onAnswer === "function" && {
+      onAnswer: (listener: (given: Given) => void) =>
+        subscribe(() =>
+          raw.onAnswer!((value) => {
+            const given = readGiven(value);
+            if (given) listener(given);
+          }),
+        ),
+    }),
   };
 }

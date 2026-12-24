@@ -177,6 +177,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     close: (key: unknown) => ipcRenderer.send(notificationChannels.close, key),
     setBadge: (count: unknown) => ipcRenderer.invoke(notificationChannels.setBadge, count),
     onClick: (listener: unknown) => listen(notificationChannels.click, listener),
+    onAnswer: (listener: unknown) => listen(notificationChannels.answer, listener),
   },
   pages: {
     open: (key: unknown) => ipcRenderer.send(pageChannels.open, key),

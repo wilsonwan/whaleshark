@@ -16,6 +16,7 @@ export {
   type PhonesDoor,
   usePhonesDoor,
 } from "./linux-phones";
+export { type DesktopNotifications, type Given } from "./notifications";
 export {
   type DesktopServer,
   localMachine,

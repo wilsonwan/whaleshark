@@ -471,6 +471,7 @@ async function openWindow() {
     },
     badge: (count) => !smoke && app.setBadgeCount(count),
     linux: platform.name === "linux",
+    locked: () => powerMonitor.getSystemIdleState(1) === "locked",
     localServer,
     icon: linuxIcon,
     log,

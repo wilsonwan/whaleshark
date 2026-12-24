@@ -1,7 +1,7 @@
 import { hiddenKeyExamples } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { approvalChoices, type Request, type RequestDetails } from "../requests";
-import { askedBy, endedWith, readAsked } from "./asked";
+import { askedBy, endedWith, readRequest } from "./asked";
 import { lines } from "./display";
 import type { Session } from "../sessions";
 
@@ -81,8 +81,8 @@ test("only the line of an answer tells how a turn ended", () => {
 test("a request that cannot be read in time gives nothing", async () => {
   vi.useFakeTimers();
   try {
-    const read = (requestDetails: Parameters<typeof readAsked>[0]["requestDetails"]) =>
-      readAsked({ requestDetails }, "s", "r", 100);
+    const read = (requestDetails: Parameters<typeof readRequest>[0]["requestDetails"]) =>
+      readRequest({ requestDetails }, "s", "r", 100);
     const late = read(() => new Promise(() => {}));
     await vi.advanceTimersByTimeAsync(100);
     expect(await late).toBeUndefined();

@@ -57,18 +57,18 @@ export function endedWith(session: Session, words: string): Asked | undefined {
 }
 
 /** Gives nothing when the request cannot be read within `limitMs`. */
-export async function readAsked(
+export async function readRequest(
   source: Pick<SessionSource, "requestDetails">,
   session: string,
   request: string,
   limitMs: number,
-): Promise<Asked | undefined> {
+): Promise<Request | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => resolve(undefined), limitMs);
   });
   const read = source.requestDetails(session, request).then(
-    (outcome) => (outcome.ok ? askedBy(outcome.value) : undefined),
+    (outcome) => (outcome.ok ? outcome.value : undefined),
     () => undefined,
   );
   try {
