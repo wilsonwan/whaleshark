@@ -24,7 +24,7 @@ function fakeContents() {
 test("the page opens empty windows without a frame, and links still go to the browser", () => {
   const app = fakeContents();
   const openExternal = vi.fn(async () => {});
-  allowOwnWindows(app.contents, openExternal, "icon.png");
+  allowOwnWindows(app.contents, openExternal, { icon: "icon.png" });
   expect(app.open("about:blank")).toMatchObject({
     action: "allow",
     overrideBrowserWindowOptions: { frame: false, icon: "icon.png" },

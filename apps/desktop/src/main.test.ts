@@ -56,6 +56,8 @@ const maximize = vi.fn();
 const loadFile = vi.fn<(file: string) => void>();
 const setPermissionCheckHandler = vi.fn<Session["setPermissionCheckHandler"]>();
 const reload = vi.fn();
+const focus = vi.fn();
+const getAllWindows = vi.fn();
 const contents = Object.assign(new EventEmitter(), {
   reload,
   session: { setPermissionCheckHandler, setPermissionRequestHandler: vi.fn() },
@@ -66,6 +68,7 @@ const contents = Object.assign(new EventEmitter(), {
 vi.mock("electron", () => ({
   app,
   BrowserWindow: class {
+    static getAllWindows = getAllWindows;
     constructor(options: BrowserWindowConstructorOptions) {
       openWindow(options);
     }
@@ -76,6 +79,8 @@ vi.mock("electron", () => ({
     isMaximized = () => true;
     isFullScreen = () => false;
     isMinimized = () => false;
+    isVisible = () => true;
+    focus = focus;
     maximize = maximize;
     webContents = contents;
     loadFile = loadFile;
@@ -219,6 +224,19 @@ test("the window opens again where it was closed", async () => {
     expect.objectContaining({ x: 30, y: 40, width: 900, height: 700 }),
   );
   expect(maximize).toHaveBeenCalledOnce();
+});
+
+test("starting the app again shows its own window, also when another comes first", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  await startPackaged();
+  const other = { isMinimized: () => false, isVisible: () => true, show: vi.fn(), focus: vi.fn() };
+  getAllWindows.mockReturnValue([other]);
+  app.emit("second-instance", {}, []);
+  expect(focus).toHaveBeenCalledOnce();
+  expect(other.focus).not.toHaveBeenCalled();
+  windowEvents.emit("closed");
+  app.emit("second-instance", {}, []);
+  expect(focus).toHaveBeenCalledOnce();
 });
 
 test("no key of the packaged app closes or reloads its window", async () => {
