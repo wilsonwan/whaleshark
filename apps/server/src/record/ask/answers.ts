@@ -1,3 +1,4 @@
+import { took } from "@whaleshark/protocol";
 import { genAi } from "../genai.ts";
 import type { Check } from "./check.ts";
 import {
@@ -10,7 +11,7 @@ import {
   type Subject,
 } from "./groups.ts";
 import { lengthOf, type RecordedSpan, type Recording } from "./recording.ts";
-import { moment, spanWord, subjectWord, table, times, took } from "./words.ts";
+import { moment, spanWord, subjectWord, table, times } from "./words.ts";
 
 /** Changes when a field that a script may read goes away or changes its meaning. */
 export const jsonFormat = 1;

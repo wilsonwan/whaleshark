@@ -5,6 +5,7 @@ import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
+import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 
@@ -44,6 +45,7 @@ export const supportedFeatures: readonly string[] = [
   hubFeature,
   hubMcpFeature,
   recordFeature,
+  diagnosticsFeature,
 ];
 
 /**
@@ -90,6 +92,7 @@ export const androidAppName = "whaleshark-android";
  * programs that listen on `::1` only.
  * `record`: it takes what an app measured with `record.add`, and gives its record with
  * `record.export`.
+ * `diagnostics`: it says what was slow or failed with `record.report`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -124,6 +127,7 @@ export const serverFeatures: readonly string[] = [
   imageReadFeature,
   sessionPortsFeature,
   recordFeature,
+  diagnosticsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

@@ -57,6 +57,7 @@ describe("the dictation methods", () => {
         "image-read",
         "session-ports",
         "record",
+        "diagnostics",
       ],
     });
   });

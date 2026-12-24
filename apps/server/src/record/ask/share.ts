@@ -84,18 +84,38 @@ export function shareText(recording: Recording, range: Range): string {
 
 const isNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-const workId = (value: unknown) => (isNumber(value) ? String(value) : undefined);
+
+/** The numbers of the ids in a file. The next part of it counts from 1 again, so it goes on after them. */
+class SharedIds {
+  #before = 0;
+  #highest = 0;
+  nextPart() {
+    this.#before = this.#highest;
+  }
+  #of(number: number): number {
+    const own = this.#before + number;
+    this.#highest = Math.max(this.#highest, own);
+    return own;
+  }
+  work(value: unknown): string | undefined {
+    return isNumber(value) ? String(this.#of(value)) : undefined;
+  }
+  named(value: unknown): string | undefined {
+    const [, kind, number] = /^(session|project)-([1-9]\d{0,8})$/.exec(String(value)) ?? [];
+    return kind && `${kind}-${this.#of(Number(number))}`;
+  }
+}
+
 const timeIn = (value: unknown) => {
   const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
   return Number.isNaN(time) ? undefined : time;
 };
 
-function readAttributes(line: Readonly<Record<string, unknown>>): Attributes {
+function readAttributes(line: Readonly<Record<string, unknown>>, ids: SharedIds): Attributes {
   const checked = checkAttributes(line, (name) => name) as Record<string, unknown>;
   for (const name of Object.keys(numbered)) {
-    const value = line[name];
-    if (typeof value === "string" && /^(?:session|project)-[1-9]\d{0,8}$/.test(value))
-      checked[name] = value;
+    const id = ids.named(line[name]);
+    if (id) checked[name] = id;
   }
   return checked as Attributes;
 }
@@ -103,9 +123,15 @@ function readAttributes(line: Readonly<Record<string, unknown>>): Attributes {
 const versionIn = (line: Readonly<Record<string, unknown>>) =>
   (checkAttributes({ "service.version": line.version }, String) as Attributes)["service.version"];
 
-/** Reads a file that `shareText` made. Undefined when it is none. */
+const isHeader = (line: Readonly<Record<string, unknown>> | undefined) =>
+  line?.whaleshark === "record" && line.format === format;
+
+/**
+ * Reads a file that `shareText` made, or several of them one after the other, such as those of
+ * several computers. Undefined when it is none.
+ */
 export function readShared(text: string): Recording | undefined {
-  const [first, ...rest] = text.split("\n").flatMap((line) => {
+  const lines = text.split("\n").flatMap((line) => {
     try {
       const value: unknown = JSON.parse(line);
       return typeof value === "object" && value !== null ? [value as Record<string, unknown>] : [];
@@ -113,13 +139,20 @@ export function readShared(text: string): Recording | undefined {
       return [];
     }
   });
-  if (first?.whaleshark !== "record" || first.format !== format) return undefined;
+  if (!isHeader(lines[0])) return undefined;
+  const ids = new SharedIds();
+  const begins: number[] = [];
   const spans: RecordedSpan[] = [];
   const events: RecordedEvent[] = [];
   let skipped = 0;
-  for (const line of rest) {
+  for (const line of lines) {
+    if (isHeader(line)) {
+      ids.nextPart();
+      begins.push(timeIn(line.from) ?? Number.NEGATIVE_INFINITY);
+      continue;
+    }
     const version = versionIn(line);
-    const id = workId(line.work);
+    const id = ids.work(line.work);
     const start = timeIn(line.start);
     const at = timeIn(line.at);
     if (id && start !== undefined && Object.hasOwn(operations, String(line.what))) {
@@ -127,25 +160,27 @@ export function readShared(text: string): Recording | undefined {
       spans.push({
         id,
         trace: id,
-        parent: workId(line.in),
+        parent: ids.work(line.in),
         operation: line.what as OperationName,
         start,
         end,
         seen: timeIn(line.seen) ?? end ?? start,
         slept: typeof line.slept === "number" ? line.slept * 1000 : 0,
-        attributes: readAttributes(line),
+        attributes: readAttributes(line, ids),
         version,
       });
     } else if (at !== undefined && (eventNames as readonly unknown[]).includes(line.event)) {
       events.push({
         name: line.event as EventName,
         time: at,
-        span: workId(line.of),
-        attributes: readAttributes(line),
+        span: ids.work(line.of),
+        attributes: readAttributes(line, ids),
         version,
       });
     } else skipped++;
   }
   dropLoops(spans);
-  return { spans, events, from: timeIn(first.from), skipped };
+  const latest = Math.max(...begins);
+  const begun = Number.isFinite(latest) ? latest : undefined;
+  return { spans, events, from: begun, skipped };
 }

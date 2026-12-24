@@ -6,6 +6,7 @@ import { Switch } from "../ui/Switch";
 import { useSelectAction } from "../ui/useSelectAction";
 import { OnlyHere } from "./OnlyHere";
 import { SettingsRow } from "./SettingsGroup";
+import type { Own } from "./scope";
 import { useDraft, useSetting, type Setting, type SettingState } from "./setting";
 
 interface Names {
@@ -52,8 +53,12 @@ export function SettingRow<Value>({
   );
 }
 
-export function SwitchSetting({ setting, ...names }: Names & { setting: Setting<boolean> }) {
-  const state = useSetting(setting);
+export function SwitchSetting({
+  setting,
+  own,
+  ...names
+}: Names & { setting: Setting<boolean>; own?: Own }) {
+  const state = useSetting(setting, own);
   return (
     <SettingRow
       {...names}

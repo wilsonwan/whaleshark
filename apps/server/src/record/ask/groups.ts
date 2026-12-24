@@ -92,6 +92,8 @@ export interface Failure {
   error: string;
   version: string | null;
   count: number;
+  /** When it first failed so. */
+  first: number;
   /** The last one. `id` is a span of the record, when it has one. */
   example: { id: string | null; session: string | null; time: number };
 }
@@ -129,8 +131,17 @@ export function failures({ spans, events }: Recording, range: Range): Failure[] 
     const failure = found.get(key);
     if (failure) {
       failure.count++;
+      failure.first = Math.min(failure.first, example.time);
       if (example.time >= failure.example.time) failure.example = example;
-    } else found.set(key, { subject, error, version: version ?? null, count: 1, example });
+    } else
+      found.set(key, {
+        subject,
+        error,
+        version: version ?? null,
+        count: 1,
+        first: example.time,
+        example,
+      });
   };
   const parts = new Set(
     spans.flatMap(({ parent, attributes }) => {

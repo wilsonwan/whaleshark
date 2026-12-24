@@ -1,3 +1,4 @@
+import { took } from "@whaleshark/protocol";
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -20,7 +21,7 @@ import { Record as Recorder } from "../record.ts";
 import { answer, help, settleMs } from "./command.ts";
 import { Lengths } from "./lengths.ts";
 import { readRecording } from "./recording.ts";
-import { took } from "./words.ts";
+import { readShared } from "./share.ts";
 
 const uid = process.getuid!();
 const session = "0b8e7f0a-6f3c-4c39-9d0e-3f1f6a1f5a11";
@@ -380,6 +381,34 @@ test("a file to pass on holds no id, and answers the same questions", async () =
     JSON.parse(answer(["summary", "--json", "--file", file], now).out!).failures,
   ).toMatchObject([{ operation: "execute_tool", error: "tool_failed" }]);
   expect(answer(["show", "1", "--file", file], now).code).toBe(0);
+});
+
+test("a file with the records of several computers keeps their sessions apart", () => {
+  const one = (session: number, tool: string) => {
+    const start = iso(now - 60_000);
+    const end = iso(now - 30_000);
+    const lines = [
+      { whaleshark: "record", format: 1, from: iso(now - 3_600_000) },
+      {
+        work: 1,
+        what: "invoke_agent",
+        start,
+        end,
+        [genAi.conversation]: `session-${session}`,
+      },
+      { work: 2, in: 1, what: "execute_tool", start, end, [genAi.tool]: tool },
+    ];
+    return lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+  };
+  const { spans, from, skipped } = readShared(one(1, "read") + one(1, "shell") + one(3, "edit"))!;
+  expect(skipped).toBe(0);
+  expect(from).toBe(now - 3_600_000);
+  const turns = spans.filter(({ operation }) => operation === "invoke_agent");
+  expect(new Set(turns.map(({ attributes }) => attributes[genAi.conversation])).size).toBe(3);
+  expect(new Set(spans.map(({ id }) => id)).size).toBe(6);
+  expect(
+    turns.map(({ id }) => spans.find(({ parent }) => parent === id)!.attributes[genAi.tool]),
+  ).toEqual(["read", "shell", "edit"]);
 });
 
 test("a file whose work is part of itself is read to its end", () => {

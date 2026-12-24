@@ -1,7 +1,8 @@
-export { defaultPermissionMode, newSessionAgent } from "./machine-settings";
+export { defaultPermissionMode, keepRecord, newSessionAgent } from "./machine-settings";
 export { SharedOrOnlyHere } from "./OnlyHere";
-export { chooseScope } from "./scope";
+export { chooseScope, type SettingsTarget, useEveryTarget } from "./scope";
 export { SameEverywhereSetting } from "./SameEverywhereSetting";
+export { SwitchSetting } from "./SettingRows";
 export { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
-export { type Setting, useSetting } from "./setting";
+export { listNames, type Setting, useSetting } from "./setting";
 export { PixelSetting, ZoomSetting } from "./SizeSettings";

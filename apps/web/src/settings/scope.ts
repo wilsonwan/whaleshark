@@ -69,13 +69,13 @@ export interface SettingsTarget {
   settings: MachineSettings | null;
 }
 
-/** The servers a setting applies to. With `own`, only the one the page's source belongs to. */
-export function useTargets(own: boolean): SettingsTarget[] {
+/** Every server there is a connection to. */
+export function useEveryTarget(): SettingsTarget[] {
   const source = useSource();
   const connection = useConnection();
   const state = useSourceState();
   const name = useMachineName();
-  const { machines, chosen, all } = useScope();
+  const { machines } = useScope();
   const { forMachine } = source;
   if (!forMachine || machines.length === 0)
     return [
@@ -87,14 +87,24 @@ export function useTargets(own: boolean): SettingsTarget[] {
         settings: state?.settings ?? null,
       },
     ];
-  const only = own ? source.machineId : (chosen ?? machines[0]!.id);
-  return machines
-    .filter((row) => (all && !own) || row.id === only)
-    .map((row) => ({
-      machine: row.id,
-      name: inSentence(row.name),
-      source: forMachine(row.id),
-      connection: row.connection,
-      settings: row.settings,
-    }));
+  return machines.map((row) => ({
+    machine: row.id,
+    name: inSentence(row.name),
+    source: forMachine(row.id),
+    connection: row.connection,
+    settings: row.settings,
+  }));
+}
+
+/** Whose value it is: true for the server of the page's source, or a connection. */
+export type Own = boolean | string;
+
+/** The servers a setting applies to. With `own`, only that one. */
+export function useTargets(own: Own): SettingsTarget[] {
+  const source = useSource();
+  const { machines, chosen, all } = useScope();
+  const targets = useEveryTarget();
+  if (machines.length === 0 || (all && !own)) return targets;
+  const only = typeof own === "string" ? own : own ? source.machineId : (chosen ?? machines[0]!.id);
+  return targets.filter(({ machine }) => machine === only);
 }

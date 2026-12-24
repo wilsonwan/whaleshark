@@ -1,7 +1,6 @@
 import {
   continueAfterLimit,
   keepAwake,
-  keepRecord,
   promptSuggestions,
   snoozeUntilLimit,
 } from "./machine-settings";
@@ -39,13 +38,6 @@ export function SessionsPage() {
           setting={keepAwake}
           name="Keep awake while an agent works"
           description="Closing the lid or a low battery still puts the computer to sleep"
-        />
-      </SettingsGroup>
-      <SettingsGroup title="Looking into problems">
-        <SwitchSetting
-          setting={keepRecord}
-          name="Keep a record of what happened"
-          description="Times, counts and errors of the last days, kept only on that computer. No messages, names or code. Turning it off deletes it"
         />
       </SettingsGroup>
     </SettingsPageBody>

@@ -23,6 +23,12 @@
   --usage-cache-read: light-dark(#1f8a5b, #5fcf9a);
   --usage-cache-write: light-dark(#b9770a, #ecb44e);
 
+  --time-agent: light-dark(#1d5bd6, #4f8ff5);
+  --time-tests: light-dark(#c2410c, #d4552a);
+  --time-tools: light-dark(#2aa58c, #25a78d);
+  --time-first: light-dark(#e3aa1c, #dcab3a);
+  --time-person: light-dark(#9aa3b2, #5f6a7c);
+
   --chart-1: light-dark(#1d5bd6, #5b9bff);
   --chart-2: light-dark(#94601d, #d58856);
   --chart-3: light-dark(#289581, #7aeed3);

@@ -80,6 +80,7 @@ describe("settings window", () => {
       "Sessions",
       "MCP servers",
       "Agent tools",
+      "Diagnostics",
       "About",
     ]);
     for (const button of buttons)
@@ -95,6 +96,17 @@ describe("settings window", () => {
     await user.click(within(again).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
+
+  test.each(["slow", "log", "errors", "telemetry", "performance"])(
+    "searching for %s finds Diagnostics",
+    async (query) => {
+      const { user } = renderApp();
+      act(() => openSettings("general"));
+      const pages = await screen.findByRole("navigation", { name: "Settings pages" });
+      await user.type(within(pages).getByRole("searchbox", { name: "Search settings" }), query);
+      expect(pageButton("Diagnostics")).toBeTruthy();
+    },
+  );
 
   test("searching filters the pages, Enter opens the first match on its row, and Escape clears the search", async () => {
     const { user } = renderApp();

@@ -1,14 +1,9 @@
+import { took } from "@whaleshark/protocol";
 import { genAi } from "../genai.ts";
 import { subjectOf, type Subject } from "./groups.ts";
-import { lengthOf, type RecordedSpan, type Recording } from "./recording.ts";
-import { agentWord, moment, spanWord, took, toolWord } from "./words.ts";
-
-/** A part of the time of a turn. The parts add up to the whole. */
-export interface Part {
-  what: "waited_for_person" | "until_first_output" | "tool" | "agent" | "slept";
-  words: string;
-  ms: number;
-}
+import { partsOf, segmentsOf, type Part } from "./parts.ts";
+import { lengthOf, sleepOf, type RecordedSpan, type Recording } from "./recording.ts";
+import { agentWord, moment, spanWord } from "./words.ts";
 
 export interface Node {
   span: RecordedSpan;
@@ -50,14 +45,16 @@ export function story(recording: Recording, id: string, now: number): Found {
     const turn = name === "turn_usage" && span ? byId.get(span) : undefined;
     if (turn) turn.attributes = { ...turn.attributes, ...attributes };
   }
+  const gaps = sleepOf(recording.events);
   const node = (span: RecordedSpan, listed?: ReadonlySet<string>): Node => {
-    const children = (childrenOf.get(span.id) ?? [])
+    const all = childrenOf.get(span.id) ?? [];
+    const children = all
       .filter((child) => !isTurn(child) || !listed?.has(child.id))
       .map((child) => node(child, listed));
     return {
       span,
       ms: lengthOf(span) ?? Math.max(0, now - span.start - span.slept),
-      parts: isTurn(span) ? partsOf(span, children, now) : undefined,
+      parts: isTurn(span) ? partsOf(segmentsOf(span, all, gaps, now)) : undefined,
       children,
     };
   };
@@ -109,53 +106,6 @@ export function story(recording: Recording, id: string, now: number): Found {
       return { kind: "work", id: tops[0]!.id, nodes: tops.map((top) => node(top)) };
   }
   return { kind: "none" };
-}
-
-/** Gives each moment of a turn to one thing: a person first, then a tool, then the agent. */
-function partsOf(turn: RecordedSpan, children: readonly Node[], now: number): Part[] {
-  const end = turn.end ?? now;
-  const during = children.flatMap(({ span }) => {
-    const from = Math.max(turn.start, span.start);
-    const to = Math.min(end, span.end ?? end);
-    return to > from ? [{ span, from, to }] : [];
-  });
-  const waits = during.filter(({ span }) => span.operation === "wait_for_person");
-  const tools = during.filter(({ span }) => span.operation === "execute_tool");
-  const borders = [
-    ...new Set([turn.start, end, ...during.flatMap(({ from, to }) => [from, to])]),
-  ].sort((a, b) => a - b);
-  const parts = new Map<string, Part>();
-  const add = (what: Part["what"], words: string, ms: number) => {
-    if (ms <= 0) return;
-    const part = parts.get(words);
-    if (part) part.ms += ms;
-    else parts.set(words, { what, words, ms });
-  };
-  const first = turn.attributes["whaleshark.turn.first_output"];
-  let beforeFirst = first === undefined ? 0 : first * 1000;
-  for (const [index, from] of borders.slice(0, -1).entries()) {
-    const to = borders[index + 1]!;
-    const covers = (one: { from: number; to: number }) => one.from <= from && one.to >= to;
-    if (waits.some(covers)) {
-      add("waited_for_person", "waited for you", to - from);
-      continue;
-    }
-    const tool = tools.find(covers);
-    const silent = tool ? 0 : Math.min(beforeFirst, to - from);
-    beforeFirst -= to - from;
-    beforeFirst = Math.max(0, beforeFirst);
-    add("until_first_output", "until the first word", silent);
-    if (tool) add("tool", toolWord(tool.span.attributes), to - from);
-    else add("agent", "the agent itself", to - from - silent);
-  }
-  const agent = parts.get("the agent itself");
-  if (agent && turn.slept > 0) {
-    const slept = Math.min(turn.slept, agent.ms);
-    agent.ms -= slept;
-    if (agent.ms <= 0) parts.delete(agent.words);
-    add("slept", "the computer slept", slept);
-  }
-  return [...parts.values()].sort((a, b) => b.ms - a.ms);
 }
 
 const shortest = 0.01;

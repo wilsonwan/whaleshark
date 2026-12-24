@@ -112,20 +112,6 @@ export function spanWord(span: RecordedSpan): string {
   return attributes["whaleshark.app.through_hub"] ? `${word} through the hub` : word;
 }
 
-/** Such as `120 ms`, `3.2 s`, `4 min 10 s` and `2 h 5 min`. */
-export function took(ms: number): string {
-  if (ms < 1) return ms === 0 ? "0 ms" : "under 1 ms";
-  if (ms < 999.5) return `${Math.round(ms)} ms`;
-  if (ms < 9950) return `${(ms / 1000).toFixed(1)} s`;
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return seconds % 60 ? `${minutes} min ${seconds % 60} s` : `${minutes} min`;
-  const rest = Math.round(seconds / 60) % 60;
-  const hours = Math.floor(Math.round(seconds / 60) / 60);
-  return rest ? `${hours} h ${rest} min` : `${hours} h`;
-}
-
 const two = (value: number) => String(value).padStart(2, "0");
 
 /** The computer's own time, such as `2026-12-23 14:03:10`. */
