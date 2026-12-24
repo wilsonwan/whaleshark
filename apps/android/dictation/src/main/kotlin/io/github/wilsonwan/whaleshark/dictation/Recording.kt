@@ -94,8 +94,7 @@ class Recording(
             while (true) {
                 val signal = wake.receiveCatching()
                 if (signal.isClosed) {
-                    if (signal.exceptionOrNull() != null)
-                        this@Recording.cancel(MICROPHONE_UNAVAILABLE)
+                    if (signal.exceptionOrNull() != null) stop(MICROPHONE_UNAVAILABLE)
                     return@launch
                 }
                 pump()
@@ -152,7 +151,9 @@ class Recording(
         recorder?.close()
     }
 
-    fun stop() {
+    fun stop() = stop(null)
+
+    private fun stop(problem: String?) {
         if (done || deadline != null) return
         deadline = pending.launch {
             delay(70_000)
@@ -160,7 +161,7 @@ class Recording(
         }
         release()
         if (backlog.full && id == null) return end(TOO_SLOW)
-        finishing(if (backlog.full) TOO_SLOW else null)
+        finishing(if (backlog.full) TOO_SLOW else problem)
         pump()
     }
 
