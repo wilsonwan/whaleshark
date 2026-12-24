@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vi } from "vite-plus/test";
+import { noteServer } from "../../../../scripts/failed-records.ts";
 import type { Backoff, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
@@ -118,6 +119,7 @@ export async function startServer(
       stdio: ["ignore", "ignore", "pipe"],
     },
   );
+  noteServer(child, dataDir);
   let log = "";
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   await new Promise<void>((resolve, reject) => {

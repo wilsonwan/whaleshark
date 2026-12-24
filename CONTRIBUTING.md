@@ -58,6 +58,17 @@ small memory limit is stopped with that reason. It is not part of `pnpm check` o
 | `pnpm server <command>` | Run a server command: `run [--data-dir <path>]` runs the server in the foreground, `install` and `uninstall` add and remove the user service, and `status [--data-dir <path>]` reports the service and the socket. |
 | `pnpm fmt`              | Format the workspace.                                                                                                                                                                                              |
 
+## Find out why something was slow or failed
+
+Every server keeps a record of what it did, how long that took and what failed. Ask it before you
+guess: `pnpm -s server record summary --since 1h` says what failed and what was slow, and
+`record show <id>` says where the time of one session, turn or call went. Add `--data-dir <path>` for
+a server that you started, and see `pnpm -s server record help` for the rest.
+
+When a test that starts a server fails, or `pnpm smoke` does, the short answer stands beside the
+error. The whole record is then in `dist/failed-records`, for a week. In CI it is with the run:
+`gh run download <run> --pattern 'failed-records-*'` gets it, and `--data-dir` takes any folder in it.
+
 ## Build the apps
 
 Run these on the system the app is for, in a checkout that is set up.
