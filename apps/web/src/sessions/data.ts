@@ -395,6 +395,8 @@ export interface StartRequest {
   agent: string;
   /** The first message, already trimmed. */
   text: string;
+  /** The first message's own key, as in `SessionSource.send`. */
+  key?: string;
   attachments?: string[];
   /** Null to let the source choose, as for an agent that offers no modes. */
   mode: PermissionMode | null;
@@ -559,10 +561,25 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     attachments?: string[],
     /** Whether it is an earlier message, whose attachments go along again. */
     again?: boolean,
+    /** Only for a server with `message-keys`: the same key again adds nothing. */
+    key?: string,
   ) => Promise<Outcome<void>>;
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
   unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** Changes a waiting message in its place. `attachments` are all it carries from now on. */
+  editQueued: (
+    session: string,
+    entry: string,
+    text: string,
+    attachments: string[],
+  ) => Promise<Outcome<void>>;
+  /** Puts a waiting message right before another one, or at the end for null. */
+  moveQueued: (session: string, entry: string, before: string | null) => Promise<Outcome<void>>;
+  /** Sends a waiting message ahead of the others, into the running turn if there is one. */
+  sendQueued: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** Puts a message that `unqueue` removed a moment ago back in its place. */
+  restoreQueued: (session: string, entry: string) => Promise<Outcome<void>>;
   /** The agent's models, in the agent's order. Without `refresh` they may be 10 minutes old. */
   listModels: (
     ...args: [...T, agent: string, refresh?: ModelsRefresh]

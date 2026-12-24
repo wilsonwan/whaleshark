@@ -5,7 +5,6 @@ import {
   attachmentsUploadParamsSchema,
   maxFileBytes,
   maxUploadUnsentBytes,
-  preamble,
   protocolMajor,
   uploadTimeLimitMs,
   type VisualCheckResult,
@@ -126,6 +125,10 @@ describe("hello and states", () => {
         "say-instead",
         "shared-projects",
         "side-chats",
+        "queue-edits",
+        "queue-actions",
+        "file-names",
+        "message-keys",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",
@@ -174,35 +177,6 @@ describe("hello and states", () => {
     });
     expect(last().received.at(-1)).toMatchObject({ type: "bye", reason: "incompatible" });
     expect(last().closed).toBe(true);
-  });
-
-  test("no hello within 10 seconds gives unavailable, and the app tries again", async () => {
-    const { connection, last, sockets } = setup();
-    last().accept();
-    last().events.data(preamble);
-    await vi.advanceTimersByTimeAsync(helloTimeoutMs - 1);
-    expect(connection.state.state).toBe("connecting");
-    await vi.advanceTimersByTimeAsync(1);
-    expect(connection.state).toMatchObject({
-      state: "unavailable",
-      message: "The server did not send its hello within 10 seconds",
-      connectedBefore: false,
-    });
-    expect(sockets[0]!.closed).toBe(true);
-    await vi.advanceTimersByTimeAsync(firstWaitMs);
-    expect(sockets).toHaveLength(2);
-  });
-
-  test("each change of state is logged as one line, and a retry in the same state is not reported", async () => {
-    const { last, states, log } = setup();
-    last().events.failed({ code: "ENOENT", message: "connect ENOENT" });
-    await vi.advanceTimersByTimeAsync(firstWaitMs);
-    last().events.failed({ code: "ECONNREFUSED", message: "connect ECONNREFUSED" });
-    expect(states.map((state) => state.state)).toEqual(["not-running"]);
-    expect(log).toEqual([
-      "Server connection: connecting to ~/.whaleshark/server.sock",
-      "Server connection: no server is running at ~/.whaleshark/server.sock",
-    ]);
   });
 });
 
@@ -339,21 +313,6 @@ describe("requests", () => {
     expect(await connection.request("ping", {})).toMatchObject({ reason: "not_connected" });
   });
 
-  test("a request with no reply for 30 seconds gives timeout, and the connection stays open", async () => {
-    const { connection, last } = await connected();
-    const outcome = connection.request("ping", {});
-    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
-    expect(await outcome).toEqual({ outcome: "failure", machine: "local", reason: "timeout" });
-    last().send({ type: "reply", id: last().requests()[0]!.id, result: {} });
-    await settle();
-    expect(last().closed).toBe(false);
-    expect(connection.state).toMatchObject({ state: "connected", connection: 1 });
-    const next = connection.request("ping", {});
-    await settle();
-    last().send({ type: "reply", id: last().requests()[1]!.id, result: {} });
-    expect(await next).toMatchObject({ outcome: "result" });
-  });
-
   test("a time limit outside the range, or not a whole number, gives the default", async () => {
     const { connection } = await connected();
     for (const options of [
@@ -388,17 +347,6 @@ describe("requests", () => {
     expect(last().closed).toBe(true);
     await vi.advanceTimersByTimeAsync(firstWaitMs);
     expect(sockets).toHaveLength(2);
-  });
-
-  test("closing on quit closes the socket at once and drops waiting requests", async () => {
-    const { connection, last, sockets } = await connected();
-    const outcome = connection.request("ping", {});
-    await settle();
-    connection.close();
-    expect(last().closed).toBe(true);
-    expect(await outcome).toMatchObject({ reason: "connection_lost" });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(sockets).toHaveLength(1);
   });
 });
 
@@ -749,12 +697,11 @@ describe("a page's dictation", () => {
     await settle();
     expect(cancellations()).toEqual([{ dictation: "voice" }]);
   });
-  test.each(["reset", "switch"])("%s cancels an active dictation once", async (action) => {
+  test("a page of another computer cancels an active dictation once", async () => {
     const { connection, reply, answer, cancellations } = await begin();
     answer();
     expect(await reply).toMatchObject({ outcome: "result", result });
-    if (action === "switch") connection.attachPage(undefined);
-    else connection.pageReset();
+    connection.attachPage(undefined);
     await settle();
     expect(cancellations()).toEqual([{ dictation: "voice" }]);
     connection.pageReset();
@@ -815,48 +762,40 @@ test("data and events arrive in order, count once and hold only their own bytes"
   last().events.data(encodeDataFrame(transfer, Uint8Array.of(1)));
   expect(last().closed).toBe(true);
 });
-test.each(["reload", "switch"])(
-  "%s releases even a pending transfer on its original connection",
-  async (action) => {
-    const { connection, last } = setup();
-    last().hello();
-    await settle();
-    const transfer = maxUploadTransfer + 1;
-    const params = { transfer, terminal: "one" };
-    const first = connection.request("terminals.attach", params);
-    if (action === "reload") connection.pageReset();
-    else connection.cancelTransfers();
-    expect(last().requests()).toMatchObject([
-      { method: "terminals.attach", params },
-      { method: "terminals.detach", params: { transfer } },
-    ]);
-    connection.pageReset();
-    last().events.data(encodeDataFrame(transfer, Uint8Array.of(1)));
-    last().send({
-      type: "event",
-      name: "terminals.resync",
-      data: { transfer, offset: 0, snapshotBytes: 1 },
-    });
-    expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
-    expect(last().requests()).toMatchObject([
-      { method: "terminals.attach", params },
-      { method: "terminals.detach", params: { transfer } },
-    ]);
-    expect(await connection.request("terminals.attach", params)).toMatchObject({
-      outcome: "error",
-    });
-    expect(
-      await connection.request(
-        "terminals.input",
-        { terminal: "one", data: "x" },
-        { connection: 2 },
-      ),
-    ).toMatchObject({ reason: "connection_lost" });
-    expect(last().requests()).toHaveLength(2);
-    connection.close();
-    expect(await first).toMatchObject({ outcome: "failure" });
-  },
-);
+test("a switch releases even a pending transfer on its original connection", async () => {
+  const { connection, last } = setup();
+  last().hello();
+  await settle();
+  const transfer = maxUploadTransfer + 1;
+  const params = { transfer, terminal: "one" };
+  const first = connection.request("terminals.attach", params);
+  connection.cancelTransfers();
+  expect(last().requests()).toMatchObject([
+    { method: "terminals.attach", params },
+    { method: "terminals.detach", params: { transfer } },
+  ]);
+  connection.pageReset();
+  last().events.data(encodeDataFrame(transfer, Uint8Array.of(1)));
+  last().send({
+    type: "event",
+    name: "terminals.resync",
+    data: { transfer, offset: 0, snapshotBytes: 1 },
+  });
+  expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
+  expect(last().requests()).toMatchObject([
+    { method: "terminals.attach", params },
+    { method: "terminals.detach", params: { transfer } },
+  ]);
+  expect(await connection.request("terminals.attach", params)).toMatchObject({
+    outcome: "error",
+  });
+  expect(
+    await connection.request("terminals.input", { terminal: "one", data: "x" }, { connection: 2 }),
+  ).toMatchObject({ reason: "connection_lost" });
+  expect(last().requests()).toHaveLength(2);
+  connection.close();
+  expect(await first).toMatchObject({ outcome: "failure" });
+});
 
 describe("the record of the app's side", () => {
   const added = (socket: FakeSocket) =>

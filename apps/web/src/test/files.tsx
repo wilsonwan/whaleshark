@@ -23,6 +23,7 @@ export function setup(
     read: vi.fn(mock.read),
     find: vi.fn(mock.find),
     search: vi.fn(mock.search),
+    locate: vi.fn(mock.locate),
   };
   const app = renderApp({ source, files, ...(git && { git }) });
   return { ...app, source, files };

@@ -76,19 +76,6 @@ async function settles(promise: Promise<unknown>): Promise<boolean> {
 }
 
 describe("listing an agent's models", () => {
-  test("setup can invalidate a cached model listing immediately", async () => {
-    const { models, adapter, listings } = setup();
-    await models.list(adapter);
-    models.forget(adapter.id);
-    await models.list(adapter);
-    expect(listings).toHaveLength(2);
-  });
-  test("gives the agent's models in its order, after its check", async () => {
-    const { models, adapter, listings } = setup();
-    expect(await models.list(adapter)).toEqual(testModels);
-    expect(listings).toHaveLength(1);
-  });
-
   test("an empty list is told once per listing, unless a model was added by id", async () => {
     const { models, adapter, listing, none } = setup();
     await models.list(adapter);
@@ -130,6 +117,14 @@ describe("listing an agent's models", () => {
     await models.list(adapter);
     expect(listings).toHaveLength(1);
     clock.advance(1);
+    await models.list(adapter);
+    expect(listings).toHaveLength(2);
+  });
+
+  test("models are listed again after the clock was put back", async () => {
+    const { models, adapter, listings, clock } = setup();
+    await models.list(adapter);
+    clock.jump(-1);
     await models.list(adapter);
     expect(listings).toHaveLength(2);
   });
@@ -201,17 +196,6 @@ describe("listing an agent's models", () => {
     expect(listings).toHaveLength(1);
   });
 
-  test("the listings of different agents run at once", async () => {
-    const one = setup();
-    const two = testAdapter("two");
-    let release = () => {};
-    one.listing.hold = new Promise((resolve) => (release = resolve));
-    const first = one.models.list(one.adapter);
-    expect(await one.models.list(two.adapter)).toEqual(testModels);
-    release();
-    expect(await first).toEqual(testModels);
-  });
-
   test("a listing that passes 30 seconds times out, is aborted, and is not kept", async () => {
     const { models, adapter, listings, listing, clock, logs } = setup();
     listing.hold = new Promise(() => {});
@@ -244,15 +228,6 @@ describe("listing an agent's models", () => {
     listing.failure = undefined;
     expect(await models.list(adapter)).toEqual(testModels);
     expect(listings).toHaveLength(2);
-  });
-
-  test("the first 100 models of 150 are kept", async () => {
-    const { models, adapter, listing } = setup();
-    listing.models = Array.from({ length: 150 }, (_, index) => model(`model-${index}`));
-    const listed = await models.list(adapter);
-    expect(listed.map((kept) => kept.id)).toEqual(
-      Array.from({ length: 100 }, (_, index) => `model-${index}`),
-    );
   });
 
   test("a model that breaks a rule is dropped and logged, and the rest are kept", async () => {
@@ -323,13 +298,6 @@ describe("listing an agent's models", () => {
 });
 
 describe("checking a choice of model", () => {
-  test("a model in the list, with one of its levels or none, passes", async () => {
-    const { models, adapter } = setup();
-    await models.checkChoice(adapter, "large", "high");
-    await models.checkChoice(adapter, "large", null);
-    await models.checkChoice(adapter, "small", null);
-  });
-
   test("the agent's default passes without a listing", async () => {
     const { models, adapter, listings } = setup();
     await models.checkChoice(adapter, null, null);

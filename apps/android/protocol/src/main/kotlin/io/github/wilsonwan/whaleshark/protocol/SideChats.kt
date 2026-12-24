@@ -1,0 +1,78 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+const val SIDE_CHATS = "side-chats"
+
+/** A chat beside a session. Its [id] takes the place of a session's to read its timeline. */
+data class SideChat(
+    val id: String,
+    val session: String,
+    /** Whether it is answering now. */
+    val working: Boolean,
+    /** Whether nothing was asked in it yet. */
+    val empty: Boolean,
+    /** Whether its first answer reads the session's long conversation anew, which costs more. */
+    val costsMore: Boolean,
+    /** A deleted one comes back with [SideChats.restore], for at least ten minutes. */
+    val deleted: Boolean,
+)
+
+private fun readSideChat(f: Fields) =
+    SideChat(
+        f.text("id", Limits.MAX_ENTITY_ID_LENGTH),
+        f.text("session", Limits.MAX_ENTITY_ID_LENGTH),
+        f.boolean("working"),
+        f.boolean("empty"),
+        f.boolean("costsMore"),
+        f.boolean("deleted"),
+    )
+
+/** The state of a side chat that [event] tells, or null when it tells something else. */
+fun readSideChatEvent(event: Event) =
+    if (event.name == "sideChats.changed") readSideChat(Fields(event.data, "data")) else null
+
+object SideChats {
+    private val opened = SessionMethod("sideChats.open") { readSideChat(it.fields("chat")) }
+    private val sent = SessionMethod("sideChats.send") { Unit }
+    private val stopped = SessionMethod("sideChats.stop") { Unit }
+    private val deleted = SessionMethod("sideChats.delete") { Unit }
+    private val restored = SessionMethod("sideChats.restore") { readSideChat(it.fields("chat")) }
+
+    internal val methods = listOf(opened, sent, stopped, deleted, restored)
+
+    /**
+     * Gives the side chat of a session, or makes one, and readies its agent. A [fresh] one takes
+     * the place of the one there is, which is deleted.
+     */
+    fun open(session: String, fresh: Boolean = false) =
+        SessionCall(
+            opened,
+            buildJsonObject {
+                put("session", entityId(session))
+                if (fresh) put("fresh", true)
+            },
+        )
+
+    fun send(chat: String, text: String) =
+        SessionCall(
+            sent,
+            buildJsonObject {
+                require(validMessage(text))
+                put("chat", entityId(chat))
+                put("text", text)
+            },
+        )
+
+    private fun <T> on(chat: String, method: SessionMethod<T>) =
+        SessionCall(method, buildJsonObject { put("chat", entityId(chat)) })
+
+    fun stop(chat: String) = on(chat, stopped)
+
+    fun delete(chat: String) = on(chat, deleted)
+
+    /** Brings a deleted side chat back, in the place of a newer one of its session. */
+    fun restore(chat: String) = on(chat, restored)
+}

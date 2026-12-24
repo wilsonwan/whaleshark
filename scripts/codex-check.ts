@@ -756,7 +756,7 @@ async function initRepository(folder: string, root: string, env: NodeJS.ProcessE
   });
 }
 
-export function privateCheckLine(line: string) {
+function privateCheckLine(line: string) {
   return cut(line.replace(/\p{Cc}/gu, " "), 2000);
 }
 

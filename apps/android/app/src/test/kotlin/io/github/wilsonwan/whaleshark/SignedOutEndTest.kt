@@ -194,6 +194,8 @@ class SignedOutEndTest : ConversationFixture() {
         assertNull(TimelineSnapshot(items = items, detached = true).mendableEnd())
         assertNull(TimelineSnapshot(items = items.dropLast(1)).mendableEnd())
         assertNull(TimelineSnapshot(items = items.drop(2)).mendableEnd())
+        val began = item(4, ItemContent.Notice("Ended", startsTurn = true))
+        assertNull(TimelineSnapshot(items = items + began + item(5, failure)).mendableEnd())
         assertNull(
             TimelineSnapshot(items = items.dropLast(1) + item(3, failure.copy(signedOut = null)))
                 .mendableEnd()

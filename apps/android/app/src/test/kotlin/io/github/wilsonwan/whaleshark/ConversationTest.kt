@@ -254,6 +254,7 @@ class ConversationTest {
                 82 to "Subagent: Check the build",
                 83 to "Subagent: Check the build, Failed",
                 84 to "Subagent: Check the build, Stopped",
+                841 to "Message from fake",
                 85 to "Switched from Claude Code to Codex",
                 90 to "Package registry token\nWaiting for you",
                 91 to "Package registry token\nProvided",

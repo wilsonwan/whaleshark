@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { commands } from "./registry";
+import { commandForKey, commands } from "./registry";
 import { matchesShortcut, shortcutId } from "./shortcuts";
 
 function key(init: Partial<KeyboardEvent> & { key: string; code: string }) {
@@ -38,5 +38,13 @@ describe("shortcuts", () => {
       true,
     );
     expect(matchesShortcut(key({ key: "л", code: "KeyK", ctrlKey: true }), "Ctrl+K")).toBe(true);
+  });
+  test("take a sign that the keyboard gives only with Shift, unless the shortcut with Shift is another", () => {
+    const pressed = (press: string, code: string) =>
+      commandForKey(key({ key: press, code, ctrlKey: true, shiftKey: true }))?.id;
+    expect(pressed("/", "Digit7")).toBe("help.shortcuts");
+    expect(pressed("`", "Equal")).toBe("terminal.new");
+    expect(pressed("&", "Digit7")).toBeUndefined();
+    expect(pressed("B", "KeyB")).toBeUndefined();
   });
 });

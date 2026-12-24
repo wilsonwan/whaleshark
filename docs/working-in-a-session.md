@@ -9,8 +9,11 @@ Press **New session**, choose a project, write what you want, and press **Send**
 should be and what must stay as it is.
 
 - Press Shift+Enter for a new line.
-- A message you did not send stays in the box, also after you close the app. You can write while the
-  computer is not connected, and press **Send** when it is back.
+- A message you did not send stays in the box, also after you close the app.
+- When the computer is not connected, "Waiting for connection" stands above the box. On the desktop you
+  can still write and send. The message waits on your device and goes out once by itself when the
+  computer is back, also after you close the app. Until then you can change or remove it. Files can be
+  attached only while the computer is connected.
 - Type `@` to name a file, or `/` for a command of the agent.
 - Press **+**, then **Attach files or images** to add a picture or a file.
 - Press **Dictate** to speak instead of type. The first time, you download a speech model. On the
@@ -25,6 +28,15 @@ should be and what must stay as it is.
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
 
+## Read a long answer
+
+- The name of a file in an answer is a link when the file is in the project. Press it to open the file,
+  at the line when the answer says one. A name that several files share stays plain, unless the answer
+  also writes the path of one of them.
+- **Your message** takes you back to what you asked, when it has scrolled away.
+  **Jump to latest** takes you to the end.
+- Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
+
 ## Ask about a part of an answer
 
 Select some words of an answer. On the phone, hold a word and pull the handles, also across
@@ -36,7 +48,9 @@ words as a quote above your question. Press the cross on a label to leave it out
 
 A side chat lets you ask about a session while its agent goes on. It knows the conversation so far, and
 the session never sees what you ask there. On the desktop, choose **Side chat** in the menu of the
-session, or press Ctrl+Shift+S. You can also select some words and press **Ask in side chat**.
+session, or press Ctrl+Shift+S. You can also select some words and press **Ask in side chat**. On the
+phone, pull the conversation up past its end and let go, or choose **Side chat** in the menu. For some
+words, hold them and press **Side chat**.
 
 - It can read the files and changes in the folder of the session, and change nothing. It leaves files
   that look like keys alone.
@@ -67,8 +81,8 @@ takes you back.
   When the title is "Run this command?", Whaleshark is not sure what the command does, so read it.
   Then press **Allow** or **Deny**. The line above the buttons sets how far your yes
   reaches, if the agent offers more than this one time. If you write or say what to do instead, the
-  button becomes **Send**: the agent does not do it, and gets your words. On the desktop,
-  files that the agent wants to read, or edit, at the same time are one approval with a tick for each.
+  button becomes **Send**: the agent does not do it, and gets your words. Files
+  that the agent wants to read, or edit, at the same time are one approval with a tick for each.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
   there are several. **Dismiss** lets the agent go on without one.
@@ -84,7 +98,16 @@ You can write while the agent works.
 | Send a message when it is finished | Alt+Enter              | Hold **Send now**, then **Send when done** |
 | Stop it                            | **Stop**               | **Stop**                                   |
 
-Some agents cannot be corrected while they work. The button then says **Send when done**. A message in the queue has **Edit**, **Send now** and **Remove**. A report or a question of a subagent that waits there has only **Remove**.
+Some agents cannot be corrected while they work. The button then says **Send when done**.
+
+Messages that wait are rows above the message box.
+
+- Press a row to change its text. It keeps its place.
+- **Send now** gives it to the agent at once. It is missing while an agent works that cannot be corrected.
+- The cross removes it. The row then says **Removed** and offers **Undo** for a few seconds.
+- To change the order, drag the handle of a row on the desktop, or hold a row on the phone and move it.
+
+You cannot change or send a report or a question of a subagent that waits there, only move or remove it.
 
 ## See where a session stands
 
@@ -179,16 +202,28 @@ one of the same message with the arrow keys, and save it.
 Press a picture on the phone to open it. Pinch or press twice to zoom, and swipe for the next one of
 the same message. You can share it or save it to the phone.
 
+## Ask about lines of a terminal
+
+On the desktop, select lines in the terminal and press **Ask about this**. They wait in the message
+box, so write what you want to know and send it.
+
+If a session has no terminal, press **Start a terminal** in the bottom pane.
+
 ## Use the terminal on the phone
 
 1. In the menu of the session, choose **Terminal**. It shows the same terminals as the desktop, with
    what they printed before. The first time, a new one starts in the folder of the session.
-2. Tap the terminal to open the keyboard. The row above it has the keys that a phone lacks. **Ctrl**
-   and **Alt** hold for the next key, so for Ctrl+C press **Ctrl**, then **c**.
+2. Tap the terminal to open the keyboard. The row above it has the keys that a phone lacks. **Stop**
+   ends what runs, as Ctrl+C does. **All keys** shows the others. **ctrl** and **alt** hold for the
+   next key.
 3. Press and hold to select and copy. **Paste** is in the menu, and asks first when the text has more
    than one line.
 
-**+** opens another terminal. The menu makes the text larger or smaller, and closes the terminal. If
+To ask about what a terminal printed, choose **Ask about lines** in its menu, then tap the first and
+the last line. For one line, tap it twice. The lines wait in the message box. If the menu does not have
+it, update Whaleshark on the computer.
+
+The menu also opens another terminal, makes the text larger or smaller, and closes the terminal. If
 the connection is lost, the terminal goes on when it is back.
 
 ## See a page on the phone

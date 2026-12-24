@@ -36,6 +36,17 @@ export type StandInResponse =
   | { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] }
   | { behavior: "deny"; message: string };
 
+export interface StandInTask {
+  type: "local_bash" | "local_agent";
+  description: string;
+  /** The tool call that started it. */
+  tool: string;
+  /** How long it runs. */
+  ms: number;
+  /** It goes on when the host stops it. */
+  keeps?: boolean;
+}
+
 export interface StandInAsked {
   id: string;
   /** Settles with the host's answer, and rejects as `sleep` does when the turn is interrupted. */
@@ -66,6 +77,10 @@ export interface StandInPlayer {
   mode(): string;
   /** Writes a prompt to the host. The prompt is cancelled when the turn is interrupted. */
   ask(prompt: StandInPrompt): Promise<StandInAsked>;
+  /** As `ask`, for something in the background, which a turn's end does not cancel. */
+  askLater(prompt: StandInPrompt): Promise<StandInAsked>;
+  /** What ends while no turn runs makes the program begin one by itself. */
+  runInBackground(id: string, task: StandInTask): Promise<void>;
   cancel(id: string): Promise<void>;
   prompts(): readonly { tool: string; state: string }[];
   consumed(): readonly string[];
@@ -123,6 +138,8 @@ export const subagentReportText = "The subagent found nothing odd.";
 export const subagentClosingText = "The subagent finished.";
 export const subagentSecretText = "Text only the subagent should say.";
 export const malformedText = "Only this message is valid.";
+export const backgroundStartedText = "It runs in the background.";
+export const backgroundEndedText = "The command in the background ended.";
 export const askAllowedText = "The command ran.";
 export const askDeniedText = "The command did not run.";
 export const askEditText = "The edits are done.";
@@ -978,6 +995,26 @@ function task(
   });
 }
 
+/** Runs `sleep <ms>` in the background, and with `then` goes on in the turn after it started. */
+function backgroundCommand(
+  ms: number,
+  then?: (player: StandInPlayer) => Promise<void>,
+  keeps = false,
+): StandInScript {
+  return async (player) => {
+    const main = new Assistant(player, { partial: true });
+    const id = player.next("toolu");
+    const input = { command: `sleep ${ms}`, run_in_background: true };
+    await main.tool("Bash", input, id);
+    await main.end();
+    const task = { type: "local_bash", description: "Wait", tool: id, ms, keeps } as const;
+    await player.runInBackground(player.next("shell"), task);
+    await toolResult(player, id, { text: "Command running in background" });
+    await then?.(player);
+    await closeWith(player, backgroundStartedText);
+  };
+}
+
 function stoppableTask(id: string): StandInScript {
   return async (player) => {
     const token = id === "refuse-task" ? (await player.tools()).token : "review";
@@ -1255,6 +1292,46 @@ export const standInScripts: Record<string, StandInScript> = {
     await task(player, "task_updated", "outer", { patch: { status: "completed" } });
     await toolResult(player, id, { text: "Complete" });
     await singleUsage(2, 0.000002)(player);
+  },
+  background: backgroundCommand(300),
+  "background-long": backgroundCommand(3_600_000),
+  "background-in-turn": backgroundCommand(50, (player) => player.sleep(400)),
+  "background-interrupt": backgroundCommand(3_600_000, (player) => player.sleep(60_000)),
+  "background-keeps": backgroundCommand(3_600_000, (player) => player.sleep(60_000), true),
+  async "background-ended"(player) {
+    const main = new Assistant(player, { partial: true });
+    await main.text([backgroundEndedText]);
+    await main.end();
+    await player.sleep(400);
+    await player.write({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: backgroundEndedText,
+      usage,
+      total_cost_usd: 0,
+      modelUsage: {},
+      origin: { kind: "task-notification" },
+      ...envelope(player),
+      ...echo(player),
+    });
+  },
+  async "background-ask"(player) {
+    const main = new Assistant(player, { partial: true });
+    const id = player.next("toolu");
+    await main.tool("Agent", { description: "Review", run_in_background: true }, id);
+    await main.end();
+    const agent = player.next("agent");
+    const task = { type: "local_agent", description: "Review", tool: id, ms: 3_600_000 } as const;
+    await player.runInBackground(agent, task);
+    await toolResult(player, id, { text: "Started" });
+    await closeWith(player, backgroundStartedText);
+    await player.askLater({
+      tool: "Bash",
+      input: { command: "make review" },
+      toolUseId: player.next("toolu"),
+      agentId: agent,
+    });
   },
   async "task-interrupt"(player) {
     for (const id of ["a", "b"])

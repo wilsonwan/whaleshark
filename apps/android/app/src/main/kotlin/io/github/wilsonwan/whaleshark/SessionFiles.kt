@@ -91,17 +91,21 @@ private sealed interface Destination {
     class Child(val entry: FileEntry) : Destination
 }
 
-/** The files of a [session], or only the [first] one for a page that is opened to show it. */
+/**
+ * The files of a [session], or only the [first] one for a page that is opened to show it. The page
+ * goes on [from] where it was left.
+ */
 internal class SessionFiles(
     private val machine: MachineSessions,
     val session: String,
     first: FilePlace? = null,
+    from: FolderPlace = FolderPlace(),
 ) {
     private val epoch = machine.link.directory.cursor?.epoch
     private val actions = machine.actions
     val pictures = machine.pictures
     private val listings = linkedMapOf<String, FileListing>()
-    var path by mutableStateOf("")
+    var path by mutableStateOf(from.folder)
         private set
 
     var listing by mutableStateOf<FileListing?>(null)
@@ -110,13 +114,13 @@ internal class SessionFiles(
     var book by mutableStateOf<FileBook?>(null)
         private set
 
-    var query by mutableStateOf("")
+    var query by mutableStateOf(from.query)
         private set
 
-    var regex by mutableStateOf(false)
+    var regex by mutableStateOf(from.regex)
         private set
 
-    var matchCase by mutableStateOf(false)
+    var matchCase by mutableStateOf(from.matchCase)
         private set
 
     var search by mutableStateOf<FileSearch?>(null)
@@ -136,8 +140,26 @@ internal class SessionFiles(
         private set
 
     /** The file the page was opened for, until the person opens another. */
-    var first by mutableStateOf(first)
+    var first by mutableStateOf(first ?: from.file.takeIf { from.only })
         private set
+
+    /** The file that was open when the page was left, until it is open again. */
+    var returning by mutableStateOf(from.file)
+        private set
+
+    /** The first line of the open file on the page. */
+    var line: () -> Long? = { null }
+
+    val left
+        get() =
+            FolderPlace(
+                path,
+                query,
+                regex,
+                matchCase,
+                first != null,
+                returning ?: book?.let { FilePlace(it.path, it.jump ?: line()) } ?: first,
+            )
 
     val opensFirst
         get() = first != null && book == null
@@ -203,6 +225,9 @@ internal class SessionFiles(
     }
 
     private fun resumeView() {
+        returning?.let {
+            return read(false, FileBook(it.path, it.line))
+        }
         first?.let {
             return read(false, FileBook(it.path, it.line, it.line != null))
         }
@@ -215,6 +240,7 @@ internal class SessionFiles(
         reset()
         if (first != null) return false
         when {
+            returning != null -> returning = null
             book != null -> {
                 readCall.cancel()
                 book = null
@@ -346,6 +372,7 @@ internal class SessionFiles(
                 failure = Failure("The server returned an unexpected file page.")
             else {
                 destination = null
+                returning = null
                 book = file
                 if ((file.jump ?: 0) > file.lines && file.next != null) nextPage()
             }

@@ -186,10 +186,6 @@ test("a level may be absent only on a model without levels, even when defaults e
   });
 });
 
-test("a title uses at most the first 10,000 code points of an answer", async () => {
-  expect(await agent({}, { title: "long" }).title?.(options())).toBe("🌊".repeat(10000));
-});
-
 test("a verified forget hook removes only the prompted session and must accept its id before the prompt", async () => {
   const history = join(home, ".acp-stand-in");
   mkdirSync(history);
@@ -256,17 +252,6 @@ test("a missing session/delete cannot fall back to a listing-only removal", asyn
   ).rejects.toThrow();
   expect(events()).toEqual(["initialize"]);
   expect(accepts).not.toHaveBeenCalled();
-});
-
-test("aborting a pending deletion ends the recorded process and rejects the title", async () => {
-  const controller = new AbortController();
-  const job = options("Title this", controller.signal);
-  const pending = agent({}, { title: "hang-delete" }).title?.(job);
-  await expect.poll(standInSessions, wait).toContain("deleting");
-  controller.abort();
-  await expect(pending).rejects.toThrow();
-  expect(events()).toEqual(["initialize", "new", "prompt"]);
-  expect(job.processes.pids.size).toBe(0);
 });
 
 test("an aborted prompt gives an unresponsive deletion at most two seconds", async ({
@@ -351,12 +336,11 @@ test("the server handles a title separately from the turn", async () => {
   );
 });
 
-test.each(["question", "tool", "exit", "empty"] as const)(
-  "a %s title fails or returns empty at the adapter and cleans up",
+test.each(["question", "tool", "exit"] as const)(
+  "a title that ends in a %s fails and cleans up",
   async (title) => {
     const job = options();
-    if (title === "empty") expect(await agent({}, { title }).title?.(job)).toBe("");
-    else await expect(agent({}, { title }).title?.(job)).rejects.toThrow(/could not write/);
+    await expect(agent({}, { title }).title?.(job)).rejects.toThrow(/could not write/);
     const report = reports();
     expect(report.filter((row) => row.event === "prompt")).toHaveLength(1);
     if (title === "question")

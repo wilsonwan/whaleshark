@@ -168,6 +168,7 @@ open class WhalesharkApp : Application() {
     private val recentModels = RecentModels(scope, this)
     private val keptChoices = KeptChoices(scope, this)
     private val comments = KeptComments(scope, this)
+    internal val toBring = ProjectsToBring(scope, this)
     private val seen = KeptSeen(scope, this)
     internal val added = AddedConnections(scope, this)
     internal val answers
@@ -194,6 +195,7 @@ open class WhalesharkApp : Application() {
                 recentModels = recentModels,
                 keptChoices = keptChoices,
                 comments = comments,
+                toBring = toBring,
                 seen = seen,
                 awake = SleepingClock,
             )
@@ -220,6 +222,7 @@ open class WhalesharkApp : Application() {
         scope.launch { recentModels.load() }
         scope.launch { keptChoices.load() }
         scope.launch { comments.load() }
+        scope.launch { toBring.load() }
         scope.launch { seen.load() }
         reading = ReadingSettings(scope, this, shared = shared)
         voice = VoiceSettings(scope, this, shared = shared)
@@ -239,6 +242,7 @@ open class WhalesharkApp : Application() {
                     recentModels.forget(machine)
                     keptChoices.forget(machine)
                     comments.forget(machine)
+                    toBring.forget(machine)
                     seen.forget(machine)
                 },
                 voice::rename,
@@ -367,6 +371,7 @@ internal class Shell(
     private val firstLists = mutableMapOf<String, DirectorySnapshot>()
     private val writing = Mutex()
     @Volatile private var seen = emptyMap<String, Identity>()
+    private val made = mutableMapOf<String, Int>()
     private val told = mutableMapOf<String, ToldServer>()
     val addState = MutableStateFlow<AddState>(AddState.Idle)
 
@@ -431,6 +436,7 @@ internal class Shell(
                     else
                         connection?.let {
                             createSessions(it, project).also { sessions ->
+                                sessions.made = made.merge(entry.id, 1, Int::plus) ?: 1
                                 keepList(entry.id, sessions)
                                 follow(entry.id, sessions)
                             }

@@ -156,7 +156,11 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
   );
 }
 
-function AgentMessageView({ item, now }: MessageProps<AgentMessage>) {
+function AgentMessageView({
+  item,
+  now,
+  closing,
+}: MessageProps<AgentMessage> & { closing: boolean }) {
   return (
     <article
       aria-label={item.author}
@@ -166,7 +170,7 @@ function AgentMessageView({ item, now }: MessageProps<AgentMessage>) {
       <div data-body data-quote-body className="conversation-text min-w-0">
         <ReplyText item={item.id} text={item.text} streaming={item.streaming} />
       </div>
-      <MessageMeta item={item} now={now} />
+      {closing && <MessageMeta item={item} now={now} />}
     </article>
   );
 }
@@ -256,6 +260,7 @@ export const TimelineEntry = memo(function TimelineEntry({
   inWork = false,
   target = false,
   quiet = false,
+  closing = false,
   now,
 }: {
   item: TimelineItem;
@@ -270,6 +275,8 @@ export const TimelineEntry = memo(function TimelineEntry({
   target?: boolean;
   /** Whether a failed step starts closed. */
   quiet?: boolean;
+  /** Whether it is the last part of an answer. */
+  closing?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;
 }) {
@@ -279,7 +286,7 @@ export const TimelineEntry = memo(function TimelineEntry({
       content = <UserMessageView item={item} now={now} />;
       break;
     case "agent":
-      content = <AgentMessageView item={item} now={now} />;
+      content = <AgentMessageView item={item} now={now} closing={closing} />;
       break;
     case "turn-end":
       content = <TurnEndView item={item} />;

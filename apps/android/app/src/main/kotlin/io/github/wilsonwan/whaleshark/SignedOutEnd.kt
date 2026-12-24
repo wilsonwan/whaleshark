@@ -25,13 +25,13 @@ internal class MendableEnd(
 
 /**
  * Null unless the conversation ends with a turn that failed for want of a sign-in or of the
- * project's trust.
+ * project's trust. Null too when the agent began that turn itself.
  */
 internal fun TimelineSnapshot.mendableEnd(): MendableEnd? {
     val last = items.lastOrNull()?.takeUnless { detached } ?: return null
     val end = last.content as? ItemContent.TurnEnd ?: return null
     if (end.signedOut == null && !end.untrusted) return null
-    val message = items.asReversed().firstNotNullOfOrNull { it.content as? ItemContent.User }
+    val message = items.lastOrNull { it.content.beginsTurn }?.content as? ItemContent.User
     return message?.let { MendableEnd(last.id, end, it) }
 }
 

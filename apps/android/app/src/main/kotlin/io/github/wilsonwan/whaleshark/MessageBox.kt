@@ -101,7 +101,8 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
  * The [room] is the height of the pane the box stands in. An [open] box has its controls in a row
  * under the text, with [middle] between them, and a closed one is a single row. While the owner
  * dictates, the row holds the recording and the [actions]. A [prediction] takes the place of the
- * [placeholder]. The line of a [waiting] request stands above the text.
+ * [placeholder]. The line of a [waiting] request stands above the text. A [textOnly] box offers no
+ * attachments.
  */
 @Composable
 internal fun MessageBox(
@@ -121,6 +122,7 @@ internal fun MessageBox(
     launcher: Boolean = false,
     permissions: Permissions? = null,
     waiting: (@Composable () -> Unit)? = null,
+    textOnly: Boolean = false,
     middle: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -160,7 +162,7 @@ internal fun MessageBox(
                     )
                     Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
                         if (recording) CancelDictation(owner)
-                        else
+                        else if (!textOnly)
                             Plus(input, attachable, busy, permissions, activate.takeIf { launcher })
                     }
                     Row(

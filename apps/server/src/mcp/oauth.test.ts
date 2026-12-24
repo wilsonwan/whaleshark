@@ -587,6 +587,31 @@ test("refresh ends locally on failure and cannot restore a generation", async ()
   expect(tokens()).toHaveLength(2);
 });
 
+test.each<[string, (res: ServerResponse) => void]>([
+  ["is down", (res) => res.writeHead(503).end()],
+  ["has too much to do", (res) => res.writeHead(429).end()],
+  ["hangs up", (res) => res.destroy()],
+  [
+    "hangs up in the middle of its answer",
+    (res) => res.writeHead(200).write("{", () => res.destroy()),
+  ],
+  ["does not answer", () => clock.advance(15000)],
+])("a sign-in is kept when its provider %s, and works again after", async (_, answer) => {
+  await signIn();
+  const tools = grant("one");
+  const link = await open(tools);
+  clock.advance(60000);
+  const { handle } = fixture;
+  fixture.handle = (_path, res) => answer(res);
+  const reply = await (await send(tools, call(2), link)).text();
+  expect(reply).toContain("Try again shortly");
+  expect(row().status).toBe("ok");
+  expect(fixture.docs.received).toHaveLength(2);
+  fixture.handle = handle;
+  expect(await (await send(tools, call(3), link)).text()).toContain("received");
+  expect(row().status).toBe("ok");
+});
+
 test.each(["old", "client"])(
   "screen split and escaped %s access tokens across a refresh",
   async (kind) => {

@@ -488,6 +488,7 @@ internal fun ShellScreen(shell: Shell) {
                         adding?.sessions?.projects?.startsSession = false
                         if (adding != null && page == "projects") compose(adding)
                     }
+                    app?.let { ForgetUnusedProjects(all, it.toBring) }
                     if (activity != null)
                         TakeShared(
                             (activity.application as WhalesharkApp).sharing,
@@ -655,13 +656,15 @@ internal fun ShellScreen(shell: Shell) {
                             val filter =
                                 HomeFilter(
                                     only?.takeIf { id -> all.any { it.entry.id == id } },
-                                    all.firstNotNullOfOrNull { choice ->
-                                        key(choice.entry.id) {
-                                            choice.project.collectAsState().value?.let {
-                                                ProjectFilter(choice.entry.id, it)
+                                    all.mapNotNull { choice ->
+                                            key(choice.entry.id) {
+                                                choice.project.collectAsState().value?.let {
+                                                    choice.entry.id to it
+                                                }
                                             }
                                         }
-                                    },
+                                        .ifEmpty { null }
+                                        ?.let { ProjectFilter(it.toMap()) },
                                 )
                             fun find(id: String) = all.find { it.entry.id == id }
                             HomePane(
@@ -673,16 +676,16 @@ internal fun ShellScreen(shell: Shell) {
                                 HomeActions(
                                     open = { id, session, place ->
                                         find(id)?.let {
-                                            it.sessions?.place = place
+                                            it.sessions?.place = place?.run {
+                                                SessionPlace(this.session, item, seq)
+                                            }
                                             openSession(it, session)
                                         }
                                     },
                                     filter = { next ->
                                         only = next.connection
                                         for (choice in all) choice.project.value =
-                                            next.project
-                                                ?.takeIf { it.connection == choice.entry.id }
-                                                ?.project
+                                            next.project?.places?.get(choice.entry.id)
                                     },
                                     addProject = { show("projects", connection = it) },
                                     openConnection = { show("connection", connection = it) },
@@ -706,6 +709,14 @@ internal fun ShellScreen(shell: Shell) {
                                                     vertical = 8.dp,
                                                 ),
                                                 added.name.takeIf { all.size > 1 },
+                                            )
+                                            NotBrought(
+                                                it,
+                                                added.state() as? MachineState.Connected,
+                                                Modifier.padding(
+                                                    horizontal = 16.dp,
+                                                    vertical = 8.dp,
+                                                ),
                                             )
                                         }
                                         InstallNotice(added, dialogs)
@@ -1366,7 +1377,10 @@ internal fun ShellScreen(shell: Shell) {
                                                                     over = it
                                                                 }
                                                         else ->
-                                                            key(current.sessions) {
+                                                            key(
+                                                                current.entry.id,
+                                                                current.sessions.made,
+                                                            ) {
                                                                 when {
                                                                     route == STARTING ->
                                                                         StartingPane(
@@ -1556,6 +1570,7 @@ private fun SettingsPage(
         "new-sessions" -> NewSessionsPage(machine, machines, pick, back)
         "worktrees" -> WorktreesPage(machine, machines, pick, back)
         "mcp" -> McpPage(machine, machines, pick, back, open)
+        "projects" -> if (machine != null) ProjectsScreen(machine, machines, pick, back, leave)
         "about" -> AboutPage(machines, back, open)
         NOTES -> WhatsNewPage(leave)
         REPORT -> ReportPage(machines, leave)
@@ -1625,7 +1640,6 @@ private fun SettingsPage(
                         MCP_TO_HUB ->
                             McpToHubPage(machine, machines, page.substringAfter('/'), back, leave)
                         "help" -> ConnectionHelpPage(machine, back) { connect(machine.entry) }
-                        "projects" -> ProjectsScreen(machine, back, leave, choose)
                         "agents" ->
                             AgentsScreen(
                                 machine,

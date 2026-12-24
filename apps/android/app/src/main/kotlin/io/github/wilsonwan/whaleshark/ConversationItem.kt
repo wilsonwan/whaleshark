@@ -53,6 +53,7 @@ internal fun ConversationItem(
     val item = row.item
     when (row.part) {
         RowPart.STEPS -> return StepsLine(row.steps, row.waiting) { open(row.key) }
+        RowPart.TOGETHER -> return FilesLine(row.steps) { open(row.key) }
         RowPart.SUBAGENTS -> return SubagentsLine(row.steps, subagents)
         RowPart.CHANGES -> return ChangesLine(row.steps) { open(row.key) }
         RowPart.LINKS -> return LinksCard(row.pulls, own, openPull)
@@ -540,7 +541,7 @@ internal fun RequestDetails.brief() =
         .trim()
         .oneLine()
 
-private fun ItemContent.Request.result() =
+internal fun ItemContent.Request.result() =
     when (outcome) {
         RequestOutcome.OPEN -> "Waiting"
         RequestOutcome.CANCELLED -> "Cancelled"

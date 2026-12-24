@@ -1,5 +1,13 @@
 import { CalendarClock, CirclePlay, CircleX, Search } from "lucide-react";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { projectName, useMinuteClock, useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -154,7 +162,7 @@ function ReadRow({
   row: Row;
   offline: boolean;
   onRead: () => void;
-  children: (value: Detail) => React.ReactNode;
+  children: (value: Detail) => ReactNode;
 }) {
   const read = useDetail(store, offline ? undefined : row);
   const value = read.value ?? store.known(row.id);
@@ -183,6 +191,7 @@ function ReadRow({
 
 export function AutomationList({
   store,
+  create,
   rows,
   chosen: opened,
   previewed,
@@ -193,6 +202,8 @@ export function AutomationList({
   actions,
 }: {
   store: Schedules;
+  /** Stands after the search and the filter. */
+  create: ReactNode;
   rows: readonly Row[];
   chosen: string | undefined;
   /** The one that stands beside the list without being opened, where there is room. */
@@ -263,6 +274,7 @@ export function AutomationList({
           value={filter}
           onValueChange={setFilter}
         />
+        {create}
       </div>
       <ul
         ref={list}

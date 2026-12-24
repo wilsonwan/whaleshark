@@ -43,6 +43,7 @@ import {
   sessionsStopSubagentParamsSchema,
   settingsEntityId,
   type AppWork,
+  messageKeysFeature,
 } from "@whaleshark/protocol";
 import type {
   DesktopServer,
@@ -80,10 +81,11 @@ import type {
   TimelineListener,
 } from "./data";
 import { noArchived, noCapabilities } from "./data";
+import { hasFeature } from "./ready";
 import type { SearchInside } from "./conversation-search";
 import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
-  alreadySentText,
+  leftQueueText,
   appFailures,
   checkName,
   checkPath,
@@ -1496,7 +1498,15 @@ export function createServerSource(
     return entry.result;
   }
 
-  const send: SessionSource["send"] = async (session, text, delivery, attachments, again) => {
+  /** Says in the app's words that the message a change was for left the queue. */
+  const leftQueue = (outcome: Outcome<undefined>): Outcome<void> =>
+    !outcome.ok &&
+    outcome.failure.code === errorCode.notFound &&
+    outcome.failure.message.startsWith("The session has no queued message ")
+      ? failed(leftQueueText, errorCode.notFound)
+      : outcome;
+
+  const send: SessionSource["send"] = async (session, text, delivery, attachments, again, key) => {
     const sending = measuring.start("app_send", session);
     const reply = await ask(
       "sessions.send",
@@ -1506,6 +1516,7 @@ export function createServerSource(
         ...(delivery !== "start" && { delivery }),
         ...(attachments?.length && { attachments }),
         ...(again && { again }),
+        ...(key && { key }),
       },
       sending && { trace: sending.trace },
     );
@@ -1527,6 +1538,7 @@ export function createServerSource(
     project,
     agent,
     text,
+    key,
     attachments,
     mode,
     model,
@@ -1583,7 +1595,8 @@ export function createServerSource(
         },
       };
     }
-    const sent = await send(session, text, "start", attachments);
+    const taken = key && hasFeature(status, messageKeysFeature) ? key : undefined;
+    const sent = await send(session, text, "start", attachments, undefined, taken);
     return sent.ok
       ? { outcome: "started", ...created }
       : { outcome: "not-sent", ...created, failure: sent.failure };
@@ -1768,12 +1781,19 @@ export function createServerSource(
           ...(attachments && { attachments }),
         })),
       ),
-    unqueue: async (session, entry) => {
-      const outcome = await call("sessions.unqueue", { session, entry }, () => undefined);
-      return !outcome.ok && outcome.failure.code === errorCode.notFound && sessions.has(session)
-        ? failed(alreadySentText, errorCode.notFound)
-        : outcome;
+    unqueue: async (session, entry) =>
+      leftQueue(await call("sessions.unqueue", { session, entry }, () => undefined)),
+    editQueued: async (session, entry, text, attachments) => {
+      const params = { session, entry, text, ...(attachments.length > 0 && { attachments }) };
+      const outcome = await call("sessions.editQueued", params, () => undefined);
+      return leftQueue(outcome);
     },
+    moveQueued: async (session, entry, before) =>
+      leftQueue(await call("sessions.moveQueued", { session, entry, before }, () => undefined)),
+    sendQueued: async (session, entry) =>
+      leftQueue(await call("sessions.sendQueued", { session, entry }, () => undefined)),
+    restoreQueued: (session, entry) =>
+      call("sessions.restoreQueued", { session, entry }, () => undefined),
     listModels: (agent, refresh) =>
       call(
         "agents.models",

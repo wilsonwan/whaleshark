@@ -461,9 +461,9 @@ export const addedCommand = {
   hint: null,
 } as const;
 
-export const validCommandsInBadList = 600;
+const validCommandsInBadList = 600;
 
-export function badCommands(): Record<string, unknown>[] {
+function badCommands(): Record<string, unknown>[] {
   return [
     { name: "has space", description: null, hint: null },
     { name: "long", description: "d".repeat(2000), hint: null },
@@ -477,9 +477,9 @@ export function badCommands(): Record<string, unknown>[] {
   ];
 }
 
-export const reviewReply = "Reviewing the last change.";
-export const summaryReply = "The conversation so far is short.";
-export const echoNothingReply = "There is nothing to repeat.";
+const reviewReply = "Reviewing the last change.";
+const summaryReply = "The conversation so far is short.";
+const echoNothingReply = "There is nothing to repeat.";
 
 export function slashScript(text: string): Script | undefined {
   const trimmed = text.trim();

@@ -23,6 +23,14 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 
+/** An item in the conversation of a session, and how many pixels of it are above the page. */
+internal data class SessionPlace(
+    val session: String,
+    val item: String,
+    val seq: Long,
+    val above: Int = 0,
+)
+
 internal class MachineSessions(
     val link: MachineLink,
     name: String,
@@ -36,6 +44,7 @@ internal class MachineSessions(
     private val recentModels: RecentModels = RecentModels(),
     private val keptChoices: KeptChoices = KeptChoices(),
     val comments: KeptComments = KeptComments(),
+    toBring: ProjectsToBring = ProjectsToBring(),
     val seen: KeptSeen = KeptSeen(),
 ) {
     /** What messages call this connection. */
@@ -89,7 +98,13 @@ internal class MachineSessions(
     val selected = MutableStateFlow<String?>(null)
 
     /** Where in a session its conversation goes once it is open. */
-    var place by mutableStateOf<FoundPlace?>(null)
+    var place by mutableStateOf<SessionPlace?>(null)
+
+    /** Where the open conversation is being read, or null at its end. */
+    var reading: SessionPlace? = null
+
+    /** Which one this is of those that the running app made for the connection. */
+    var made = 0
 
     /** What the list shows until the server sent its own. */
     var last: KeptList? = null
@@ -112,6 +127,7 @@ internal class MachineSessions(
     val setups = AgentSetups(this)
     val gitHub = GitHubSignIn(this)
     val clones = MachineClones(this)
+    val bringing = MachineBringing(this, toBring)
     val mcp = McpBook(this, awake)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
@@ -143,6 +159,15 @@ internal class MachineSessions(
 
     /** The changes of a session, with what was typed for its next commit. */
     fun changes(id: String) = changeViews.getOrPut(id) { SessionChanges(this, id) }
+
+    private val sideChats = mutableMapOf<String, SideChatState>()
+
+    /** The side chat of a session, which stays when its sheet is closed. */
+    fun sideChat(id: String) = sideChats.getOrPut(id) { SideChatState(this, id) }
+
+    private val fileNames = mutableMapOf<String, NamedFiles>()
+
+    fun namedFiles(id: String) = fileNames.getOrPut(id) { NamedFiles(this, id) }
 
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
@@ -220,6 +245,9 @@ internal class MachineSessions(
                     val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
                     val removed = controls.epoch != epoch || row == null && key != id
                     if (removed || controls.request?.summary != summary) {
+                        controls.request?.let { old ->
+                            if (summary != null) controls.files.carry(old, summary)
+                        }
                         controls.request?.leave(ended = !removed && key == id && summary == null)
                         if (summary != null && controls.failure == ENDED_REQUEST)
                             controls.failure = null
@@ -242,6 +270,7 @@ internal class MachineSessions(
                     }
                 newSession.updateDirectory(snapshot)
                 clones.observe()
+                bringing.observe()
                 visuals?.let {
                     when {
                         row == null || it.store.session != id -> showVisuals(null)
@@ -271,6 +300,7 @@ internal class MachineSessions(
                         controls.request
                             ?: PendingRequest(controls, checkNotNull(row.request)).also {
                                 controls.request = it
+                                controls.files.arrive(it)
                             }
                     request.connect(state as? Connected)
                 }

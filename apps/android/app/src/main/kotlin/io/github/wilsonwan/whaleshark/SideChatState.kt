@@ -1,0 +1,255 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
+import io.github.wilsonwan.whaleshark.protocol.SideChat
+import io.github.wilsonwan.whaleshark.protocol.readSideChatEvent
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.sessions.TimelineStore
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** How old the agent's copy may be when the person begins to write a first question. */
+private val freshCopy = 10.seconds
+
+internal fun Connected.offersSideChat(session: EntityData.Session, agent: Agent?) =
+    SIDE_CHATS in features && agent?.sideChat == true && session.archivedAt == null
+
+/** The side chat of a [session] and its message box, which keeps what is written in it. */
+internal class SideChatState(override val machine: MachineSessions, val session: String) :
+    Dictated {
+    private val key = DraftKey(machine.machineId, "side-chat:$session")
+
+    var chat by mutableStateOf<SideChat?>(null)
+        private set
+
+    /** The conversation of the [chat], while the person looks at it. */
+    var timeline by mutableStateOf<TimelineStore?>(null)
+        private set
+
+    /** The chat that the present one took the place of, while Undo stands there. */
+    var replaced by mutableStateOf<String?>(null)
+        private set
+
+    /** Whether the box should take the focus as soon as it can. */
+    var wantsFocus by mutableStateOf(false)
+
+    override var failure by mutableStateOf<String?>(null)
+    override var cleanUpFailure by mutableStateOf<String?>(null)
+    override var conversation: VoiceConversation? = null
+
+    override var draft: Draft
+        get() = machine.drafts[key]
+        set(value) {
+            machine.drafts[key] = value
+        }
+
+    override val reserved
+        get() = machine.drafts.reserved(key)
+
+    override var sending by mutableStateOf(false)
+        private set
+
+    private var open by mutableStateOf(false)
+
+    override val shown
+        get() = open && machine.selected.value == session
+
+    override val place
+        get() = machine.composer?.takeIf { it.id == session }?.place
+
+    override val input: MessageInput =
+        MessageInput(machine, key, { !reserved && !dictating }, { null }, { place?.project }) {
+            null
+        }
+
+    val working
+        get() = chat?.working == true
+
+    private var changes: Job? = null
+    private var undo: Job? = null
+    private var calls = 0
+    private var taking = false
+    private var openedAt: TimeMark? = null
+
+    /** Shows the chat, and readies its agent now and after each new connection. */
+    fun show(connection: Connected?) {
+        if (!open) {
+            open = true
+            machine.composer?.let(machine.dictation::leave)
+            place?.let { machine.drafts.belongsTo(key, Origin(it.project)) }
+            follow()
+        }
+        if (connection != null && chat?.deleted != true) ready(connection)
+    }
+
+    fun hide() {
+        if (!open) return
+        machine.dictation.leave(this)
+        input.focus(false)
+        open = false
+        wantsFocus = false
+        changes?.cancel()
+        forgetReplaced()
+        val left = timeline ?: return
+        timeline = null
+        machine.scope.launch { left.leave() }
+    }
+
+    private fun follow() {
+        changes =
+            machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    machine.link.events.collect { event ->
+                        val next = readSideChatEvent(event) ?: return@collect
+                        if (next.id == chat?.id && !taking) chat = next
+                    }
+                }
+                chat?.let { read(it.id) }
+            }
+    }
+
+    private suspend fun read(id: String) {
+        val before = timeline
+        if (before?.session == id) return
+        timeline = null
+        before?.close()
+        val store = machine.actions.open(id, measured = false)
+        if (open && chat?.id == id) timeline = store else store.close()
+    }
+
+    private suspend fun take(
+        replaces: String? = null,
+        call: suspend () -> SessionResult<SideChat>,
+    ): SideChat? {
+        val number = ++calls
+        taking = true
+        val result = call()
+        if (number != calls) return null
+        taking = false
+        return when (result) {
+            is SessionResult.Failure -> {
+                failure = result.displayMessage()
+                null
+            }
+            is SessionResult.Success -> {
+                failure = null
+                chat = result.value
+                forgetReplaced()
+                if (replaces != null) remember(replaces)
+                if (open) read(result.value.id)
+                result.value
+            }
+        }
+    }
+
+    private suspend fun open(connection: Connected): SideChat? {
+        openedAt = machine.clock.markNow()
+        return take { machine.actions.sideChats.open(connection, session) }
+    }
+
+    private fun ready(connection: Connected) {
+        launch { open(connection) }
+    }
+
+    private fun launch(work: suspend () -> Unit) {
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) { work() }
+    }
+
+    private fun remember(id: String) {
+        replaced = id
+        undo =
+            machine.scope.launch {
+                delay(undoTime)
+                replaced = null
+            }
+    }
+
+    private fun forgetReplaced() {
+        undo?.cancel()
+        replaced = null
+    }
+
+    /** Has the agent read what the session said since, before a first question. */
+    fun freshen() {
+        val connection = machine.connection ?: return
+        val old = openedAt?.let { it.elapsedNow() > freshCopy } ?: true
+        if (open && chat?.empty != false && chat?.deleted != true && old) ready(connection)
+    }
+
+    /** Puts words from the session beside the question. */
+    fun ask(excerpt: Excerpt) {
+        if (reserved) return
+        draft = draft.withExcerpts(draft.excerpts + excerpt)
+        wantsFocus = true
+    }
+
+    /** Sends what is in the box. False when it cannot be sent. */
+    fun send(): Boolean {
+        val connection = machine.connection ?: return false
+        val written = draft
+        if (sending || working || !written.sendable) return false
+        sending = true
+        failure = null
+        draft = Draft()
+        launch {
+            try {
+                val target = chat?.takeUnless { it.deleted } ?: open(connection)
+                val sent = target?.let {
+                    machine.actions.sideChats.send(connection, it.id, written.message)
+                }
+                if (sent is SessionResult.Success) forgetReplaced()
+                else {
+                    restore(written)
+                    if (sent is SessionResult.Failure) failure = sent.displayMessage()
+                }
+            } finally {
+                sending = false
+            }
+        }
+        return true
+    }
+
+    private fun restore(written: Draft) {
+        val since = draft
+        draft =
+            Draft(
+                listOf(written.text, since.text).filter { it.isNotEmpty() }.joinToString("\n"),
+                excerpts = (written.excerpts + since.excerpts).distinct(),
+            )
+    }
+
+    private fun write(call: suspend (Connected, String) -> SessionResult<Unit>) {
+        val connection = machine.connection ?: return
+        val id = chat?.id ?: return
+        launch { failure = (call(connection, id) as? SessionResult.Failure)?.displayMessage() }
+    }
+
+    fun stop() = write(machine.actions.sideChats::stop)
+
+    fun delete() = write(machine.actions.sideChats::delete)
+
+    /** Starts a new chat in the place of this one. */
+    fun renew() {
+        val connection = machine.connection ?: return
+        val before = chat?.takeUnless { it.empty || it.deleted }?.id
+        openedAt = machine.clock.markNow()
+        launch {
+            take(before) { machine.actions.sideChats.open(connection, session, fresh = true) }
+        }
+    }
+
+    fun restore(id: String) {
+        val connection = machine.connection ?: return
+        launch { take { machine.actions.sideChats.restore(connection, id) } }
+    }
+}

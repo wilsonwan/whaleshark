@@ -122,6 +122,13 @@ test.each([
   expect(notificationFor(before, after, now, standing)).toEqual(expected);
 });
 
+test("a turn the agent began by itself wakes nobody who has not seen the last one's end", () => {
+  expect(notificationFor(working, done, now, undefined, true)).toEqual(finished);
+  expect(notificationFor(working, done, now, finished, true)).toBeUndefined();
+  expect(notificationFor(working, session("error"), now, finished, true)).toEqual(failed);
+  expect(notificationFor(working, waiting, now, finished, true)).toEqual(needs);
+});
+
 test.each(["done", "error"] as const)(
   "a subagent ending in %s ends a standing request without a completion notification",
   (state) => {

@@ -54,4 +54,6 @@ export interface FilesSource {
     options: SearchOptions,
     path?: string,
   ): Promise<Outcome<FilesSearchResult>>;
+  /** For each name, the path of the file it means in the session's folder, or null for none. */
+  locate(session: string, names: string[]): Promise<Outcome<readonly (string | null)[]>>;
 }

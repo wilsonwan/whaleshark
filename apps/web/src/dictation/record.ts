@@ -42,7 +42,8 @@ const blocked =
   "The microphone is blocked. Allow it in the system's privacy settings and try again.";
 const stopped = "The microphone stopped.";
 const maxHeldSamples = 30 * dictationSampleRate;
-const maxInFlight = 10;
+/** The most pieces of sound on their way to the server at once. */
+export const maxInFlight = 10;
 const tooSlow = "The connection is too slow for dictation";
 
 /** Base64 of little-endian 16-bit samples, as `dictation.audio` takes them. */

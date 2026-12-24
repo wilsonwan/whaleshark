@@ -141,6 +141,7 @@ describe("hello and ping", () => {
         "message-keys",
         "changed-variables",
         "changed-settings",
+        "queue-actions",
         "record-receiver",
         "guests",
         "guest-notices",
@@ -151,6 +152,8 @@ describe("hello and ping", () => {
         "say-instead",
         "shared-projects",
         "side-chats",
+        "terminal-read",
+        "file-names",
       ],
       app: { name: "whaleshark-server", version },
     };

@@ -47,6 +47,24 @@ test("the steps between two texts are one row", () => {
   expect((rowsOf(items)[1] as WorkRow).steps.flatMap(itemsOf)).toEqual(items.slice(1, 4));
 });
 
+describe("a turn that the agent began itself", () => {
+  const notice = { ...base(), kind: "notice", text: "Ended", startsTurn: true } as const;
+  const shown = (items: TimelineItem[], mode: "Minimal" | "Balanced") =>
+    readerRows(items, mode, false).map((row): unknown =>
+      row.kind === "entry" ? row.item : row.kind,
+    );
+
+  test("leaves the answer before it in the shortest view", () => {
+    const items = [said(), run("ls"), said(), notice, said(), said()];
+    expect(shown(items, "Minimal")).toEqual([items[2], notice, items[5]]);
+  });
+
+  test("comes after the changes of the turn before it", () => {
+    const items = [edit("a.ts"), said(), notice, said()];
+    expect(shown(items, "Balanced")).toEqual(["files", items[1], "changes", notice, items[3]]);
+  });
+});
+
 describe("what the steps did", () => {
   const words = (...items: TimelineItem[]) => workWords(stepsOf(...items)).words;
 

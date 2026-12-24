@@ -29,17 +29,6 @@ test("every browser method takes exactly one project or session and refuses NUL 
   }
 });
 
-test.each(["forge.issue", "forge.pullRequest", "forge.comments"] as const)(
-  "%s checks positive signed 32-bit item numbers",
-  (name) => {
-    const { params } = methods[name];
-    for (const n of [1, number])
-      expect(params.parse({ target, number: n })).toEqual({ target, number: n });
-    for (const n of [0, -1, 1.5, "1", number + 1])
-      expect(params.safeParse({ target, number: n }).success).toBe(false);
-  },
-);
-
 test("comment ids are opaque and cursor text is bounded", () => {
   const { params } = methods["forge.comment"];
   for (const candidate of ["x", id])

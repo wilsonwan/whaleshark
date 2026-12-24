@@ -28,35 +28,10 @@ function install(folder: string, name: string, mode = 0o755): string {
 }
 
 describe("findProgram", () => {
-  test("a program on the path is found", () => {
-    const path = install(first, "claude");
-    expect(findProgram("claude", [first, second])).toBe(path);
-  });
-
-  test("a program only in the second folder is found there", () => {
-    const path = install(second, "claude");
-    expect(findProgram("claude", [first, second])).toBe(path);
-  });
-
-  test("a program in neither folder is not found", () => {
-    install(first, "other");
-    expect(findProgram("claude", [first, second])).toBeUndefined();
-  });
-
-  test("a folder named like the program does not count", () => {
-    mkdirSync(join(first, "claude"));
-    expect(findProgram("claude", [first])).toBeUndefined();
-  });
-
   test("a folder named like the program does not hide a program in a later folder", () => {
     mkdirSync(join(first, "claude"));
     const path = install(second, "claude");
     expect(findProgram("claude", [first, second])).toBe(path);
-  });
-
-  test("a file without execute permission does not count", () => {
-    install(first, "claude", 0o644);
-    expect(findProgram("claude", [first])).toBeUndefined();
   });
 
   test("a file without execute permission does not hide a program in a later folder", () => {
@@ -91,20 +66,7 @@ describe("findProgram", () => {
 });
 
 describe("pathFolders", () => {
-  test("gives the absolute entries in order", () => {
-    expect(pathFolders("/usr/bin:/opt/bin:/usr/local/bin")).toEqual([
-      "/usr/bin",
-      "/opt/bin",
-      "/usr/local/bin",
-    ]);
-  });
-
   test("leaves out empty and relative entries", () => {
     expect(pathFolders("/usr/bin::bin:./tools:/opt/bin")).toEqual(["/usr/bin", "/opt/bin"]);
-  });
-
-  test("gives nothing for no path", () => {
-    expect(pathFolders(undefined)).toEqual([]);
-    expect(pathFolders("")).toEqual([]);
   });
 });

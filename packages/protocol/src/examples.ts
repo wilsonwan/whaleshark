@@ -1004,6 +1004,25 @@ const requestId = "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f";
 const questionRequestId = "2a9d6e4c-8b1f-4c3a-a5d7-9e0f1a2b3c4d";
 const trustRequestId = "9b3c5d7e-1a2f-4b4c-8d6e-0f1a2b3c4d5e";
 const secretRequestId = "5e7a9c1b-3d4f-4a6b-8c0d-2e4f6a8b0c1d";
+const sessionBackground = [
+  {
+    id: "3f0c6a52-7a51-4e0e-9a55-0d1f5b7c2e11",
+    kind: "command",
+    text: "pnpm dev",
+    since: 1765451000000,
+    canStop: true,
+  },
+  {
+    id: "8f2f7b0e-5d5e-4c7a-8a1c-2b9d6e4f1a22",
+    kind: "subagent",
+    text: "Review the change",
+    since: 1765451050000,
+    item: "6d0c1b7e-0f0f-4c55-9f0e-7a1f5e2d3c44",
+    canStop: false,
+    end: { at: 1765451090000, how: "failed" },
+  },
+];
+
 const sessionHold = { reason: "pnpm build in the background", until: 1765451400000 };
 const sessionRequest = { id: requestId, kind: "approval", at: 1765451100500, seq: 32 };
 const secretSessionRequest = { id: secretRequestId, kind: "secret", at: 1765451100600, seq: 93 };
@@ -1357,7 +1376,11 @@ const directoryChanged = [
     epoch,
     previous: 17,
     seq: 18,
-    entities: [session(18, sessionId, "working", 1765451100000, null, undefined, sessionHold)],
+    entities: [
+      session(18, sessionId, "working", 1765451100000, null, undefined, sessionHold, {
+        background: sessionBackground,
+      }),
+    ],
   },
   {
     epoch,
@@ -2736,6 +2759,24 @@ const sessionsEditQueued = {
   result: [{}],
 };
 
+const sessionsMoveQueued = {
+  params: [
+    { session: sessionId, entry: followUpEntry.id, before: steerEntry.id },
+    { session: sessionId, entry: followUpEntry.id, before: null },
+  ],
+  result: [{}],
+};
+
+const sessionsSendQueued = {
+  params: [{ session: sessionId, entry: followUpEntry.id }],
+  result: [{}],
+};
+
+const sessionsRestoreQueued = {
+  params: [{ session: sessionId, entry: followUpEntry.id }],
+  result: [{}],
+};
+
 const sessionsStop = { params: [{ session: sessionId }], result: [{}] };
 
 const sessionsAnswer = {
@@ -2975,6 +3016,11 @@ const sessionsSwitchAgent = {
   result: [{}],
 };
 const firstSubagentSeq = 81;
+const sessionsStopBackground = {
+  params: [{ session: sessionId, id: "3f0c6a52-7a51-4e0e-9a55-0d1f5b7c2e11" }],
+  result: [{}],
+};
+
 const sessionsStopSubagent = {
   params: [{ session: sessionId, item: envelope(firstSubagentSeq).id }],
   result: [{}],
@@ -3474,6 +3520,12 @@ export const itemExamples: readonly unknown[] = [
     duration: status === "running" ? null : 935,
     ...(status === "failed" && { error: "The build log was missing" }),
   })),
+  {
+    ...envelope(841),
+    kind: "notice",
+    text: "“npm test” failed in the background, so the agent went on by itself.",
+    startsTurn: true,
+  },
   {
     ...envelope(85),
     kind: "agent-switch",
@@ -4725,6 +4777,17 @@ const terminalsInput = {
   ],
   result: [{}],
 };
+const terminalsRead = {
+  params: [
+    { target: { session: sessionId }, terminal: "t-4f2a9c1e" },
+    { target: { project: apiId }, terminal: "t-9a0b4f63" },
+  ],
+  result: [
+    { lines: [], cut: false },
+    { lines: ["$ pnpm dev", "", "Error: address already in use :::3000"], cut: false },
+    { lines: ["line 1001", "line 1002"], cut: true },
+  ],
+};
 const terminalsResize = {
   params: [{ terminal: "t-4f2a9c1e", cols: 100, rows: 40 }],
   result: [{ terminal: terminal({ cols: 100, rows: 40 }) }],
@@ -5921,11 +5984,15 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
     ...requests("sessions.stopSubagent", 2801, sessionsStopSubagent.params),
+    ...requests("sessions.stopBackground", 2802, sessionsStopBackground.params),
     ...requests("sessions.answer", 285, sessionsAnswer.params),
     ...requests("sessions.setMode", 600, sessionsSetMode.params),
     ...requests("sessions.queue", 800, sessionsQueue.params),
     ...requests("sessions.unqueue", 810, sessionsUnqueue.params),
     ...requests("sessions.editQueued", 812, sessionsEditQueued.params),
+    ...requests("sessions.moveQueued", 814, sessionsMoveQueued.params),
+    ...requests("sessions.sendQueued", 816, sessionsSendQueued.params),
+    ...requests("sessions.restoreQueued", 817, sessionsRestoreQueued.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
@@ -5977,6 +6044,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.detach", 750, terminalsDetach.params),
     ...requests("terminals.input", 760, terminalsInput.params),
     ...requests("terminals.resize", 770, terminalsResize.params),
+    ...requests("terminals.read", 785, terminalsRead.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
     ...requests("attachments.read", 795, attachmentsRead.params),
@@ -6104,6 +6172,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(270, sessionsSend.result),
     ...replies(280, sessionsStop.result),
     ...replies(2801, sessionsStopSubagent.result),
+    ...replies(2802, sessionsStopBackground.result),
     ...replies(285, sessionsAnswer.result),
     ...replies(600, sessionsSetMode.result),
     ...replies(800, sessionsQueue.result),
@@ -6154,6 +6223,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(750, terminalsDetach.result),
     ...replies(760, terminalsInput.result),
     ...replies(770, terminalsResize.result),
+    ...replies(785, terminalsRead.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
     ...replies(3930, pullWatch.result),
@@ -7114,6 +7184,14 @@ const filesFind = {
   ],
 };
 
+const filesLocate = {
+  params: [
+    { target: { session: sessionId }, names: ["src/client.ts", "client.ts", "/etc/hosts"] },
+    { target: { project: apiId }, names: ["README.md"] },
+  ],
+  result: [{ paths: ["src/client.ts", "src/client.ts", null] }, { paths: ["README.md"] }],
+};
+
 export const methodExamples: Record<
   MethodName,
   { params: readonly unknown[]; result: readonly unknown[] }
@@ -7148,6 +7226,7 @@ export const methodExamples: Record<
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
   "sessions.stopSubagent": sessionsStopSubagent,
+  "sessions.stopBackground": sessionsStopBackground,
   "sessions.setMode": sessionsSetMode,
   "sessions.setModel": sessionsSetModel,
   "sessions.compact": sessionsCompact,
@@ -7227,6 +7306,9 @@ export const methodExamples: Record<
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,
   "sessions.editQueued": sessionsEditQueued,
+  "sessions.moveQueued": sessionsMoveQueued,
+  "sessions.sendQueued": sessionsSendQueued,
+  "sessions.restoreQueued": sessionsRestoreQueued,
   "sessions.rename": sessionsRename,
   "sessions.pin": sessionsPin,
   "sessions.snooze": sessionsSnooze,
@@ -7268,6 +7350,7 @@ export const methodExamples: Record<
   "files.read": filesRead,
   "files.search": filesSearch,
   "files.find": filesFind,
+  "files.locate": filesLocate,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,
@@ -7301,6 +7384,7 @@ export const methodExamples: Record<
   "terminals.list": terminalsList,
   "terminals.create": terminalsCreate,
   "terminals.attach": terminalsAttach,
+  "terminals.read": terminalsRead,
   "terminals.detach": terminalsDetach,
   "terminals.input": terminalsInput,
   "terminals.resize": terminalsResize,

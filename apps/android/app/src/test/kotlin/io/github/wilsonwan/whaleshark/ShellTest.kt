@@ -13,9 +13,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.hub.HubWay
@@ -265,8 +267,11 @@ internal fun SemanticsNodeInteractionsProvider.dismissSheet(title: String) {
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
-abstract class ShellFixture {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+abstract class ShellFixture(
+    @get:Rule
+    val compose: AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity> =
+        createAndroidComposeRule<MainActivity>()
+) {
     internal val app
         get() = compose.activity.application as ScriptedApp
 

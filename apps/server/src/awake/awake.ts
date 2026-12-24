@@ -23,7 +23,7 @@ export interface AwakeOptions {
   log: (line: string) => void;
 }
 
-/** Keeps the computer awake while a session works or an agent's background job runs. */
+/** Keeps the computer awake while a session works or something of an agent runs in the background. */
 export class Awake {
   #options: AwakeOptions;
   #working = new Set<string>();
@@ -41,7 +41,8 @@ export class Awake {
     directory.observeSessions({
       log: this.#options.log,
       changed: (_previous, { id, data }) => {
-        if (data.state === "working") this.#working.add(id);
+        const runs = data.background?.some(({ end }) => !end);
+        if (data.state === "working" || runs) this.#working.add(id);
         else this.#working.delete(id);
         this.update();
       },
