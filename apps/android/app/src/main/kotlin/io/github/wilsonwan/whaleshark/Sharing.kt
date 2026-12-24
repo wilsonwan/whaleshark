@@ -89,7 +89,13 @@ internal fun visibleText(raw: String): String = buildString {
 }
 
 /** What another app shared, read and checked, until the message box takes it. */
-internal class Shared(val text: String, val files: List<PickedFile>, val problems: List<String>) {
+internal class Shared(
+    val text: String,
+    val files: List<PickedFile>,
+    val problems: List<String>,
+    /** Whether the message box starts to take dictated text. */
+    val speak: Boolean = false,
+) {
     val empty
         get() = text.isEmpty() && files.isEmpty() && problems.isEmpty()
 }
@@ -128,13 +134,15 @@ internal class Sharing(private val context: Context, private val scope: Coroutin
                         held.text.withShared(next.text),
                         held.files + next.files,
                         held.problems + next.problems,
+                        held.speak,
                     )
         }
     }
 
     /** Opens an empty message box, as the launcher's New session shortcut asks. */
-    fun startNew() {
-        if (waiting == null) waiting = Shared("", emptyList(), emptyList())
+    fun startNew(speak: Boolean = false) {
+        val held = waiting ?: Shared("", emptyList(), emptyList())
+        if (waiting == null || speak) waiting = Shared(held.text, held.files, held.problems, speak)
     }
 
     fun taken(shared: Shared) {
@@ -254,6 +262,7 @@ internal fun NewSessionState.take(shared: Shared): Boolean {
     if (shared.text.isNotEmpty() && fits) edit(text)
     waiting.add(shared.files, shared.problems + listOfNotNull(SHARED_TOO_LONG.takeUnless { fits }))
     waiting.place()
+    if (shared.speak) machine.dictation.wish(this)
     return true
 }
 

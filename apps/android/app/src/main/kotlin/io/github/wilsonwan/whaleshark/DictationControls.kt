@@ -53,6 +53,7 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             permissionPending = false
             denied = !it
+            if (!it) controller.dropWish()
         }
     val activity = LocalActivity.current as? MainActivity
     fun covered() = (activity?.covers ?: 0) > 0 || owner.machine.visuals?.full != null
@@ -104,6 +105,7 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
             return
         }
         denied = false
+        controller.dropWish()
         controller.toggle(
             owner,
             connection,
@@ -112,6 +114,10 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
         )
     }
     WhenReady(owner, conversation = false, ::press)
+    val lock = LocalAppLock.current
+    val locked = lock != null && lock.locked && lock.hidesText
+    val wished = controller.wishes(owner) && enabled && !locked && !covered() && owner.place != null
+    LaunchedEffect(wished) { if (wished && !owner.dictating) press() }
     val click by rememberUpdatedState { if (enabled) press() }
     Box(
         Modifier.sizeIn(minWidth = touchTarget, minHeight = touchTarget)
