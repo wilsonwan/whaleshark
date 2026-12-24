@@ -105,7 +105,21 @@ If you do not like a change, comment on its line:
 Comments that wait stay on that device, also after you close the app. Any key in them is hidden there.
 The desktop remembers whether long lines wrap.
 
-## Commit and push from the phone
+## Commit, push and open a pull request
+
+On the desktop, open **Git** in the tools pane. The message is written for you when you open it. Change
+it if you like: what you typed stays. The button with the wand writes it again, and **Undo** brings your
+own text back.
+
+1. Press **Commit and push**. All changes go in, or only the staged files when you staged some.
+2. The button becomes **Open a PR**. The title and the description are written for you too.
+3. The pull request then stands there with its checks.
+
+The arrow beside the button has the other ways: only commit, do all of it in one go, or choose files. If
+the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
+new branch first.
+
+### From the phone
 
 1. In the menu of the session, choose **Changes**. All files are chosen. To leave some out, press
    **Choose files** in the menu of that page.

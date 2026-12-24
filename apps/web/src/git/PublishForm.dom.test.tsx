@@ -56,6 +56,11 @@ test.each<[MockRepositoryInit, string, boolean | null]>([
     "Pushes 2 commits on main and opens a pull request into dev.",
     null,
   ],
+  [
+    { files: [], suggestedBase: "dev", upstream: { name: "origin/main" } },
+    "Opens a pull request from main into dev.",
+    null,
+  ],
 ])("sends exactly what the plan describes for %j", async (repo, plan, all) => {
   const { git } = await open(repo);
   expect(calls(git, "generate")).toStrictEqual([

@@ -10,10 +10,23 @@ import {
 import { z } from "zod";
 import { CloudAccess } from "./dictation/cloud-access.ts";
 import { MethodError } from "./method-error.ts";
-import { baseInstructions, cleanUp, pullRequest, shortTextPrompt, title } from "./session-title.ts";
+import {
+  baseInstructions,
+  cleanUp,
+  commitText,
+  pullRequest,
+  shortTextPrompt,
+  title,
+} from "./session-title.ts";
 
 type Endpoint = Omit<TitleApi, "model">;
-const anthropicLimits = { title: 4096, branchName: 4096, pullRequestText: 8192, cleanUp: 8192 };
+const anthropicLimits = {
+  title: 4096,
+  branchName: 4096,
+  pullRequestText: 8192,
+  commitText: 4096,
+  cleanUp: 8192,
+};
 type Operation = keyof typeof anthropicLimits;
 const chat = z.object({
   choices: z
@@ -185,7 +198,7 @@ export class TitleService {
     const system =
       baseInstructions +
       "\n" +
-      { title, branchName, pullRequestText: pullRequest, cleanUp }[operation];
+      { title, branchName, pullRequestText: pullRequest, commitText, cleanUp }[operation];
     return async (text: string, signal: AbortSignal) => {
       if (!saved || !matches(this.#saved(), saved)) throw failure(missing);
       const key = this.#access.readKey("title-api");

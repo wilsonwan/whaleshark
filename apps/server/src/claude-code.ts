@@ -58,6 +58,7 @@ import {
 import {
   claudeCodeBranchName,
   claudeCodeCleanUp,
+  claudeCodeCommitText,
   claudeCodePullRequest,
   claudeCodeTitle,
 } from "./claude-code-title.ts";
@@ -229,6 +230,11 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       const program = options.locate(request.env);
       if (!program) throw new Error(notInstalledText);
       return claudeCodePullRequest(program, request, clock);
+    },
+    async commitText(request) {
+      const program = options.locate(request.env);
+      if (!program) throw new Error(notInstalledText);
+      return claudeCodeCommitText(program, request, clock);
     },
     async readLimits({ env, signal, clean }) {
       const program = options.locate(env);

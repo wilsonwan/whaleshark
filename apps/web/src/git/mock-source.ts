@@ -46,6 +46,8 @@ export type GitAction =
   | "stage"
   | "unstage"
   | "commit"
+  | "writeMessage"
+  | "startBranch"
   | "fetch"
   | "pull"
   | "push";
@@ -66,7 +68,9 @@ export type GitCall =
     }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
-  | { action: "commit"; session: string; params: { message: string } };
+  | { action: "commit"; session: string; params: { message: string } }
+  | { action: "writeMessage"; session: string; params: { staged: boolean } }
+  | { action: "startBranch"; session: string; params: { hint: string } };
 
 export interface MockFailure {
   action: GitAction;
@@ -86,6 +90,8 @@ export interface MockGitOptions {
   connected?: boolean;
   account?: Account;
   suggestion?: Suggestion;
+  /** What `writeMessage` answers. Without it the text is empty. */
+  commitText?: () => string;
   onPullRequest?: (
     session: string,
     summary: PullRequestSummary | null,
@@ -288,6 +294,18 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
       run<WriteResult>({ action: "unstage", session, params: change }, (repository) => {
         const outcome = unstage(repository, change);
         return outcome.ok ? ok(withStatus(repository)) : outcome;
+      }),
+    writeMessage: (session, staged) =>
+      run({ action: "writeMessage", session, params: { staged } }, () => {
+        const message = options.commitText?.() ?? "";
+        return ok({ message, generated: message !== "" });
+      }),
+    startBranch: (session, hint) =>
+      run({ action: "startBranch", session, params: { hint } }, (repository) => {
+        const branch = hint.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
+        repository.branch = branch;
+        repository.upstream = null;
+        return ok({ ...withStatus(repository), branch });
       }),
     commit: (session, message) =>
       run<CommitResult>({ action: "commit", session, params: { message } }, (repository) => {

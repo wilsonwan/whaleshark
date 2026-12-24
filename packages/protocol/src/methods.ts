@@ -101,7 +101,11 @@ import {
   gitPushResultSchema,
   gitStatusParamsSchema,
   gitStatusResultSchema,
+  gitStartBranchParamsSchema,
+  gitStartBranchResultSchema,
   gitTargetParamsSchema,
+  gitWriteMessageParamsSchema,
+  gitWriteMessageResultSchema,
   gitWriteResultSchema,
 } from "./git.ts";
 import {
@@ -384,6 +388,10 @@ export const methods = {
   "git.pull": { params: gitTargetParamsSchema, result: gitPullResultSchema },
   /** Pushes the current branch to the branch of the same name on its remote. */
   "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
+  /** Writes the text of a commit from the changes, with the model that writes titles. */
+  "git.writeMessage": { params: gitWriteMessageParamsSchema, result: gitWriteMessageResultSchema },
+  /** Makes a branch where the HEAD is and moves to it, with the changes. */
+  "git.startBranch": { params: gitStartBranchParamsSchema, result: gitStartBranchResultSchema },
   ...pullRequestMethods,
   ...linkMethods,
   ...imageMethods,

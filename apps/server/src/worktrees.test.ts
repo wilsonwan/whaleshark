@@ -126,7 +126,14 @@ function open(options: SceneOptions = {}) {
     dataDir,
     log: (line) => logs.push(line),
   });
-  const writer = new GitWriter({ runGit, clock, targets, slots, log: () => {} });
+  const writer = new GitWriter({
+    runGit,
+    clock,
+    targets,
+    slots,
+    log: () => {},
+    branchNaming: () => settings,
+  });
   const add = (path: string) => projects.add(realpathSync(path)).id;
   return { worktrees, projects, settings, held, logs, writer, add, project: add(repo) };
 }

@@ -20,6 +20,8 @@ import {
   type Run,
 } from "./git-target.ts";
 import { quote } from "./log.ts";
+import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
+import { maxNameSuffix, suffixed } from "./worktree-names.ts";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -55,7 +57,8 @@ type WriteMethod =
   | "git.commit"
   | "git.fetch"
   | "git.pull"
-  | "git.push";
+  | "git.push"
+  | "git.startBranch";
 
 const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> = {
   "git.stage": { ms: stageTimeLimitMs },
@@ -79,6 +82,7 @@ const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> =
     timedOut:
       "The push did not finish within 2 minutes and was stopped. It may have reached the remote: fetch to see where it stands.",
   },
+  "git.startBranch": { ms: stageTimeLimitMs },
 };
 
 const operationNames: Readonly<Record<NonNullable<GitRepository["operation"]>, string>> = {
@@ -114,6 +118,7 @@ export interface GitWriterOptions {
   targets: GitTargets;
   slots: GitWriteSlots;
   log: (line: string) => void;
+  branchNaming: () => BranchNamingSettings;
 }
 
 interface Scene {
@@ -237,6 +242,23 @@ export class GitWriter {
     });
   }
 
+  startBranch(params: ParsedParams<"git.startBranch">): Promise<Result<"git.startBranch">> {
+    return this.#write("git.startBranch", params.target, async (scene) => {
+      const before = await statusBefore(scene);
+      checkNoOperation(before);
+      const wanted = branchNaming(this.#options.branchNaming()).fallback(params.hint);
+      for (const branch of suffixed(wanted)) {
+        if (await branchExists(scene, branch)) continue;
+        await git(scene, ["switch", "--quiet", "--no-track", "--create", branch]);
+        return { branch, status: await statusAfter(scene) };
+      }
+      throw new MethodError(
+        errorCode.invalidBranch,
+        `The branches ${name(wanted)} to ${name(wanted)}-${maxNameSuffix} exist already.`,
+      );
+    });
+  }
+
   async publish(
     location: Pick<Scene, "folder" | "repository" | "folders">,
     {
@@ -343,6 +365,21 @@ export function checkCommit(before: GitRepository, all: boolean) {
       "Some files are in conflict. Resolve and stage them first.",
     );
   }
+}
+
+async function branchExists(scene: Scene, branch: string) {
+  const heads = await scene.run({
+    cwd: scene.repository.root,
+    args: [
+      "for-each-ref",
+      "--format=%(refname)",
+      `refs/heads/${branch}`,
+      `refs/remotes/*/${branch}`,
+    ],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "cut",
+  });
+  return heads.stdout.length > 0;
 }
 
 async function stageAll(scene: Scene) {

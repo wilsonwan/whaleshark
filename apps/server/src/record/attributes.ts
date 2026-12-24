@@ -224,7 +224,7 @@ export const attributes = {
   "whaleshark.app.step": one(appSteps),
   "whaleshark.app.through_hub": flag,
 
-  "whaleshark.short_text": one(["title", "branch_name", "pull_request", "clean_up"]),
+  "whaleshark.short_text": one(["title", "branch_name", "commit", "pull_request", "clean_up"]),
   /** How long it waited for its turn before it started. */
   "whaleshark.queued": seconds,
 

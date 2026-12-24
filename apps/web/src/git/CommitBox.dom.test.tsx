@@ -1,0 +1,168 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { errorCode } from "@whaleshark/protocol";
+import { afterEach, expect, test } from "vite-plus/test";
+import { openSession, repositoryOf, showGitTab, startOpen } from "../test/git";
+import { resetCommitDrafts } from "./drafts";
+import { sampleLink } from "./mock-pull-requests";
+import type { MockRepositoryInit } from "./mock-repository";
+import type { MockGitOptions } from "./mock-source";
+
+afterEach(resetCommitDrafts);
+
+const tools = () => screen.getByRole("complementary", { name: "Tools" });
+const button = (name: string) => within(tools()).getByRole("button", { name });
+const findButton = (name: string) => within(tools()).findByRole("button", { name });
+const field = () =>
+  within(tools()).getByRole<HTMLTextAreaElement>("textbox", { name: "Commit message" });
+const changed = [
+  { path: "cart.ts", head: "1\n", index: "1\n", worktree: "2\n" },
+  { path: "codes.ts", worktree: "new\n" },
+];
+
+async function start(change: MockRepositoryInit = {}, options: Partial<MockGitOptions> = {}) {
+  const repository = repositoryOf({
+    branch: "discount",
+    suggestedBase: "main",
+    upstream: { name: "origin/discount" },
+    files: changed,
+    ...change,
+  });
+  const app = await startOpen({
+    repositories: { s1: repository, s2: repositoryOf({ branch: "beta" }) },
+    options: { commitText: () => "Add the discount code", ...options },
+  });
+  await findButton("Fetch");
+  const calls = (...actions: string[]) =>
+    app.git.calls.filter((call) => actions.includes(call.action));
+  const choose = async (name: RegExp) => {
+    await app.user.click(button("Other ways to commit"));
+    await app.user.click(await screen.findByRole("menuitem", { name }));
+  };
+  return { ...app, calls, choose };
+}
+
+test("the message is written once when the page opens, and one button then commits, pushes and opens a PR that it shows with its checks", async () => {
+  const { calls, git, user } = await start();
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  await user.click(await findButton("Commit and push"));
+  const open = await findButton("Open a PR");
+  expect(calls("stage", "commit", "push").map((call) => call.action)).toEqual([
+    "stage",
+    "commit",
+    "push",
+  ]);
+  expect(calls("commit")).toMatchObject([{ params: { message: "Add the discount code" } }]);
+  expect(calls("writeMessage")).toHaveLength(1);
+  expect(within(tools()).queryByRole("textbox", { name: "Commit message" })).toBeNull();
+
+  await user.click(open);
+  await user.click(await findButton("Publish"));
+  await waitFor(() => expect(git.calls.some((call) => call.action === "publish")).toBe(true));
+  await showGitTab();
+  await user.click(
+    await within(tools()).findByRole("button", { name: /^#100 Update the project/ }),
+  );
+  expect(await within(tools()).findByText("Open on GitHub")).toBeTruthy();
+});
+
+test("typed text stays when a text arrives late or the page opens again, and the wand replaces it with a way back", async () => {
+  const { git, user } = await start({}, { hold: ["writeMessage"] });
+  await user.type(field(), "Mine");
+  await act(async () => git.pending()[0]!.release());
+  expect(field().value).toBe("Mine");
+  git.setHold([]);
+  await openSession("s2");
+  await openSession("s1");
+  await findButton("Fetch");
+  expect(field().value).toBe("Mine");
+
+  await user.click(button("Write the message again"));
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  await user.click(button("Undo"));
+  expect(field().value).toBe("Mine");
+  expect(within(tools()).queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+test("on the main branch the button says where it pushes, and the changes can move to a branch first", async () => {
+  const { calls, user } = await start({ branch: "main", upstream: { name: "origin/main" } });
+  await findButton("Commit and push to main");
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  await user.click(button("Start a branch"));
+  await findButton("Commit and push");
+  expect(calls("startBranch")).toMatchObject([{ params: { hint: "Add the discount code" } }]);
+  expect(calls("commit", "push")).toEqual([]);
+  expect(within(tools()).queryByRole("button", { name: "Start a branch" })).toBeNull();
+});
+
+test("the arrow has the other ways: only commit, all in one, and choose files", async () => {
+  const { calls, choose, git, user } = await start();
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  await choose(/^Choose files/);
+  await waitFor(() => expect(document.activeElement?.closest("ul")).toBeTruthy());
+  await user.click(button("Stage cart.ts"));
+  await findButton("Commit 1 staged file and push");
+  await choose(/^Commit only/);
+  await waitFor(() => expect(calls("commit")).toHaveLength(1));
+  expect(calls("push")).toEqual([]);
+
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  await choose(/^Commit, push and open a PR/);
+  await waitFor(() => expect(calls("publish")).toHaveLength(1));
+  expect(calls("publish")).toMatchObject([
+    {
+      params: {
+        title: "Update the project",
+        commit: { message: "Add the discount code", all: true },
+      },
+    },
+  ]);
+  await within(tools()).findByRole("button", { name: /^#100 Update the project/ });
+  expect(git.pending()).toEqual([]);
+});
+
+test("a pull request of another branch is not shown as the one of this branch", async () => {
+  const link = { ...sampleLink(7, "1".repeat(40)), title: "Another change", head: "other" };
+  await start({ pullRequest: link });
+  await findButton("Commit and push");
+  expect(within(tools()).queryByRole("button", { name: /^#7/ })).toBeNull();
+});
+
+test("a server that cannot write the text or start a branch gets neither button", async () => {
+  await start(
+    { branch: "main", upstream: { name: "origin/main" } },
+    {
+      failures: [
+        { action: "writeMessage", code: errorCode.unknownMethod, message: "Unknown method" },
+      ],
+    },
+  );
+  await findButton("Commit and push to main");
+  await waitFor(() =>
+    expect(
+      within(tools()).queryByRole("button", { name: /Write the message|Start a branch/ }),
+    ).toBeNull(),
+  );
+  expect(within(tools()).queryByText("Unknown method")).toBeNull();
+  expect(field().value).toBe("");
+});
+
+test("a push that fails after the commit says so and leaves Push as the step", async () => {
+  const { user } = await start(
+    {},
+    {
+      failures: [
+        {
+          action: "push",
+          code: errorCode.gitFailed,
+          message: "The remote refused it.",
+          once: true,
+        },
+      ],
+    },
+  );
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  await user.click(button("Commit and push"));
+  expect(await screen.findByText("The remote refused it.")).toBeTruthy();
+  await user.click(await findButton("Push 1 commit"));
+  await findButton("Open a PR");
+});

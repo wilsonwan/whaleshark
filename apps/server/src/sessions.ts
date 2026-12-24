@@ -542,6 +542,13 @@ function besideTheTurn(event: AdapterEvent): boolean {
  * before the directory changes, so a client that follows both sees a turn's last items before
  * the state that ends it.
  */
+function unavailablePullRequestText() {
+  return new MethodError(
+    errorCode.unsupported,
+    "This agent cannot write a pull request title and description.",
+  );
+}
+
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
   readonly usage: UsageHistory;
@@ -4597,7 +4604,7 @@ export class Sessions implements ToolSessions {
   #writer(
     agent: string | undefined,
     project: string | undefined,
-    operation: "title" | "branchName" | "pullRequestText" | "cleanUp",
+    operation: "title" | "branchName" | "pullRequestText" | "commitText" | "cleanUp",
     instructions = "",
   ) {
     const choice = this.#options.titleWriter?.();
@@ -4679,29 +4686,38 @@ export class Sessions implements ToolSessions {
   }
 
   pullRequestWriter(session: string) {
+    const writer = this.#gitWriter(session, "pullRequestText");
+    if (!writer.offered()) throw unavailablePullRequestText();
+    return writer;
+  }
+
+  commitWriter(session: string) {
+    return this.#gitWriter(session, "commitText");
+  }
+
+  #gitWriter(session: string, operation: "pullRequestText" | "commitText") {
     const { record, secrets } = this.#get(session);
-    const { agent, title, worktree } = record;
-    const unavailable = () =>
-      new MethodError(
-        errorCode.unsupported,
-        "This agent cannot write a pull request title and description.",
-      );
-    if (!this.#writer(agent, record.project, "pullRequestText")) throw unavailable();
+    const { agent, title, worktree, project } = record;
     let redacted = false;
     return {
       title,
       worktree: worktree?.folder,
       request: this.#store.firstRequest(session),
+      offered: () => !!this.#writer(agent, project, operation),
       scrub: (text: string) => {
         const clean = secrets.scrub(text);
         redacted ||= clean !== text;
         return clean;
       },
       write: (text: string, startedAt: number) => {
-        const writer = this.#writer(agent, record.project, "pullRequestText");
-        if (!writer) throw unavailable();
+        const writer = this.#writer(agent, project, operation);
+        if (!writer) {
+          if (operation === "pullRequestText") throw unavailablePullRequestText();
+          return Promise.resolve(undefined);
+        }
         if ((writer.different && redacted) || !writer.safe(text)) return Promise.resolve(undefined);
-        return this.#titles.pullRequest(text, startedAt, writer.title, writer.id);
+        const kind = operation === "commitText" ? "commit" : "pull_request";
+        return this.#titles.gitText(kind, text, startedAt, writer.title, writer.id);
       },
     };
   }

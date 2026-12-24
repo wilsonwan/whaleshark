@@ -98,7 +98,8 @@ type WriteMethod =
   | "git.commit"
   | "git.fetch"
   | "git.pull"
-  | "git.push";
+  | "git.push"
+  | "git.startBranch";
 
 interface SceneOptions {
   environment?: GitEnvironment;
@@ -141,6 +142,7 @@ function open(folder = repo, options: SceneOptions = {}) {
     targets,
     slots: new GitWriteSlots(),
     log: (line) => logs.push(line),
+    branchNaming: () => ({ branchPrefix: "me/", branchNaming: "prefix" }),
   });
   const reader = new GitReader({ runGit, clock, targets, log: () => {} });
   const projectFor = (path: string): Target => {
@@ -163,6 +165,7 @@ function open(folder = repo, options: SceneOptions = {}) {
     "git.fetch": (params: ParsedParams<"git.fetch">) => writer.fetch(params),
     "git.pull": (params: ParsedParams<"git.pull">) => writer.pull(params),
     "git.push": (params: ParsedParams<"git.push">) => writer.push(params),
+    "git.startBranch": (params: ParsedParams<"git.startBranch">) => writer.startBranch(params),
   };
   const call = async <M extends WriteMethod>(
     method: M,
@@ -756,6 +759,39 @@ describe("git.push", () => {
       "refs/heads/kept\nrefs/heads/main\n",
     );
     expect(git(env, remote, "rev-parse", "refs/heads/main").trim()).toBe(head(work));
+  });
+});
+
+describe("git.startBranch", () => {
+  test("moves to a new branch named after the hint, with the changes and what is staged", async () => {
+    write(repo, "a.txt", "one\n");
+    commitAll(env, repo, "first");
+    write(repo, "a.txt", "two\n");
+    write(repo, "b.txt", "new\n");
+    git(env, repo, "add", "b.txt");
+    const head = git(env, repo, "rev-parse", "HEAD");
+    const scene = open();
+    const first = await scene.call("git.startBranch", { hint: "Add the discount code WINTER10" });
+    expect(first.branch).toBe("me/add-the-discount-code-winter10");
+    expect(first.status?.repository).toMatchObject({
+      branch: first.branch,
+      upstream: null,
+      counts: { staged: 1, unstaged: 1 },
+    });
+    expect(git(env, repo, "rev-parse", "HEAD")).toBe(head);
+
+    git(env, repo, "update-ref", "refs/remotes/origin/me/add-the-discount-code-winter10-2", "HEAD");
+    const next = await scene.call("git.startBranch", { hint: "Add the discount code: WINTER10!" });
+    expect(next.branch).toBe("me/add-the-discount-code-winter10-3");
+  });
+
+  test("is refused while a merge is in progress", async () => {
+    write(repo, "a.txt", "one\n");
+    commitAll(env, repo, "first");
+    writeFileSync(join(repo, ".git", "MERGE_HEAD"), git(env, repo, "rev-parse", "HEAD"));
+    await expect(open().call("git.startBranch", { hint: "Next" })).rejects.toMatchObject({
+      code: errorCode.operationInProgress,
+    });
   });
 });
 

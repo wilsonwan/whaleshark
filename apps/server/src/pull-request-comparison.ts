@@ -10,6 +10,7 @@ import { refCommit } from "./git-write.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProposalFiles, maxProposalCommits, type Comparison } from "./pull-request-input.ts";
 
+const maxStyleCommits = 10;
 const maxOutput = 2 * 1024 * 1024;
 
 function patchText(output: Buffer, cut: boolean) {
@@ -21,13 +22,7 @@ function patchText(output: Buffer, cut: boolean) {
   }
 }
 
-export async function compareBranch(
-  location: ForgeLocation,
-  remote: string,
-  base: string,
-  includeChanges: boolean,
-  dataPath?: string,
-) {
+function newComparison(location: ForgeLocation) {
   const cwd = location.repository.root;
   const comparison: Comparison = { commits: [], files: [], total: 0, more: false, cut: false };
   async function git(args: readonly string[], allowOne = false) {
@@ -42,6 +37,57 @@ export async function compareBranch(
     if (output.cut) comparison.cut = true;
     return output;
   }
+  const isStaged = async () =>
+    (await git([...diffCommand, "--cached", "--quiet", ...summaryOptions], true)).code === 1;
+  return { comparison, git, isStaged };
+}
+
+type Work = ReturnType<typeof newComparison>;
+
+/** What the working folder, or its index with `staged`, has that the last commit has not. */
+export async function compareChanges(
+  location: ForgeLocation,
+  options: { staged: boolean; paths?: readonly string[]; dataPath?: string },
+) {
+  const { dataPath, paths } = options;
+  const staged = options.staged && !paths;
+  const only = paths && new Set(paths);
+  const work = newComparison(location);
+  const head = await refCommit(location, "HEAD");
+  if (head) {
+    const log = await work.git([
+      "log",
+      "--no-show-signature",
+      "--max-count=" + maxStyleCommits,
+      "-z",
+      "--format=%s",
+      head,
+      "--",
+    ]);
+    for (const subject of log.stdout.toString().split("\0"))
+      if (subject) work.comparison.commits.push({ subject, body: "" });
+  }
+  const cached = staged || (!head && (await work.isStaged()));
+  if (head || cached)
+    await addTracked(
+      work,
+      [...(cached ? ["--cached"] : []), ...(head ? [head] : [])],
+      dataPath,
+      only,
+    );
+  if (!staged) await addUntracked(work, location, dataPath, only);
+  return work.comparison;
+}
+
+export async function compareBranch(
+  location: ForgeLocation,
+  remote: string,
+  base: string,
+  includeChanges: boolean,
+  dataPath?: string,
+) {
+  const work = newComparison(location);
+  const { comparison, git } = work;
   const head = await refCommit(location, "HEAD");
   const target = head && (await refCommit(location, "refs/remotes/" + remote + "/" + base));
   let start = head;
@@ -73,108 +119,124 @@ export async function compareBranch(
     }
   }
   if (!includeChanges && (!head || start === head)) return comparison;
-  const staged =
-    includeChanges &&
-    (await git([...diffCommand, "--cached", "--quiet", ...summaryOptions], true)).code === 1;
-  const command = [
-    ...diffCommand,
-    ...(staged ? ["--cached"] : []),
-    ...(start ? [start] : []),
-    ...(!includeChanges && head ? [head] : []),
-  ];
-  if (head || staged) {
-    const output = await git(
-      excludingData(
-        [...command, ...summaryOptions, "--no-renames", "--raw", "--numstat", "-z"],
-        dataPath,
-      ),
+  const staged = includeChanges && (await work.isStaged());
+  if (head || staged)
+    await addTracked(
+      work,
+      [
+        ...(staged ? ["--cached"] : []),
+        ...(start ? [start] : []),
+        ...(!includeChanges && head ? [head] : []),
+      ],
+      dataPath,
     );
-    comparison.more = output.cut;
-    const fields = output.stdout.toString("latin1").split("\0");
-    let index = 0;
-    while (fields[index]?.startsWith(":") && index + 2 < fields.length) {
-      comparison.total++;
-      index += 2;
-    }
-    for (let i = 0; i < Math.min(maxProposalFiles, comparison.total); i++) {
-      const letter = fields[2 * i].slice(-1);
-      const bytes = Buffer.from(fields[2 * i + 1], "latin1");
-      const path = decodeLine(bytes);
-      const stat = fields[index + i];
-      const counts =
-        stat && index + i + 1 < fields.length
-          ? parseSummary(Buffer.from(stat, "latin1")).counts
-          : undefined;
-      comparison.files.push({
-        path: path ?? bytes.toString(),
-        change: letter,
-        async read(wantPatch) {
-          if (counts === null) return { omitted: "binary" };
-          if (!path || !isGitPath(path)) return { counts, omitted: "unavailable" };
-          if (!wantPatch) return { counts };
-          const args = [...command, ...patchOptions, "--no-renames"];
-          const patch = await git(excludingData(args, dataPath, "", path));
-          return { counts, ...patchText(patch.stdout, patch.cut) };
-        },
-      });
-    }
-  }
-  if (includeChanges && !staged) {
-    const untracked = await git(
-      excludingData(["ls-files", "--others", "--exclude-standard", "-z"], dataPath),
-    );
-    if (untracked.cut) comparison.more = true;
-    const { stdout } = untracked;
-    for (let from = 0; from < stdout.length;) {
-      const end = stdout.indexOf(0, from);
-      if (end < 0) break;
-      const bytes = stdout.subarray(from, end);
-      from = end + 1;
-      comparison.total++;
-      if (comparison.total > maxProposalFiles) continue;
-      const path = decodeLine(bytes);
-      comparison.files.push({
-        path: path ?? bytes.toString(),
-        change: "A",
-        async read(wantPatch) {
-          if (!path || !isGitPath(path)) return { omitted: "unavailable" };
-          const absolute = join(cwd, path);
-          const parent = dirname(absolute);
-          if ((await realpath(parent)) !== parent) return { omitted: "unavailable" };
-          const file = await untrackedFile(absolute);
-          if (file.kind === "too-large") return { omitted: "too large" };
-          if (file.kind === "link")
-            return {
-              counts: { added: 1, removed: 0 },
-              ...(file.text === undefined
-                ? { omitted: "not UTF-8" }
-                : { patch: "+++ " + path + "\n+" + file.text }),
-            };
-          const output = await git(
-            [
-              ...diffCommand,
-              "--no-index",
-              ...(wantPatch ? patchOptions : summaryOptions),
-              "--numstat",
-              "-z",
-              "--",
-              "/dev/null",
-              "./" + path,
-            ],
-            true,
-          );
-          const boundary = output.stdout.indexOf("\0\0");
-          const counts = parseSummary(
-            output.stdout.subarray(0, boundary < 0 ? undefined : boundary),
-          ).counts;
-          if (counts === null) return { omitted: "binary" };
-          return {
-            counts,
-            ...(boundary < 0 ? {} : patchText(output.stdout.subarray(boundary + 2), output.cut)),
-          };
-        },
-      });
-    }
-  }
+  if (includeChanges && !staged) await addUntracked(work, location, dataPath);
   return comparison;
+}
+
+async function addTracked(
+  { comparison, git }: Work,
+  between: readonly string[],
+  dataPath: string | undefined,
+  only?: ReadonlySet<string>,
+) {
+  const command = [...diffCommand, ...between];
+  const output = await git(
+    excludingData(
+      [...command, ...summaryOptions, "--no-renames", "--raw", "--numstat", "-z"],
+      dataPath,
+    ),
+  );
+  comparison.more = output.cut;
+  const fields = output.stdout.toString("latin1").split("\0");
+  let index = 0;
+  while (fields[index]?.startsWith(":") && index + 2 < fields.length) index += 2;
+  for (let i = 0; 2 * i < index; i++) {
+    const letter = fields[2 * i].slice(-1);
+    const bytes = Buffer.from(fields[2 * i + 1], "latin1");
+    const path = decodeLine(bytes);
+    if (only && !(path && only.has(path))) continue;
+    if (++comparison.total > maxProposalFiles) continue;
+    const stat = fields[index + i];
+    const counts =
+      stat && index + i + 1 < fields.length
+        ? parseSummary(Buffer.from(stat, "latin1")).counts
+        : undefined;
+    comparison.files.push({
+      path: path ?? bytes.toString(),
+      change: letter,
+      async read(wantPatch) {
+        if (counts === null) return { omitted: "binary" };
+        if (!path || !isGitPath(path)) return { counts, omitted: "unavailable" };
+        if (!wantPatch) return { counts };
+        const args = [...command, ...patchOptions, "--no-renames"];
+        const patch = await git(excludingData(args, dataPath, "", path));
+        return { counts, ...patchText(patch.stdout, patch.cut) };
+      },
+    });
+  }
+}
+
+async function addUntracked(
+  { comparison, git }: Work,
+  location: ForgeLocation,
+  dataPath: string | undefined,
+  only?: ReadonlySet<string>,
+) {
+  const cwd = location.repository.root;
+  const untracked = await git(
+    excludingData(["ls-files", "--others", "--exclude-standard", "-z"], dataPath),
+  );
+  if (untracked.cut) comparison.more = true;
+  const { stdout } = untracked;
+  for (let from = 0; from < stdout.length;) {
+    const end = stdout.indexOf(0, from);
+    if (end < 0) break;
+    const bytes = stdout.subarray(from, end);
+    from = end + 1;
+    const path = decodeLine(bytes);
+    if (only && !(path && only.has(path))) continue;
+    if (++comparison.total > maxProposalFiles) continue;
+    comparison.files.push({
+      path: path ?? bytes.toString(),
+      change: "A",
+      async read(wantPatch) {
+        if (!path || !isGitPath(path)) return { omitted: "unavailable" };
+        const absolute = join(cwd, path);
+        const parent = dirname(absolute);
+        if ((await realpath(parent)) !== parent) return { omitted: "unavailable" };
+        const file = await untrackedFile(absolute);
+        if (file.kind === "too-large") return { omitted: "too large" };
+        if (file.kind === "link")
+          return {
+            counts: { added: 1, removed: 0 },
+            ...(file.text === undefined
+              ? { omitted: "not UTF-8" }
+              : { patch: "+++ " + path + "\n+" + file.text }),
+          };
+        const output = await git(
+          [
+            ...diffCommand,
+            "--no-index",
+            ...(wantPatch ? patchOptions : summaryOptions),
+            "--numstat",
+            "-z",
+            "--",
+            "/dev/null",
+            "./" + path,
+          ],
+          true,
+        );
+        const boundary = output.stdout.indexOf("\0\0");
+        const counts = parseSummary(
+          output.stdout.subarray(0, boundary < 0 ? undefined : boundary),
+        ).counts;
+        if (counts === null) return { omitted: "binary" };
+        return {
+          counts,
+          ...(boundary < 0 ? {} : patchText(output.stdout.subarray(boundary + 2), output.cut)),
+        };
+      },
+    });
+  }
 }

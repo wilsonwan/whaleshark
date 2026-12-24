@@ -15,7 +15,7 @@ export function ActionButton({
 }: {
   label: string;
   tooltip: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   availability: Availability;
   busy?: boolean;
   variant?: ButtonVariant;

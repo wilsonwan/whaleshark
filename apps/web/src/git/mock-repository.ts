@@ -81,6 +81,8 @@ export interface MockRepository {
   unfetched: number;
   operation: GitOperation | null;
   files: MockFile[];
+  /** Paths of files that a commit on the branch changed. */
+  committed: string[];
   report: MockStatusOverrides;
 }
 
@@ -116,6 +118,7 @@ export function createRepository(init: MockRepositoryInit): MockRepository {
     unfetched: init.unfetched ?? 0,
     operation: init.operation ?? null,
     files: copy([...(init.files ?? [])]),
+    committed: [],
     report: copy(init.report ?? {}),
   };
 }
@@ -254,7 +257,7 @@ const textOf = (version: FileVersion | undefined) => (typeof version === "string
 
 /** Treats the head as where the branch left `origin/main`. */
 export function baseFilesOf(repository: MockRepository): BaseFiles {
-  const files = repository.files
+  const uncommitted = repository.files
     .filter((file) => !file.conflict && !sameVersion(file.head, file.worktree))
     .map((file) => ({
       path: file.path,
@@ -265,6 +268,12 @@ export function baseFilesOf(repository: MockRepository): BaseFiles {
             ? ("deleted" as const)
             : ("modified" as const),
     }));
+  const files = [
+    ...uncommitted,
+    ...repository.committed
+      .filter((path) => !uncommitted.some((file) => file.path === path))
+      .map((path) => ({ path, change: "modified" as const })),
+  ];
   return { base: repository.remote === null ? null : "origin/main", files, more: false };
 }
 
@@ -419,6 +428,9 @@ export function commit(repository: MockRepository, message: string): Outcome<str
       "Some files are in conflict. Resolve and stage them first.",
       errorCode.operationInProgress,
     );
+  }
+  for (const standing of found) {
+    if (standing.staged !== null) repository.committed.push(standing.file.path);
   }
   for (const file of repository.files) assign(file, "head", file.index);
   dropCleanFiles(repository);

@@ -74,6 +74,7 @@ export interface AgentAdapter {
   /** The same for a branch's name. `instructions` say what to write about the text. */
   branchName?(options: TitleOptions & { instructions: string }): Promise<string>;
   pullRequestText?: IsolatedTextOperation;
+  commitText?: IsolatedTextOperation;
   cleanUp?: IsolatedTextOperation;
   /**
    * The models the agent offers now, in its order, each checked by the server against the

@@ -3,7 +3,14 @@ import { startAgentProcess, type AgentProcess } from "./agent-process.ts";
 import type { CodexOptions, CodexProgram } from "./codex.ts";
 import { initialise, lowestCodexEffort, readModels, requestTimeoutMs } from "./codex-models.ts";
 import { CodexRpc, isFields, type Fields } from "./codex-rpc.ts";
-import { shortTextPrompt, baseInstructions, title, pullRequest, cleanUp } from "./session-title.ts";
+import {
+  shortTextPrompt,
+  baseInstructions,
+  title,
+  pullRequest,
+  commitText,
+  cleanUp,
+} from "./session-title.ts";
 import type { SessionClock } from "./timeline.ts";
 import { titleModelChoice } from "./title-model.ts";
 
@@ -29,7 +36,7 @@ const failed = "Codex could not write the requested text.";
 export function codexWriter(
   locate: CodexOptions["locate"],
   clock: SessionClock,
-): Pick<AgentAdapter, "title" | "branchName" | "pullRequestText" | "cleanUp"> {
+): Pick<AgentAdapter, "title" | "branchName" | "pullRequestText" | "commitText" | "cleanUp"> {
   async function write(options: TitleOptions, instructions: string) {
     options.signal.throwIfAborted();
     const program = locate(options.env);
@@ -40,6 +47,7 @@ export function codexWriter(
     title: (options) => write(options, title),
     branchName: (options) => write(options, options.instructions),
     pullRequestText: (options) => write(options, pullRequest),
+    commitText: (options) => write(options, commitText),
     cleanUp: (options) => write(options, cleanUp),
   };
 }

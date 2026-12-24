@@ -61,7 +61,8 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
   await user.click(toolsPane());
   expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
   await openSession("s1");
-  expect(git.calls.map((c) => c.action)).toEqual(["status"]);
+  const reads = () => git.calls.map((c) => c.action).filter((name) => name !== "writeMessage");
+  expect(reads()).toEqual(["status"]);
   expect(await within(screen.getByRole("main")).findByTitle("alpha")).toBeTruthy();
   act(focusWindow);
   await act(async () => {});
@@ -69,7 +70,7 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
 
   await user.click(toolsPane());
   await within(tools()).findByText("alpha");
-  expect(git.calls.map((c) => c.action)).toEqual([
+  expect(reads()).toEqual([
     "status",
     "status",
     "status",
@@ -77,13 +78,9 @@ test("the Git tab asks for a session; hidden, it reads only the composer's branc
     "refreshPullRequest",
     "account",
   ]);
-  expect(git.calls.filter((c) => c.action !== "account").map((c) => c.session)).toEqual([
-    "s1",
-    "s1",
-    "s1",
-    "s1",
-    "s1",
-  ]);
+  expect(
+    git.calls.filter((c) => !["account", "writeMessage"].includes(c.action)).map((c) => c.session),
+  ).toEqual(["s1", "s1", "s1", "s1", "s1"]);
 
   await openSession("s2");
   await within(tools()).findByText("beta");
@@ -336,7 +333,7 @@ test("not connected from the start says so; a failed read offers Try again; a lo
   expect(await screen.findByText("Not connected")).toBeTruthy();
   expect(document.activeElement).toBe(field);
   expect(text("main")).toBeTruthy();
-  for (const name of ["Fetch", "Pull", "Push", "Refresh", "Commit", "Stage all", "Unstage all"]) {
+  for (const name of ["Fetch", "Pull", "Push", "Refresh", "Stage all", "Unstage all"]) {
     expect(button(name).getAttribute("aria-disabled")).toBe("true");
   }
   expect(button("Stage notes.txt").getAttribute("aria-disabled")).toBe("true");

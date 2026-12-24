@@ -48,6 +48,7 @@ export function publishPlan(repo: GitRepository, base: string) {
   const end = `and opens a pull request into ${into}.`;
   if (isClean(repo)) {
     const ahead = repo.upstream?.gone ? undefined : repo.upstream?.ahead;
+    if (ahead === 0) return `Opens a pull request from ${branch} into ${into}.`;
     return ahead == null
       ? `Pushes ${branch} ${end}`
       : `Pushes ${ahead} ${ahead === 1 ? "commit" : "commits"} on ${branch} ${end}`;

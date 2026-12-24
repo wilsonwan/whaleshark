@@ -36,11 +36,20 @@ import type {
   GitRepository,
   GitSource,
   GitStatus,
+  Published,
   Suggestion,
   WriteResult,
 } from "./source";
 
-export type WriteAction = "stage" | "unstage" | "commit" | "fetch" | "pull" | "push" | "publish";
+export type WriteAction =
+  | "stage"
+  | "unstage"
+  | "commit"
+  | "fetch"
+  | "pull"
+  | "push"
+  | "publish"
+  | "branch";
 
 export type StatusState =
   | { kind: "loading" }
@@ -77,6 +86,14 @@ export interface GitSnapshot extends PullRequestState {
   notice: NoticeLine | null;
   commitFailure: NoticeLine | null;
   message: string;
+  /** Whether a text for the commit is being written. */
+  writing: boolean;
+  /** False when this server cannot write the text or start a branch. */
+  writes: boolean;
+  /** What the person typed and a written text took the place of. */
+  replaced: string | null;
+  /** Whether the branch has files that the main branch has not. Null until that is known. */
+  differs: boolean | null;
   chosen: FileRow | null;
   diff: DiffState;
 }
@@ -112,7 +129,15 @@ export interface GitStore {
   unstage: (row: FileRow) => Promise<void>;
   stageAll: () => Promise<void>;
   unstageAll: () => Promise<void>;
+  /** Writes the text of the commit again, also over what the person typed. */
+  writeMessage: () => Promise<void>;
+  undoWritten: () => void;
+  /** Commits what is staged, or every change when nothing is. */
   commit: () => Promise<void>;
+  commitAndPush: () => Promise<void>;
+  /** Commits, pushes and opens the pull request, with a written title and description. */
+  publishNow: () => Promise<void>;
+  startBranch: () => Promise<void>;
   fetch: () => Promise<void>;
   pull: () => Promise<void>;
   push: () => Promise<void>;
@@ -136,6 +161,10 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     notice: null,
     commitFailure: null,
     message: getCommitDraft(session),
+    writing: false,
+    writes: true,
+    replaced: null,
+    differs: null,
     chosen: null,
     diff: { kind: "none" },
   };
@@ -154,6 +183,10 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   let readAgain = false;
   let diffStamps = 0;
   let noticeIds = 0;
+  let typed = snapshot.message !== "";
+  let edits = 0;
+  let textWanted = false;
+  let comparedAt = 0;
 
   function comparisonChanged(patch: Partial<GitSnapshot>) {
     if (patch.form && patch.form.base !== snapshot.form?.base) return true;
@@ -325,12 +358,16 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       !publishAvailability(repo, moment(), snapshot, form).enabled
     )
       return;
+    await sendPublish(source.publish(session, publishFields(repo, form)));
+  }
+
+  async function sendPublish(pending: Promise<Outcome<Published>>) {
     set({
       running: "publish",
       notice: null,
       publishFailure: null,
+      commitFailure: null,
     });
-    const pending = source.publish(session, publishFields(repo, form));
     memory.pending = { action: "publish", done: pending };
     save();
     const result = await pending;
@@ -342,6 +379,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     }
     save();
     showPublishResult();
+    return result;
   }
 
   function readDiff(row: FileRow, quiet: boolean) {
@@ -406,6 +444,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         appliedStatusTime = sentAt;
         if (outcome.ok) {
           applyStatus(outcome.value);
+          followStatus();
         } else {
           const { status } = snapshot;
           const lastShown =
@@ -419,6 +458,116 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       }
       if (readAgain) startRead();
     });
+  }
+
+  /** Reads and writes what the page needs of the changes that were just read. */
+  function followStatus() {
+    const repo = repository();
+    if (!repo) return;
+    if (isClean(repo)) void compare();
+    else if (textWanted) void writeText();
+    textWanted = false;
+  }
+
+  async function compare() {
+    const stamp = ++comparedAt;
+    const outcome = await source.baseFiles(session);
+    if (disposed || stamp !== comparedAt || !outcome.ok) return;
+    const { base, files } = outcome.value;
+    set({ differs: base === null || files.length > 0 });
+  }
+
+  async function writeText(asked = false) {
+    const repo = repository();
+    if (disposed || !repo || isClean(repo) || snapshot.writing || (typed && !asked)) return;
+    if (!snapshot.writes || source.connection() === null) return;
+    const before = edits;
+    set({ writing: true, ...(asked && { commitFailure: null }) });
+    const outcome = await source.writeMessage(session, repo.counts.staged > 0);
+    if (disposed) return;
+    if (!outcome.ok) {
+      const { code, message } = outcome.failure;
+      const writes = code !== errorCode.unknownMethod;
+      set({
+        writing: false,
+        writes,
+        ...(asked && writes && { commitFailure: noticeLine(message, true) }),
+      });
+      return;
+    }
+    const { message } = outcome.value;
+    if (before !== edits || message === "") return set({ writing: false });
+    const replaced = typed && snapshot.message !== message ? snapshot.message : null;
+    typed = false;
+    setCommitDraft(session, "");
+    set({ writing: false, message, replaced: replaced || null });
+  }
+
+  function editMessage(text: string) {
+    edits++;
+    typed = text !== "";
+    setCommitDraft(session, text);
+    set({ message: text, replaced: null, ...(refusedFor !== null && { commitFailure: null }) });
+    refusedFor = null;
+  }
+
+  function committed(message: string) {
+    if (getCommitDraft(session) === message) setCommitDraft(session, "");
+    if (disposed || snapshot.message !== message) return;
+    typed = false;
+    set({ message: "", replaced: null });
+    textWanted = true;
+    followStatus();
+  }
+
+  async function commit(succeeded: (value: { commit: string }) => string | null) {
+    const current = repository();
+    const { message } = snapshot;
+    const availability = current === null ? null : commitAvailability(current, message, moment());
+    if (availability && !availability.enabled && snapshot.running === null && !disposed) {
+      set({ commitFailure: noticeLine(availability.reason, true) });
+      refusedFor = availability.reason;
+      return false;
+    }
+    const all = current?.counts.staged === 0;
+    const outcome = await write(
+      "commit",
+      availability?.enabled === true,
+      async () => {
+        const staged = all ? await source.stage(session, { all: true }) : null;
+        return staged && !staged.ok ? staged : source.commit(session, message);
+      },
+      succeeded,
+    );
+    if (!outcome?.ok) return false;
+    committed(message);
+    return true;
+  }
+
+  async function publishNow() {
+    const repo = repository();
+    const { message } = snapshot;
+    if (disposed || !repo || !canPublish()) return;
+    const clean = isClean(repo);
+    const availability = clean ? null : commitAvailability(repo, message, moment());
+    if (availability && !availability.enabled) {
+      set({ commitFailure: noticeLine(availability.reason, true) });
+      refusedFor = availability.reason;
+      return;
+    }
+    const work = async (): Promise<Outcome<Published>> => {
+      const proposal = await source.generate(session, { includeChanges: !clean });
+      if (!proposal.ok && proposal.failure.code !== errorCode.unsupported) return proposal;
+      const { title, body } = proposal.ok ? proposal.value : { title: message, body: "" };
+      return source.publish(session, {
+        title: title.split("\n")[0]!,
+        body,
+        draft: false,
+        ...(clean ? {} : { commit: { message, all: repo.counts.staged === 0 } }),
+      });
+    };
+    const result = await sendPublish(work());
+    if (result.ok) committed(message);
   }
 
   function requestRead() {
@@ -479,6 +628,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   function attach() {
     if (disposed) return () => {};
     attached++;
+    textWanted = true;
     showPublishResult(true);
     if (attached === 1) {
       agentWasRunning = null;
@@ -559,9 +709,14 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     observeSession: (agentRunning) => {
       const ended = agentWasRunning === true && !agentRunning;
       agentWasRunning = agentRunning;
-      if (ended && attached > 0) requestRead();
+      if (!ended || attached === 0) return;
+      textWanted = true;
+      requestRead();
     },
-    refresh: requestRead,
+    refresh: () => {
+      textWanted = true;
+      requestRead();
+    },
     retry: () => {
       if (snapshot.status.kind === "failed") set({ status: loadingStatus });
       requestRead();
@@ -576,10 +731,10 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         waiting.add(done);
       });
     },
-    setMessage: (text) => {
-      setCommitDraft(session, text);
-      set({ message: text, ...(refusedFor !== null && { commitFailure: null }) });
-      refusedFor = null;
+    setMessage: editMessage,
+    writeMessage: () => writeText(true),
+    undoWritten: () => {
+      if (snapshot.replaced !== null) editMessage(snapshot.replaced);
     },
     choose: (row) => {
       if (row === null) {
@@ -626,24 +781,29 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       );
     },
     commit: async () => {
+      await commit((value) => committedText(value.commit));
+    },
+    commitAndPush: async () => {
+      if (!(await commit(() => null))) return;
       const current = repository();
-      const { message } = snapshot;
-      const availability = current === null ? null : commitAvailability(current, message, moment());
-      if (availability && !availability.enabled && snapshot.running === null && !disposed) {
-        set({ commitFailure: noticeLine(availability.reason, true) });
-        refusedFor = availability.reason;
-        return;
-      }
-      const outcome = await write(
-        "commit",
-        availability?.enabled === true,
-        () => source.commit(session, message),
-        (value) => committedText(value.commit),
+      const enabled = current !== null && pushAvailability(current, moment()).enabled;
+      await write(
+        "push",
+        enabled,
+        () => source.push(session),
+        () => null,
       );
-      if (outcome?.ok && getCommitDraft(session) === message) {
-        setCommitDraft(session, "");
-        if (!disposed) set({ message: "" });
-      }
+    },
+    publishNow,
+    startBranch: async () => {
+      const hint = snapshot.message.trim() || "changes";
+      const outcome = await write(
+        "branch",
+        writable(),
+        () => source.startBranch(session, hint),
+        () => null,
+      );
+      if (outcome?.ok) reads.request("directory");
     },
     fetch: async () => {
       await write(

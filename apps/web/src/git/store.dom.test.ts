@@ -146,7 +146,10 @@ describe("the order of answers", () => {
 
 const writesOf = (source: ReturnType<typeof setup>["source"]) =>
   source.calls.filter(
-    (c) => !["status", "account", "getPullRequest", "refreshPullRequest"].includes(c.action),
+    (c) =>
+      !["status", "account", "getPullRequest", "refreshPullRequest", "writeMessage"].includes(
+        c.action,
+      ),
   );
 
 describe("writes", () => {
@@ -251,12 +254,12 @@ describe("commit", () => {
     expect(listed(store, "staged")).toEqual([]);
   });
 
-  test("sends nothing for a blank message, when nothing is staged, or when a file is conflicted", async () => {
+  test("sends nothing for a blank message, when nothing changed, or when a file is conflicted", async () => {
     const blank = await started();
     blank.store.setMessage("  \n ");
     await blank.store.commit();
     expect(callsOf(blank.source, "commit")).toEqual([]);
-    const none = await started({ files: [{ path: "b.txt", worktree: "new\n" }] });
+    const none = await started({ files: [] });
     none.store.setMessage("Work");
     await none.store.commit();
     expect(callsOf(none.source, "commit")).toEqual([]);

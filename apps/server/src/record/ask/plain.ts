@@ -27,6 +27,7 @@ const steps: Record<Step, string> = {
 const shortTexts: Record<NonNullable<Attributes["whaleshark.short_text"]>, string> = {
   title: "Writing a title",
   branch_name: "Writing a branch name",
+  commit: "Writing a commit message",
   pull_request: "Writing the text of a pull request",
   clean_up: "Cleaning up dictated text",
 };

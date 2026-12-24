@@ -375,6 +375,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "git.fetch": noProjects,
     "git.pull": noProjects,
     "git.push": noProjects,
+    "git.writeMessage": noProjects,
+    "git.startBranch": noProjects,
     "pullRequests.get": noProjects,
     "links.list": noProjects,
     "links.refresh": noProjects,

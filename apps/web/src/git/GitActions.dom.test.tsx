@@ -13,6 +13,7 @@ afterEach(resetCommitDrafts);
 
 const tools = () => screen.getByRole("complementary", { name: "Tools" });
 const button = (name: string) => within(tools()).getByRole("button", { name });
+const commitStep = "Commit 3 staged files and push to main";
 const disabled = (name: string) => button(name).getAttribute("aria-disabled") === "true";
 const field = () =>
   within(tools()).getByRole<HTMLTextAreaElement>("textbox", { name: "Commit message" });
@@ -25,7 +26,9 @@ const actionCalls = (git: { calls: readonly { action: string }[] }) =>
     (call) =>
       call.action !== "status" &&
       call.action !== "diff" &&
-      !["account", "getPullRequest", "refreshPullRequest"].includes(call.action),
+      !["account", "getPullRequest", "refreshPullRequest", "writeMessage", "baseFiles"].includes(
+        call.action,
+      ),
   );
 
 type App = Awaited<ReturnType<typeof start>>;
@@ -103,23 +106,23 @@ test("a file in both lists is staged and unstaged by each list's own button, and
   ]);
 });
 
-test("the commit box keeps a draft per session, keeps the message on a failure, and commits by Ctrl+Enter or the button", async () => {
+test("the commit box keeps a draft per session, keeps the message on a failure, and commits by Ctrl+Enter or from the menu", async () => {
   const { git, user } = await start();
   expect(field().tagName).toBe("TEXTAREA");
-  expect(disabled("Commit")).toBe(true);
+  expect(disabled(commitStep)).toBe(true);
   await user.click(field());
   await user.keyboard(ctrlEnter);
   expect(screen.getByText("Write a commit message")).toBeTruthy();
   await user.type(field(), "  ");
   await user.keyboard(ctrlEnter);
   expect(actionCalls(git)).toEqual([]);
-  expect(disabled("Commit")).toBe(true);
-  await tooltip("Commit", "Write a commit message");
+  expect(disabled(commitStep)).toBe(true);
+  await tooltip(commitStep, "Write a commit message");
 
   await user.clear(field());
   await user.type(field(), "Subject{Enter}Body");
   expect(field().value).toBe("Subject\nBody");
-  expect(disabled("Commit")).toBe(false);
+  expect(disabled(commitStep)).toBe(false);
   await openSession("s2");
   await showGitTab();
   await within(tools()).findByText("beta");
@@ -143,9 +146,10 @@ test("the commit box keeps a draft per session, keeps the message on a failure, 
   expect(field().closest("div")!.parentElement!.contains(failure)).toBe(true);
   expect(field().value).toBe("Subject\nBody");
   expect(getCommitDraft("s1")).toBe("Subject\nBody");
-  expect(disabled("Commit")).toBe(false);
+  expect(disabled(commitStep)).toBe(false);
 
-  await user.click(button("Commit"));
+  await user.click(button("Other ways to commit"));
+  await user.click(await screen.findByRole("menuitem", { name: /^Commit only/ }));
   expect(await screen.findByText(/^Committed [0-9a-f]{7}\.$/)).toBeTruthy();
   expect(screen.queryByText("The pre-commit hook failed: lint.")).toBeNull();
   expect(field().value).toBe("");
@@ -171,7 +175,7 @@ test("Fetch is always on, and Pull, Push and Commit say why they are off for eac
   await showRepository(app, { operation: "merge" });
   await tooltip("Push", "A merge is in progress");
   expect(disabled("Fetch")).toBe(false);
-  await tooltip("Commit", "A merge is in progress");
+  await tooltip(commitStep, "A merge is in progress");
 
   await showRepository(app, {
     files: [
@@ -179,19 +183,15 @@ test("Fetch is always on, and Pull, Push and Commit say why they are off for eac
       { path: "b.txt", head: "1\n", conflict: "both-modified", worktree: "x\n" },
     ],
   });
-  await tooltip("Commit", "Resolve the conflicts first");
+  await tooltip("Commit and push to main", "Resolve the conflicts first");
 
   await showRepository(app, { files: [{ path: "a.txt", worktree: "x\n" }] });
-  await tooltip("Commit", "Stage files to commit");
   await user.click(field());
   await user.keyboard(ctrlEnter);
-  expect(screen.getByText("Stage files to commit").closest("[aria-live]")).toBeTruthy();
-  await user.click(button("Stage a.txt"));
-  await screen.findByRole("list", { name: "Staged, 1" });
-  await waitFor(() => expect(active()).toBe("a.txt, added"));
-  expect(screen.queryByText("Stage files to commit")).toBeNull();
+  expect(await screen.findByText(/^Committed [0-9a-f]{7}\.$/)).toBeTruthy();
   expect(actionCalls(git)).toEqual([
-    { action: "stage", session: "s1", params: { paths: ["a.txt"] } },
+    { action: "stage", session: "s1", params: { all: true } },
+    { action: "commit", session: "s1", params: { message: "Work" } },
   ]);
 });
 
@@ -203,16 +203,16 @@ test("the running action shows that it runs, every action is off meanwhile, and 
   await waitFor(() => expect(git.pending()).toHaveLength(1));
   expect(button("Push").getAttribute("aria-busy")).toBe("true");
   expect(button("Fetch").getAttribute("aria-busy")).toBeNull();
-  for (const name of ["Fetch", "Pull", "Push", "Stage all", "Commit"]) {
+  for (const name of ["Fetch", "Pull", "Push", "Stage all", "Pushing…"]) {
     expect(disabled(name)).toBe(true);
   }
   expect(disabled("Refresh")).toBe(false);
   await tooltip("Fetch", "Another Git action is running");
-  await tooltip("Commit", "Another Git action is running");
+  await tooltip("Pushing…", "Another Git action is running");
   await user.click(button("Stage notes.txt"));
   await user.click(button("Stage all"));
   await user.click(button("Fetch"));
-  await user.click(button("Commit"));
+  await user.click(button("Pushing…"));
   expect(actionCalls(git)).toHaveLength(1);
   act(() => git.pending()[0]!.release());
   expect(await screen.findByText("Pushed main to origin/main.")).toBeTruthy();
@@ -453,7 +453,10 @@ test("with the pane hidden an action waits for the first read, then runs", async
   expect(await screen.findByText("Fetched.")).toBeTruthy();
   expect(
     git.calls
-      .filter((c) => !["account", "getPullRequest", "refreshPullRequest"].includes(c.action))
+      .filter(
+        (c) =>
+          !["account", "getPullRequest", "refreshPullRequest", "writeMessage"].includes(c.action),
+      )
       .map((c) => c.action),
   ).toEqual(["status", "fetch"]);
 });

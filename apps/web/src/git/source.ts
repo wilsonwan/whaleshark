@@ -63,6 +63,12 @@ export interface CommitResult extends WriteResult {
   commit: string;
 }
 
+export type WrittenMessage = Result<"git.writeMessage">;
+
+export interface StartedBranch extends WriteResult {
+  branch: string;
+}
+
 export interface PullResult extends WriteResult {
   /** True when the HEAD moved. */
   updated: boolean;
@@ -93,6 +99,9 @@ export interface GitSource {
   baseFiles: (session: string) => Promise<Outcome<BaseFiles>>;
   stage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
+  /** Written by the model that writes titles. The same changes get the same text again. */
+  writeMessage: (session: string, staged: boolean) => Promise<Outcome<WrittenMessage>>;
+  startBranch: (session: string, hint: string) => Promise<Outcome<StartedBranch>>;
   commit: (session: string, message: string) => Promise<Outcome<CommitResult>>;
   fetch: (session: string) => Promise<Outcome<WriteResult>>;
   pull: (session: string) => Promise<Outcome<PullResult>>;

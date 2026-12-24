@@ -219,8 +219,9 @@ describe("what can be done", () => {
       reason(commitAvailability(repository({ counts: staged, ...change }), message, moment));
     expect(commit({}, "Fix it")).toBe("enabled");
     expect(commit({}, "  \n ")).toBe("Write a commit message");
-    expect(commit({ counts: { ...staged, staged: 0, unstaged: 2 } }, "Fix it")).toBe(
-      "Stage files to commit",
+    expect(commit({ counts: { ...staged, staged: 0, unstaged: 2 } }, "Fix it")).toBe("enabled");
+    expect(commit({ counts: { ...staged, staged: 0 } }, "Fix it")).toBe(
+      "There are no changes to commit",
     );
     expect(commit({ counts: { ...staged, conflicted: 1 } }, "Fix it")).toBe(
       "Resolve the conflicts first",

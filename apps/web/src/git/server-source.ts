@@ -44,6 +44,8 @@ type GitMethod =
   | "git.stage"
   | "git.unstage"
   | "git.commit"
+  | "git.writeMessage"
+  | "git.startBranch"
   | "git.fetch"
   | "git.pull"
   | "git.push";
@@ -138,6 +140,9 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
       call("git.stage", writeParams(session, change), gitWriteTimeoutsMs.stage),
     unstage: (session, change): Promise<Outcome<WriteResult>> =>
       call("git.unstage", writeParams(session, change), gitWriteTimeoutsMs.stage),
+    writeMessage: (session, staged) => call("git.writeMessage", { session, staged }, 135_000),
+    startBranch: (session, hint) =>
+      call("git.startBranch", { target: { session }, hint }, gitWriteTimeoutsMs.stage),
     commit: (session, message): Promise<Outcome<CommitResult>> =>
       call("git.commit", { target: { session }, message }, gitWriteTimeoutsMs.commit),
     fetch: (session): Promise<Outcome<WriteResult>> =>

@@ -97,10 +97,12 @@ test("titles and proposals share FIFO slots, expire from arrival and hold slots 
   clock.advance(30_000);
   queue.add("s", "title", clock.now(), { ...adapter, title: write });
   const long = "x".repeat(60000);
-  const first = queue.pullRequest(long, sent, write);
-  const second = queue.pullRequest("second", clock.now(), write);
-  const waiters = Array.from({ length: 49 }, () => queue.pullRequest("expired", sent, write));
-  expect(await queue.pullRequest("full", clock.now(), write)).toBeUndefined();
+  const first = queue.gitText("pull_request", long, sent, write);
+  const second = queue.gitText("pull_request", "second", clock.now(), write);
+  const waiters = Array.from({ length: 49 }, () =>
+    queue.gitText("pull_request", "expired", sent, write),
+  );
+  expect(await queue.gitText("pull_request", "full", clock.now(), write)).toBeUndefined();
   await expect.poll(() => started.length).toBe(2);
   expect(running.has(long)).toBe(true);
   clock.advance(89_999);
@@ -110,7 +112,7 @@ test("titles and proposals share FIFO slots, expire from arrival and hold slots 
   expect(await first).toBeUndefined();
   expect((await Promise.all(waiters)).every((value) => value === undefined)).toBe(true);
   expect(started).toHaveLength(2);
-  const third = queue.pullRequest("third", clock.now(), write);
+  const third = queue.gitText("pull_request", "third", clock.now(), write);
   running.get(long)?.finish("late");
   await expect.poll(() => started[2]).toBe("second");
   running.get("second")?.finish('{"title":"raw"}');
@@ -119,12 +121,12 @@ test("titles and proposals share FIFO slots, expire from arrival and hold slots 
   running.get("title")?.finish("Title: Task.");
   await expect.poll(() => applied).toEqual(["Task"]);
   clock.jump(121_000);
-  const fresh = queue.pullRequest("fresh", clock.now(), async () => "ready");
+  const fresh = queue.gitText("pull_request", "fresh", clock.now(), async () => "ready");
   expect(await third).toBeUndefined();
   expect(await fresh).toBe("ready");
   running.get("third")?.finish("late");
   await queue.close();
-  expect(await queue.pullRequest("closed", clock.now(), write)).toBeUndefined();
+  expect(await queue.gitText("pull_request", "closed", clock.now(), write)).toBeUndefined();
   expect(clock.pending).toBe(0);
 });
 
@@ -154,14 +156,16 @@ test("arrival after sleep frees all fifty waiting places and closing settles eve
       started.push(text);
       signal.addEventListener("abort", () => resolve("late"), { once: true });
     });
-  const elapsed = Array.from({ length: 52 }, () => queue.pullRequest("old", clock.now(), write));
+  const elapsed = Array.from({ length: 52 }, () =>
+    queue.gitText("pull_request", "old", clock.now(), write),
+  );
   await expect.poll(() => started.length).toBe(2);
   clock.jump(120_000);
-  const fresh = queue.pullRequest("fresh", clock.now(), write);
+  const fresh = queue.gitText("pull_request", "fresh", clock.now(), write);
   await expect.poll(() => started).toEqual(["old", "old", "fresh"]);
   expect(await Promise.all(elapsed)).toEqual(Array(52).fill(undefined));
-  const other = queue.pullRequest("other", clock.now(), write);
-  const waiting = queue.pullRequest("waiting", clock.now(), write);
+  const other = queue.gitText("pull_request", "other", clock.now(), write);
+  const waiting = queue.gitText("pull_request", "waiting", clock.now(), write);
   await expect.poll(() => started.at(-1)).toBe("other");
   await queue.close();
   expect(await Promise.all([fresh, other, waiting])).toEqual([undefined, undefined, undefined]);
@@ -211,12 +215,12 @@ test("one clean-up at a time shares both slots and all fifty places with titles 
   submit("first");
   submit("second");
   queue.add("a", "title", clock.now(), adapter);
-  const proposal = queue.pullRequest("proposal", clock.now(), write);
+  const proposal = queue.gitText("pull_request", "proposal", clock.now(), write);
   queue.add("b", "next", clock.now(), adapter);
   for (let i = 0; i < 47; i++) submit("piece " + i);
   submit("full");
   expect([...outcomes]).toEqual([["full", "skipped"]]);
-  expect(await queue.pullRequest("extra", clock.now(), write)).toBeUndefined();
+  expect(await queue.gitText("pull_request", "extra", clock.now(), write)).toBeUndefined();
   await expect.poll(() => started.length).toBe(2);
   expect(running.has("title")).toBe(true);
   expect(running.has("first")).toBe(true);
@@ -285,7 +289,7 @@ test("a full line of clean-ups leaves the other slot available and expires befor
       { signal: controller.signal, safe: () => true, complete: (result) => results.push(result) },
     );
   for (let i = 0; i < 51; i++) submit("old");
-  expect(await queue.pullRequest("free", clock.now(), async () => "yes")).toBe("yes");
+  expect(await queue.gitText("pull_request", "free", clock.now(), async () => "yes")).toBe("yes");
   await expect.poll(() => started).toEqual(["old"]);
   expect(results).toEqual([]);
   clock.jump(20_000);
@@ -324,8 +328,8 @@ test("submission checks secrets immediately and cancellation frees waiting place
     await home.remove();
   });
   const busy = [
-    queue.pullRequest("first", clock.now(), async () => "done"),
-    queue.pullRequest("second", clock.now(), async () => "done"),
+    queue.gitText("pull_request", "first", clock.now(), async () => "done"),
+    queue.gitText("pull_request", "second", clock.now(), async () => "done"),
   ];
   let safe = false;
   const results: unknown[] = [];
@@ -343,7 +347,7 @@ test("submission checks secrets immediately and cancellation frees waiting place
   expect(results).toHaveLength(1);
   cancel.abort();
   expect(results).toEqual(Array(51).fill("skipped"));
-  const fresh = queue.pullRequest("fresh", clock.now(), async () => "accepted");
+  const fresh = queue.gitText("pull_request", "fresh", clock.now(), async () => "accepted");
   await Promise.all(busy);
   expect(await fresh).toBe("accepted");
 });
@@ -403,9 +407,9 @@ test("a branch name runs beside two held titles, and its caller can cancel it", 
       held.push(text);
       signal.addEventListener("abort", () => resolve(""), { once: true });
     });
-  void queue.pullRequest("one", now, hold);
-  void queue.pullRequest("two", now, hold);
-  void queue.pullRequest("three", now, hold);
+  void queue.gitText("pull_request", "one", now, hold);
+  void queue.gitText("pull_request", "two", now, hold);
+  void queue.gitText("pull_request", "three", now, hold);
   await expect.poll(() => held.toSorted()).toEqual(["one", "two"]);
   const titles = [...held];
   const never = new AbortController();
@@ -483,9 +487,11 @@ test("a job for an agent runs with its variables over the inherited ones and hid
     await home.remove();
   });
   const write = async ({ env }: TitleOptions) => `${env.LEVEL} ${env.TOKEN ?? "none"}`;
-  expect(await queue.pullRequest("text", clock.now(), write, "keyed")).toBe("set [secret]");
-  expect(await queue.pullRequest("text", clock.now(), write)).toBe("inherited none");
+  expect(await queue.gitText("pull_request", "text", clock.now(), write, "keyed")).toBe(
+    "set [secret]",
+  );
+  expect(await queue.gitText("pull_request", "text", clock.now(), write)).toBe("inherited none");
   missing = true;
-  expect(await queue.pullRequest("text", clock.now(), write, "keyed")).toBeUndefined();
+  expect(await queue.gitText("pull_request", "text", clock.now(), write, "keyed")).toBeUndefined();
   expect(foldersAtRead).toEqual([1, 1]);
 });

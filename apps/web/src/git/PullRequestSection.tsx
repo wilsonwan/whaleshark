@@ -2,7 +2,7 @@ import { linkColors } from "../ui/github";
 import { ok, type Session } from "../sessions";
 import { Watch, type WatchTarget } from "./Watch";
 import { showView } from "../history/history";
-import { ArrowUp, CircleCheck, CircleDashed, CircleX, Clock, RefreshCw } from "lucide-react";
+import { ArrowUp, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { repositoryKey } from "../forge/navigation";
 import { Badge } from "../ui/Badge";
@@ -12,6 +12,7 @@ import { GitHubSignInButton, useGitHubSignIn } from "../github";
 import { inSentence, useMachineName } from "../machines";
 import { requestFocus } from "./focus";
 import { ActionButton } from "./ActionButton";
+import { ChecksLabel } from "./ChecksLabel";
 import { pushAvailability, refreshAvailability, type Moment } from "./model";
 import { plainText } from "./paths";
 import { diagnostic, githubAddress, offerPublish, publishAvailability } from "./publish";
@@ -28,38 +29,14 @@ export interface PullRequestProps {
 }
 
 const states = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
-const checkIcons = {
-  failed: <CircleX className="text-error" />,
-  passed: <CircleCheck className="text-done" />,
-  pending: <Clock className="text-muted" />,
-  none: <CircleDashed className="text-muted" />,
-};
-
 function Checks({ checks }: { checks: LinkedPullRequest["checks"] }) {
   const {
-    summary,
     counts: { passed, failed, pending, skipped },
     items,
     truncated,
   } = checks;
   const total = passed + failed + pending + skipped;
-  const words = {
-    none: "No checks",
-    pending: `Checks running: ${pending} of ${total}`,
-    passed: skipped
-      ? `${passed} of ${total} checks passed`
-      : passed === 1
-        ? "1 check passed"
-        : `All ${passed} checks passed`,
-    failed: `${failed} of ${total} checks failed`,
-  };
-  const label = (
-    <span className="inline-flex items-center gap-1 [&_svg]:size-3.5">
-      {checkIcons[summary]}
-      {words[summary]}
-      {skipped ? `, ${skipped} skipped` : null}
-    </span>
-  );
+  const label = <ChecksLabel checks={checks} />;
   if (!items.length) return label;
   const ordered = items.toSorted(
     (a, b) => Number(b.state === "failed") - Number(a.state === "failed"),
