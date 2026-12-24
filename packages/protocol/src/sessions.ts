@@ -242,6 +242,40 @@ export const sessionsEditQueuedParamsSchema = z
 
 export const sessionsEditQueuedResultSchema = z.object({});
 
+/** Puts an entry right before another one, or at the end when `before` is null. */
+export const sessionsMoveQueuedParamsSchema = z.object({
+  session: entityIdSchema,
+  entry: queueEntryIdSchema,
+  before: queueEntryIdSchema.nullable(),
+});
+
+export const sessionsMoveQueuedResultSchema = z.object({});
+
+/**
+ * Sends an entry ahead of the others, as the person's own message: into the running turn, which
+ * fails with `unsupported` when the agent cannot be steered, or as a new turn when none runs.
+ */
+export const sessionsSendQueuedParamsSchema = z.object({
+  session: entityIdSchema,
+  entry: queueEntryIdSchema,
+});
+
+export const sessionsSendQueuedResultSchema = z.object({});
+
+/** How long after `sessions.unqueue` an entry can be put back, in milliseconds. */
+export const queueRestoreMs = 60_000;
+
+/**
+ * Puts an entry that `sessions.unqueue` removed back in its place. It fails with `not_found` once
+ * `queueRestoreMs` have passed or the server restarted.
+ */
+export const sessionsRestoreQueuedParamsSchema = z.object({
+  session: entityIdSchema,
+  entry: queueEntryIdSchema,
+});
+
+export const sessionsRestoreQueuedResultSchema = z.object({});
+
 export const sessionsStopParamsSchema = z.object({
   session: entityIdSchema,
 });

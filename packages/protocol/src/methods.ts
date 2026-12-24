@@ -142,6 +142,12 @@ import {
   sessionsCompactResultSchema,
   sessionsEditQueuedParamsSchema,
   sessionsEditQueuedResultSchema,
+  sessionsMoveQueuedParamsSchema,
+  sessionsMoveQueuedResultSchema,
+  sessionsRestoreQueuedParamsSchema,
+  sessionsRestoreQueuedResultSchema,
+  sessionsSendQueuedParamsSchema,
+  sessionsSendQueuedResultSchema,
   sessionsGetParamsSchema,
   sessionsGetResultSchema,
   sessionsMarkReadParamsSchema,
@@ -339,6 +345,18 @@ export const methods = {
   "sessions.editQueued": {
     params: sessionsEditQueuedParamsSchema,
     result: sessionsEditQueuedResultSchema,
+  },
+  "sessions.moveQueued": {
+    params: sessionsMoveQueuedParamsSchema,
+    result: sessionsMoveQueuedResultSchema,
+  },
+  "sessions.sendQueued": {
+    params: sessionsSendQueuedParamsSchema,
+    result: sessionsSendQueuedResultSchema,
+  },
+  "sessions.restoreQueued": {
+    params: sessionsRestoreQueuedParamsSchema,
+    result: sessionsRestoreQueuedResultSchema,
   },
   /** Sets a session's title, as the user's own. */
   "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },

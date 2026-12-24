@@ -212,7 +212,13 @@ jobs:
         with:
           name: whaleshark-wsl-servers
           path: apps/server/dist/wsl
-      - run: pnpm test:wsl
+      - run: pnpm test:wsl remove-wsl
+      - run: pnpm test:wsl setup
+      - run: pnpm test:wsl prepare
+      - run: pnpm test:wsl app
+      - run: pnpm test:wsl phones
+      - run: pnpm test:wsl remove-system
+        if: always()
   build:
     name: Lint, types and desktop start-up
     needs: changes
@@ -398,6 +404,10 @@ jobs:
             ~/.gradle/caches/build-cache-*
             !~/.gradle/caches/build-cache-*/*.lock
             !~/.gradle/caches/build-cache-*/gc.properties
+            ~/.gradle/caches/*/kotlin-dsl/accessors
+            ~/.gradle/caches/*/kotlin-dsl/scripts
+            !~/.gradle/caches/*/kotlin-dsl/**/*.lock
+            !~/.gradle/caches/*/kotlin-dsl/**/gc.properties
           key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
   android-tests-2:
     name: "Android: app tests 2 of 2"

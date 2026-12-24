@@ -83,6 +83,24 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun whatStoodInTheBoxBeforeAnEditComesBackAlsoAfterTheAppWasClosed() {
+        val drafts = load()
+        val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before")
+        drafts[inSession] = Draft("mine", attachments = listOf(file("a")), excerpts = listOf(quote))
+        assertTrue(drafts.beginEdit(inSession, "one", Draft("queued")))
+        assertFalse(drafts.canEdit(inSession))
+        drafts[inSession] = Draft()
+        saveUntil(drafts) { kept().any { "mine" in it } }
+        val again = load()
+        again.giveBack(inSession, Draft("returned"))
+        assertTrue(again[inSession].empty)
+        again.endEdit(inSession)
+        assertEquals("mine\n\nreturned", again[inSession].text)
+        assertEquals(listOf(file("a")), again[inSession].attachments)
+        assertEquals(listOf(quote), again[inSession].excerpts)
+    }
+
+    @Test
     fun eachChangeIsSavedWhileTheAppRuns() {
         val drafts = load()
         drafts[inSession] = Draft("one")

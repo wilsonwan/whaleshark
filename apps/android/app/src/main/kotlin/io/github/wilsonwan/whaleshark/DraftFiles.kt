@@ -19,6 +19,14 @@ internal data class Origin(val project: String, val from: StartedFrom? = null)
 /** [since] is when the server had the file, in milliseconds since the epoch. */
 internal data class SavedFile(val attachment: Attachment, val since: Long)
 
+internal data class SavedText(
+    val text: String,
+    val files: List<SavedFile>,
+    val excerpts: List<Excerpt> = emptyList(),
+) {
+    fun draft() = Draft(text, chips = files.map(::UploadChip), excerpts = excerpts)
+}
+
 internal data class SavedDraft(
     val key: DraftKey,
     val text: String,
@@ -29,7 +37,13 @@ internal data class SavedDraft(
     /** The queued message that this one replaces, or null. */
     val edits: String? = null,
     val excerpts: List<Excerpt> = emptyList(),
-)
+    /** What stood in the box before the edit, or null. */
+    val aside: SavedText? = null,
+) {
+    /** Whether the box has nothing. */
+    val empty
+        get() = text.isEmpty() && files.isEmpty() && excerpts.isEmpty()
+}
 
 /** The unsent messages on this phone, one file for each. */
 internal class DraftFiles(folder: () -> File) {
@@ -61,9 +75,11 @@ internal class DraftFiles(folder: () -> File) {
     fun write(draft: SavedDraft) {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for the drafts.")
         val text = hideKeys(draft.text)
-        val excerpts = draft.excerpts.map { it.copy(text = hideKeys(it.text)) }
-        val hidden = text != draft.text || excerpts != draft.excerpts
-        val saved = draft.copy(text = text, hidden = hidden, excerpts = excerpts)
+        val excerpts = draft.excerpts.masked()
+        val aside =
+            draft.aside?.let { it.copy(text = hideKeys(it.text), excerpts = it.excerpts.masked()) }
+        val hidden = text != draft.text || excerpts != draft.excerpts || aside != draft.aside
+        val saved = draft.copy(text = text, hidden = hidden, excerpts = excerpts, aside = aside)
         val temporary = Files.createTempFile(folder.toPath(), "draft", ".tmp")
         try {
             Files.write(temporary, encode(saved).toString().toByteArray())
@@ -96,29 +112,69 @@ internal class DraftFiles(folder: () -> File) {
                 put("number", it.number)
             }
         }
-        putJsonArray("excerpts") {
-            for (excerpt in draft.excerpts) addJsonObject {
-                put("kind", excerpt.kind.name)
-                put("source", excerpt.source)
-                put("text", excerpt.text)
-            }
-        }
-        putJsonArray("files") {
-            for ((attachment, since) in draft.files) addJsonObject {
-                put("id", attachment.id)
-                put("kind", attachment.kind.name)
-                put("name", attachment.name)
-                put("size", attachment.size)
-                put("mediaType", attachment.mediaType)
-                put("durationMs", attachment.durationMs)
-                put("since", since)
+        put("excerpts", encodeExcerpts(draft.excerpts))
+        put("files", encode(draft.files))
+        draft.aside?.let {
+            putJsonObject("aside") {
+                put("text", it.text)
+                put("excerpts", encodeExcerpts(it.excerpts))
+                put("files", encode(it.files))
             }
         }
     }
 
+    private fun List<Excerpt>.masked() = map { it.copy(text = hideKeys(it.text)) }
+
+    private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
+        for (excerpt in excerpts) addJsonObject {
+            put("kind", excerpt.kind.name)
+            put("source", excerpt.source)
+            put("text", excerpt.text)
+        }
+    }
+
+    private fun encode(files: List<SavedFile>) = buildJsonArray {
+        for ((attachment, since) in files) addJsonObject {
+            put("id", attachment.id)
+            put("kind", attachment.kind.name)
+            put("name", attachment.name)
+            put("size", attachment.size)
+            put("mediaType", attachment.mediaType)
+            put("durationMs", attachment.durationMs)
+            put("since", since)
+        }
+    }
+
+    private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.contentOrNull
+
+    private fun JsonObject.needed(name: String) = requireNotNull(text(name))
+
+    private fun files(row: JsonObject) =
+        row.getValue("files").jsonArray.map {
+            val file = it.jsonObject
+            val attachment =
+                Attachment(
+                    file.needed("id"),
+                    AttachmentKind.valueOf(file.needed("kind")),
+                    file.needed("name"),
+                    file.needed("size").toLong(),
+                    file.text("mediaType"),
+                    file.text("durationMs")?.toLong(),
+                )
+            SavedFile(attachment, file.needed("since").toLong())
+        }
+
+    private fun excerpts(row: JsonObject) =
+        row["excerpts"]?.jsonArray.orEmpty().map {
+            val excerpt = it.jsonObject
+            Excerpt(
+                ExcerptKind.entries.find { it.name == excerpt.needed("kind") } ?: ExcerptKind.QUOTE,
+                excerpt.needed("source"),
+                excerpt.needed("text"),
+            )
+        }
+
     private fun decode(row: JsonObject): Pair<Long, SavedDraft> {
-        fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.contentOrNull
-        fun JsonObject.needed(name: String) = requireNotNull(text(name))
         val from =
             row["number"]?.let { number ->
                 StartedFrom(row.needed("pull").toBooleanStrict(), number.jsonPrimitive.int)
@@ -128,29 +184,12 @@ internal class DraftFiles(folder: () -> File) {
                 DraftKey(row.needed("machine"), row.text("session")),
                 row.needed("text"),
                 row["project"]?.let { Origin(it.jsonPrimitive.content, from) },
-                row.getValue("files").jsonArray.map {
-                    val file = it.jsonObject
-                    val attachment =
-                        Attachment(
-                            file.needed("id"),
-                            AttachmentKind.valueOf(file.needed("kind")),
-                            file.needed("name"),
-                            file.needed("size").toLong(),
-                            file.text("mediaType"),
-                            file.text("durationMs")?.toLong(),
-                        )
-                    SavedFile(attachment, file.needed("since").toLong())
-                },
+                files(row),
                 row.needed("hidden").toBooleanStrict(),
                 row["edits"]?.jsonPrimitive?.contentOrNull,
-                row["excerpts"]?.jsonArray.orEmpty().map {
-                    val excerpt = it.jsonObject
-                    Excerpt(
-                        ExcerptKind.entries.find { it.name == excerpt.needed("kind") }
-                            ?: ExcerptKind.QUOTE,
-                        excerpt.needed("source"),
-                        excerpt.needed("text"),
-                    )
+                excerpts(row),
+                row["aside"]?.jsonObject?.let {
+                    SavedText(it.needed("text"), files(it), excerpts(it))
                 },
             )
         return row.needed("at").toLong() to draft
