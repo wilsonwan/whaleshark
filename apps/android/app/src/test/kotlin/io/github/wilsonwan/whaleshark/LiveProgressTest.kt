@@ -47,14 +47,59 @@ class LiveSessionsTest {
         val asking = Ongoing(running("new", "ask"), 0, listOf("office"))
         assertEquals("2 sessions, one needs you", asking.title)
         assertEquals("Needs you", asking.chip)
-        val away = Ongoing(running("new"), 0, listOf("office"), "office")
+        val away = Ongoing(running("new"), 0, listOf("office"), mapOf("m" to "office"))
         assertEquals("Reconnecting to office", away.title)
-        assertEquals("New: Working · notes", away.text)
+        assertEquals("New: Reconnecting · notes", away.text)
         assertEquals("Offline", away.chip)
         val waiting = Ongoing(names = listOf("office"))
         assertEquals("Watching sessions", waiting.title)
         assertEquals("office", waiting.text)
         assertNull(waiting.progress)
+    }
+
+    @Test
+    fun everySessionThatNeedsYouIsCounted() {
+        val more =
+            snapshot(
+                "a" to session(SessionState.NEEDS_YOU, at = 1, kind = "approval", title = "A"),
+                "b" to session(SessionState.NEEDS_YOU, at = 2, kind = "question", title = "B"),
+                "c" to session(SessionState.WORKING, at = 3, title = "C"),
+            )
+        val sessions = more.live("m", "office", setOf("a", "b", "c")).leading()
+        assertEquals("3 sessions, 2 need you", Ongoing(sessions, names = listOf("office")).title)
+    }
+
+    @Test
+    fun aComputerThatIsOffDoesNotHideTheOthers() {
+        fun on(machine: String, name: String, vararg ids: String) =
+            directory.live(machine, name, ids.toSet())
+        val names = listOf("office", "laptop", "tower")
+        val off = mapOf("off" to "laptop")
+        val working =
+            Ongoing(
+                (on("off", "laptop", "ask") + on("m", "office", "new")).leading(),
+                0,
+                names,
+                off,
+            )
+        assertEquals("New", working.title)
+        assertEquals("Working · notes · office · Reconnecting to laptop", working.text)
+        assertEquals("1 running", working.chip)
+        assertEquals(NoticeDestination("m", "new"), working.lead?.target)
+        val asking =
+            Ongoing(
+                (on("off", "laptop", "old") + on("m", "office", "new", "ask")).leading(),
+                0,
+                names,
+                off,
+            )
+        assertEquals("2 sessions, one needs you", asking.title)
+        assertEquals("Needs you", asking.chip)
+        val both =
+            Ongoing(on("off", "laptop", "new").leading(), 0, names, off + ("gone" to "tower"))
+        assertEquals("Reconnecting to laptop, tower", both.title)
+        assertEquals("New: Reconnecting · notes · laptop", both.text)
+        assertEquals("Offline", both.chip)
     }
 }
 

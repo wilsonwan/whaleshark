@@ -19,17 +19,32 @@ internal data class LiveSession(
 internal class Timed(val at: Long, val session: LiveSession)
 
 /**
- * What the ongoing notice shows. [sessions] are the running ones without a notice of their own, the
- * one a tap opens first; [done] counts those that stopped running since watching began.
+ * What the ongoing notice shows. [sessions] are the running ones without a notice of their own;
+ * [done] counts those that stopped running since watching began; [away] has the names of the
+ * computers that cannot be reached now, by connection, whose sessions are as last heard.
  */
 internal data class Ongoing(
     val sessions: List<LiveSession> = emptyList(),
     val done: Int = 0,
     val names: List<String> = emptyList(),
-    val reconnecting: String? = null,
+    val away: Map<String, String> = emptyMap(),
 ) {
+    private val split = sessions.partition { it.target.machine !in away }
+
+    /** Those on the computers that can be reached. */
+    val near
+        get() = split.first
+
+    /** Every session, with those that can be reached first. */
+    val ordered
+        get() = split.first + split.second
+
+    /** The one that a tap opens. */
     val lead
-        get() = sessions.firstOrNull()
+        get() = ordered.firstOrNull()
+
+    val asking
+        get() = near.count { it.needsYou }
 }
 
 internal fun DirectorySnapshot.live(
@@ -59,17 +74,28 @@ internal fun List<Timed>.leading() =
         )
         .map { it.session }
 
-private fun LiveSession.line(connections: Int) =
-    listOfNotNull(status, project, connection.takeIf { connections > 1 }).joinToString(" · ")
+private fun Ongoing.line(session: LiveSession) =
+    listOfNotNull(
+            if (session.target.machine in away) "Reconnecting" else session.status,
+            session.project,
+            session.connection.takeIf { names.size > 1 },
+        )
+        .joinToString(" · ")
+
+private val Ongoing.reconnecting
+    get() =
+        away.values
+            .takeIf { it.isNotEmpty() }
+            ?.let { names -> "Reconnecting to " + names.joinToString(", ") { it.take(402) } }
 
 internal val Ongoing.title
     get() =
         when {
-            reconnecting != null -> "Reconnecting to " + noticeText(reconnecting, 200)
-            sessions.size == 1 -> noticeText(sessions.single().title)
-            sessions.isEmpty() -> "Watching sessions"
-            sessions.any { it.needsYou } -> "${sessions.size} sessions, one needs you"
-            else -> "${sessions.size} sessions running"
+            near.isEmpty() -> noticeText(reconnecting ?: "Watching sessions", 216)
+            near.size == 1 -> noticeText(near.single().title)
+            asking == 1 -> "${near.size} sessions, one needs you"
+            asking > 1 -> "${near.size} sessions, $asking need you"
+            else -> "${near.size} sessions running"
         }
 
 internal val Ongoing.text
@@ -78,8 +104,11 @@ internal val Ongoing.text
             null -> noticeText(names.joinToString(", ") { it.take(402) }, 200)
             else ->
                 noticeText(
-                    if (sessions.size == 1 && reconnecting == null) lead.line(names.size)
-                    else "${lead.title}: ${lead.line(names.size)}",
+                    listOfNotNull(
+                            if (near.size == 1) line(lead) else "${lead.title}: ${line(lead)}",
+                            reconnecting.takeIf { near.isNotEmpty() },
+                        )
+                        .joinToString(" · "),
                     200,
                 )
         }
@@ -88,9 +117,9 @@ internal val Ongoing.text
 internal val Ongoing.chip
     get() =
         when {
-            reconnecting != null -> "Offline"
-            sessions.any { it.needsYou } -> "Needs you"
-            else -> "${sessions.size} running"
+            near.isEmpty() && away.isNotEmpty() -> "Offline"
+            asking > 0 -> "Needs you"
+            else -> "${near.size} running"
         }
 
 internal val Ongoing.progress
@@ -107,7 +136,7 @@ internal fun NotificationCompat.Builder.live(
     setContentTitle(info.title)
     setContentText(info.text)
     setCategory(NotificationCompat.CATEGORY_PROGRESS)
-    if (promoted && (info.sessions.isNotEmpty() || info.reconnecting != null)) {
+    if (promoted && (info.sessions.isNotEmpty() || info.away.isNotEmpty())) {
         setRequestPromotedOngoing(true)
         setShortCriticalText(info.chip)
         val style = NotificationCompat.ProgressStyle()
@@ -122,8 +151,8 @@ internal fun NotificationCompat.Builder.live(
         setStyle(style)
     } else if (info.sessions.size > 1) {
         val style = NotificationCompat.InboxStyle()
-        for (session in info.sessions.take(MAX_LINES)) style.addLine(
-            noticeText("${session.title}: ${session.line(info.names.size)}", 200)
+        for (session in info.ordered.take(MAX_LINES)) style.addLine(
+            noticeText("${session.title}: ${info.line(session)}", 200)
         )
         if (info.sessions.size > MAX_LINES)
             style.setSummaryText("${info.sessions.size - MAX_LINES} more")
