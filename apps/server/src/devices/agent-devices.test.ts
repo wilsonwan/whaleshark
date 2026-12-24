@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { TestClock } from "../test-sessions.ts";
 import { AgentDevices } from "./agent-devices.ts";
 import { Devices } from "./devices.ts";
+import type { ScreenItem } from "./platform.ts";
 import { FakePlatform, item, pixel } from "./test-platform.ts";
 
 function setup(...devices: Device[]) {
@@ -21,7 +23,7 @@ function setup(...devices: Device[]) {
   });
   onTestFinished(() => all.stop());
   const agent = new AgentDevices({ devices: all, folder: async () => folder });
-  const approve = vi.fn(async () => {});
+  const approve = vi.fn(async (_device: Device, _item?: ScreenItem) => false);
   const check = vi.fn();
   const call = { session: "one", signal: new AbortController().signal, approve, check };
   const last = () => platform.done.at(-1)?.action;
@@ -131,7 +133,7 @@ describe("what an agent does", () => {
     });
     await expect(agent.act(call, { type: "rotate" })).rejects.toThrow("The mode changed");
     expect(platform.done).toEqual([]);
-    expect(approve).toHaveBeenLastCalledWith(pixel);
+    expect(approve).toHaveBeenLastCalledWith(pixel, undefined);
   });
 });
 
@@ -158,6 +160,12 @@ test("an app is installed from a file in the session's folder, and only an app",
   await expect(agent.install(call, "none.apk")).rejects.toThrow("There is no such file");
   await expect(agent.install(call, ".")).rejects.toThrow("Give an .apk file");
   expect(approve).toHaveBeenCalledOnce();
+});
+
+test.skipIf(process.platform === "win32")("a named pipe is refused at once", async () => {
+  const { agent, call, folder } = setup();
+  execFileSync("mkfifo", [join(folder, "app.apk")]);
+  await expect(agent.install(call, "app.apk")).rejects.toThrow("Give an .apk file");
 });
 
 test("the devices are followed only while the agent works with one", async () => {

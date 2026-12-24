@@ -194,6 +194,75 @@ describe("an action of an agent", () => {
     expect(devices.done).toHaveLength(1);
   });
 
+  /** Begins a tap in the mode `ask`. `question` is what the person reads. */
+  async function asked(s: Awaited<ReturnType<typeof setup>>, input: object) {
+    const waiting = s.call("device_act", { action: "tap", ...input });
+    await tick();
+    const item = s.sessions.fetch({ session: s.caller }).items.at(-1);
+    const { request } = s.data(s.caller);
+    const allow = () => {
+      s.sessions.answer({
+        session: s.caller,
+        request: request!.id,
+        answer: { kind: "approval", choice: "allow" },
+      });
+      return waiting;
+    };
+    return { question: JSON.stringify(item), allow };
+  }
+
+  test("taps what the person allowed, also when the agent read a new screen meanwhile", async () => {
+    const s = await setup({ mode: "ask" });
+    s.devices.items = [item(0, "button", "Cancel")];
+    await s.call("device_read", {});
+    const { question, allow } = await asked(s, { ref: 1 });
+    expect(question).toContain("Cancel");
+    s.devices.items = [item(0, "button", "Delete all"), item(1, "button", "Cancel")];
+    await s.call("device_read", {});
+    expect(await allow()).toEqual({ text: '{"done":"tap"}' });
+    expect(s.devices.done.map(({ action }) => action)).toEqual([
+      { type: "tap", x: 0.5, y: expect.closeTo(0.15) },
+    ]);
+  });
+
+  test("does nothing when the screen changed by itself and shows the item no more", async () => {
+    const s = await setup({ mode: "ask" });
+    s.devices.items = [item(0, "button", "Cancel")];
+    await s.call("device_read", {});
+    const { allow } = await asked(s, { ref: 1 });
+    s.devices.items = [item(0, "button", "Delete all")];
+    expect(await allow()).toMatchObject({
+      error: expect.stringMatching(/^failed: The screen changed/),
+    });
+    expect(s.devices.done).toEqual([]);
+  });
+
+  test("names the item of the device that it goes to", async () => {
+    const s = await setup({ mode: "ask" });
+    const tablet = { ...pixel, id: "emulator-5556", name: "Pixel Tablet" };
+    s.devices.devices = [pixel, tablet];
+    await (await asked(s, { device: tablet.id, x: 0.5, y: 0.5 })).allow();
+    s.devices.items = [item(0, "button", "Save")];
+    await s.call("device_read", { device: tablet.id });
+    s.devices.items = [item(0, "button", "Delete all")];
+    await s.call("device_read", { device: pixel.id });
+    const { question, allow } = await asked(s, { ref: 1 });
+    expect(question).toContain("Pixel Tablet");
+    expect(question).toContain("Save");
+    s.devices.items = [item(0, "button", "Save")];
+    await allow();
+    expect(s.devices.done.map(({ device }) => device)).toEqual([tablet.id, tablet.id]);
+  });
+
+  test("does not ask the person about a ref that is no item", async () => {
+    const { call, sessions, caller } = await setup({ mode: "ask" });
+    const before = sessions.fetch({ session: caller }).items.length;
+    expect(await call("device_act", { action: "tap", ref: 3 })).toMatchObject({
+      error: "failed: No item has that ref. Read the screen with device_read.",
+    });
+    expect(sessions.fetch({ session: caller }).items).toHaveLength(before);
+  });
+
   test("needs a running turn, while looking does not", async () => {
     const { call, start } = await setup();
     const resting = start();

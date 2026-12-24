@@ -6,7 +6,7 @@ import {
   type Device,
 } from "@whaleshark/protocol";
 import { z } from "zod";
-import type { AgentAction, AgentCall, AgentDevices } from "../devices/agent-devices.ts";
+import type { AgentAction, AgentDevices } from "../devices/agent-devices.ts";
 import { DeviceBusy } from "../devices/device-use.ts";
 import { DeviceRefused, type ScreenItem } from "../devices/platform.ts";
 import {
@@ -99,8 +99,6 @@ function actingTool<Input extends { device?: string | undefined }>(
   entry: Pick<ToolEntry<Input>, "name" | "title" | "description" | "input"> & {
     /** The question for the person, with the name of the device. */
     ask(name: string, input: Input): string;
-    /** What the person needs to read besides the input. */
-    more?(devices: AgentDevices, call: AgentCall, input: Input): Record<string, unknown>;
     run(
       devices: AgentDevices,
       call: Parameters<AgentDevices["act"]>[0],
@@ -119,20 +117,23 @@ function actingTool<Input extends { device?: string | undefined }>(
       const { devices, session, input } = call;
       if (!devices) return failure(errorCode.unsupported, "This server has no devices.");
       const target = { session, device: input.device };
-      const permissionFor = (name: string) =>
+      const permissionFor = (name: string, item?: ScreenItem) =>
         personPermission(call, {
           tool: entry.name,
           title: entry.ask(name, input),
-          shown: { ...input, ...entry.more?.(devices, target, input) },
+          shown: {
+            ...input,
+            ...(item && { item: [item.kind, item.text].filter(Boolean).join(" ") }),
+          },
         });
       const permission = permissionFor("the device");
       try {
         if (!permission) throw new ActionRefused();
         const { signal, check } = permission;
-        const approve = async ({ name }: Device) => {
-          const named = permissionFor(name);
+        const approve = async ({ name }: Device, item?: ScreenItem) => {
+          const named = permissionFor(name, item);
           if (!named) throw new ActionRefused();
-          await named.approve(signal);
+          return named.approve(signal);
         };
         return json(await entry.run(devices, { ...target, signal, check, approve }, input));
       } catch (error) {
@@ -320,8 +321,6 @@ const act = actingTool({
     "Do one thing on a device as a person would. tap and long_press need a ref or x and y. swipe needs a direction, from a ref, a place or the middle, or x, y, to_x and to_y. type writes text into the field of ref, or the one with the focus. key presses a key, such as back, home or enter. rotate turns the screen between upright and sideways. While the person uses the device, this waits up to a minute and then tells you so. Never type a password. Read the screen afterwards to see what happened.",
   input: actInput,
   ask: (name) => `Allow this action on ${name}?`,
-  more: (devices, call, { ref }) =>
-    ref === undefined ? {} : { item: devices.describe(call, ref) ?? "unknown" },
   async run(devices, call, input) {
     const { wasTouched } = await devices.act(call, actionOf(input));
     return {

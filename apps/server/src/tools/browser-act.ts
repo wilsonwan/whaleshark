@@ -30,10 +30,19 @@ export const browserAct = defineTool({
       });
       if (!permission) throw new BrowserReadError("not_allowed");
       const { signal, approve, check, scrub } = permission;
-      const result = await browser.act(session, input, signal, approve, check, () => {
-        warning = uncertain;
-        onDispatch?.(warning);
-      });
+      const result = await browser.act(
+        session,
+        input,
+        signal,
+        async (active) => {
+          await approve(active);
+        },
+        check,
+        () => {
+          warning = uncertain;
+          onDispatch?.(warning);
+        },
+      );
       check();
       const { url, title } = browserMetadata(result, {
         scrub,

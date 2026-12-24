@@ -18,8 +18,11 @@ export interface PersonPermission {
   signal: AbortSignal;
   /** Throws once the turn is over, the mode changed, or the input holds a secret. */
   check: () => void;
-  /** Asks the person in the modes `ask` and `accept-edits`. Throws when they refuse. */
-  approve: (signal?: AbortSignal) => Promise<void>;
+  /**
+   * Asks the person in the modes `ask` and `accept-edits`, and tells whether it asked. Throws when
+   * they refuse.
+   */
+  approve: (signal?: AbortSignal) => Promise<boolean>;
   scrub: (text: string) => string;
 }
 
@@ -63,7 +66,7 @@ export function personPermission(
     check,
     async approve(waiting = active) {
       check();
-      if (mode !== "ask" && mode !== "accept-edits") return;
+      if (mode !== "ask" && mode !== "accept-edits") return false;
       if (characters(preview) > maxPreview) throw new ActionRefused(errorCode.tooLarge);
       const answer = await sessions.askForApproval(
         session,
@@ -80,6 +83,7 @@ export function personPermission(
         waiting,
       );
       if (!answer.allows) throw new ActionRefused();
+      return true;
     },
     scrub: (text) => conversation.scrub(session, scrubGrant?.(text) ?? text),
   };

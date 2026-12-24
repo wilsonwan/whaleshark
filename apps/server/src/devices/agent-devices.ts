@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { Device, DeviceAct, DeviceKey, DeviceList, DevicePlace } from "@whaleshark/protocol";
@@ -39,8 +40,11 @@ export interface AgentCall {
 
 export interface ActingCall extends AgentCall {
   signal: AbortSignal;
-  /** Asks the person where the mode of the session says so. Rejects when they refuse. */
-  approve(device: Device): Promise<void>;
+  /**
+   * Asks the person where the mode of the session says so, and tells whether it asked. Rejects when
+   * they refuse. `item` is what the agent named by its ref.
+   */
+  approve(device: Device, item?: ScreenItem): Promise<boolean>;
   /** Throws when the agent may not act any more. Called right before it acts. */
   check(): void;
 }
@@ -49,6 +53,12 @@ interface Reading {
   items: ScreenItem[];
   touches: number;
   acts: number;
+}
+
+/** An item as it was in the reading that the agent took its ref from. */
+interface Aim {
+  item: ScreenItem;
+  reading: Reading;
 }
 
 export interface AgentDevicesOptions {
@@ -87,6 +97,30 @@ function swipeIn(area: Pick<ScreenItem, "from" | "to">, direction: Direction, st
   return { from, to: { x: share(from.x + right), y: share(from.y + down) } };
 }
 
+/** The action at the place that `item` has now. */
+function actionOn(item: ScreenItem | undefined, wanted: AgentAction): DeviceAction {
+  const { ref: _, at, ...action } = wanted;
+  const place = item ? middle(item) : at;
+  switch (action.type) {
+    case "tap":
+    case "hold":
+      if (!place) throw new DeviceRefused("Give a ref, or x and y.");
+      return { type: action.type, ...place };
+    case "swipe":
+      if (place && action.to) return { type: "swipe", from: place, to: action.to };
+      if (!action.direction)
+        throw new DeviceRefused("Give a direction, or x and y with to_x and to_y.");
+      return {
+        type: "swipe",
+        ...swipeIn(item ?? { from: { x: 0, y: 0.1 }, to: { x: 1, y: 0.9 } }, action.direction, at),
+      };
+    case "text":
+      return { ...action, at: item?.states.includes("focused") ? undefined : place };
+    default:
+      return action;
+  }
+}
+
 /** What the agents of the sessions do with the devices. Every problem is a `DeviceRefused`. */
 export class AgentDevices {
   readonly #options: AgentDevicesOptions;
@@ -99,15 +133,6 @@ export class AgentDevices {
 
   list(): Promise<DeviceList> {
     return this.#options.devices.list();
-  }
-
-  /** The words for an item of the last reading, for a person who is asked. */
-  describe({ session, device }: AgentCall, ref: number): string | undefined {
-    const readings = [...this.#readings].filter(([key]) =>
-      device ? key === keyOf(session, device) : key.startsWith(keyOf(session, "")),
-    );
-    const item = readings.at(-1)?.[1].items[ref - 1];
-    return item && [item.kind, item.text].filter(Boolean).join(" ");
   }
 
   read(call: AgentCall): Promise<{ device: Device; screen: DeviceScreen }> {
@@ -139,21 +164,26 @@ export class AgentDevices {
   }
 
   /** True when a person used the device since the agent last looked. */
-  async act(call: ActingCall, action: AgentAction): Promise<{ wasTouched: boolean }> {
-    return this.#use(call, acts[action.type], async ({ id }) => {
+  act(call: ActingCall, wanted: AgentAction): Promise<{ wasTouched: boolean }> {
+    return this.#with(call, async (device) => {
       const { platform, uses } = this.#options.devices;
-      const reading = this.#readings.get(keyOf(call.session, id));
-      const wasTouched = reading !== undefined && reading.touches !== uses.touches(id);
-      const found = await this.#resolve(id, reading, action);
-      call.check();
-      await platform.act(id, found);
-      return { wasTouched };
+      const aim = wanted.ref === undefined ? undefined : this.#aim(call, device.id, wanted.ref);
+      const action = actionOn(aim?.item, wanted);
+      const wasAsked = await call.approve(device, aim?.item);
+      return this.#run(call, device.id, acts[wanted.type], async () => {
+        const last = this.#readings.get(keyOf(call.session, device.id));
+        const found = aim && (await this.#find(device.id, aim, wasAsked));
+        const wasTouched = last !== undefined && last.touches !== uses.touches(device.id);
+        call.check();
+        await platform.act(device.id, found ? actionOn(found, wanted) : action);
+        return { wasTouched };
+      });
     });
   }
 
   async install(call: ActingCall, path: string): Promise<{ device: Device; file: string }> {
     const file = resolve(await this.#options.folder(call.session), path);
-    const handle = await open(file).catch(() => {
+    const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => {
       throw new DeviceRefused("There is no such file, or it cannot be read.");
     });
     try {
@@ -190,50 +220,31 @@ export class AgentDevices {
     }
   }
 
-  async #resolve(
-    device: string,
-    reading: Reading | undefined,
-    { ref, at, ...action }: AgentAction,
-  ): Promise<DeviceAction> {
-    const item = ref === undefined ? undefined : await this.#find(device, reading, ref);
-    const place = item ? middle(item) : at;
-    switch (action.type) {
-      case "tap":
-      case "hold":
-        if (!place) throw new DeviceRefused("Give a ref, or x and y.");
-        return { type: action.type, ...place };
-      case "swipe":
-        if (place && action.to) return { type: "swipe", from: place, to: action.to };
-        if (!action.direction)
-          throw new DeviceRefused("Give a direction, or x and y with to_x and to_y.");
-        return {
-          type: "swipe",
-          ...swipeIn(
-            item ?? { from: { x: 0, y: 0.1 }, to: { x: 1, y: 0.9 } },
-            action.direction,
-            at,
-          ),
-        };
-      case "text":
-        return { ...action, at: item?.states.includes("focused") ? undefined : place };
-      default:
-        return action;
-    }
-  }
-
-  /** An action may have moved an item since the agent read the screen, so it is looked up again. */
-  async #find(device: string, reading: Reading | undefined, ref: number): Promise<ScreenItem> {
-    const { platform, uses } = this.#options.devices;
+  #aim({ session }: AgentCall, device: string, ref: number): Aim {
+    const reading = this.#readings.get(keyOf(session, device));
     const item = reading?.items[ref - 1];
     if (!item) throw new DeviceRefused("No item has that ref. Read the screen with device_read.");
-    if (reading.touches !== uses.touches(device))
+    this.#refuseTouched(device, reading);
+    return { item, reading };
+  }
+
+  #refuseTouched(device: string, { touches }: Reading): void {
+    if (touches !== this.#options.devices.uses.touches(device))
       throw new DeviceRefused(
         "The person used the device since you read its screen. Read it again with device_read.",
       );
-    if (reading.acts === (this.#acts.get(device) ?? 0)) return item;
+  }
+
+  /**
+   * An action or the time that a person took to answer may have moved an item since the agent read
+   * the screen, so it is looked up again.
+   */
+  async #find(device: string, { item, reading }: Aim, wasAsked: boolean): Promise<ScreenItem> {
+    this.#refuseTouched(device, reading);
+    if (!wasAsked && reading.acts === (this.#acts.get(device) ?? 0)) return item;
     const same = (items: ScreenItem[]) => items.filter(({ name }) => name === item.name);
     const before = same(reading.items);
-    const now = same((await platform.read(device)).items);
+    const now = same((await this.#options.devices.platform.read(device)).items);
     const found = now.length === before.length ? now[before.indexOf(item)] : undefined;
     if (!found)
       throw new DeviceRefused(
@@ -250,16 +261,24 @@ export class AgentDevices {
   }
 
   #use<T>(call: ActingCall, act: DeviceAct, work: (device: Device) => Promise<T>): Promise<T> {
-    const { uses } = this.#options.devices;
     return this.#with(call, async (device) => {
       await call.approve(device);
-      return uses.run(device.id, call.session, act, call.signal, async () => {
-        try {
-          return await work(device);
-        } finally {
-          this.#acts.set(device.id, (this.#acts.get(device.id) ?? 0) + 1);
-        }
-      });
+      return this.#run(call, device.id, act, () => work(device));
+    });
+  }
+
+  #run<T>(
+    { session, signal }: ActingCall,
+    device: string,
+    act: DeviceAct,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    return this.#options.devices.uses.run(device, session, act, signal, async () => {
+      try {
+        return await work();
+      } finally {
+        this.#acts.set(device, (this.#acts.get(device) ?? 0) + 1);
+      }
     });
   }
 
