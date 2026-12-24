@@ -17,11 +17,24 @@ internal fun DirectorySnapshot.project(id: String) =
 internal fun DirectorySnapshot.projectAt(path: String) =
     entities.values.firstOrNull { (it.data as? EntityData.Project)?.path == path }?.id
 
-internal class ProjectEditor(val id: String, val epoch: String) {
+/** A part of how the sessions of a project start, that the person is choosing. */
+internal enum class StartPart {
+    PERMISSIONS,
+    PLACE,
+    TRUST,
+    ICON,
+}
+
+/** The open page of a project. [alone] tells that it was not opened from the list of projects. */
+internal class ProjectEditor(val id: String, val epoch: String, val alone: Boolean = false) {
     var rename by mutableStateOf<Draft?>(null)
     var error by mutableStateOf<String?>(null)
 
-    /** The connection to the computer whose trust the person is choosing. */
+    var choosing by mutableStateOf<StartPart?>(null)
+    val agents = AgentSheetState()
+    var showsAll by mutableStateOf(false)
+
+    /** The connection to the computer whose permissions and trust the person is choosing. */
     var trusting by mutableStateOf<String?>(null)
 
     /** Whether the person is choosing the computers it goes from. */
@@ -78,6 +91,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
         private set
 
     private var epoch: String? = null
+    private var icons = emptyMap<String, String?>()
 
     fun observe() {
         val snapshot = directory
@@ -92,8 +106,16 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 machine.connection?.let { connection -> count(it, connection) }
         }
         adder?.folders?.observe()
+        observeIcons(snapshot)
         observeTrust()
         bringAdded()
+    }
+
+    private fun observeIcons(snapshot: DirectorySnapshot) {
+        val now = snapshot.projects().associate { it.id to it.data.icon }
+        val changed = now.filter { (id, icon) -> id in icons && icons[id] != icon }
+        icons = now
+        changed.keys.forEach(machine.icons::changed)
     }
 
     private fun observeTrust() {
@@ -124,6 +146,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 sheet.rename = null
                 sheet.error = null
             }
+            sheet?.alone == true -> return false
             sheet != null -> editor = null
             adder?.goesBack() == true -> Unit
             adder != null -> closeAdder()
@@ -172,9 +195,20 @@ internal class MachineProjects(private val machine: MachineSessions) {
         if (view === adder) goTo(id)
     }
 
-    fun open(id: String, epoch: String) {
+    fun open(id: String, epoch: String, alone: Boolean = false) {
         if (directory.cursor?.epoch != epoch || directory.project(id) == null) return
-        editor = ProjectEditor(id, epoch)
+        editor = ProjectEditor(id, epoch, alone)
+    }
+
+    /** Leaves the page of a project that was opened from elsewhere, to show the list. */
+    fun leaveAlone() {
+        if (editor?.alone == true) editor = null
+    }
+
+    /** Lets a new session start in the project [id]. */
+    fun newSession(id: String) {
+        startsSession = true
+        machine.newSession.startHere(id)
     }
 
     fun openFolder(path: String, epoch: String) {
@@ -319,6 +353,31 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 val eligible =
                     epoch == directory.cursor?.epoch && directory.project(id)?.apart == !apart
                 if (eligible) setApart(id, apart) else null
+            }
+        }
+
+    /** Sets what new sessions of the project start with. Null follows the computer. */
+    fun setAgent(id: String, agent: NewSessionAgent?, failed: (String) -> Unit) =
+        send(id, setProjectAgent(id, agent), failed)
+
+    fun setMode(id: String, mode: PermissionMode?, failed: (String) -> Unit) =
+        send(id, setProjectMode(id, mode), failed)
+
+    fun setIcon(id: String, icon: String, failed: (String) -> Unit) =
+        send(id, setProjectIcon(id, icon), failed)
+
+    fun setPlace(id: String, worktree: Boolean, failed: (String) -> Unit, done: () -> Unit) =
+        send(id, setWorktreeByDefault(id, worktree), failed, done)
+
+    private fun send(
+        id: String,
+        call: SessionCall<Unit>,
+        failed: (String) -> Unit,
+        done: () -> Unit = {},
+    ) =
+        change(id, failed, done) { connection ->
+            machine.actions.write(connection) {
+                if (directory.project(id) != null) send(call) else null
             }
         }
 

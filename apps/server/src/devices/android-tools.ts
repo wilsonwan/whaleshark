@@ -1,0 +1,54 @@
+import { spawn } from "node:child_process";
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
+import { delimiter, isAbsolute, join } from "node:path";
+import { adbPort } from "./adb.ts";
+
+export type Environment = Readonly<Record<string, string | undefined>>;
+
+const startMs = 15_000;
+
+/** The folders in which an Android SDK may be, the ones that the person named first. */
+export function sdkFolders(env: Environment, home: string): string[] {
+  return [env.ANDROID_HOME, env.ANDROID_SDK_ROOT, join(home, "Android", "Sdk")].filter(
+    (folder): folder is string => folder !== undefined && isAbsolute(folder),
+  );
+}
+
+export async function findAdb(env: Environment, home: string): Promise<string | undefined> {
+  const folders = [
+    ...sdkFolders(env, home).map((folder) => join(folder, "platform-tools")),
+    ...(env.PATH ?? "").split(delimiter).filter((folder) => isAbsolute(folder)),
+  ];
+  for (const folder of folders) {
+    const path = join(folder, "adb");
+    const runs = await access(path, constants.X_OK).then(
+      () => true,
+      () => false,
+    );
+    if (runs) return path;
+  }
+  return undefined;
+}
+
+/** The port that the person's own adb uses. */
+export function adbPortOf(env: Environment): number {
+  const port = Number(env.ANDROID_ADB_SERVER_PORT);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : adbPort;
+}
+
+/** Starts adb's server, which goes on by itself. Rejects when that fails. */
+export function startAdb(adb: string, env: Environment): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(adb, ["start-server"], {
+      env: env as NodeJS.ProcessEnv,
+      stdio: "ignore",
+      timeout: startMs,
+    });
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error("adb's server did not start"));
+    });
+  });
+}

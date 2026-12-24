@@ -457,7 +457,7 @@ class StartComposerTest : ShellFixture() {
         tag("new-session").assertIsNotFocused()
         tap("attach")
         testScheduler.runCurrent()
-        awaitTag("attach-source")
+        awaitTag("attach-file")
         tag("new-project").assertContentDescriptionEquals("Project: Demo")
     }
 

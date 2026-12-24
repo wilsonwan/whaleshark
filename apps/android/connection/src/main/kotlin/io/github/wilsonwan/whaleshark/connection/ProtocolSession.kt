@@ -27,6 +27,7 @@ import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
@@ -130,6 +131,7 @@ internal class ProtocolSession(
             GITHUB_REPOSITORIES,
             SHARED_PROJECTS,
             PROJECT_PLACES,
+            PROJECT_CHOICES,
             SavedSettings.FEATURE,
             Hub.FEATURE,
             HubMcp.FEATURE,

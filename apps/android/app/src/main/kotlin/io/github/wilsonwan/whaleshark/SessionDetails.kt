@@ -65,7 +65,13 @@ internal fun ColumnScope.SessionDetails(
                 for (window in limits) LimitPart(session.agent, window, now, muted)
             }
         Detail("State", row.status.words)
-        Detail("Project", row.project)
+        val doors = LocalProjectDoors.current
+        val openProject = {
+            close()
+            doors?.project?.invoke(sessions?.machineId.orEmpty(), session.project)
+            Unit
+        }
+        Detail("Project", row.project, openProject.takeIf { doors != null && sessions != null })
         Detail("Connection", machine)
         Detail("Agent", row.agentName(sessions?.agents))
         session.model?.let { Detail("Model", it) }

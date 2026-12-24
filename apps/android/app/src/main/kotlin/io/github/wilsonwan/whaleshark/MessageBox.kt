@@ -57,6 +57,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -69,6 +70,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -120,7 +122,6 @@ internal fun MessageBox(
     prediction: Prediction? = null,
     activate: (() -> Unit)? = null,
     launcher: Boolean = false,
-    permissions: Permissions? = null,
     waiting: (@Composable () -> Unit)? = null,
     textOnly: Boolean = false,
     unattachable: String? = null,
@@ -168,9 +169,9 @@ internal fun MessageBox(
                                 input,
                                 attachable,
                                 busy,
-                                permissions,
                                 activate.takeIf { launcher },
                                 unattachable,
+                                focus,
                             )
                     }
                     Row(
@@ -228,15 +229,43 @@ private fun Plus(
     input: MessageInput,
     attachable: Boolean,
     busy: Boolean,
-    permissions: Permissions?,
     activate: (() -> Unit)?,
     unattachable: String?,
+    focus: FocusRequester,
 ) {
     var requested by remember(input) { mutableStateOf(false) }
-    val target = input.attachmentTarget().takeUnless { busy }
-    val offers = attachable || permissions != null
-    if (unattachable != null && attachable) PlusButton("attach") { input.report(unattachable) }
-    else if (activate != null && !busy && offers)
+    var open by remember(input) { mutableStateOf(false) }
+    var prompts by remember(input) { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun write(act: MessageInput.() -> Unit) {
+        input.act()
+        focus.requestFocus()
+        keyboard?.show()
+    }
+    val rows: @Composable ColumnScope.() -> Unit = {
+        if (input.listsFiles)
+            PlusRow("A file of the project", "add-project-file", LineIcons.atSign) {
+                open = false
+                write { begin('@') }
+            }
+        if (input.listsSkills)
+            PlusRow("Skills", "add-skill", LineIcons.squareSlash) {
+                open = false
+                write { begin('/') }
+            }
+        PlusRow("Saved prompts", "add-prompt", LineIcons.bookBookmark) {
+            open = false
+            prompts = true
+        }
+    }
+    val target = input.attachmentTarget()
+    if (requested && activate == null)
+        LaunchedEffect(Unit) {
+            requested = false
+            open = true
+        }
+    if (busy) PlusButton("attach-off", enabled = false) {}
+    else if (activate != null)
         PlusButton("attach") {
             requested = true
             activate()
@@ -247,20 +276,25 @@ private fun Plus(
             target.agent.files,
             target,
             { input.current(target) },
-            requested,
-            { requested = false },
-            permissions,
+            open,
+            { open = it },
+            rows,
         ) { files, errors ->
             input.attach(target, files, errors)
         }
-    else if (permissions != null && !busy) {
-        var menu by remember { mutableStateOf(false) }
-        LaunchedEffect(requested) {
-            if (requested) menu = true
-            requested = false
+    else {
+        val refuse = {
+            open = false
+            unattachable?.let(input::report)
+            Unit
         }
-        PlusMenu(menu, { menu = it }, permissions = permissions)
-    } else PlusButton("attach-off", enabled = false) {}
+        val sources =
+            if (unattachable == null || !attachable) emptyList()
+            else fileSources(true, refuse, refuse, refuse)
+        PlusMenu(open, { open = it }, sources = sources, rows = rows)
+    }
+    if (prompts)
+        PromptSheet(input.draft.text, { prompts = false }) { text -> write { putIn(text) } }
 }
 
 /** Gives what stands in the box fills that can be told from it in both themes. */

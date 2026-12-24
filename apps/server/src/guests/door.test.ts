@@ -112,6 +112,23 @@ test("strangers take nothing of what is there for the addresses of guests", () =
   expect(() => door.guest(99_999, "kite")).toThrow(Violation);
 });
 
+test("an address with a right key is still a guest's after many others came and went", () => {
+  const entrance = door.entrance("anyone");
+  const visit = (address: string) => {
+    expect(come(entrance, 1, () => address)).toHaveLength(1);
+    const last = orders.at(-1);
+    if (last?.kind !== "open") throw new Error("Nobody arrived");
+    clock.advance(100);
+    return last;
+  };
+  const home = visit("203.0.113.7");
+  door.linked("kite");
+  door.guest(home.connection, "kite");
+  door.ended(home.connection);
+  for (let n = 0; n < 1100; n++) door.ended(visit(stranger(n)).connection);
+  expect(visit("203.0.113.7").guest).toBe(true);
+});
+
 test("an address is a stranger's again once the last link that made it known ended", () => {
   const entrance = door.entrance("anyone");
   const last = () => orders.flatMap((order) => (order.kind === "open" ? [order] : [])).at(-1);
@@ -395,6 +412,21 @@ test("what goes out has bounds for each address, and one that waits is not cut s
   expect(got()).toBe(30 * connectionWindow);
   await expect.poll(() => busy.every(({ writableEnded }) => writableEnded), patient).toBe(true);
   expect(door.connections).toBe(1);
+});
+
+test("strangers who read much share one bound, and who reads little does not wait for it", async () => {
+  const entrance = door.entrance("anyone");
+  const busy = Array.from({ length: 128 }, (_, n) => new Visitor(entrance, stranger(n % 16)));
+  for (const { connection } of busy)
+    for (let sent = 0; sent < connectionWindow; sent += maxPieceBytes)
+      door.data(connection, Buffer.alloc(maxPieceBytes));
+  const got = () => busy.reduce((sum, visitor) => sum + visitor.got, 0);
+  expect(got()).toBeLessThan(9 * megabyte);
+  const other = new Visitor(entrance, "203.0.113.8");
+  door.data(other.connection, Buffer.alloc(1000));
+  expect(other.got).toBe(1000);
+  for (let second = 0; second < 5; second++) clock.advance(1000);
+  expect(got()).toBe(16 * megabyte);
 });
 
 test("nothing is read while the program does not read", async () => {

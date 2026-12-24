@@ -116,6 +116,14 @@ test("uploads and cancellations carry the call id and machine, and oversized buf
   );
   exposed.server!.dropUpload!(1, "local", 2);
   expect(ipcRenderer.send).toHaveBeenCalledWith(serverChannels.dropUpload, 1, "local", 2);
+  exposed.server!.sendData!(9, Uint8Array.of(1), "local", 2);
+  expect(ipcRenderer.send).toHaveBeenCalledWith(
+    serverChannels.sendData,
+    9,
+    Uint8Array.of(1),
+    "local",
+    2,
+  );
   await exposed.server!.upload!(params, new ArrayBuffer(maxFileBytes + 1), 2, "local");
   await exposed.server!.upload!(params, { byteLength: 1 }, 3, "local");
   expect(ipcRenderer.invoke).toHaveBeenCalledOnce();

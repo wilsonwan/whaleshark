@@ -20,7 +20,7 @@ import {
 } from "@whaleshark/protocol";
 import { audioFeature } from "./attachments/older-clients.ts";
 import { keepVariables, leavesOutVariables } from "./older-phones.ts";
-import { userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
@@ -113,6 +113,11 @@ import { VisualChecks } from "./visual-checks.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
+import { createDeviceHandlers } from "./devices/handlers.ts";
+import { Android } from "./devices/android.ts";
+import { Devices } from "./devices/devices.ts";
+import type { DevicePlatform } from "./devices/platform.ts";
+import { findVideoProgram } from "./devices/video-program.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch, unitStarter } from "./terminals/launch.ts";
 import { archivedSessionCount } from "./session-store.ts";
@@ -234,6 +239,8 @@ export interface HandlerOptions {
   phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user">;
   /** How the program that serves guests is started. Under the service manager when absent. */
   guestLauncher?: Launcher;
+  /** The devices that the server shows. The Android ones of this computer unless a test gives a fake. */
+  devices?: DevicePlatform;
 }
 
 export function createProjectHandlers(
@@ -799,6 +806,20 @@ function serverHandlers(
         nodePath: process.execPath,
       }),
   });
+  const devices = new Devices({
+    clock: sessionClock,
+    log: parts.log,
+    platform:
+      options.devices ??
+      new Android({
+        environment: () => environments.get(),
+        home: homedir(),
+        clock: sessionClock,
+        log: parts.log,
+        videoProgram: findVideoProgram(),
+      }),
+  });
+  parts.onStop(async () => devices.stop());
   const cleanup = new WorktreeCleanup({
     clock: sessionClock,
     store: new SessionStore(parts.db),
@@ -1149,6 +1170,7 @@ function serverHandlers(
         ].some(({ busy }) => busy) || (await terminals.busy()),
     }),
     ...createTerminalHandlers(terminals),
+    ...createDeviceHandlers(devices),
     connected: (peer) => {
       phones.greeted(peer);
       shared.appConnected();

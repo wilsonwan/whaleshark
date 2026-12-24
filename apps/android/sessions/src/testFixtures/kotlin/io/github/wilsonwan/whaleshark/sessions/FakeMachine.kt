@@ -1112,6 +1112,19 @@ class FakeMachine(
                     }
                 )
             }
+            "projects.setChoices" -> {
+                val old =
+                    entries[EntityKey("project", params.string("project"))]
+                        ?: return refused("not_found")
+                val chosen = params - "project"
+                change(
+                    old.updated {
+                        val data = old.getValue("data").jsonObject - chosen.keys
+                        put("data", JsonObject(data + chosen.filterValues { it != JsonNull }))
+                    }
+                )
+                return ok()
+            }
             "projects.removal" -> {
                 val id = params.string("id")
                 val project = entries[EntityKey("project", id)] ?: return refused("not_found")

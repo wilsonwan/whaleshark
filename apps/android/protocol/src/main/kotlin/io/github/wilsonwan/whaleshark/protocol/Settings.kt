@@ -110,6 +110,13 @@ enum class SettingsScope(val wire: String) {
     HERE("here"),
 }
 
+internal fun NewSessionAgent.json() = buildJsonObject {
+    put("agent", agent)
+    put("model", model)
+    put("thinkingLevel", model?.let { thinkingLevel })
+    put("fast", model != null && fast)
+}
+
 /** Each value that is not null is changed; [clearNewSessionAgent] clears that setting. */
 data class SettingsChange(
     val defaultPermissionMode: PermissionMode? = null,
@@ -149,15 +156,7 @@ data class SettingsChange(
         defaultProjectTrust?.let { put("defaultProjectTrust", it.wire) }
         if (clearNewSessionAgent) put("newSessionAgent", JsonNull)
         newSessionAgent?.let {
-            put(
-                "newSessionAgent",
-                buildJsonObject {
-                    put("agent", it.agent)
-                    put("model", it.model)
-                    put("thinkingLevel", it.model?.let { _ -> it.thinkingLevel })
-                    put("fast", it.model != null && it.fast)
-                },
-            )
+            put("newSessionAgent", it.json())
         }
         if (clearTitleApi) put("titleApi", JsonNull)
         titleApi?.let {

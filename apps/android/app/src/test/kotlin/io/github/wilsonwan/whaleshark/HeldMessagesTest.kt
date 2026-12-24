@@ -114,6 +114,8 @@ class HeldMessagesTest : ConversationFixture() {
         tag("message").performClick()
         tag("attach").performClick()
         settle()
+        tag("attach-file").performClick()
+        settle()
         text("Files can be attached when test is connected.").assertExists()
     }
 

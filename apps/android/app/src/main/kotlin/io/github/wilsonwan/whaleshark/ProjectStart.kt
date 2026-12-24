@@ -1,0 +1,281 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.NewSessionAgent
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
+import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.Project
+import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+
+internal const val OWN_SETTINGS = "Its own settings and hooks"
+
+/** A computer that is connected and has the project. */
+internal class StartPlace(
+    val machine: Machine,
+    val sessions: MachineSessions,
+    val connection: Connected,
+    val project: Project,
+) {
+    val projects
+        get() = sessions.projects
+}
+
+@Composable
+private fun Machine.settings() =
+    directory().entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
+
+/** The permissions that new sessions of [project] start with, or null where nobody can set them. */
+@Composable
+internal fun Machine.startMode(project: EntityData.Project): String? {
+    if ((state() as? Connected)?.features?.contains(PROJECT_CHOICES) != true) return null
+    return (project.startMode ?: settings()?.defaultPermissionMode)?.modeName()
+}
+
+private val ProjectTrust.choice
+    get() =
+        when (this) {
+            ProjectTrust.ASK -> "Ask first"
+            ProjectTrust.TRUSTED -> "Allowed"
+            ProjectTrust.UNTRUSTED -> "Not allowed"
+        }
+
+/**
+ * How new sessions of the project start. What counts for one computer stands here when it is the
+ * only one. Those of [places] that are [keeping] choices for a project share the agent.
+ */
+@Composable
+internal fun ProjectStart(
+    sheet: ProjectEditor,
+    places: List<StartPlace>,
+    keeping: List<StartPlace>,
+    several: Boolean,
+) {
+    val first = places.first()
+    val data = first.project.data
+    val enabled = places.none { it.projects.busy(it.project.id) }
+    val close = { sheet.choosing = null }
+    val failed: (String) -> Unit = { sheet.error = it }
+    Group("New sessions here")
+    if (keeping.isNotEmpty()) AgentStart(sheet, keeping, several, enabled, failed)
+    val mode = first.machine.startMode(data)
+    if (!several && mode != null)
+        StartRow("Permissions", "project-permissions", mode, LineIcons.shield, enabled) {
+            sheet.choosing = StartPart.PERMISSIONS
+        }
+    PlaceStart(sheet, places, enabled, failed)
+    val trust = data.trust
+    if (!several && trust != null)
+        StartRow(OWN_SETTINGS, "project-trust", trust.choice, LineIcons.settings, enabled) {
+            sheet.choosing = StartPart.TRUST
+        }
+    if (sheet.choosing == StartPart.PERMISSIONS)
+        Sheet("Permissions", close) {
+            ModeOptions(first.machine, data, enabled) {
+                close()
+                sheet.error = null
+                first.projects.setMode(first.project.id, it, failed)
+            }
+        }
+    if (sheet.choosing == StartPart.TRUST && trust != null)
+        Sheet(OWN_SETTINGS, close) {
+            TrustOptions(trust, enabled) {
+                close()
+                sheet.error = null
+                first.projects.setTrust(first.project.id, it, failed)
+            }
+        }
+}
+
+@Composable
+private fun StartRow(
+    title: String,
+    tag: String,
+    value: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    detail: String? = null,
+    open: () -> Unit,
+) =
+    NavRow(
+        title,
+        tag,
+        detail,
+        value,
+        enabled,
+        leading = {
+            Icon(
+                icon,
+                contentDescription = null,
+                Modifier.size(24.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        onClick = open,
+    )
+
+@Composable
+private fun AgentStart(
+    sheet: ProjectEditor,
+    places: List<StartPlace>,
+    several: Boolean,
+    enabled: Boolean,
+    failed: (String) -> Unit,
+) {
+    val lead = places.first()
+    val own = lead.project.data.startAgent
+    val without =
+        if (own == null) emptyList()
+        else places.filter { key(it.machine.entry.id) { it.lacks(own) } }.map { it.machine.name }
+    StartRow(
+        "Agent and model",
+        "project-agent",
+        presetText(lead.sessions, own ?: lead.machine.settings()?.newSessionAgent),
+        LineIcons.bot,
+        enabled,
+        when (without.size) {
+            0 -> null
+            1 -> "${without.single()} does not have it and starts with its default"
+            else -> "${without.joinToString(" and ")} do not have it and start with their default"
+        },
+    ) {
+        sheet.agents.show()
+    }
+    if (sheet.agents.open)
+        PresetSheet(
+            lead.sessions,
+            own,
+            sheet.agents,
+            automatic =
+                if (several) "The default of each computer" else "The default of this computer",
+            save = { change ->
+                sheet.error = null
+                for (place in places) place.projects.setAgent(
+                    place.project.id,
+                    change.newSessionAgent,
+                    failed,
+                )
+            },
+        )
+}
+
+/** Whether the computer is known not to offer [wanted]. */
+@Composable
+private fun StartPlace.lacks(wanted: NewSessionAgent): Boolean {
+    LaunchedEffect(connection) { sessions.agents.refresh(connection) }
+    val lists = sessions.models
+    DisposableEffect(lists, wanted.agent) { onDispose(lists.hold(wanted.agent)) }
+    val agents = sessions.agents.listed(connection) ?: return false
+    if (agents.none { it.id == wanted.agent && it.state == AgentState.READY }) return true
+    val models = lists.offered(connection, wanted.agent) ?: return false
+    return !ModelChoice(wanted.model, wanted.thinkingLevel, wanted.fast).offeredBy(models)
+}
+
+/** Nothing for a project without Git, whose sessions always work in its folder. */
+@Composable
+private fun PlaceStart(
+    sheet: ProjectEditor,
+    places: List<StartPlace>,
+    enabled: Boolean,
+    failed: (String) -> Unit,
+) {
+    val lead = places.first()
+    val offers = remember(lead.sessions) { WorktreeChoice(lead.sessions) }
+    LaunchedEffect(lead.connection, lead.project.id) {
+        offers.observe(lead.connection, lead.project.id)
+    }
+    val worktree = offers.bases?.worktreeByDefault ?: return
+    val names = mapOf(false to "The project folder", true to "A new worktree")
+    StartRow(
+        "Work in",
+        "project-place",
+        names.getValue(worktree),
+        LineIcons.gitBranch,
+        enabled,
+    ) {
+        sheet.choosing = StartPart.PLACE
+    }
+    if (sheet.choosing != StartPart.PLACE) return
+    val close = { sheet.choosing = null }
+    Sheet("Work in", close) {
+        Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
+            for ((value, name) in names) Option(
+                name,
+                "start-in-${if (value) "worktree" else "folder"}",
+                value == worktree,
+                enabled,
+            ) {
+                close()
+                sheet.error = null
+                for (place in places) place.projects.setPlace(place.project.id, value, failed) {
+                    if (place === lead) offers.load(lead.connection, lead.project.id)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ModeOptions(
+    machine: Machine,
+    project: EntityData.Project,
+    enabled: Boolean,
+    choose: (PermissionMode?) -> Unit,
+) {
+    Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
+        machine.settings()?.defaultPermissionMode?.let {
+            Option(
+                it.modeName(),
+                "project-mode-default",
+                project.startMode == null,
+                enabled,
+                mark = "Default",
+            ) {
+                choose(null)
+            }
+        }
+        for (mode in PermissionMode.entries) Option(
+            mode.wire.modeName(),
+            "project-mode-${mode.wire}",
+            project.startMode == mode.wire,
+            enabled,
+        ) {
+            choose(mode)
+        }
+    }
+}
+
+@Composable
+internal fun TrustOptions(
+    current: ProjectTrust,
+    enabled: Boolean,
+    choose: (ProjectTrust) -> Unit,
+) {
+    Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
+        for (trust in ProjectTrust.entries) Option(
+            trust.choice,
+            "trust-${trust.wire}",
+            trust == current,
+            enabled,
+        ) {
+            choose(trust)
+        }
+    }
+}

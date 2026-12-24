@@ -18,6 +18,7 @@
     "lint": "vp check --deny-warnings",
     "test": "node scripts/test.ts",
     "test:deep": "node scripts/test-deep.ts",
+    "test:deep:phone": "node scripts/test-deep-phone.ts",
     "test:windows": "node scripts/test-windows.ts",
     "bundle:wsl": "node scripts/build-wsl-servers.ts",
     "test:wsl": "node scripts/test-wsl.ts",

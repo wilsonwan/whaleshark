@@ -173,6 +173,23 @@ test("says what a computer answered when it did not let the device in", async ()
   expect(answering.cards()).toEqual([]);
 });
 
+test("a card that lets a device in asks no second time when something else changes", async () => {
+  const { reveal, card, answering, letIn, of } = setup();
+  let resolve = (_: object) => {};
+  letIn.mockReturnValue(new Promise<object>((done) => (resolve = done)));
+  await reveal(await asking("Pixel", [lathe]));
+  const { id } = await card();
+  const answered = answering.answer(id, true);
+  await reveal(await asking("Bellows", [lathe]));
+  await card(2);
+  expect(answering.cards().map(({ step }) => step)).toEqual(["letting-in", "asked"]);
+  await answering.answer(id, true);
+  expect(of("phones.letIn")).toHaveLength(1);
+  resolve({ state: "let-in", id: "0".repeat(32) });
+  await answered;
+  expect(answering.cards().map(({ name }) => name)).toEqual(["Bellows"]);
+});
+
 test("a card goes with its request, and an answer after that does nothing", async () => {
   const { reveal, card, answering, show, of } = setup();
   await reveal(await asking("Pixel", [lathe]));

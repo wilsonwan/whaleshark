@@ -18,6 +18,7 @@ import {
   maxUnsentBytes,
   Output,
   outputChunkBytes,
+  type PoolOptions,
 } from "./connections.ts";
 import { Directory } from "./directory.ts";
 import { setupHandlers } from "./test-connection.ts";
@@ -315,14 +316,14 @@ class PoolSocket extends EventEmitter {
 describe("the pool's total", () => {
   const settle = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
 
-  function setupPool(maxHeldBytes?: number) {
+  function setupPool(limits: Pick<PoolOptions, "maxHeldBytes" | "maxHeldOutputBytes"> = {}) {
     const directory = new Directory();
     const logs: string[] = [];
     const pool = new ConnectionPool({
       app: { name: "whaleshark-server", version: "1.2.3" },
       log: (line) => logs.push(line),
       handlers: setupHandlers({ directory }),
-      ...(maxHeldBytes === undefined ? {} : { maxHeldBytes }),
+      ...limits,
     });
     const connect = async (features: string[] = []) => {
       const socket = new PoolSocket(features.includes("portForwardStreams"));
@@ -389,7 +390,7 @@ describe("the pool's total", () => {
   });
 
   test("an event sent to many connections is held once, and goes when the last has sent it", async () => {
-    const { pool, directory, logs, connect } = setupPool(128 * 1024);
+    const { pool, directory, logs, connect } = setupPool({ maxHeldBytes: 128 * 1024 });
     const sockets: PoolSocket[] = [];
     while (sockets.length < 200) sockets.push(await connect());
     let id = 1;
@@ -465,9 +466,28 @@ describe("the pool's total", () => {
     pool.stop();
   });
 
+  test("a connection whose own unsent output passes its limit is cut, and another is served", async () => {
+    const reply = encodeMessage({ type: "reply", id: 1000, result: {} }).length;
+    const { pool, logs, connect } = setupPool({ maxHeldOutputBytes: 100 * reply });
+    const [stalled, reader] = [await connect(), await connect()];
+    for (let index = 0; index < 100; index++) stalled?.receive(ping(1000 + index));
+    expect(stalled?.destroyed).toBe(false);
+    stalled?.receive(ping(1100));
+    expect(stalled?.destroyed).toBe(true);
+    expect(pool.heldBytes).toBe(0);
+    expect(logs).toEqual([
+      expect.stringMatching(
+        `^Closed a connection: its unsent output of ${101 * reply} bytes passed `,
+      ),
+    ]);
+    reader?.receive(ping(4));
+    await settle();
+    expect(reader?.received.at(-1)).toMatchObject({ type: "reply", id: 4 });
+  });
+
   test("past the limit the connection with the most unsent output is cut, not the one writing", async () => {
     const reply = encodeMessage({ type: "reply", id: 1000, result: {} }).length;
-    const { pool, logs, connect } = setupPool(450 * reply);
+    const { pool, logs, connect } = setupPool({ maxHeldBytes: 450 * reply });
     const [small, most, writer] = [await connect(), await connect(), await connect()];
     let id = 1000;
     const pings = (socket: PoolSocket, count: number) => {

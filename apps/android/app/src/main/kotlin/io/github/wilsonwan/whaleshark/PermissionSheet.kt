@@ -18,16 +18,6 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
-@Composable
-internal fun PermissionSheet(choices: AgentChoices, close: () -> Unit) =
-    Sheet("Permissions", close) {
-        PermissionOptions(choices, close)
-    }
-
-internal fun AgentChoices.permissions(open: () -> Unit): Permissions? =
-    if (offers.isEmpty() || mode == null && !modeMissing) null
-    else Permissions(mode, !modeBusy && connection != null, open)
-
 /** The modes to choose from. A choice goes [back] first. */
 @Composable
 internal fun ColumnScope.PermissionOptions(choices: AgentChoices, back: () -> Unit) {
