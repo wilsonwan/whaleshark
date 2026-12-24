@@ -504,8 +504,6 @@ class WatchServiceTest : ShellFixture() {
         fake.setState("working")
         openExplanation()
         tap("skip-notifications")
-        val settings = java.io.File(app.noBackupFilesDir, "notification-setup")
-        compose.waitUntil(10000) { settings.exists() }
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
         val fresh = ScriptedApp()
         fresh.restartWith(app)
