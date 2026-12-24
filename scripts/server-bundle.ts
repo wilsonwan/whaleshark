@@ -26,6 +26,7 @@ import {
   type BundleArch,
   type BundleManifest,
 } from "../apps/server/src/bundle/manifest.ts";
+import { videoProgramFile } from "../apps/server/src/devices/video-program.ts";
 import { isUnloaded, keptPackages, type KeptPackage } from "../apps/server/src/bundle/native.ts";
 import { serverPlatforms, type ServerPlatform } from "../apps/server/src/bundle/release.ts";
 import { buildIdPattern, parseVersion } from "../apps/server/src/bundle/version.ts";
@@ -420,6 +421,7 @@ export interface BuildOptions {
   node: NodeDownload & { version: string };
   library: LibraryDownload;
   patchelf: NodeDownload;
+  videoProgram: NodeDownload;
   cacheDir: string;
   maxBytes?: number;
   log?: (line: string) => void;
@@ -457,6 +459,9 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
     const archive = await ensureArchive({ ...options.node, cacheDir });
     const libraryPackage = await ensureArchive({ ...options.library, cacheDir });
     const patchelfArchive = await ensureArchive({ ...options.patchelf, cacheDir });
+    const videoProgram = await ensureArchive({ ...options.videoProgram, cacheDir });
+    copyFileSync(videoProgram, join(partial, videoProgramFile));
+    chmodSync(join(partial, videoProgramFile), fileMode);
     const extracted = mkdtempSync(join(tmpdir(), "wsb-node-"));
     try {
       const files = await extractNode(archive, options.node.version, options.platform, extracted);
