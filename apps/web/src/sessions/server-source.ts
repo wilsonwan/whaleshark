@@ -29,6 +29,7 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
+  changedVariablesFeature,
   conversationSearchFeature,
   GrowingItems,
   methods,
@@ -1317,6 +1318,11 @@ export function createServerSource(
         : { ok: false, failure: failureOf(outcome) };
   }
 
+  const announces = (feature: string) =>
+    status.source === "server" &&
+    status.state.state === "connected" &&
+    status.state.features.includes(feature);
+
   function addedProject({ project }: Result<"projects.add">): Project {
     const { id, name, path, trust } = project;
     return { machine: state.machine ?? "local", id, name, path, trust: trust ?? null };
@@ -1813,7 +1819,12 @@ export function createServerSource(
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
-    setProjectVariables: (project, env) => call("projects.setVariables", { project, env }, done),
+    setProjectVariables: (project, env, changed) =>
+      call(
+        "projects.setVariables",
+        { project, env, ...(announces(changedVariablesFeature) && { changed }) },
+        done,
+      ),
     setProjectSecret: (project, name, value) =>
       call("projects.setSecret", { project, name, value }, done),
     projectRemoval: (id) => call("projects.removal", { id }, (result) => result, 60_000),

@@ -8,7 +8,7 @@ import {
 import { safeCount } from "./messages.ts";
 import { clientPathSchema, realPathSchema } from "./paths.ts";
 import { projectTrustSchema } from "./permissions.ts";
-import { agentVariablesSchema } from "./agent-variables.ts";
+import { agentVariablesSchema, maxAgentVariables } from "./agent-variables.ts";
 import { envNameSchema, mcpSecretSchema } from "./mcp.ts";
 
 export const controlCharacter = /\p{Cc}/u;
@@ -139,9 +139,19 @@ export const projectVariableMethods = {
   /**
     Replaces the list of a project's environment variables. A secret one is listed by name only;
     its value is set with `projects.setSecret`. A saved value no longer listed as secret is deleted.
+    With `changed`, only the variables of those names are taken from `env`, one that `env` leaves
+    out is removed, and every other variable stays as the server has it. A server that takes it
+    announces `changed-variables`.
   */
   "projects.setVariables": {
-    params: z.object({ project: entityIdSchema, env: agentVariablesSchema }),
+    params: z.object({
+      project: entityIdSchema,
+      env: agentVariablesSchema,
+      changed: z
+        .array(envNameSchema)
+        .max(2 * maxAgentVariables)
+        .optional(),
+    }),
     result: z.object({}),
   },
   /**
