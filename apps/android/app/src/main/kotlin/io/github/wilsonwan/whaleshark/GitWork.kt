@@ -92,6 +92,18 @@ private const val OLD_SERVER =
 private const val NO_WRITER = "This agent cannot suggest pull request text."
 private const val PLAIN_WORDS = "The agent did not write this suggestion."
 
+/** A commit whose reply was lost: [files] of the folder as it was [before], with [message]. */
+private class UnansweredCommit(
+    val before: GitRepository,
+    val files: Set<String>,
+    val message: String,
+) {
+    fun answeredBy(now: GitRepository) = now.complete && !now.truncated && now.head != before.head
+
+    fun madeIn(now: GitRepository) =
+        now.branch == before.branch && now.entries.none { it.path in files }
+}
+
 /**
  * What the person does with the changes of a session: which files, with which words, and how far.
  */
@@ -159,6 +171,8 @@ internal class GitWork(
 
     /** Whether a commit was made here, for a file that has uncommitted changes again. */
     private var committed = false
+
+    private var unanswered: UnansweredCommit? = null
 
     var draft by mutableStateOf(before.pull?.let(::PullDraft))
         private set
@@ -363,6 +377,7 @@ internal class GitWork(
         }
         listed = repository?.entries.orEmpty().map { it.path }.toSet()
         repository?.let(::compare)
+        repository?.let(::settle)
         if (repository != null) readPull()
         writeWanted()
     }
@@ -372,6 +387,21 @@ internal class GitWork(
         if (!textWanted || !changes.watched || changes.loading || repository == null) return
         textWanted = false
         writeText(false)
+    }
+
+    private fun settle(repository: GitRepository) {
+        val commit = unanswered?.takeIf { it.answeredBy(repository) } ?: return
+        unanswered = null
+        if (commit.madeIn(repository)) {
+            problem = null
+            commitMade(commit.message)
+        }
+    }
+
+    private fun commitMade(message: String) {
+        committed = true
+        changes.choosing = false
+        forgetMessage(message)
     }
 
     fun wantMessage() {
@@ -480,11 +510,7 @@ internal class GitWork(
         if (problem != null) return
         val written = message
         run(step, { change(step) }) {
-            if (step == GitStep.COMMIT) {
-                committed = true
-                changes.choosing = false
-                forgetMessage(written)
-            }
+            if (step == GitStep.COMMIT) commitMade(written)
             changes.take(it.status)
             if (step == GitStep.BRANCH) readPull()
             if (thenPush) start(GitStep.PUSH)
@@ -508,7 +534,13 @@ internal class GitWork(
         done: (T) -> Unit,
     ) {
         val connection = machine.connection ?: return
+        val commits = step == GitStep.COMMIT || step == GitStep.PUBLISH && chosen.isNotEmpty()
+        val sent =
+            repository
+                ?.takeIf { commits }
+                ?.let { UnansweredCommit(it, chosen.map { file -> file.path }.toSet(), message) }
         problem = null
+        unanswered = null
         running = step
         machine.scope.launch {
             val result =
@@ -521,6 +553,7 @@ internal class GitWork(
                 is SessionResult.Success -> done(result.value)
                 is SessionResult.Failure -> {
                     problem = result.problem()
+                    if (result.replyLost) unanswered = sent
                     changes.load()
                 }
                 null -> problem = GitProblem("$NOT_CONNECTED.")
