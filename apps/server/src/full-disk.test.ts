@@ -102,15 +102,18 @@ test.each([
         throw Object.assign(new Error("ENOSYS"), { code: "ENOSYS" });
       }),
   ],
-])("a file system that %s never counts as full", (_, answer) => {
+])("a file system that %s never counts as full, and what waited is written", (_, answer) => {
   onTestFinished(() => void vi.mocked(statfsSync).mockReset());
   db.watchDisk({ free: () => freeSpace(folder), log: () => {}, fail });
   report(1000);
-  expect(db.isFull()).toBe(true);
-  answer();
-  expect(db.isFull()).toBe(false);
   add("cod");
+  expect(names(written)).toEqual([]);
+  answer();
+  vi.advanceTimersByTime(1000);
   expect(names(written)).toEqual(["cod"]);
+  add("eel");
+  expect(names(written)).toEqual(["cod", "eel"]);
+  expect(db.isFull()).toBe(false);
 });
 
 test("closing writes what waited", () => {
