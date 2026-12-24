@@ -34,9 +34,9 @@ export interface ProgramLine {
 export interface Entrance {
   /**
    * Takes a connection with the address of who made it. False when it is refused, and then it is
-   * the caller's to end.
+   * the caller's to end. `isOwn` is a visit of the server itself, for which a place is kept.
    */
-  arrived(socket: Duplex, address: string): boolean;
+  arrived(socket: Duplex, address: string, isOwn?: boolean): boolean;
   /** Ends every connection that came this way. */
   end(): void;
 }
@@ -102,8 +102,10 @@ export class Door {
   readonly #sources = new Map<string, Source>();
   /** The one that was served last is at the end. */
   readonly #connections = new Map<number, Connection>();
+  readonly #own: Source;
   #line: ProgramLine | undefined;
   #last = 0;
+  #turnedAway = 0;
   #full = false;
   #turnTimer: unknown;
   #idleTimer: unknown;
@@ -113,6 +115,14 @@ export class Door {
     this.#strangers = new Bound(clock, ofStrangers);
     this.#newcomers = new Allowance(clock, newcomers.aSecond, newcomers.atOnce);
     this.#guests = new Bound(clock, ofGuests);
+    this.#own = { name: "own", bound: new Bound(clock, ofOne), lane: undefined };
+  }
+
+  /** How many connections found no place or came too fast, since this was asked the last time. */
+  takeTurnedAway(): number {
+    const count = this.#turnedAway;
+    this.#turnedAway = 0;
+    return count;
   }
 
   get connections(): number {
@@ -123,10 +133,14 @@ export class Door {
   entrance(audience: Audience): Entrance {
     const entrance = { isOpen: true };
     return {
-      arrived: (socket, given) => {
+      arrived: (socket, given, isOwn = false) => {
         const address = readAddress(given);
         if (!entrance.isOpen || !address || !mayEnter(address, audience)) return false;
-        return this.#arrived(socket, address, entrance);
+        const took = isOwn
+          ? this.#visited(socket, entrance)
+          : this.#arrived(socket, address, entrance);
+        if (!took) this.#turnedAway++;
+        return took;
       },
       end: () => {
         entrance.isOpen = false;
@@ -260,6 +274,13 @@ export class Door {
     );
   }
 
+  #visited(socket: Duplex, entrance: object): boolean {
+    if (!this.#line || !this.#own.bound.hasPlace) return false;
+    this.#own.bound.held++;
+    this.#admit(this.#line, { socket, entrance, one: this.#own, wide: undefined });
+    return true;
+  }
+
   #arrived(socket: Duplex, address: Address, entrance: object): boolean {
     const line = this.#line;
     if (!line) return false;
@@ -281,6 +302,14 @@ export class Door {
     for (const each of arrivals) each.spend(1);
     for (const bound of bounds) bound.held++;
     if (wide) this.#sources.set(wide.name, wide);
+    this.#admit(line, { socket, entrance, one, wide });
+    return true;
+  }
+
+  #admit(
+    line: ProgramLine,
+    { socket, entrance, one, wide }: Pick<Connection, "socket" | "entrance" | "one" | "wide">,
+  ): void {
     const id = ++this.#last;
     const connection: Connection = {
       id,
@@ -313,10 +342,10 @@ export class Door {
       address: this.#wordFor(one.name),
       ...(wide && { wide: this.#wordFor(wide.name) }),
       guest: one.lane === this.#guests,
+      ...(one === this.#own && { own: true }),
     });
     this.#pauseFull();
     this.#watchIdle();
-    return true;
   }
 
   /** Where none is left, the connection goes that is over and was served the longest ago. */

@@ -1022,6 +1022,19 @@ export const migrations: readonly Migration[] = [
         ALTER TABLE projects ADD COLUMN icon TEXT;`);
     },
   },
+  {
+    number: 51,
+    name: "let guests in from outside",
+    run(db) {
+      db.exec(`
+        CREATE TABLE guest_outside (
+          only INTEGER PRIMARY KEY CHECK (only = 1),
+          audience TEXT NOT NULL,
+          name TEXT,
+          port INTEGER NOT NULL
+        ) STRICT;`);
+    },
+  },
 ];
 
 /**

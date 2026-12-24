@@ -113,7 +113,7 @@ const line = {
  * ended only for its own address, and only while it does nothing. False when nobody can go.
  */
 function makeRoom(most: number, { address, guest }: Arrival, isOf: (one: GuestSocket) => boolean) {
-  const all = [...sockets.values()].filter(isOf);
+  const all = [...sockets.values()].filter((one) => !one.own && isOf(one));
   if (all.length < most) return true;
   const one =
     all.find((other) => !other.link && (guest || !other.guest)) ??
@@ -128,9 +128,10 @@ function open(given: Arrival): void {
   const { address, wide } = arrival;
   const places = guest ? keptConnections : maxConnections - keptConnections;
   if (
-    !makeRoom(connectionsOfOne, arrival, (one) => one.address === address) ||
-    (wide !== undefined && !makeRoom(connectionsOfWide, arrival, (one) => one.wide === wide)) ||
-    !makeRoom(places, arrival, (one) => one.guest === guest)
+    !given.own &&
+    (!makeRoom(connectionsOfOne, arrival, (one) => one.address === address) ||
+      (wide !== undefined && !makeRoom(connectionsOfWide, arrival, (one) => one.wide === wide)) ||
+      !makeRoom(places, arrival, (one) => one.guest === guest))
   )
     return line.close(arrival.connection, true);
   const socket = new GuestSocket(arrival, line);
@@ -146,6 +147,12 @@ function follow(order: Order): void {
     case "begin":
       web.allow(order.origins);
       tell({ kind: "up" });
+      return;
+    case "allow":
+      web.allow(order.origins);
+      return;
+    case "number":
+      web.expect(order.ask, order.word);
       return;
     case "link":
       links.set(order.link);

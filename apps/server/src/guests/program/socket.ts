@@ -18,6 +18,8 @@ export class GuestSocket extends Duplex {
   readonly wide: string | undefined;
   /** Whether a right key came from its address, on this connection or another. */
   guest: boolean;
+  /** Whether the server itself visits on it. */
+  readonly own: boolean;
   /** The link whose key came on it last. */
   link: Link | undefined;
   /** How many answers on it follow a session. */
@@ -31,12 +33,13 @@ export class GuestSocket extends Duplex {
   #isEnding = false;
   #isWhole = false;
 
-  constructor({ connection, address, wide, guest }: Arrival, line: SocketLine) {
+  constructor({ connection, address, wide, guest, own }: Arrival, line: SocketLine) {
     super({ writableHighWaterMark: 64 * 1024 });
     this.connection = connection;
     this.address = address;
     this.wide = wide;
     this.guest = guest;
+    this.own = own === true;
     this.#line = line;
   }
 

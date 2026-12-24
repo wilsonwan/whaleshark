@@ -12,13 +12,14 @@ import (
 )
 
 const (
-	// maxVisitors is what the server takes. Tailscale may hold more than 1 MB for each of them.
-	maxVisitors = 256
+	// maxVisitors counts those who are leaving too. The server takes fewer, so that it can choose who
+	// has to go when many come.
+	maxVisitors = 600
 
 	// The most hand-shakes at one time: of everybody, of one IPv6 /48, and of one address or /64.
 	maxGreetings       = 256
 	maxGreetingsOfWide = 32
-	maxGreetingsOfOne  = 8
+	maxGreetingsOfOne  = 16
 
 	greetingTime = 10 * time.Second
 	writeTime    = time.Minute
@@ -57,6 +58,8 @@ type visitors struct {
 	mu   sync.Mutex
 	last uint32
 	all  map[uint32]*visitor
+	// leaving begins with the oldest. Their connections ended, and they may still take the last bytes.
+	leaving []*visitor
 	// greetings begins with the oldest.
 	greetings []*greeting
 }
@@ -124,7 +127,7 @@ func (v *visitors) makeRoom(most int, among func(*greeting) bool) {
 		}
 	}
 	if count >= most {
-		go v.greetings[oldest].conn.Close()
+		go cut(v.greetings[oldest].conn)
 		v.greetings = slices.Delete(v.greetings, oldest, oldest+1)
 	}
 }
@@ -149,23 +152,24 @@ func (v *visitors) greeted(each *greeting) bool {
 func (v *visitors) arrived(conn net.Conn, to audience, own []netip.Addr, still func() bool) {
 	address, outside, ok := addressOf(conn)
 	if !ok || outside && to != anyone {
-		conn.Close()
+		cut(conn)
 		return
 	}
+	limitReceived(conn)
 	mine := false
 	for _, each := range own {
 		mine = mine || !outside && each == address
 	}
 	place, ok := v.greet(conn, address, mine)
 	if !ok {
-		conn.Close()
+		cut(conn)
 		return
 	}
 	conn.SetDeadline(time.Now().Add(greetingTime))
 	secured, is := conn.(*tls.Conn)
 	failed := !is || secured.Handshake() != nil
 	if !v.greeted(place) || failed {
-		conn.Close()
+		cut(conn)
 		return
 	}
 	conn.SetDeadline(time.Time{})
@@ -174,8 +178,12 @@ func (v *visitors) arrived(conn net.Conn, to audience, own []netip.Addr, still f
 	v.mu.Lock()
 	if !still() || !mine && len(v.all) >= maxVisitors {
 		v.mu.Unlock()
-		conn.Close()
+		cut(conn)
 		return
+	}
+	if len(v.leaving) > 0 && len(v.all)+len(v.leaving) >= maxVisitors {
+		go cut(v.leaving[0].conn)
+		v.leaving = slices.Delete(v.leaving, 0, 1)
 	}
 	v.last++
 	each.number = v.last
@@ -238,7 +246,8 @@ func (v *visitors) write(each *visitor) {
 		each.mu.Unlock()
 		each.conn.SetWriteDeadline(time.Now().Add(writeTime))
 		if _, err := each.conn.Write(piece); err != nil {
-			v.leave(each)
+			v.part(each)
+			cut(each.conn)
 			return
 		}
 		each.mu.Lock()
@@ -259,7 +268,7 @@ func (v *visitors) leave(each *visitor) {
 func (v *visitors) part(each *visitor) {
 	v.mu.Lock()
 	_, there := v.all[each.number]
-	delete(v.all, each.number)
+	v.retire(each)
 	v.mu.Unlock()
 	each.mu.Lock()
 	each.gone = true
@@ -269,6 +278,21 @@ func (v *visitors) part(each *visitor) {
 	if tell {
 		v.speaker.say(closeAnswer{"close", each.number})
 	}
+}
+
+// retire gives a connection that ended the time for its farewell.
+func (v *visitors) retire(each *visitor) {
+	if _, there := v.all[each.number]; !there {
+		return
+	}
+	delete(v.all, each.number)
+	v.leaving = append(v.leaving, each)
+	time.AfterFunc(farewellTime, func() {
+		v.mu.Lock()
+		v.leaving = slices.DeleteFunc(v.leaving, func(other *visitor) bool { return other == each })
+		v.mu.Unlock()
+		cut(each.conn)
+	})
 }
 
 // find returns a connection, or nil when it ended before the server could know. A number that was
@@ -290,7 +314,7 @@ func (v *visitors) data(number uint32, piece []byte) {
 	}
 	each.mu.Lock()
 	defer each.mu.Unlock()
-	if each.ending || each.owed+len(piece) > window {
+	if each.owed+len(piece) > window {
 		v.broken()
 		return
 	}
@@ -321,14 +345,12 @@ func (v *visitors) close(number uint32) {
 		return
 	}
 	each.mu.Lock()
-	defer each.mu.Unlock()
-	if each.ending {
-		v.broken()
-		return
-	}
 	each.ending = true
 	each.changed.Broadcast()
-	time.AfterFunc(farewellTime, func() { each.conn.Close() })
+	each.mu.Unlock()
+	v.mu.Lock()
+	v.retire(each)
+	v.mu.Unlock()
 }
 
 // closeAll ends every connection at once. A visitor who takes no bytes holds up the farewell alone.

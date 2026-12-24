@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { findProgram } from "../terminals/launch.ts";
 import { placeProgram, readProgram } from "./files.ts";
@@ -35,7 +36,7 @@ export function plainLauncher(
       });
       child.stderr.on("data", (chunk: Buffer) => said(chunk.toString("utf8")));
       return {
-        ...follow(child, folder),
+        ...follow(child, () => rmSync(folder.path, { recursive: true, force: true })),
         async check(pid) {
           if (pid !== child.pid) throw new Error("The process is not the guest program");
           pids.push(pid);

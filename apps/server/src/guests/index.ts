@@ -33,12 +33,20 @@ import {
 import type { Surroundings } from "./places.ts";
 import { maxSuggestionsAnHour } from "./program/wire.ts";
 import { SetBack } from "./set-back.ts";
+import type { WayLauncher } from "./way/launch.ts";
+import { Outside } from "./way/outside.ts";
+import { wayPlaces } from "./way/places.ts";
+import type { AskOutside } from "./way/proof.ts";
+import { waySource, type WaySource } from "./way/source.ts";
+import { OutsideStore } from "./way/store.ts";
 import { GuestStore, lengths, longestWaitMs, type LentFrom, type StoredLink } from "./store.ts";
 
 type GuestHandlers = Pick<
   Handlers,
   | "guests.subscribe"
   | "guests.switch"
+  | "guests.outside"
+  | "guests.lookAgain"
   | "guests.make"
   | "guests.renew"
   | "guests.stop"
@@ -50,6 +58,8 @@ type GuestHandlers = Pick<
 const hourMs = 60 * 60_000;
 /** How long the program stays after the last link ended, to tell the open pages. */
 const farewellMs = 1000;
+/** The same where people outside are let in, whose certificate and address stand ready then. */
+export const outsideFarewellMs = hourMs;
 /** A link ends when the computer that lends its session was away for so long. */
 export const longestAwayMs = 24 * hourMs;
 
@@ -87,6 +97,7 @@ export interface GuestsOptions {
   around: (session: string) => Surroundings;
   hider: Hider;
   launcher: Launcher;
+  outside: { launcher: WayLauncher; source?: WaySource; ask?: AskOutside };
   clock: SessionClock;
   home: string;
   dataDir: string;
@@ -104,6 +115,17 @@ interface Live {
 }
 
 type Choices = Pick<StoredLink, "session" | "name" | "scope" | "lasts" | "suggest" | "from">;
+
+function outsideNotice(to: "network" | "anyone", by: string | undefined): GuestNotice {
+  const whom = to === "anyone" ? "Anyone with a guest link" : "People in your Tailscale network";
+  return {
+    guest: `outside-${randomUUID().slice(0, 8)}`,
+    cause: "guests-on",
+    title: "Guest links were opened to the outside",
+    text: `${whom} can now watch what a link shows`,
+    by,
+  };
+}
 
 const token = (bytes: number) => randomBytes(bytes).toString("base64url");
 const hashOf = (text: string) => createHash("sha256").update(text).digest("base64");
@@ -126,6 +148,7 @@ export class Guests {
   readonly #options: GuestsOptions;
   readonly #store: GuestStore;
   readonly #host: Host;
+  readonly #outside: Outside;
   readonly #copies: CopyOptions;
   readonly #desk: LoanDesk;
   readonly #lending: Lending;
@@ -133,6 +156,8 @@ export class Guests {
   readonly #followers = new Set<(state: GuestsState) => void>();
   readonly #setBack = new SetBack();
   #making = 0;
+  /** How many wrong keys and secrets came since this was asked the last time. */
+  #refused = 0;
   #expiry: unknown;
   #farewell: unknown;
 
@@ -154,10 +179,30 @@ export class Guests {
         for (const live of this.#live.values()) this.#introduce(live);
       },
       answered: (answer) => this.#answered(answer),
+      outside: () => this.#outside.origin,
       changed: () => {
         if (this.#host.problem) guestsChanged("failed");
+        this.#outside.page(this.#host.up);
         this.#changed();
       },
+    });
+    const places = wayPlaces(options.dataDir);
+    this.#outside = new Outside({
+      source: waySource(places.programs),
+      ...options.outside,
+      store: new OutsideStore(options.db),
+      clock: options.clock,
+      log: options.log,
+      places,
+      entrance: (audience) => this.#host.entrance(audience),
+      expect: (secret) => this.#host.send({ kind: "number", ...secret }),
+      takeTurnedAway: () => this.#host.takeTurnedAway() + this.#takeRefused(),
+      moved: () => {
+        this.#endMoved();
+        this.#host.moved();
+      },
+      turned: (isOpen) => guestsChanged(isOpen ? "outside-open" : "outside-shut"),
+      changed: () => this.#changed(),
     });
     const { directory, sessions, around, hider, clock, log, home, dataDir, hub } = options;
     this.#copies = { directory, sessions, around, hider, clock };
@@ -205,7 +250,7 @@ export class Guests {
       if (dueOf(link) <= now || link.origin !== this.#origin || !this.#serve(link))
         this.#store.remove(link.id);
     this.#plan();
-    if (this.#live.size) this.#host.want();
+    if (this.#live.size) this.#serveOut();
     this.#openDesk();
   }
 
@@ -218,6 +263,7 @@ export class Guests {
     const closed = this.#desk.stop();
     for (const { shown } of this.#live.values()) shown.end();
     this.#live.clear();
+    this.#outside.stop();
     this.#host.end();
     await closed;
   }
@@ -289,6 +335,7 @@ export class Guests {
       on: this.#store.active && this.#options.hub.isHub,
       ...(closed && { closed }),
       links: [...this.#live.values()].map((live) => this.#shown(live)),
+      ...(this.#options.hub.isHub && { outside: this.#outside.state }),
       ...(loans && { loans }),
     };
   }
@@ -300,7 +347,7 @@ export class Guests {
   #shown({ link, watching, source }: Live): GuestLink {
     const suggestion = this.#store.suggestion(link.id);
     const isAway = source.of === "lent" && !source.lent.isHere;
-    const problem = this.#host.problem ?? (isAway ? awayText : undefined);
+    const problem = this.#host.problem ?? this.#outside.problem ?? (isAway ? awayText : undefined);
     return {
       id: link.id,
       session: link.session,
@@ -367,7 +414,7 @@ export class Guests {
     this.#making++;
     let lent: LentSession | undefined;
     try {
-      const problem = await this.#host.ready();
+      const problem = (await this.#host.ready()) ?? (await this.#outside.ready());
       check();
       if (problem) throw new MethodError(errorCode.failed, problem);
       if (params.from) {
@@ -534,6 +581,7 @@ export class Guests {
 
   #switchOff(): void {
     if (this.#store.active) this.#store.active = false;
+    if (this.#outside.to !== "here") this.#outside.choose("here");
     for (const link of this.#store.links()) {
       if (this.#live.has(link.id)) this.#end(link.id);
       else this.#store.remove(link.id);
@@ -545,9 +593,27 @@ export class Guests {
     const { clock } = this.#options;
     clock.clearTimeout(this.#farewell);
     if (this.#live.size || this.#making) return;
-    this.#farewell = clock.setTimeout(() => {
-      if (!this.#live.size && !this.#making) this.#host.end();
-    }, farewellMs);
+    this.#farewell = clock.setTimeout(
+      () => {
+        if (this.#live.size || this.#making) return;
+        this.#outside.rest();
+        this.#host.end();
+      },
+      this.#outside.to === "here" ? farewellMs : outsideFarewellMs,
+    );
+  }
+
+  /** Runs what guests need, also those from outside where a person let them in. */
+  #serveOut(): void {
+    this.#host.want();
+    this.#outside.want();
+    this.#rest();
+  }
+
+  #takeRefused(): number {
+    const count = this.#refused;
+    this.#refused = 0;
+    return count;
   }
 
   #plan(): void {
@@ -581,7 +647,7 @@ export class Guests {
 
   /** The address of the page now. */
   get #origin(): string {
-    return localOrigin(this.#store.port);
+    return this.#outside.origin ?? localOrigin(this.#store.port);
   }
 
   /** Ends the links that were made for another address of the page. */
@@ -597,7 +663,10 @@ export class Guests {
   }
 
   #answered(answer: GuestAnswer): void {
-    if (answer.kind === "refused") return guestsChanged("refused", answer.count);
+    if (answer.kind === "refused") {
+      this.#refused += answer.count;
+      return guestsChanged("refused", answer.count);
+    }
     const live = this.#live.get(answer.link);
     if (!live) return;
     const { link } = live;
@@ -672,6 +741,28 @@ export class Guests {
         guestsChanged("off");
       }
       this.#changed();
+      return {};
+    },
+    "guests.outside": ({ to, name, forget, by }) => {
+      if (to !== "here") this.#checkOn();
+      else if (!this.#options.hub.isHub) throw new MethodError(errorCode.notAllowed, notHubText);
+      const before = this.#outside.to;
+      if (forget) this.#outside.leave();
+      else this.#outside.choose(to, name);
+      this.#rest();
+      if (to !== "here") this.#serveOut();
+      if (to !== before) {
+        guestsChanged(to === "here" ? "inside" : "outside");
+        if (to !== "here") this.#options.notify(outsideNotice(to, by));
+      }
+      this.#changed();
+      return {};
+    },
+    "guests.lookAgain": () => {
+      this.#checkOn();
+      if (this.#outside.to === "here") return {};
+      this.#outside.lookAgain();
+      this.#serveOut();
       return {};
     },
     "guests.make": ({ files, from, ...params }: ParsedParams<"guests.make">) => {

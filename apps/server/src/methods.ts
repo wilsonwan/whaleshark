@@ -61,7 +61,8 @@ import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { CommitTexts } from "./commit-text.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
-import { Guests } from "./guests/index.ts";
+import { Guests, type GuestsOptions } from "./guests/index.ts";
+import { wayLauncher } from "./guests/way/launch.ts";
 import { foldersOf } from "./guests/folders.ts";
 import { Hider } from "./guests/hide.ts";
 import { unitLauncher, type Launcher } from "./guests/launch.ts";
@@ -242,6 +243,8 @@ export interface HandlerOptions {
   guestLauncher?: Launcher;
   /** The devices that the server shows. The Android ones of this computer unless a test gives a fake. */
   devices?: DevicePlatform;
+  /** The same for the program that lets guests in from outside. */
+  guestsOutside?: GuestsOptions["outside"];
 }
 
 export function createProjectHandlers(
@@ -1086,6 +1089,9 @@ function serverHandlers(
     launcher:
       options.guestLauncher ??
       unitLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
+    outside: options.guestsOutside ?? {
+      launcher: wayLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
+    },
     clock: sessionClock,
     home: parts.home,
     dataDir: parts.dataDir,
