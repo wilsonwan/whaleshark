@@ -703,6 +703,50 @@ test("invalid costs preserve tokens without a reported price", () => {
   }
 });
 
+test("the largest safe count and price fit, larger totals do not", () => {
+  const maximum = { cost: 1_000_000, tokens: { ...tokens, input: Number.MAX_SAFE_INTEGER } };
+  for (const extra of [undefined, figures, { ...figures, tokens: { ...tokens, input: 0 } }]) {
+    const { send, events, drops } = run();
+    send("step.ended", { ...message, ...maximum });
+    if (extra) send("step.ended", { assistantMessageID: "msg_more", ...extra });
+    send("idle");
+    const row = { ...usage, model: null, input: Number.MAX_SAFE_INTEGER, cost: 1_000_000_000_000 };
+    expect(events).toEqual(
+      !extra
+        ? [row, done]
+        : extra.tokens.input
+          ? [done]
+          : [{ ...row, output: 10, reasoning: 4, cacheRead: 2, cacheWrite: 10, cost: null }, done],
+    );
+    expect(drops).toHaveLength(extra ? 1 : 0);
+  }
+});
+
+test("the first thousand message ids stay replaceable, including a 1024-character id", () => {
+  const { send, events, drops } = run();
+  const first = "msg_" + "x".repeat(1020);
+  send("step.ended", { assistantMessageID: first + "x", ...figures });
+  send("step.ended", { assistantMessageID: first, tokens, cost: 1 });
+  for (let i = 1; i <= 1000; i++)
+    send("step.ended", { assistantMessageID: "msg_" + i, ...figures });
+  send("step.ended", { assistantMessageID: first, ...figures });
+  send("idle");
+  expect(events).toEqual([
+    {
+      ...usage,
+      model: null,
+      input: 4000,
+      output: 5000,
+      reasoning: 2000,
+      cacheRead: 1000,
+      cacheWrite: 5000,
+      cost: 3000,
+    },
+    done,
+  ]);
+  expect(drops).toHaveLength(2);
+});
+
 test.each(["provider.quota", "provider.go-limit"])(
   "only a failed execution or idle with %s carries a limit",
   (type) => {

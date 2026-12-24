@@ -163,6 +163,14 @@ describe("a file that was moved", () => {
     });
     expect(fileChangeSchema.safeParse(result?.change).success).toBe(true);
   });
+
+  test("text after the last hunk is never a line", () => {
+    const { result } = read(update("@@ -1 +1 @@\n-a\n+b\n\nMoved to: other", "b.ts", "a.ts"));
+    expect(result?.change.hunks?.[0]?.lines).toEqual([
+      { kind: "removed", text: "a" },
+      { kind: "added", text: "b" },
+    ]);
+  });
 });
 
 describe("an entry that does not match", () => {

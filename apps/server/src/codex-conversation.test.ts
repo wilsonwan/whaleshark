@@ -261,19 +261,20 @@ describe("steering", () => {
     await vi.waitFor(() => expect(ends).toEqual(["done"]), soon);
     expect(taken).toEqual([...Array.from({ length: 20 }, (_, i) => String(i)), "new"]);
   });
-  test.each(["wrong", "refused"])("resolves an end racing a %s reply", async (mode) => {
+  test.each(["wrong", "refused", "stop"])("resolves an end racing a %s reply", async (mode) => {
     const { steers, taken, ends, writes } = steering();
     steers.start("turn");
     steers.add("a", "bad", []);
     steers.add("b", "good", []);
     steers.add("c", "later", []);
     await vi.waitFor(() => expect(writes).toHaveLength(1), soon);
-    steers.end({ outcome: "done" });
-    expect(ends).toEqual([]);
+    if (mode === "stop") steers.stop();
+    steers.end({ outcome: mode === "stop" ? "interrupted" : "done" });
+    if (mode !== "stop") expect(ends).toEqual([]);
     const write = writes[0]!;
     if (mode === "refused") write.reject(new CodexAnswerError("too late"));
     else write.resolve({ turnId: mode === "wrong" ? "other" : "turn" });
-    const outcome = mode === "wrong" ? "failed" : "done";
+    const outcome = { wrong: "failed", refused: "done", stop: "interrupted" }[mode];
     await vi.waitFor(() => expect(ends).toEqual([outcome]), soon);
     expect(writes).toHaveLength(1);
     expect(taken).toEqual([]);
