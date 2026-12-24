@@ -1,0 +1,206 @@
+import { z } from "zod";
+import { maxDataBytes, maxTransfer } from "./frame.ts";
+import { boundedText } from "./messages.ts";
+
+/** The server shows devices with the `devices.*` methods. */
+export const devicesFeature = "devices";
+
+/** The most devices a list holds. */
+export const maxDevices = 64;
+export const maxDeviceIdLength = 128;
+export const maxDeviceNameLength = 100;
+export const maxDeviceVersionLength = 32;
+/** The most open views of devices that one connection holds. */
+export const maxConnectionDeviceViews = 4;
+
+export const deviceKinds = ["emulator", "phone"] as const;
+export const devicePlatforms = ["android", "ios"] as const;
+/** `unauthorized`: the person has yet to allow it on the device. */
+export const deviceStates = ["off", "starting", "ready", "unauthorized", "offline"] as const;
+/** `missing`: the computer has no tools for devices. */
+export const deviceToolsStates = ["ready", "missing", "failed"] as const;
+/**
+ * `high` is at most 1280 pixels long, `low` 1024 with fewer pictures. `still` sends whole images
+ * one by one, for an app that cannot decode video.
+ */
+export const deviceQualities = ["high", "low", "still"] as const;
+/** `gone`: the device stopped or was unplugged. `failed`: its picture cannot be had. */
+export const deviceEndings = ["gone", "failed"] as const;
+
+const deviceIdSchema = z.string().min(1).max(maxDeviceIdLength);
+const transferSchema = z.int().min(1).max(maxTransfer);
+
+export const deviceSchema = z.object({
+  /** Made by the server. It names one device for as long as the device is listed. */
+  id: deviceIdSchema,
+  name: boundedText(maxDeviceNameLength),
+  kind: z.enum(deviceKinds),
+  platform: z.enum(devicePlatforms),
+  /** The version of its system for people, such as `17`. Absent while it is not known. */
+  version: boundedText(maxDeviceVersionLength).optional(),
+  state: z.enum(deviceStates),
+});
+
+export const deviceListSchema = z.object({
+  tools: z.enum(deviceToolsStates),
+  /** In the order to show them. */
+  devices: z.array(deviceSchema).max(maxDevices),
+});
+
+export type Device = z.output<typeof deviceSchema>;
+export type DeviceList = z.output<typeof deviceListSchema>;
+export type DeviceQuality = (typeof deviceQualities)[number];
+export type DeviceEnding = (typeof deviceEndings)[number];
+
+export const deviceMethods = {
+  /** Lists the devices, and with `watch` starts sending each later list as `devices.changed`. */
+  "devices.list": {
+    params: z.object({ watch: z.boolean().optional() }),
+    result: deviceListSchema,
+  },
+  /** Ends what `watch` began. */
+  "devices.unwatch": { params: z.object({}), result: z.object({}) },
+  /** Shows a device's screen in data frames of the transfer, until it ends or is detached. */
+  "devices.attach": {
+    params: z.object({
+      device: deviceIdSchema,
+      transfer: transferSchema,
+      /** The best the client wants. The server goes from `high` to `low` on a slow line. */
+      quality: z.enum(deviceQualities),
+    }),
+    result: z.object({}),
+  },
+  "devices.detach": { params: z.object({ transfer: transferSchema }), result: z.object({}) },
+};
+
+export const deviceEvents = {
+  "devices.changed": { data: deviceListSchema },
+  /** The last of a transfer that the client did not detach. */
+  "devices.ended": { data: z.object({ transfer: transferSchema, reason: z.enum(deviceEndings) }) },
+};
+
+/** The kinds of data frames on a device's transfer. A receiver skips any other kind. */
+const kind = { size: 1, picture: 2, more: 3, confirm: 1, renew: 2 } as const;
+const isFull = 1;
+const isImage = 2;
+const pictureHeader = 10;
+
+/** The most bytes of a picture: a full one of a large, detailed screen as an image file. */
+export const maxDevicePictureBytes = 16 * 1024 * 1024;
+
+export interface DevicePictureHead {
+  /** It can be drawn without the ones before it, and those after it need it. */
+  isFull: boolean;
+  /** An image file, PNG or JPEG, and not H.264. */
+  isImage: boolean;
+  /** Milliseconds on the server's own clock, for the distance between two pictures. */
+  time: number;
+}
+
+export interface DevicePicture extends DevicePictureHead {
+  bytes: Uint8Array;
+}
+
+export type DeviceFrame =
+  | { type: "size"; width: number; height: number }
+  | { type: "picture"; head: DevicePictureHead; size: number; bytes: Uint8Array }
+  | { type: "more"; bytes: Uint8Array };
+
+/** The size of the pictures that follow, in pixels. */
+export function encodeDeviceSize(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(5);
+  const view = new DataView(bytes.buffer);
+  bytes[0] = kind.size;
+  view.setUint16(1, width);
+  view.setUint16(3, height);
+  return bytes;
+}
+
+/** Cuts a picture into the data of its frames, each of at most `pieceBytes` of the picture. */
+export function encodeDevicePicture(picture: DevicePicture, pieceBytes: number): Uint8Array[] {
+  const { bytes } = picture;
+  if (!bytes.length || bytes.length > maxDevicePictureBytes)
+    throw new RangeError(`A picture of a device has 1 to ${maxDevicePictureBytes} bytes`);
+  const pieces: Uint8Array[] = [];
+  for (let from = 0; from < bytes.length; from += pieceBytes) {
+    const part = bytes.subarray(from, from + pieceBytes);
+    const header = from === 0 ? pictureHeader : 1;
+    const piece = new Uint8Array(header + part.length);
+    piece[0] = from === 0 ? kind.picture : kind.more;
+    if (from === 0) {
+      const view = new DataView(piece.buffer);
+      piece[1] = (picture.isFull ? isFull : 0) | (picture.isImage ? isImage : 0);
+      view.setUint32(2, picture.time >>> 0);
+      view.setUint32(6, bytes.length);
+    }
+    piece.set(part, header);
+    pieces.push(piece);
+  }
+  return pieces;
+}
+
+/** Undefined for a frame that is not whole or of a kind this version does not know. */
+export function decodeDeviceFrame(data: Uint8Array): DeviceFrame | undefined {
+  if (data.length > maxDataBytes) return;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (data[0] === kind.size && data.length >= 5) {
+    const [width, height] = [view.getUint16(1), view.getUint16(3)];
+    return width && height ? { type: "size", width, height } : undefined;
+  }
+  if (data[0] === kind.more && data.length > 1) return { type: "more", bytes: data.subarray(1) };
+  if (data[0] !== kind.picture || data.length <= pictureHeader) return;
+  const size = view.getUint32(6);
+  const bytes = data.subarray(pictureHeader);
+  if (bytes.length > size || size > maxDevicePictureBytes) return;
+  const flags = data[1]!;
+  const head = {
+    isFull: (flags & isFull) !== 0,
+    isImage: (flags & isImage) !== 0,
+    time: view.getUint32(2),
+  };
+  return { type: "picture", head, size, bytes };
+}
+
+/** What a client sends on the transfer. `received` counts every byte of data, modulo 2^32. */
+export type DeviceAnswer = { type: "confirm"; received: number } | { type: "renew" };
+
+export function encodeDeviceAnswer(answer: DeviceAnswer): Uint8Array {
+  if (answer.type === "renew") return Uint8Array.of(kind.renew);
+  const bytes = new Uint8Array(5);
+  bytes[0] = kind.confirm;
+  new DataView(bytes.buffer).setUint32(1, answer.received >>> 0);
+  return bytes;
+}
+
+export function decodeDeviceAnswer(data: Uint8Array): DeviceAnswer | undefined {
+  if (data[0] === kind.renew) return { type: "renew" };
+  if (data[0] !== kind.confirm || data.length < 5) return;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return { type: "confirm", received: view.getUint32(1) };
+}
+
+/**
+ * Puts the pictures of a transfer together from its frames. `receive` returns what is complete with
+ * this frame, and throws when a frame does not follow from the ones before it.
+ */
+export class DevicePictures {
+  #picture: { head: DevicePictureHead; bytes: Uint8Array; filled: number } | undefined;
+
+  receive(data: Uint8Array): DevicePicture | { width: number; height: number } | undefined {
+    const frame = decodeDeviceFrame(data);
+    if (!frame) return;
+    if (frame.type === "size") return { width: frame.width, height: frame.height };
+    if (frame.type === "picture") {
+      if (this.#picture) throw new Error("A picture began inside another");
+      this.#picture = { head: frame.head, bytes: new Uint8Array(frame.size), filled: 0 };
+    }
+    const picture = this.#picture;
+    if (!picture || picture.filled + frame.bytes.length > picture.bytes.length)
+      throw new Error("A part of a picture came without its picture");
+    picture.bytes.set(frame.bytes, picture.filled);
+    picture.filled += frame.bytes.length;
+    if (picture.filled < picture.bytes.length) return;
+    this.#picture = undefined;
+    return { ...picture.head, bytes: picture.bytes };
+  }
+}

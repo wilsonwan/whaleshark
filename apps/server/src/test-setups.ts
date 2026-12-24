@@ -257,6 +257,10 @@ const noSettings = () => {
 
 export const fewProjects = 3;
 
+const noDevices = () => {
+  throw new Error("This test setup shows no devices");
+};
+
 const noProjects = () => {
   throw new Error("This test setup has no projects table");
 };
@@ -437,6 +441,10 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "terminals.read": noProjects,
     "terminals.resize": noProjects,
     "terminals.close": noProjects,
+    "devices.list": noDevices,
+    "devices.unwatch": noDevices,
+    "devices.attach": noDevices,
+    "devices.detach": noDevices,
     "files.search": noProjects,
     "browser.announce": noProjects,
     "pages.read": noSessions,

@@ -1,0 +1,213 @@
+import { isDeepStrictEqual } from "node:util";
+import {
+  decodeDeviceAnswer,
+  errorCode,
+  maxConnectionDeviceViews,
+  maxDevices,
+  type Device,
+  type DeviceEnding,
+  type DeviceList,
+  type DeviceQuality,
+} from "@whaleshark/protocol";
+import type { Transfers } from "../connection.ts";
+import { MethodError } from "../method-error.ts";
+import type { Call } from "../methods.ts";
+import type { SessionClock } from "../timeline.ts";
+import { PictureLine } from "./picture-line.ts";
+import type { DevicePlatform } from "./platform.ts";
+import { SharedVideo } from "./shared-video.ts";
+import { stillVideo } from "./stills.ts";
+
+const maxServerViews = 16;
+
+export interface DevicesOptions {
+  platform: DevicePlatform;
+  clock: SessionClock;
+  log(line: string): void;
+}
+
+interface View {
+  device: string;
+  transfers: Transfers;
+  transfer: number;
+  sendEvent: Call["sendEvent"];
+  line: PictureLine;
+  quality: DeviceQuality;
+  unfollow(): void;
+  video?: SharedVideo;
+}
+
+/** Shows the devices of this computer to the connections that watch them, and only while they do. */
+export class Devices {
+  readonly #options: DevicesOptions;
+  readonly #watchers = new Set<(list: DeviceList) => void>();
+  readonly #views = new Set<View>();
+  readonly #videos = new Map<string, SharedVideo>();
+  #list: DeviceList | undefined;
+  #stopFollowing: (() => void) | undefined;
+
+  constructor(options: DevicesOptions) {
+    this.#options = options;
+  }
+
+  /** Resolves with the list once it is known. `changed` gets each later one, until `stop`. */
+  async follow(
+    changed: (list: DeviceList) => void = () => {},
+  ): Promise<{ list: DeviceList; stop: () => void }> {
+    let isKnown = false;
+    let known: (list: DeviceList) => void;
+    const first = new Promise<DeviceList>((resolve) => (known = resolve));
+    const watcher = (list: DeviceList) => (isKnown ? changed(list) : known(list));
+    this.#watchers.add(watcher);
+    this.#stopFollowing ??= this.#options.platform.watch((tools, devices) => {
+      const next = { tools, devices: devices.slice(0, maxDevices) };
+      if (isDeepStrictEqual(next, this.#list)) return;
+      this.#list = next;
+      this.#endGone(next.devices);
+      for (const each of this.#watchers) each(next);
+    });
+    const list = this.#list ?? (await first);
+    isKnown = true;
+    const stop = () => {
+      if (this.#watchers.delete(watcher) && this.#watchers.size === 0) this.#unfollow();
+    };
+    return { list: this.#list ?? list, stop };
+  }
+
+  async list(): Promise<DeviceList> {
+    const { list, stop } = await this.follow();
+    stop();
+    return list;
+  }
+
+  async attach(
+    params: { device: string; transfer: number; quality: DeviceQuality },
+    call: Pick<Call, "transfers" | "sendEvent" | "afterReply">,
+  ): Promise<void> {
+    const { list, stop } = await this.follow();
+    try {
+      const device = list.devices.find(({ id }) => id === params.device);
+      if (!device) throw new MethodError(errorCode.notFound, "This device is not there any more.");
+      if (device.state !== "ready")
+        throw new MethodError(errorCode.failed, "This device does not show its screen yet.");
+      const own = [...this.#views].filter(({ transfers }) => transfers === call.transfers);
+      if (own.length >= maxConnectionDeviceViews || this.#views.size >= maxServerViews)
+        throw new MethodError(errorCode.limitReached, "Too many devices are shown already.");
+      const view = this.#open(params, call, stop);
+      call.afterReply(() => this.#show(view, view.quality));
+    } catch (error) {
+      stop();
+      throw error;
+    }
+  }
+
+  #open(
+    { device, transfer, quality }: { device: string; transfer: number; quality: DeviceQuality },
+    { transfers, sendEvent }: Pick<Call, "transfers" | "sendEvent">,
+    unfollow: () => void,
+  ): View {
+    const line = new PictureLine({
+      write: (data) => transfers.write(transfer, data),
+      renew: () => view.video?.renew(),
+      slow: () => {
+        if (view.quality === "high") queueMicrotask(() => this.#show(view, "low"));
+      },
+    });
+    const view: View = {
+      device,
+      transfers,
+      transfer,
+      sendEvent,
+      quality: this.#options.platform.video ? quality : "still",
+      line,
+      unfollow,
+    };
+    const received = (data: Uint8Array) => {
+      const answer = decodeDeviceAnswer(data);
+      if (answer?.type === "confirm") line.confirm(answer.received);
+      if (answer?.type === "renew") line.restart();
+    };
+    if (!transfers.open(transfer, () => this.#remove(view), received))
+      throw new MethodError(
+        errorCode.invalidParams,
+        `This connection already has an open transfer numbered ${transfer}.`,
+      );
+    this.#views.add(view);
+    return view;
+  }
+
+  detach(transfers: Transfers, transfer: number): void {
+    for (const view of this.#views) {
+      if (view.transfers !== transfers || view.transfer !== transfer) continue;
+      this.#remove(view);
+      transfers.close(transfer);
+    }
+  }
+
+  stop(): void {
+    for (const view of this.#views) this.#remove(view);
+    this.#watchers.clear();
+    this.#unfollow();
+  }
+
+  #unfollow(): void {
+    this.#stopFollowing?.();
+    this.#stopFollowing = undefined;
+    this.#list = undefined;
+  }
+
+  #show(view: View, quality: DeviceQuality): void {
+    if (!this.#views.has(view)) return;
+    this.#leave(view);
+    view.quality = quality;
+    const key = `${quality} ${view.device}`;
+    view.video = this.#videos.get(key) ?? this.#video(view.device, quality);
+    this.#videos.set(key, view.video);
+    view.video.add(view.line);
+  }
+
+  #leave(view: View): void {
+    const { video } = view;
+    if (!video) return;
+    video.delete(view.line);
+    if (video.isWatched) return;
+    for (const [key, each] of this.#videos) if (each === video) this.#videos.delete(key);
+  }
+
+  #video(device: string, quality: DeviceQuality): SharedVideo {
+    const { platform, clock } = this.#options;
+    const video = new SharedVideo({
+      clock,
+      start: (sink) =>
+        quality === "still" || !platform.video
+          ? stillVideo(platform, device, sink, clock)
+          : platform.video(device, quality, sink),
+      failed: (problem) => {
+        this.#options.log(`The ${quality} picture of a device failed: ${problem}`);
+        for (const view of [...this.#views].filter((each) => each.video === video)) {
+          if (quality === "still") this.#end(view, "failed");
+          else this.#show(view, "still");
+        }
+      },
+    });
+    return video;
+  }
+
+  #endGone(devices: readonly Device[]): void {
+    for (const view of this.#views)
+      if (!devices.some(({ id, state }) => id === view.device && state === "ready"))
+        this.#end(view, "gone");
+  }
+
+  #end(view: View, reason: DeviceEnding): void {
+    this.#remove(view);
+    view.transfers.close(view.transfer);
+    view.sendEvent("devices.ended", { transfer: view.transfer, reason });
+  }
+
+  #remove(view: View): void {
+    if (!this.#views.delete(view)) return;
+    this.#leave(view);
+    view.unfollow();
+  }
+}
