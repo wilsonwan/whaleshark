@@ -215,6 +215,7 @@ class MachineSshTest {
                     "github-tool",
                     "new-folder",
                     "github-repositories",
+                    "shared-projects",
                     "saved-settings",
                     "hub",
                     "hub-mcp",

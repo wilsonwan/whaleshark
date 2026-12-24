@@ -166,6 +166,8 @@ object SessionMethods {
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val createProject = SessionMethod("projects.create", ::readProjectResult)
     val cloneProject = SessionMethod("projects.clone") { it.runId("clone") }
+    val bringProject = SessionMethod("projects.bring", ::readBrought)
+    val setProjectApart = SessionMethod("projects.setApart") { Unit }
     val clones = SessionMethod("clones.subscribe", ::readClones)
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
@@ -369,6 +371,8 @@ object SessionMethods {
                 addProject,
                 createProject,
                 cloneProject,
+                bringProject,
+                setProjectApart,
                 clones,
                 cancelClone,
                 projectRepositories,
