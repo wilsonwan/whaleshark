@@ -129,6 +129,16 @@ abstract class ConversationFixture {
 
     internal fun await(matcher: SemanticsMatcher) = compose.awaitNodes(matcher)
 
+    /** Holds the first word of [text] until its bar is there. */
+    internal fun holdFirstWord(text: String) {
+        await(hasText(text))
+        text(text).performTouchInput { longClick(centerLeft.copy(x = 4f)) }
+        // Compose asks the text classifier on a real thread before it shows the bar.
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("selection-bar").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     internal fun TestScope.settle() {
         compose.waitForIdle()
         testScheduler.runCurrent()

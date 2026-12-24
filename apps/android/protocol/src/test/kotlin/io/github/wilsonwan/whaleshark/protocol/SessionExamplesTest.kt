@@ -612,6 +612,7 @@ class SessionExamplesTest {
             "terminals.attach" -> attachTerminal(p.str("terminal"), p.num("transfer"))
             "terminals.detach" -> detachTerminal(p.num("transfer"))
             "terminals.input" -> typeInTerminal(p.str("terminal"), p.str("data"))
+            "terminals.read" -> readTerminalText(target(), p.str("terminal"))
             "terminals.resize" -> resizeTerminal(p.str("terminal"), size())
             "terminals.close" -> closeTerminal(p.str("terminal"))
             "files.list",
@@ -1052,6 +1053,7 @@ class SessionExamplesTest {
                 "terminals.attach",
                 "terminals.detach",
                 "terminals.input",
+                "terminals.read",
                 "terminals.resize",
                 "terminals.close",
             ) + McpMethods.all.map { it.name }
@@ -1132,7 +1134,8 @@ class SessionExamplesTest {
                         assertEquals(raw.str("base"), result.base)
                         assertEquals(raw.flag("generated"), result.generated)
                     }
-                    is WrittenMessage -> compareFields(raw, result)
+                    is WrittenMessage,
+                    is TerminalText -> compareFields(raw, result)
                     is PublishedPull -> {
                         assertEquals(raw.flag("created"), result.created)
                         compareFields(raw.obj("pullRequest"), result.pullRequest)

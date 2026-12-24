@@ -39,6 +39,7 @@ import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
@@ -127,6 +128,7 @@ internal class ProtocolSession(
             Hub.REACH,
             AppRecord.FEATURE,
             QUEUE_EDITS,
+            TERMINAL_READ,
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {

@@ -20,6 +20,7 @@ import {
 export function plainLauncher(
   files: () => ReadonlyMap<string, string> = () => readProgram(),
   node = process.execPath,
+  said: (text: string) => void = () => {},
 ): Launcher & { pids: number[] } {
   const pids: number[] = [];
   return {
@@ -32,6 +33,7 @@ export function plainLauncher(
         env: {},
         stdio: ["pipe", "pipe", "pipe"],
       });
+      child.stderr.on("data", (chunk: Buffer) => said(chunk.toString("utf8")));
       return {
         ...follow(child, folder),
         async check(pid) {

@@ -7,8 +7,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.robolectric.annotation.Config
 
-class FileLinksTest : ShellFixture() {
+@Config(shadows = [ConversationClock::class])
+class FileLinksTest : ShellFixture(ConversationClock.rule()) {
     private fun TestScope.settle() =
         repeat(6) {
             compose.waitForIdle()

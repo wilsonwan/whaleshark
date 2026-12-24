@@ -1,4 +1,4 @@
-import { AwayBar } from "../composer";
+import { AwayBar, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
 import { overlayOpen, useOverlays } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
@@ -43,6 +43,7 @@ import {
   bottomHeights,
   getLayout,
   paneSizes,
+  panesInMenu,
   closeSidebarOver,
   sidebarOverlay,
   sidebarShown,
@@ -64,6 +65,7 @@ import {
   SourceProvider,
   type SessionSource,
   useSourceState,
+  type Session,
 } from "../sessions";
 import { HeaderTitle } from "../sessions";
 import { SessionLists } from "../sessions/SessionLists";
@@ -260,24 +262,36 @@ function Region({
 function ControlCluster({
   tools,
   toolsFit,
+  small,
+  inMenu,
   bottom,
   desktopWindow,
 }: {
   tools: boolean;
   toolsFit: boolean;
+  /** Leaves out the tools button where it does nothing. */
+  small: boolean;
+  /** Whether the menu of the session holds the buttons of the panes. */
+  inMenu: boolean;
   bottom: boolean;
   desktopWindow?: DesktopWindow;
 }) {
   return (
     <div className="flex shrink-0 items-center gap-1">
-      <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
-      <RegionToggle
-        region="tools"
-        label="Tools pane"
-        icon={<PanelRight />}
-        shown={tools}
-        unavailable={toolsFit ? undefined : "The tools pane is for sessions"}
-      />
+      {!inMenu && (
+        <>
+          <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
+          {(toolsFit || !small) && (
+            <RegionToggle
+              region="tools"
+              label="Tools pane"
+              icon={<PanelRight />}
+              shown={tools}
+              unavailable={toolsFit ? undefined : "The tools pane is for sessions"}
+            />
+          )}
+        </>
+      )}
       {desktopWindow ? (
         <>
           <div aria-hidden className="mx-1 w-px" />
@@ -441,9 +455,11 @@ function useFocusRescue(
     const hidden = active?.closest("[inert][data-region]");
     const region = hidden ? (hidden.getAttribute("data-region") as Toggle) : pending;
     if (!root.current || !region) return;
-    const toggle = [
-      ...root.current.querySelectorAll<HTMLElement>(`[data-toggle="${region}"]`),
-    ].find((element) => !element.closest("[inert]"));
+    const seen = (selector: string) =>
+      [...root.current!.querySelectorAll<HTMLElement>(selector)].find(
+        (element) => !element.closest("[inert]"),
+      );
+    const toggle = seen(`[data-toggle="${region}"]`) ?? seen("[data-session-menu]");
     if (!toggle || toggle === active) return;
     noteReturnedFocus(toggle);
     toggle.focus();
@@ -455,6 +471,10 @@ function useFocusRescue(
     pane.addEventListener("transitionend", focusOnceSeen, { once: true });
     return () => pane.removeEventListener("transitionend", focusOnceSeen);
   }, [root, sidebar, tools, bottom, sidebarOver]);
+}
+
+function AskingTerminals({ session }: { session: Session | null }) {
+  return <TerminalPane session={session} ask={useAsk(session)} />;
 }
 
 export function Shell({
@@ -535,6 +555,8 @@ export function Shell({
     <ControlCluster
       tools={tools}
       toolsFit={toolsFit}
+      small={small}
+      inMenu={!!shown && !tools && panesInMenu(window)}
       bottom={state.bottom}
       desktopWindow={desktopWindow}
     />
@@ -736,7 +758,7 @@ export function Shell({
           size={sizes.bottomHeight}
           sheet
         >
-          {state.bottom ? <TerminalPane session={shown?.session ?? null} /> : null}
+          {state.bottom ? <AskingTerminals session={shown?.session ?? null} /> : null}
         </Region>
       </div>
     </div>

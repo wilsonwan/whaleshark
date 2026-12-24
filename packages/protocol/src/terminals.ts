@@ -17,6 +17,11 @@ export const maxTerminalInputBytes = 65_536;
 export const maxTerminalTitleLength = 200;
 /** The longest terminal id, in characters. */
 export const maxTerminalIdLength = 64;
+/** The most lines of one `terminals.read`. */
+export const maxTerminalReadLines = 1000;
+/** The most bytes of the lines of one `terminals.read` together, as UTF-8. */
+export const maxTerminalReadBytes = 64 * 1024;
+export const terminalReadFeature = "terminal-read";
 export const maxTerminalSnapshotBytes = 4 * 1024 * 1024;
 /** The most bytes of terminal output in one data frame: 64 KiB. */
 export const maxTerminalFrameBytes = 64 * 1024;
@@ -164,6 +169,21 @@ export const terminalsInputParamsSchema = z.object({
   data: terminalInputSchema,
 });
 export const terminalsInputResultSchema = z.object({});
+
+export const terminalsReadParamsSchema = z.object({
+  /** The target that the terminal was created for. */
+  target: terminalTargetSchema,
+  terminal: terminalIdSchema,
+});
+export const terminalsReadResultSchema = z.object({
+  /**
+   * The scrollback and the screen without colours and other codes, oldest first. A line that the
+   * terminal wrapped is one line.
+   */
+  lines: z.array(z.string().max(maxTerminalReadBytes)).max(maxTerminalReadLines),
+  /** The reply is as large as it may be, so that older lines can be missing. */
+  cut: z.boolean(),
+});
 
 export const terminalsResizeParamsSchema = z.object({
   terminal: terminalIdSchema,

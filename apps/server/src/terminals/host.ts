@@ -262,7 +262,7 @@ export class TerminalHost {
               return reply({ error: notFound() });
             }
             this.#flush();
-            reply({ result: terminal.read(lines) });
+            reply({ result: terminal.read(lines, request.joined) });
           });
           return;
         }
