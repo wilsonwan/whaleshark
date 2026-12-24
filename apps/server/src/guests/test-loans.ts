@@ -158,6 +158,15 @@ export class Computer {
     )) as Result<"guests.make">;
   }
 
+  /** Makes a link to a session of this computer. */
+  async makeOwn(more: Partial<ParsedParams<"guests.make">> = {}): Promise<Result<"guests.make">> {
+    const params = { session, name: "Kim", scope: "all", lasts: "day", ...more } as const;
+    return (await this.guests.handlers["guests.make"](
+      { suggest: false, files: false, ...params },
+      call,
+    )) as Result<"guests.make">;
+  }
+
   async renew(link: string, loan?: string): Promise<Result<"guests.make">> {
     return (await this.guests.handlers["guests.renew"]({ link, loan }, call)) as Awaited<
       Result<"guests.make">

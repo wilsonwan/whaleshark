@@ -7,6 +7,8 @@ export const lengths: Readonly<Record<GuestLinkLasts, number>> = {
   day: 24 * hourMs,
   week: 7 * 24 * hourMs,
 };
+/** A timer stands still while the computer sleeps, so nothing waits for an end longer than this. */
+export const longestWaitMs = 30_000;
 
 export interface LentFrom {
   computer: string;
@@ -18,6 +20,10 @@ export interface StoredLink {
   session: string;
   /** Where the session is lent from, or null for a session of this computer. */
   from: LentFrom | null;
+  /** Since when the computer that lends the session is away, or null while it is there. */
+  away: number | null;
+  /** Whether that computer gave its notice of the link. */
+  told: boolean;
   name: string;
   scope: "all" | "new";
   /** Items of the session up to this one are never copied. */
@@ -79,6 +85,8 @@ export class GuestStore {
           row.computer === null || row.loan === null
             ? null
             : { computer: String(row.computer), loan: String(row.loan) },
+        away: row.away === null ? null : Number(row.away),
+        told: row.told === 1,
         name: String(row.name),
         scope: row.scope === "all" ? "all" : "new",
         after: Number(row.after),
@@ -97,8 +105,8 @@ export class GuestStore {
     this.#db
       .prepare(
         `INSERT INTO guest_links
-          (id, session, name, scope, after, lasts, suggest, made, until, secret, cookie, opened, seen, computer, loan)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, session, name, scope, after, lasts, suggest, made, until, secret, cookie, opened, seen, computer, loan, away, told)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         link.id,
@@ -116,7 +124,17 @@ export class GuestStore {
         link.seen,
         link.from?.computer ?? null,
         link.from?.loan ?? null,
+        link.away,
+        Number(link.told),
       );
+  }
+
+  away(id: string, since: number | null): void {
+    this.#db.prepare("UPDATE guest_links SET away = ? WHERE id = ?").run(since, id);
+  }
+
+  told(id: string): void {
+    this.#db.prepare("UPDATE guest_links SET told = 1 WHERE id = ?").run(id);
   }
 
   remove(id: string): void {

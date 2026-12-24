@@ -17,14 +17,17 @@ import {
   type LoanSent,
   type LoanWant,
 } from "./loan-wire.ts";
-import { Share } from "./share.ts";
-import type { LentFrom } from "./store.ts";
+import { linkNotice, type GuestNotice } from "./own-copy.ts";
+import { ComputerLimits } from "./share.ts";
+import type { LentFrom, StoredLink } from "./store.ts";
 
 /** What each computer may send at once and in every second. The rest waits at the computer. */
 export const burstBytes = 4 * 1024 * 1024;
 export const bytesPerSecond = 512 * 1024;
 /** How long a new link waits for the first copy. */
 export const firstCopyMs = 15_000;
+/** How often it is looked whether a computer on the line may still use the hub. */
+export const knownMs = 20_000;
 
 const silentText =
   "The computer of this session did not send it. Check that it is on, then try again.";
@@ -46,9 +49,13 @@ export interface LentEvents {
   over: () => void;
 }
 
+/** What this hub knows of the link that borrows a session. */
+export type Borrower = Pick<StoredLink, "name" | "lasts" | "told">;
+
 /** One session of another computer, for one link of this hub. */
 export class LentSession {
   readonly from: LentFrom;
+  readonly #borrower: Borrower;
   readonly #cleaning: Cleaning;
   readonly #giveBack: () => void;
   readonly #sync: () => void;
@@ -57,18 +64,38 @@ export class LentSession {
   title = "";
   copy: LentCopy;
   isHere = false;
+  isOver = false;
+  #isTold: boolean;
   #next: LentCopy | undefined;
   #watching = 0;
   #settle!: (problem: string | undefined) => void;
   /** Resolves once the first copy is whole, or with why there is none, in words for the person. */
   readonly first = new Promise<string | undefined>((resolve) => (this.#settle = resolve));
 
-  constructor(from: LentFrom, cleaning: Cleaning, giveBack: () => void, sync: () => void) {
+  constructor(
+    { from, borrower }: { from: LentFrom; borrower: Borrower },
+    cleaning: Cleaning,
+    giveBack: () => void,
+    sync: () => void,
+  ) {
     this.from = from;
+    this.#borrower = borrower;
+    this.#isTold = borrower.told;
     this.#cleaning = cleaning;
     this.#giveBack = giveBack;
     this.#sync = sync;
     this.copy = new LentCopy("", cleaning);
+  }
+
+  get isTold(): boolean {
+    return this.#isTold;
+  }
+
+  /** The notice of the link in the words of this hub, once. */
+  tell(): GuestNotice | undefined {
+    if (this.#isTold) return undefined;
+    this.#isTold = true;
+    return linkNotice(this.from.loan, this.#borrower, this.title);
   }
 
   get watching(): number {
@@ -127,9 +154,9 @@ export class LentSession {
         if (this.#next) this.#name(message.title);
         return true;
       case "over": {
-        const { events } = this;
+        this.isOver = true;
         this.fail(overText);
-        events?.over();
+        this.events?.over();
         return true;
       }
     }
@@ -168,7 +195,7 @@ export class LoanDesk {
   readonly #lenders = new Map<string, Lender>();
   readonly #lent = new Map<string, Map<string, LentSession>>();
   /** Kept when a line ends, so that a new line brings no new share. */
-  readonly #shares = new Map<string, Share>();
+  readonly #limits = new Map<string, ComputerLimits>();
 
   constructor(options: LoanDeskOptions) {
     this.#options = options;
@@ -195,11 +222,11 @@ export class LoanDesk {
     return this.#door.open(false);
   }
 
-  uses(computer: string, loan: string): boolean {
-    return this.#lent.get(computer)?.has(loan) ?? false;
+  lent({ computer, loan }: LentFrom): LentSession | undefined {
+    return this.#lent.get(computer)?.get(loan);
   }
 
-  borrow(from: LentFrom): LentSession {
+  borrow(from: LentFrom, borrower: Borrower): LentSession {
     const { computer, loan } = from;
     const all = this.#lent.get(computer) ?? new Map<string, LentSession>();
     if (all.has(loan)) throw new MethodError(errorCode.conflict, takenText);
@@ -207,7 +234,7 @@ export class LoanDesk {
       throw new MethodError(errorCode.limitReached, "Too many links are being made. Try again.");
     const sync = () => this.#lenders.get(computer)?.sync();
     const lent = new LentSession(
-      from,
+      { from, borrower },
       this.#options.cleaning,
       () => {
         if (all.get(loan) === lent) all.delete(loan);
@@ -226,7 +253,7 @@ export class LoanDesk {
     const { clock } = this.#options;
     const late = clock.setTimeout(() => lent.fail(silentText), firstCopyMs);
     try {
-      return await lent.first;
+      return (await lent.first) ?? (lent.isOver ? overText : undefined);
     } finally {
       clock.clearTimeout(late);
     }
@@ -235,20 +262,20 @@ export class LoanDesk {
   /** Ends the line of a computer that was removed. */
   remove(computer: string): void {
     this.#lenders.get(computer)?.end();
-    this.#shares.delete(computer);
+    this.#limits.delete(computer);
     for (const lent of this.#lent.get(computer)?.values() ?? []) lent.fail(overText);
   }
 
   #accept({ socket, computer, line, rest }: Caller): void {
     this.#lenders.get(computer)?.end();
-    const share =
-      this.#shares.get(computer) ??
-      new Share(this.#options.clock, { atOnce: burstBytes, perSecond: bytesPerSecond });
-    this.#shares.set(computer, share);
+    const limits =
+      this.#limits.get(computer) ??
+      new ComputerLimits(this.#options.clock, { atOnce: burstBytes, perSecond: bytesPerSecond });
+    this.#limits.set(computer, limits);
     const lender: Lender = new Lender(socket, {
       ...this.#options,
       computer,
-      share,
+      limits,
       isKnown: () => this.#options.computerOf(line) === computer,
       lent: () => this.#lent.get(computer) ?? new Map(),
       ended: () => {
@@ -258,14 +285,13 @@ export class LoanDesk {
       },
     });
     this.#lenders.set(computer, lender);
-    this.#options.log(`The computer ${computer} connected to lend sessions`);
-    lender.receive(rest);
+    lender.begin(rest);
   }
 }
 
 interface LenderOptions extends Pick<LoanDeskOptions, "clock" | "log"> {
   computer: string;
-  share: Share;
+  limits: ComputerLimits;
   /** Whether the line in `authorized_keys` still is this computer's. */
   isKnown: () => boolean;
   lent: () => ReadonlyMap<string, LentSession>;
@@ -283,6 +309,7 @@ class Lender {
   #silent: unknown;
   #stalled: unknown;
   #resting: unknown;
+  #knowing: unknown;
 
   constructor(socket: Socket, options: LenderOptions) {
     this.#socket = socket;
@@ -296,6 +323,18 @@ class Lender {
     socket.once("end", () => this.end());
     socket.once("close", () => this.end());
     this.#heard();
+    this.#know();
+  }
+
+  /** Reads `rest` and what follows once the computer owes nothing for its lines before. */
+  begin(rest: Buffer): void {
+    const { limits, log, computer } = this.#options;
+    this.#rest(limits.connect(), () => {
+      limits.reads();
+      const words = `The computer ${computer} connected to lend sessions`;
+      if (limits.mayLog(words)) log(words);
+      this.receive(rest);
+    });
   }
 
   receive(chunk: Buffer): void {
@@ -307,7 +346,7 @@ class Lender {
       if (!this.#take(line)) return this.#refuse("something else than what it lends");
       if (this.#isEnded) return;
     }
-    this.#rest(this.#options.share.take(chunk.length, lines.length));
+    this.#rest(this.#options.limits.share.take(chunk.length, lines.length));
   }
 
   /** Says which loans are wanted and who watches, once the computer read what was said before. */
@@ -346,12 +385,14 @@ class Lender {
     clock.clearTimeout(this.#silent);
     clock.clearTimeout(this.#stalled);
     clock.clearTimeout(this.#resting);
+    clock.clearTimeout(this.#knowing);
     ended();
   }
 
   #refuse(what: string): void {
-    const { log, computer } = this.#options;
-    log(`Ended the line of the computer ${computer} that lends sessions: it sent ${what}`);
+    const { log, computer, limits } = this.#options;
+    const words = `Ended the line of the computer ${computer} that lends sessions: it sent ${what}`;
+    if (limits.mayLog(words)) log(words);
     this.end();
   }
 
@@ -361,16 +402,27 @@ class Lender {
     this.#silent = clock.setTimeout(() => this.#refuse("nothing for too long"), silentMs);
   }
 
+  /** The line in `authorized_keys` can be removed by hand, and nobody says so. */
+  #know(): void {
+    const { clock, isKnown } = this.#options;
+    this.#knowing = clock.setTimeout(() => {
+      if (!isKnown()) return this.end();
+      this.#know();
+    }, knownMs);
+  }
+
   /** Leaves what the computer sends in its own memory for so long. */
-  #rest(ms: number): void {
+  #rest(ms: number, then?: () => void): void {
     const { clock } = this.#options;
-    if (!ms || this.#resting !== undefined) return;
+    if (!ms) return then?.();
+    if (this.#resting !== undefined) return;
     this.#socket.pause();
     clock.clearTimeout(this.#silent);
     this.#resting = clock.setTimeout(() => {
       this.#resting = undefined;
       this.#heard();
       this.#socket.resume();
+      then?.();
     }, ms);
   }
 

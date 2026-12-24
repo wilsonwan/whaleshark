@@ -946,6 +946,8 @@ export const migrations: readonly Migration[] = [
       db.exec(`
         ALTER TABLE guest_links ADD COLUMN computer TEXT;
         ALTER TABLE guest_links ADD COLUMN loan TEXT;
+        ALTER TABLE guest_links ADD COLUMN away INTEGER;
+        ALTER TABLE guest_links ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
         CREATE TABLE guest_loans (
           id TEXT PRIMARY KEY,
           hub TEXT NOT NULL,

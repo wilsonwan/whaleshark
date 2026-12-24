@@ -31,7 +31,7 @@ import {
 } from "./own-copy.ts";
 import type { Surroundings } from "./places.ts";
 import { maxSuggestionsAnHour } from "./program/wire.ts";
-import { GuestStore, lengths, type LentFrom, type StoredLink } from "./store.ts";
+import { GuestStore, lengths, longestWaitMs, type LentFrom, type StoredLink } from "./store.ts";
 
 type GuestHandlers = Pick<
   Handlers,
@@ -48,7 +48,8 @@ type GuestHandlers = Pick<
 const hourMs = 60 * 60_000;
 /** How long the program stays after the last link ended, to tell the open pages. */
 const farewellMs = 1000;
-const longestTimer = 2 ** 31 - 1;
+/** A link ends when the computer that lends its session was away for so long. */
+export const longestAwayMs = 24 * hourMs;
 
 const notHubText =
   "Only the hub can share sessions with guests. Choose this computer as the hub first.";
@@ -106,6 +107,9 @@ const token = (bytes: number) => randomBytes(bytes).toString("base64url");
 const hashOf = (text: string) => createHash("sha256").update(text).digest("base64");
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+const dueOf = ({ until, away }: StoredLink): number =>
+  away === null ? until : Math.min(until, away + longestAwayMs);
+
 function checkLent({ about }: LentSession, { session, scope, lasts }: Choices): void {
   if (about?.session !== session || about.scope !== scope || about.lasts !== lasts)
     throw new MethodError(errorCode.failed, otherLoanText);
@@ -113,8 +117,8 @@ function checkLent({ about }: LentSession, { session, scope, lasts }: Choices): 
 
 /**
  * The links with which guests watch a session each, of this computer or lent by another one, and
- * what this computer lends itself. It decides what a guest may see and makes the
- * copy of it. The program that talks to guests is given that copy and nothing else.
+ * what this computer lends itself. It decides what a guest may see and makes the copy of it. The
+ * program that talks to guests is given that copy and nothing else.
  */
 export class Guests {
   readonly #options: GuestsOptions;
@@ -142,6 +146,7 @@ export class Guests {
         if (port !== this.#store.port) this.#store.port = port;
       },
       up: () => {
+        this.#endDue();
         for (const live of this.#live.values()) this.#introduce(live);
       },
       answered: (answer) => this.#answered(answer),
@@ -180,6 +185,7 @@ export class Guests {
       removed: (session) => this.#endOf(session),
       changed: (_previous, { id, data }) => {
         if (data.archivedAt != null) return this.#endOf(id);
+        this.#endDue();
         for (const { link, source, shown } of this.#live.values())
           if (source.of === "own" && link.session === id && source.rename(data.title))
             this.#host.send({ kind: "title", link: link.id, title: shown.title });
@@ -190,7 +196,7 @@ export class Guests {
     const now = this.#options.clock.now();
     if (!this.#options.hub.isHub) return this.#useRole();
     for (const link of this.#store.links())
-      if (link.until <= now || !this.#serve(link)) this.#store.remove(link.id);
+      if (dueOf(link) <= now || !this.#serve(link)) this.#store.remove(link.id);
     this.#plan();
     if (this.#live.size) this.#host.want();
     this.#openDesk();
@@ -228,9 +234,16 @@ export class Guests {
     this.#desk.remove(computer);
   }
 
-  /** Whether a link of this hub uses a loan. No other computer has anything to say of guests. */
-  uses(computer: string, loan: string): boolean {
-    return this.#desk.uses(computer, loan);
+  /**
+   * What to tell when a computer says that a link was made to what it lends, in the words of this
+   * hub. Undefined when no link uses the loan, and when it was told before.
+   */
+  noticeOf(computer: string, loan: string): GuestNotice | undefined {
+    const notice = this.#desk.lent({ computer, loan })?.tell();
+    if (!notice) return undefined;
+    for (const { link } of this.#live.values())
+      if (link.from?.computer === computer && link.from.loan === loan) this.#store.told(link.id);
+    return notice;
   }
 
   shared(session: string): { links: number; watching: number } | undefined {
@@ -351,7 +364,7 @@ export class Guests {
       check();
       if (problem) throw new MethodError(errorCode.failed, problem);
       if (params.from) {
-        lent = this.#desk.borrow(params.from);
+        lent = this.#desk.borrow(params.from, { ...params, told: false });
         const missing = await this.#desk.firstOf(lent);
         check();
         if (missing) throw new MethodError(errorCode.failed, missing);
@@ -386,6 +399,8 @@ export class Guests {
           : newestOf(sessions, params.session),
       made: now,
       until: now + Math.min(lengths[params.lasts], lent?.about?.left ?? Infinity),
+      away: null,
+      told: lent?.isTold ?? false,
       secret: hashOf(secret),
       cookie: null,
       opened: null,
@@ -422,18 +437,28 @@ export class Guests {
     return own && { link, watching: 0, source: { of: "own", rename: own.rename }, shown: own };
   }
 
-  #serveLent(link: StoredLink, from: LentFrom, borrowed?: LentSession): Live | undefined {
-    if (!this.#options.hub.isMember(from.computer)) return undefined;
-    const lent = borrowed ?? this.#desk.borrow(from);
+  #serveLent(stored: StoredLink, from: LentFrom, borrowed?: LentSession): Live | undefined {
+    const { hub } = this.#options;
+    if (!hub.isMember(from.computer)) return undefined;
+    const lent = borrowed ?? this.#desk.borrow(from, stored);
+    if (lent.isOver) return undefined;
+    const link = { ...stored, away: this.#awayOf(stored, lent.isHere) };
     lent.events = {
       copied: () => {
+        if (!this.#isLive(link.id)) return;
         this.#host.send({ kind: "copy", link: link.id, copy: lent.copy.name });
         this.#pass(link.id, lent.copy.all);
         this.#host.send({ kind: "copied", link: link.id });
       },
       items: (change) => this.#pass(link.id, change),
-      title: () => this.#host.send({ kind: "title", link: link.id, title: lent.title }),
+      title: () => {
+        if (this.#isLive(link.id))
+          this.#host.send({ kind: "title", link: link.id, title: lent.title });
+      },
       here: () => {
+        if (!this.#isLive(link.id)) return;
+        const live = this.#get(link.id);
+        live.link = { ...live.link, away: this.#awayOf(live.link, lent.isHere) };
         this.#host.send({ kind: "away", link: link.id, away: !lent.isHere });
         this.#changed();
       },
@@ -442,7 +467,20 @@ export class Guests {
     return { link, watching: 0, source: { of: "lent", lent }, shown: lent };
   }
 
+  #awayOf({ id, away }: StoredLink, isHere: boolean): number | null {
+    const since = isHere ? null : (away ?? this.#options.clock.now());
+    if (since !== away) this.#store.away(id, since);
+    return since;
+  }
+
+  /** Ends what is over by now, so that nothing of a session goes to a guest after its end. */
+  #isLive(link: string): boolean {
+    this.#endDue();
+    return this.#live.has(link);
+  }
+
   #pass(link: string, change: CopyChange): void {
+    if (!this.#isLive(link)) return;
     for (const piece of inPieces(change)) this.#host.send({ kind: "items", link, ...piece });
   }
 
@@ -505,13 +543,18 @@ export class Guests {
   #plan(): void {
     const { clock } = this.#options;
     clock.clearTimeout(this.#expiry);
-    const next = Math.min(...[...this.#live.values()].map(({ link }) => link.until));
+    const next = Math.min(...[...this.#live.values()].map(({ link }) => dueOf(link)));
     if (next === Infinity) return;
-    const left = Math.min(Math.max(next - clock.now(), 0), longestTimer);
+    const left = Math.min(Math.max(next - clock.now(), 0), longestWaitMs);
     this.#expiry = clock.setTimeout(() => {
-      for (const { link } of this.#live.values()) if (link.until <= clock.now()) this.#end(link.id);
+      this.#endDue();
       this.#plan();
     }, left);
+  }
+
+  #endDue(): void {
+    const now = this.#options.clock.now();
+    for (const { link } of this.#live.values()) if (dueOf(link) <= now) this.#end(link.id);
   }
 
   #answered(answer: GuestAnswer): void {

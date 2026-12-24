@@ -22,11 +22,10 @@ import {
   type OwnCopy,
 } from "./own-copy.ts";
 import type { CopyItem } from "./program/wire.ts";
-import { lengths, LoanStore, type StoredLoan } from "./store.ts";
+import { lengths, LoanStore, longestWaitMs, type StoredLoan } from "./store.ts";
 
 /** How long a loan waits for a link that uses it. */
 export const unusedMs = 5 * 60_000;
-const longestTimer = 2 ** 31 - 1;
 
 const isHubText = "This computer is the hub. Share its sessions here instead of lending them.";
 const noHubText =
@@ -96,6 +95,7 @@ export class Lending {
       wanted: (want) => this.#wanted(want),
       ready: () => this.#pump(),
       ended: () => this.#lineEnded(),
+      slept: () => this.#endDue(),
       changed: options.changed,
     });
   }
@@ -258,13 +258,17 @@ export class Lending {
       ...this.#over.values(),
     ];
     if (!ends.length) return;
-    const left = Math.min(Math.max(Math.min(...ends) - clock.now(), 0), longestTimer);
+    const left = Math.min(Math.max(Math.min(...ends) - clock.now(), 0), longestWaitMs);
     this.#expiry = clock.setTimeout(() => {
-      const now = clock.now();
-      for (const { loan } of this.#lent.values()) if (this.#dueOf(loan) <= now) this.#end(loan.id);
-      for (const [id, until] of this.#over) if (until <= now) this.#forget(id);
+      this.#endDue();
       this.#plan();
     }, left);
+  }
+
+  #endDue(): void {
+    const now = this.#options.clock.now();
+    for (const { loan } of this.#lent.values()) if (this.#dueOf(loan) <= now) this.#end(loan.id);
+    for (const [id, until] of this.#over) if (until <= now) this.#forget(id);
   }
 
   #dueOf({ used, made, until }: StoredLoan): number {
@@ -287,6 +291,7 @@ export class Lending {
   }
 
   #wanted({ loans }: LoanWant): void {
+    this.#endDue();
     const wanted = new Map(loans.map(({ loan, watching }) => [loan, watching]));
     for (const id of this.#toTell) if (!wanted.has(id)) this.#toTell.delete(id);
     for (const id of this.#over.keys()) if (!wanted.has(id)) this.#forget(id);
@@ -325,6 +330,7 @@ export class Lending {
   /** Sends what waits for as long as the line takes it. Of an item only the last version waits. */
   #pump(): void {
     while (this.#line.canTake) {
+      this.#endDue();
       const [ended] = this.#toTell;
       if (ended !== undefined) {
         this.#toTell.delete(ended);

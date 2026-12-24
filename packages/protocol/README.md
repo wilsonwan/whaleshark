@@ -390,7 +390,7 @@ Where the `automation-notifications` feature is in use, the server also makes a 
 
 ### Notifications about guests
 
-Where the `guest-notices` feature is in use, the server also makes a notification when a [guest link](#guests) was made, with the cause `guest-link`, and when guest links were switched on, with the cause `guests-on`. It has a `guest` field with 1 to 40 letters, digits, hyphens and underscores in place of `session`, a `title` of at most 200 characters, maybe a `text` of at most 160, and `request` null. The words are for the person: they name the guest and the session. Nothing that happens later ends such a notification. It stands for a day. For a session that a computer lends, that computer makes the notification when it sends the first copy, with the id of the loan as `guest`, and the hub makes none.
+Where the `guest-notices` feature is in use, the server also makes a notification when a [guest link](#guests) was made, with the cause `guest-link`, and when guest links were switched on, with the cause `guests-on`. It has a `guest` field with 1 to 40 letters, digits, hyphens and underscores in place of `session`, a `title` of at most 200 characters, maybe a `text` of at most 160, and `request` null. The words are for the person: they name the guest and the session. Nothing that happens later ends such a notification. It stands for a day. For a session that a computer lends, that computer makes the notification when it sends the first copy, with the id of the loan as `guest`, and the hub makes none. The hub passes it to the phones [in words of its own](#the-hub).
 
 ## Paths a client sends
 
@@ -1069,7 +1069,7 @@ When the setting changes, each server cleans up by itself once it hears of it. A
 
 The line of a computer lets its key run one program, `hub-take`, with the id of that line. It has no shell, forwarding or terminal. Unless it was asked for [the MCP servers](#mcp-servers-on-the-hub) or [the way through the hub](#reaching-computers-through-the-hub), the program ignores the command, reads one line `{"notices":[…]}` of at most 256 KiB, gives it to the server with `hub.take`, and prints one line: `WHALESHARK-HUB 1` and `taken`, `gone`, `not-running`, `busy` or `invalid`. It is `busy` when four of these programs already run for that line. The hub knows the sender by the id from the line and by nothing in the message.
 
-A notice is a [notification](#session-notifications) with a `title`, a `project` and a `text`, each one line of visible text and each absent when there is none. The hub keeps a notice [about guests](#notifications-about-guests) of another computer only when it is about a [loan](#sessions-of-other-computers) of that computer that a link of the hub uses. An ended notice has the `id`, the `session` or `schedule`, and `ended`: that session or automation has nothing left to tell.
+A notice is a [notification](#session-notifications) with a `title`, a `project` and a `text`, each one line of visible text and each absent when there is none. The hub keeps a notice [about guests](#notifications-about-guests) of another computer only when it is about a [loan](#sessions-of-other-computers) of that computer that a link of the hub uses. It keeps one for each loan, and writes the `title` and the `text` itself, from its own link. An ended notice has the `id`, the `session` or `schedule`, and `ended`: that session or automation has nothing left to tell.
 
 - A computer connects when it has something, and once after it joined or started. When that fails it tries again after 5 seconds and then with growing pauses, at most 30 minutes.
 - It drops what it could not hand over within a day. A notice that was over before it left is never sent.
@@ -1189,11 +1189,13 @@ A guest can also watch a session of a computer that joined the hub. That compute
 - `guests.lend` at the computer makes a loan of one session, with `name`, `scope` and `lasts` as in `guests.make`. Nothing leaves the computer yet. A loan that no link uses within five minutes ends. With `renews`, the id of a loan of the same session, "from now on" goes on from where that one began.
 - `guests.make` at the hub, with `from`, makes the link. `from` holds the server's id of the `computer` and the `loan`, and the other params are the ones the session was lent with. The hub waits up to 15 seconds for the first copy, and fails with `failed` and the reason when there is none. A loan is for one link.
 - `guests.renew` of such a link needs another loan of the same session as `loan`.
-- `guests.takeBack` at the computer ends the loan and its link. So does `guests.stop` at the hub. When the other side cannot be reached, it ends there once it can. The computer ends its loans by itself when their time is over, when the session is archived or removed, and when another hub or none is chosen.
+- `guests.takeBack` at the computer ends the loan and its link. So does `guests.stop` at the hub. The computer ends its loans by itself when their time is over, when the session is archived or removed, and when another hub or none is chosen.
+- When the hub cannot be reached, `guests.takeBack` still ends the loan at once: the computer sends nothing more of it. The link stands at the hub with the last copy, marked as not live, and ends once the computer reaches the hub again. `guests.stop` at the hub ends it at once.
+- The hub ends the link itself when its time is over, and when the computer was away for 24 hours without a break. That is counted by the clock, also while the hub sleeps or is off.
 
 `loans` in the state of the computer holds what it lends, at most 20: `id`, `session`, `name`, `scope`, `lasts`, `until`, `used`, `watching` and, while the hub cannot be reached, `problem`. The link at the hub has the same `from`, and a `problem` while its computer is away. The guest then reads that the page is not live now.
 
-While a computer lends something it keeps one line to its hub. It asks its key's program for exactly `hub-guests`, and sends the line `{"loans":1}`, where 1 is the version of what follows. The program prints `WHALESHARK-HUB 1 open` and passes bytes on to the socket `guests.sock` in the data folder. Then each side sends lines of JSON, of at most 256 KiB, and ends the line at the first one that is anything else than this:
+While a computer lends something it keeps one line to its hub. It asks its key's program for exactly `hub-guests`, and sends the line `{"loans":1}`, where 1 is the version of what follows. The program prints `WHALESHARK-HUB 1 open` and passes bytes on to the socket `guests.sock` in the data folder. Then each side sends lines of JSON, of at most 385 KiB, and ends the line at the first one that is anything else than this:
 
 | Line                                                                       | From         | Meaning                                                                                                                                                   |
 | -------------------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1205,7 +1207,7 @@ While a computer lends something it keeps one line to its hub. It asks its key's
 | `is: "over"`, `loan`                                                       | The computer | It does not lend this, or not any more.                                                                                                                   |
 | `is: "here"`                                                               | The computer | Sent every 20 seconds. The hub ends a line on which nothing comes for a minute.                                                                           |
 
-The hub can name a loan and nothing else: neither a session nor a time. It takes 4 MiB at once of a computer and 512 KiB in each second after that, and leaves the rest unread.
+The hub can name a loan and nothing else: neither a session nor a time. It takes 4 MiB at once of a computer and 512 KiB in each second after that, and leaves the rest unread. A new line counts as 64 KiB. The hub reads five new lines of a computer at once, and after them one in five seconds.
 
 The computer makes the copy that a guest may see and hides what it recognises before anything leaves. The hub takes the copy as text of a stranger, hides what it recognises itself, and keeps it in memory only.
 

@@ -5,6 +5,8 @@ import { errorCode, maxGuestLoans } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { unusedMs } from "./lending.ts";
 import { firstCopyMs } from "./loan-desk.ts";
+import { LoanLine } from "./loan-line.ts";
+import { maxItemText } from "./program/wire.ts";
 import {
   Computer,
   deskId,
@@ -408,3 +410,140 @@ test("the pauses between tries at a hub that is away stay under a minute", async
   expect(hub.state.links[0]?.problem).toBeUndefined();
   vi.restoreAllMocks();
 }, 30_000);
+
+/** The computers sleep: the time goes on and every timer stands still. */
+const sleep = (ms: number) => world.clock.jump(ms);
+
+test("what a computer lent ends by the clock, also when its timers stood still", async () => {
+  lamp.played.say(session, "Up it goes");
+  const { link } = await shared({ lasts: "hour" });
+  sleep(8 * hourMs);
+  lamp.played.say(session, "Seven hours too late");
+  await world.pass(1000);
+  expect(JSON.stringify(hub.program.orders)).not.toContain("too late");
+  expect(hub.seen(link.id)).toBeUndefined();
+  expect(lamp.state.loans).toEqual([]);
+});
+
+test("the computer that lends sends nothing after the end, whatever the hub does", async () => {
+  lamp.lend({ lasts: "hour" });
+  const [loan] = lamp.state.loans!;
+  const line = vi.spyOn(LoanLine.prototype, "send");
+  await makeOf(lamp, loan!);
+  sleep(8 * hourMs);
+  line.mockClear();
+  lamp.played.say(session, "Too late");
+  await world.pass(300);
+  expect(line.mock.calls.map(([message]) => message.is)).toEqual(["over"]);
+  line.mockRestore();
+});
+
+test("a loan that waited too long is not copied when the hub asks for it after a sleep", async () => {
+  const loan = lamp.lend();
+  await world.pass(1000);
+  const { reads } = lamp.played;
+  sleep(3 * hourMs);
+  const made = refused(() => hub.make(lampId, loan));
+  await settle();
+  expect((await made)[1]).toMatch(/does not lend this session any more/);
+  expect(lamp.played.reads).toBe(reads);
+  expect(lamp.notices).toEqual([]);
+});
+
+test("a link to a session of the hub ends by the clock, also when its timers stood still", async () => {
+  hub.played.say(session, "Up it goes");
+  const { link } = await hub.makeOwn({ lasts: "hour" });
+  sleep(2 * hourMs);
+  hub.played.say(session, "Too late");
+  await world.pass(1000);
+  expect(hub.seen(link.id)).toBeUndefined();
+  expect(JSON.stringify(hub.program.orders)).not.toContain("Too late");
+});
+
+test("an end that came during a sleep of the hub is noticed within half a minute without anything new", async () => {
+  await hub.makeOwn({ lasts: "hour" });
+  sleep(2 * hourMs);
+  await world.pass(30_000);
+  expect(hub.state.links).toEqual([]);
+});
+
+test("a computer that slept without its hub ends what is due within half a minute", async () => {
+  await shared({ lasts: "hour" });
+  await hub.guests.stop();
+  world.isHubAway = true;
+  await settle();
+  sleep(2 * hourMs);
+  await world.pass(30_000);
+  expect(lamp.state.loans).toEqual([]);
+});
+
+test("one notice is told of each loan, in the words of the hub, also after a restart", async () => {
+  const { loan } = await shared();
+  const words = {
+    guest: loan.id,
+    cause: "guest-link",
+    title: "A guest link was made for Kim",
+    text: "For a day, for “Fly the kite”",
+  };
+  expect(hub.guests.noticeOf(deskId, loan.id)).toBeUndefined();
+  expect(hub.guests.noticeOf(lampId, "AAAAAAAAAAAAAAAA")).toBeUndefined();
+  expect(hub.guests.noticeOf(lampId, loan.id)).toEqual(words);
+  expect(hub.guests.noticeOf(lampId, loan.id)).toBeUndefined();
+  await hub.restart();
+  await world.pass(5000);
+  expect(hub.guests.noticeOf(lampId, loan.id)).toBeUndefined();
+});
+
+test("a notice that comes before the link is made counts as the one of that link", async () => {
+  const loan = lamp.lend();
+  const made = hub.make(lampId, loan);
+  await settle();
+  const early = hub.guests.noticeOf(lampId, loan.id);
+  await world.pass(1000);
+  await made;
+  expect(early?.title).toBe("A guest link was made for Kim");
+  expect(hub.guests.noticeOf(lampId, loan.id)).toBeUndefined();
+  await hub.restart();
+  expect(hub.guests.noticeOf(lampId, loan.id)).toBeUndefined();
+});
+
+test("a link ends once its computer was away for a day without a break", async () => {
+  const { link } = await shared({ lasts: "week" });
+  await lamp.guests.stop();
+  await settle();
+  await world.pass(23 * hourMs, hourMs);
+  lamp.start();
+  await world.pass(60_000);
+  expect(hub.seen(link.id)).toMatchObject({ away: false });
+  await lamp.guests.stop();
+  await settle();
+  await world.pass(23 * hourMs, hourMs);
+  expect(hub.state.links).toHaveLength(1);
+  await world.pass(hourMs, 60_000);
+  expect(hub.state.links).toEqual([]);
+  lamp.start();
+  await world.pass(60_000);
+  expect(lamp.state.loans).toEqual([]);
+});
+
+test("the day away is counted on over a restart and a sleep of the hub", async () => {
+  await shared({ lasts: "week" });
+  await lamp.guests.stop();
+  await world.pass(10 * hourMs, hourMs);
+  await hub.restart();
+  expect(hub.state.links).toHaveLength(1);
+  sleep(13 * hourMs);
+  await world.pass(60_000);
+  expect(hub.state.links).toHaveLength(1);
+  await hub.guests.stop();
+  sleep(hourMs);
+  hub.start();
+  await settle();
+  expect(hub.state.links).toEqual([]);
+});
+
+test("the longest text of characters that take four bytes is lent like any other", async () => {
+  lamp.played.say(session, "🪁".repeat(maxItemText));
+  const { link } = await shared();
+  expect(hub.seen(link.id)).toMatchObject({ away: false, texts: ["🪁".repeat(maxItemText)] });
+});

@@ -10,6 +10,7 @@ import {
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import type { HubForGuests } from "../guests/index.ts";
+import type { GuestNotice } from "../guests/own-copy.ts";
 import { MethodError } from "../method-error.ts";
 import type { Handlers } from "../methods.ts";
 import type { PhonesOptions } from "../phones/phones.ts";
@@ -68,8 +69,8 @@ export interface HubOptions {
 
 /** The part of the server that shares sessions with guests, as far as the hub has to ask it. */
 export interface GuestSide {
-  /** Whether a link of this hub uses a loan of another computer. */
-  uses: (computer: string, loan: string) => boolean;
+  /** What to tell of the link of this hub that uses a loan of another computer, once. */
+  noticeOf: (computer: string, loan: string) => GuestNotice | undefined;
   computerRemoved: (computer: string) => void;
   hubChanged: () => void;
   joined: () => void;
@@ -117,7 +118,7 @@ export class Hub {
         this.#reach?.desk.remove(computer);
         this.#guests?.computerRemoved(computer);
       },
-      lends: (computer, loan) => this.#guests?.uses(computer, loan) ?? false,
+      guestNotice: (computer, loan) => this.#guests?.noticeOf(computer, loan),
     });
     this.#member = new Member({
       db,

@@ -41,6 +41,8 @@ export interface LoanLineOptions {
   /** The line can take more, or it ended. */
   ready: () => void;
   ended: () => void;
+  /** This computer slept for a while. */
+  slept: () => void;
   changed: () => void;
   start?: typeof startSsh;
   random?: () => number;
@@ -208,8 +210,10 @@ export class LoanLine {
       const hasSlept = clock.now() - this.#beatAt > 2 * hereMs;
       this.#beatAt = clock.now();
       this.#look();
-      if (hasSlept) this.startOver();
-      else if (this.canTake) this.send({ is: "here" });
+      if (hasSlept) {
+        this.#options.slept();
+        this.startOver();
+      } else if (this.canTake) this.send({ is: "here" });
     }, hereMs);
   }
 

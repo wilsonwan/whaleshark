@@ -6,8 +6,10 @@ import { lengths } from "./store.ts";
 
 /** What a computer sends first, because a hub of an earlier version answers only to a line. */
 export const loansGreeting = `${JSON.stringify({ loans: 1 })}\n`;
-/** The most bytes on one line, in both directions. */
-export const maxLoanLineBytes = 256 * 1024;
+/** The most bytes that JSON takes for one character: an escape such as `\u0007`. */
+const mostBytesOfCharacter = 6;
+/** The most bytes on one line, in both directions: the longest item and 1 KiB for what is around it. */
+export const maxLoanLineBytes = mostBytesOfCharacter * maxItemText + 1024;
 /** One line holds so many bytes of items, or one longer item. */
 export const loanPieceBytes = 64 * 1024;
 /** A computer says that it is there this often, and the hub ends a line that is silent for longer. */

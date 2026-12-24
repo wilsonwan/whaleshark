@@ -38,6 +38,7 @@ let wants: LoanWant[];
 let log: string[];
 let line: LoanLine;
 let ended: number;
+let order: string[];
 
 beforeEach(() => {
   clock = new TestClock();
@@ -45,13 +46,18 @@ beforeEach(() => {
   wants = [];
   log = [];
   ended = 0;
+  order = [];
   line = new LoanLine({
     clock,
     log: (text) => log.push(text),
     way: () => ({ user: "sam", folder: "/", addresses: [{ address: "192.0.2.1", port: 22 }] }),
     wanted: (want) => wants.push(want),
     ready: () => {},
-    ended: () => ended++,
+    ended: () => {
+      ended++;
+      order.push("ended");
+    },
+    slept: () => order.push("slept"),
     changed: () => {},
     random: () => 0.5,
     start: ((...[, , , word, options]: Parameters<typeof startSsh>) => {
@@ -148,6 +154,7 @@ test("it says that it is there, and begins again after the computer slept", asyn
   await settle(5);
   expect(started).toHaveLength(2);
   expect(ended).toBe(1);
+  expect(order).toEqual(["slept", "ended"]);
 });
 
 test.each([

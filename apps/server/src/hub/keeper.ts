@@ -3,6 +3,7 @@ import { hostname, userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
+  hubNoticeSchema,
   listedUserSchema,
   maxComputerAddresses,
   maxHubMembers,
@@ -14,6 +15,7 @@ import {
 } from "@whaleshark/protocol";
 import { newEpoch } from "../directory.ts";
 import { osReason } from "../exit.ts";
+import type { GuestNotice } from "../guests/own-copy.ts";
 import { MethodError } from "../method-error.ts";
 import { AuthorizedKeys, KeysFileError } from "../phones/authorized-keys.ts";
 import { computerName } from "../phones/code.ts";
@@ -48,8 +50,8 @@ export interface KeeperOptions {
   changed: () => void;
   /** Hears of a computer that was removed, before anything else happens to it. */
   removed: (computer: string) => void;
-  /** Whether a guest link of this hub uses a loan of that computer. */
-  lends: (computer: string, loan: string) => boolean;
+  /** What to tell of the guest link of this hub that uses a loan of that computer, once. */
+  guestNotice: (computer: string, loan: string) => GuestNotice | undefined;
 }
 
 /** The hub: the computers that joined, with a line for each in `authorized_keys`, and their notices. */
@@ -154,8 +156,8 @@ export class Keeper {
   }
 
   /**
-   * Keeps notices under the computer whose line it is, whatever they say. Of guests a computer has
-   * nothing to say but that a link was made to what it lends.
+   * Keeps notices under the computer whose line it is, whatever they say. Of guests a computer can
+   * say only that a link was made to what it lends, and the hub puts that in its own words.
    */
   takeFrom({ member: line, notices }: ParsedParams<"hub.take">): Result<"hub.take"> {
     const computer = this.computerOf(line);
@@ -165,11 +167,12 @@ export class Keeper {
       .run(this.#options.clock.now(), computer);
     this.take(
       computer,
-      notices.filter((each) => {
-        if (typeof each !== "object" || each === null || !("guest" in each)) return true;
-        const { guest } = each;
-        const isOfLink = "cause" in each && each.cause === "guest-link";
-        return isOfLink && typeof guest === "string" && this.#options.lends(computer, guest);
+      notices.flatMap((each) => {
+        if (typeof each !== "object" || each === null || !("guest" in each)) return [each];
+        const { data } = hubNoticeSchema.safeParse(each);
+        if (!data || "ended" in data || data.cause !== "guest-link" || !data.guest) return [];
+        const told = this.#options.guestNotice(computer, data.guest);
+        return told ? [{ id: data.id, at: data.at, request: null, ...told }] : [];
       }),
     );
     this.#options.changed();

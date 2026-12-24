@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { guestsSocketName, memberGreeting } from "../hub/program.ts";
 import { cleanTitle, LentCopy } from "./lent-copy.ts";
-import { burstBytes, bytesPerSecond, LoanDesk } from "./loan-desk.ts";
+import { burstBytes, bytesPerSecond, knownMs, LoanDesk } from "./loan-desk.ts";
 import { loansGreeting, maxLoanLineBytes, silentMs, stalledMs } from "./loan-wire.ts";
 import { maxCopyBytes, maxCopyItems, maxItemText } from "./program/wire.ts";
+import { connectionsAtOnce } from "./share.ts";
 import {
   deskId,
   lampId,
@@ -149,8 +150,8 @@ test("a computer changes nothing of what another one lent, with its number or wi
   expect(hub.seen(id)).toEqual({ title: "Fly the kite", away: false, texts: ["Up it goes"] });
   const line = world.lines.get(lampId);
   expect(world.computerOf(line!)).toBe(lampId);
-  expect(hub.guests.uses(deskId, loan)).toBe(false);
-  expect(hub.guests.uses(lampId, loan)).toBe(true);
+  expect(hub.guests.noticeOf(deskId, loan)).toBeUndefined();
+  expect(hub.guests.noticeOf(lampId, loan)).toMatchObject({ guest: loan });
 });
 
 test("a computer cannot make a link last longer, or be of another session than the person chose", async () => {
@@ -251,7 +252,7 @@ test("a computer that reads nothing is cut off, and little waits for it until th
   mkdirSync(more.dataDir);
   const desk = new LoanDesk(more);
   await desk.open(true);
-  const lent = desk.borrow({ computer: lampId, loan });
+  const lent = desk.borrow({ computer: lampId, loan }, { ...about, told: false });
   const lamp = connect(join(more.dataDir, guestsSocketName));
   lamp.on("error", () => {});
   lamp.write(memberGreeting("a".repeat(32)) + loansGreeting);
@@ -334,4 +335,76 @@ test("each computer has its own share, and a new line brings no new one", async 
   const orders = hub.program.orderOf("items").filter(({ link }) => link === id);
   expect(orders.at(-1)?.items[0]?.n).toBeGreaterThan(10_000 + (2 * bytesPerSecond) / 60_000);
   expect(orders.at(-1)?.items[0]?.n).toBeLessThan(10_000 + (6 * bytesPerSecond) / 60_000);
+});
+
+test("a loan that is over before its link stands makes no link", async () => {
+  const lamp = await world.stranger(lampId);
+  const made = refused(() => hub.make(lampId, about as never));
+  await settle();
+  lamp.socket.write(
+    [copy(), items([item(1, "Up it goes")]), copied, { is: "over", loan }]
+      .map((message) => `${JSON.stringify(message)}\n`)
+      .join(""),
+  );
+  expect((await made)[1]).toMatch(/does not lend this session any more/);
+  expect(hub.state.links).toEqual([]);
+  expect(JSON.stringify(hub.program.orders)).not.toContain("Up it goes");
+});
+
+/** Lines one after the other, each with an item in the first bytes it brings. Gives those shown. */
+async function broughtBy(lines: number, id: string): Promise<number[]> {
+  const text = "word ".repeat(10_000);
+  for (let n = 0; n < lines; n++) {
+    const begin = [copy(), items([item(50_000 + n, text)])].map((one) => JSON.stringify(one));
+    const next = await world.stranger(lampId, `${loansGreeting}${begin.join("\n")}\n`);
+    next.say(copied);
+    await settle(5);
+    next.socket.destroy();
+  }
+  await settle(100);
+  const orders = hub.program.orderOf("items").filter(({ link }) => link === id);
+  const places = orders.flatMap((order) => order.items.map(({ n }) => n));
+  return [...new Set(places.filter((n) => n >= 50_000))];
+}
+
+test("a computer that opens line after line is read a few times and then waits", async () => {
+  const { id } = await linked();
+  expect(await broughtBy(30, id)).toHaveLength(connectionsAtOnce - 1);
+});
+
+test("a computer that used up its share brings nothing with the first bytes of a new line", async () => {
+  const { lamp, id } = await linked();
+  await taken(lamp, id, 10);
+  expect(await broughtBy(2, id)).toEqual([]);
+});
+
+test("lines that come and go are read one in five seconds after the first few, and logged once a minute", async () => {
+  const { lamp } = await linked();
+  lamp.socket.destroy();
+  await settle();
+  const changes = () => hub.program.orderOf("away").length;
+  const before = changes();
+  const secondMs = 1000;
+  for (let n = 0; n < 60; n++) {
+    const next = await world.stranger(lampId);
+    next.say(copy({ name: `BBBBBBBBBB${10 + n}` }), copied, "rubbish\n");
+    world.clock.advance(secondMs);
+    await settle(10);
+  }
+  expect(changes() - before).toBeLessThanOrEqual(2 * (60 / 5 + connectionsAtOnce + 1));
+  expect(hub.log.filter((line) => line.includes("lends sessions")).length).toBeLessThanOrEqual(2);
+  expect(hub.log.filter((line) => line.includes("connected to lend")).length).toBeLessThanOrEqual(
+    2,
+  );
+});
+
+test("a computer whose line in the key file was removed is cut off, whatever it sends", async () => {
+  const { lamp, id } = await linked();
+  world.lines.delete(lampId);
+  for (let n = 2; n < 6; n++) {
+    lamp.say(items([item(n, "More")]));
+    await world.pass(knownMs / 4);
+  }
+  expect(lamp.socket.closed).toBe(true);
+  expect(hub.seen(id)?.away).toBe(true);
 });
