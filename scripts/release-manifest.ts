@@ -3,6 +3,7 @@ export const limits = {
   linux: 256 * MiB,
   windows: 160 * MiB,
   server: 160 * MiB,
+  way: 24 * MiB,
   android: 200 * MiB,
   sidecar: 256,
   list: 4096,
@@ -68,6 +69,11 @@ export function payload(version: string, bounds = limits) {
     { group: "list", name: "server-release.json", limit: bounds.list },
     { group: "android", name: apk, limit: bounds.android },
     { group: "android", name: apk + ".sha256", limit: bounds.sidecar },
+    ...["arm64", "x64"].map((arch) => ({
+      group: "way",
+      name: `whaleshark-guest-way-${version}-linux-${arch}.gz`,
+      limit: bounds.way,
+    })),
     ...["arm64", "x64"].map((group) => ({
       group,
       name: `whaleshark-server-${version}-linux-${group}.tar.gz`,

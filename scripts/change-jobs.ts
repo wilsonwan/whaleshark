@@ -8,6 +8,7 @@ export interface PathJobs {
   package: boolean;
   android: boolean;
   release: boolean;
+  way: boolean;
 }
 
 export const eventOf = (env: NodeJS.ProcessEnv) => ({
@@ -38,6 +39,7 @@ export function jobsForPaths(paths: readonly string[] | undefined): PathJobs {
       package: true,
       android: true,
       release: true,
+      way: true,
     };
   const jobs = {
     windows: false,
@@ -48,9 +50,17 @@ export function jobsForPaths(paths: readonly string[] | undefined): PathJobs {
     bundle: false,
     android: false,
     release: false,
+    way: false,
   };
   for (const path of paths) {
     jobs.release ||= affectsRelease(path);
+    jobs.way ||= affectsWay(path);
+    if (path.startsWith("apps/guest-way/")) {
+      const read = path.endsWith(".json");
+      jobs.lint ||= read;
+      jobs.test ||= read;
+      continue;
+    }
     if (path.startsWith("apps/android/")) {
       jobs.android = true;
       jobs.test ||= path === "apps/android/version.txt";
@@ -68,6 +78,16 @@ export function jobsForPaths(paths: readonly string[] | undefined): PathJobs {
     jobs.bundle = jobs.build;
   }
   return { ...jobs, package: jobs.build };
+}
+
+/** What builds, tests and checks the program that connects guest links to Tailscale. */
+function affectsWay(path: string) {
+  return (
+    path.startsWith("apps/guest-way/") ||
+    /^scripts\/(guest-way|node-runtime|licences\/go-modules)/.test(path) ||
+    path === "package.json" ||
+    path === ".github/workflows/check.yml"
+  );
 }
 
 function releaseInput(path: string) {
@@ -93,7 +113,7 @@ function affectsRelease(path: string) {
     path === "scripts/windows-helper.ts" ||
     path === "apps/android/app/src/main/AndroidManifest.xml" ||
     path === "apps/desktop/src/carried-server.ts" ||
-    /^scripts\/.*(package|bundle|node-runtime|server-tarball|windows-build-id|askpass|android-sdk|gradle-wrapper|allow-electron-userns|change-jobs|changed-paths|changes)/.test(
+    /^scripts\/.*(package|bundle|guest-way|node-runtime|server-tarball|windows-build-id|askpass|android-sdk|gradle-wrapper|allow-electron-userns|change-jobs|changed-paths|changes)/.test(
       path,
     ) ||
     /^apps\/android\/(version\.txt|(?:nightly-)?signing-certificate\.txt|app\/src\/nightly\/.*|gradle\/.*|gradlew(?:\.bat)?|.*(?:\.gradle\.kts|gradle\.properties|\.pro)$)/.test(

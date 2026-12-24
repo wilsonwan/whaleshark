@@ -86,11 +86,12 @@ and says which differences are larger than chance.
 
 Run these on the system the app is for, in a checkout that is set up.
 
-| App         | Command                                     | Result                                                           |
-| ----------- | ------------------------------------------- | ---------------------------------------------------------------- |
-| Linux x64   | `pnpm package`                              | `apps/desktop/dist/package/Whaleshark-<version>-x86_64.AppImage` |
-| Windows x64 | `pnpm package`                              | `apps/desktop/dist/package/Whaleshark-Setup-<version>-x64.exe`   |
-| Android     | `./gradlew assembleDebug` in `apps/android` | `apps/android/app/build/outputs/apk/debug/app-debug.apk`         |
+| App            | Command                                     | Result                                                               |
+| -------------- | ------------------------------------------- | -------------------------------------------------------------------- |
+| Linux x64      | `pnpm package`                              | `apps/desktop/dist/package/Whaleshark-<version>-x86_64.AppImage`     |
+| Windows x64    | `pnpm package`                              | `apps/desktop/dist/package/Whaleshark-Setup-<version>-x64.exe`       |
+| Android        | `./gradlew assembleDebug` in `apps/android` | `apps/android/app/build/outputs/apk/debug/app-debug.apk`             |
+| Way for guests | `pnpm way build`                            | `apps/guest-way/dist/whaleshark-guest-way-<version>-linux-<arch>.gz` |
 
 The Android build needs a JDK and the Android SDK, with `ANDROID_HOME` set to the SDK's folder.
 

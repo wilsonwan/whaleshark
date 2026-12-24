@@ -4,6 +4,7 @@ import { kokoroFiles, type ReadAloudFiles } from "../../apps/server/src/read-alo
 import { gitHubToolVersion } from "../../apps/server/src/forge-github-tool-release.ts";
 import { voiceRuntimeVersion } from "../../apps/server/src/read-aloud/runtime.ts";
 import { licenceText } from "./entries.ts";
+import { goModuleEntries } from "./go-modules.ts";
 
 interface Author {
   author: string;
@@ -120,6 +121,7 @@ export function downloadEntries(
   const notices = `https://github.com/microsoft/onnxruntime/blob/v${voiceRuntimeVersion}/ThirdPartyNotices.txt`;
   return [
     ...entries,
+    ...goModuleEntries(),
     conversion({ ...voiceDetection, format: "GGUF" }),
     conversion({ ...voice, ...files, repository, format: "ONNX" }),
     {

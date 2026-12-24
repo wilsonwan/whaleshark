@@ -49,6 +49,8 @@ test("the examples hold good and bad cases that the desktop app tells apart", ()
     "without Whaleshark-Setup-1.2.3-x64.exe",
     "without server-release.json",
     "without whaleshark-android-1.2.3.apk.sha256",
+    "without whaleshark-guest-way-1.2.3-linux-arm64.gz",
+    "without whaleshark-guest-way-1.2.3-linux-x64.gz",
     "without whaleshark-server-1.2.3-linux-arm64.tar.gz",
     "without whaleshark-server-1.2.3-linux-x64.tar.gz",
     "names that differ in case",

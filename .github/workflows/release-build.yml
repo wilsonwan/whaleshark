@@ -82,6 +82,27 @@ jobs:
           path: apps/server/dist/bundle/whaleshark-server-${{ needs.version.outputs.version }}-linux-arm64.tar.gz
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
+  guest-way:
+    name: Way for guests
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WHALESHARK_NIGHTLY_VERSION: ${{ needs.version.outputs.nightly }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+        with:
+          cache: "false"
+      - run: pnpm way build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-guest-way${{ inputs.nightly && '-nightly' || '' }}
+          path: apps/guest-way/dist/whaleshark-guest-way-${{ needs.version.outputs.version }}-linux-*.gz
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
+          if-no-files-found: error
   release-list:
     name: Server list
     needs: [version, server-x64, server-arm64]
@@ -204,7 +225,7 @@ jobs:
           if-no-files-found: error
   assemble-test:
     name: Assemble the release
-    needs: [version, linux, windows, android-test]
+    needs: [version, guest-way, linux, windows, android-test]
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -233,6 +254,10 @@ jobs:
         with:
           name: release-server-arm64${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-guest-way${{ inputs.nightly && '-nightly' || '' }}
+          path: incoming/way
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-release${{ inputs.nightly && '-nightly' || '' }}

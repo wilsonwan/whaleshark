@@ -73,6 +73,7 @@ All changes in this repository are made by AI coding agents. This file is the ro
 ### Tooling
 
 - Vite+ (`vite-plus`) builds, tests, lints, formats and type checks. Do not add another tool for any of these.
+- `apps/guest-way`, and nothing else, is written in Go. It is built, formatted, checked and tested with the Go tools, run through `pnpm way`, which CI also runs when it changes.
 - Run Vite+ through `pnpm`: a script, or `pnpm exec vp`. Nothing may need the global `vp` command.
 - Before you use Vite+ or Base UI, read the docs that ship with the installed version: `node_modules/vite-plus/docs/` and `apps/web/node_modules/@base-ui/react/docs/index.md`. Do not rely on memory for their APIs. Where those docs differ from this file, this file wins.
 

@@ -24,6 +24,7 @@
     "test:wsl": "node scripts/test-wsl.ts",
     "test:report": "node scripts/test-report.ts",
     "check": "pnpm lint && pnpm test",
+    "way": "node scripts/guest-way.ts",
     "smoke": "node apps/desktop/smoke.ts",
     "server": "node --disable-sigusr1 apps/server/src/main.ts",
     "fmt": "vp fmt"
