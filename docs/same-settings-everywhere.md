@@ -19,6 +19,7 @@ Someone who only ever used one computer sees no difference.
 - The list of [your computers](your-computers-everywhere.md).
 - Which computer is [the hub](hub.md). Each device asks you before it uses one that you chose elsewhere.
 - Your own prices, the suggested next message, and what happens when a limit stops an agent.
+- Whether servers [update by themselves](connect-your-phone.md#updates-of-the-server).
 
 If you change the same setting on two devices, the later change counts. You can change settings
 without a connection. They go out the next time the app connects.

@@ -641,7 +641,8 @@ private fun PermissionChoice(sessions: MachineSessions, agents: List<Agent>, scr
             .entities[EntityKey("settings", "machine")]
             ?.data as? EntityData.Settings
     if (settings == null) {
-        Text("Update the server on ${sessions.name} to choose this.")
+        Text("The server on ${sessions.name} is too old to choose this here.")
+        UpdateHere(sessions)
         return
     }
     val preferences = sessions.agentPreferences.current

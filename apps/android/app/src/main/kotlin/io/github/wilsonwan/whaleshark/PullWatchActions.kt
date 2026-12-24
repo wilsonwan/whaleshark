@@ -19,7 +19,6 @@ internal val WatchSummary?.known
 internal fun SessionResult.Failure.watchMessage() =
     when {
         replyLost -> displayMessage()
-        code == "unknown_method" -> "$message Update the server."
         else -> message
     }
 
@@ -60,7 +59,7 @@ internal class WatchTarget(
     }
 }
 
-internal class PullWatchActions(private val machine: MachineSessions) {
+internal class PullWatchActions(val machine: MachineSessions) {
     private data class Answer(
         val target: WatchTarget,
         val repository: ForgeRepository,
@@ -83,6 +82,10 @@ internal class PullWatchActions(private val machine: MachineSessions) {
     private val pending = mutableStateMapOf<String, Unit>()
     private val recent = mutableStateMapOf<String, Unit>()
     var failure by mutableStateOf<String?>(null)
+        private set
+
+    /** Whether the server is too old for what failed. */
+    var old by mutableStateOf(false)
         private set
 
     var menu by mutableStateOf(false)
@@ -164,6 +167,7 @@ internal class PullWatchActions(private val machine: MachineSessions) {
                         if (target.current() && target.sameScreen() && sameView())
                             answers[id] = Answer(target, repository, reply.value.watch?.summary)
                     is SessionResult.Failure -> {
+                        old = reply.code == "unknown_method"
                         failure = "Could not change watching for #$number. ${reply.watchMessage()}"
                         if (
                             reply.code in setOf("pull_request_closed", "forge_conflict") &&

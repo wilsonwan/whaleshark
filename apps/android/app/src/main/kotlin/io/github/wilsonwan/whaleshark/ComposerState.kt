@@ -111,6 +111,7 @@ internal class ComposerState(
     override var failure: String?
         get() = error ?: machine.drafts.warnings[key]
         set(value) {
+            tooOldToSwitch = false
             if (value == null) machine.drafts.warnings.remove(key)
             error = value
         }
@@ -299,9 +300,13 @@ internal class ComposerState(
         ) {
             val result = switchAgent(id, to)
             switched = result is SessionResult.Success
+            tooOldToSwitch = (result as? SessionResult.Failure)?.code == ErrorCodes.UNKNOWN_METHOD
             if (switched && other != null) setModel(id, other, null) else result
         }
     }
+
+    var tooOldToSwitch by mutableStateOf(false)
+        private set
 
     var contextFor by mutableStateOf<String?>(null)
         private set
@@ -445,7 +450,7 @@ internal sealed interface Switched {
 private fun SessionResult.Failure.switchFailure(machine: String) =
     when {
         code == ErrorCodes.UNKNOWN_METHOD ->
-            "The server on ${machine.oneLine()} cannot switch agents. Update the server."
+            "The server on ${machine.oneLine()} is too old to switch agents."
         replyLost ->
             "The server did not reply. The agent may have switched. Check the session before trying again."
         else -> displayMessage()

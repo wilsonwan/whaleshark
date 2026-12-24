@@ -272,12 +272,14 @@ private fun LazyListScope.connections(sources: List<HomeSource>) {
                     )
                 if (source.connected == null)
                     ConnectionStatus(source.state, source.directory.cursor != null)
-                if (old)
+                if (old) {
                     Text(
                         AUTOMATIONS_UPDATE,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    UpdateHere({ it.entry.id == source.id })
+                }
             }
         }
     }

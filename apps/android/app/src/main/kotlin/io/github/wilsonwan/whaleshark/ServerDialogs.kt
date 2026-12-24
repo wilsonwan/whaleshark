@@ -21,14 +21,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.setup.*
-import io.github.wilsonwan.whaleshark.setup.Action as Operation
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 private enum class ServerPage {
     CONFIRM,
-    ANYWAY,
     PREVIEW,
     ROLLBACK,
     PROGRESS,
@@ -48,8 +46,7 @@ internal class ServerDialogs {
 
     fun confirm(panel: ServerPanel, shown: ServerView) {
         if (panel.current() != shown || shown.busy) return
-        if (shown.offer?.install != true || shown.offer.replaces)
-            open = OpenDialog(panel, ServerPage.CONFIRM, shown)
+        if (shown.offer?.replaces == true) open = OpenDialog(panel, ServerPage.CONFIRM, shown)
         else panel.sendIfCurrent(ServerCommand.INSTALL, shown)
     }
 
@@ -57,10 +54,6 @@ internal class ServerDialogs {
         if (open != null || shown.busy) return
         if (panel.sendIfCurrent(ServerCommand.PREVIEW, shown))
             open = OpenDialog(panel, ServerPage.PREVIEW, shown)
-    }
-
-    fun progress(panel: ServerPanel) {
-        open = OpenDialog(panel, ServerPage.PROGRESS)
     }
 
     @Composable
@@ -81,7 +74,6 @@ internal class ServerDialogs {
         }
         fun back() {
             when (dialog.page) {
-                ServerPage.ANYWAY -> move(ServerPage.CONFIRM, shown)
                 ServerPage.LEAVE -> move(ServerPage.PROGRESS)
                 ServerPage.PROGRESS,
                 ServerPage.PREVIEW -> move(if (running) ServerPage.LEAVE else null)
@@ -111,57 +103,42 @@ internal class ServerDialogs {
             SideEffect { move(ServerPage.PROGRESS.takeUnless { over }) }
         if (dialog.page == ServerPage.PROGRESS)
             SideEffect { if (!over) dialog.ran = true else if (dialog.ran) move(null) }
-        val confirming =
-            dialog.page in listOf(ServerPage.CONFIRM, ServerPage.ANYWAY, ServerPage.ROLLBACK)
+        val confirming = dialog.page in listOf(ServerPage.CONFIRM, ServerPage.ROLLBACK)
         if (confirming && (shown?.sameOffer(view) != true || view.busy)) {
             SideEffect { move(null) }
             return
         }
         CoverConversation()
-        key(dialog.page == ServerPage.ANYWAY) {
-            Dialog(
-                onDismissRequest = ::back,
-                properties = DialogProperties(usePlatformDefaultWidth = false),
-            ) {
-                Surface(Modifier.fillMaxSize().testTag("server-dialog")) {
-                    key(dialog.page) {
-                        Column(
-                            Modifier.safeDrawingPadding()
-                                .verticalScroll(rememberScrollState())
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text("Server · $name", style = MaterialTheme.typography.titleLarge)
-                            when (dialog.page) {
-                                ServerPage.CONFIRM ->
-                                    if (view.offer?.install == true)
-                                        ReplaceConfirmation(machine, view, ::back) {
-                                            start(ServerCommand.INSTALL)
-                                        }
-                                    else
-                                        UpdateConfirmation(name, view, ::back, ::start) {
-                                            move(ServerPage.ANYWAY, shown)
-                                        }
-                                ServerPage.ANYWAY -> {
-                                    Text(checkNotNull(view.offer?.confirmation))
-                                    CancelFirst(::back)
-                                    Action("Update anyway", "server-anyway") {
-                                        start(ServerCommand.ANYWAY)
-                                    }
+        Dialog(
+            onDismissRequest = ::back,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(Modifier.fillMaxSize().testTag("server-dialog")) {
+                key(dialog.page) {
+                    Column(
+                        Modifier.safeDrawingPadding()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Server · $name", style = MaterialTheme.typography.titleLarge)
+                        when (dialog.page) {
+                            ServerPage.CONFIRM ->
+                                ReplaceConfirmation(machine, view, ::back) {
+                                    start(ServerCommand.INSTALL)
                                 }
-                                ServerPage.ROLLBACK ->
-                                    RollbackConfirmation(name, checkNotNull(view.offer), ::back) {
-                                        start(ServerCommand.ROLLBACK)
-                                    }
-                                ServerPage.LEAVE -> {
-                                    Text("Leave? The setup goes on while Whaleshark stays open.")
-                                    CancelFirst(::back)
-                                    Action("Leave", "server-leave") { move(null) }
+                            ServerPage.ROLLBACK ->
+                                RollbackConfirmation(name, checkNotNull(view.offer), ::back) {
+                                    start(ServerCommand.ROLLBACK)
                                 }
-                                ServerPage.PREVIEW,
-                                ServerPage.PROGRESS -> {
-                                    RunDetails(machine, panel, view, running, ::back)
-                                }
+                            ServerPage.LEAVE -> {
+                                Text("Leave? The setup goes on while Whaleshark stays open.")
+                                CancelFirst(::back)
+                                Action("Leave", "server-leave") { move(null) }
+                            }
+                            ServerPage.PREVIEW,
+                            ServerPage.PROGRESS -> {
+                                RunDetails(machine, view, running, ::back)
                             }
                         }
                     }
@@ -173,7 +150,6 @@ internal class ServerDialogs {
     @Composable
     private fun RunDetails(
         machine: Machine,
-        panel: ServerPanel,
         view: ServerView,
         running: Boolean,
         back: () -> Unit,
@@ -181,17 +157,10 @@ internal class ServerDialogs {
         val step = view.progress.step
         if (running) {
             if (step != null) KeepAwake()
-            if (view.progress.action == Operation.UPDATE) InstallSteps(step)
-            else if (step != null) CurrentStep(step)
+            if (step != null) CurrentStep(step)
             Text("Keep Whaleshark open until this finishes.")
         }
         ServerReport(machine.name, view, showingStep = step != null)
-        if (view.updateWaits || view.signIn) WaitingActions(machine, panel, view, this)
-        if (view.failure != null && !view.signIn && view.progress.action == Operation.UPDATE) {
-            Action("Try again", "server-retry", enabled = !view.busy) {
-                if (view.offer?.update == true) confirm(panel, view) else back()
-            }
-        }
         Action(if (running) "Back" else "Done", "server-done", look = Look.FILLED, onClick = back)
     }
 }
@@ -248,41 +217,6 @@ internal fun InstallDetails(view: ServerView) {
 }
 
 @Composable
-private fun UpdateConfirmation(
-    name: String,
-    view: ServerView,
-    back: () -> Unit,
-    start: (ServerCommand) -> Unit,
-    anyway: () -> Unit,
-) {
-    val offer = checkNotNull(view.offer)
-    val download =
-        offer.facts.size
-            ?.let {
-                " Download ${fileSize(it.toLong())} for ${offer.facts.cpu?.name?.lowercase()}."
-            }
-            .orEmpty()
-    Text("Update server ${view.release} on $name?$download")
-    Text("Updating restarts the server.")
-    if (offer.canWait)
-        Text(
-            "Update when idle waits until no session has worked for 60 seconds. Keep this app open while it waits."
-        )
-    val needsIdle = offer.confirmation == null
-    if (needsIdle) IdleHold(name, offer.idle)
-    CancelFirst(back)
-    Action(
-        "Update now",
-        "server-update",
-        enabled = !needsIdle || offer.idle == Idle.IDLE,
-        look = Look.FILLED,
-    ) {
-        if (offer.confirmation != null) anyway() else start(ServerCommand.NOW)
-    }
-    if (offer.canWait) Action("Update when idle", "server-wait") { start(ServerCommand.WAIT) }
-}
-
-@Composable
 private fun RollbackConfirmation(
     name: String,
     offer: ServerOffer,
@@ -333,6 +267,8 @@ internal val Step.title: String
             Step.PREVIEW -> "Checking the previous version"
             Step.ROLLBACK -> "Rolling back"
             Step.LINGER -> "Setting the server to keep running"
+            Step.HAND_OVER -> "Leaving the update to the computer"
+            Step.UPDATE -> "Changing the update"
         }
 
 private val installSteps =

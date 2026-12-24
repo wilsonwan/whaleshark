@@ -494,12 +494,12 @@ export const cancelUpdateScript = (id: string) =>
   `ln -sT cancel "$job/verdict" 2>/dev/null
 [ "$(readlink "$job/verdict")" = cancel ] || exit ${updateCodes.tooLate}
 systemctl --user stop "$unit" 2>/dev/null
+echo "cancelled $version" > "$program/.update-result"
 if [ "$(readlink "$link")" = ".update-$id" ]; then
   systemctl --user disable "$unit" 2>/dev/null
   rm -f -- "$unitFile" "$link"
   systemctl --user daemon-reload
 fi
-echo "cancelled $version" > "$program/.update-result"
 rm -rf -- "$job" "$program/.stage-$id"
 echo CANCELLED`;
 
@@ -517,9 +517,10 @@ export const watchUpdateScript =
   `last=
 checked=0
 while :; do
+  running && goesOn=yes || goesOn=no
   shown=$(report)
   if [ "$shown" != "$last" ]; then printf '%s\\n' "$shown" || exit 0; last=$shown; fi
-  running || exit 0
+  [ "$goesOn" = yes ] || exit 0
   if [ "$checked" = 0 ]; then
     echo
     systemctl --user is-active --quiet "$unit" || systemctl --user start "$unit" 2>/dev/null

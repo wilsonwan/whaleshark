@@ -167,10 +167,7 @@ class SameSettingsTest : ShellFixture() {
         systemBack()
         tag("settings-connections").performScrollTo().performClick()
         flush()
-        inStep()
-            .assertTextEquals(
-                "Settings are not shared, because the server there is too old. Update it."
-            )
+        inStep().assertTextEquals("Settings are not shared, because the server there is too old.")
     }
 
     @Test

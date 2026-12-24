@@ -225,6 +225,7 @@ internal fun Composer(
             warning?.let { MessageLine(it) }
             offline?.let { MessageLine(it) }
             controls.failure?.let { MessageLine(it) }
+            if (controls.failure != null && controls.tooOldToSwitch) UpdateHere(controls.machine)
             controls.request
                 ?.takeIf { it.sheet == null && (it.closed || ask == null) }
                 ?.failure

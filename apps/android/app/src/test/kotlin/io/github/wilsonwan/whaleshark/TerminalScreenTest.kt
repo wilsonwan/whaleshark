@@ -285,9 +285,7 @@ class TerminalScreenTest : ShellFixture() {
         fake = openList()
         fake.failNext("terminals.list", "unknown_method", "Unknown method")
         visit()
-        compose
-            .onNodeWithText("This server cannot run terminals yet. Update the server.")
-            .assertIsDisplayed()
+        compose.onNodeWithText("The server is too old for terminals.").assertIsDisplayed()
         tag("terminal-start-again").assertDoesNotExist()
         tag("terminal-new").assertIsNotEnabled()
         tap("back")

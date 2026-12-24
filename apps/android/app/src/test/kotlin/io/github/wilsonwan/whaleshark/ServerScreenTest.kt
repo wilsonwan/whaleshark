@@ -72,8 +72,6 @@ private fun offer(
         idle,
         confirmation,
         release != null && status == ServerStatus.NOT_INSTALLED,
-        release != null && status == ServerStatus.OLDER,
-        release != null && status == ServerStatus.OLDER && confirmation == null,
         confirmation == null,
         plan,
         null,
@@ -81,8 +79,34 @@ private fun offer(
     )
 }
 
-private class ScriptedPanel(state: MachineState, initial: ServerOffer?, release: String?) :
-    ServerPanel {
+private fun replacing() = offer(ServerStatus.NOT_INSTALLED, replaces = true)
+
+internal class ScriptedUpdates(stage: UpdateStage = UpdateStage.None) : ServerUpdates {
+    override val stage = MutableStateFlow(stage)
+    val calls = mutableListOf<String>()
+    var busy: Boolean? = true
+
+    override fun update(now: Boolean) {
+        calls.add(if (now) "update now" else "update")
+    }
+
+    override fun updateNow() {
+        calls.add("now")
+    }
+
+    override fun cancel() {
+        calls.add("cancel")
+    }
+
+    override suspend fun busy() = busy
+}
+
+internal class ScriptedPanel(
+    state: MachineState = MachineState.Idle,
+    initial: ServerOffer? = null,
+    release: String? = "2.0.0",
+) : ServerPanel {
+    override val updates = ScriptedUpdates()
     val link = MutableStateFlow(state)
     val calls = mutableListOf<ServerCommand>()
     var closed = false
@@ -126,7 +150,7 @@ class ServerScreenTest : ShellFixture() {
         state: MachineState = connectedServer,
         initial: ServerOffer? = offer(),
         release: String? = "2.0.0",
-        menu: Boolean = true,
+        rows: Boolean = true,
     ): ScriptedPanel {
         val panel = ScriptedPanel(state, initial, release)
         app.panels["m"] = panel
@@ -139,7 +163,7 @@ class ServerScreenTest : ShellFixture() {
             MachineSessions(link, connection.entry.name, backgroundScope, project)
         }
         openSavedMachine()
-        if (menu) tap("side-sheet-open")
+        if (rows) openSettings("connections")
         return panel
     }
 
@@ -216,7 +240,7 @@ class ServerScreenTest : ShellFixture() {
         tag("server-offer").assertDoesNotExist()
         panel.show(offer(ServerStatus.MISSING_TOOLS, message = "Missing tools. office needs tar."))
         text("office needs tar.")
-        tag("server-offer").assertIsNotEnabled().assertTextEquals("Update the server to 2.0.0")
+        tag("server-offer").assertDoesNotExist()
         val tools = checkNotNull(panel.display.offer)
         panel.show(tools.copy(facts = tools.facts.copy(current = null)))
         tag("server-offer").assertIsNotEnabled().assertTextEquals("Install the server")
@@ -229,7 +253,11 @@ class ServerScreenTest : ShellFixture() {
         panel.show(offer())
         text("Installed server 1.0.0")
         text("Kept versions: 0.9.0, 2.1.0")
-        tag("server-offer").assertTextEquals("Update the server to 2.0.0")
+        text("This app carries server 2.0.0.")
+        tag("server-offer").assertDoesNotExist()
+        panel.updates.stage.value = UpdateStage.Older(asks = false)
+        tag("server-update-m").assertTextEquals("Update").performClick()
+        assertEquals(listOf("update"), panel.updates.calls)
         assertControls()
     }
 
@@ -257,9 +285,11 @@ class ServerScreenTest : ShellFixture() {
     }
 
     @Test
-    fun incompatibleDirectionsAndOldAttachUseTheEngineOffer() = runTest {
+    fun aServerOutOfReachAsksOnceAndANewerOneIsNotOffered() = runTest {
         val panel = machine(old, offer(confirmation = exception))
-        tag("server-offer-m").assertTextEquals("Update the server to 2.0.0 on office")
+        panel.updates.stage.value = UpdateStage.Older(asks = true)
+        tag("server-update-m").assertTextEquals("Update").assertExists()
+        panel.updates.stage.value = UpdateStage.None
         panel.link.value = MachineState.Incompatible(AppInfo("server", "3.0.0"), 2)
         panel.show(
             offer(
@@ -267,6 +297,7 @@ class ServerScreenTest : ShellFixture() {
                 message = "The server on office is newer than this app. Update this app.",
             )
         )
+        tag("server-update-m").assertDoesNotExist()
         tag("server-offer-m").assertDoesNotExist()
         card()
         text("Update this app.")
@@ -274,22 +305,21 @@ class ServerScreenTest : ShellFixture() {
         text("Server version 3.0.0")
         panel.link.value = MachineState.Incompatible(AppInfo("server", "1.0.0"), 0)
         panel.show(offer(idle = Idle.UNKNOWN, confirmation = exception))
+        panel.updates.stage.value = UpdateStage.Older(asks = true)
         tag("server-preview").assertIsNotEnabled()
-        tap("server-offer")
-        tag("server-wait").assertDoesNotExist()
-        tap("server-update")
-        text(exception)
-        tag("server-dismiss").assertIsFocused()
-        tap("server-dismiss")
+        tap("server-update-m")
+        tag("server-update-question")
+            .assertTextEquals(
+                "The app cannot tell whether something runs on office. " +
+                    "Updating stops what runs there."
+            )
+        tap("server-update-keep")
+        assertTrue(panel.updates.calls.isEmpty())
+        tap("server-update-m")
+        tap("server-update-anyway")
+        tag("server-update-question").assertDoesNotExist()
+        assertEquals(listOf("update now"), panel.updates.calls)
         assertEquals(listOf(ServerCommand.OPEN), panel.calls)
-        tap("server-update")
-        val click =
-            tag("server-anyway").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        compose.runOnUiThread {
-            assertTrue(click())
-            assertTrue(click())
-        }
-        assertEquals(listOf(ServerCommand.OPEN, ServerCommand.ANYWAY), panel.calls)
     }
 
     @Test
@@ -325,14 +355,13 @@ class ServerScreenTest : ShellFixture() {
         panel.report(Progress(Operation.INSTALL, result = Outcome.Installed(null)))
         text("Whaleshark is on office. Connecting…")
         panel.report(Progress())
-        tag("server-progress").assertDoesNotExist()
         compose.onNodeWithText("Connecting…", substring = true).assertDoesNotExist()
         assertEquals(1, panel.calls.count { it == ServerCommand.INSTALL })
     }
 
     @Test
     fun theSessionsPageShowsTheInstallOfAnAddedConnection() = runTest {
-        val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED), menu = false)
+        val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED), rows = false)
         compose.runOnIdle { app.start.finish() }
         tag("install-m").assertDoesNotExist()
         panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
@@ -414,66 +443,6 @@ class ServerScreenTest : ShellFixture() {
             .getItemAt(0)
             .text
             .toString()
-
-    @Test
-    fun waitCanBeWokenOnlyWhileIdleAndCancelledThroughTheLastCheck() = runTest {
-        val panel = machine(initial = offer(idle = Idle.BUSY))
-        card()
-        tap("server-offer")
-        tag("server-update").assertIsNotEnabled()
-        text("no session has worked for 60 seconds")
-        compose.onNodeWithText("usually goes in", substring = true).assertDoesNotExist()
-        panel.idle(Idle.UNKNOWN)
-        tag("server-update").assertIsNotEnabled()
-        tag("server-anyway").assertDoesNotExist()
-        tap("server-wait")
-        val waiting = Progress(Operation.UPDATE, waiting = true, canCancel = true)
-        panel.report(waiting)
-        text("Update waiting for idle")
-        text("The update waits while Whaleshark is open and connected to office.")
-        tap("server-done")
-        tag("server-preview").assertIsNotEnabled()
-        tag("server-now").assertIsNotEnabled()
-        panel.idle(Idle.IDLE)
-        tap("server-now")
-        assertEquals(listOf(ServerCommand.OPEN, ServerCommand.WAIT, ServerCommand.NOW), panel.calls)
-        panel.report(waiting.copy(waiting = false))
-        tag("server-cancel").assertIsEnabled()
-        tag("server-now").assertDoesNotExist()
-        panel.report(waiting.copy(waiting = false, step = Step.PROBE))
-        tap("server-cancel")
-        assertEquals(ServerCommand.CANCEL, panel.calls.last())
-        panel.report(Progress(Operation.UPDATE, Step.INSTALL))
-        tag("server-cancel").assertDoesNotExist()
-        panel.report(waiting)
-        tap("back")
-        tap("back")
-        tap("side-sheet-open")
-        tag("server-now-m").assertTextEquals("Update now on office")
-        tag("server-cancel-m").assertTextEquals("Cancel update on office")
-        panel.report(Progress())
-        tag("server-cancel-m").assertDoesNotExist()
-    }
-
-    @Test
-    fun signInRetryNeverBypassesIdleOrAllowsTheOldServerException() = runTest {
-        val panel = machine(initial = offer(idle = Idle.BUSY))
-        card()
-        val message = "office needs you to sign in to finish the update."
-        panel.report(
-            Progress(Operation.UPDATE),
-            ServerFailure(message, NeedsPersonReason.SignInNeeded),
-        )
-        text(message)
-        tag("server-now").assertIsNotEnabled()
-        tag("server-offer").assertDoesNotExist()
-        panel.show(offer(confirmation = exception))
-        tag("server-now").assertIsNotEnabled()
-        tag("server-anyway").assertDoesNotExist()
-        panel.show(offer())
-        tap("server-now")
-        assertEquals(listOf(ServerCommand.OPEN, ServerCommand.NOW), panel.calls)
-    }
 
     @Test
     fun rollbackReviewsTheActualPlanAndDiscardsChangedBackupOrAttempt() = runTest {
@@ -609,18 +578,16 @@ class ServerScreenTest : ShellFixture() {
 
     @Test
     fun unchangedWordingCannotCarryAConfirmationAcrossOffersOrAttempts() = runTest {
-        val panel = machine(old, offer(confirmation = exception))
+        val panel = machine(missing, replacing())
         tap("server-offer-m")
-        tap("server-update")
         val stale =
-            tag("server-anyway").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            tag("server-install").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnUiThread {
-            panel.show(offer(confirmation = exception))
+            panel.show(replacing())
             stale()
         }
         tag("server-dialog").assertDoesNotExist()
         tap("server-offer-m")
-        tap("server-update")
         panel.display = panel.display.copy(attempt = Any())
         tag("server-dialog").assertDoesNotExist()
         assertTrue(panel.calls.isEmpty())
@@ -689,7 +656,7 @@ class ServerScreenTest : ShellFixture() {
         tap("cancel")
         assertNull(answer.reply.await())
         shell.prompts.dismiss(answer)
-        panel.report(Progress(Operation.UPDATE, waiting = true, canCancel = true))
+        panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
         tag("trust").assertDoesNotExist()
         tag("answer").assertDoesNotExist()
     }
@@ -715,8 +682,8 @@ class ServerScreenTest : ShellFixture() {
         card()
         val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
         compose.runOnUiThread { compose.activity.window.addFlags(secure) }
-        tap("server-offer")
-        tap("server-wait")
+        tap("server-preview")
+        awaitTag("server-dialog")
         val dialog =
             org.robolectric.shadows.ShadowDialog.getLatestDialog()
                 as androidx.activity.ComponentDialog
@@ -727,13 +694,13 @@ class ServerScreenTest : ShellFixture() {
         }
         val window = checkNotNull(dialog.window)
         assertEquals(secure, window.attributes.flags and secure)
-        panel.report(Progress(Operation.UPDATE))
+        panel.report(Progress(Operation.PREVIEW))
         compose.runOnIdle { assertFalse(views(window.decorView).any { it.keepScreenOn }) }
-        val running = Progress(Operation.UPDATE, Step.VERIFY)
+        val running = Progress(Operation.PREVIEW, Step.PREVIEW)
         panel.report(running)
         awaitTag("server-step")
         val view = compose.runOnIdle { views(window.decorView).single { it.keepScreenOn } }
-        panel.report(Progress(Operation.UPDATE, waiting = true, canCancel = true))
+        panel.report(Progress(Operation.PREVIEW))
         compose.runOnIdle {
             assertFalse(view.keepScreenOn)
             assertEquals(secure, window.attributes.flags and secure)
@@ -741,7 +708,7 @@ class ServerScreenTest : ShellFixture() {
         }
         panel.report(running)
         awaitTag("server-step")
-        panel.report(Progress(Operation.UPDATE, result = Outcome.Installed("2.0.0")))
+        panel.report(Progress(Operation.PREVIEW), ServerFailure("No backup"))
         compose.runOnIdle {
             assertTrue(view.keepScreenOn)
             view.keepScreenOn = false
@@ -756,7 +723,7 @@ class ServerScreenTest : ShellFixture() {
             assertFalse(view.keepScreenOn)
             assertEquals(secure, window.attributes.flags and secure)
         }
-        assertEquals(listOf(ServerCommand.OPEN, ServerCommand.WAIT), panel.calls)
+        assertEquals(listOf(ServerCommand.OPEN, ServerCommand.PREVIEW), panel.calls)
     }
 
     @Test
@@ -796,10 +763,9 @@ class ServerScreenTest : ShellFixture() {
 
     @Test
     fun savedActivityStateCannotRecreateConsent() = runTest {
-        val panel = machine(old, offer(confirmation = exception))
+        val panel = machine(missing, replacing())
         tap("server-offer-m")
-        tap("server-update")
-        tag("server-anyway").assertExists()
+        tag("server-install").assertExists()
         val state = android.os.Bundle()
         compose.runOnIdle {
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
@@ -818,16 +784,16 @@ class ServerScreenTest : ShellFixture() {
     }
 
     @Test
-    fun cancelFollowsTheSameWaitIntoItsLastCheck() = runTest {
-        val panel = machine()
+    fun cancelIsRefusedOnceTheInstallHasBegun() = runTest {
+        val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED))
         card()
-        panel.report(Progress(Operation.UPDATE, waiting = true, canCancel = true))
+        panel.report(Progress(Operation.INSTALL, canCancel = true))
         val cancel =
             tag("server-cancel").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnUiThread {
-            panel.report(Progress(Operation.UPDATE, step = Step.PROBE, canCancel = true))
+            panel.report(Progress(Operation.INSTALL, step = Step.PROBE, canCancel = true))
             assertTrue(cancel())
-            panel.report(Progress(Operation.UPDATE, step = Step.INSTALL))
+            panel.report(Progress(Operation.INSTALL, step = Step.INSTALL))
             assertTrue(cancel())
         }
         assertEquals(listOf(ServerCommand.OPEN, ServerCommand.CANCEL), panel.calls)
@@ -855,29 +821,17 @@ class ServerScreenTest : ShellFixture() {
     }
 
     @Test
-    fun duplicateLingerAndWakeTapsAreConsumedBeforeProgressArrives() = runTest {
+    fun aSecondTapOnLingerIsNotTaken() = runTest {
         val panel = machine(initial = offer(linger = "no"))
         card()
-        fun twice(name: String) {
-            val click = tag(name).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-            compose.runOnUiThread {
-                assertTrue(click())
-                assertTrue(click())
-            }
-            tag(name).assertIsNotEnabled()
+        val click =
+            tag("server-linger").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnUiThread {
+            assertTrue(click())
+            assertTrue(click())
         }
-        twice("server-linger")
-        panel.report(Progress(Operation.UPDATE, waiting = true, canCancel = true))
-        twice("server-now")
-        assertEquals(
-            listOf(ServerCommand.OPEN, ServerCommand.LINGER, ServerCommand.NOW),
-            panel.calls,
-        )
-        tag("server-cancel").assertIsEnabled()
-        panel.report(Progress(Operation.UPDATE, step = Step.PROBE, canCancel = true))
-        tag("server-now").assertDoesNotExist()
-        panel.report(Progress(Operation.UPDATE, waiting = true, canCancel = true))
-        tag("server-now").assertIsEnabled()
+        tag("server-linger").assertIsNotEnabled()
+        assertEquals(listOf(ServerCommand.OPEN, ServerCommand.LINGER), panel.calls)
     }
 
     @Test
@@ -888,8 +842,8 @@ class ServerScreenTest : ShellFixture() {
         panel.show(null)
         panel.report(Progress(Operation.PROBE), ServerFailure("Could not check the computer."))
         tag("server-offer-m").assertDoesNotExist()
-        panel.show(offer())
-        panel.report(Progress(Operation.UPDATE, Step.DOWNLOAD))
+        panel.show(offer(ServerStatus.NOT_INSTALLED))
+        panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD))
         tag("server-offer-m").assertDoesNotExist()
         card()
         tag("server-offer").assertDoesNotExist()
@@ -897,7 +851,7 @@ class ServerScreenTest : ShellFixture() {
 
     @Test
     fun consentExpiresOnEachChangeEvenWhenTheProbeFactsStayTheSame() = runTest {
-        val panel = machine(old, offer(confirmation = exception))
+        val panel = machine(missing, replacing())
         val before = panel.display
         val original = checkNotNull(before.offer)
         for (changed in
@@ -909,8 +863,7 @@ class ServerScreenTest : ShellFixture() {
             )) {
             panel.display = before
             tap("server-offer-m")
-            tap("server-update")
-            tag("server-anyway").assertExists()
+            tag("server-install").assertExists()
             panel.display = changed
             tag("server-dialog").assertDoesNotExist()
         }
@@ -918,7 +871,7 @@ class ServerScreenTest : ShellFixture() {
     }
 
     private fun TestScope.setup(initial: ServerOffer): ScriptedPanel {
-        val panel = machine(missing, initial, menu = false)
+        val panel = machine(missing, initial, rows = false)
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
         tap("start-next")

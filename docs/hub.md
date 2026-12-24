@@ -67,15 +67,15 @@ runs.
 
 The page lists your computers under **Computers that send their notices**:
 
-| You see                             | What it means                                                                               |
-| ----------------------------------- | ------------------------------------------------------------------------------------------- |
-| **Reaches the hub**                 | It works                                                                                    |
-| **Last heard …**                    | It has joined. This device is not connected to it, so the hub says when it last heard of it |
-| **Joins when it is connected**      | Connect this device to that computer once                                                   |
-| **Joins when the hub is connected** | Connect this device to the hub once                                                         |
-| **Update its server to join**       | The server there is too old. Update it                                                      |
-| **Could not join**                  | The line below says why. Do what it says, then press **Try again**                          |
-| **Cannot reach the hub**            | The computer has no way to the hub. The line below says what helps                          |
+| You see                                                             | What it means                                                                               |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| **Reaches the hub**                                                 | It works                                                                                    |
+| **Last heard …**                                                    | It has joined. This device is not connected to it, so the hub says when it last heard of it |
+| **Joins when it is connected**                                      | Connect this device to that computer once                                                   |
+| **Joins when the hub is connected**                                 | Connect this device to the hub once                                                         |
+| **Its server is too old to join**, or **Update its server to join** | Press **Update** there, or update it                                                        |
+| **Could not join**                                                  | The line below says why. Do what it says, then press **Try again**                          |
+| **Cannot reach the hub**                                            | The computer has no way to the hub. The line below says what helps                          |
 
 **This app has no host key for the hub** means that the desktop app cannot be sure which computer the
 hub is, so it does not pass its address on. Run `ssh` with the address of the hub once in a terminal,

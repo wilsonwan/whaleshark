@@ -131,7 +131,7 @@ Press **Import servers**.
 
 For a server on the hub, the button also names the hub, because the key or the sign-in is saved there.
 
-If the page says that the server is too old, press **Update the server**.
+If the page says that the server is too old, press **Update**, or **Update the server** in the desktop app.
 
 ## Sign out or remove
 

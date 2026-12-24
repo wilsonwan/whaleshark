@@ -20,6 +20,9 @@ private class FormPlace(
     private val fetch: () -> Boolean,
     private val change: (TargetDraft) -> Unit,
 ) : PlaceChoice {
+    override val machine
+        get() = offers.machine
+
     override val bases
         get() = offers.bases
 

@@ -5,15 +5,20 @@ import {
   maxReleaseListBytes,
   parseServerRelease,
   serverReleaseUrl,
+  type BundleArch,
   type ServerRelease,
 } from "../packages/server-release/src/release.ts";
 import {
+  cancelUpdateScript,
   cannotStart,
+  handOverScript,
+  hurryUpdateScript,
   lingerScript,
   prefix,
   probeScript,
   rollbackScript,
   scripts,
+  updateCodes,
 } from "../packages/server-release/src/setup.ts";
 
 export function readRelease(path: string) {
@@ -57,6 +62,27 @@ function template(script: string, run: string) {
   return `Script(${literal(text.slice(0, start))}, ${literal(text.slice(start + run.length))})`;
 }
 
+/** A run id that no hash or size in a script can hold by chance. */
+const placeholder = "fedcba987654";
+const handOverChoices = "by='person'\nnow='no'\nreplaces='none'\n";
+
+/** The hand-over script as the text around each run id, and the choices as one part between two. */
+function handOverTemplate(release: ServerRelease, arch: BundleArch) {
+  const text = input(handOverScript(release, arch, placeholder, { by: "person", now: false }));
+  const [before, after, ...more] = text.split(handOverChoices);
+  if (before === undefined || after === undefined || more.length > 0)
+    throw new Error("Missing hand-over choices");
+  const pieces = (part: string) => `listOf(${part.split(placeholder).map(literal).join(", ")})`;
+  return `HandOverScript(${pieces(before)}, ${pieces(after)})`;
+}
+
+function updateTemplate(script: (id: string) => string) {
+  const [before, after, ...more] = input(script(placeholder)).split(placeholder);
+  if (before === undefined || after === undefined || more.length > 0)
+    throw new Error("Expected one update id");
+  return `Script(${literal(before)}, ${literal(after)})`;
+}
+
 export function releaseSource(release: ServerRelease) {
   const run = "000000000000";
   const files = bundleArchs.map((arch) => {
@@ -66,7 +92,8 @@ export function releaseSource(release: ServerRelease) {
     return `${arch} = ReleaseFile(${literal(name)}, ${size}, ${literal(sha256)}, ${literal(url)},
         stage = ${template(commands.stage, run)},
         install = ${template(commands.install, run)},
-        installIfStopped = ${template(commands.installIfStopped, run)})`;
+        installIfStopped = ${template(commands.installIfStopped, run)},
+        handOver = ${handOverTemplate(release, arch)})`;
   });
   return `ServerRelease(${literal(release.version)},\n    ${files.join(",\n    ")})`;
 }
@@ -90,6 +117,11 @@ object CarriedServerRelease {
 }
 
 internal const val CANNOT_START = ${cannotStart}
+internal const val UPDATE_CHANGED = ${updateCodes.changed}
+internal const val UPDATE_NOT_TAKEN = ${updateCodes.notTaken}
+internal const val UPDATE_TOO_LATE = ${updateCodes.tooLate}
+internal val cancelUpdateInput = ${updateTemplate(cancelUpdateScript)}
+internal val hurryUpdateInput = ${updateTemplate(hurryUpdateScript)}
 ${constants.join("\n")}
 `,
   );

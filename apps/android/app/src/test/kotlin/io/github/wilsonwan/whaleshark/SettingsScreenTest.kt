@@ -641,7 +641,7 @@ class SettingsScreenTest : ShellFixture() {
         connected()
         openSettings("worktrees")
         settle()
-        text("Update the server on office").assertExists()
+        text("The server on office is too old to change these settings here.").assertExists()
     }
 
     @Test

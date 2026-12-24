@@ -22,58 +22,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
-import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
+import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.pageTitle
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
-private const val CONNECTED = "Connected"
-
-/** The state in the few words that fit under the name of a connection. */
-internal fun MachineState?.brief(): String =
-    when (this) {
-        null -> "Needs access to your local network"
-        MachineState.Idle -> "Not connected"
-        is MachineState.Connecting -> if (starting) "The server is starting…" else "Connecting…"
-        is MachineState.Connected ->
-            if (warnings().isEmpty()) CONNECTED else "Connected, but a host key changed"
-        is MachineState.Reconnecting,
-        is MachineState.Failed -> "Cannot be reached"
-        is MachineState.NeedsPerson ->
-            when (reason) {
-                is NeedsPersonReason.HostKeyUnknown -> "Has a host key to check"
-                is NeedsPersonReason.HostKeyChanged -> "The host key changed"
-                NeedsPersonReason.SignInNeeded -> "Asks you to sign in"
-                NeedsPersonReason.AuthRejected -> "Did not accept the sign-in"
-                NeedsPersonReason.KeyUnreadable -> "This phone's key cannot be read"
-            }
-        is MachineState.NotInstalled ->
-            if (reason == NotInstalledReason.Missing) "Whaleshark is not installed"
-            else "The server needs an update"
-        is MachineState.NotRunning -> "The server is not running"
-        is MachineState.Incompatible -> "Needs the same version as this app"
-    }
-
-internal class ConnectionActions(
-    val open: (connection: String) -> Unit,
-    val add: () -> Unit,
-    val fix: (connection: String, Trouble) -> Unit,
-)
-
 internal class SideMenuActions(
     val open: (page: String) -> Unit,
     val archives: () -> Unit,
-    val connections: ConnectionActions,
+    val connection: (id: String) -> Unit,
+    val add: () -> Unit,
 )
 
 @Composable
 internal fun ColumnScope.SideMenu(
     sources: List<HomeSource>,
     machines: List<Machine>,
-    dialogs: ServerDialogs,
     actions: SideMenuActions,
 ) {
     Text(
@@ -85,7 +51,13 @@ internal fun ColumnScope.SideMenu(
     )
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).testTag("side-menu")) {
         SectionHeading("Connections", side = 20.dp)
-        ConnectionRows(sources, machines, dialogs, actions.connections)
+        for (source in sources) ConnectionLink(
+            source,
+            machines.find { it.entry.id == source.id }?.updateStage() ?: UpdateStage.None,
+        ) {
+            actions.connection(source.id)
+        }
+        NavRow("Add a connection", "add", LineIcons.plus, onClick = actions.add)
         if (sources.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             SectionHeading("Manage", side = 20.dp)
@@ -117,42 +89,41 @@ internal fun ColumnScope.SideMenu(
     }
 }
 
-/** Every connection, and the way to add one. */
-@Composable
-internal fun ConnectionRows(
-    sources: List<HomeSource>,
-    machines: List<Machine>,
-    dialogs: ServerDialogs,
-    actions: ConnectionActions,
-) {
-    for (source in sources) ConnectionRow(
-        source,
-        machines.find { it.entry.id == source.id },
-        dialogs,
-        actions,
-    )
-    NavRow("Add a connection", "add", LineIcons.plus, onClick = actions.add)
-}
+/** The one line under the name of a connection, or null while there is nothing to say. */
+internal fun HomeSource.line(update: UpdateStage): String? =
+    when {
+        installs -> "Installing…"
+        update is UpdateStage.Older -> "Update available"
+        update is UpdateStage.Waiting -> "Updates when its work is done"
+        update is UpdateStage.Updating -> "Updating…"
+        update is UpdateStage.Failed -> "Update did not work"
+        else -> state.brief().takeIf { it != CONNECTED }
+    }
 
+/** Whether nothing goes on with a connection until the person does something. */
+internal fun HomeSource.waitsForPerson(update: UpdateStage) =
+    !installs &&
+        update !is UpdateStage.Waiting &&
+        update !is UpdateStage.Updating &&
+        (state == null ||
+            state is MachineState.NeedsPerson ||
+            state is MachineState.NotInstalled ||
+            state is MachineState.Incompatible)
+
+/** Leads to the page of a connection, where everything that can be done with it is. */
 @Composable
-private fun ConnectionRow(
-    source: HomeSource,
-    machine: Machine?,
-    dialogs: ServerDialogs,
-    actions: ConnectionActions,
-) {
+private fun ConnectionLink(source: HomeSource, update: UpdateStage, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val tokens = LocalWhalesharkColors.current
-    val trouble = source.trouble
-    val words = if (machine?.installs() == true) "Installing Whaleshark" else source.state.brief()
-    val quiet = words == CONNECTED
+    val line = source.line(update)
+    val connected = source.state is MachineState.Connected
     Row(
         Modifier.fillMaxWidth()
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(rowCorner))
-            .clickable(role = Role.Button) { actions.open(source.id) }
+            .clickable(role = Role.Button, onClick = open)
             .testTag("open-${source.id}")
-            .then(if (quiet) Modifier.semantics { stateDescription = CONNECTED } else Modifier)
+            .then(if (connected) Modifier.semantics { stateDescription = CONNECTED } else Modifier)
             .heightIn(min = 56.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         Arrangement.spacedBy(16.dp),
@@ -172,27 +143,18 @@ private fun ConnectionRow(
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyLarge,
             )
-            if (!quiet)
+            if (line != null)
                 Text(
-                    words,
+                    line,
                     color =
-                        if (trouble != null || source.connected != null)
-                            tokens[ColorTokens.statusApprBadgeFg]
+                        if (source.waitsForPerson(update)) tokens[ColorTokens.statusApprBadgeFg]
                         else colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-            InStepProblem(source.id)
-            if (machine?.server != null) ServerRow(machine, source.state, machine.server, dialogs)
         }
-        if (quiet) Box(Modifier.size(8.dp).background(tokens[ColorTokens.statusDone], CircleShape))
-        if (trouble != null && !source.state.needsServerCard())
-            Action(
-                trouble.action,
-                "fix-${source.id}",
-                enabled = source.state !is MachineState.Connecting,
-                look = Look.TONAL,
-            ) {
-                actions.fix(source.id, trouble)
-            }
+        if (connected)
+            Box(Modifier.size(8.dp).background(tokens[ColorTokens.statusDone], CircleShape))
     }
 }

@@ -140,7 +140,7 @@ class SessionCommitTest : ShellFixture() {
         tag("git-message").assert(hasText("Break it"))
         fake.failNext("git.stage", "unknown_method", "Unknown method")
         press("git-next")
-        tag("git-problem").assertTextContains("Update the server", substring = true)
+        tag("git-problem").assertTextContains("The server is too old", substring = true)
     }
 
     @Test

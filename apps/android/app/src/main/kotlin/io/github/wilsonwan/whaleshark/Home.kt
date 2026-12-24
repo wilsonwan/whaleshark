@@ -81,6 +81,7 @@ internal class HomeActions(
     val open: (connection: String, session: String) -> Unit,
     val filter: (HomeFilter) -> Unit,
     val addProject: (String) -> Unit,
+    val openConnection: (String) -> Unit,
     val start: Starter?,
     val newSession: (() -> Unit)? = null,
     val refresh: Refresh? = null,
@@ -425,11 +426,18 @@ private fun HomeEmpty(
             known.isEmpty() ->
                 if (sources.none { it.trouble != null || it.state is MachineState.NotInstalled })
                     Quiet(LineIcons.refreshCw, "Connecting…")
-                else
+                else {
                     Quiet(
                         LineIcons.messagesSquare,
                         "Sessions appear here when a connection works.",
                     )
+                    val first = sources.first {
+                        it.trouble != null || it.state is MachineState.NotInstalled
+                    }
+                    Action("Open ${first.name}", "home-connection", look = Look.FILLED) {
+                        actions.openConnection(first.id)
+                    }
+                }
             withoutProjects -> {
                 val source = known.first()
                 Quiet(

@@ -13,6 +13,9 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 
+/** How a computer without what it needs answers a hand-over. */
+private const val NOT_TAKEN = 22
+
 private class PanelChannel(private val requests: ConcurrentLinkedQueue<Request>) : SshCommand {
     override val stdout = Channel<ByteArray>(Channel.UNLIMITED)
     override val stderr = Channel<ByteArray>(Channel.UNLIMITED)
@@ -106,6 +109,10 @@ internal class PanelPeer(private val features: List<String> = emptyList()) : Ssh
                                 if (installs) installed = "2.0.0"
                                 "STEP install\n"
                             }
+                            "handOver" -> {
+                                changes.add(operation)
+                                ""
+                            }
                             else ->
                                 replies.poll()
                                     ?: """os=Linux
@@ -125,7 +132,13 @@ versions=0.9.0
 """
                         }
                     stdout.trySend("WHALESHARK-SETUP\n$text".encodeToByteArray())
-                    finish(if (operation == "install" && !installs) 255 else 0)
+                    finish(
+                        when (operation) {
+                            "handOver" -> NOT_TAKEN
+                            "install" -> if (installs) 0 else 255
+                            else -> 0
+                        }
+                    )
                 }
             }
         }
@@ -281,44 +294,24 @@ class MachineServerPanelTest : ShellFixture() {
     }
 
     @Test
-    fun anUpdateThatWorkedLeavesNothingToDismiss() {
-        peer.installs = true
-        start(attach = true)
-        send(ServerCommand.NOW)
-        assertTrue(finished(Operation.UPDATE) is Outcome.Installed)
-        assertNull(panel.current().progress.action)
-    }
-
-    @Test
-    fun updateAnywayConfirmsTheDisplayedOldServerOffer() {
+    fun aServerOutOfReachIsUpdatedFromHereOnceThePersonSaysSo() {
         peer.old = true
         start(attach = true)
         assertNotNull(panel.current().offer?.confirmation)
-        send(ServerCommand.ANYWAY)
-        finished(Operation.UPDATE)
-        assertEquals(
-            panel.current().failure?.message,
-            listOf("stage", "install"),
-            peer.changes.toList(),
-        )
+        awaitState { panel.updates.stage.value == UpdateStage.Older(asks = true) }
+        compose.runOnUiThread { panel.updates.update(now = true) }
+        awaitState { panel.updates.stage.value is UpdateStage.Failed }
+        assertEquals(listOf("handOver", "stage", "install"), peer.changes.toList())
     }
 
     @Test
-    fun waitingOnlyStagesAndAnOldCancelCannotStopANewWait() {
-        start()
-        send(ServerCommand.WAIT)
-        awaitState { setup.progress.value.waiting || panel.current().failure != null }
-        assertTrue(panel.current().failure?.message, setup.progress.value.canCancel)
-        val first = panel.current()
-        send(ServerCommand.CANCEL, first)
-        assertEquals(Outcome.Cancelled, finished(Operation.UPDATE))
-        assertNull(panel.current().progress.action)
-        send(ServerCommand.WAIT)
-        awaitState { setup.progress.value.waiting }
-        compose.runOnUiThread { panel.sendIfCurrent(ServerCommand.CANCEL, first) }
-        assertTrue(setup.progress.value.waiting)
-        assertNotNull(panel.current().refreshFailure)
-        assertEquals(listOf("stage", "stage"), peer.changes.toList())
+    fun aComputerThatCannotUpdateAloneIsUpdatedFromHere() {
+        peer.installs = true
+        start(attach = true)
+        awaitState { panel.updates.stage.value == UpdateStage.Older(asks = false) }
+        compose.runOnUiThread { panel.updates.update() }
+        awaitState { panel.updates.stage.value == UpdateStage.None }
+        assertEquals(listOf("handOver", "stage", "install"), peer.changes.toList())
     }
 
     @Test
@@ -346,7 +339,7 @@ class MachineServerPanelTest : ShellFixture() {
         awaitState { machine.currentAttach != null && machine.currentAttach !== second.attempt }
         assertNull(panel.current().offer?.plan)
         send(ServerCommand.ROLLBACK, second)
-        assertNotNull(panel.current().refreshFailure)
+        awaitState { panel.current().refreshFailure != null }
         val fresh = review()
         peer.replies.add(plan)
         peer.replies.add(

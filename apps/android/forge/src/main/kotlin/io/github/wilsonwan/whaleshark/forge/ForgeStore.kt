@@ -56,6 +56,8 @@ data class Browser(
     val related: ForgePage? = null,
     val stale: Boolean = false,
     val notice: String? = null,
+    /** Whether the server is too old for what [notice] tells about. */
+    val tooOld: Boolean = false,
     val visit: Long = 0,
     val pullDirectorySeq: Long = 0,
     val leaving: Boolean = false,
@@ -415,7 +417,7 @@ class ForgeStore(
                 else -> null
             }
         if (warning != null) {
-            view = view.copy(notice = warning)
+            view = view.copy(notice = warning, tooOld = false)
             return
         }
         val line =
@@ -513,7 +515,14 @@ class ForgeStore(
             return
         }
         val form = work.drafts.value[key] ?: work.save(draft)
-        view = view.copy(form = form, full = form == null, notice = null, visit = view.visit + 1)
+        view =
+            view.copy(
+                form = form,
+                full = form == null,
+                notice = null,
+                tooOld = false,
+                visit = view.visit + 1,
+            )
         if (
             form != null &&
                 action in
@@ -607,7 +616,11 @@ class ForgeStore(
         val check = foreground ?: return
         val captured = connection ?: return
         if (!check()) {
-            view = view.copy(notice = "Unlock the phone and return to the forge. Nothing was sent.")
+            view =
+                view.copy(
+                    notice = "Unlock the phone and return to the forge. Nothing was sent.",
+                    tooOld = false,
+                )
             return
         }
         if (work.pending.value.any { it.conflicts(form.place) } || view.question != null) return
@@ -630,7 +643,8 @@ class ForgeStore(
         if (view.question !== request) return
         view = view.copy(question = null)
         if (eligible(request)) dispatch(request)
-        else view = view.copy(notice = "The confirmation expired. Nothing was sent.")
+        else
+            view = view.copy(notice = "The confirmation expired. Nothing was sent.", tooOld = false)
     }
 
     internal fun eligible(request: Submission, shown: Browser = view): Boolean {
@@ -658,7 +672,7 @@ class ForgeStore(
         val gesture = form.key to call.params
         if (gesture in work.recent) return
         work.start(form.place)
-        view = view.copy(notice = null)
+        view = view.copy(notice = null, tooOld = false)
         owner.launch {
             try {
                 val result =
@@ -836,11 +850,10 @@ class ForgeStore(
                                 append(
                                     " The change may have happened. Load again before trying again."
                                 )
-                            if (failure.code == "unknown_method") append(" Update the server.")
                         }
                 else -> "Change saved."
             }
-        view = view.copy(notice = message)
+        view = view.copy(notice = message, tooOld = failure?.code == "unknown_method")
         if (!same && !(stillEditing && (conflict || failure?.code == "forge_signed_out"))) return
         if (same) view = view.copy(visit = view.visit + 1)
         val createdItem = (change as? CreatedIssue)?.issue?.key ?: created?.toString()

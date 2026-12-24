@@ -570,7 +570,7 @@ class ShellTest : ShellFixture() {
         val gate = CompletableDeferred<Unit>()
         app.handshake = gate
         openSavedMachine()
-        tap("side-sheet-open")
+        openSettings("connections")
         compose.waitUntil(10000) {
             compose.onAllNodesWithText("Connecting…").fetchSemanticsNodes().isNotEmpty()
         }
@@ -580,11 +580,32 @@ class ShellTest : ShellFixture() {
         compose.onNodeWithText("Has a host key to check").assertExists()
     }
 
+    @Test
+    fun aComputerThatWaitsForThePersonIsTwoPressesFromTheSessionsList() = runTest {
+        val fake = FakeMachine(backgroundScope, emptyList())
+        supply(fake)
+        openSavedMachine()
+        compose.runOnIdle { app.start.finish() }
+        val signIn = MachineState.NeedsPerson(NeedsPersonReason.SignInNeeded)
+        fake.disconnect(signIn)
+        tag("home-connection").performScrollTo().performClick()
+        tag("connect").assertIsDisplayed().assertTextEquals("Sign in")
+        fake.disconnect(MachineState.Reconnecting(0, "offline"))
+        tag("connect").assertIsDisplayed().assertTextEquals("Try again")
+        fake.disconnect(MachineState.Idle)
+        tag("connect").assertIsDisplayed().assertTextEquals("Connect")
+        tap("back")
+        fake.disconnect(signIn)
+        tap("side-sheet-open")
+        tag("open-m").assert(hasText("Needs you to sign in"))
+        tag("fix-m").assertDoesNotExist()
+    }
+
     private fun TestScope.menuOfAnIdleMachine(): FakeMachine {
         val fake = FakeMachine(backgroundScope, emptyList())
         supply(fake)
         openSavedMachine()
-        tap("side-sheet-open")
+        openSettings("connections")
         tag("fix-m").assertIsEnabled().assertTextEquals("Connect")
         return fake
     }
@@ -621,7 +642,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun settingsAsksAboutAKeyTrustedAfterOpening() {
         val entry = openSavedMachine()
-        tap("side-sheet-open")
+        openSettings("connections")
         awaitTag("fix-m")
         val gate = CompletableDeferred<Unit>()
         app.handshake = gate
@@ -793,7 +814,7 @@ class ShellTest : ShellFixture() {
             shell.machines.value!!.single().connection!!.state.value is MachineState.NeedsPerson
         }
         awaitTag("home")
-        tap("side-sheet-open")
+        openSettings("connections")
         val entry = shell.machines.value!!.single().entry
         assertTrue(runBlocking { shell.pins(entry) }.isEmpty())
         tap("fix-${entry.id}")
@@ -996,7 +1017,7 @@ class ShellTest : ShellFixture() {
         runBlocking { current.load() }
         awaitTag("search")
         tap("side-sheet-open")
-        awaitTag("fix-a")
+        awaitTag("open-a")
         assertTrue(
             tag("open-a").getUnclippedBoundsInRoot().top <
                 tag("open-b").getUnclippedBoundsInRoot().top

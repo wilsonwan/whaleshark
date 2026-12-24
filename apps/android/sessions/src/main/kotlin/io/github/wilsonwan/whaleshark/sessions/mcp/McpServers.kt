@@ -38,7 +38,7 @@ private val reconnectTime = 60.seconds
 private val listTime = 3.seconds
 private val scanTime = 135.seconds
 
-const val TOO_OLD_FOR_MCP = "Update the server on this computer to do this."
+const val TOO_OLD_FOR_MCP = "The server on this computer is too old to do this."
 
 /** The machine's MCP servers, or null while they are not known and for an older server. */
 fun DirectorySnapshot.mcp() = entities[EntityKey("mcp", "machine")]?.data as? EntityData.Mcp

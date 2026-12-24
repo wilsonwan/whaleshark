@@ -184,7 +184,7 @@ class ConnectionIdentityTest : ShellFixture() {
         openConnection()
         tap("identify")
         compose
-            .onNodeWithText("Update the server on office to change its name and icon.")
+            .onNodeWithText("The server on office is too old to change its name and icon.")
             .assertExists()
         tag("identity-save").assertDoesNotExist()
     }

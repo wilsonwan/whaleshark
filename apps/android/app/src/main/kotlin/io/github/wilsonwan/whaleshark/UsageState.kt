@@ -112,7 +112,7 @@ internal sealed interface UsageAnswer {
     }
 }
 
-private class UsageFailure(val connection: Connected, val message: String)
+private class UsageFailure(val connection: Connected, val message: String, val old: Boolean)
 
 /** The last answer of one connection to the question on the page, and how it stands. */
 internal class UsageShown(
@@ -121,6 +121,7 @@ internal class UsageShown(
     val answer: UsageAnswer?,
     val failure: String?,
     val scanning: Boolean,
+    val old: Boolean = false,
 ) {
     /** Whether the answer came over the connection there is now. */
     val current
@@ -185,12 +186,14 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         sources.chosen().map { source ->
             val question = UsageQuestion(source.sessions, range)
             val connection = source.connection
+            val failure = failures[question]?.takeIf { it.connection === connection }
             UsageShown(
                 source,
                 connection,
                 answers[question],
-                failures[question]?.takeIf { it.connection === connection }?.message,
+                failure?.message,
                 reads[source.sessions]?.takeIf { it.question == question }?.scanning == true,
+                old = failure?.old == true,
             )
         }
 
@@ -269,7 +272,12 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         val question = read.question
         when (result) {
             is SessionResult.Failure ->
-                failures[question] = UsageFailure(read.connection, result.reportMessage())
+                failures[question] =
+                    UsageFailure(
+                        read.connection,
+                        result.reportMessage(),
+                        old = result.code == "unknown_method",
+                    )
             is SessionResult.Success -> {
                 failures.remove(question)
                 answers[question] = result.value

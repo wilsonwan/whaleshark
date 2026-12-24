@@ -127,6 +127,7 @@ private fun Problem(machine: MachineSessions, work: GitWork) {
         color = MaterialTheme.colorScheme.error,
         inlineContent = marks,
     )
+    if (problem.oldServer) UpdateHere(machine)
     if (problem.signIn) GitHubSignInButton(machine.gitHub, "git-sign-in", Modifier.fillMaxWidth())
 }
 

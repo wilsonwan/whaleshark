@@ -180,6 +180,8 @@ private fun SigningIn(
                     McpSignInStep.Finishing -> Text("Finishing the sign-in…")
                     is McpSignInStep.Ended -> Text(step.problem.words(server.name, host, computer))
                 }
+                if ((step as? McpSignInStep.Ended)?.problem == McpSignInProblem.TOO_OLD)
+                    UpdateHere(sessions)
                 if ((step as? McpSignInStep.Ended)?.problem == McpSignInProblem.NOT_FOUND) {
                     Action("Use it without a sign-in", "mcp-use-open", Modifier.fillMaxWidth()) {
                         sessions.mcp.enter(server, McpAccess.OPEN)
@@ -253,7 +255,7 @@ private fun McpSignInProblem.words(name: String, host: String, computer: String)
             "The answer did not say which sign-in page it came from, so it was not used. Sign in again."
         McpSignInProblem.TOO_MANY ->
             "Four sign-ins are open on $computer already. Finish one of them first."
-        McpSignInProblem.TOO_OLD -> "Update the server on $computer to sign in from this phone."
+        McpSignInProblem.TOO_OLD -> "The server on $computer is too old to sign in from this phone."
         McpSignInProblem.GONE -> "$name is no longer on $computer."
         McpSignInProblem.FAILED -> "The sign-in did not work. Try again."
     }

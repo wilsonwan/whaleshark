@@ -293,7 +293,7 @@ class HubPageTest : ShellFixture() {
     fun anOldServerIsNotOffered() = runTest {
         open(features = emptyArray())
         openSettings("hub")
-        tag("hub-choose-m").assertIsNotEnabled().assertTextContains("Update its server first")
+        tag("hub-choose-m").assertIsNotEnabled().assertTextContains("Its server is too old")
     }
 
     @Test
@@ -354,7 +354,7 @@ class HubPageTest : ShellFixture() {
                 KILN to "Last heard 5 ago",
                 LAMP to "Joined",
                 DESK to "Joins when it is connected",
-                OLD to "Update its server to join",
+                OLD to "Its server is too old to join",
             ),
             texts(HubPicture(mapOf(OFFICE to office), old = setOf(OLD))),
         )

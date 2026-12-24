@@ -100,7 +100,7 @@ class PullWatchScreenTest : ShellFixture() {
         more("s1")
         settle()
         tag("menu-watch").assertIsOn().assertIsNotEnabled()
-        compose.onNodeWithText("Old server. Update the server.").assertExists()
+        compose.onNodeWithText("Old server.").assertExists()
         tap("cancel-row")
         val held = fake.hold(get)
         more("s1")

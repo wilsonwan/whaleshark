@@ -12,6 +12,16 @@ internal constructor(
     internal val run: String,
 )
 
+internal enum class UpdateAnswer {
+    DONE,
+    /** Another update is there than the one the app knows. */
+    CHANGED,
+    /** The computer cannot take the update over, so the app has to stay. */
+    NOT_TAKEN,
+    /** The install has begun. */
+    TOO_LATE,
+}
+
 internal const val NO_RELEASE = "This build of the app carries no server release."
 const val TOO_OLD = "This build is too old to install a server. Update Whaleshark first."
 private val random = SecureRandom.getInstanceStrong()
@@ -131,6 +141,40 @@ internal constructor(
             progress,
             Output::rollback,
         )
+
+    /**
+     * Leaves the update to the computer. [replaces] is the id of the update it takes the place of.
+     */
+    internal suspend fun handOver(
+        cpu: Cpu,
+        byPerson: Boolean,
+        now: Boolean,
+        replaces: String?,
+        checkLaunch: () -> Unit,
+    ): RunResult<UpdateAnswer> {
+        val release = release ?: return RunResult.Failure(Step.HAND_OVER, NO_RELEASE)
+        val run = ByteArray(6).also(random::nextBytes).toHexString()
+        val input = release[cpu].handOver.input(run, byPerson, now, replaces)
+        return answer(Operation.HAND_OVER, input, checkLaunch)
+    }
+
+    internal suspend fun cancelUpdate(id: String, checkLaunch: () -> Unit) =
+        answer(Operation.CANCEL_UPDATE, cancelUpdateInput.input(id), checkLaunch)
+
+    /** Lets the update go on without waiting until nothing runs there. */
+    internal suspend fun hurryUpdate(id: String, checkLaunch: () -> Unit) =
+        answer(Operation.HURRY_UPDATE, hurryUpdateInput.input(id), checkLaunch)
+
+    private suspend fun answer(operation: Operation, input: ByteArray, checkLaunch: () -> Unit) =
+        channel.execute(operation, input, checkLaunch, progress) { output, code ->
+            when (code) {
+                0 -> RunResult.Success(UpdateAnswer.DONE)
+                UPDATE_CHANGED -> RunResult.Success(UpdateAnswer.CHANGED)
+                UPDATE_NOT_TAKEN -> RunResult.Success(UpdateAnswer.NOT_TAKEN)
+                UPDATE_TOO_LATE -> RunResult.Success(UpdateAnswer.TOO_LATE)
+                else -> output.failure(code, "The computer did not take the update.")
+            }
+        }
 
     suspend fun enableLinger(checkLaunch: () -> Unit): RunResult<Unit> =
         channel.execute(Operation.LINGER, lingerInput.encodeToByteArray(), checkLaunch, progress) {

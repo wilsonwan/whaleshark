@@ -1911,8 +1911,7 @@ class ForgeStoreTest {
             else {
                 assertTrue(view.notice!!.contains("Check?"))
                 assertTrue(view.notice!!.contains("…"))
-                if (mode == "unknown_method")
-                    assertTrue(view.notice!!.contains("Update the server"))
+                assertEquals(mode == "unknown_method", view.tooOld)
             }
             hold?.complete(Unit)
             if (fake.state.value !is Connected) fake.connect()
@@ -3414,7 +3413,7 @@ class ForgeStoreTest {
             fake.failNext("forge.review", "unknown_method", "Missing")
             store.submit(draft)
             flush()
-            assertTrue(view.notice!!.contains("Update the server"))
+            assertTrue(view.tooOld)
             time.testScheduler.advanceTimeBy(401)
             val gate = fake.hold("forge.review")
             store.submit(draft)

@@ -1,0 +1,262 @@
+package io.github.wilsonwan.whaleshark.setup
+
+import io.github.wilsonwan.whaleshark.connection.ConnectionEndedException
+import io.github.wilsonwan.whaleshark.connection.MachineConnection
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.connection.VerifiedAttach
+import io.github.wilsonwan.whaleshark.protocol.CallException
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+private val soon = 3.seconds
+private val away = 10.seconds
+private val later = 60.seconds
+private val afterWork = 65.seconds
+
+/**
+ * Where the update of the server of one computer stands, for the row and the pages that need it.
+ */
+sealed interface UpdateStage {
+    /** The server is as new as this app, or not known to be older. */
+    data object None : UpdateStage
+
+    /** With [asks], nobody can tell whether something runs there, so the person has to say. */
+    data class Older(val asks: Boolean) : UpdateStage
+
+    /** Goes on when the work there is done. With [keepOpen], only while the app is open. */
+    data class Waiting(val busy: Boolean, val keepOpen: Boolean) : UpdateStage
+
+    data class Updating(val keepOpen: Boolean) : UpdateStage
+
+    data class Failed(val problem: String, val asks: Boolean) : UpdateStage
+}
+
+/** Updates the server of one computer with one press, or by itself when that computer allows it. */
+class ServerUpdate(
+    private val machine: MachineConnection,
+    private val setup: MachineSetup,
+    owner: CoroutineScope,
+) {
+    private val carried = setup.carriedVersion
+    private val failure = MutableStateFlow<Outcome.Failure?>(null)
+    private val pressed = MutableStateFlow(false)
+    /** The attempts whose server was looked at, and on which an update was begun by itself. */
+    private var looked: VerifiedAttach? = null
+    private var begun: VerifiedAttach? = null
+
+    val stage =
+        combine(
+                machine.attaches,
+                setup.setupState,
+                setup.progress,
+                machine.directory.activity.map { it.current && it.busy },
+                combine(failure, pressed, ::Pair),
+            ) { attempt, state, progress, busy, (failure, pressed) ->
+                stage(attempt?.state, state as? SetupState.Ready, progress, busy, failure, pressed)
+            }
+            .stateIn(owner, SharingStarted.Eagerly, UpdateStage.None)
+
+    private val signals =
+        combine(
+            machine.attaches,
+            machine.appVisibility,
+            setup.setupState,
+            machine.directory.snapshot,
+            machine.directory.activity,
+        ) { _, _, _, _, _ ->
+            signs()
+        }
+
+    private val following: Job = owner.launch { follow() }
+
+    fun close() = following.cancel()
+
+    private fun stage(
+        state: MachineState?,
+        ready: SetupState.Ready?,
+        progress: Progress,
+        busy: Boolean,
+        failure: Outcome.Failure?,
+        pressed: Boolean,
+    ): UpdateStage {
+        val carried = carried ?: return UpdateStage.None
+        val older = state.running()?.let { it < carried } == true || state.tooOld()
+        val gone = state !is MachineState.Connected && !state.tooOld()
+        val update = ready?.facts?.update
+        val result = ready?.facts?.result
+        val asks = state.tooOld()
+        val failed =
+            failure
+                ?: (progress.result as? Outcome.Failure)?.takeIf {
+                    progress.action == Action.UPDATE
+                }
+        return when {
+            progress.action == Action.UPDATE && progress.result == null ->
+                if (progress.waiting) UpdateStage.Waiting(busy, keepOpen = true)
+                else UpdateStage.Updating(keepOpen = true)
+            state is MachineState.Connected && !older -> UpdateStage.None
+            update != null ->
+                if (
+                    update.state == RunningUpdate.State.WAIT ||
+                        busy && update.state == RunningUpdate.State.DOWNLOAD
+                )
+                    if (gone) UpdateStage.Updating(false) else UpdateStage.Waiting(busy, false)
+                else UpdateStage.Updating(keepOpen = false)
+            !older -> UpdateStage.None
+            pressed -> UpdateStage.Updating(keepOpen = false)
+            failed != null -> UpdateStage.Failed(failed.message, asks)
+            result?.outcome == UpdateResult.Outcome.FAILED &&
+                result.version.compareTo(carried) == 0 -> UpdateStage.Failed(result.problem, asks)
+            else -> UpdateStage.Older(asks)
+        }
+    }
+
+    /** The one press. [now] does not wait until nothing runs there. */
+    suspend fun update(now: Boolean = false) {
+        if (pressed.value) return
+        pressed.value = true
+        failure.value = null
+        try {
+            val result = setup.handOver(person = true, now = now)
+            report(if (result == Outcome.NotTaken) stay(now) else result)
+        } finally {
+            pressed.value = false
+        }
+    }
+
+    /** Does the update from here, for a computer that cannot do it alone. */
+    private suspend fun stay(now: Boolean): Outcome {
+        val offer = setup.setupState.value as? SetupState.Ready ?: return Outcome.NotTaken
+        if (offer.needsConfirmation)
+            return if (now) setup.update(now = true, confirmedAnyway = true, offer = offer)
+            else Outcome.Failure(checkNotNull(offer.confirmation))
+        return setup.update(now = offer.idle == Idle.IDLE, offer = offer)
+    }
+
+    suspend fun updateNow() {
+        report(if (staying()) setup.update(now = true) else setup.hurryHanded())
+    }
+
+    suspend fun cancel() {
+        report(if (staying()) setup.cancelUpdate() else setup.cancelHanded())
+    }
+
+    /** Whether something runs there that an update stops, or null when nobody can tell. */
+    suspend fun busy(): Boolean? {
+        val activity = machine.directory.activity.value
+        if (!activity.current) return null
+        if (activity.busy) return true
+        return try {
+            machine
+                .call("server.activity", JsonObject(emptyMap()))["busy"]
+                ?.jsonPrimitive
+                ?.booleanOrNull
+        } catch (_: CallException) {
+            null
+        } catch (_: NotConnectedException) {
+            null
+        } catch (_: ConnectionEndedException) {
+            null
+        }
+    }
+
+    private fun staying() =
+        setup.progress.value.let { it.action == Action.UPDATE && it.result == null }
+
+    private fun report(result: Outcome) {
+        failure.value = result as? Outcome.Failure
+    }
+
+    private data class Signs(
+        val attempt: VerifiedAttach?,
+        val visible: Boolean,
+        val update: RunningUpdate?,
+        val allowed: Boolean,
+        val busy: Boolean,
+    )
+
+    private fun signs() =
+        Signs(
+            machine.currentAttach,
+            machine.appVisibility.value.visible,
+            update(),
+            machine.directory.snapshot.value.entities.values.any {
+                (it.data as? EntityData.Settings)?.updateByItself == true
+            },
+            machine.directory.activity.value.let { it.current && it.busy },
+        )
+
+    private fun update() = (setup.setupState.value as? SetupState.Ready)?.facts?.update
+
+    private suspend fun follow() {
+        while (true) {
+            val seen = signs()
+            val pause = step(seen)
+            if (pause == null) signals.first { it != seen }
+            else if (withTimeoutOrNull(pause) { signals.first { it != seen } } == null) setup.look()
+        }
+    }
+
+    /** Does what is due now, and returns when to look again when nothing changes before. */
+    private suspend fun step(seen: Signs): Duration? {
+        val carried = carried ?: return null
+        if (!seen.visible) return null
+        val attempt =
+            seen.attempt ?: return null.also { if (seen.update != null) machine.expectStart() }
+        val running = attempt.state.running()
+        if (attempt.state !is MachineState.Connected || running == null) {
+            if (seen.update == null) return null
+            if (!attempt.state.tooOld()) machine.expectStart()
+            return away
+        }
+        if (running >= carried) {
+            failure.value = null
+            return soon.takeIf { seen.update != null }
+        }
+        if (looked !== attempt) {
+            for (again in 1..3) {
+                if (setup.look() is Outcome.Checked) break
+                delay(soon)
+            }
+            looked = attempt
+        }
+        val update = update()
+        val mayBegin = seen.allowed && begun !== attempt && sameChannel(running, carried)
+        if (update != null && !(mayBegin && update.mayGiveWayTo(carried)))
+            return when {
+                update.state != RunningUpdate.State.WAIT -> soon
+                seen.busy -> later
+                else -> afterWork
+            }
+        if (mayBegin) {
+            begun = attempt
+            setup.handOver(person = false, now = false)
+        }
+        return null
+    }
+}
+
+/** An update that began by itself and still waits need not come before a later one. */
+private fun RunningUpdate.mayGiveWayTo(carried: ServerVersion) =
+    !byPerson && state == RunningUpdate.State.WAIT && version < carried
+
+private fun ServerVersion.nightly() = "-nightly." in text
+
+internal fun sameChannel(one: ServerVersion, other: ServerVersion) =
+    one.nightly() == other.nightly()

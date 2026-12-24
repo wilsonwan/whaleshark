@@ -108,7 +108,7 @@ internal fun McpFormPage(
                 if (!connected) MessageLine("Not connected to ${sessions.name}.")
                 else
                     (hubBook?.changes?.problem(HubMcpBook.ADD) ?: book.problem(McpBook.FORM))?.let {
-                        MessageLine(it)
+                        McpProblem(it, sessions)
                     }
                 Action(
                     when {

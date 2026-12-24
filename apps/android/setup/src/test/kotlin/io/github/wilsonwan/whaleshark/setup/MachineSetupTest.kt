@@ -51,7 +51,34 @@ internal class Scripts {
     @Volatile var failure: Pair<String, Int>? = null
     @Volatile var before: (String, RemoteCommand) -> Unit = { _, _ -> }
     @Volatile var cpu = Cpu.X64
+    /** The state of an update right after the computer took it. */
+    @Volatile var taken = "wait"
     private var run = ""
+
+    fun told(update: String? = null, result: String? = null) {
+        probe =
+            probe
+                .replace(Regex("\\nupdate=.*"), "\nupdate=${update ?: "none"}")
+                .replace(Regex("\\nresult=.*"), "\nresult=${result ?: "none"}")
+    }
+
+    fun state(name: String) {
+        probe = probe.replace(Regex("(\\nupdate=\\S+ \\S+) \\S+"), "$1 $name")
+    }
+
+    /** The id and what was chosen, when [bytes] are the script that leaves an update there. */
+    private fun handOver(bytes: ByteArray): Pair<String, String>? {
+        val (run, by, now, replaces) =
+            listOf("run", "by", "now", "replaces").map { name ->
+                Regex("\n$name='([a-z0-9]+)'\n").find(bytes.decodeToString())?.groupValues?.get(1)
+                    ?: return null
+            }
+        val expected =
+            fixtureRelease[cpu]
+                .handOver
+                .input(run, by == "person", now == "yes", replaces.takeIf { it != "none" })
+        return if (bytes.contentEquals(expected)) run to "handOver $by $now $replaces" else null
+    }
 
     fun respond(remote: RemoteCommand): Int {
         val bytes = remote.stdin.readNBytes(16385)
@@ -59,8 +86,13 @@ internal class Scripts {
         val file = fixtureRelease[cpu]
         val id =
             Regex("""\nrun='([a-f0-9]{12})'\n""").find(bytes.decodeToString())?.groupValues?.get(1)
+        val handed = handOver(bytes)
+        val there = Regex("\nupdate=([a-f0-9]{12})").find(probe)?.groupValues?.get(1)
         val command =
             when {
+                handed != null -> handed.second
+                there != null && bytes.contentEquals(cancelUpdateInput.input(there)) -> "cancel"
+                there != null && bytes.contentEquals(hurryUpdateInput.input(there)) -> "hurry"
                 bytes.contentEquals(probeInput.encodeToByteArray()) -> "probe"
                 bytes.contentEquals(previewInput.encodeToByteArray()) -> "preview"
                 bytes.contentEquals(rollbackInput.encodeToByteArray()) -> "rollback"
@@ -72,7 +104,11 @@ internal class Scripts {
             }
         calls.add(command)
         before(command, remote)
-        val code = failure?.takeIf { it.first == command }?.second ?: 0
+        val code = failure?.takeIf { it.first == command.substringBefore(' ') }?.second ?: 0
+        if (code == 0 && handed != null)
+            told("${handed.first} ${command.split(' ')[1]} $taken ${fixtureRelease.version}")
+        if (code == 0 && command == "cancel") told(result = "cancelled ${fixtureRelease.version} ")
+        if (code == 0 && command == "hurry") state("install")
         val output =
             when (command) {
                 "probe" -> probe

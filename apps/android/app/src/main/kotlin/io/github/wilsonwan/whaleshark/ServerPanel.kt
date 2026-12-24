@@ -15,9 +15,6 @@ internal enum class ServerCommand {
     OPEN,
     CHECK,
     INSTALL,
-    NOW,
-    ANYWAY,
-    WAIT,
     CANCEL,
     PREVIEW,
     ROLLBACK,
@@ -31,8 +28,6 @@ internal data class ServerOffer(
     val idle: Idle,
     val confirmation: String?,
     val install: Boolean,
-    val update: Boolean,
-    val canWait: Boolean,
     val canRollback: Boolean,
     val plan: Preview?,
     val source: SetupState.Ready?,
@@ -76,14 +71,8 @@ internal data class ServerView(
     val busy = running || checking
     val installing = running && progress.action == Operation.INSTALL
     val installFailed = failure != null && progress.action == Operation.INSTALL
-    val updateWaits = progress.canCancel && progress.action == Operation.UPDATE
-    val signIn =
-        progress.action == Operation.UPDATE && failure?.reason == NeedsPersonReason.SignInNeeded
     val asksSignIn =
-        !signIn &&
-            listOfNotNull(failure, refreshFailure).any {
-                it.reason == NeedsPersonReason.SignInNeeded
-            }
+        listOfNotNull(failure, refreshFailure).any { it.reason == NeedsPersonReason.SignInNeeded }
 
     fun sameOffer(other: ServerView) =
         offer != null &&
@@ -96,6 +85,9 @@ internal data class ServerView(
 }
 
 internal interface ServerPanel {
+    val updates: ServerUpdates
+        get() = NoServerUpdates
+
     @Composable fun view(): ServerView
 
     fun current(): ServerView
@@ -112,6 +104,8 @@ internal class MachineServerPanel(
     private val added: AddedConnections = AddedConnections(),
 ) : ServerPanel {
     private val id = connection.entry.id
+    private val update = ServerUpdate(connection, setup, scope)
+    override val updates = MachineServerUpdates(update, scope)
     private var lastChange by mutableStateOf<Progress?>(null)
     private var connected by mutableStateOf<Outcome?>(null)
     private var refused by mutableStateOf<Pair<Progress, Outcome.Failure>?>(null)
@@ -133,7 +127,6 @@ internal class MachineServerPanel(
         setup.progress.collect { progress ->
             when (progress.action) {
                 Operation.INSTALL,
-                Operation.UPDATE,
                 Operation.ROLLBACK,
                 Operation.LINGER -> if (progress.result != null) lastChange = progress
                 else -> Unit
@@ -142,6 +135,7 @@ internal class MachineServerPanel(
     }
 
     override fun close() {
+        update.close()
         observation.cancel()
         ending.cancel()
         installation.cancel()
@@ -184,8 +178,6 @@ internal class MachineServerPanel(
                     idle,
                     confirmation,
                     canInstall,
-                    canUpdate,
-                    canWait,
                     canRollback,
                     plan,
                     this,
@@ -204,7 +196,7 @@ internal class MachineServerPanel(
     /** True once nothing is left to tell about it. An install counts when the computer answers. */
     private fun Progress.succeeded() =
         when (result) {
-            is Outcome.Installed -> action == Operation.UPDATE || result === connected
+            is Outcome.Installed -> result === connected
             is Outcome.RolledBack,
             Outcome.Enabled,
             Outcome.Cancelled -> true
@@ -221,12 +213,7 @@ internal class MachineServerPanel(
                     ServerCommand.OPEN -> setup.probe()
                     ServerCommand.CHECK -> setup.probe(person = true)
                     ServerCommand.INSTALL -> setup.install(offer)
-                    ServerCommand.NOW -> setup.update(now = true, offer = offer)
-                    ServerCommand.ANYWAY ->
-                        setup.update(now = true, confirmedAnyway = true, offer = offer)
-                    ServerCommand.WAIT -> setup.update(now = false, offer = offer)
-                    ServerCommand.CANCEL ->
-                        if (shown.installing) setup.cancelInstall() else setup.cancelUpdate(offer)
+                    ServerCommand.CANCEL -> setup.cancelInstall()
                     ServerCommand.PREVIEW -> setup.rollbackPreview()
                     ServerCommand.ROLLBACK -> setup.rollback(offer)
                     ServerCommand.LINGER -> setup.enableLinger()

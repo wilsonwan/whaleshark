@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpNeed
+import io.github.wilsonwan.whaleshark.sessions.mcp.TOO_OLD_FOR_MCP
 import io.github.wilsonwan.whaleshark.sessions.mcp.choice
 import io.github.wilsonwan.whaleshark.sessions.mcp.choices
 import io.github.wilsonwan.whaleshark.sessions.mcp.keys
@@ -57,6 +58,12 @@ internal fun ofComputer(machine: Machine, machines: List<Machine>): (@Composable
     if (machines.size < 2) null else ({ PlaceLine(machine.name, null) })
 
 @Composable
+internal fun McpProblem(message: String, sessions: MachineSessions) {
+    MessageLine(message)
+    if (message == TOO_OLD_FOR_MCP) UpdateHere(sessions)
+}
+
+@Composable
 internal fun McpPage(
     machine: Machine?,
     machines: List<Machine>,
@@ -81,17 +88,12 @@ internal fun McpPage(
         val mcp = sessions.mcpList()
         when {
             mcp == null -> {
-                Quiet(
+                NeedsNewerServer(
                     LineIcons.plug,
-                    "The server on ${sessions.name} is too old for this page. Update it to give its agents extra tools.",
-                )
-                if (machine?.server != null)
-                    Centred {
-                        Action("Update the server", "mcp-update", look = Look.FILLED) {
-                            pick(machine.entry.id)
-                            open("server")
-                        }
-                    }
+                    "The server on ${sessions.name} is too old to give its agents extra tools.",
+                ) {
+                    it.sessions === sessions
+                }
             }
             mcp.servers.isEmpty() && joined == null -> {
                 Quiet(
@@ -217,7 +219,7 @@ private fun McpRow(
                     removing = true
                 }
         }
-        book.problem(server.id)?.let { MessageLine(it) }
+        book.problem(server.id)?.let { McpProblem(it, book.machine) }
     }
     if (removing) RemoveDialog(server, free, { removing = false }) { book.remove(server) }
 }
@@ -288,7 +290,9 @@ internal fun McpServerPage(
                     Modifier.padding(horizontal = besideRow, vertical = 8.dp),
                 )
             book.problem(id)?.let {
-                Box(Modifier.padding(horizontal = besideRow, vertical = 8.dp)) { MessageLine(it) }
+                Box(Modifier.padding(horizontal = besideRow, vertical = 8.dp)) {
+                    McpProblem(it, book.machine)
+                }
             }
             What(server)
             SignInAndKeys(book, server, sessions.name, free)

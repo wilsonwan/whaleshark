@@ -388,10 +388,10 @@ class PullWatchActionsTest {
             val error = actions.failure!!
             assertTrue(error.startsWith("Could not change watching for #42. bad"))
             assertFalse(error.contains('\n'))
-            assertEquals(code == "unknown_method", error.endsWith(" Update the server."))
+            assertEquals(code == "unknown_method", actions.old)
             assertEquals(
                 300,
-                error.substringAfter("#42. ").removeSuffix(" Update the server.").length,
+                error.substringAfter("#42. ").length,
             )
             assertEquals(index + 1, fake.params(method).size)
             assertEquals((index - 3).coerceAtLeast(0), refreshes)

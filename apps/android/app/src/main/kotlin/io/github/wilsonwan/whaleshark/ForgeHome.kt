@@ -492,13 +492,18 @@ private fun ForgeRows(
             key = { (s, _) -> "failed-${s.machine}\u0000${s.project}" },
             contentType = { "gray" },
         ) { (s, failure) ->
-            val update = if (failure.code == "unknown_method") " Update the server." else ""
-            GreyLine(
-                if (single) failure.message.shortenPulls() + update
-                else "Could not read ${s.projectName}. ${failure.message.shortenPulls()}$update",
-                "retry-${s.project}",
-            ) {
-                overview.load(listOf(s), fresh = true)
+            Column {
+                GreyLine(
+                    if (single) failure.message.shortenPulls()
+                    else "Could not read ${s.projectName}. ${failure.message.shortenPulls()}",
+                    "retry-${s.project}",
+                ) {
+                    overview.load(listOf(s), fresh = true)
+                }
+                if (failure.code == "unknown_method")
+                    UpdateHere({ it.entry.id == s.machine }, Modifier.padding(start = 44.dp)) {
+                        overview.load(listOf(s), fresh = true)
+                    }
             }
         }
         for (s in shown) {
