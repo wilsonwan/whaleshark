@@ -19,7 +19,7 @@ test.each(["win32", "darwin"] as const)("a check on %s uses its own display", (p
 test("a check without a display brings its own screen, whatever size the machine would give it", () => {
   expect(onDisplay("app", ["--smoke"], { virtual: true, args: x11 })).toEqual([
     "xvfb-run",
-    ["-a", "-s", "-screen 0 1280x1024x24", "app", "--smoke"],
+    ["-a", "-s", "-screen 0 1280x1024x24 -noreset", "app", "--smoke"],
   ]);
 });
 
