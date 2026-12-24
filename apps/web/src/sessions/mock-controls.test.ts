@@ -600,6 +600,30 @@ describe("the sample set", () => {
     }
     expect(sample.sessions.some((entry) => entry.model === null)).toBe(true);
   });
+
+  test("sessions hold context figures under 75%, from 75%, from 90%, and over the limit", () => {
+    const shares = sample.sessions.flatMap((entry) =>
+      entry.context ? [entry.context.used / entry.context.limit] : [],
+    );
+    expect(shares.some((share) => share < 0.75)).toBe(true);
+    expect(shares.some((share) => share >= 0.75 && share < 0.9)).toBe(true);
+    expect(shares.some((share) => share >= 0.9 && share <= 1)).toBe(true);
+    expect(shares.some((share) => share > 1)).toBe(true);
+    expect(sample.sessions.some((entry) => entry.context === null)).toBe(true);
+  });
+
+  test("the sample includes an archived launcher and both question outcomes", () => {
+    const launcher = sample.sessions.find((entry) => entry.id === "s01")!.startedBy;
+    expect(sample.sessions.find((entry) => entry.id === launcher)?.archivedAt).toEqual(
+      expect.any(Number),
+    );
+    const outcomes = sample.timelines!.s06!.flatMap((item) =>
+      item.kind === "request" && "answeredBy" in item && item.answeredBy?.session === "s02"
+        ? [item.outcome]
+        : [],
+    );
+    expect(outcomes).toEqual(["answered", "dismissed"]);
+  });
 });
 
 describe("switching the sample agent", () => {

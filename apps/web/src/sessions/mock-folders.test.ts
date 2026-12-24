@@ -5,11 +5,12 @@ import {
   file,
   folder,
   link,
+  maxFoldersListed,
+  maxProjects,
+  projectNameFor,
   repo,
   type FolderTree,
   type TreeEntry,
-  maxProjects,
-  projectNameFor,
 } from "./mock-folders";
 import type { FolderListing, Outcome } from "./project-actions";
 import { sampleProjects, sampleSet } from "./sample";
@@ -32,6 +33,13 @@ function listing(outcome: Outcome<FolderListing>): FolderListing {
 }
 
 const names = (outcome: Outcome<FolderListing>) => listing(outcome).entries.map((e) => e.name);
+
+function numbered(count: number, make: () => TreeEntry = () => folder()) {
+  const entries: Record<string, TreeEntry> = {};
+  for (let index = 0; index < count; index++)
+    entries[`n${String(index).padStart(5, "0")}`] = make();
+  return entries;
+}
 
 describe("listing", () => {
   test("lists the home folder with no path, by its real path, with its parent and home", async () => {
@@ -80,6 +88,16 @@ describe("listing", () => {
       "/home/u/a/b",
     );
     expect(listing(await mock.listFolder({ path: "~", hidden: false })).path).toBe("/home/u");
+  });
+
+  test("returns at most 2,000 folders, the first by name, and says it is truncated", async () => {
+    const mock = source(numbered(2500));
+    const result = listing(await mock.listFolder({ hidden: false }));
+    expect(result.entries).toHaveLength(maxFoldersListed);
+    expect(result.entries.at(-1)?.name).toBe("n01999");
+    expect(result.truncated).toBe(true);
+    const exact = listing(await source(numbered(maxFoldersListed)).listFolder({ hidden: false }));
+    expect(exact.truncated).toBe(false);
   });
 
   test("refuses as the server does, with the same codes", async () => {

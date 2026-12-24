@@ -1,10 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { requestClosedText, type RequestKind } from "../requests/model";
 import { requestOf } from "../test/requests";
-import { hour, needing, openItem, project, session, T0, useFakeClock } from "../test/sessions";
+import {
+  day,
+  hour,
+  minute,
+  needing,
+  openItem,
+  project,
+  session,
+  T0,
+  useFakeClock,
+} from "../test/sessions";
 import type { SourceChange } from "./data";
-import { createMockSource, sampleAgents, sampleSettings, olderPageDelay } from "./mock";
-import { requestKinds, sessionStates, type Session } from "./model";
+import { createMockSource, olderPageDelay, sampleAgents, sampleSettings } from "./mock";
+import { requestKinds, sectionOf, sessionStates, type Session } from "./model";
 import { sampleSet } from "./sample";
 
 beforeEach(() => useFakeClock());
@@ -179,6 +189,27 @@ describe("the sample set", () => {
     );
     expect(new Set(kinds)).toEqual(new Set(requestKinds));
     expect(sessions.filter((entry) => entry.unread).length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("has two pinned and two snoozed sessions, one waking a few minutes after start", () => {
+    const placed = (section: string) => sessions.filter((s) => sectionOf(s, T0) === section);
+    expect(sessions.filter((entry) => entry.pinnedAt !== null).length).toBeGreaterThanOrEqual(2);
+    expect(
+      placed("sessions").filter((entry) => entry.pinnedAt !== null).length,
+    ).toBeGreaterThanOrEqual(2);
+    const snoozed = placed("snoozed");
+    expect(snoozed.length).toBeGreaterThanOrEqual(2);
+    expect(
+      snoozed.some(
+        (entry) => entry.snoozedUntil! - T0 > 0 && entry.snoozedUntil! - T0 <= 10 * minute,
+      ),
+    ).toBe(true);
+    expect(placed("archived").length).toBeGreaterThanOrEqual(8);
+  });
+
+  test("has its times relative to the start", () => {
+    const later = sampleSet(T0 + day);
+    expect(later.sessions[0]!.lastActivity - sessions[0]!.lastActivity).toBe(day);
   });
 
   test("has the row the desktop smoke check waits for", () => {

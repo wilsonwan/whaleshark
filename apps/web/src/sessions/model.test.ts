@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { hour, minute, needing, session, T0 } from "../test/sessions";
-import { arrange, placement, type Session, byLastActivity } from "./model";
+import { arrange, byLastActivity, placement, type Session } from "./model";
 
 const ids = (sessions: readonly Session[]) => sessions.map((entry) => entry.id);
 

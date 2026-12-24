@@ -1,12 +1,12 @@
 import {
+  maxAttachmentNameLength,
   maxConnectionUploads,
   maxFileBytes,
   maxFindQueryLength,
+  maxImageBytes,
   maxMessageAttachmentBytes,
   maxMessageAttachments,
   maxStoredAttachmentBytes,
-  maxAttachmentNameLength,
-  maxImageBytes,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { project, session, T0 } from "../test/sessions";

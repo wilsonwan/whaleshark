@@ -4,10 +4,10 @@ import { day, hour, minute, project, session, T0 } from "../test/sessions";
 import { noArchived, type SourceChange } from "./data";
 import {
   createMockSource,
+  maxSessions,
   mockArchivedPageSize,
   sampleAgents,
   type MockOptions,
-  maxSessions,
 } from "./mock";
 import type { Session } from "./model";
 import type { Failure } from "./project-actions";

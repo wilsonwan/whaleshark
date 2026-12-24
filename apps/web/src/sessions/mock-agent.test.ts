@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Answer } from "../requests/model";
-import { minute, project, session, T0, needing } from "../test/sessions";
+import { minute, needing, project, session, T0 } from "../test/sessions";
 import type { TimelineItem } from "../timeline/model";
 import { createMockSource, defaultAuthor, type ItemDraft, type MockOptions } from "./mock";
 import { replyDelay, scriptWord } from "./mock-agent";
