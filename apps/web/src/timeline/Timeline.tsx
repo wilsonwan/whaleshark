@@ -1,4 +1,4 @@
-import type { SessionLinks } from "@whaleshark/protocol";
+import { goOnFeature, type SessionLinks } from "@whaleshark/protocol";
 import { PageHeader } from "../shell";
 import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
@@ -25,6 +25,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type ReactNode,
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
@@ -136,7 +137,16 @@ export interface TimelineHandle {
   followEnd(): void;
 }
 
-export function Timeline({ session, handle }: { session: Session; handle?: Ref<TimelineHandle> }) {
+export function Timeline({
+  session,
+  handle,
+  beside,
+}: {
+  session: Session;
+  handle?: Ref<TimelineHandle>;
+  /** Stands over the end of the conversation. */
+  beside?: ReactNode;
+}) {
   const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
   const agent = useMemo(
@@ -156,14 +166,23 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     ask && canHaveSideChat(session, capabilities)
       ? (excerpt: Excerpt) => askInSideChat(source, session, excerpt)
       : undefined;
+  const canGoOn =
+    connection.source === "sample" ||
+    (connection.state.state === "connected" && connection.state.features.includes(goOnFeature));
   const again = useMemo(
     () =>
       sendAgain(
         source,
-        { id: session.id, project: session.project, archivedAt: session.archivedAt },
+        {
+          id: session.id,
+          project: session.project,
+          archivedAt: session.archivedAt,
+          limitWait: session.limitWait,
+        },
         items,
+        canGoOn,
       ),
-    [source, session.id, session.project, session.archivedAt, items],
+    [source, session.id, session.project, session.archivedAt, session.limitWait, items, canGoOn],
   );
   const active = session.state === "working" || session.state === "needs-you";
   const { list: models } = useModelList(source, session.agent, false);
@@ -650,7 +669,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="group relative flex min-h-0 flex-1 flex-col">
       <PageHeader
         menu={
           <>
@@ -696,7 +715,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             key="column"
             ref={content}
             data-column
-            className="conversation-column mx-auto flex min-h-full w-full min-w-0 flex-col gap-[16px] overflow-y-clip px-[16px] pt-4 pb-6"
+            className="conversation-column mx-auto flex min-h-full w-full min-w-0 flex-col gap-[16px] overflow-y-clip px-[16px] pt-4 pb-6 group-has-data-background:pb-12"
           >
             {view.loadingOlder ? (
               <p className="flex items-center justify-center gap-1.5 text-small text-muted">
@@ -735,6 +754,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       {request && requestWay ? (
         <RequestButton session={session} details={known} way={requestWay} onClick={showRequest} />
       ) : null}
+      {beside}
       <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
       <div aria-live="polite" className="sr-only">
         {said.map((entry) => (

@@ -32,6 +32,28 @@ private const val LIST_SHARE = 0.3f
 private val listHeight = 196.dp
 private val listShape = RoundedCornerShape(20.dp)
 
+internal fun waitingHeight(room: Dp) = minOf(listHeight, room * LIST_SHARE)
+
+/** How long a removed message can come back, in milliseconds. */
+@Composable
+internal fun undoTime() =
+    LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+        UNDO_MS,
+        containsText = true,
+        containsControls = true,
+    ) ?: UNDO_MS
+
+/** What all the rows below it wait for. */
+@Composable
+internal fun RowsWait(text: String) {
+    Text(
+        text,
+        Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
 /** The messages that wait for the agent, as rows of one surface on top of the box. */
 @Composable
 internal fun WaitingMessages(
@@ -62,12 +84,7 @@ internal fun WaitingMessages(
     ShowNewest(ids) { list.animateScrollToItem(ids.lastIndex) }
     val acts = QUEUE_ACTIONS in connection.features
     val here = rows.filter { waiting.removal(it.id) == null }
-    val time =
-        LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
-            UNDO_MS,
-            containsText = true,
-            containsControls = true,
-        ) ?: UNDO_MS
+    val time = undoTime()
     fun place(entry: QueueEntry, order: List<String>) {
         val next = order.drop(order.indexOf(entry.id) + 1).find { waiting.removal(it) == null }
         waiting.move(connection, entry, next)
@@ -110,38 +127,44 @@ internal fun WaitingMessages(
         listShape,
         look.group,
     ) {
-        LazyColumn(
-            Modifier.heightIn(max = minOf(listHeight, room * LIST_SHARE)).testTag("waiting"),
-            list,
-        ) {
-            items(rows, { it.id }) { entry ->
-                val held = drag.row == entry.id
-                val motion =
-                    Modifier.animateItem(
-                            placementSpec =
-                                if (held) null
-                                else spring(visibilityThreshold = IntOffset.VisibilityThreshold)
-                        )
-                        .held(drag, entry.id)
-                        .background(if (held) look.quiet else look.group, listShape)
-                val removal = waiting.removal(entry.id)
-                when {
-                    removal != null -> RemovedRow(motion, entry.id) { waiting.undo(removal) }
-                    entry.id == controls.editing ->
-                        EditedRow(motion, entry, !controls.sending && !controls.dictating) {
-                            controls.stopEditing()
-                        }
-                    entry.kind != "follow-up" -> WaitingRow(motion, entry, session.running, null)
-                    else ->
-                        WaitingRow(
-                            motion,
-                            entry,
-                            session.running,
-                            actions(entry),
-                            if (!acts || here.size < 2) Modifier
-                            else Modifier.movedBy(drag, entry.id, ids) { place(entry, it) },
-                            if (session.running) null else entry.asDraft().attachmentProblem(agent),
-                        )
+        Column {
+            if (rows.any { it.kind == "follow-up" && it.subagentWord() == null })
+                RowsWait(
+                    if (session.running) "Waits until it is done" else "Waits until you continue"
+                )
+            LazyColumn(
+                Modifier.heightIn(max = waitingHeight(room)).testTag("waiting"),
+                list,
+            ) {
+                items(rows, { it.id }) { entry ->
+                    val held = drag.row == entry.id
+                    val motion =
+                        Modifier.animateItem(
+                                placementSpec =
+                                    if (held) null
+                                    else spring(visibilityThreshold = IntOffset.VisibilityThreshold)
+                            )
+                            .held(drag, entry.id)
+                            .background(if (held) look.quiet else look.group, listShape)
+                    val removal = waiting.removal(entry.id)
+                    when {
+                        removal != null -> RemovedRow(motion, entry.id) { waiting.undo(removal) }
+                        entry.id == controls.editing ->
+                            EditedRow(motion, entry, !controls.sending && !controls.dictating) {
+                                controls.stopEditing()
+                            }
+                        entry.kind != "follow-up" -> WaitingRow(motion, entry, null)
+                        else ->
+                            WaitingRow(
+                                motion,
+                                entry,
+                                actions(entry),
+                                if (!acts || here.size < 2) Modifier
+                                else Modifier.movedBy(drag, entry.id, ids) { place(entry, it) },
+                                if (session.running) null
+                                else entry.asDraft().attachmentProblem(agent),
+                            )
+                    }
                 }
             }
         }
@@ -169,19 +192,18 @@ private class WaitingActs(
     val down: (() -> Unit)?,
 )
 
-private fun statusOf(entry: QueueEntry, running: Boolean) =
-    when {
-        entry.kind == "steer" -> "Waiting for the agent"
-        entry.kind != "follow-up" -> "Waiting"
-        running -> "Waits until it is done"
-        else -> "Waits until you continue"
+/** What an entry waits for that is not what the others wait for. */
+private fun statusOf(entry: QueueEntry) =
+    when (entry.kind) {
+        "steer" -> "Waiting for the agent"
+        "follow-up" -> null
+        else -> "Waiting"
     }
 
 @Composable
 private fun WaitingRow(
     modifier: Modifier,
     entry: QueueEntry,
-    running: Boolean,
     actions: WaitingActs?,
     hold: Modifier = Modifier,
     problem: String? = null,
@@ -194,7 +216,7 @@ private fun WaitingRow(
         RowText(
             entry,
             word,
-            if (word != null) null else problem ?: statusOf(entry, running),
+            if (word != null) null else problem ?: statusOf(entry),
             problem != null,
             Modifier.weight(1f)
                 .then(
@@ -247,7 +269,7 @@ private fun act(label: String, action: () -> Unit) =
     }
 
 @Composable
-private fun EditedRow(
+internal fun EditedRow(
     modifier: Modifier,
     entry: QueueEntry,
     canStop: Boolean,
@@ -269,7 +291,7 @@ private fun EditedRow(
 }
 
 @Composable
-private fun RowText(
+internal fun RowText(
     entry: QueueEntry,
     word: SubagentWord?,
     status: String?,
@@ -295,10 +317,10 @@ private fun RowText(
         modifier.heightIn(min = 56.dp).padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
         Arrangement.Center,
     ) {
-        if (status != null)
+        val line = listOfNotNull(status, files?.takeIf { text.isNotBlank() && !problem })
+        if (line.isNotEmpty())
             Text(
-                listOfNotNull(status, files?.takeIf { text.isNotBlank() && !problem })
-                    .joinToString(" · "),
+                line.joinToString(" · "),
                 Modifier.semantics { if (problem) liveRegion = LiveRegionMode.Polite },
                 color = if (problem) MaterialTheme.colorScheme.error else muted,
                 style = MaterialTheme.typography.bodySmall,
@@ -317,7 +339,7 @@ private fun RowText(
 }
 
 @Composable
-private fun RemovedRow(modifier: Modifier, id: String, undo: () -> Unit) {
+internal fun RemovedRow(modifier: Modifier, id: String, undo: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp),

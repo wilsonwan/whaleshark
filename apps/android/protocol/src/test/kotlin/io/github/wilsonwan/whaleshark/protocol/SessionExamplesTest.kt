@@ -103,6 +103,8 @@ class SessionExamplesTest {
                 assertEquals(raw["error"]?.jsonPrimitive?.content, c.error)
                 compareFields(raw["signedOut"], c.signedOut)
                 assertEquals("untrusted" in raw, c.untrusted)
+                compareFields(raw["limit"], c.limit)
+                assertEquals(raw["why"]?.jsonPrimitive?.content, c.why)
             }
             is ItemContent.ToolRun -> {
                 assertEquals(raw.str("status"), c.status.name.lowercase())
@@ -732,6 +734,7 @@ class SessionExamplesTest {
                 getSessions(p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content })
             "sessions.search" -> searchConversations(p.str("query"))
             "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
+            "sessions.goOn" -> goOnAfterLimit(session(), p.flag("on"))
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
             "sideChats.open" -> SideChats.open(session(), "fresh" in p)
@@ -1052,6 +1055,7 @@ class SessionExamplesTest {
                 "sessions.get",
                 "sessions.search",
                 "sessions.snooze",
+                "sessions.goOn",
                 "sessions.markRead",
                 "sessions.markUnread",
                 "sessions.stop",

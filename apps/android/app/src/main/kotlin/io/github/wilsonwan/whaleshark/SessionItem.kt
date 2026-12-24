@@ -14,7 +14,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -93,7 +92,8 @@ internal fun SessionItem(
     val machine = source.sessions
     val connection = source.connected.takeUnless { source.last }
     val epoch = source.directory.cursor?.epoch
-    val stale = source.last || source.trouble != null && connection == null
+    val away = source.trouble != null && connection == null
+    val stale = source.last || away
     val colors = MaterialTheme.colorScheme
     val section = row.session.section(now)
     val agent = row.agentName(machine?.agents)
@@ -149,10 +149,11 @@ internal fun SessionItem(
             }
             val label = buildString {
                 append(row.label(agent, watch?.state))
-                if (showConnection) append(", on ${source.name}")
+                if (showConnection && !away) append(", on ${source.name}")
                 if (found != null)
                     append(", ${revealHidden(found.line.joinToString("") { it.text }).text}")
-                if (stale) append(", not up to date")
+                if (away) append(", ${source.name} is not connected")
+                else if (stale) append(", not up to date")
             }
             Row(
                 Modifier.fillMaxWidth()
@@ -184,13 +185,20 @@ internal fun SessionItem(
                                 )
                             }
                     }
-                    .alpha(if (stale) STALE_ALPHA else 1f)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Headline(row, found?.time ?: row.at, now, stale)
-                    Sentence(row, source.name.takeIf { showConnection }, stale, found)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Sentence(
+                            row,
+                            source.name.takeIf { showConnection && !away },
+                            found,
+                            Modifier.weight(1f),
+                        )
+                        if (away) AwayMark(source.name)
+                    }
                 }
             }
             if (expanded) {
@@ -234,8 +242,9 @@ private fun Headline(row: SessionRow, at: Long, now: Long, stale: Boolean) {
             ?.takeUnless { it.issuesOnly }
             ?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
         EndMark(
-            if (stale) RowMark.TIME else row.mark,
+            row.mark,
             ago(at, now),
+            still = stale,
             Modifier.padding(start = 12.dp),
         )
     }
@@ -263,7 +272,7 @@ internal fun PullMark(linked: Linked, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EndMark(mark: RowMark, time: String, modifier: Modifier) {
+private fun EndMark(mark: RowMark, time: String, still: Boolean, modifier: Modifier) {
     val colors = LocalWhalesharkColors.current
     when (mark) {
         RowMark.TIME ->
@@ -276,10 +285,12 @@ private fun EndMark(mark: RowMark, time: String, modifier: Modifier) {
         RowMark.NEEDS_YOU -> Dot(colors[ColorTokens.highlightIcon], modifier.testTag("row-needs"))
         RowMark.NEW -> Dot(colors[ColorTokens.statusWorking], modifier.testTag("row-new"))
         RowMark.WORKING -> {
+            val working = modifier.testTag("row-working")
+            if (still) return Dot(colors[ColorTokens.statusWorking], working)
             val pulse = rememberMovement(rowPulse)
             Dot(
                 colors[ColorTokens.statusWorking],
-                modifier.testTag("row-working").graphicsLayer { alpha = pulse.floatValue },
+                working.graphicsLayer { alpha = pulse.floatValue },
             )
         }
     }
@@ -296,14 +307,13 @@ private fun Dot(color: Color, modifier: Modifier) {
 private fun Sentence(
     row: SessionRow,
     connection: String?,
-    stale: Boolean,
     found: FoundPlace?,
+    modifier: Modifier,
 ) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val tokens = LocalWhalesharkColors.current
     val color =
         when {
-            stale -> quiet
             row.session.state == SessionState.NEEDS_YOU -> tokens[ColorTokens.statusApprBadgeFg]
             row.session.state == SessionState.ERROR -> tokens[ColorTokens.statusError]
             else -> quiet
@@ -330,12 +340,33 @@ private fun Sentence(
         }
     Text(
         text,
+        modifier,
         color = quiet,
         inlineContent = marks,
         maxLines = rowLines(),
         overflow = TextOverflow.Ellipsis,
         style = MaterialTheme.typography.bodyMedium,
     )
+}
+
+/** The computer of a row while it cannot be reached, so that the row is the last known. */
+@Composable
+private fun AwayMark(name: String) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.padding(start = 12.dp).widthIn(max = 140.dp).testTag("row-away"),
+        Arrangement.spacedBy(4.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(LineIcons.cloudOff, contentDescription = null, Modifier.size(16.dp), tint = quiet)
+        Text(
+            name.oneLine(),
+            color = quiet,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
 }
 
 @Composable

@@ -20,6 +20,7 @@ const appTests = ":app:testDebugUnitTest";
 export const gradleTasks = {
   "tests-1": [appTests, "-Pwhaleshark.appTestPart=1"],
   "tests-2": [appTests, "-Pwhaleshark.appTestPart=2"],
+  "tests-3": [appTests, "-Pwhaleshark.appTestPart=3"],
   lint: [
     "check",
     "assembleDebug",

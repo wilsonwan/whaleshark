@@ -8,6 +8,9 @@ const val QUEUE_EDITS = "queue-edits"
 /** Feature of servers that move a queued message, send it during a turn and put it back. */
 const val QUEUE_ACTIONS = "queue-actions"
 
+/** Feature of servers that take a message with a key only once, however often it is sent. */
+const val MESSAGE_KEYS = "message-keys"
+
 enum class Delivery(val wire: String) {
     START("start"),
     STEER("steer"),

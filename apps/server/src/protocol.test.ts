@@ -154,6 +154,7 @@ describe("hello and ping", () => {
         "side-chats",
         "terminal-read",
         "file-names",
+        "go-on",
         "devices",
       ],
       app: { name: "whaleshark-server", version },

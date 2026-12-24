@@ -529,6 +529,7 @@ function serverHandlers(
     },
     limits,
     limitSettings: () => settings.values,
+    computerName: () => parts.machine.shown.name,
     titleWriter: () => settings.values.titleWriter,
     titleApi,
     writerChecks: checks,
@@ -1201,6 +1202,7 @@ function serverHandlers(
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.snooze": (params) => sessions.snooze(params),
+    "sessions.goOn": (params) => sessions.goOn(params),
     "sessions.archive": (params) => sessions.archive(params),
     "sessions.markRead": (params) => sessions.markRead(params),
     "sessions.markUnread": (params) => sessions.markUnread(params),
@@ -1355,7 +1357,8 @@ function serverHandlers(
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });
       const agents = join(parts.dataDir, agentRecordsFolder);
-      return { ports: await listSessionPorts({ folder: path, agents }) };
+      const background = sessions.backgroundCommands(session);
+      return { ports: await listSessionPorts({ folder: path, agents, background }) };
     },
     ...recordHandlers(parts.dataDir, receiver),
     "files.find": (params) => files.find(params),

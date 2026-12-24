@@ -360,6 +360,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.rename": noSessions,
     "sessions.pin": noSessions,
     "sessions.snooze": noSessions,
+    "sessions.goOn": noSessions,
     "sessions.archive": noSessions,
     "sessions.markRead": noSessions,
     "sessions.markUnread": noSessions,

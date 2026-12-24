@@ -456,6 +456,14 @@ export const sessionsSnoozeParamsSchema = z.object({
 
 export const sessionsSnoozeResultSchema = z.object({});
 
+export const sessionsGoOnParamsSchema = z.object({
+  session: entityIdSchema,
+  /** Whether the session continues by itself once the usage limit that stopped it resets. */
+  on: z.boolean(),
+});
+
+export const sessionsGoOnResultSchema = z.object({});
+
 export const sessionsArchiveParamsSchema = z.object({
   session: entityIdSchema,
   archived: z.boolean(),

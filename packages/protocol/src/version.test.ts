@@ -54,6 +54,7 @@ describe("compatibility", () => {
       "side-chats",
       "terminal-read",
       "file-names",
+      "go-on",
       "devices",
     ]);
   });

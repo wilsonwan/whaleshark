@@ -8,6 +8,7 @@ import {
   addProject,
   connect,
   dataDir,
+  entityData,
   home,
   known,
   refusal,
@@ -187,4 +188,43 @@ test("restart ignores the old activity and child turn but shows a fresh run on t
   expect(after[0]).toEqual(first);
   expect(after[1]).toMatchObject({ status: "done", result: "new answer" });
   expect(after[1]!.id).not.toBe(first!.id);
+});
+
+test("a command that Codex leaves running is listed until it ends, and stopped alone or by the next stop", async () => {
+  const { client, session, play, items } = await open();
+  const background = async () => (await entityData(client, "session", session)).background ?? [];
+  expect(await play("background")).toBe("done");
+  await vi.waitFor(async () => expect(await background()).toHaveLength(2));
+  const [dev, watch] = await background();
+  expect([dev, watch]).toMatchObject([
+    { kind: "command", text: "pnpm dev", canStop: true },
+    { kind: "command", text: "pnpm test --watch", canStop: true },
+  ]);
+  expect((await items()).filter((item) => item.kind === "tool")).toMatchObject([
+    { status: "done", tool: { exitCode: null } },
+    { status: "done", tool: { exitCode: null } },
+  ]);
+  await client.client.call("sessions.stopBackground", { session, id: watch?.id ?? "" });
+  expect(await background()).toMatchObject([
+    { id: dev?.id, canStop: true },
+    { id: watch?.id, canStop: false, end: { how: "stopped" } },
+  ]);
+  await client.client.call("sessions.send", { session, text: "background-stop" });
+  await waitForState(client, session, "working");
+  await vi.waitFor(async () =>
+    expect((await items()).filter((item) => item.kind === "tool")).toHaveLength(3),
+  );
+  await client.client.call("sessions.stop", { session });
+  await vi.waitFor(async () =>
+    expect(await background()).toMatchObject([
+      { id: dev?.id, end: { how: "stopped" } },
+      { id: watch?.id, end: { how: "stopped" } },
+    ]),
+  );
+  expect(await play("background-short")).toBe("done");
+  await vi.waitFor(
+    async () =>
+      expect((await background()).at(-1)).toMatchObject({ text: "sleep 1", end: { how: "done" } }),
+    { timeout: 15_000 },
+  );
 });

@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.StartResult
+import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -530,6 +531,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         fetchFailed = false
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val start = machine.drafts.Start(key)
+            val message = UUID.randomUUID().toString()
             try {
                 val result =
                     machine.actions.start(
@@ -545,6 +547,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         worktree = sent.base,
                         ultracode = sent.choice.ultracode && agent.id == ULTRACODE_AGENT,
                         from = proposedFrom.takeIf { proposal != null },
+                        key = message,
                         onCreated = start::created,
                         projectCurrent = {
                             proposal == null || it == project && matches(directory)
@@ -563,7 +566,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                     is StartResult.Started -> {
                         made = null
                         machine.used(connection, agent.id, sent.choice)
-                        finish(result, connection, sent.draft, origin)
+                        finish(result, connection, sent.draft, origin, message)
                     }
                 }
             } finally {
@@ -580,6 +583,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         connection: Connected,
         draft: Draft,
         origin: Int,
+        key: String,
     ) {
         val session = EntityKey("session", result.id)
         val link = machine.link
@@ -593,22 +597,31 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         }
         if (origin == visit) destination = result.id
         val error = result.sendFailure
-        if (error != null) {
+        if (error?.replyLost == true) {
+            val row = snapshot.entities.getValue(session).data as EntityData.Session
+            machine.drafts[this.key] = Draft()
+            machine.unsent.add(
+                result.id,
+                draft.saved(),
+                delivery = null,
+                row,
+                key,
+                UnsentState.TRIED,
+            )
+        } else if (error != null) {
             val composer = machine.composerFor(result.id, checkNotNull(snapshot.cursor).epoch)
             val message =
-                if (error.replyLost)
-                    "The message may have arrived. Check the conversation before sending again."
-                else if (draft.attachments.isNotEmpty()) error.sendFailure(draft) else error.message
+                if (draft.attachments.isNotEmpty()) error.sendFailure(draft) else error.message
             if (!composer.draft.empty || composer.reserved || composer.busy(Operation.SEND)) {
                 failure =
                     "$message The session already has a draft. Your first message is still in Start a session."
                 composer.failure = failure
                 return
             }
-            machine.drafts[key] = Draft()
+            machine.drafts[this.key] = Draft()
             composer.draft = draft
             composer.failure = message
-        } else machine.drafts[key] = Draft()
+        } else machine.drafts[this.key] = Draft()
         proposal = null
         noteOrigin()
     }
