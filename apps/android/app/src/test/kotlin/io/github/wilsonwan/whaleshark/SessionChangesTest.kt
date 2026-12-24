@@ -120,6 +120,17 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun aCommentThatIsChangedGoesOnAtItsEnd() = runTest {
+        oneFile()
+        openFiles()
+        write("Line 2, added: return a;", "Name it")
+        tap("comment-1")
+        settle()
+        tag("comment-field").performTextInput(" better")
+        tag("comment-field").assert(hasText("Name it better"))
+    }
+
+    @Test
     fun commentsWaitAndGoToTheSessionTogether() = runTest {
         val fake = oneFile()
         openFiles()
