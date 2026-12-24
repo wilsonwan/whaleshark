@@ -15,8 +15,12 @@ should be and what must stay as it is.
   back, also after you close the app. Until then you can change or remove it. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
-- Type `@` to name a file, or `/` for a command of the agent.
+- Type `@` to name a file, or `/` for a command of the agent. Both are also in the menu of
+  **+** on the desktop.
 - Press **+**, then **Attach files or images** to add a picture or a file.
+- On the desktop, press **+**, then **Saved prompts** to keep a text that you use often. It begins with
+  what stands in the box. Press a prompt to put it into the box, where you can still change it. Under a message of
+  your own, **Save as prompt** does the same. Your prompts are the same on all your devices.
 - Press **Dictate** to speak instead of type. The first time, you download a speech model. On the
   desktop, bars in the message box move with your voice, and point at them to see which model listens
   and where. Press the stop button to keep the words in the box, **Send** to send them as soon as they

@@ -13,7 +13,7 @@ Someone who only ever used one computer sees no difference.
 - What the sidebar shows, and in which order.
 - What the app asks before it does it.
 - How dictation, voice conversations and **Read aloud** work, and which computer does the work.
-- Your starred models, and your personal word list for dictation.
+- Your starred models, your saved prompts, and your personal word list for dictation.
 - The agent and model for new sessions, and which models each agent shows.
 - The names of your [projects](get-started.md#one-project-on-several-computers), and whether their
   sessions start in a worktree.
