@@ -197,6 +197,17 @@ describe("on one server", () => {
     );
   });
 
+  test.each(["hello", "Mine"])(
+    "a person's title %s survives a late native title",
+    async (title) => {
+      const { client, session } = await conversation();
+      await turn(client, session, "hello");
+      await client.client.call("sessions.rename", { session, title });
+      await turn(client, session, "native-title");
+      expect((await entityData(client, "session", session)).title).toBe(title);
+    },
+  );
+
   test("replayed titles on reconnect and resume leave the first words alone", async () => {
     const { client, session } = await conversation();
     expect(await turn(client, session, "drop-stream")).toBe("done");

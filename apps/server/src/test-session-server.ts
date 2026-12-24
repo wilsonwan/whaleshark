@@ -87,7 +87,7 @@ export async function start(
 ): Promise<ServerProcess> {
   const args = ["run", "--data-dir", dataDir];
   const options = {
-    measureMemory: setup === "flood-sessions",
+    measureMemory: setup === "flood-codex" || setup === "flood-sessions",
     env: {
       HOME: home,
       ...(needsFakePacing() ? {} : { WHALESHARK_FAKE_PACED: "0" }),

@@ -1,6 +1,8 @@
+import { floodWriter } from "./test-load.ts";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 
 export type Fields = Record<string, unknown>;
 
@@ -143,6 +145,21 @@ export const approvalRefusedPrefix = "The request was answered with an error: ";
 export const slowStart = "Working";
 export const slowPiece = " and working";
 export const slowPieces = 600;
+
+export const floodBytes = 16 * 1024 * 1024;
+export const floodMessages = 8;
+const floodDeltaChars = 16 * 1024;
+
+export function floodOutput(): string {
+  const lines: string[] = [];
+  let total = 0;
+  for (let number = 1; total < 2 * maxItemBytes; number++) {
+    const line = `Line ${String(number).padStart(6, "0")}: the output goes on.\n`;
+    lines.push(line);
+    total += line.length;
+  }
+  return lines.join("");
+}
 
 export const unknownThreadText = (thread: string) => `no rollout found for thread id ${thread}`;
 
@@ -443,6 +460,37 @@ async function playSlow(player: StandInPlayer, text: string): Promise<void> {
     throw error;
   }
   await item(player, "completed", agentMessage(id, said));
+  await finish(player);
+}
+
+async function playFlood(player: StandInPlayer, text: string): Promise<void> {
+  await begin(player, text);
+  const piece = "y".repeat(floodDeltaChars);
+  const wrotePayload = await floodWriter(floodBytes);
+  const perMessage = floodBytes / floodMessages;
+  for (let message = 0; message < floodMessages; message++) {
+    const id = player.itemId();
+    await item(player, "started", agentMessage(id, ""));
+    for (let written = 0; written < perMessage; written += piece.length) {
+      await agentDelta(player, id, piece);
+      wrotePayload(piece.length);
+    }
+    await item(player, "completed", agentMessage(id, "y".repeat(perMessage)));
+  }
+  const output = floodOutput();
+  const id = player.itemId();
+  await item(player, "started", commandItem(player, id, "yes", undefined));
+  for (let at = 0; at < output.length; at += floodDeltaChars) {
+    await player.notify(
+      "item/commandExecution/outputDelta",
+      delta(player, id, output.slice(at, at + floodDeltaChars)),
+    );
+  }
+  await item(
+    player,
+    "completed",
+    commandItem(player, id, "yes", { status: "completed", output, exitCode: 0 }),
+  );
   await finish(player);
 }
 
@@ -1348,6 +1396,8 @@ export const standInScripts: Record<string, StandInScript> = {
     await say(player, [text], true);
     await finish(player);
   },
+
+  flood: (player) => playFlood(player, "flood"),
 
   async mode(player) {
     await playOne(player, "mode", [

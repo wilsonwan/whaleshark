@@ -521,6 +521,40 @@ describe("a turn", () => {
   });
 });
 
+describe("a flood", () => {
+  useSessionServers();
+
+  test("another connection is served, the text goes on in new items and the output ends truncated", async () => {
+    await start("flood-codex");
+    const client = await connect();
+    const other = await connect();
+    const session = await codex(client);
+    const ping = await pingDuringLoad(other);
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text: "flood" });
+    do await ping();
+    while (states(client, session, from).at(-1) !== "done");
+    expect(await ping()).toBe(floodBytes);
+    const items = known(await timeline(client, session));
+    checkOrder(items);
+    const texts = items.filter((item) => item.kind === "agent");
+    expect(texts.length).toBeGreaterThan(1);
+    let length = 0;
+    for (const item of texts) {
+      if (item.kind === "agent") {
+        expect(item.streaming).toBe(false);
+        length += item.text.length;
+      }
+    }
+    expect(length).toBe(floodBytes);
+    const command = commandOf(items.at(-1));
+    expect(command.status).toBe("done");
+    expect(command.tool.outputTruncated).toBe(true);
+    expect(floodOutput().endsWith(command.tool.output ?? "")).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(command))).toBeLessThanOrEqual(maxItemBytes);
+  });
+});
+
 describe("the mode Codex would run in", () => {
   useSessionServers();
 
