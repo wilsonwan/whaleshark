@@ -30,6 +30,9 @@ export interface AgentInstall {
   before?: string;
 }
 
+/** What an adapter says itself. Whether its agent has side chats follows from the adapter. */
+export type AdapterCapabilities = Omit<AgentCapabilities, "sideChat">;
+
 export interface AgentAdapter {
   readonly setup?: {
     install?: AgentInstall;
@@ -64,9 +67,9 @@ export interface AgentAdapter {
   readonly reopenMode?: (
     mode: PermissionMode,
   ) => { mode: PermissionMode; text: string } | undefined;
-  readonly capabilities: AgentCapabilities;
   /** Whether the agent takes what the person said to do instead with a refusal. */
   readonly takesInstead?: true;
+  readonly capabilities: AdapterCapabilities;
   /**
    * Some of its models take recordings, those its model list marks with `audio`. The server then
    * takes a message with a recording, and the adapter refuses it for a model that does not.
@@ -103,6 +106,11 @@ export interface AgentAdapter {
   readonly tools?: "http";
   /** Its agent can start a conversation as a copy of another one: it takes `copyOf`. */
   readonly copies?: true;
+  /**
+   * The first turn of a copy finds nothing of the conversation in the cache of the model's
+   * provider, so it costs as much as reading all of it anew.
+   */
+  readonly copiesStartCold?: true;
   /** Its agent can be held to the server's own tools: it takes `onlyTools`. */
   readonly onlyTools?: true;
   /**

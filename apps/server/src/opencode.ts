@@ -12,13 +12,14 @@ import {
   OpenCodeModels,
 } from "./opencode-models.ts";
 import { clearOpenCodeInbox, OpenCodeSteering } from "./opencode-steering.ts";
-import type { AgentCapabilities, AgentCommand, Answer, PermissionMode } from "@whaleshark/protocol";
+import type { AgentCommand, Answer, PermissionMode } from "@whaleshark/protocol";
 import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
 import { OpenCodeMcp, toolActions } from "./opencode-mcp.ts";
 import { onlyToolsRules, permissions } from "./opencode-permissions.ts";
 import { onlyToolsProblem } from "./opencode-only-tools.ts";
 import { OnlyToolsError } from "./adapter.ts";
 import type {
+  AdapterCapabilities,
   AdapterAttachment,
   AdapterEvent,
   AdapterOpenOptions,
@@ -59,10 +60,10 @@ export function installedOpenCode(env: AgentEnvironment): OpenCodeProgram | unde
 interface Options {
   locate: (env: AgentEnvironment) => OpenCodeProgram | undefined;
   clock?: SessionClock;
-  omit?: (keyof AgentCapabilities)[];
+  omit?: (keyof AdapterCapabilities)[];
 }
 
-const supported: AgentCapabilities = {
+const supported: AdapterCapabilities = {
   steer: true,
   models: true,
   compact: true,
@@ -268,7 +269,7 @@ export class OpenCodeSession {
   #exited = false;
   #processClosing = false;
 
-  #capabilities: AgentCapabilities;
+  #capabilities: AdapterCapabilities;
   #models: OpenCodeModels;
   #modelChanges = new Set<Promise<ModelSwitch>>();
   #generation = 0;

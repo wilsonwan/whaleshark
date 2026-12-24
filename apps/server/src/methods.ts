@@ -5,6 +5,7 @@ import {
   grownItemsFeature,
   maxTimelineSubscriptions,
   type DirectoryChanged,
+  type TimelineChanged,
   type Entity,
   type ForwardCarrier,
   type EventData,
@@ -65,6 +66,10 @@ import { unitLauncher, type Launcher } from "./guests/launch.ts";
 import { Hub } from "./hub/index.ts";
 import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
+import { Reading } from "./side-chats/reading.ts";
+import { SideChats } from "./side-chats/side-chats.ts";
+import { SideChatStore } from "./side-chats/store.ts";
+import { sideChatTools } from "./side-chats/tools.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { projectRepositories } from "./project-repositories.ts";
@@ -380,12 +385,14 @@ function serverHandlers(
       (record) => record.agent === agent,
       "the environment variables of its agent changed",
     );
+    sideChats?.reopen((record) => record.agent === agent);
   }
   function reopenProjectSessions(project: string) {
     sessions.reopenAgents(
       (record) => record.project === project,
       "the environment variables of its project changed",
     );
+    sideChats?.reopen((record) => record.project === project);
   }
   const projectIcons = new ProjectIcons({
     projects,
@@ -506,6 +513,7 @@ function serverHandlers(
     sessions: () => sessions,
     clock: sessionClock,
   });
+  let sideChats: SideChats | undefined;
   const sessions: Sessions = new Sessions({
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
@@ -552,12 +560,18 @@ function serverHandlers(
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
+      sideChats?.forget(id);
     },
     agentChanged: (id) => browser.withdraw(id),
     modeChanged: (id) => browser.withdrawControl(id),
     jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
-    closeTerminals: (id, removal) => closeSessionTerminals(terminals, id, parts.log, removal),
+    closeTerminals: async (id, removal) => {
+      await Promise.all([
+        closeSessionTerminals(terminals, id, parts.log, removal),
+        sideChats?.closeSession(id),
+      ]);
+    },
     presence: new WorktreePresence({
       clock: sessionClock,
       log: parts.log,
@@ -681,6 +695,33 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const reading = new Reading({ files, git });
+  const sideChatCatalogue = sideChatTools(
+    () => reading,
+    (chat) => chats.sessionOf(chat),
+  );
+  const chats = new SideChats({
+    store: new SideChatStore(parts.db),
+    epoch: parts.directory.epoch,
+    adapters: options.adapters,
+    source: (session) => sessions.sideChatSource(session),
+    usage: sessions.usage,
+    tools: parts.tools.serve({
+      catalogue: sideChatCatalogue,
+      sessions: () => sessions,
+      clock: sessionClock,
+    }),
+    toolNames: new Set(sideChatCatalogue.entries.keys()),
+    environment: () => environments.get(),
+    variables: readVariables,
+    projectVariables: (project) => projectVariables.values(project),
+    processes: parts.processes,
+    rawLog,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+  });
+  sideChats = chats;
   const images = new Images({ attachments, files, git, items: new SessionStore(parts.db) });
   const moves = new SessionMoves({
     db: parts.db,
@@ -879,7 +920,7 @@ function serverHandlers(
     sessions.usage.stop();
     jobs.stop();
     terminals.stop();
-    await Promise.all([readers, sessions.close(), logs.close()]);
+    await Promise.all([readers, sessions.close(), chats.close(), logs.close()]);
     rawLog.close();
   });
   const setups = new AgentSetups({
@@ -1161,10 +1202,17 @@ function serverHandlers(
       favorites.remove(params);
       return {};
     },
-    "timeline.fetch": (params) => sessions.fetch(params),
+    "sideChats.open": (params) => chats.open(params),
+    "sideChats.send": (params) => chats.send(params),
+    "sideChats.stop": (params) => chats.stop(params),
+    "sideChats.delete": (params) => chats.delete(params),
+    "sideChats.restore": (params) => chats.restore(params),
+    "timeline.fetch": (params) =>
+      chats.has(params.session) ? chats.fetch(params) : sessions.fetch(params),
     "timeline.edits": (params) => sessions.edits(params),
     "timeline.subscribe": (params, call) => {
-      sessions.check(params.session);
+      const ofSideChat = chats.has(params.session);
+      if (!ofSideChat) sessions.check(params.session);
       const stream = timelineStream(params.session);
       const held = call.subscriptions();
       if (
@@ -1179,11 +1227,16 @@ function serverHandlers(
           `This connection already follows ${maxTimelineSubscriptions} timelines, its most, so it cannot follow another`,
         );
       }
-      const subscription = sessions.subscribe(
-        params,
-        (change) => call.sendEvent("timeline.changed", change),
-        call.features?.includes(grownItemsFeature),
-      );
+      const sendItems = (change: TimelineChanged) => call.sendEvent("timeline.changed", change);
+      const takesGrown = call.features?.includes(grownItemsFeature);
+      const subscription = ofSideChat
+        ? chats.subscribe(
+            params,
+            sendItems,
+            (chat) => call.sendEvent("sideChats.changed", chat),
+            takesGrown,
+          )
+        : sessions.subscribe(params, sendItems, takesGrown);
       call.subscribe(stream, subscription.unsubscribe);
       return subscription.result;
     },

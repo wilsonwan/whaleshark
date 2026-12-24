@@ -158,6 +158,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
     },
     tools: "http",
     copies: true,
+    copiesStartCold: true,
     onlyTools: true,
     capabilities: {
       models: true,

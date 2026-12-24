@@ -25,7 +25,6 @@ import {
   maxServerUploads,
   maxStoredAttachmentBytes,
   uploadTimeLimitMs,
-  type AgentCapabilities,
   type Attachment,
   type ParsedParams,
   type Result,
@@ -48,6 +47,7 @@ import {
   removeStored,
   writeBytes,
 } from "../stored-files.ts";
+import type { AdapterCapabilities } from "../adapter.ts";
 import type { SessionClock } from "../timeline.ts";
 import { CopyError, checkCopy, readSource, type CopyOptions } from "./copy.ts";
 import { kindOf, signatureLength } from "./kinds.ts";
@@ -110,7 +110,7 @@ export interface SessionAttachments {
   check(
     ids: readonly string[],
     agent: string,
-    takes: AgentCapabilities,
+    takes: AdapterCapabilities,
     again?: boolean,
   ): StoredAttachment[];
   /** Links pending attachments to a queue entry. Run it in the caller's transaction. */
@@ -374,7 +374,7 @@ export class Attachments implements SessionAttachments {
   check(
     ids: readonly string[],
     agent: string,
-    takes: AgentCapabilities,
+    takes: AdapterCapabilities,
     again = false,
   ): StoredAttachment[] {
     const seen = new Set<string>();

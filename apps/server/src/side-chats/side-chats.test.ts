@@ -1,0 +1,442 @@
+import { afterEach, expect, test } from "vite-plus/test";
+import type { EventData, KnownItem, MethodName, Result, SideChat } from "@whaleshark/protocol";
+import type { AdapterEvent, AgentAdapter } from "../adapter.ts";
+import type { Handlers } from "../methods.ts";
+import { memoryDatabase, setupHandlers } from "../test-connection.ts";
+import { TestClock, testAdapter } from "../test-sessions.ts";
+import {
+  brokeOutText,
+  chatGoneText,
+  nothingToCopyText,
+  restoreMs,
+  unwatchedCloseMs,
+} from "./side-chats.ts";
+
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+const project = "7f0c1c1e-2f64-4f0e-9d0b-6f1f3c5f4a11";
+const stops: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+});
+
+function setup({
+  db = memoryDatabase(),
+  adapter = {},
+  clock = new TestClock(),
+}: {
+  db?: ReturnType<typeof memoryDatabase>;
+  adapter?: Partial<AgentAdapter>;
+  clock?: TestClock;
+} = {}) {
+  db.prepare(
+    "INSERT OR IGNORE INTO projects (id, name, path, trust) VALUES (?, 'api', '/srv/api', 'trusted')",
+  ).run(project);
+  const agent = testAdapter();
+  const grants: { session: string; revoked: boolean }[] = [];
+  const handlers = setupHandlers({
+    db,
+    sessionClock: clock,
+    environment: async () => ({ PATH: "/usr/bin" }),
+    adapters: [
+      {
+        ...agent.adapter,
+        tools: "http",
+        copies: true,
+        onlyTools: true,
+        ...adapter,
+      } as AgentAdapter,
+    ],
+    grant: (session) => {
+      const grant = { session, revoked: false };
+      grants.push(grant);
+      return {
+        tools: {
+          url: "http://127.0.0.1:1/mcp",
+          token: "t",
+          preAllowed: ["read_file"],
+          servers: [],
+        },
+        revoke: () => (grant.revoked = true),
+      };
+    },
+    onStop: (stop) => stops.push(stop),
+  });
+  const events: { name: string; data: unknown }[] = [];
+  const subscriptions = new Map<string, () => void>();
+  const call = {
+    sendEvent: (name: string, data: unknown) => events.push({ name, data }),
+    subscriptions: () => [...subscriptions.keys()],
+    subscribe: (name: string, end: () => void) => subscriptions.set(name, end),
+    unsubscribe: (name: string) => {
+      subscriptions.get(name)?.();
+      subscriptions.delete(name);
+    },
+  } as unknown as Parameters<Handlers["timeline.subscribe"]>[1];
+  const ask = async <N extends MethodName>(name: N, params: object) => {
+    const handler = handlers[name] as (params: object, from: typeof call) => unknown;
+    return (await handler(params, call)) as Result<N>;
+  };
+  const open = async (session: string, fresh?: true) => {
+    const { chat } = await ask("sideChats.open", { session, ...(fresh && { fresh }) });
+    await tick();
+    return chat;
+  };
+  const send = async (chat: string, text = "Why?") => {
+    await ask("sideChats.send", { chat, text });
+    await tick();
+  };
+  const items = async (session: string) =>
+    (await ask("timeline.fetch", { session })).items as KnownItem[];
+  const states = () =>
+    events
+      .filter(({ name }) => name === "sideChats.changed")
+      .map(({ data }) => data as EventData<"sideChats.changed">);
+  const session = async () => {
+    const { id } = (await ask("sessions.start", { project, agent: "test" })).session;
+    await ask("sessions.send", { session: id, text: "Build it" });
+    await tick();
+    agent.report({ type: "reference", reference: "conversation-1" });
+    agent.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    return id;
+  };
+  return { db, clock, agent, grants, handlers, ask, open, send, items, states, session };
+}
+
+const says = (text: string): AdapterEvent => ({
+  type: "item-added",
+  key: "a",
+  content: { kind: "agent", author: "Test agent", model: null, text, streaming: false },
+});
+const uses = (name: string, status = "done", input = '{"path":"src/a.ts"}'): AdapterEvent => ({
+  type: "item-added",
+  key: name + status,
+  content: {
+    kind: "tool",
+    status,
+    duration: 1,
+    tool: { kind: "other", name, summary: null, input, output: null, outputTruncated: false },
+  },
+});
+const command: AdapterEvent = {
+  type: "item-added",
+  key: "c",
+  content: {
+    kind: "tool",
+    status: "done",
+    duration: 1,
+    tool: { kind: "command", command: "rm x", output: null, outputTruncated: false, exitCode: 0 },
+  },
+};
+const done: AdapterEvent = { type: "turn-ended", outcome: "done" };
+
+test("a side chat is a copy held to the reading tools, and the session never sees it", async () => {
+  const { agent, ask, open, send, items, session, grants } = setup();
+  const id = await session();
+  const before = await items(id);
+  await ask("sessions.setMode", { session: id, mode: "full-access" });
+  const chat = await open(id);
+  expect(chat).toMatchObject({ session: id, working: false, empty: true, deleted: false });
+  expect(agent.last().options).toMatchObject({
+    sessionId: chat.id,
+    folder: "/srv/api",
+    onlyTools: true,
+    copyOf: { reference: "conversation-1" },
+    tools: { preAllowed: ["read_file"] },
+  });
+  expect(agent.last().options.reference).toBeUndefined();
+  expect(grants.at(-1)).toMatchObject({ session: chat.id });
+  await send(chat.id, "/compact this?");
+  expect(agent.last().turns).toEqual([
+    expect.stringMatching(/^\[Side chat\].*\n\n\/compact this\?$/s),
+  ]);
+  agent.report(uses("mcp__whaleshark__read_file"));
+  agent.report(says("Because."));
+  agent.report(done);
+  expect(await items(chat.id)).toMatchObject([
+    { kind: "user", text: "/compact this?" },
+    { kind: "tool", tool: { kind: "read", path: "src/a.ts" } },
+    { kind: "agent", text: "Because." },
+  ]);
+  expect((await items(id)).slice(0, before.length)).toEqual(before);
+  expect(JSON.stringify(await items(id))).not.toContain("Because.");
+});
+
+test("it works while the session works, and neither stops the other", async () => {
+  const { agent, ask, open, send, items, session } = setup();
+  const id = await session();
+  await ask("sessions.send", { session: id, text: "More" });
+  await tick();
+  const work = agent.last();
+  const chat = await open(id);
+  await send(chat.id);
+  const aside = agent.last();
+  expect(aside).not.toBe(work);
+  expect(aside.turns[0]).toContain("The session is at work now");
+  aside.options.report(says("Aside"));
+  aside.options.report(done);
+  expect(work).toMatchObject({ interrupts: 0, closes: 0 });
+  work.options.report(says("Work"));
+  expect((await items(id)).at(-1)).toMatchObject({ kind: "user", text: "More" });
+  work.options.report(done);
+  expect((await items(id)).at(-1)).toMatchObject({ kind: "agent", text: "Work" });
+});
+
+test.each([
+  ["a command", command],
+  ["a tool of another server", uses("mcp__mail__send")],
+  ["a tool of ours that a side chat does not have", uses("mcp__whaleshark__session_send")],
+  ["a request", { type: "request", key: "r", details: {} } as AdapterEvent],
+])("%s stops the agent and fails the answer", async (_, event) => {
+  const { agent, open, send, items, session, grants } = setup();
+  const chat = await open(await session());
+  await send(chat.id);
+  agent.report(event);
+  expect(agent.last().closes).toBe(1);
+  expect(grants.at(-1)!.revoked).toBe(true);
+  expect(await items(chat.id)).toMatchObject([
+    { kind: "user" },
+    { kind: "turn-end", outcome: "failed", error: brokeOutText },
+  ]);
+});
+
+test("a call that was refused does no harm", async () => {
+  const { agent, open, send, items, session } = setup();
+  const chat = await open(await session());
+  await send(chat.id);
+  agent.report(uses("Write", "declined"));
+  agent.report(done);
+  expect(agent.last().closes).toBe(0);
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "tool", status: "declined" });
+});
+
+test("an agent that cannot show that it only reads does not answer", async () => {
+  const { agent, open, send, items, session } = setup();
+  const id = await session();
+  agent.failures.open = new Error("It kept a tool of its own.");
+  const chat = await open(id);
+  await send(chat.id);
+  expect(await items(chat.id)).toMatchObject([
+    { kind: "user" },
+    { kind: "turn-end", outcome: "failed", error: "It kept a tool of its own." },
+  ]);
+});
+
+test("a chat is kept when it closes, and goes on in its own conversation", async () => {
+  const { agent, clock, ask, open, send, session, db } = setup();
+  const id = await session();
+  const chat = await open(id);
+  await ask("timeline.subscribe", { session: chat.id });
+  await send(chat.id);
+  agent.report({ type: "reference", reference: "copy-1" });
+  agent.report(says("One"));
+  agent.report(done);
+  clock.advance(unwatchedCloseMs);
+  expect(agent.last().closes).toBe(0);
+  await ask("timeline.unsubscribe", { session: chat.id });
+  clock.advance(unwatchedCloseMs);
+  expect(agent.last().closes).toBe(1);
+  const count = agent.opened.length;
+  expect(await open(id)).toMatchObject({ id: chat.id, empty: false });
+  expect(agent.opened).toHaveLength(count + 1);
+  expect(agent.last().options).toMatchObject({ reference: "copy-1", onlyTools: true });
+  expect(agent.last().options.copyOf).toBeUndefined();
+  await send(chat.id, "And?");
+  expect(agent.last().turns[0]).toMatch(/^\[Side chat, read only\..*\]\n\nAnd\?$/);
+  const again = setup({ db });
+  expect(await again.open(id)).toMatchObject({ id: chat.id, working: false });
+  expect((await again.items(chat.id)).at(-1)).toMatchObject({
+    kind: "turn-end",
+    outcome: "interrupted",
+  });
+});
+
+test("an unused copy is made anew when the session went on", async () => {
+  const { agent, ask, open, session } = setup();
+  const id = await session();
+  const chat = await open(id);
+  const copy = agent.last();
+  await open(id);
+  expect(agent.last()).toBe(copy);
+  await ask("sessions.rename", { session: id, title: "Other" });
+  await ask("sessions.send", { session: id, text: "More" });
+  await tick();
+  expect(await open(id)).toMatchObject({ id: chat.id });
+  expect(copy.closes).toBe(1);
+  expect(agent.last()).not.toBe(copy);
+});
+
+test("stop ends the answer, also while the agent starts", async () => {
+  const { agent, clock, ask, open, send, items, session } = setup();
+  const id = await session();
+  const chat = await open(id);
+  await send(chat.id);
+  await ask("sideChats.stop", { chat: chat.id });
+  expect(agent.last().interrupts).toBe(1);
+  agent.report({ type: "turn-ended", outcome: "interrupted" });
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "turn-end", outcome: "stopped" });
+  await send(chat.id);
+  await ask("sideChats.stop", { chat: chat.id });
+  clock.advance(5000);
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "turn-end", outcome: "stopped" });
+  expect(agent.last().closes).toBe(1);
+  let release = () => {};
+  agent.failures.hold = new Promise((resolve) => (release = resolve));
+  await send(chat.id);
+  await ask("sideChats.stop", { chat: chat.id });
+  release();
+  await tick();
+  await tick();
+  expect(agent.last()).toMatchObject({ turns: [], closes: 1 });
+});
+
+test("a second question waits for the answer", async () => {
+  const { ask, open, send, session } = setup();
+  const chat = await open(await session());
+  await send(chat.id);
+  await expect(ask("sideChats.send", { chat: chat.id, text: "Now?" })).rejects.toMatchObject({
+    code: "session_busy",
+  });
+});
+
+test("deleting can be undone, and a new chat takes the place of the old one", async () => {
+  const { agent, clock, ask, open, send, items, session } = setup();
+  const id = await session();
+  const first = await open(id);
+  await send(first.id);
+  agent.report(done);
+  const second = await open(id, true);
+  expect(second.id).not.toBe(first.id);
+  await expect(ask("sideChats.send", { chat: first.id, text: "?" })).rejects.toMatchObject({
+    code: "not_found",
+  });
+  const restored = (await ask("sideChats.restore", { chat: first.id })).chat;
+  expect(restored).toMatchObject({ id: first.id, deleted: false, empty: false });
+  expect((await open(id)).id).toBe(first.id);
+  await expect(ask("sideChats.restore", { chat: second.id })).rejects.toMatchObject({
+    code: "not_found",
+  });
+  await ask("sideChats.delete", { chat: first.id });
+  clock.advance(restoreMs + 1);
+  const third = await open(id);
+  await send(third.id);
+  await ask("sideChats.delete", { chat: third.id });
+  await expect(items(first.id)).rejects.toMatchObject({ code: "not_found" });
+});
+
+test("a follower is told of each change of the chat", async () => {
+  const { agent, ask, open, send, session, states } = setup();
+  const chat = await open(await session());
+  await ask("timeline.subscribe", { session: chat.id });
+  await send(chat.id);
+  agent.report(done);
+  await ask("sideChats.delete", { chat: chat.id });
+  const seen = states().map(({ working, empty, deleted }: SideChat) => ({
+    working,
+    empty,
+    deleted,
+  }));
+  expect(seen).toEqual([
+    { working: true, empty: false, deleted: false },
+    { working: false, empty: false, deleted: false },
+    { working: false, empty: false, deleted: true },
+  ]);
+});
+
+test("its cost counts for the session, once, and not against the session's own count", async () => {
+  const { agent, db, open, send, session } = setup();
+  const id = await session();
+  const chat = await open(id);
+  const usage = {
+    type: "usage",
+    model: "small",
+    input: 10,
+    output: 5,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: null,
+    cost: 7,
+  } as const;
+  agent.report({ type: "reference", reference: "copy-1" });
+  for (const text of ["One", "Two"]) {
+    await send(chat.id, text);
+    agent.report({ ...usage, totals: { small: usage } } as unknown as AdapterEvent);
+    agent.report(done);
+  }
+  const rows = db.prepare("SELECT session_id, turn_seq, cost_micros, at FROM usage").all();
+  expect(rows).toMatchObject([
+    { session_id: id, turn_seq: -1, cost_micros: 7 },
+    { session_id: id, turn_seq: -2, cost_micros: 7 },
+  ]);
+  expect(rows.every((row) => row.at !== null)).toBe(true);
+  expect(db.prepare("SELECT usage_so_far FROM sessions").get()!.usage_so_far).toBeNull();
+  expect(db.prepare("SELECT * FROM side_chat_copies").all()).toEqual([
+    { agent: "test", agent_reference: "copy-1" },
+  ]);
+});
+
+test("it ends with its session", async () => {
+  const { agent, ask, open, send, items, session, db } = setup();
+  const id = await session();
+  const chat = await open(id);
+  await send(chat.id);
+  await ask("sessions.archive", { session: id, archived: true });
+  expect(agent.last().closes).toBe(1);
+  await expect(ask("sideChats.open", { session: id })).rejects.toMatchObject({
+    code: "session_archived",
+  });
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "turn-end", outcome: "stopped" });
+  await ask("sessions.archive", { session: id, archived: false });
+  expect((await open(id)).id).toBe(chat.id);
+  await ask("projects.remove", { id: project });
+  await expect(items(chat.id)).rejects.toMatchObject({ code: "not_found" });
+  expect(db.prepare("SELECT count(*) AS n FROM side_chat_items").get()!.n).toBe(0);
+});
+
+test("a session with nothing to copy, and an agent that cannot be held, have none", async () => {
+  const { ask } = setup();
+  const start = async (from: typeof ask) =>
+    (await from("sessions.start", { project, agent: "test" })).session.id;
+  await expect(ask("sideChats.open", { session: await start(ask) })).rejects.toThrow(
+    nothingToCopyText,
+  );
+  const other = setup({ adapter: { onlyTools: undefined } });
+  const { agents } = await other.ask("agents.list", {});
+  expect(agents[0]!.capabilities).toMatchObject({ sideChat: false });
+  await expect(other.open(await other.session())).rejects.toMatchObject({ code: "not_allowed" });
+  expect((await ask("agents.list", {})).agents[0]!.capabilities).toMatchObject({ sideChat: true });
+});
+
+test("a copy that is gone is made anew by the next question", async () => {
+  const { agent, open, send, items, session } = setup();
+  const chat = await open(await session());
+  await send(chat.id);
+  agent.report({ type: "reference", reference: "copy-1" });
+  agent.report(done);
+  await send(chat.id);
+  agent.report({ type: "conversation-gone" });
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "turn-end", error: chatGoneText });
+  await send(chat.id);
+  expect(agent.last().options).toMatchObject({ copyOf: { reference: "conversation-1" } });
+  expect(agent.last().turns[0]).toMatch(/^\[Side chat\]/);
+});
+
+test("a long conversation is said to cost more only where the copy reads it anew", async () => {
+  const cost = async (copiesStartCold?: true, used = 60_000) => {
+    const { agent, ask, open, session } = setup({ adapter: { copiesStartCold } });
+    const id = await session();
+    await ask("sessions.send", {
+      session: id,
+      text: "More",
+    } satisfies { session: string; text: string });
+    await tick();
+    agent.report({ type: "context", used, limit: 200_000 });
+    agent.report(done);
+    return (await open(id)).costsMore;
+  };
+  expect(await cost(true)).toBe(true);
+  expect(await cost(true, 20_000)).toBe(false);
+  expect(await cost()).toBe(false);
+});

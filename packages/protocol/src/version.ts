@@ -11,6 +11,7 @@ import { conversationSearchFeature } from "./session-search.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
+import { sideChatsFeature } from "./side-chats.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
 
@@ -61,6 +62,7 @@ export const supportedFeatures: readonly string[] = [
   conversationSearchFeature,
   speechRecommendationFeature,
   sayInsteadFeature,
+  sideChatsFeature,
 ];
 
 /**
@@ -121,6 +123,8 @@ export const androidAppName = "whaleshark-android";
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
+ * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
+ * capabilities have `sideChat`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -165,6 +169,7 @@ export const serverFeatures: readonly string[] = [
   conversationSearchFeature,
   speechRecommendationFeature,
   sayInsteadFeature,
+  sideChatsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

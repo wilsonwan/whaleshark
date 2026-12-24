@@ -48,6 +48,8 @@ export const agentCapabilitiesSchema = z.object({
   files: z.boolean().default(false),
   /** Whether it takes recordings with every model. A model may take them where its agent does not. */
   audio: z.boolean().default(false),
+  /** Whether a session of it can have a side chat. */
+  sideChat: z.boolean().default(false),
 });
 
 export type AgentCapabilities = z.output<typeof agentCapabilitiesSchema>;

@@ -2165,6 +2165,7 @@ const agentsList = {
             images: false,
             files: false,
             audio: false,
+            sideChat: false,
             commands: false,
           },
         },
@@ -2188,6 +2189,7 @@ const agentsList = {
             images: false,
             files: false,
             audio: false,
+            sideChat: false,
             commands: false,
           },
         },
@@ -2215,6 +2217,7 @@ const agentsList = {
             images: false,
             files: false,
             audio: false,
+            sideChat: false,
             commands: false,
           },
         },
@@ -2238,6 +2241,7 @@ const agentsList = {
             images: false,
             files: false,
             audio: false,
+            sideChat: false,
             commands: false,
           },
         },
@@ -2265,6 +2269,7 @@ const agentsList = {
             images: false,
             files: false,
             audio: false,
+            sideChat: false,
             commands: false,
           },
         },
@@ -2288,6 +2293,7 @@ const agentsList = {
             images: true,
             files: true,
             audio: false,
+            sideChat: false,
             commands: true,
           },
         },
@@ -2311,6 +2317,7 @@ const agentsList = {
             images: false,
             files: true,
             audio: false,
+            sideChat: false,
             commands: false,
           },
         },
@@ -2620,6 +2627,30 @@ const sessionsArchived = {
     { epoch, sessions: [], next: archivedPlace },
     { epoch, sessions: [], next: null },
   ],
+};
+
+const sideChat = {
+  id: "5b0f9e7e-3c1d-4b7a-9d55-0c8a4e2f7a10",
+  session: sessionId,
+  working: false,
+  empty: true,
+  costsMore: false,
+  deleted: false,
+};
+const sideChats = [sideChat, { ...sideChat, working: true, empty: false }];
+const ofSideChat = [{ chat: sideChat.id }];
+const sideChatExamples = {
+  "sideChats.open": {
+    params: [{ session: sessionId }, { session: sessionId, fresh: true as const }],
+    result: sideChats.map((chat) => ({ chat })),
+  },
+  "sideChats.send": {
+    params: [{ chat: sideChat.id, text: "Which file holds the limits?" }],
+    result: [{}],
+  },
+  "sideChats.stop": { params: ofSideChat, result: [{}] },
+  "sideChats.delete": { params: ofSideChat, result: [{}] },
+  "sideChats.restore": { params: ofSideChat, result: [{ chat: sideChat }] },
 };
 
 const sessionsSearch = {
@@ -5851,6 +5882,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.archived", 1060, sessionsArchived.params),
     ...requests("sessions.get", 1070, sessionsGet.params),
     ...requests("sessions.search", 8300, sessionsSearch.params),
+    ...requests("sideChats.open", 8400, sideChatExamples["sideChats.open"].params),
+    ...requests("sideChats.send", 8410, sideChatExamples["sideChats.send"].params),
+    ...requests("sideChats.stop", 8420, ofSideChat),
+    ...requests("sideChats.delete", 8430, ofSideChat),
+    ...requests("sideChats.restore", 8440, ofSideChat),
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
@@ -6253,6 +6289,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
+    ...sideChats.map((data) => ({ type: "event", name: "sideChats.changed", data })),
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
     ...readAloudStates.map((data) => ({ type: "event", name: "readAloud.changed", data })),
@@ -7127,6 +7164,7 @@ export const methodExamples: Record<
   "sessions.markUnread": sessionsMarkUnread,
   "sessions.archived": sessionsArchived,
   "sessions.search": sessionsSearch,
+  ...sideChatExamples,
   "sessions.get": sessionsGet,
   "timeline.fetch": timelineFetch,
   "timeline.edits": timelineEdits,
@@ -7224,6 +7262,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   ],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
+  "sideChats.changed": sideChats,
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
   "readAloud.changed": readAloudStates,

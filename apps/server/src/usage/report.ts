@@ -250,7 +250,8 @@ export async function usageReport(
       db
         .prepare(
           `SELECT DISTINCT s.agent,s.agent_reference FROM sessions s JOIN usage u ON s.id=u.session_id AND s.agent=u.agent WHERE s.agent_reference IS NOT NULL
-          UNION SELECT agent,agent_reference FROM removed_sessions WHERE agent_reference IS NOT NULL`,
+          UNION SELECT agent,agent_reference FROM removed_sessions WHERE agent_reference IS NOT NULL
+          UNION SELECT agent,agent_reference FROM side_chat_copies`,
         )
         .all()
         .map((r) => r.agent + ":" + r.agent_reference),

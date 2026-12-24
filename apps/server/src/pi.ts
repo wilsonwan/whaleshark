@@ -55,6 +55,7 @@ export function piAdapter(
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     tools: "http",
     copies: true,
+    copiesStartCold: true,
     onlyTools: true,
     capabilities: {
       models: true,

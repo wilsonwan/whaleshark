@@ -1,0 +1,51 @@
+import { z } from "zod";
+import { entityIdSchema } from "./directory.ts";
+import { messageTextSchema } from "./sessions.ts";
+
+export const sideChatsFeature = "side-chats";
+
+/**
+ * A chat beside a session. Its agent starts as a copy of the session's conversation and can only
+ * read. Its id takes the place of a session's in `timeline.subscribe`, `timeline.unsubscribe` and
+ * `timeline.fetch`.
+ */
+export const sideChatSchema = z.object({
+  id: entityIdSchema,
+  session: entityIdSchema,
+  /** Whether it is answering now. */
+  working: z.boolean(),
+  /** Whether nothing was asked in it yet. */
+  empty: z.boolean(),
+  /** Whether its first answer reads the session's long conversation anew, which costs more. */
+  costsMore: z.boolean(),
+  /** A deleted one comes back with `sideChats.restore`, for at least ten minutes. */
+  deleted: z.boolean(),
+});
+
+export type SideChat = z.output<typeof sideChatSchema>;
+
+const oneChat = z.object({ chat: entityIdSchema });
+
+export const sideChatMethods = {
+  /**
+   * Gives a session's side chat, or makes one, and readies its agent. With `fresh`, a new one takes
+   * the place of the one there is, which is deleted.
+   */
+  "sideChats.open": {
+    params: z.object({ session: entityIdSchema, fresh: z.literal(true).optional() }),
+    result: z.object({ chat: sideChatSchema }),
+  },
+  "sideChats.send": {
+    params: oneChat.extend({ text: messageTextSchema }),
+    result: z.object({}),
+  },
+  "sideChats.stop": { params: oneChat, result: z.object({}) },
+  "sideChats.delete": { params: oneChat, result: z.object({}) },
+  /** Brings a deleted side chat back, in the place of a newer one of its session. */
+  "sideChats.restore": { params: oneChat, result: z.object({ chat: sideChatSchema }) },
+};
+
+export const sideChatEvents = {
+  /** A side chat's new state, sent to a connection that subscribed to its timeline. */
+  "sideChats.changed": { data: sideChatSchema },
+};

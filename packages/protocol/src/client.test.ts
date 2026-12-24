@@ -105,6 +105,7 @@ describe("client connection", () => {
           "conversation-search",
           "dictation-recommend",
           "say-instead",
+          "side-chats",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

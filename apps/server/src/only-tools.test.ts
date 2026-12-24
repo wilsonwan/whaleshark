@@ -196,8 +196,12 @@ describe("OpenCode", () => {
     openCodeProblem({ get: async (path) => answers[path] }, "ses_a", rules);
 
   test("starts without the person's and the project's configuration", async () => {
-    const { env, remove } = await onlyToolsEnvironment();
-    expect(env).toMatchObject({ OPENCODE_CONFIG: undefined, OPENCODE_CONFIG_PROJECT_DISABLE: "1" });
+    const { env, remove } = await onlyToolsEnvironment({
+      OPENCODE_CONFIG: "/own/opencode.json",
+      OPENCODE_API_KEY: "kept",
+    });
+    expect(env).toMatchObject({ OPENCODE_API_KEY: "kept", OPENCODE_CONFIG_PROJECT_DISABLE: "1" });
+    expect(env).not.toHaveProperty("OPENCODE_CONFIG");
     expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).toMatchObject({
       plugins: [],
       permissions: [{ action: "*", resource: "*", effect: "deny" }],
