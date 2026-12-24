@@ -339,13 +339,13 @@ export class ConnectionPool {
   }
 
   /**
-   * Sends `bye` with `stopping` to each client that has had its hello and has no output waiting,
-   * then closes every connection at once. A client that does not read gets no bye and delays
-   * nothing.
+   * Sends `bye` with `stopping` to each client that has had its hello and has read what its socket
+   * was given, after what was written to it since, then closes every connection at once. A client
+   * that does not read gets no bye and delays nothing.
    */
   stop(): void {
     for (const [socket, { connection, output }] of this.#sockets) {
-      const canWrite = !socket.destroyed && output.unsent === 0;
+      const canWrite = !socket.destroyed && socket.writableLength === 0;
       connection.stop(canWrite);
       output.flush(canWrite);
       socket.destroy();
