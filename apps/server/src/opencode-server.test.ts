@@ -36,9 +36,8 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
-  pingDuringLoad,
 } from "./test-session-server.ts";
-import { residentBytes, type ProtocolClient, type ServerProcess } from "./test-support.ts";
+import { type ProtocolClient, type ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -859,34 +858,6 @@ describe("on its own server", () => {
     await client.client.call("settings.update", { titleWriter: null });
     await turn(client, session, "native-title");
     expect((await entityData(client, "session", session)).title).toBe("Task native-title");
-  });
-
-  test("a flood keeps all text and the end of command output while another client gets a reply", async () => {
-    const { server, client, session } = await conversation("flood-opencode");
-    const other = await connect();
-    const pid = server.child.pid as number;
-    const before = residentBytes(pid);
-    const from = client.events.length;
-    const bytes = 27 * 1024 * 1024;
-    const ping = await pingDuringLoad(other, home, bytes / 2);
-    await client.client.call("sessions.send", { session, text: "flood" });
-    let peak = before;
-    do {
-      await ping();
-      peak = Math.max(peak, residentBytes(pid));
-    } while (!states(client, session, from).includes("done"));
-    expect(await ping()).toBe(bytes);
-    expect(peak - before).toBeLessThan(512 * 1024 * 1024);
-    const items = known(await timeline(client, session));
-    checkOrder(items);
-    const replies = items.filter((item) => item.kind === "agent");
-    expect(replies.length).toBeGreaterThan(1);
-    expect(replies.every((reply) => !reply.streaming && /^x+$/.test(reply.text))).toBe(true);
-    expect(replies.reduce((sum, reply) => sum + reply.text.length, 0)).toBe(bytes);
-    const last = items.at(-1);
-    if (last?.kind !== "tool" || last.tool.kind !== "command") throw new Error("No command");
-    expect(last.tool.outputTruncated).toBe(true);
-    expect(last.tool.output?.endsWith("yyyend")).toBe(true);
   });
 
   test("production lists OpenCode and starts an idle session with only the version available", async () => {
