@@ -112,6 +112,7 @@ internal fun ForgeHome(
     frame: Frame,
     all: List<Machine>,
     overview: ForgeOverview,
+    addProject: (Machine, AddWay?) -> Unit,
     opened: ForgeOpened?,
     open: (Machine, ForgeSource, String) -> Unit,
     create: (Machine, ForgeSource) -> Unit,
@@ -244,6 +245,7 @@ internal fun ForgeHome(
             shown,
             chosen != null,
             overview,
+            addProject,
             opened,
             open,
             loading,
@@ -322,6 +324,7 @@ private fun ForgeRows(
     shown: List<ForgeSource>,
     single: Boolean,
     overview: ForgeOverview,
+    addProject: (Machine, AddWay?) -> Unit,
     opened: ForgeOpened?,
     open: (Machine, ForgeSource, String) -> Unit,
     loading: Boolean,
@@ -349,6 +352,8 @@ private fun ForgeRows(
     val offline = machines.filter { m ->
         !m.online && (!single || m.sources.any { s -> s in shown })
     }
+    val host = machines.find { it.online }?.machine
+    val nothingOnGitHub = !single && offline.isEmpty() && elsewhere.size == shown.size
     val now = remember(entries) { System.currentTimeMillis() }
     LazyColumn(
         Modifier.fillMaxSize().testTag("forge-rows").refreshes(refresh),
@@ -436,11 +441,8 @@ private fun ForgeRows(
             }
         if (shown.isEmpty() && offline.isEmpty())
             item(key = "none", contentType = "empty") {
-                Quiet(
-                    LineIcons.anvil,
-                    if (single) "The chosen project is not available now."
-                    else "Add a project to see its PRs, issues and runs.",
-                )
+                if (single) Quiet(LineIcons.anvil, "The chosen project is not available now.")
+                else EmptyForge(outside = false, host?.let { { addProject(it, null) } })
             }
         items(
             offline,
@@ -477,6 +479,8 @@ private fun ForgeRows(
             item(key = "outside", contentType = "outside") {
                 if (single)
                     Quiet(LineIcons.anvil, outsideText(elsewhere.first().second.code.orEmpty()))
+                else if (nothingOnGitHub)
+                    EmptyForge(outside = true, host?.let { { addProject(it, AddWay.GITHUB) } })
                 else
                     Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                         ForgeQuiet(

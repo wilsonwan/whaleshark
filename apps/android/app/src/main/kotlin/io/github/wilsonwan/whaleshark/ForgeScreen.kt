@@ -25,6 +25,7 @@ internal fun ForgeScreen(
     all: List<Machine>,
     machine: Machine?,
     overview: ForgeOverview,
+    addProject: (Machine, AddWay?) -> Unit,
     pick: (Machine) -> Unit,
     back: () -> Unit,
     active: () -> Boolean,
@@ -57,6 +58,7 @@ internal fun ForgeScreen(
             frame,
             all,
             overview,
+            addProject,
             if (opened)
                 ForgeOpened(
                     checkNotNull(machine).entry.id,
