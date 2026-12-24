@@ -73,12 +73,23 @@ sealed interface ForgeRow {
     val key: String
 }
 
-data class ForgeAccount(val state: String, val login: String? = null, val message: String? = null)
+data class ForgeAccount(
+    val state: String,
+    val login: String? = null,
+    val message: String? = null,
+    /** GitHub refused a sign-in that the computer still keeps. */
+    val expired: Boolean? = null,
+)
 
 internal fun readForgeAccount(f: Fields): ForgeAccount {
     val state = f.one("state", "signed-in", "signed-out", "unavailable")
     return if (state == "signed-in") ForgeAccount(state, login = f.text("login", 39))
-    else ForgeAccount(state, message = f.text("message", 500))
+    else
+        ForgeAccount(
+            state,
+            message = f.text("message", 500),
+            expired = f.optional("expired") { _, _ -> f.boolean("expired") },
+        )
 }
 
 data class ForgeRepository(

@@ -56,7 +56,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
     case "request": {
       const details = requestDetails(item.details);
       if (!details) return { ...fields, kind: "unknown" };
-      const { choice, answers, answeredBy, trusted } = item;
+      const { choice, answers, answeredBy, trusted, instead } = item;
       return {
         ...fields,
         kind: "request",
@@ -65,6 +65,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         outcome:
           details.kind === "secret" && item.outcome === "dismissed" ? "declined" : item.outcome,
         ...(choice && { choice }),
+        ...(instead && { instead }),
         ...(answers && { answers }),
         ...(answeredBy && { answeredBy }),
         ...(trusted !== undefined && { trusted }),
@@ -121,6 +122,7 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
       return {
         kind: "approval",
         title: server.title,
+        ...(server.asks && { asks: server.asks }),
         reason: server.reason,
         subject,
         choices: approvalChoices(choices),

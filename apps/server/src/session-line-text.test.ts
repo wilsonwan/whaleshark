@@ -34,21 +34,34 @@ const question = (text: string) => ({
 
 describe("a request", () => {
   test("says what is asked", () => {
-    expect(runs("git push")).toBe("Wants to run git push");
+    expect(runs("git push")).toBe("Run this command? git push");
     const edits = (...changes: ReturnType<typeof change>[]) =>
       asks({ kind: "edit", changes, changesOmitted: 0 });
-    expect(edits(change("/srv/api/src/cart.ts"))).toBe("Wants to edit cart.ts");
-    expect(edits(change("a"), change("b"), change("c", "deleted"))).toBe("Wants to edit 3 files");
-    expect(edits(change("C:\\api\\old.ts", "deleted"))).toBe("Wants to delete old.ts");
+    expect(edits(change("/srv/api/src/cart.ts"))).toBe("Edit cart.ts?");
+    expect(edits(change("a"), change("b"), change("c", "deleted"))).toBe("Edit 3 files?");
+    expect(edits(change("C:\\api\\old.ts", "deleted"))).toBe("Delete old.ts?");
     expect(asks({ kind: "edit", changes: [change("a")], changesOmitted: 1999 })).toBe(
-      "Wants to edit 2,000 files",
+      "Edit 2,000 files?",
     );
     expect(asks({ kind: "tool", name: "mcp__tracker__create_issue", input: null })).toBe(
-      "Wants to use create_issue from tracker",
+      "Use create_issue from tracker?",
     );
-    expect(asks({ kind: "tool", name: "pull_request_merge", input: null })).toBe(
-      "Wants to merge a pull request",
-    );
+    expect(runs("npm install zod")).toBe("Install the package zod?");
+    expect(runs("git push -u origin fix")).toBe("Run this command? git push -u origin fix");
+    const named = { kind: "command", command: "git push -u origin fix" } as const;
+    expect(
+      requestText(
+        {
+          kind: "approval",
+          title: "t",
+          asks: "Push the branch fix to GitHub?",
+          reason: null,
+          subject: named,
+          choices: [],
+        },
+        scrub,
+      ),
+    ).toBe("Push the branch fix to GitHub?");
     const one = question("Keep the **old** `/v1` route?");
     expect(requestText({ kind: "question", questions: [one] }, scrub)).toBe(
       "Keep the old /v1 route?",
@@ -66,28 +79,30 @@ describe("a request", () => {
 
   test("a long command shows its program and first words, then an ellipsis", () => {
     const long = runs(`rm -rf ${"/srv/data/old ".repeat(30)}`);
-    expect(long).toMatch(/^Wants to run rm -rf \/srv\/data\/old .*\/srv\/data\/old …$/u);
+    expect(long).toMatch(/^Run this command\? rm -rf \/srv\/data\/old .*\/srv\/data\/old …$/u);
     expect(size(long)).toBeLessThanOrEqual(maxSessionLineLength);
-    expect(runs(`rm -rf /tmp/${"x".repeat(300)}`)).toBe("Wants to run rm -rf …");
+    expect(runs(`rm -rf /tmp/${"x".repeat(300)}`)).toBe("Run this command? rm -rf …");
     expect(runs(`TOKEN="${"a ".repeat(200)}" MODE=x rm -rf /srv`)).toBe(
-      "Wants to run … rm -rf /srv",
+      "Run this command? … rm -rf /srv",
     );
     const program = runs(`/opt/${"x".repeat(300)} --all`);
-    expect(program).toMatch(/^Wants to run \/opt\/x+…$/u);
+    expect(program).toMatch(/^Run this command\? \/opt\/x+…$/u);
     expect(size(program)).toBeLessThanOrEqual(maxSessionLineLength);
   });
 
   test("whatever a command leaves out leaves an ellipsis", () => {
-    expect(runs("git status\nrm -rf /srv")).toBe("Wants to run git status …");
-    expect(runs(`git status${" ".repeat(9000)}; rm -rf /srv`)).toBe("Wants to run git status …");
-    expect(runs("# List the files\n\nrm -rf /srv")).toBe("Wants to run rm -rf /srv");
-    expect(runs("# List \\\nrm -rf /srv\nls")).toBe("Wants to run rm -rf /srv …");
-    expect(runs("rm \\\n  -rf /srv")).toBe("Wants to run rm -rf /srv");
-    expect(runs("# nothing")).toBe("Wants to run a command");
+    expect(runs("git status\nrm -rf /srv")).toBe("Run this command? git status …");
+    expect(runs(`git status${" ".repeat(9000)}; rm -rf /srv`)).toBe(
+      "Run this command? git status …",
+    );
+    expect(runs("# List the files\n\nrm -rf /srv")).toBe("Run this command? rm -rf /srv");
+    expect(runs("# List \\\nrm -rf /srv\nls")).toBe("Run this command? rm -rf /srv …");
+    expect(runs("rm \\\n  -rf /srv")).toBe("Run this command? rm -rf /srv");
+    expect(runs("# nothing")).toBe("Run this command?");
   });
 
   test("a command shows where it holds characters that cannot be seen", () => {
-    expect(runs("rm\t-rf \u202e/srv\u200b\u0007")).toBe("Wants to run rm -rf �/srv��");
+    expect(runs("rm\t-rf \u202e/srv\u200b\u0007")).toBe("Run this command? rm -rf �/srv��");
   });
 });
 
@@ -131,7 +146,7 @@ describe("an answer", () => {
 
 test("a secret is replaced before anything is cut, joined or stripped", () => {
   secrets.add(1, "hunter2 is_the_word");
-  expect(runs("login hunter2 is_the_word")).toBe("Wants to run login [secret]");
+  expect(runs("login hunter2 is_the_word")).toBe("Run this command? login [secret]");
   expect(answer("The key is hunter2 is_the_word. Bye.")).toBe("The key is [secret].");
   expect(answer("The key is **hunter2** is_the_word.")).toBe("The key is [secret].");
   const split = answer(`${"a".repeat(140)} hunter2 is_the_word`);

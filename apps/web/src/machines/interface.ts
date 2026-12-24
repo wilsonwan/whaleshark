@@ -110,6 +110,11 @@ export interface DesktopMachines {
   trustedWay?(id: string): Promise<TrustedWay | undefined>;
   /** One step of the check of an SSH connection, run on this computer. Absent from older apps. */
   check?(id: string, step: CheckStep): Promise<StepResult>;
+  /**
+   * What lets this computer in when it is run on a computer that takes keys only, or null when this
+   * computer has no key. Absent from older apps.
+   */
+  keyCommand?(id: string): Promise<string | null | undefined>;
   storeProblem(): Promise<string | null>;
   /** This app's name and the public key it asks for access with. Absent from older apps. */
   device?(): Promise<{ name: string; key: string } | undefined>;
@@ -339,7 +344,7 @@ export function readMachines(
     if (typeof method !== "function") return undefined;
     raw[name] = (...args) => (method as (...args: unknown[]) => unknown).apply(source, args);
   }
-  const { check, device, join, trustedWay, setHubWay } = source;
+  const { check, device, join, trustedWay, keyCommand, setHubWay } = source;
   return {
     ...(typeof device === "function" &&
       typeof join === "function" && {
@@ -366,6 +371,17 @@ export function readMachines(
         try {
           const way = await (trustedWay as (id: string) => unknown).call(source, id);
           return readWay(way);
+        } catch {
+          return undefined;
+        }
+      },
+    }),
+    ...(typeof keyCommand === "function" && {
+      keyCommand: async (id: string) => {
+        try {
+          const read = record(await (keyCommand as (id: string) => unknown).call(source, id));
+          const command = read?.command;
+          return command === null || textField(command) ? command : undefined;
         } catch {
           return undefined;
         }

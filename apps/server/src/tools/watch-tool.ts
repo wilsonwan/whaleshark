@@ -49,7 +49,7 @@ export const watchTool = defineTool({
         session,
         {
           kind: "approval",
-          title: (on ? "Watch" : "Stop watching") + " pull request #" + number + "?",
+          title: (on ? "Watch" : "Stop watching") + " PR #" + number + "?",
           reason: null,
           subject: { kind: "tool", name: "pull_request_watch", input },
           choices: [

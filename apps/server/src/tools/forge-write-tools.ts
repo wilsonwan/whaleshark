@@ -315,7 +315,7 @@ export const forgeWriteTools = [
         target.session,
         {
           kind: "approval",
-          title: "Merge pull request #" + number + "?",
+          title: "Merge PR #" + number + "?",
           reason: null,
           subject: { kind: "tool", name: "pull_request_merge", input },
           choices: [

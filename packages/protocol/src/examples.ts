@@ -2707,6 +2707,15 @@ const sessionsAnswer = {
     { session: sessionId, request: requestId, answer: { kind: "approval", choice: "deny" } },
     {
       session: sessionId,
+      request: requestId,
+      answer: {
+        kind: "approval",
+        choice: "deny",
+        instead: "Use the validator we already have",
+      },
+    },
+    {
+      session: sessionId,
       request: questionRequestId,
       answer: {
         kind: "question",
@@ -2791,6 +2800,27 @@ const editApproval = {
     changesOmitted: 0,
   },
   choices: [allowOnce, allowSession, deny],
+};
+
+const askedApproval = {
+  kind: "approval",
+  title: "Run a command",
+  asks: "Install the package zod?",
+  reason: null,
+  subject: { kind: "command", command: "pnpm add zod" },
+  choices: [
+    { ...allowOnce, reach: "once" },
+    { id: "allow-turn", label: "Allow for this turn", allows: true, reach: "turn" },
+    { ...allowSession, reach: "session" },
+    {
+      id: "allow-always",
+      label: "Allow — In this folder",
+      allows: true,
+      reach: "always",
+      words: "In this folder",
+    },
+    deny,
+  ],
 };
 
 const toolApproval = {
@@ -3130,6 +3160,22 @@ export const itemExamples: readonly unknown[] = [
     details: editApproval,
     outcome: "answered",
     choice: { label: "Allow for this session", allows: true },
+  },
+  {
+    ...envelope(371),
+    kind: "request",
+    request: "f6b0c4d8-3e5a-4b7c-8d9e-4f6a8b0c2d3e",
+    details: askedApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(372),
+    kind: "request",
+    request: "f6b0c4d8-3e5a-4b7c-8d9e-4f6a8b0c2d3e",
+    details: askedApproval,
+    outcome: "answered",
+    choice: { label: "Deny", allows: false },
+    instead: "Use the validator we already have",
   },
   {
     ...envelope(39),
@@ -5124,6 +5170,12 @@ const forgeAccount = {
       state: "signed-out",
       message:
         "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.",
+    },
+    {
+      state: "signed-out",
+      message:
+        "GitHub is not signed in on the computer with the server. Sign in to it in Whaleshark.",
+      expired: true,
     },
     {
       state: "unavailable",

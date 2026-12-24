@@ -203,7 +203,7 @@ class ServerScreenTest : ShellFixture() {
             )
         text("Could not read")
         tag("server-offer").assertDoesNotExist()
-        text("Needs you · sign-in needed")
+        text("Needs you to sign in")
         tag("server-check").assertTextEquals("Sign in")
         assertEquals(listOf(ServerCommand.OPEN), panel.calls)
         tap("server-check")
@@ -303,7 +303,7 @@ class ServerScreenTest : ShellFixture() {
         tag("server-offer-m").assertDoesNotExist()
         card()
         text("Update this app.")
-        text("speaks protocol 2")
+        text("This app is too old for the server on office.")
         text("Server version 3.0.0")
         panel.link.value = MachineState.Incompatible(AppInfo("server", "1.0.0"), 0)
         panel.show(offer(idle = Idle.UNKNOWN, confirmation = exception))
@@ -674,7 +674,7 @@ class ServerScreenTest : ShellFixture() {
             shell.machines.value!!.single().setup!!.progress.value.result is Outcome.Failure
         }
         tag("trust").assertDoesNotExist()
-        text("Needs you · unknown host key")
+        text("Has a host key to check")
         tap("server-check")
         awaitTag("trust")
         tap("cancel")

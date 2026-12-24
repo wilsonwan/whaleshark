@@ -1,5 +1,5 @@
 import { readdirSync } from "node:fs";
-import { readProcess, type ProcessReader } from "../agent-records.ts";
+import { readProcess, type ProcessReader } from "../process-stat.ts";
 import { killProcessGroup } from "../agent-process.ts";
 
 function read(pid: number) {

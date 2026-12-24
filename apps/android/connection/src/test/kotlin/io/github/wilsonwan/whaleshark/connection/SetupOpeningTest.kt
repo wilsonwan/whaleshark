@@ -91,7 +91,7 @@ class SetupOpeningTest {
         tried.clear()
         mismatches = false
         assertEquals(
-            AttachResult.NeedsPerson(NeedsPersonReason.AuthRejected),
+            AttachResult.NeedsPerson(NeedsPersonReason.KeyNotKnown),
             (machine.withSetup(false) {} as SetupResult.Failed).failure,
         )
         assertEquals(listOf(routes.first()), tried)

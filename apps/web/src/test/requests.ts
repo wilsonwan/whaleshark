@@ -1,8 +1,8 @@
 import { approvalChoices, type Request, type RequestKind } from "../requests/model";
 
 export const choices = approvalChoices([
-  { id: "once", label: "Approve once", allows: true },
-  { id: "session", label: "Approve for session", allows: true },
+  { id: "once", label: "Allow once", allows: true, reach: "once" },
+  { id: "session", label: "Allow for this session", allows: true, reach: "session" },
   { id: "deny", label: "Deny", allows: false },
 ]);
 

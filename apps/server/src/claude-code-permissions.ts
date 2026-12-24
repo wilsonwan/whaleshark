@@ -73,6 +73,8 @@ export const allowSessionLabel = "Allow for this session";
 export const denyLabel = "Deny";
 
 export const deniedMessage = "The user denied this action.";
+export const insteadMessage = (words: string) =>
+  `The user denied this action and said what to do instead: ${words}`;
 export const dismissedMessage = "The user dismissed the questions and did not answer them.";
 export const subagentReason = "From a subagent.";
 export const uncheckedReason = "Auto mode could not check this action.";
@@ -137,6 +139,8 @@ export type PendingCall =
 export interface Described {
   details: Approval | Questions;
   call: PendingCall;
+  /** The call does more than its details show. */
+  more?: true;
 }
 
 function isObject(value: unknown): value is Fields {
@@ -163,9 +167,16 @@ export function describeCall(
   if (questions !== undefined) return describeQuestions(fields, questions, clean);
   const suggestions = offeredSuggestions(options);
   const name = toolName === "" ? unnamedTool : toolName;
-  const choices: Approval["choices"] = [{ id: allowOnceId, label: allowOnceLabel, allows: true }];
+  const choices: Approval["choices"] = [
+    { id: allowOnceId, label: allowOnceLabel, allows: true, reach: "once" },
+  ];
   if (suggestions !== undefined) {
-    choices.push({ id: allowSessionId, label: allowSessionLabel, allows: true });
+    choices.push({
+      id: allowSessionId,
+      label: allowSessionLabel,
+      allows: true,
+      reach: "session",
+    });
   }
   choices.push({ id: denyId, label: denyLabel, allows: false });
   const details: Approval = {
@@ -178,7 +189,11 @@ export function describeCall(
     subject: subjectOf(name, fields, files, clean),
     choices,
   };
-  return { details: fit(details, clean), call: { kind: "approval", input: fields, suggestions } };
+  return {
+    details: fit(details, clean),
+    call: { kind: "approval", input: fields, suggestions },
+    ...(fields.dangerouslyDisableSandbox === true && { more: true }),
+  };
 }
 
 function offeredSuggestions(options: CallOptions): PermissionUpdate[] | undefined {
@@ -406,7 +421,7 @@ function approvalResult(
       refused: false,
     };
   }
-  return deny(deniedMessage);
+  return deny(answer.instead === undefined ? deniedMessage : insteadMessage(answer.instead));
 }
 
 function questionResult(

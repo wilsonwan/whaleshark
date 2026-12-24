@@ -30,6 +30,16 @@ const needsPerson =
     unreachable: false,
   });
 
+/** `ssh` lists the ways to sign in that the computer still offers, last of all. */
+function takesOnlyKeys(stderr: string): boolean {
+  const offered = [...stderr.matchAll(/Permission denied \(([a-z0-9,@.-]+)\)/g)].at(-1)?.[1];
+  const ways = offered?.split(",") ?? [];
+  return (
+    ways.includes("publickey") &&
+    !ways.some((way) => way === "password" || way === "keyboard-interactive")
+  );
+}
+
 const unreachable = (phrase: string) => () => ({
   outcome: { state: "unavailable" as const, message: phrase },
   unreachable: true,
@@ -67,7 +77,12 @@ const failureRows: readonly Row[] = [
   {
     classification: "auth",
     pattern: /Permission denied|Too many authentication failures/,
-    classify: needsPerson("auth"),
+    classify: (host, stderr) => {
+      const refused = needsPerson("auth")(host, stderr);
+      return takesOnlyKeys(stderr)
+        ? { ...refused, outcome: { ...refused.outcome, keysOnly: true } }
+        : refused;
+    },
   },
   {
     classification: "cannot-resolve",

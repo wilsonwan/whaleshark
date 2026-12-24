@@ -2,7 +2,6 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
-import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.Entity
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -21,10 +20,9 @@ internal data class Status(val words: String, val color: ColorToken) {
         get() = words.removePrefix("Needs you: ")
 }
 
-internal fun MachineState.status(now: Long): Status =
+internal fun MachineState.status(): Status =
     with(ColorTokens) {
         when (val state = this@status) {
-            MachineState.Idle -> Status("Not connected", textMuted)
             is MachineState.Connecting ->
                 Status(
                     if (state.starting) "The server is starting…" else "Connecting…",
@@ -35,31 +33,17 @@ internal fun MachineState.status(now: Long): Status =
                     "Connected${if (state.throughHub) " through the hub" else ""} · ${state.app.version.oneLine()}",
                     statusDone,
                 )
-            is MachineState.Reconnecting -> {
-                val seconds = ((state.nextAttemptAt - now + 999) / 1000).coerceAtLeast(0)
-                Status("Reconnecting in $seconds s · ${state.lastFailure.oneLine()}", statusWorking)
-            }
-            is MachineState.NeedsPerson -> {
-                val reason =
-                    when (state.reason) {
-                        is NeedsPersonReason.HostKeyUnknown -> "unknown host key"
-                        is NeedsPersonReason.HostKeyChanged -> "changed host key"
-                        NeedsPersonReason.SignInNeeded -> "sign-in needed"
-                        NeedsPersonReason.AuthRejected -> "sign-in rejected"
-                        NeedsPersonReason.KeyUnreadable -> "phone key unreadable"
-                    }
-                Status("Needs you · $reason", statusApprBadgeFg)
-            }
-            is MachineState.NotInstalled ->
+            else -> {
+                val refusal = checkNotNull(state.refusal())
                 Status(
-                    if (state.reason == NotInstalledReason.Missing) "Whaleshark is not installed"
-                    else "The server needs an update",
-                    statusError,
+                    refusal.short,
+                    when {
+                        refusal == ConnectionRefusal.OFF -> textMuted
+                        refusal.failed -> statusError
+                        else -> statusApprBadgeFg
+                    },
                 )
-            is MachineState.NotRunning -> Status("The server is not running", statusError)
-            is MachineState.Incompatible ->
-                Status("Needs an update: the server speaks protocol ${state.protocol}", statusError)
-            is MachineState.Failed -> Status(state.message.oneLine(), statusError)
+            }
         }
     }
 

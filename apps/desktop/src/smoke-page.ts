@@ -1487,7 +1487,7 @@ async function checkSession(step: SmokeChannel["step"]) {
   await checkSessionList();
   step("Allow once");
   await sendFromComposer("approval");
-  await answerRequest("Run this command?", "Allow once");
+  await answerRequest("Install the packages of this project?", "Allow");
   await until(
     () => stepsRan(approvalCommand) === 1 && smokeSessionState(document) === "Done",
     "the approved command to run and the smoke session to be done",

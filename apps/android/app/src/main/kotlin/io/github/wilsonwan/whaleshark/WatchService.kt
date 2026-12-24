@@ -279,7 +279,7 @@ internal class WatchOwner(
                 is MachineState.Incompatible,
                 is MachineState.NotInstalled -> {
                     if (watch.active && !watch.reaching && running && allowed)
-                        notices.stopped(id, connection.name, state.status(wall()).words)
+                        notices.stopped(id, connection.name, state.status().words)
                     watch.clear()
                 }
                 MachineState.Idle -> if (!watch.pending) watch.clear() else unreachable(now)

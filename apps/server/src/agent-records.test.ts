@@ -9,17 +9,19 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import {
   AgentRecords,
   endLeftoverAgents,
-  parseProcessStat,
   prepareRecordsFolder,
   type KillFunction,
 } from "./agent-records.ts";
+import { agentVariable } from "./agent-programs.ts";
+import { parseProcessStat, readProcess } from "./process-stat.ts";
 import { withTimeout } from "./test-support.ts";
 import { TestClock } from "./test-sessions.ts";
 
@@ -284,4 +286,25 @@ test("a link is removed without reading what it points at, and a folder is left 
   expect(log).toEqual([
     `Leaving the folder ${join(folder, "sub")} in the records of agent processes alone`,
   ]);
+});
+
+test("the programs of an agent that is gone are ended by its mark, and no others", async () => {
+  const program = (mark: string) =>
+    spawn("sleep", ["60"], { detached: true, stdio: "ignore", env: { [agentVariable]: mark } });
+  const left = program("left");
+  const other = program("other");
+  await Promise.all([once(left, "spawn"), once(other, "spawn")]);
+  new AgentRecords({ folder, log: () => {}, readProcess: () => ({ start: "1", group: 1 }) }).add(
+    2 ** 22 + 1,
+    "left",
+  );
+  const log: string[] = [];
+  const clock = new TestClock();
+  const ending = endLeftoverAgents({ folder, log: (line) => log.push(line), clock });
+  expect(await once(left, "exit")).toEqual([null, "SIGTERM"]);
+  clock.advance(2000);
+  await ending;
+  expect(log).toEqual(["Ended the programs of agents that an earlier server left running (1)"]);
+  expect(readProcess(other.pid as number)).toBeDefined();
+  other.kill("SIGKILL");
 });

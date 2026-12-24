@@ -21,7 +21,28 @@ sealed interface ApprovalSubject {
     data class ToolCall(val name: String, val input: String?) : ApprovalSubject
 }
 
-data class ApprovalChoice(val id: String, val label: String, val allows: Boolean)
+/** The server takes what to do instead with a refusal. */
+const val SAY_INSTEAD = "say-instead"
+
+/** What an approval asks about a command when the server cannot say safely what it does. */
+const val PLAIN_COMMAND_WORDS = "Run this command?"
+
+/** How far a yes reaches. */
+enum class ChoiceReach {
+    ONCE,
+    TURN,
+    SESSION,
+    ALWAYS,
+}
+
+/** [words] is what the agent calls the choice, when that says more than its [reach]. */
+data class ApprovalChoice(
+    val id: String,
+    val label: String,
+    val allows: Boolean,
+    val reach: ChoiceReach? = null,
+    val words: String? = null,
+)
 
 data class ChosenApproval(val label: String, val allows: Boolean)
 
@@ -43,6 +64,8 @@ sealed class RequestDetails(val kind: String) {
         val reason: String?,
         val subject: ApprovalSubject,
         val choices: List<ApprovalChoice>,
+        /** What will happen, as one question. Null from an older server. */
+        val asks: String? = null,
     ) : RequestDetails("approval")
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
@@ -97,6 +120,14 @@ private fun readDetails(f: Fields): RequestDetails =
                         it.text("id", Limits.MAX_CHOICE_ID_LENGTH),
                         it.text("label", Limits.MAX_CHOICE_LABEL_LENGTH),
                         it.boolean("allows"),
+                        it.optional("reach") { value, _ ->
+                            ChoiceReach.entries.find { reach ->
+                                JsonPrimitive(reach.name.lowercase()) == value
+                            }
+                        },
+                        it.optional("words") { value, path ->
+                            readText(value, path, Limits.MAX_CHOICE_LABEL_LENGTH)
+                        },
                     )
                 }
             if (
@@ -110,6 +141,9 @@ private fun readDetails(f: Fields): RequestDetails =
                 f.nullableText("reason", Limits.MAX_REQUEST_REASON_LENGTH),
                 readSubject(f.fields("subject")),
                 choices,
+                f.optional("asks") { value, path ->
+                    readText(value, path, Limits.MAX_REQUEST_TITLE_LENGTH)
+                },
             )
         }
         "question" ->
@@ -170,11 +204,15 @@ internal fun readRequestItem(f: Fields): ItemContent.Request {
             f.list("answers", count, count, ::readQuestionAnswer)
         } else null
     val trusted = if (answered && details is RequestDetails.Trust) f.boolean("trusted") else null
-    return ItemContent.Request(id, details, outcome, choice, answers, trusted)
+    f.presentIf("instead", "instead" in f.json && choice?.allows == false)
+    val instead =
+        f.optional("instead") { value, path -> readText(value, path, Limits.MAX_WRITTEN_LENGTH) }
+    return ItemContent.Request(id, details, outcome, choice, answers, trusted, instead)
 }
 
 sealed interface Answer {
-    data class Approval(val choice: String) : Answer
+    /** [instead], beside a choice that denies, is what the agent should do. */
+    data class Approval(val choice: String, val instead: String? = null) : Answer
 
     data class Questions(val answers: List<QuestionAnswer>) : Answer
 
@@ -196,7 +234,11 @@ private fun QuestionAnswer.fits(question: Question): Boolean =
 fun Answer.matches(details: RequestDetails): Boolean =
     when (this) {
         is Answer.Approval ->
-            details is RequestDetails.Approval && details.choices.any { it.id == choice }
+            details is RequestDetails.Approval &&
+                details.choices.any { it.id == choice && (instead == null || !it.allows) } &&
+                (instead == null ||
+                    instead.isNotBlank() &&
+                        instead.codePointCount(0, instead.length) <= Limits.MAX_WRITTEN_LENGTH)
         is Answer.Questions ->
             details is RequestDetails.Questions &&
                 answers.size == details.questions.size &&
@@ -210,6 +252,7 @@ internal fun Answer.json(): JsonObject = buildJsonObject {
         is Answer.Approval -> {
             put("kind", "approval")
             put("choice", answer.choice)
+            answer.instead?.let { put("instead", it) }
         }
         is Answer.Trust -> {
             put("kind", "trust")

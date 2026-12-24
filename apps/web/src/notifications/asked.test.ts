@@ -29,8 +29,8 @@ const question = (text: string) => ({
 const body = (request: Request) => lines("S", askedBy(request), undefined, "P").body;
 
 test.each([
-  [approval({ kind: "command", command: " git push\n" }), "Run: git push · P"],
-  [approval({ kind: "command", command: "a\nb\u202e" }), "Run: a\\nb[U+202E] · P"],
+  [approval({ kind: "command", command: " git push\n" }), "Run this command? git push · P"],
+  [approval({ kind: "command", command: "a\nb\u202e" }), "Run this command? a\\nb[U+202E] · P"],
   [approval({ kind: "edit", changes: [change("a.ts")] }), "Edit: a.ts · P"],
   [
     approval({ kind: "edit", changes: [change("a"), change("a"), change("b")], changesOmitted: 2 }),
@@ -56,6 +56,17 @@ test.each([
   expect(body(request)).toBe(expected);
 });
 
+test("a notification asks in the words of the server, and adds the command when they say nothing of it", () => {
+  const command = { kind: "command", command: "pnpm add zod" } as const;
+  const asked = (asks: string, subject: Parameters<typeof approval>[0] = command) =>
+    body({ ...approval(subject), asks } as Request);
+  expect(asked("Install the package zod?")).toBe("Install the package zod? · P");
+  expect(asked("Run this command?")).toBe("Run this command? pnpm add zod · P");
+  expect(asked("Edit cart.ts?", { kind: "edit", changes: [change("src/cart.ts")] })).toBe(
+    "Edit cart.ts? · P",
+  );
+});
+
 test("a long question is cut before what follows it, which stays whole with the project", () => {
   const long = ask({ kind: "question", questions: [question("🐋".repeat(4000)), question("B?")] });
   expect(body(long)).toBe("🐋".repeat(128) + "… and 1 more · P");
@@ -63,8 +74,10 @@ test("a long question is cut before what follows it, which stays whole with the 
 
 test("a key is hidden before the text is cut, in a request and in an answer", () => {
   const { text, hidden } = hiddenKeyExamples[0]!;
-  expect(askedBy(approval({ kind: "command", command: text })).text).toBe("Run: " + hidden);
-  const padding = "x ".repeat(55);
+  expect(askedBy(approval({ kind: "command", command: text })).text).toBe(
+    "Run this command? " + hidden,
+  );
+  const padding = "x ".repeat(48);
   const cut = body(approval({ kind: "command", command: padding + text }));
   expect(cut).toContain("sk-ant-••••••••");
   expect(cut).not.toContain("api03");

@@ -237,6 +237,7 @@ type RequestContent = Extract<ItemContent, { kind: "request" }>;
 
 function cutRequestStrings(content: RequestContent): RequestContent {
   const cut: RequestContent = { ...content, details: cutDetailsStrings(content.details) };
+  if (content.instead !== undefined) cut.instead = cutString(content.instead, maxWrittenLength);
   if (content.answers !== undefined) {
     cut.answers = content.answers.map((answer) => ({
       ...answer,

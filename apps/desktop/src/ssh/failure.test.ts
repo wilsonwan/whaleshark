@@ -27,7 +27,7 @@ describe("what a failed ssh means", () => {
     [
       "auth",
       "alice@box: Permission denied (publickey).",
-      { state: "needs-person", reason: "auth" },
+      { state: "needs-person", reason: "auth", keysOnly: true },
       false,
     ],
     [
@@ -179,4 +179,16 @@ test("a connection with pinned host keys says that another computer answered", (
   expect(
     classifyFailure("ada@box: Permission denied (publickey).", 255, host, "Kiln"),
   ).toMatchObject({ classification: "auth" });
+});
+
+test("a computer that offers another way than a key does not count as one that takes keys only", () => {
+  const keysOnly = (stderr: string) => {
+    const { outcome } = classifyFailure(stderr, 255, host);
+    return outcome.state === "needs-person" && outcome.keysOnly === true;
+  };
+  expect(keysOnly("ada@box: Permission denied (publickey,gssapi-with-mic).")).toBe(true);
+  expect(keysOnly("ada@box: Permission denied (publickey,password).")).toBe(false);
+  expect(keysOnly("ada@box: Permission denied (publickey,keyboard-interactive).")).toBe(false);
+  expect(keysOnly("Permission denied, please try again.")).toBe(false);
+  expect(keysOnly("Received disconnect: Too many authentication failures")).toBe(false);
 });

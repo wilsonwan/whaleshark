@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -414,6 +415,34 @@ class SessionRulesTest {
     fun answeredApprovalLabelsHaveTheirOwnBound() {
         val approved = itemExamples.first { "choice" in it }
         bound(100) { approved.with("choice", approved.obj("choice").with("label", it)) }
+    }
+
+    @Test
+    fun aRequestSaysWhatWillHappenAndHowFarAYesReaches() {
+        val asked = itemExamples.first { "asks" in it.toString() }
+        val details = (asked.item().content as ItemContent.Request).details
+        details as RequestDetails.Approval
+        assertEquals("Install the package zod?", details.asks)
+        assertEquals(ChoiceReach.entries + null, details.choices.map { it.reach })
+        assertEquals("In this folder", details.choices[3].words)
+        val newer = asked.toString().replace("\"turn\"", "\"week\"")
+        val read = Json.parseToJsonElement(newer).jsonObject.item().content as ItemContent.Request
+        assertNull((read.details as RequestDetails.Approval).choices[1].reach)
+    }
+
+    @Test
+    fun onlyARefusalSaysWhatToDoInstead() {
+        val refused = itemExamples.first { "instead" in it }
+        assertEquals(
+            "Use the validator we already have",
+            (refused.item().content as ItemContent.Request).instead,
+        )
+        val choice = refused.obj("choice")
+        unknown(refused.with("choice", choice.with("allows", JsonPrimitive(true))))
+        val details = (refused.item().content as ItemContent.Request).details
+        assertTrue(Answer.Approval("deny", "Use pnpm").matches(details))
+        assertFalse(Answer.Approval("allow-once", "Use pnpm").matches(details))
+        assertFalse(Answer.Approval("deny", " ").matches(details))
     }
 
     @Test

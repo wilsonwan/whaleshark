@@ -4,8 +4,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
-import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -45,20 +43,22 @@ internal fun clock(period: Long): Long {
 @Composable
 internal fun ConnectionStatus(state: MachineState?, stale: Boolean = false) {
     val status =
-        state?.status(if (state is MachineState.Reconnecting) clock(1000) else 0)
-            ?: Status("Needs you · local network permission", ColorTokens.statusApprBadgeFg)
+        state?.status()
+            ?: Status(ConnectionRefusal.LOCAL_NETWORK.short, ColorTokens.statusApprBadgeFg)
     val words = status.words
     Text(
         if (stale) "Not up to date · $words" else words,
         color = LocalWhalesharkColors.current[status.color],
         style = MaterialTheme.typography.bodyMedium,
     )
-    for (change in state?.warnings().orEmpty()) {
+    state.detail()?.let {
         Text(
-            "Host key changed for ${change.address}\nStored: ${change.stored}\nOffered: ${change.offered}",
-            color = MaterialTheme.colorScheme.error,
+            it,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
         )
     }
+    ChangedHostKeys(state)
 }
 
 private val awakeProblems =
@@ -80,32 +80,10 @@ internal data class Trouble(val text: String, val action: String, val connects: 
 
 /** Null while the connection works, or is on its way for the first time. */
 internal fun trouble(name: String, state: MachineState?): Trouble? {
-    fun connect(text: String, action: String) = Trouble(text, action, connects = true)
-    fun open(text: String, action: String) = Trouble(text, action, connects = false)
-    return when (state) {
-        null -> connect("$name needs access to your local network", "Allow")
-        MachineState.Idle -> connect("$name is not connected", "Connect")
-        is MachineState.Connecting -> null
-        is MachineState.Connected ->
-            if (state.warnings().isEmpty()) null else open("A host key of $name changed", "Review")
-        is MachineState.Reconnecting -> connect("$name cannot be reached", "Try again")
-        is MachineState.NeedsPerson ->
-            when (state.reason) {
-                is NeedsPersonReason.HostKeyUnknown ->
-                    connect("$name has a host key to check", "Check")
-                is NeedsPersonReason.HostKeyChanged ->
-                    open("The host key of $name changed", "Review")
-                NeedsPersonReason.SignInNeeded -> connect("$name asks you to sign in", "Sign in")
-                NeedsPersonReason.AuthRejected ->
-                    connect("$name did not accept the sign-in", "Sign in")
-                NeedsPersonReason.KeyUnreadable -> open("This phone's key cannot be read", "Review")
-            }
-        is MachineState.NotInstalled ->
-            if (state.reason == NotInstalledReason.Missing)
-                open("Whaleshark is not installed on $name", "Set up")
-            else open("The server on $name needs an update", "Update")
-        is MachineState.Incompatible -> open("$name and this app need the same version", "Review")
-        is MachineState.NotRunning -> connect("The server on $name is not running", "Try again")
-        is MachineState.Failed -> connect("$name cannot be reached", "Try again")
-    }
+    if (state is MachineState.Connected && state.warnings().isNotEmpty())
+        return Trouble("A host key of $name changed", "Review", connects = false)
+    val refusal = state.refusal() ?: return null
+    return if (refusal == ConnectionRefusal.NOT_LET_IN)
+        Trouble(refusal.about(name), "Let it in", connects = false)
+    else Trouble(refusal.about(name), refusal.button, refusal.connects)
 }

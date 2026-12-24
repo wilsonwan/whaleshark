@@ -350,7 +350,7 @@ function queueOf(session: string, start: number): QueueEntry[] {
 }
 
 const lines: Readonly<Record<string, NonNullable<Session["line"]>>> = {
-  s01: { kind: "request", text: "Wants to run pnpm --filter ssh test" },
+  s01: { kind: "request", text: "Push the branch tunnel-reconnect to GitHub?" },
   s02: { kind: "request", text: "Has 2 questions for you" },
   s03: { kind: "request", text: "Needs the password of the signing key" },
   s04: { kind: "request", text: "Asks whether to trust this folder" },

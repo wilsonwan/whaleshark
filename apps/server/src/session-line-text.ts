@@ -1,6 +1,7 @@
 import {
   maxSessionLineLength,
-  type ApprovalSubject,
+  plainCommandWords,
+  type Approval,
   type FileChange,
   type ItemContent,
   type PlanStep,
@@ -8,6 +9,7 @@ import {
   type Tool,
 } from "@whaleshark/protocol";
 import type { GivenSecrets } from "./given-secrets.ts";
+import { askWords } from "./request-words.ts";
 import { prefix } from "./session-title.ts";
 import { isOpen } from "./timeline.ts";
 
@@ -135,7 +137,7 @@ function commandText(lead: string, command: string, scrub: Scrub): string {
   const { text, more } = openingOf(command, scrub);
   const lines = text.split(/[\n\r\u2028\u2029]/u);
   const start = lines.findIndex((line) => /^\s*[^\s#]/u.test(line));
-  if (start === -1) return `${lead} a command`;
+  if (start === -1) return lead === plainCommandWords ? lead : `${lead} a command`;
   const [first = "", ...others] = lines
     .slice(start)
     .join("\n")
@@ -193,31 +195,18 @@ function toolText(verb: string, name: string, scrub: Scrub): string {
   return named(verb, server && tool ? `${tool} from ${server}` : name, `${verb} a tool`, scrub);
 }
 
-const ownActions: Readonly<Record<string, string>> = {
-  settings_update: "Wants to change this connection's settings",
-  browser_act: "Wants to act in the browser",
-  pull_request_merge: "Wants to merge a pull request",
-  pull_request_watch: "Wants to change the watch on a pull request",
-};
-
-function approvalText(subject: ApprovalSubject, scrub: Scrub): string {
-  switch (subject.kind) {
-    case "command":
-      return commandText("Wants to run", subject.command, scrub);
-    case "edit":
-      return changesText({ edit: "Wants to edit", delete: "Wants to delete" }, subject, scrub);
-    case "tool":
-      return Object.hasOwn(ownActions, subject.name)
-        ? (ownActions[subject.name] as string)
-        : toolText("Wants to use", subject.name, scrub);
-  }
+function approvalText({ subject, title, asks }: Approval, scrub: Scrub): string {
+  const words = asks ?? askWords({ subject, title });
+  return subject.kind === "command" && words === plainCommandWords
+    ? commandText(plainCommandWords, subject.command, scrub)
+    : fit(scrub(words));
 }
 
-/** What a request asks, in words that follow the session's name. */
+/** What a request asks, on one line under the session's name. */
 export function requestText(details: RequestDetails, scrub: Scrub): string {
   switch (details.kind) {
     case "approval":
-      return approvalText(details.subject, scrub);
+      return approvalText(details, scrub);
     case "question": {
       const [first] = details.questions;
       if (first === undefined || details.questions.length > 1)

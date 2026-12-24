@@ -116,6 +116,25 @@ class PhoneKeyScriptTest {
     }
 
     @Test
+    fun theLineAPersonRunsLetsThePhoneInAndLeavesTheOthers() {
+        val key = Base64.getDecoder().decode(phone.getValue("publicKey").jsonPrimitive.content)
+        val others = "ssh-ed25519 AAAA maren@office"
+        for (before in listOf(null, others)) {
+            freshHome()
+            if (before != null) place(before)
+            val shell = ProcessBuilder("/bin/sh", "-c", letInCommand(key)).redirectErrorStream(true)
+            shell.environment()["HOME"] = home.path
+            val process = shell.start()
+            assertEquals("", process.inputStream.readBytes().decodeToString())
+            assertEquals(0, process.waitFor())
+            val lines = text().lines().filter { it.isNotEmpty() }
+            assertEquals(listOfNotNull(before, phoneLine(phoneLineId(key), key)), lines)
+            assertEquals("rwx------", mode(folder))
+            assertEquals("rw-------", mode(file))
+        }
+    }
+
+    @Test
     fun addsTheLineAsTheServerDoesAndTakesItBack() {
         for (case in cases.getValue("added").jsonArray.map { it.jsonObject }) {
             val name = case.getValue("name").jsonPrimitive.content

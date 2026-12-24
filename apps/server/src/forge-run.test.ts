@@ -137,12 +137,12 @@ test("a shared reading survives a caller leaving, expires at 60 seconds and a fa
   expect(await account()).toEqual({ state: "signed-in", login: "octocat" });
   expect(gh.api()).toHaveLength(1);
   gh.clock.advance(1);
-  expect(await account()).toMatchObject({ state: "signed-out" });
+  expect(await account()).toEqual({ state: "signed-out", message: expect.any(String) });
   await expect(gh.forge.findPullRequest(repository, "topic", gh.request())).rejects.toMatchObject({
     code: "forge_signed_out",
   });
   gh.answer({ code: 1, stderr: "gh: Bad credentials (HTTP 401)\nRun gh auth login." });
-  expect(await account(true)).toMatchObject({ state: "signed-out" });
+  expect(await account(true)).toMatchObject({ state: "signed-out", expired: true });
   await expect(branch()).rejects.toMatchObject({ code: "forge_signed_out" });
   gh.answer({ code: 1, stderr: "gh: no network" });
   await expect(account(true)).rejects.toMatchObject({
