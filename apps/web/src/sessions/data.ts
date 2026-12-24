@@ -652,6 +652,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     ...args: [...T, agent: string, name: string, value: string | null]
   ) => Promise<Outcome<void>>;
 
+  /** What was slow or failed on the server's computer, and where the time went. */
+  diagnostics: (
+    ...args: [...T, params: Params<"record.report">]
+  ) => Promise<Outcome<Result<"record.report">>>;
+  /** The record of the last hours as text to pass on, without ids or names. */
+  exportRecord: (...args: [...T, hours: number]) => Promise<Outcome<Result<"record.export">>>;
+
   usageReport: (
     ...args: [...T, params: Params<"usage.report">]
   ) => Promise<Outcome<Result<"usage.report">>>;

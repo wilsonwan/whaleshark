@@ -27,7 +27,8 @@ export function replacesMessage(source: SessionSource, machine: string) {
 export function proposeMessage(
   source: SessionSource,
   machine: string,
-  project: string,
+  /** Without one, New session chooses. */
+  project: string | undefined,
   message: Pick<ReturnType<Draft["read"]>, "text"> &
     Partial<Pick<ReturnType<Draft["read"]>, "issue" | "from" | "base">>,
   choice?: WorktreeChoice,

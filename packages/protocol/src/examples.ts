@@ -4686,6 +4686,93 @@ const recordExamples = {
       { text: '{"whaleshark":"record","format":1}\n', hours: 10.5 },
     ],
   },
+  "record.report": {
+    params: [
+      { range: "week", zone: "Europe/Lisbon" },
+      { range: "update", zone: "UTC" },
+    ],
+    result: [
+      {
+        from: 1766361600000,
+        to: 1766455200000,
+        recordFrom: 1765100000000,
+        compared: true,
+        findings: [
+          {
+            kind: "failed",
+            title: "Git push failed 6 times",
+            why: "new",
+            count: 6,
+            before: 0,
+            first: 1766370000000,
+            last: 1766450000000,
+            cause: "It took too long",
+            ask: "Git push failed 6 times. This shows more:\nwhaleshark record show 00f067aa0ba902b7",
+          },
+          {
+            kind: "slower",
+            title: "Starting a session takes 2.6 times as long",
+            part: "usual",
+            now: 3400,
+            before: 1300,
+            since: 1766361600000,
+            ask: "Starting a session takes 2.6 times as long. This shows more:\nwhaleshark record check",
+          },
+        ],
+        columns: [
+          { start: 1766361600000, parts: { agent: 90_000, tests: 30_000, first: 4000 } },
+          { start: 1766448000000, parts: {} },
+        ],
+        things: [
+          {
+            key: "start_session",
+            name: "Start a session",
+            count: 12,
+            usual: 3400,
+            slow: 5200,
+            bins: [
+              [94, 10],
+              [99, 2],
+            ],
+            line: [{ ms: 3400, count: 12 }, null],
+            before: { usual: 1300, bins: [[83, 40]] },
+            slower: { name: "Starting a session", times: 2.6 },
+          },
+        ],
+        turns: [
+          {
+            session: sessionId,
+            start: 1766370000000,
+            ms: 124_000,
+            running: false,
+            parts: { agent: 90_000, tests: 30_000, first: 4000 },
+            steps: [
+              { part: "first", name: "Until the first word", ms: 4000, bars: [[0, 4000]] },
+              {
+                part: "agent",
+                name: "The agent itself",
+                ms: 90_000,
+                bars: [
+                  [4000, 34_000],
+                  [64_000, 124_000],
+                ],
+              },
+              { part: "tests", name: "Tests", ms: 30_000, bars: [[34_000, 64_000]] },
+            ],
+          },
+        ],
+      },
+      {
+        from: 1766361600000,
+        to: 1766361600000,
+        compared: false,
+        findings: [],
+        columns: [],
+        things: [],
+        turns: [],
+      },
+    ],
+  },
 };
 const imageExamples = {
   "images.read": {
@@ -5507,6 +5594,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("ports.list", 9450, portExamples["ports.list"].params),
     ...requests("record.add", 9460, recordExamples["record.add"].params),
     ...requests("record.export", 9465, recordExamples["record.export"].params),
+    ...requests("record.report", 9480, recordExamples["record.report"].params),
     {
       type: "request",
       id: 9469,
@@ -5680,6 +5768,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(9450, portExamples["ports.list"].result),
     ...replies(9460, recordExamples["record.add"].result),
     ...replies(9465, recordExamples["record.export"].result),
+    ...replies(9480, recordExamples["record.report"].result),
     refusal(
       1831,
       "same_branch",

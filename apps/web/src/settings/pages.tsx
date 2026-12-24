@@ -1,4 +1,5 @@
 import {
+  Activity,
   AppWindow,
   AudioWaveform,
   Bell,
@@ -21,6 +22,7 @@ import {
 import type { ReactNode } from "react";
 import { AgentsPage } from "../agents";
 import type { DesktopPlatform } from "../desktop";
+import { DiagnosticsPage } from "../diagnostics";
 import { HubPage } from "../hub";
 import { LicencesPage, OwnLicencePage } from "../licences";
 import { McpPage } from "../mcp";
@@ -221,6 +223,15 @@ const categories: readonly Category[] = [
   {
     title: "",
     pages: [
+      {
+        id: "diagnostics",
+        icon: Activity,
+        title: "Diagnostics",
+        terms:
+          "slow failed failures error errors log logs telemetry performance speed time record debug problems",
+        holdsAll: true,
+        render: () => <DiagnosticsPage />,
+      },
       {
         id: "about",
         icon: Info,

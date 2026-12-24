@@ -131,6 +131,16 @@ export const settingsItems: readonly SettingsItem[] = [
     name: "Answer questions from other sessions",
     terms: "agents ordinary access",
   },
+  {
+    page: "diagnostics",
+    name: "Keep a record of what happened",
+    terms: "slow errors log telemetry performance delete turn off",
+  },
+  {
+    page: "diagnostics",
+    name: "Save to a file",
+    terms: "diagnostics export slow errors log telemetry performance report",
+  },
   { page: "about", name: "Version", terms: "app update copy system" },
   {
     page: "about",

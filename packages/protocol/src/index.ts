@@ -42,6 +42,7 @@ export * from "./pull-requests.ts";
 export * from "./ready-to-merge.ts";
 export * from "./reader.ts";
 export * from "./record.ts";
+export * from "./diagnostics.ts";
 export * from "./app-record.ts";
 export * from "./read-aloud.ts";
 export * from "./server-version.ts";

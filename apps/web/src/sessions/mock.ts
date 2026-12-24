@@ -2,6 +2,7 @@ import { createMockForgeSource } from "../forge/mock-source";
 import { mockSchedules } from "../schedules/mock";
 import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
+import { sampleDiagnostics } from "../diagnostics";
 import { families, runningBelow } from "./subagents";
 import { mockUsage } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
@@ -1944,6 +1945,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     setAgentSecret,
     ...mockUsage(agents),
+    diagnostics: ({ range }) =>
+      Promise.resolve(ok(sampleDiagnostics(range, sample.sessions, Date.now()))),
+    exportRecord: (hours) => Promise.resolve(ok({ text: '{"whaleshark":"record"}\n', hours })),
     usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
     ...mockSetup(agents),
     forgeSignIn: () => options.forgeSignIn ?? null,

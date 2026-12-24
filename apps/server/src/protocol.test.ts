@@ -136,6 +136,7 @@ describe("hello and ping", () => {
         "image-read",
         "session-ports",
         "record",
+        "diagnostics",
       ],
       app: { name: "whaleshark-server", version },
     };

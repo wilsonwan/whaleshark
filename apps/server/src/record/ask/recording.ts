@@ -269,12 +269,21 @@ function tellWhenCutOffWasSeen(spans: readonly FoundSpan[], events: readonly Rec
       span.seen = nextStart.get(span.instance) ?? span.seen;
 }
 
-function tellSleep(spans: readonly RecordedSpan[], events: readonly RecordedEvent[]) {
-  const gaps = events.flatMap(({ name, time, attributes }) =>
+export interface Gap {
+  from: number;
+  to: number;
+}
+
+/** The times in which the computer slept. */
+export const sleepOf = (events: readonly RecordedEvent[]): Gap[] =>
+  events.flatMap(({ name, time, attributes }) =>
     name === "clock_gap"
       ? [{ from: time - (attributes["whaleshark.gap"] ?? 0) * 1000, to: time }]
       : [],
   );
+
+function tellSleep(spans: readonly RecordedSpan[], events: readonly RecordedEvent[]) {
+  const gaps = sleepOf(events);
   if (gaps.length === 0) return;
   for (const span of spans) {
     const end = span.end ?? Number.POSITIVE_INFINITY;

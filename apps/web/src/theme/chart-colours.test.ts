@@ -115,3 +115,17 @@ test.each([
         expect(difference(labs[a]!, labs[b]!)).toBeGreaterThanOrEqual(b === a + 1 ? 20 : 12);
   }
 });
+
+test.each([
+  ["light", 0],
+  ["dark", 1],
+] as const)("the parts of a turn stay apart from their neighbours in %s", (_scheme, side) => {
+  const parts = ["agent", "tests", "tools", "first", "person"];
+  const colours = parts.map((part) => parse(pair(`--time-${part}`)[side]!));
+  for (const matrix of Object.values(sight)) {
+    const labs = colours.map((colour) => lab(seen(matrix, colour)));
+    labs.slice(1).forEach((own, index) => {
+      expect(difference(own, labs[index]!)).toBeGreaterThanOrEqual(12);
+    });
+  }
+});

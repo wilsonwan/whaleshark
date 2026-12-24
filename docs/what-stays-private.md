@@ -46,13 +46,19 @@ is gone when the app closes.
   computers or people, addresses, texts of errors, and keys. A model or tool that is not publicly known
   is written as "other".
 - **How long:** it takes at most 32 MB. The oldest part goes when it is full, which takes days or weeks.
-- **How to switch it off:** open **Settings**, then **Sessions**, and turn off **Keep a record of what
-  happened**. That also deletes it. Each computer has its own switch.
+- **How to switch it off:** open **Settings**, then **Diagnostics**, and turn off **Keep a record of
+  what happened**. On the phone it is in **Settings**, then **Sessions**. That also deletes it. Each
+  computer has its own switch.
+
+**Settings**, then **Diagnostics** shows what the record says: what failed, what got slower and where
+the time went. Each computer reads its own record and answers only your app. The titles of the sessions
+there come from your app, not from the record.
 
 ### A file to pass on
 
-When you want someone else to look at a problem, this makes a file from the last three hours of the
-record:
+When you want someone else to look at a problem, press **Save to a file** in **Settings**, then
+**Diagnostics**. The file has the record of the computers and the time you chose there, at most the last
+seven days. In a terminal, this makes a file from the last three hours of one computer:
 
 ```sh
 ~/.local/share/whaleshark/server/current/whaleshark record export --since 3h --out what-happened.jsonl

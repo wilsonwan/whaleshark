@@ -32,6 +32,7 @@ describe("compatibility", () => {
       "hub",
       "hub-mcp",
       "record",
+      "diagnostics",
     ]);
   });
 
@@ -60,6 +61,7 @@ describe("compatibility", () => {
       "hub",
       "hub-mcp",
       "record",
+      "diagnostics",
     ]);
   });
 
@@ -106,6 +108,7 @@ describe("compatibility", () => {
       "image-read",
       "session-ports",
       "record",
+      "diagnostics",
     ]);
   });
 

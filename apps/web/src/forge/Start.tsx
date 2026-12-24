@@ -4,8 +4,8 @@ import { ChevronDown } from "lucide-react";
 import { draftFor, isCurrentDraft, machineOf, newSessionKey } from "../composer/drafts";
 import { memoryFor } from "../new-session/memory";
 import { proposalBlocked, proposeMessage, replacesMessage } from "../new-session/propose";
+import { ReplaceMessageDialog } from "../new-session";
 import { useSource } from "../sessions";
-import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useForge, useRead } from "./reads";
@@ -197,19 +197,7 @@ export function useProposal(verify?: Verify, pull?: Pull) {
         {!prepare.busy && prepare.status}
         {problem && <p role="alert">{problem}</p>}
         {replace && (
-          <Dialog
-            open
-            title="Replace the message you were writing in New session?"
-            onOpenChange={(open) => {
-              if (!open) setReplace(undefined);
-            }}
-            footer={
-              <>
-                <Button onClick={() => setReplace(undefined)}>Cancel</Button>
-                <Button onClick={replace}>Replace</Button>
-              </>
-            }
-          />
+          <ReplaceMessageDialog onReplace={replace} onCancel={() => setReplace(undefined)} />
         )}
       </>
     ),

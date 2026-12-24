@@ -18,6 +18,9 @@ const enoughForTheSlowEnd = 40;
 const oftenMore = 3;
 const fewestMore = 5;
 
+export const isClearlySlower = (now: number, before: number) =>
+  now >= before * clearlySlower && now - before >= leastSlowerMs;
+
 const ownWorkOfAgents: ReadonlySet<Subject["operation"]> = new Set(["execute_tool"]);
 const alwaysTold: ReadonlySet<Subject["operation"]> = new Set<OperationName>([
   "server_run",
@@ -109,9 +112,7 @@ function slowerThings(recording: Recording, range: Range, before: Range): Slower
     if (isConnecting(subject) || !was || lengths.count < fewest.now || was.count < fewest.before)
       continue;
     const grew = (part: number, least: number) =>
-      lengths.at(part) >= was.at(part) * clearlySlower &&
-      lengths.at(part) - was.at(part) >= leastSlowerMs &&
-      lengths.at(part) > least;
+      isClearlySlower(lengths.at(part), was.at(part)) && lengths.at(part) > least;
     const many = lengths.count >= enoughForTheSlowEnd && was.count >= enoughForTheSlowEnd;
     const part = grew(0.5, many ? 0 : was.at(0.9))
       ? "usual"

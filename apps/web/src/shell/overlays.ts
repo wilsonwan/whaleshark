@@ -26,7 +26,8 @@ export type SettingsPage =
   | "sessions"
   | "word-list"
   | "mcp"
-  | "agents";
+  | "agents"
+  | "diagnostics";
 
 /** Where the Add project dialog was opened from. After Getting started, it returns there. */
 export type AddProjectFrom = "projects" | "elsewhere" | "start";

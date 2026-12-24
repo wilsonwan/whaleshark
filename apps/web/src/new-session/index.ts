@@ -19,4 +19,6 @@ export {
 } from "./memory";
 export { useModelFavorites } from "./favorites";
 export { askForAutomation, automationRequest, chooseTarget } from "./start";
+export { proposalBlocked, proposeMessage, replacesMessage } from "./propose";
+export { ReplaceMessageDialog } from "./ReplaceMessageDialog";
 export { listModels, useModelList } from "./models";

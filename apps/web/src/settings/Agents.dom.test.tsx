@@ -755,13 +755,7 @@ describe("Sessions page", () => {
       within(dialog)
         .getAllByRole("heading", { level: 3 })
         .map((heading) => heading.textContent),
-    ).toEqual([
-      "New sessions",
-      "When a limit stops an agent",
-      "Titles and branch names",
-      "Power",
-      "Looking into problems",
-    ]);
+    ).toEqual(["New sessions", "When a limit stops an agent", "Titles and branch names", "Power"]);
     expect(within(group).getByText("What a new session may do without asking")).toBeTruthy();
     expect(within(group).queryByText(/to change this setting/)).toBeNull();
     expect(within(dialog).queryByRole("combobox", { name: "Applies to" })).toBeNull();
@@ -819,9 +813,5 @@ describe("Sessions page", () => {
     expect(awake.getAttribute("aria-checked")).toBe("true");
     await user.click(awake);
     expect(write).toHaveBeenLastCalledWith({ keepAwake: false });
-    const kept = page.getByRole("switch", { name: "Keep a record of what happened" });
-    expect(kept.getAttribute("aria-checked")).toBe("true");
-    await user.click(kept);
-    expect(write).toHaveBeenLastCalledWith({ keepRecord: false });
   });
 });

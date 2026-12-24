@@ -10,7 +10,7 @@ import {
   type Failure,
   type Outcome,
 } from "../sessions";
-import { useScope, useTargets, type SettingsTarget } from "./scope";
+import { useScope, useTargets, type Own, type SettingsTarget } from "./scope";
 
 export interface Setting<Value> {
   id: string;
@@ -153,11 +153,11 @@ function unavailable(target: SettingsTarget): string {
 
 /**
   A setting as the chosen connections have it. Writing sends the change once to each of them that is
-  connected and has the setting. With `own`, it is only of the connection the page's source is for.
+  connected and has the setting. With `own`, it is only of that connection.
   A shared setting changes for every computer while all are chosen, apart from those with a value of
   their own, and otherwise for the chosen one only.
 */
-export function useSetting<Value>(setting: Setting<Value>, own = false) {
+export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
   const targets = useTargets(own);
   const { all: whole, several } = useScope();
   const all = whole && !own;

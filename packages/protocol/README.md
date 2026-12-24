@@ -2458,6 +2458,20 @@ The server leaves out an entry with an operation it does not know, one that bega
 
 `record.export` returns the record of the last `hours` as `text` to pass on, without ids or names: one JSON object on each line. The returned `hours` are fewer than asked when the text of all of them would not fit in a message. A computer without a record answers `not_found`.
 
+A server that says itself what was slow or failed offers the feature `diagnostics`. `record.report` returns finished numbers of one `range`: `day` is this hour and the 23 before it, `week` is today and the six days before it, `update` is since the server got its last new version. `zone` is the person's time zone, such as `Europe/Lisbon`; hours and days begin by it, and a server that does not know the zone uses UTC. All times are in milliseconds since 1970 and all lengths in milliseconds.
+
+| Field        | What it holds                                                                                                                                                                                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`, `to` | The time that all numbers are of.                                                                                                                                                                                                                                                                                         |
+| `recordFrom` | The oldest that the record tells of. Absent when it is empty.                                                                                                                                                                                                                                                             |
+| `compared`   | False when the record tells too little of the 7 days before `from` to say what is new or slower.                                                                                                                                                                                                                          |
+| `findings`   | What is worth a look, the worst first. `title` says it in plain words. `ask` is a text for a message to an agent on that computer, with the commands that show more.                                                                                                                                                      |
+| `columns`    | One for each hour or day, with its beginning in `start`. `parts` says where the time of the turns went: `agent`, `tests`, `tools`, `first` (until the first word) and `person` (waited for a person). Each moment of a turn counts once, and time in which the computer slept does not count.                             |
+| `things`     | How long things take: `usual`, `slow` (1 in 20 takes longer), the usual time in each column as `line`, and what it was in the 7 days `before`. `bins` counts the lengths in bins, eight to each doubling from 1 ms, so that an app can add up several computers. `slower` is set only for what `findings` says is slower. |
+| `turns`      | The longest turns, with the id of the session, their `parts`, and `steps`: one for each kind of work, with its stretches in `bars`.                                                                                                                                                                                       |
+
+The server reads the record in a process of its own. Clients that ask within ten seconds of each other share one reading.
+
 ## Adding a method
 
 1. Add an entry to `methods` in `src/methods.ts`, with the zod schemas of its params and its result. Both are objects, and every new field in them is optional.

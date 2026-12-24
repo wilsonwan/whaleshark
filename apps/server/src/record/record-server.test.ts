@@ -150,6 +150,13 @@ test("one trace joins what an app did, its call and the turn, and nothing of the
   expect(text).toContain('"what":"app_send"');
   expect(text).not.toContain(theirs.trace);
   expect(text).not.toContain(session);
+  const { compared, turns, columns } = await app.call("record.report", {
+    range: "day",
+    zone: "Europe/Atlantis",
+  });
+  expect(compared).toBe(false);
+  expect(columns).toHaveLength(24);
+  expect(turns).toMatchObject([{ session, running: false }]);
   await stop(server);
 
   const [call] = spansOf("call").filter(({ name }) => name === "call sessions.send");
@@ -351,6 +358,9 @@ test("switching the record off removes it, and it stays off", async () => {
   await vi.waitFor(() => expect(readdirSync(recordFolder())).toContain("events.jsonl"));
   await client.client.call("settings.update", { keepRecord: false });
   await vi.waitFor(() => expect(() => statSync(recordFolder())).toThrow());
+  await expect(
+    client.client.call("record.report", { range: "week", zone: "UTC" }),
+  ).rejects.toMatchObject({ failure: { code: "not_found" } });
   await stop(server);
   await stop(await start());
   expect(() => statSync(recordFolder())).toThrow();

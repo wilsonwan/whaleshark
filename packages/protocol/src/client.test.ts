@@ -96,6 +96,7 @@ describe("client connection", () => {
           "hub",
           "hub-mcp",
           "record",
+          "diagnostics",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

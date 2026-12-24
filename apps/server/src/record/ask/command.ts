@@ -6,10 +6,12 @@ import { check } from "./check.ts";
 import { checkJson, checkText, jsonFormat, summaryJson, summaryText } from "./answers.ts";
 import { readRecording, type Recording } from "./recording.ts";
 import { readShared, shareText } from "./share.ts";
+import { reports } from "./report.ts";
 import { nodeJson, story, storyText } from "./story.ts";
 import { durationMs, timeOf } from "./times.ts";
+import { isZone, recordCommand } from "./here.ts";
 
-const questions = ["summary", "check", "show", "export"] as const;
+const questions = ["summary", "check", "show", "export", "report"] as const;
 type Question = (typeof questions)[number];
 
 const defaultSince = "24h";
@@ -27,6 +29,8 @@ runs and when it does not, and it changes nothing.
   record check                Did anything new fail, or become clearly slower? For a script.
   record export               Give me a file to pass on, without anything that names a person,
                               a project or a computer.
+  record report               The numbers of the page Diagnostics in the apps, as JSON: of the last
+                              24 hours, of 7 days and since the update.
 
 Options:
   --since <time>              Where to begin. ${defaultSince} without it. One of:
@@ -39,6 +43,8 @@ Options:
   --json                      The same answer for a program. Not for export.
   --out <file>                For export: write a new file instead of printing.
   --file <file>               Read an exported file instead of this computer's record.
+  --zone <name>               For report: whose days, such as Europe/Lisbon. This computer's
+                              time zone without it.
   --data-dir <path>           The server's data folder. ~/.whaleshark without it.
 
 Examples:
@@ -90,6 +96,7 @@ interface Asked {
   out: string | undefined;
   file: string | undefined;
   dataDir: string | undefined;
+  zone: string | undefined;
 }
 
 export function parseRecordArgs(args: readonly string[]): Asked | "help" | { error: string } {
@@ -105,6 +112,7 @@ export function parseRecordArgs(args: readonly string[]): Asked | "help" | { err
         out: { type: "string" },
         file: { type: "string" },
         "data-dir": { type: "string" },
+        zone: { type: "string" },
         help: { type: "boolean", short: "h" },
       },
       strict: true,
@@ -126,6 +134,8 @@ export function parseRecordArgs(args: readonly string[]): Asked | "help" | { err
   const only: [keyof typeof values, readonly Question[]][] = [
     ["compare", ["check"]],
     ["out", ["export"]],
+    ["zone", ["report"]],
+    ["file", ["summary", "check", "show", "export"]],
     ["json", ["summary", "check", "show"]],
     ["since", ["summary", "check", "export"]],
     ["until", ["summary", "check", "export"]],
@@ -133,10 +143,12 @@ export function parseRecordArgs(args: readonly string[]): Asked | "help" | { err
   for (const [option, takenBy] of only)
     if (values[option] !== undefined && !takenBy.includes(question))
       return { error: `${question} does not take --${option}.` };
-  for (const option of ["since", "until", "out", "file", "data-dir"] as const)
+  for (const option of ["since", "until", "out", "file", "data-dir", "zone"] as const)
     if (values[option] === "") return { error: `The option --${option} needs a value.` };
   if (values.file !== undefined && values["data-dir"] !== undefined)
     return { error: "Use --file or --data-dir, not both." };
+  if (values.zone !== undefined && !isZone(values.zone))
+    return { error: "--zone needs the name of a time zone, such as Europe/Lisbon." };
   const compareMs = durationMs(values.compare ?? defaultCompare);
   if (!compareMs) return { error: "--compare needs a length such as 7d." };
   return {
@@ -149,6 +161,7 @@ export function parseRecordArgs(args: readonly string[]): Asked | "help" | { err
     out: values.out,
     file: values.file,
     dataDir: values["data-dir"],
+    zone: values.zone,
   };
 }
 
@@ -214,6 +227,15 @@ export function answer(args: readonly string[], now: number = Date.now()): Answe
             work: found.nodes.map(nodeJson),
           })
         : storyText(found),
+    };
+  }
+
+  if (asked.question === "report") {
+    const zone = asked.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const command = recordCommand(asked.dataDir);
+    return {
+      code: 0,
+      out: JSON.stringify(reports(recording, { now, zone, command, settleMs })),
     };
   }
 

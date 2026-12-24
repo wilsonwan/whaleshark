@@ -259,6 +259,20 @@ export function routed(
             })
           : reply;
       }),
+    diagnostics: (machine, params) =>
+      call(machine, async (source, { translate }) => {
+        const reply = await source.diagnostics(params);
+        return reply.ok
+          ? ok({
+              ...reply.value,
+              turns: reply.value.turns.map((turn) => ({
+                ...turn,
+                session: translate.key(turn.session),
+              })),
+            })
+          : reply;
+      }),
+    exportRecord: (machine, hours) => call(machine, (source) => source.exportRecord(hours)),
     usageReport: (machine, params) =>
       call(machine, async (source) => {
         const shown = directory.getState()?.machines.find((row) => row.id === machine);
@@ -370,6 +384,8 @@ export function bind(source: Explicit, machine: string): SessionSource {
     ...source,
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
     cleanUp: (selection) => source.cleanUp(machine, selection),
+    diagnostics: (params) => source.diagnostics(machine, params),
+    exportRecord: (hours) => source.exportRecord(machine, hours),
     usageReport: (params) => source.usageReport(machine, params),
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),
