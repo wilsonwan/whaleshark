@@ -256,8 +256,36 @@ describe("a voice conversation", () => {
     t.said[0]!.finish("done");
     await settle();
     t.conversation.requestClosed("r1");
+    expect(t.phase()).toBe("working");
     await t.speak(t.saying());
     expect(t.answers).toEqual([]);
+  });
+
+  test("a request answered on screen is not read further, and what was being said for it goes nowhere", async () => {
+    for (const command of ["ls", "rm -r out"]) {
+      const t = setup({ running: true, heard: ["yes"] });
+      await settle();
+      t.conversation.requestOpened(
+        approvalRequest("r1", { subject: { kind: "command", command } }),
+      );
+      t.conversation.requestClosed("r1");
+      await settle();
+      expect(t.log).toEqual(["stop"]);
+      expect(t.phase()).toBe("working");
+      expect(t.ears().open).toBe(true);
+    }
+    const t = setup({ running: true, heard: ["yes"] });
+    await settle();
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "ls" } }),
+    );
+    t.said[0]!.finish("done");
+    await settle();
+    await t.speak(joined(hush(600), voice(600)));
+    t.conversation.requestClosed("r1");
+    await t.speak(hush(1200));
+    expect(t.log).toEqual(["cancelled"]);
+    expect(t.phase()).toBe("working");
   });
 
   test("mute closes the microphone and drops what was being said", async () => {
