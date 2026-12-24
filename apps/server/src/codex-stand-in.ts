@@ -73,7 +73,6 @@ const [
     startModes,
     standInStderrLine,
     startupError,
-    threadError,
     unknownThreadText,
   },
 ] = await Promise.all([
@@ -316,10 +315,6 @@ function startup(threadId: string) {
 function openThread(id: unknown, method: ThreadRequest["method"], params: Fields): void {
   if (startMode === "mode-refused")
     return void fail(id, invalidRequest, "The approval policy is unavailable");
-  if (startMode === "thread-error") {
-    void fail(id, internalError, threadError);
-    return;
-  }
   if (method === "thread/start" && params.ephemeral === true) {
     const thread = randomUUID();
     const answer = threadAnswer(thread, 0, false, params);
@@ -660,7 +655,7 @@ function steer(id: unknown, params: Fields): void {
   turn.pending.push({
     params,
     answer: async () => {
-      if (startMode !== "hang-steer") await respond(id, { turnId: turn.turn });
+      await respond(id, { turnId: turn.turn });
     },
   });
 }

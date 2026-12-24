@@ -1,4 +1,4 @@
-import { GitBranch } from "lucide-react";
+import { FolderPlus } from "lucide-react";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { ProjectIcon } from "../projects/ProjectIcon";
@@ -137,7 +137,7 @@ function useRetryInputs(
 }
 
 /** The choice that adds a project, among the ids of projects. */
-const fromGitHub = "from-github";
+const addsProject = "add";
 
 const notReadyText = "The session could not start yet.";
 
@@ -496,17 +496,16 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                       icon: <ProjectIcon project={entry.id} name={entry.name} />,
                     })),
                     {
-                      value: fromGitHub,
-                      label: "From GitHub",
-                      icon: <GitBranch />,
-                      group: "Add a project",
+                      value: addsProject,
+                      label: "Add a project…",
+                      icon: <FolderPlus />,
                     },
                   ]}
                   disabled={starting || !live}
                   value={project}
                   onValueChange={(id) =>
-                    id === fromGitHub
-                      ? openAddProject("elsewhere", target?.id, "github")
+                    id === addsProject
+                      ? openAddProject("elsewhere", target?.id)
                       : remember({ project: id })
                   }
                 />
@@ -523,12 +522,6 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     : "Add a project to start a session"}
                 </span>
                 <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>
-                <Button
-                  icon={<GitBranch />}
-                  onClick={() => openAddProject("elsewhere", target?.id, "github")}
-                >
-                  From GitHub
-                </Button>
               </div>
             ) : (
               tree.controls

@@ -7,6 +7,7 @@ import {
   maxCopyIgnoredEntries,
   sessionWorktreeStartSchema,
   worktreeBaseSchema,
+  projectsFolderSchema,
   worktreeFolderSchema,
   codePointsUpTo,
 } from "@whaleshark/protocol";
@@ -40,6 +41,12 @@ export function machineSettingsError(change: SettingsChange) {
     !worktreeFolderSchema.safeParse(change.worktreeFolder).success
   )
     return "Use an absolute path of at most 4,096 UTF-8 bytes without control characters.";
+  if (
+    "projectsFolder" in change &&
+    change.projectsFolder !== null &&
+    !projectsFolderSchema.safeParse(change.projectsFolder).success
+  )
+    return "Use an absolute path, or one below ~/, of at most 4,096 UTF-8 bytes without control characters.";
   if ("branchPrefix" in change && !branchPrefixSchema.safeParse(change.branchPrefix).success)
     return "Use at most 50 UTF-8 bytes that form a valid branch name with a slug.";
   if (

@@ -7,12 +7,7 @@ import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource, sampleSettings } from "../sessions/mock";
-import {
-  openAddProject,
-  openSettings,
-  showAddedProject,
-  type SettingsPage,
-} from "../shell/overlays";
+import { openSettings, type SettingsPage } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
@@ -785,8 +780,8 @@ describe("Applies to, with two connections", () => {
     expect(updates(a)).toEqual([{ continueAfterLimit: true }]);
   });
 
-  test("Projects lists the chosen connection's projects, or all with their connections, and moves to the one that gets a new project", async () => {
-    const { user, a, b, source } = await start();
+  test("Projects lists the chosen connection's projects, or all with their connections", async () => {
+    const { user, a, b } = await start();
     const project = (fake: Fake, name: string, id = "p1", seq = 2) =>
       act(async () =>
         fake.changed(1, "e", seq - 1, seq, [
@@ -806,12 +801,5 @@ describe("Applies to, with two connections", () => {
     expect(entry(/^reef/).textContent).toBe("reefdesk");
     await choose(user, "desk");
     await waitFor(() => expect(listed()).toEqual(["local/p1"]));
-    act(() => {
-      openAddProject("projects", forgeId);
-      showAddedProject(forgeId + "/p2", source.forMachine!(forgeId));
-    });
-    await project(b, "tide", "p2", 3);
-    await waitFor(() => expect(listed()).toEqual([forgeId + "/p1", forgeId + "/p2"]));
-    expect(scopes()[0]!.textContent).toBe("harbor");
   });
 });

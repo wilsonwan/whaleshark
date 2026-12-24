@@ -1,12 +1,11 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { FileChange } from "../diff";
-import { createRepository } from "../git/mock-repository";
 import { createMockGitSource } from "../git/mock-source";
 import { createMockSource } from "../sessions/mock";
 import { showToolsTab } from "../shell/tools-tab";
 import { renderApp } from "../test/app";
-import { openSession, repositoryOf } from "../test/git";
+import { openSession, replaceRepository, repositoryOf } from "../test/git";
 import { project, session } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
 import { filledAtOnce } from "./filling";
@@ -344,9 +343,7 @@ describe.each(["Not committed", "Against base branch"])("%s", (name) => {
     const lines = () => within(panel).getByRole("region", { name: "src/app.ts" }).textContent;
     await waitFor(() => expect(lines()).toContain("first edit"));
     const edit = (worktree: string, more?: string[]) =>
-      git.edit("s1", (repo) =>
-        Object.assign(repo, createRepository(repositoryOf(folder(worktree, more)))),
-      );
+      replaceRepository(git, "s1", folder(worktree, more));
     return { source, git, panel, lines, edit };
   }
 

@@ -404,12 +404,10 @@ test("adding a project comes back to the step with the project listed", async ()
   const { user } = renderApp({ source, fresh: true });
   await act(async () => showView({ kind: "start" }));
   await heading("Add your first project");
-  await user.click(button("Another folder"));
+  await user.click(button("Another folder or repository"));
   const dialog = await screen.findByRole("dialog", { name: "Add project" });
-  const field = within(dialog).getByLabelText<HTMLInputElement>("Folder");
-  await user.clear(field);
-  await user.type(field, "/home/user");
-  await user.click(within(dialog).getByRole("button", { name: "Add project" }));
+  await user.type(within(dialog).getByRole("textbox"), "/home/user");
+  await user.click(await within(dialog).findByRole("button", { name: "user" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
   await sheet();
   expect(screen.getByRole("list", { name: "Projects" }).textContent).toContain("user");
@@ -565,7 +563,7 @@ test("a server that cannot look for Git folders is not asked", async () => {
   await heading("Add your first project");
   expect(fake.waiting()).not.toContain("folders.repositories");
   expect(screen.queryByText("Looking for Git folders…")).toBeNull();
-  expect(button("Another folder")).toBeTruthy();
+  expect(button("Another folder or repository")).toBeTruthy();
 });
 
 test("the new session opens in the folder that was just made, also with other projects", async () => {

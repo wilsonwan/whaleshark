@@ -151,7 +151,13 @@ const values = z
       .meta({ maxLength: 7 })
       .optional(),
   })
-  .omit({ titleApi: true, updateByItself: true, scope: true, changed: true })
+  .omit({
+    titleApi: true,
+    projectsFolder: true,
+    updateByItself: true,
+    scope: true,
+    changed: true,
+  })
   .refine((input) => Object.keys(input).length <= 8)
   .meta({ minProperties: 1, maxProperties: 8 })
   .pipe(settingsUpdateParamsSchema);

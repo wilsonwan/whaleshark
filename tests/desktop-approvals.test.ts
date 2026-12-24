@@ -1,4 +1,4 @@
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { approvalCommand } from "../apps/server/src/fake-scripts";
@@ -31,6 +31,7 @@ describe("approvals and permissions through a real server", () => {
     const dataDir = join(folder.path, "data");
     const projectFolder = join(home, "whale");
     await mkdir(projectFolder, { recursive: true });
+    await writeFile(join(projectFolder, "AGENTS.md"), "Say little.");
     const server = startTestServer("sessions", ["run", "--data-dir", dataDir], {
       env: { HOME: home },
     });
@@ -51,6 +52,7 @@ describe("approvals and permissions through a real server", () => {
       newSessionAgent: null,
       titleWriter: null,
       worktreeFolder: null,
+      projectsFolder: null,
       branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
@@ -171,6 +173,7 @@ describe("approvals and permissions through a real server", () => {
       newSessionAgent: null,
       titleWriter: null,
       worktreeFolder: null,
+      projectsFolder: null,
       branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",

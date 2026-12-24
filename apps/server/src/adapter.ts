@@ -59,6 +59,8 @@ export interface AgentAdapter {
   readonly name: string;
   ownMcpServers?(home: string): Promise<OwnMcpServers>;
   projectMcpFiles?(): readonly string[];
+  /** Whether it starts in a folder that is not trusted, and leaves out what the folder brings. */
+  readonly startsUntrusted?: boolean;
   /**
    * The permission modes it offers, in ladder order, each once, and at least one. `auto` is
    * offered only with `enforcedBy` `agent`. The server refuses to start when an adapter breaks it.
