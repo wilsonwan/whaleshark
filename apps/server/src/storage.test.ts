@@ -196,12 +196,40 @@ describe("a new database", () => {
     await stop(next);
   });
 
-  test("a zero-byte database, as a crash right after creating it leaves, is new", async () => {
+  test("a zero-byte database, as a crash right after creating it leaves, is put aside for a new one", async () => {
     mkdirSync(dataDir, { mode: 0o700 });
     writeFileSync(dbPath, "", { mode: 0o600 });
-    expect((await openWith("three")).code).toBe(0);
+    const { code, log } = await openWith("three");
+    expect(code).toBe(0);
     expect(versionOf(dbPath)).toBe(3);
     expect(existsSync(backups)).toBe(false);
+    const aside = readdirSync(dataDir).filter((name) => name.startsWith("server.db.empty-"));
+    expect(aside).toEqual([expect.stringMatching(/^server\.db\.empty-\d{8}T\d{6}Z$/)]);
+    expect(log).toContain(`so it is now ${join(dataDir, aside[0] as string)}`);
+  });
+
+  test("a database that was emptied is refused, with the newest backup, and left alone", async () => {
+    mkdirSync(backups, { recursive: true, mode: 0o700 });
+    writeFileSync(dbPath, "", { mode: 0o600 });
+    const backup = join(backups, "server-v2-20260101T120000Z.db");
+    writeFileSync(backup, "");
+    const files = readdirSync(dataDir);
+    const { code, log } = await openWith("three");
+    expect(code).toBe(7);
+    expect(log).toContain(`The newest backup is ${backup}.`);
+    expect(statSync(dbPath).size).toBe(0);
+    expect(readdirSync(dataDir)).toEqual(expect.arrayContaining(files));
+    expect(readdirSync(dataDir).join()).not.toContain("empty");
+  });
+
+  test("a database that was emptied under its log is refused, and the log is left alone", async () => {
+    mkdirSync(dataDir, { mode: 0o700 });
+    writeFileSync(dbPath, "", { mode: 0o600 });
+    writeFileSync(`${dbPath}-wal`, "the last changes", { mode: 0o600 });
+    const { code, log } = await openWith("three");
+    expect(code).toBe(7);
+    expect(log).toContain("There is no backup.");
+    expect(readFileSync(`${dbPath}-wal`, "utf8")).toBe("the last changes");
   });
 });
 

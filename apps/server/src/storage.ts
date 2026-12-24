@@ -1,8 +1,11 @@
+import { renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   backupsFolderName,
   describeNewestBackup,
+  newestBackup,
+  timeStamp,
   forgetMigration,
   prepareBackupsFolder,
   pruneBackups,
@@ -24,9 +27,10 @@ import {
   openDatabase,
   readDatabaseInfo,
   useWriteAheadLog,
+  type DatabaseFiles,
   type DatabaseInfo,
 } from "./database.ts";
-import { ExitError, exitCode, osReason } from "./exit.ts";
+import { ExitError, exitCode, osReason, unusable } from "./exit.ts";
 import { log } from "./log.ts";
 import { runMigrations } from "./migrate.ts";
 import { latestVersion, type Migration } from "./migrations.ts";
@@ -66,6 +70,11 @@ export async function openStorage(options: StorageOptions): Promise<Storage> {
   const backupNote = () => describeNewestBackup(backupsFolder);
 
   const existing = checkDatabaseFiles(files, uid, backupNote);
+  if (existing.db && statSync(path).size === 0) {
+    refuseLostDatabase(files, backupsFolder);
+    putEmptyAside(path);
+    existing.db = false;
+  }
   if (!existing.db) createDatabaseFile(path);
 
   let db: DatabaseSync;
@@ -184,6 +193,26 @@ async function bringUpToDate(
 export async function stopSeen(stopRequested: () => boolean): Promise<boolean> {
   await new Promise((resolve) => setImmediate(resolve));
   return stopRequested();
+}
+
+/** An empty database with a log or a backup had something in it before. */
+function refuseLostDatabase(files: DatabaseFiles, backupsFolder: string): void {
+  const log = statSync(files.wal, { throwIfNoEntry: false });
+  if (!log?.size && newestBackup(backupsFolder) === undefined) return;
+  throw new ExitError(
+    exitCode.damaged,
+    `The database ${files.db} is empty, but it was not before: something emptied it. The server leaves it alone and does not start. ${describeNewestBackup(backupsFolder)}`,
+  );
+}
+
+function putEmptyAside(path: string): void {
+  const aside = `${path}.empty-${timeStamp(new Date())}`;
+  try {
+    renameSync(path, aside);
+  } catch (error) {
+    throw unusable(`Cannot move the empty database ${path} aside`, error);
+  }
+  log(`The database ${path} was empty, so it is now ${aside} and the server starts with a new one`);
 }
 
 /** The exit code and message for an error that says the database is damaged, or undefined. */
