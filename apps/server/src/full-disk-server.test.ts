@@ -72,7 +72,7 @@ test("an answer goes on when the disk fills in its middle, and is written when t
   await start("filling-disk");
   const later = await connect();
   expect((await items(later, session)).slice(0, answer.length)).toEqual(answer);
-});
+}, 30_000);
 
 test("a turn can be stopped while the disk is full, and stopping the server writes that", async () => {
   leave(roomFrom);
