@@ -184,7 +184,6 @@ desktop/server.ts <- terminals/source.ts
 desktop/server.ts <- test/machines.ts
 desktop/server.ts <- test/server.ts
 desktop/server.ts <- usage/report.test.ts
-desktop/server.ts <- usage/source.test.ts
 desktop/server.ts <- worktrees/Move.tsx
 dictation/choose.ts <- machines/workspace.ts
 dictation/cloud-actions.ts <- machines/workspace.ts

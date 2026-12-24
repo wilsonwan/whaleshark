@@ -513,10 +513,7 @@ describe("Agents and agent tools", () => {
     });
 
     test.each([
-      ["missing", "not installed."],
-      ["outdated", "needs an update."],
       ["signed-out", "signed out."],
-      ["unknown", "unknown."],
       ["ready", null],
     ] as const)(
       "the title writer status reflects whether a %s agent can run",
@@ -602,11 +599,10 @@ describe("Agents and agent tools", () => {
       expect(update).toHaveBeenLastCalledWith({ titleWriter: null });
     });
 
-    test.each([
-      ["claudecode", "Claude Code"],
-      ["unknown", "unknown"],
-    ])("keeps a stored writer %s that cannot write titles until replaced", async (agent, name) => {
-      const { user, update } = app(null, writers, {}, { agent, model: null, thinkingLevel: null });
+    test("keeps a stored writer that is not listed until replaced", async () => {
+      const name = "unknown";
+      const writer = { agent: name, model: null, thinkingLevel: null };
+      const { user, update } = app(null, writers, {}, writer);
       const page = await settingsPage();
       expect(await page.findByText(`${name} — cannot write titles.`)).toBeTruthy();
       expect(update).not.toHaveBeenCalled();

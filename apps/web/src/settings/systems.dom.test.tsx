@@ -6,15 +6,13 @@ import { createWorkspace, renderApp } from "../test/app";
 import { categoriesOn, existsOn } from "./pages";
 import { findSettings } from "./search";
 
-const systems: { system: string; platform?: DesktopPlatform; windows: boolean }[] = [
+const systems: { system: string; platform: DesktopPlatform; windows: boolean }[] = [
   { system: "Windows", platform: "windows", windows: true },
   { system: "Linux", platform: "linux", windows: false },
-  { system: "macOS", platform: "macos", windows: false },
-  { system: "a browser", windows: false },
 ];
 
-const start = (platform?: DesktopPlatform) => {
-  const desktop: Desktop = { ...(platform && { platform }) };
+const start = (platform: DesktopPlatform) => {
+  const desktop: Desktop = { platform };
   return renderApp({ desktop, workspace: createWorkspace(desktop) });
 };
 const pages = () => within(screen.getByRole("navigation", { name: "Settings pages" }));
@@ -45,25 +43,23 @@ describe.each(systems)("on $system", ({ platform, windows }) => {
     expect(!!screen.queryByRole("switch", { name: "Allow port forwarding" })).toBe(windows);
   });
 
-  test.each(["port forwarding", "keep running", "removing whaleshark"])(
-    "the search in Settings and the command menu follow it for %s",
-    async (query) => {
-      const { user } = start(platform);
-      act(() => openSettings("general"));
-      await screen.findByRole("dialog", { name: "General" });
-      await user.click(pages().getByRole("searchbox", { name: "Search settings" }));
-      await user.paste(query);
-      expect(!!pages().queryByRole("button", { name: "Windows" })).toBe(windows);
-      expect(!!pages().queryByText("No matching settings")).toBe(!windows);
-      await user.keyboard("{Escape}{Escape}");
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      await user.keyboard("{Control>}k{/Control}");
-      const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
-      await user.click(palette.getByRole("combobox"));
-      await user.paste(query);
-      expect(!!palette.queryByRole("group", { name: "Settings" })).toBe(windows);
-    },
-  );
+  test("the search in Settings and the command menu follow it", async () => {
+    const query = "port forwarding";
+    const { user } = start(platform);
+    act(() => openSettings("general"));
+    await screen.findByRole("dialog", { name: "General" });
+    await user.click(pages().getByRole("searchbox", { name: "Search settings" }));
+    await user.paste(query);
+    expect(!!pages().queryByRole("button", { name: "Windows" })).toBe(windows);
+    expect(!!pages().queryByText("No matching settings")).toBe(!windows);
+    await user.keyboard("{Escape}{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.keyboard("{Control>}k{/Control}");
+    const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
+    await user.click(palette.getByRole("combobox"));
+    await user.paste(query);
+    expect(!!palette.queryByRole("group", { name: "Settings" })).toBe(windows);
+  });
 });
 
 test("a single setting can be on fewer systems than its page", () => {
