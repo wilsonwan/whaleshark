@@ -260,6 +260,7 @@ object SessionMethods {
     val markUnread = SessionMethod("sessions.markUnread") { Unit }
     val stop = SessionMethod("sessions.stop") { Unit }
     val stopSubagent = SessionMethod("sessions.stopSubagent") { Unit }
+    val stopBackground = SessionMethod("sessions.stopBackground") { Unit }
     val setMode = SessionMethod("sessions.setMode") { Unit }
     val answer = SessionMethod("sessions.answer") { Unit }
     val fetch =
@@ -437,6 +438,7 @@ object SessionMethods {
                 markUnread,
                 stop,
                 stopSubagent,
+                stopBackground,
                 setMode,
                 switchAgent,
                 gitStatus,
