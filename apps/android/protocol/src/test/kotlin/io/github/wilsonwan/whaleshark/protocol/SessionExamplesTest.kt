@@ -291,6 +291,8 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is EntityData.Project && it.name == "apart" ->
+                                    fields["apart"] ?: JsonPrimitive(false)
                                 value is GitEntry && it.name == "leftOut" ->
                                     fields["leftOut"] ?: JsonPrimitive(false)
                                 value is ForgePull && it.name == "fromFork" ->
@@ -529,6 +531,18 @@ class SessionExamplesTest {
                 )
             "clones.subscribe" -> subscribeClones()
             "clones.cancel" -> cancelClone(p.str("clone"))
+            "projects.bring" -> {
+                val address = p["address"]?.jsonPrimitive?.content
+                val folder = p["folder"]?.jsonPrimitive?.content
+                if ((address == null) == (folder == null)) null
+                else
+                    bringProject(
+                        address?.let(BringWay::Address)
+                            ?: BringWay.Folder(requireNotNull(folderName(folder!!)))
+                    )
+            }
+            "projects.setApart" ->
+                setProjectApart(p.str("project"), p.getValue("apart").jsonPrimitive.boolean)
             "projects.repositories" -> projectRepositories()
             "projects.rename" -> renameProject(p.str("id"), p.str("name"))
             "projects.setTrust" ->
@@ -920,6 +934,8 @@ class SessionExamplesTest {
                 "projects.clone",
                 "clones.subscribe",
                 "projects.repositories",
+                "projects.bring",
+                "projects.setApart",
                 "forge.repositories",
                 "clones.cancel",
                 "projects.rename",
@@ -1229,6 +1245,8 @@ class SessionExamplesTest {
                         )
                         assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next?.toLong())
                     }
+                    is Brought.There -> assertEquals(raw.str("project"), result.project)
+                    is Brought.Cloning -> assertEquals(raw.str("clone"), result.clone)
                     null -> assertEquals(JsonNull, raw["icon"])
                     is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)
                     is String ->

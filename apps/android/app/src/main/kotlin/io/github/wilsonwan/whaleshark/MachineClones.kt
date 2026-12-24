@@ -89,6 +89,7 @@ internal class MachineClones(private val machine: MachineSessions) {
         last = clones
         seen = seen + clones.filter { it.state is CloneState.Running }.map { it.id }
         finish()
+        machine.bringing.observe()
     }
 
     private fun finish() {

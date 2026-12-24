@@ -35,6 +35,7 @@ import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
@@ -121,6 +122,7 @@ internal class ProtocolSession(
             GITHUB_TOOL,
             NEW_FOLDER,
             GITHUB_REPOSITORIES,
+            SHARED_PROJECTS,
             SavedSettings.FEATURE,
             Hub.FEATURE,
             HubMcp.FEATURE,

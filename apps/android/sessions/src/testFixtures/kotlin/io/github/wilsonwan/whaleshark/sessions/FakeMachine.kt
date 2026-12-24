@@ -94,6 +94,9 @@ class FakeMachine(
             path: String = "/demo",
             trust: String? = "ask",
             secrets: List<String> = emptyList(),
+            sharedKey: String? = null,
+            address: String? = null,
+            apart: Boolean = false,
         ) = buildJsonObject {
             put("id", id)
             put("seq", 1)
@@ -102,6 +105,9 @@ class FakeMachine(
                 put("name", name)
                 put("path", path)
                 if (trust != null) put("trust", trust)
+                if (sharedKey != null) put("sharedKey", sharedKey)
+                if (address != null) put("address", address)
+                if (apart) put("apart", true)
                 if (secrets.isNotEmpty())
                     putJsonArray("env") {
                         for (name in secrets) addJsonObject {
@@ -247,6 +253,11 @@ class FakeMachine(
 
     val calls = mutableListOf<Request>()
     var features = emptyList<String>()
+
+    /** The id of the project that was added last. */
+    var added: String? = null
+        private set
+
     override val record = AppRecord()
     val dictation = FakeDictation()
     var setupRuns = emptyList<JsonObject>()
@@ -1036,6 +1047,7 @@ class FakeMachine(
             "projects.add",
             "projects.create",
             "projects.rename",
+            "projects.setApart",
             "projects.setTrust" -> {
                 val entity =
                     if (call.method == "projects.add" || call.method == "projects.create") {
@@ -1043,27 +1055,35 @@ class FakeMachine(
                             params["path"]?.jsonPrimitive?.content
                                 ?: "/home/projects/${params.string("name")}"
                         project(
-                            "added-${directorySeq+1}",
+                            "added-${directorySeq+1}".also { added = it },
                             path.substringAfterLast('/').ifEmpty { "/" },
                             path,
                         )
                     } else {
-                        val trust = call.method == "projects.setTrust"
+                        val renames = call.method == "projects.rename"
                         val key =
-                            EntityKey("project", params.string(if (trust) "project" else "id"))
+                            EntityKey("project", params.string(if (renames) "id" else "project"))
                         val old = entries[key] ?: return refused("not_found")
-                        val field = if (trust) "trust" else "name"
+                        val field =
+                            when (call.method) {
+                                "projects.rename" -> "name"
+                                "projects.setApart" -> "apart"
+                                else -> "trust"
+                            }
                         old.updated {
+                            val data = old.getValue("data").jsonObject
+                            val value = params.getValue(field)
                             put(
                                 "data",
-                                old.getValue("data").jsonObject.updated {
-                                    put(field, params.string(field))
-                                },
+                                JsonObject(
+                                    if (value == JsonPrimitive(false)) data - field
+                                    else data + (field to value)
+                                ),
                             )
                         }
                     }
                 if (publishProjects) change(entity)
-                if (call.method == "projects.setTrust") return ok()
+                if (call.method in setOf("projects.setTrust", "projects.setApart")) return ok()
                 return ok(
                     buildJsonObject {
                         put(
