@@ -22,6 +22,7 @@ import { DownloadCancelled, DownloadError, Downloader } from "./downloads.ts";
 import { messageText } from "./message-text.ts";
 import { ModelFiles } from "./model-files.ts";
 import type { ModelEntry, ModelList } from "./models.ts";
+import { recommendModel, thisComputer, type SpeechComputer } from "./recommendation.ts";
 import {
   forgetGpuFailure,
   readGpuFailure,
@@ -52,6 +53,7 @@ export interface DictationOptions {
   program: () => EngineProgram;
   source?: DownloadSource;
   freeSpace?: (path: string) => Promise<number | undefined>;
+  computer?: () => SpeechComputer;
   clock?: SessionClock;
   log: (line: string) => void;
 }
@@ -180,6 +182,17 @@ export class Dictation {
     };
   }
 
+  /** The model to offer a person who speaks the languages, or null when none suits. */
+  recommend(languages: readonly string[]): string | null {
+    const { model, modelChosen, device } = this.#settings;
+    if (modelChosen) return model;
+    const gpu = device !== "cpu" && !!this.#system?.gpu && this.#gpuFailure === undefined;
+    return recommendModel(this.#options.list.models, languages, {
+      ...(this.#options.computer ?? thisComputer)(),
+      gpu,
+    });
+  }
+
   setDictating(dictating: boolean): void {
     if (this.#dictating === dictating) return;
     this.#dictating = dictating;
@@ -245,6 +258,7 @@ export class Dictation {
     const model = change.model === undefined ? undefined : this.#entry(change.model).id;
     const next = {
       model: model ?? this.#settings.model,
+      modelChosen: this.#settings.modelChosen || model !== undefined,
       device: change.device ?? this.#settings.device,
       provider: change.provider ?? this.#settings.provider,
       cloudModels: { ...this.#settings.cloudModels, ...change.cloudModels },

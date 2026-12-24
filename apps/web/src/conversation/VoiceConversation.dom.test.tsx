@@ -239,18 +239,12 @@ test("leaving the session ends the conversation and closes the microphone", asyn
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
 });
 
-test("without a dictation model, its button opens Dictation, says why, focuses getting the model, and focus comes back", async () => {
+test("without a speech model, its button opens one sheet, and focus comes back when it closes", async () => {
   const { user } = await setup({ model: "absent" });
   await user.click(talk());
-  expect(getOverlays().settings).toBe("dictation");
+  const sheet = screen.getByRole("dialog", { name: "Talk with the agent" });
+  expect(within(sheet).getByRole("button", { name: "Download and start" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
-  const page = await screen.findByRole("dialog", { name: "Dictation" });
-  expect(
-    within(page).getByText("A voice conversation needs a dictation model on this connection."),
-  ).toBeTruthy();
-  await waitFor(() =>
-    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Download /),
-  );
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(talk()));
 });

@@ -8,7 +8,7 @@ import type { FilesSource } from "../files";
 import type { Workspace } from "../machines/workspace";
 import { App } from "../App";
 import type { Desktop, DesktopWindow } from "../desktop/desktop";
-import { createMockDictationSource } from "../dictation/mock-source";
+import { createMockDictationSource, sampleDictation } from "../dictation/mock-source";
 import { DictationProvider, type DictationSource } from "../dictation/source";
 import { createMockGitSource } from "../git/mock-source";
 import type { GitSource } from "../git/source";
@@ -23,7 +23,7 @@ import { chooseScope } from "../settings/scope";
 import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme";
 
-export { createMockDictationSource, createMockGitSource, createMockSource };
+export { createMockDictationSource, sampleDictation, createMockGitSource, createMockSource };
 export { folder, repo, type TreeFolder } from "../sessions/mock";
 export { sampleSettings, type MockOptions, type MockSource } from "../sessions/mock";
 export { createWorkspace } from "../machines/workspace";

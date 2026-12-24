@@ -157,6 +157,7 @@ export interface MockDictationSource extends DictationSource {
 export function createMockDictationSource({
   ticker,
   engines = true,
+  recommended,
   initial = sampleDictation(),
   pieces = ["Check the connection", "and try again."],
   microphone = {
@@ -168,6 +169,8 @@ export function createMockDictationSource({
   ticker: Ticker;
   /** Whether it takes an engine and terms on begin, as a newer server does. */
   engines?: boolean;
+  /** The model it recommends, in place of the one it uses. */
+  recommended?: string | null;
   initial?: MachineDictation;
   microphone?: Microphone;
   pieces?: readonly string[];
@@ -474,6 +477,7 @@ export function createMockDictationSource({
         }
         return ok(undefined);
       }),
+    recommend: () => act(() => ok(recommended === undefined ? machine.model : recommended)),
     update: (change) => {
       machine = { ...machine, ...change };
       publish();

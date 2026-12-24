@@ -53,6 +53,7 @@ const entry = (id: string, file: HubFile, liveText = false): ModelEntry => ({
   name: `Model ${id}`,
   licence: "MIT",
   languages: "English",
+  hears: ["en"],
   wordList: liveText,
   liveText,
 });
@@ -429,6 +430,20 @@ describe("the settings", () => {
       );
       expect(setup({ dataDir, downloaded: false }).dictation.state().cleanUp).toBe(false);
     }
+  });
+
+  test("a model somebody chose is the one recommended, also after a restart", () => {
+    const dataDir = dataFolder();
+    const languages = ["th"];
+    const { dictation } = setup({ dataDir, downloaded: false });
+    expect(dictation.recommend(languages)).toBeNull();
+    dictation.configure({ device: "cpu" });
+    expect(dictation.recommend(languages)).toBeNull();
+    dictation.configure({ model: "first" });
+    expect(dictation.recommend(languages)).toBe("first");
+    expect(setup({ dataDir, downloaded: false }).dictation.recommend(languages)).toBe("first");
+    writeFileSync(settingsFile(dataDir), JSON.stringify({ model: "second", device: "cpu" }));
+    expect(setup({ dataDir, downloaded: false }).dictation.recommend(languages)).toBe("second");
   });
 
   test("a change while a dictation holds the engine waits until it is released", async () => {

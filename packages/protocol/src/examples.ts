@@ -4186,6 +4186,10 @@ const dictationDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] }
 const dictationCancelDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] };
 const dictationDeleteModel = { params: [{ model: "qwen3-asr-1.7b" }], result: [{}] };
 const dictationResetGpu = { params: [{}], result: [{}] };
+const dictationRecommend = {
+  params: [{ languages: ["en"] }, { languages: ["pt-BR", "en-US"] }],
+  result: [{ model: "cohere-2-nano" }, { model: null }],
+};
 
 const term = { id: "term-1", term: "Whaleshark", heardAs: ["well shark"], updated: 1700000000000 };
 const wordListChanged = [{ project: null }, { project: apiId }];
@@ -5807,6 +5811,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.cancelDownload", 640, dictationCancelDownload.params),
     ...requests("dictation.deleteModel", 650, dictationDeleteModel.params),
     ...requests("dictation.resetGpu", 660, dictationResetGpu.params),
+    ...requests("dictation.recommend", 665, dictationRecommend.params),
     ...requests("settings.update", 31200, [apiChoice]),
     ...requests("titleApi.state", 31201, apiState.params),
     ...requests("titleApi.setKey", 31202, apiSetKey.params),
@@ -5982,6 +5987,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(640, dictationCancelDownload.result),
     ...replies(650, dictationDeleteModel.result),
     ...replies(660, dictationResetGpu.result),
+    ...replies(665, dictationRecommend.result),
     ...replies(31200, settingsUpdate.result),
     ...replies(31201, apiState.result),
     ...replies(31202, apiSetKey.result),
@@ -7085,6 +7091,7 @@ export const methodExamples: Record<
   "dictation.cancelDownload": dictationCancelDownload,
   "dictation.deleteModel": dictationDeleteModel,
   "dictation.resetGpu": dictationResetGpu,
+  "dictation.recommend": dictationRecommend,
   "titleApi.state": apiState,
   "titleApi.setKey": apiSetKey,
   "titleApi.removeKey": apiRemoveKey,

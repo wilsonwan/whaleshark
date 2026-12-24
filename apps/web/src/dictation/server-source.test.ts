@@ -65,6 +65,32 @@ describe("subscribing", () => {
     expect(source.state()).toMatchObject({ status: "available", engines: true });
   });
 
+  test("asks a newer server which model suits the languages, and takes the one an older server uses", async () => {
+    const { source: older } = await subscribed();
+    expect(await older.recommend(["en"])).toEqual({ ok: true, value: machineState().model });
+
+    const fake = fakeServer(connectedState(1, "0.0.0", ["dictation", "dictation-recommend"]));
+    const source = createDictationServerSource(fake.server);
+    await flush();
+    fake.replyTo("dictation.subscribe", {
+      outcome: "result",
+      connection: 1,
+      result: machineState(),
+    });
+    await flush();
+    const reply = source.recommend(["pt-BR", "en"]);
+    expect(fake.requests.at(-1)).toMatchObject({
+      method: "dictation.recommend",
+      params: { languages: ["pt-BR", "en"] },
+    });
+    fake.replyTo("dictation.recommend", {
+      outcome: "result",
+      connection: 1,
+      result: { model: null },
+    });
+    expect(await reply).toEqual({ ok: true, value: null });
+  });
+
   test("does not subscribe when the hello does not list dictation", async () => {
     const fake = fakeServer(connectedState(1));
     const source = createDictationServerSource(fake.server);

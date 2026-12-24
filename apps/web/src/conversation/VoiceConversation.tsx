@@ -6,7 +6,14 @@ import { unavailableLines } from "../dictation/display";
 import { finishOngoing, useUnheard } from "../dictation";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictation, useDictationSource, type DictationSource } from "../dictation/source";
-import { useReadAloud, useVoice, type VoiceRequest } from "../read-aloud";
+import { useMachines } from "../machines";
+import {
+  readingMachine,
+  readVoiceChoice,
+  useReadAloud,
+  useVoice,
+  type VoiceRequest,
+} from "../read-aloud";
 import { currentView, getHistory } from "../history";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
@@ -17,8 +24,7 @@ import {
   splitId,
 } from "../sessions";
 import { worktreeBlock } from "../composer/worktree-block";
-import { getModelSetting } from "../settings/reveal";
-import { openSettings } from "../shell/overlays";
+import { openFirstTalk, openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
 import { SoundBars, type SoundFeed } from "../ui/SoundBars";
 import { begin as beginActivity } from "../update/current";
@@ -112,19 +118,28 @@ export const phaseLabels: Record<Phase, string> = {
 
 type Ready =
   | { ok: true; source: DictationSource; machine: string; engine?: SpeechEngine }
-  | { ok: false; message: string; page: "dictation" | "read-aloud" };
+  | {
+      ok: false;
+      message: string;
+      /** Where it only lacks a speech model. */
+      withoutModel?: Extract<SpeechTarget, { ok: true }>;
+    };
 
 /** Whether dictation can turn speech into text where it is set to run. */
 export function dictationReady(target: SpeechTarget): Ready {
-  if (!target.ok) return { ok: false, message: target.message, page: "dictation" };
+  if (!target.ok) return { ok: false, message: target.message };
   const status = target.source.state();
   if (status.status === "unavailable")
-    return { ok: false, message: unavailableLines[status.reason], page: "dictation" };
+    return { ok: false, message: unavailableLines[status.reason] };
   const provider = target.engine ?? status.state.cloud?.provider ?? "local";
   if (provider === "local") {
     const chosen = status.state.models.find((model) => model.id === status.state.model);
     if (chosen?.download.state !== "ready")
-      return { ok: false, message: modelMissing, page: "dictation" };
+      return {
+        ok: false,
+        message: "Download a dictation model first.",
+        withoutModel: target,
+      };
   }
   return {
     ok: true,
@@ -133,13 +148,6 @@ export function dictationReady(target: SpeechTarget): Ready {
     ...(target.engine && { engine: target.engine }),
   };
 }
-
-const modelMissing = "Download a dictation model first.";
-
-const voiceNeedsModel = (message: string) =>
-  message === modelMissing
-    ? "A voice conversation needs a dictation model on this connection."
-    : message;
 
 const inView = (session: string) =>
   session === beforeSession
@@ -154,21 +162,44 @@ export function useStartConversation(session: string): (() => void) | null {
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const tools = useReadAloud();
-  const voice = useVoice(source.machineId ?? localMachine);
+  const machine = source.machineId ?? localMachine;
+  const voice = useVoice(machine);
+  const { machines } = useMachines();
   const own = useDictation();
   const tooOld = own.status === "unavailable" && own.reason === "no-dictation" && !speech().ok;
   if (!tools || tooOld) return null;
-  return () => {
-    const dictation = dictationReady(speech());
-    if (!dictation.ok)
-      return openSettings("dictation", getModelSetting, voiceNeedsModel(dictation.message));
-    if (!voice.ready) return openSettings("read-aloud");
+  const missingVoice = () => {
+    const reader = tools.sourceFor(
+      readingMachine(readVoiceChoice().modelComputer, machines, machine),
+    );
+    const status = reader?.status();
+    return status?.status === "available" && status.state.model.download.state !== "ready"
+      ? reader
+      : undefined;
+  };
+  const start = (target: SpeechTarget) => {
+    const dictation = dictationReady(target);
+    const reader = voice.read() ? null : missingVoice();
+    if (!dictation.ok && !dictation.withoutModel)
+      return openSettings("dictation", undefined, dictation.message);
+    if (reader === undefined) return openSettings("read-aloud");
+    const reached = dictation.ok ? target : dictation.withoutModel;
+    if (reached?.ok && (!dictation.ok || reader))
+      return openFirstTalk({
+        kind: "conversation",
+        machine,
+        target: reached,
+        model: !dictation.ok,
+        voice: reader,
+        start,
+      });
     const dictated = finishOngoing();
     if (!dictated) return setActive(session);
     void dictated.then(() => {
       if (inView(session)) setActive(session);
     });
   };
+  return () => start(speech());
 }
 
 function lastAnswer(items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["items"]) {
@@ -385,7 +416,7 @@ function RunningConversation({
     const ready = dictationReady(speech());
     if (!tools || !ready.ok) {
       setActive(null);
-      if (!ready.ok) openSettings(ready.page);
+      if (!ready.ok) openSettings("dictation");
       return;
     }
     const finished = beginActivity("dictation");

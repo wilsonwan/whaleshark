@@ -87,6 +87,11 @@ export interface DictationSource {
   cancelDownload: (model: string) => Promise<Outcome<void>>;
   deleteModel: (model: string) => Promise<Outcome<void>>;
   resetGpu: () => Promise<Outcome<void>>;
+  /**
+   * The local model to offer a person who speaks `languages`, the most used first, or null when
+   * none suits the computer. An older server offers the one it uses.
+   */
+  recommend: (languages: readonly string[]) => Promise<Outcome<string | null>>;
 }
 
 const DictationContext = createContext<DictationSource | null>(null);

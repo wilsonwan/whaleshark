@@ -77,10 +77,7 @@ function phaseOf({ draft }: Entry): Away["phase"] | undefined {
     case "recording":
       return bar.sending ? "sending" : "recording";
     case "error":
-    case "missing":
       return "message";
-    case "downloading":
-    case "ready":
     case undefined:
       return undefined;
   }
@@ -120,11 +117,7 @@ function describe(entry: Entry): Away | null {
   const rescued = over && closed ? text.trim() : "";
   const phase = over && closed ? (rescued ? "message" : undefined) : phaseOf(entry);
   if (!phase) return null;
-  const message = rescued
-    ? closed
-    : bar?.kind === "error" || bar?.kind === "missing"
-      ? bar.message
-      : undefined;
+  const message = rescued ? closed : bar?.kind === "error" ? bar.message : undefined;
   const reachable = !closed && (session === newSessionKey || !!rowOf(entry));
   return {
     draft,

@@ -4,6 +4,7 @@ export {
   chooseVoice,
   deviceVoice,
   readingMachine,
+  readVoiceChoice,
   serviceNames,
   missingForService,
   serviceReady,

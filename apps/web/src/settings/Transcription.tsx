@@ -5,6 +5,7 @@ import {
   type ModelDownload,
 } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
+import { DictationTerms } from "../dictation";
 import { shownProvider, type SpeechChoice } from "../dictation/place";
 import { useCloudActions } from "../dictation/cloud-actions";
 import { dictationMessage, downloadPercent, providerNames } from "../dictation/display";
@@ -213,35 +214,6 @@ function ProviderFields({
   );
 }
 
-function DictationTerms({
-  prompt,
-  machine,
-  keySet,
-}: {
-  prompt: Prompt;
-  machine: string;
-  keySet: boolean;
-}) {
-  const name = providerNames[prompt.provider];
-  if (prompt.kind !== "consent") return null;
-  return (
-    <>
-      <p>
-        When you dictate with {name}, {machine} sends your recorded audio and the words of your word
-        list to {name} to be transcribed, with the key saved on {machine}. {name}'s own terms apply
-        to what it receives. Silence is removed first. No audio or word list is sent until you
-        dictate.
-      </p>
-      {prompt.address && (
-        <>
-          <p className="font-code whitespace-pre-wrap wrap-anywhere">{prompt.address}</p>
-          {keySet && <p>The saved Custom key will be sent to this address when dictating.</p>}
-        </>
-      )}
-    </>
-  );
-}
-
 /**
  * The cloud settings of one connection, as rows: the service this app uses, and its model, key and
  * consent there. Nothing opens until the person presses a button; adding a first key goes on to consent.
@@ -344,7 +316,14 @@ export function Transcription({
           submit={submit}
           opener={prompt.opener}
         >
-          <DictationTerms prompt={prompt} machine={machine} keySet={showing.keySet} />
+          {prompt.kind === "consent" && (
+            <DictationTerms
+              provider={prompt.provider}
+              address={prompt.address}
+              machine={machine}
+              keySet={showing.keySet}
+            />
+          )}
         </CloudDialog>
       )}
     </>
