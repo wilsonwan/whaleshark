@@ -400,13 +400,13 @@ function ProjectRow({
   const nameId = useId();
   return (
     <div data-project-id={ofEntry ? undefined : project.id} className="flex flex-col">
-      <div className="flex items-center gap-4 px-3.5 py-1.5">
+      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1.5 px-3.5 py-1.5">
         {ofEntry ? (
           <ConnectionIcon machine={project.machine} className="size-4 text-muted" />
         ) : (
           <ProjectIcon project={project.id} name={project.name} size="-mr-1 size-6" />
         )}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-40 flex-1 flex-col">
           {renaming ? (
             <NameField
               name={project.name}
@@ -435,61 +435,63 @@ function ProjectRow({
             <span className="font-code text-code">{project.path}</span>
           </span>
         </div>
-        {sessions > 0 && (
-          <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
-        )}
-        {project.trust === null ? null : (
-          <TrustSelect
-            project={project.id}
-            trust={project.trust}
-            nameId={renaming ? undefined : nameId}
-            onFailure={setTrustFailure}
-          />
-        )}
-        <Menu
-          align="end"
-          {...menuFocus}
-          trigger={
-            <Button
-              ref={actions}
-              className="shrink-0"
-              aria-label={
-                ofEntry && machine
-                  ? `Actions for ${project.name} on ${machine.name}`
-                  : `Actions for ${project.name}`
-              }
-            >
-              <Ellipsis className="size-4" />
-            </Button>
-          }
-        >
-          {!ofEntry && (
-            <MenuItem disabled={renaming} onClick={startRename}>
-              Rename
-            </MenuItem>
+        <div className="flex items-center gap-4 max-[30rem]:gap-2">
+          {sessions > 0 && (
+            <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
           )}
-          <MenuItem onClick={() => openWordList(project.machine, project.id, source.routeKey)}>
-            Word list
-          </MenuItem>
-          <MenuCheckboxItem closeOnClick checked={worktrees} onCheckedChange={showWorktrees}>
-            Worktrees
-          </MenuCheckboxItem>
-          <MenuCheckboxItem closeOnClick checked={variables} onCheckedChange={showVariables}>
-            Variables
-          </MenuCheckboxItem>
-          <MenuCheckboxItem
-            closeOnClick
-            aria-label={repository.label}
-            checked={repository.shown}
-            onCheckedChange={repository.toggle}
+          {project.trust === null ? null : (
+            <TrustSelect
+              project={project.id}
+              trust={project.trust}
+              nameId={renaming ? undefined : nameId}
+              onFailure={setTrustFailure}
+            />
+          )}
+          <Menu
+            align="end"
+            {...menuFocus}
+            trigger={
+              <Button
+                ref={actions}
+                className="shrink-0"
+                aria-label={
+                  ofEntry && machine
+                    ? `Actions for ${project.name} on ${machine.name}`
+                    : `Actions for ${project.name}`
+                }
+              >
+                <Ellipsis className="size-4" />
+              </Button>
+            }
           >
-            MCP file in this repository
-          </MenuCheckboxItem>
-          <MenuSeparator />
-          <MenuItem onClick={() => setRemoving(true)}>
-            {ofEntry ? "Remove here…" : "Remove project…"}
-          </MenuItem>
-        </Menu>
+            {!ofEntry && (
+              <MenuItem disabled={renaming} onClick={startRename}>
+                Rename
+              </MenuItem>
+            )}
+            <MenuItem onClick={() => openWordList(project.machine, project.id, source.routeKey)}>
+              Word list
+            </MenuItem>
+            <MenuCheckboxItem closeOnClick checked={worktrees} onCheckedChange={showWorktrees}>
+              Worktrees
+            </MenuCheckboxItem>
+            <MenuCheckboxItem closeOnClick checked={variables} onCheckedChange={showVariables}>
+              Variables
+            </MenuCheckboxItem>
+            <MenuCheckboxItem
+              closeOnClick
+              aria-label={repository.label}
+              checked={repository.shown}
+              onCheckedChange={repository.toggle}
+            >
+              MCP file in this repository
+            </MenuCheckboxItem>
+            <MenuSeparator />
+            <MenuItem onClick={() => setRemoving(true)}>
+              {ofEntry ? "Remove here…" : "Remove project…"}
+            </MenuItem>
+          </Menu>
+        </div>
       </div>
       {removing && <RemoveProjectDialog project={project} onClose={() => setRemoving(false)} />}
       {worktrees && <ProjectWorktrees project={project.id} />}

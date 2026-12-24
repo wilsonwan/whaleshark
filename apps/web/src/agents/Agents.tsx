@@ -322,10 +322,10 @@ function AgentRow({
     <div
       role="group"
       aria-label={agent.name}
-      className="relative flex min-h-13 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-row px-3.5 py-2 transition-colors hover:bg-hover"
+      className="relative flex min-h-13 flex-wrap items-center justify-end gap-x-3 gap-y-1.5 rounded-row px-3.5 py-2 transition-colors hover:bg-hover"
     >
       <AgentMark agent={agent.id} size="size-5.5" />
-      <div className={cx("min-w-0 flex-1 wrap-anywhere", off && "text-muted")}>
+      <div className={cx("min-w-32 flex-1 wrap-anywhere", off && "text-muted")}>
         <AgentLink agent={agent} onOpen={onOpen}>
           {agent.name}
         </AgentLink>

@@ -15,5 +15,17 @@ function waiting(state: UpdateState | undefined): WaitingUpdate | undefined {
 }
 
 /** The update that needs the person, or undefined while none does. */
-export const waitingUpdate = () => waiting(getUpdate());
 export const useWaitingUpdate = () => waiting(useUpdate());
+
+const announced = new Set<string>();
+
+/** Whether an update waits that this has not said before, for as long as the page lives. */
+export function announceUpdate() {
+  const state = getUpdate();
+  const update = waiting(state);
+  if (!state || !update) return false;
+  const key = `${state.version} ${update.words}`;
+  if (announced.has(key)) return false;
+  announced.add(key);
+  return true;
+}
