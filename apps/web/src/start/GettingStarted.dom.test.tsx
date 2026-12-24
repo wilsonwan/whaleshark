@@ -265,7 +265,9 @@ test("the permission step starts at today's default, offers what the agent has, 
   await heading("How much may agents do without asking?");
   expect(screen.getAllByRole("radio")).toHaveLength(2);
   expect(card("Full access").getAttribute("aria-checked")).toBe("true");
-  expect(screen.getByText("You approve every command and every change.")).toBeTruthy();
+  expect(
+    screen.getByText("You approve every change, and every command that does more than read."),
+  ).toBeTruthy();
   await user.click(card("Ask for everything"));
   expect(card("Ask for everything").getAttribute("aria-checked")).toBe("true");
   expect(settings(fake)).toEqual([{ defaultPermissionMode: "ask" }]);

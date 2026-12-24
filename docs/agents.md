@@ -91,6 +91,25 @@ the default.
 
 You can change the mode during a session. Press the name of the agent and model.
 
+### What asking protects
+
+Asking lets you see a step before it happens. It keeps an agent from a mistake that you would have
+stopped. It is not a wall around the agent: a command that you allow can do what your user can,
+also in Whaleshark, unless it runs in a sandbox. So read a command before you allow it, and take
+care with an answer that also allows the next ones.
+
+A sandbox is a limit that the computer sets on a command, whatever the command tries.
+
+| Agent                                         | Sandbox for its commands                                                                                             |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Codex**                                     | On in every mode except Full access. To leave it, a command needs your yes, or in Auto that of Codex's own reviewer. |
+| **Antigravity**                               | On in Auto. In Accept edits it only asks, unless you turn the sandbox on in Antigravity. Off in Full access.         |
+| **Claude Code**, **GitHub Copilot**, **Grok** | Off, unless you turn it on in the agent's own settings.                                                              |
+| **OpenCode**                                  | None. Asking is all it has.                                                                                          |
+| **Pi**                                        | None, and it never asks.                                                                                             |
+
+If you want real distance, see [What agents can do](what-stays-private.md#what-agents-can-do).
+
 ## Trust
 
 The first time an agent works in a project, Whaleshark asks **Trust this folder?**. A trusted folder

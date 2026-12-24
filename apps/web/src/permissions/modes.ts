@@ -26,7 +26,7 @@ export const modeSummaries: Record<PermissionMode, string> = {
 
 /** What happens in a mode, as one sentence that stands by itself. The Android app says the same. */
 export const modeSentences: Record<PermissionMode, string> = {
-  ask: "You approve every command and every change.",
+  ask: "You approve every change, and every command that does more than read.",
   "accept-edits": "Changes files in the project without asking, and asks before most else.",
   auto: "The agent decides when to ask you.",
   "full-access":

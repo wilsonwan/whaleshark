@@ -685,7 +685,8 @@ private fun PermissionChoice(sessions: MachineSessions, agents: List<Agent>, scr
 private val PermissionMode.sentence
     get() =
         when (this) {
-            PermissionMode.ASK -> "You approve every command and every change."
+            PermissionMode.ASK ->
+                "You approve every change, and every command that does more than read."
             PermissionMode.ACCEPT_EDITS ->
                 "Changes files in the project without asking, and asks before most else."
             PermissionMode.AUTO -> "The agent decides when to ask you."
