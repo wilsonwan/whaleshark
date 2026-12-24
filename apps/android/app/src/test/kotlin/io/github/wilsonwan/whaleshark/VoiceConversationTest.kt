@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.snapshots.Snapshot
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -240,6 +242,41 @@ class VoiceConversationTest {
         assertEquals(0, t.mic.starts)
         assertEquals(TYPED_LINE, t.conversation.note)
         assertNull(t.composer.conversation)
+    }
+
+    @Test
+    fun listeningPausesWhatIsReadAloudAlsoOnAComputerThatCameLater() = runTest {
+        val t = talk(start = false)
+        val machines = MutableStateFlow<List<Machine>?>(null)
+        val speakers = FakeSpeakers()
+        val player = ReadAloudPlayer(backgroundScope, { speakers }, speakers.turn) { 1.0 }
+        ReadAloud(
+            ReadAloudSettings(),
+            machines,
+            player,
+            { {} },
+            { error("No phone voice") },
+            backgroundScope,
+        )
+        t.run()
+        val entry = MachineEntry("desk", "desk", "sam", listOf(Address("desk.example", 22)))
+        machines.value =
+            listOf(Machine(entry, "desk", null, MutableStateFlow(null), t.machine, null, null))
+        val voice =
+            object : Voice {
+                override fun say(text: String) =
+                    object : Utterance {
+                        override suspend fun next() = Sound(ShortArray(1000), 1000)
+
+                        override suspend fun close() = Unit
+                    }
+            }
+        player.read(ReadTarget("desk", "s", "a1")) { Prepared(listOf("Hello."), voice) }
+        t.run()
+        assertEquals(ReadingPhase.PLAYING, player.phase)
+        t.conversation.start()
+        t.run()
+        assertEquals(ReadingPhase.PAUSED, player.phase)
     }
 
     @Test

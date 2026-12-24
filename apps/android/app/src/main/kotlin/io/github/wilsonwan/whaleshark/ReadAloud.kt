@@ -48,7 +48,9 @@ internal class ReadAloud(
                     }
                 }
         }
-        scope.launch { snapshotFlow { listens }.collect { if (it) player.pause() } }
+        scope.launch {
+            machines.collectLatest { snapshotFlow { listens }.collect { if (it) player.pause() } }
+        }
     }
 
     private val all
