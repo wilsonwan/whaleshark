@@ -16,7 +16,7 @@ import { registerWrites, repositoryKey } from "./navigation";
 import { asksYou } from "./row-words";
 import { useForge } from "./reads";
 import { useReviewGuard } from "./review-guard";
-import { remember, type Work } from "./work";
+import { remember, textWaits, type Work } from "./work";
 import type { Action } from "./Writes";
 import { useFocusBack } from "./focus-back";
 import { formKey } from "./keys";
@@ -466,6 +466,7 @@ export function PullActions({
           disabled,
           login: checks.login,
           comment: () => start("pullComment"),
+          commentWaits: textWaits(entry, "pullComment"),
           rerunFailed: (run) =>
             send({
               success: "Rerun request accepted.",
