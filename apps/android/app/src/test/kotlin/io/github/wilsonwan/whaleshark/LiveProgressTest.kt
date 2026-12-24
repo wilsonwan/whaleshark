@@ -100,6 +100,17 @@ class LiveNoticeTest {
     }
 
     @Test
+    fun watchingAloneIsNoLiveUpdate() {
+        val notice =
+            NotificationCompat.Builder(app, "background")
+                .setSmallIcon(R.drawable.ic_whale_shark)
+                .live(Ongoing(names = listOf("office")), promoted = true)
+                .build()
+        assertFalse(notice.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
+        assertNull(notice.shortCriticalText)
+    }
+
+    @Test
     fun olderPhonesListTheSessions() {
         val notice = build(promoted = false)
         assertEquals(
