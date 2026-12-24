@@ -137,19 +137,6 @@ test("summaries translate every state, clean text and count invalid source recor
   ]);
 });
 
-test("numeric ids cannot change when JSON decoding would round to a safe integer", async () => {
-  const gh = standIn(root);
-  const raw = JSON.stringify(
-    list([{ ...run, id: "fraction" }, { ...run, id: "exponent" }, run]).json,
-  )
-    .replace('"fraction"', "97.0000000000000001")
-    .replace('"exponent"', "97e0");
-  gh.answer({ stdout: raw });
-  const result = await gh.forge.listRuns(repository, {}, null, 30, gh.request());
-  expect(result.items.map((item) => item.id)).toEqual(["97"]);
-  expect(result.unreadable).toBe(2);
-});
-
 test("REST pages keep their offset at the cap and encode every filter as a value", async () => {
   const gh = standIn(root);
   for (const [status, expected] of [

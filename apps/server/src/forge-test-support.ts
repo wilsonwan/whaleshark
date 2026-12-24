@@ -39,10 +39,9 @@ interface Answer {
   base64?: string;
   stderr?: string;
   code?: number;
-  wait?: "file" | "probe" | "forever";
+  wait?: "file" | "forever";
   bytes?: number;
   chunks?: string[];
-  repeat?: { chunk: string; count: number; progress?: boolean };
   child?: boolean;
 }
 
@@ -106,21 +105,14 @@ async function reply() {
     if (!process.stdout.write(chunk)) await require("node:events").once(process.stdout,"drain");
   }
   for (const chunk of answer.chunks ?? []) await write(chunk);
-  if (answer.repeat) {
-    const chunk = Buffer.from(answer.repeat.chunk);
-    for (let i = 1; i <= answer.repeat.count; i++) {
-      await write(chunk);
-      if (answer.repeat.progress && i <= 64) fs.writeFileSync(root + "/written-" + i, "");
-    }
-  }
   if (answer.stderr) process.stderr.write(answer.stderr.replaceAll("<token>",process.env.GH_TOKEN));
   process.exitCode = answer.code ?? 0;
   if (answer.wait === "forever") setInterval(() => {}, 60000);
 }
-if (answer.wait === "file" || answer.wait === "probe") {
+if (answer.wait === "file") {
   const watcher = fs.watch(root, check);
   function check() {
-    if (fs.existsSync(root + (answer.wait === "probe" ? "/probe" : "/release"))) {
+    if (fs.existsSync(root + "/release")) {
       watcher.close();
       reply();
     }
@@ -200,7 +192,6 @@ export function standIn(root: string, installed = true) {
     items,
     waitFor,
     release,
-    releaseProbe: () => writeFileSync(join(config, "probe"), ""),
     controller,
   };
 }

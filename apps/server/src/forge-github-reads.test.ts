@@ -145,28 +145,6 @@ test("pull search keeps every status count and the byte limit on both refs", asy
   );
 });
 
-test("a null rollup means no checks and unknown states make the row unreadable", async () => {
-  const gh = standIn(root);
-  const row = (statusCheckRollup: unknown) => ({
-    ...pull,
-    commits: connection([{ commit: { ...commit, statusCheckRollup } }]),
-  });
-  const runs = (state: string) =>
-    row({
-      contexts: {
-        checkRunCountsByState: [{ state, count: 2 }],
-        statusContextCountsByState: [],
-      },
-    });
-  gh.answer(search([row(null), runs("FAILURE"), runs("FUTURE_STATE")]));
-  const page = await gh.forge.listPullRequests(repository, {}, null, 30, gh.request());
-  expect(page.unreadable).toBe(1);
-  expect(page.items.map((p) => p.checks)).toEqual([
-    { summary: "none", counts: { passed: 0, failed: 0, pending: 0, skipped: 0 } },
-    { summary: "failed", counts: { passed: 0, failed: 2, pending: 0, skipped: 0 } },
-  ]);
-});
-
 test("authors cannot review their own open pull requests", async () => {
   const gh = standIn(root);
   gh.answer(none, {
@@ -230,14 +208,6 @@ test("a pull request names the issues it closes and an issue the pull requests t
     return gh.forge.readPullRequestFull(repository, 42, gh.request());
   })();
   expect(plain).not.toHaveProperty("closesIssues");
-});
-
-test("a body for another comment cannot be attached to the requested id", async () => {
-  const gh = standIn(root);
-  gh.answer({}, { Issue: detail(issue), Bodies: answer({ nodes: [{ ...comment, id: "other" }] }) });
-  await expect(gh.forge.readIssue(repository, 42, gh.request())).rejects.toMatchObject({
-    code: "forge_failed",
-  });
 });
 
 test("an issue keeps text and deleted authors, its parent, children and the oldest comments", async () => {

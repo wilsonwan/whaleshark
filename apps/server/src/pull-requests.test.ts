@@ -351,6 +351,7 @@ test("a forced burst shares one queued refresh and the interval starts at comple
   await refresh(true);
   expect(gh.api()).toHaveLength(calls + 2);
 });
+
 test("an absent pull request leaves no link and a missing forge reports its error", async () => {
   const { gh, refresh, get, run } = await setup(false);
   run("switch", "main");

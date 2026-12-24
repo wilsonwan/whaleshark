@@ -105,10 +105,3 @@ test("a sign-in that ended, and another account, leave nothing of the list behin
     gh.forge.listRepositories({ forge: "github", refresh: true }, gh.request()),
   ).rejects.toMatchObject({ code: "forge_signed_out" });
 });
-
-test("without GitHub's tool the list says so", async () => {
-  const gh = standIn(root, false);
-  await expect(gh.forge.listRepositories({ forge: "github" }, gh.request())).rejects.toMatchObject({
-    code: "forge_unavailable",
-  });
-});

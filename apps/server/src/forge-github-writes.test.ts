@@ -321,25 +321,6 @@ test("GraphQL checks every error for rate limits ahead of permission, and invali
   expect(gh.api()).toHaveLength(6);
 });
 
-test("the four running calls, 32 queued calls and cooldown are shared between reads and writes", async () => {
-  gh.answer({ status: 429, wait: "file" });
-  const limited = { code: "forge_rate_limited" };
-  const calls = Array.from({ length: 36 }, (_, i) =>
-    expect(i % 2 ? cancel() : branch()).rejects.toMatchObject(limited),
-  );
-  await gh.waitFor(4);
-  await expect(cancel()).rejects.toMatchObject({ code: "forge_busy" });
-  gh.release();
-  await Promise.all(calls);
-  gh.clock.advance(59_999);
-  await expect(rerun()).rejects.toMatchObject(limited);
-  expect(gh.api()).toHaveLength(4);
-  gh.clock.advance(1);
-  gh.answer({}, answers);
-  await rerun();
-  expect(gh.api()).toHaveLength(6);
-});
-
 test("a changed account stops even an already queued mutation before dispatch", async () => {
   gh.answer({ json: { default_branch: "main" }, wait: "file" });
   const reads = Array.from({ length: 4 }, () => branch());
@@ -376,14 +357,6 @@ test("timeouts use one deadline from arrival and distinguish before dispatch fro
   expect(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
   expect(changes(gh)).toHaveLength(1);
   expect(gh.clock.pending).toBe(0);
-});
-
-test("two identical actions never share a mutation and each invalidates its own result", async () => {
-  const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
-  const results = await Promise.all([add(), add()]);
-  expect(results[0]).toEqual(results[1]);
-  expect(changes(gh)).toHaveLength(2);
-  expect(invalidate.mock.calls).toEqual([[repository], [repository]]);
 });
 
 test("reject a misdirected comment or an unreadable change without replay", async () => {

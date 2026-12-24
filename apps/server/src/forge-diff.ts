@@ -91,7 +91,7 @@ export function fileDiff(file: ForgeChangedFile, patch: unknown): ForgeFileDiff 
   return fitDiff(result);
 }
 
-export function fitDiff(result: ForgeFileDiff): ForgeFileDiff {
+function fitDiff(result: ForgeFileDiff): ForgeFileDiff {
   if (Buffer.byteLength(JSON.stringify(result)) < 4 * 1024 * 1024) return result;
   const { path, change, oldPath, linesOmitted } = result.diff;
   return {

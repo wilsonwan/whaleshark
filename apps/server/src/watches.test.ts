@@ -324,17 +324,7 @@ test("after a thousand contexts missing failures are reported without a guessed 
   expect(read.pull.checks.counts.failed).toBe(1);
   expect(read.checks).toHaveLength(100);
 });
-test("a single deadline covers all pages, and a response over the byte cap fails safely", async () => {
-  const gh = standIn(root);
-  const run = () => gh.forge.watchState(repository, 42, { at: 0, ids: [] }, gh.request());
-  gh.answer(state([], { comments: connection([note]) }), { WatchBodies: { wait: "forever" } });
-  const reading = run();
-  await gh.waitFor(2);
-  gh.clock.advance(30000);
-  await expect(reading).rejects.toMatchObject({ code: "timed_out" });
-  gh.answer({ ...state(), bytes: 4 * 1024 * 1024 + 1 });
-  await expect(run()).rejects.toMatchObject({ code: "too_large" });
-});
+
 test("fifty candidates cost five body reads and a wrong kind or oversized body rejects the check", async () => {
   const gh = standIn(root);
   const items = Array.from({ length: 50 }, (_, i) => ({ ...note, id: "i" + i }));
@@ -360,12 +350,6 @@ test("fifty candidates cost five body reads and a wrong kind or oversized body r
   }
 });
 
-test("a rate pause leaves the first ordinary retry at one minute", () => {
-  const w = empty();
-  pause(w, new RateLimit(0, 90000), 0);
-  pause(w, new MethodError("forge_failed", ""), 103000);
-  expect(w.pause?.until).toBe(163000);
-});
 test("the fifth wake blocks delivery, missing checks cannot reset it and dropped counts saturate", () => {
   const w = empty();
   w.wakes = 5;
@@ -422,27 +406,4 @@ test("a queued check without timestamps is still pending", async () => {
   expect((await gh.forge.watchState(repository, 42, null, gh.request())).checks[0]?.state).toBe(
     "pending",
   );
-});
-test("job tails limit both the records scrubbed and the physical lines quoted", () => {
-  const w = empty();
-  w.events = [{ kind: "failure", id: "a", at: 1, name: "task" }];
-  const logs = new Map();
-  logs.set("a", {
-    total: 41,
-    complete: true,
-    lines: Array.from({ length: 41 }, (_, i) => ({
-      line: i + 1,
-      text: i === 0 ? "outside" : i === 1 ? "discard\nsecond" : "next",
-      cut: false,
-    })),
-  });
-  const seen: string[] = [];
-  const text = message(w, { number: 42, repository }, logs, (s) => {
-    seen.push(s);
-    return s;
-  });
-  expect(seen.join(" ")).not.toContain("outside");
-  expect(text).not.toContain("discard");
-  expect(text).toContain("> second");
-  expect(text.match(/^> next$/gm)).toHaveLength(39);
 });

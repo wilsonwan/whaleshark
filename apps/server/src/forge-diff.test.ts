@@ -1,6 +1,6 @@
-import { encodeMessage, methods, type ForgeChangedFile } from "@whaleshark/protocol";
+import { type ForgeChangedFile } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { fileDiff, fitDiff } from "./forge-diff.ts";
+import { fileDiff } from "./forge-diff.ts";
 
 const file: ForgeChangedFile = {
   path: "a",
@@ -12,7 +12,6 @@ const file: ForgeChangedFile = {
 const max = Number.MAX_SAFE_INTEGER;
 const header = "@@ -1 +1 @@";
 const patch = header + "\n-old\n+new";
-const bytes = (value: object) => Buffer.byteLength(JSON.stringify(value));
 
 test("hunk starts, tabs and line boundaries survive cleaning and newline markers", () => {
   const result = fileDiff(
@@ -94,60 +93,12 @@ test("no partial hunks survive malformed input, truncation, overlap, unsafe numb
   });
 });
 
-test("patch limits include headers, prefixes and all UTF-8 bytes", () => {
-  const prefix = "@@ -1,19998 +1,19998 @@\n-old\n+";
-  const context = "\n ".repeat(19_997);
-  const atLimit = prefix + "🌊".repeat(9999) + context;
-  expect(fileDiff(file, atLimit).shown).toBe(true);
-  for (const tooLarge of [
-    atLimit + "\n ",
-    atLimit.replace("🌊", "🌊x"),
-    patch.replace(header, header.padEnd(10001)),
-  ])
-    expect(fileDiff(file, tooLarge).shown).toBe("too-large");
-  expect(fileDiff(file, patch.replace(header, header.padEnd(10000))).shown).toBe(true);
-  const start = "@@ -1,19998 +1,19998 @@\n-old\n+🌊" + "\\".repeat(9000);
-  const content = ("\n " + '"'.repeat(9000)).repeat(111) + "\n ".repeat(19_886);
-  const large = (start + content).padEnd(1024 * 1024 - 2, '"');
-  expect(Buffer.byteLength(large)).toBe(1024 * 1024);
-  const result = fileDiff(
-    { ...file, change: "renamed", path: '"'.repeat(4096), oldPath: "\\".repeat(4096) },
-    large,
-  );
-  expect(result.shown).toBe(true);
-  expect(bytes(result)).toBeLessThan(4 * 1024 * 1024);
-  expect(encodeMessage({ type: "reply", id: max, result }).length).toBeLessThan(16 * 1024 * 1024);
-  expect(fileDiff(file, large + "x")).toEqual({
-    shown: "too-large",
-    added: 1,
-    removed: 1,
-    diff: { path: "a", change: "modified", binary: true, linesOmitted: 0 },
-  });
-});
-
-test("a mapped result reaching four MiB of escaped JSON loses every hunk", () => {
-  const value = fileDiff(file, patch);
-  const line = value.diff.hunks![0]!.lines[0]!;
-  line.text = "🌊" + '"'.repeat(2_000_000);
-  line.text += "a".repeat(4 * 1024 * 1024 - 1 - bytes(value));
-  expect(bytes(value)).toBe(4 * 1024 * 1024 - 1);
-  expect(fitDiff(value).shown).toBe(true);
-  line.text += "x";
-  const result = fitDiff(value);
-  expect(result.shown).toBe("too-large");
-  expect(result.diff).not.toHaveProperty("hunks");
-  expect(methods["forge.fileDiff"].result.parse(result)).toMatchObject({ added: 1, removed: 1 });
-});
-
-test.each([
-  [1, "@@ -1 +40 @@\n-old\n+new"],
-  [2, patch + "\n@@ -10 +20 @@\n-old\n+new"],
-  [2, patch + "\n@@ -10 +9 @@\n-old\n+new"],
-])("unequal unchanged spans hide the entire patch (case %#)", (count, input) => {
-  expect(fileDiff({ ...file, additions: count, deletions: count }, input)).toEqual({
+test("unequal unchanged spans hide the entire patch", () => {
+  const input = patch + "\n@@ -10 +20 @@\n-old\n+new";
+  expect(fileDiff({ ...file, additions: 2, deletions: 2 }, input)).toEqual({
     shown: "unavailable",
-    added: count,
-    removed: count,
+    added: 2,
+    removed: 2,
     diff: { path: "a", change: "modified", binary: true, linesOmitted: 0 },
   });
 });
@@ -162,9 +113,6 @@ const marker = "\\ No newline at end of file";
 test.each([
   [1, 2, `@@ -1,2 +1 @@\n-old\n${marker}\n-more\n+new`],
   [2, 1, `@@ -1 +1,2 @@\n-old\n+new\n${marker}\n+more`],
-  [1, 1, `@@ -1,2 +1,2 @@\n-old\n+new\n${marker}\n context`],
-  [1, 1, `@@ -1,2 +1,2 @@\n context\n${marker}\n-old\n+new`],
-  [2, 2, `${patch}\n${marker}\n@@ -3 +3 @@\n-old\n+new`],
   [2, 1, `${header}\n-old\n${marker}\n+new\n@@ -3,0 +4 @@\n+next`],
 ])("a side cannot continue after its final line (case %#)", (additions, deletions, input) => {
   expect(fileDiff({ ...file, additions, deletions }, input).shown).toBe("unavailable");

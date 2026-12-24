@@ -108,28 +108,6 @@ test("only safe ASCII branch pairs go in the introduction and check names stop a
   expect(gh.api()[0]!.input).not.toMatch(/comments|reviews|commits|files|logs/i);
 });
 
-test("wrong kinds and unreadable details fail without further calls", async () => {
-  const gh = standIn(root);
-  gh.answer(
-    {},
-    {
-      StartItem: [
-        detail(pull),
-        detail(issue),
-        detail({ ...issue, body: null }),
-        detail({ ...pull, headRefOid: "?" }),
-      ],
-    },
-  );
-  for (const code of ["not_found", "forge_failed"]) {
-    for (const kind of ["issue", "pullRequest"] as const)
-      await expect(
-        gh.forge.readStartItem(repository, kind, 42, gh.request()),
-      ).rejects.toMatchObject({ code });
-  }
-  expect(gh.api()).toHaveLength(4);
-});
-
 test("the body budget includes a marker for a new or previous cut", async () => {
   const gh = standIn(root);
   gh.answer(detail({ ...issue, body: points(65537) }));

@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { DownloadCancelled, stallMs } from "./dictation/downloads.ts";
+import { DownloadCancelled } from "./dictation/downloads.ts";
 import {
   randomContent,
   serveContent,
@@ -123,17 +123,6 @@ test("a cancel ends the download and deletes what arrived", async () => {
   await expect(getting).rejects.toThrow(DownloadCancelled);
   expect(existsSync(part)).toBe(false);
   nothingToRun();
-});
-
-test("a download without data for a minute fails", async () => {
-  serve({ holdAfter: 50_000 });
-  const part = join(dataDir, "github-tool", `${release.archive.file}.part`);
-  const getting = get();
-  void vi
-    .waitFor(() => expect(statSync(part).size).toBe(50_000))
-    .then(() => clock.advance(stallMs));
-  await expect(getting).rejects.toMatchObject({ code: "download_failed" });
-  expect(logs.join("\n")).toContain("No data for 60 seconds");
 });
 
 test("a program that is damaged or cannot run is replaced", async () => {

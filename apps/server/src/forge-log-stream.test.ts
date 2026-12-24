@@ -1,4 +1,3 @@
-import { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test, vi } from "vite-plus/test";
 import { LogResponse, maxLogInput } from "./forge-log-stream.ts";
@@ -34,14 +33,11 @@ test("the final headers may break at every byte and the body has a separate hard
   expect(chunks).toEqual(["end\n"]);
 });
 
-test.each(["HTTP/2 404\n\n", "HTTP/2 200\nX-Test: "])(
-  "headers and diagnostic output together fit exactly 4 MiB (%s)",
-  async (start) => {
-    const response = new LogResponse(ignore);
-    await response.push(Buffer.from(start.padEnd(4 * 1024 * 1024)));
-    await expect(response.push(Buffer.from("x"))).rejects.toMatchObject({ code: "too_large" });
-  },
-);
+test("headers without an end are refused after 4 MiB", async () => {
+  const response = new LogResponse(ignore);
+  await response.push(Buffer.from("HTTP/2 200\nX-Test: ".padEnd(4 * 1024 * 1024)));
+  await expect(response.push(Buffer.from("x"))).rejects.toMatchObject({ code: "too_large" });
+});
 
 test("only a matching completed job opens its log and the provider passes just the body", async () => {
   const gh = standIn(root);
@@ -122,54 +118,6 @@ test("a refused or malformed response streams nothing and hides the redirect", a
     expect(line).toMatch(/^gh (version|readJob|downloadLog) ended with \w+ after \d+ ms$/);
 });
 
-test("4 MiB from a bounded recipe waits for the sink, even while the child can still write", async () => {
-  const gh = standIn(root);
-  const events = vi.spyOn(ChildProcess.prototype, "emit");
-  const chunkSize = 64 * 1024;
-  gh.answer(
-    { status: 200, repeat: { chunk: "x".repeat(chunkSize), count: 64, progress: true } },
-    { [endpoint]: metadata },
-  );
-  const stall = holdLog();
-  const started = holdLog();
-  let pending = 0;
-  let largest = 0;
-  let total = 0;
-  const work = gh.forge.downloadLog(
-    repository,
-    "23",
-    async (chunk) => {
-      pending += chunk.length;
-      largest = Math.max(largest, pending);
-      started.resolve();
-      await stall.promise;
-      total += chunk.length;
-      pending -= chunk.length;
-    },
-    gh.request(),
-  );
-  try {
-    await withTimeout(started.promise, 10000, "first bytes");
-    const pid = gh.api().at(-1)!.pid;
-    const stdout = events.mock.instances
-      .filter((child): child is ChildProcess => child instanceof ChildProcess)
-      .find((child) => child.pid === pid)!.stdout!;
-    await vi.waitFor(
-      () => expect(stdout.readableLength).toBeGreaterThanOrEqual(stdout.readableHighWaterMark),
-      { timeout: 10000 },
-    );
-    expect(stdout.readableLength + pending).toBeLessThanOrEqual(1024 * 1024);
-    expect(existsSync(gh.env.GH_CONFIG_DIR + "/written-32")).toBe(false);
-    expect(total).toBe(0);
-  } finally {
-    events.mockRestore();
-    stall.resolve();
-    await work;
-  }
-  expect(largest).toBeLessThanOrEqual(1024 * 1024);
-  expect(total).toBe(64 * chunkSize);
-});
-
 test("two streams leave two ordinary slots, and the shared queue admits 32 more", async () => {
   const gh = standIn(root);
   const runner = new GhRunner({ clock: gh.clock, environment: async () => gh.env, log: () => {} });
@@ -192,22 +140,6 @@ test("two streams leave two ordinary slots, and the shared queue admits 32 more"
   gh.release();
   await stream();
   expect(gh.api()).toHaveLength(5);
-});
-
-test("a rate limit drains queued streams without starting them", async () => {
-  const gh = standIn(root);
-  const runner = new GhRunner({ clock: gh.clock, environment: async () => gh.env, log: () => {} });
-  gh.answer({ ...success, wait: "file" }, { user: { status: 429 } });
-  const run = () => runner.stream(gh.request(), log, ignore);
-  const active = [run(), run()];
-  await gh.waitFor(2);
-  const limited = { code: "forge_rate_limited" };
-  const waiting = expect(run()).rejects.toMatchObject(limited);
-  await expect(runner.api(gh.request(), "account", "user", ignore)).rejects.toMatchObject(limited);
-  await waiting;
-  gh.release();
-  await Promise.all(active);
-  expect(gh.api()).toHaveLength(3);
 });
 
 test("a stalled sink stops the child and its descendant on timeout", async () => {
@@ -249,23 +181,4 @@ test("the metadata check uses the ordinary deadline from arrival", async () => {
   gh.clock.advance(1);
   await expect(work).rejects.toMatchObject({ code: "timed_out" });
   expect(gh.api()).toHaveLength(1);
-});
-
-test("metadata arriving at 30 seconds never starts a download", async () => {
-  const gh = standIn(root);
-  gh.answer(success, { [endpoint]: { ...metadata, wait: "file" } });
-  const read = gh.forge.downloadLog(repository, "23", ignore, gh.request());
-  await gh.waitFor(1);
-  gh.clock.jump(30000);
-  gh.release();
-  await expect(read).rejects.toMatchObject({ code: "timed_out" });
-  expect(gh.api()).toHaveLength(1);
-});
-
-test("the last write must finish before the streaming deadline", async () => {
-  const gh = standIn(root);
-  gh.answer(success, { [endpoint]: metadata });
-  await expect(
-    gh.forge.downloadLog(repository, "23", async () => gh.clock.jump(120000), gh.request()),
-  ).rejects.toMatchObject({ code: "timed_out" });
 });

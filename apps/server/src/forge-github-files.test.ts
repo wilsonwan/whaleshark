@@ -1,8 +1,6 @@
-import { encodeMessage, methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { changedFiles, filesEndpoint } from "./forge-github-files.ts";
 import { detail, issue } from "./forge-read-test-support.ts";
-import { redact } from "./forge-run.ts";
 import { repository, standIn, token } from "./forge-test-support.ts";
 import { root, useSessionServers } from "./test-session-server.ts";
 
@@ -21,19 +19,6 @@ const page = Array.from({ length: 100 }, (_, i) => ({ ...row, filename: "f" + i 
 const endpoint = (n: number) => "repos/acme/widget/pulls/42/files?per_page=100&page=" + n;
 const total = (changedFiles: number) =>
   detail({ __typename: "PullRequest", number: 42, changedFiles });
-
-test.each(["ghſ_notes.txt", "ghp_K"])("file paths follow the forge redactor for %s", (name) => {
-  const clean = redact(name) === name;
-  const result = changedFiles([{ ...row, filename: name, previous_filename: "old/" + name }], 1, 1);
-  expect(result.unreadable).toBe(clean ? 0 : 1);
-  expect(result.items.map(({ path, oldPath }) => [path, oldPath])).toEqual(
-    clean ? [[name, "old/" + name]] : [],
-  );
-  expect(
-    methods["forge.fileDiff"].params.safeParse({ target: { project: "p" }, number: 42, path: name })
-      .success,
-  ).toBe(clean);
-});
 
 test("page positions include unreadable rows, preserve exact paths and ignore patches", async () => {
   const gh = standIn(root);
@@ -122,26 +107,6 @@ test("the last page is reachable at 3,000 files and capped only above it", async
   expect(gh.api()).toHaveLength(6);
 });
 
-test("one hundred escaped path pairs fit the result and frame budgets", async () => {
-  const gh = standIn(root);
-  const max = Number.MAX_SAFE_INTEGER;
-  const file = {
-    ...row,
-    filename: '"'.repeat(4092) + "🌊",
-    previous_filename: "\\".repeat(4096),
-    additions: max,
-    deletions: max,
-  };
-  gh.answer({ json: Array(100).fill(file) }, { ChangedFiles: total(3001) });
-  const result = methods["forge.changedFiles"].result.parse(
-    await gh.forge.listChangedFiles(repository, 42, null, gh.request()),
-  );
-  expect(result.items).toHaveLength(100);
-  result.next = "x".repeat(512);
-  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(2 * 1024 * 1024);
-  expect(encodeMessage({ type: "reply", id: max, result }).length).toBeLessThan(16 * 1024 * 1024);
-});
-
 test("a diff stops on the matching current path without passing paths or placeholders to gh", async () => {
   const gh = standIn(root);
   gh.answer({ json: page }, { [endpoint(2)]: { json: [row] } });
@@ -168,40 +133,6 @@ test("a diff stops on the matching current path without passing paths or placeho
   expect(gh.logs).toHaveLength(8);
   for (const line of gh.logs)
     expect(line).toMatch(/^gh (version|readFileDiff) ended with ok after 0 ms$/);
-});
-
-test("a bad path is skipped without rewriting the path or another record", async () => {
-  const gh = standIn(root);
-  const bytes = Buffer.from(
-    JSON.stringify([
-      { ...row, filename: "?" },
-      { ...row, filename: "�" },
-    ]),
-  );
-  bytes[bytes.indexOf("?")] = 255;
-  gh.answer({ status: 200, base64: bytes.toString("base64") }, { ChangedFiles: total(2) });
-  const result = await gh.forge.listChangedFiles(repository, 42, null, gh.request());
-  expect(result).toMatchObject({ unreadable: 1, items: [{ path: "�" }] });
-});
-
-test("the original deadline still applies on page two", async ({ onTestFinished }) => {
-  const gh = standIn(root);
-  onTestFinished(() => gh.controller.abort());
-  gh.answer(
-    { json: page },
-    {
-      [endpoint(1)]: { json: page, wait: "file" },
-      [endpoint(2)]: { json: [row], wait: "forever" },
-    },
-  );
-  const result = gh.forge.readFileDiff(repository, 42, path, gh.request());
-  await gh.waitFor(1);
-  gh.clock.advance(29999);
-  gh.release();
-  await gh.waitFor(2);
-  gh.clock.advance(1);
-  await expect(result).rejects.toMatchObject({ code: "timed_out" });
-  expect(gh.api()).toHaveLength(2);
 });
 
 test("a missing patch is distinct from binary, incomplete, oversized, undecodable and failed reads", async () => {

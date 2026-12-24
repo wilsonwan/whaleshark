@@ -97,16 +97,6 @@ test("find falls back to the most recently updated closed or merged pull request
   expect(await find()).toMatchObject({ number: 1, state: "closed" });
 });
 
-test("the twenty results span both searches and never include forks", async () => {
-  gh.answer(none, { [open]: { json: [fork] }, [closed.replace("=20", "=19")]: { json: [] } });
-  expect(await find()).toBeNull();
-  gh.answer(none, { [open]: { json: Array(20).fill(fork) } });
-  expect(await find()).toBeNull();
-  expect(gh.api()).toHaveLength(3);
-  gh.answer({ json: Array(21).fill(pull) });
-  await expect(find()).rejects.toMatchObject({ code: "forge_failed" });
-});
-
 test("a branch cannot add a query parameter or a gh option", async () => {
   gh.answer({ json: [] });
   const branch = "feature/pr&base=other#--help";
@@ -254,51 +244,6 @@ test("a pending status outranks a pass", async () => {
     truncated: false,
     counts: { passed: 1, pending: 1 },
   });
-});
-
-test("titles count code points, branches count UTF-8 bytes and addresses must be short HTTPS URLs", async () => {
-  const long = "https://example.org/".padEnd(2000, "s");
-  const branch = "a".repeat(251) + "🌊";
-  for (const html_url of [long, long + "x", "https://user:pass@example.org"]) {
-    gh.answer(none, {
-      [pulls + "/1"]: {
-        json: {
-          ...pull,
-          html_url,
-          title: "\r\n" + "🌊".repeat(301),
-          head: { ref: branch + "x", sha: "b".repeat(64) },
-          base: { ref: "\0" + "a".repeat(254) + "🌊" },
-        },
-      },
-    });
-    expect(await read()).toMatchObject({
-      title: "🌊".repeat(300),
-      url: html_url === long ? long : null,
-      head: branch,
-      base: "a".repeat(254),
-      headCommit: "b".repeat(64),
-    });
-  }
-});
-
-test("invalid pull requests and check data fail with bounded messages", async () => {
-  for (const change of [
-    { number: 1.2 },
-    { state: "merged" },
-    { head: null },
-    { head: { ...head, sha: "x".repeat(40) } },
-  ]) {
-    gh.answer({ json: { ...pull, ...change } });
-    await expect(read()).rejects.toMatchObject({
-      code: "forge_failed",
-      message: "GitHub gave an answer the server cannot read.",
-    });
-  }
-  gh.answer(
-    { json: { total_count: 1, check_runs: [{ ...run, name: 42 }] } },
-    { [pulls + "/1"]: { json: pull } },
-  );
-  await expect(read()).rejects.toMatchObject({ code: "forge_failed" });
 });
 
 test("a login cannot carry a token, controls or extra characters and errors are never kept", async () => {

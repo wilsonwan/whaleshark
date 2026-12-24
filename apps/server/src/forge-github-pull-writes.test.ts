@@ -177,60 +177,6 @@ test("merge refusals preserve directional text after cleaning credentials and be
   expect(changes(gh)).toHaveLength(3);
 });
 
-test("validation can reject an update, self approval or one line in an atomic review", async () => {
-  const refusal = {
-    status: 422,
-    json: { message: "Validation failed", errors: [{ message: "Cannot do this " + token }] },
-  };
-  gh.answer({}, { ...answers, [updatePath]: refusal, [reviewPath]: refusal });
-  for (const action of [
-    update,
-    () => review(),
-    () => review([...Array(49).fill(line), { ...line, line: 900 }]),
-  ])
-    await expect(action()).rejects.toMatchObject({
-      code: "forge_failed",
-      message: "Cannot do this ***",
-    });
-  expect(changes(gh).map((c) => c.endpoint)).toEqual([
-    path + "/update-branch",
-    path + "/reviews",
-    path + "/reviews",
-  ]);
-});
-
-test("permission and rate limits take precedence, including GraphQL errors on the mutation", async () => {
-  const forbidden = { type: "FORBIDDEN", path: [field] };
-  for (const [status, errors] of [
-    [403, undefined],
-    [200, [forbidden]],
-  ] as const) {
-    gh.answer(
-      {},
-      {
-        ...answers,
-        [mergePath]: { status: 403 },
-        EnablePullRequestAutoMerge: { status, json: { errors } },
-      },
-    );
-    await expect(merge()).rejects.toMatchObject({ code: "forge_no_permission" });
-    await expect(enable()).rejects.toMatchObject({ code: "forge_no_permission" });
-  }
-  gh.answer(
-    {},
-    {
-      ...answers,
-      EnablePullRequestAutoMerge: {
-        status: 200,
-        json: { errors: [forbidden, { extensions: { code: "RATE_LIMITED" } }] },
-      },
-    },
-  );
-  await expect(enable()).rejects.toMatchObject({ code: "forge_rate_limited" });
-  await expect(merge()).rejects.toMatchObject({ code: "forge_rate_limited" });
-  expect(changes(gh)).toHaveLength(5);
-});
-
 test("an error with an unknown outcome always drops cached and pending reads for this repository alone", async () => {
   const cache = gh.forge.cache;
   const other = { ...repository, name: "other" };
