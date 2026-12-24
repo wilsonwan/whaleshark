@@ -13,6 +13,7 @@ import type {
   PermissionMode,
 } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { AgentSkills } from "./skills/folders.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { TextCleaner } from "./clean-text.ts";
@@ -61,6 +62,8 @@ export interface AgentAdapter {
   projectMcpFiles?(): readonly string[];
   /** Whether it starts in a folder that is not trusted, and leaves out what the folder brings. */
   readonly startsUntrusted?: boolean;
+  /** Where its agent finds skills, which are listed before it starts. */
+  readonly skills?: AgentSkills;
   /**
    * The permission modes it offers, in ladder order, each once, and at least one. `auto` is
    * offered only with `enforcedBy` `agent`. The server refuses to start when an adapter breaks it.

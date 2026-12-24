@@ -131,6 +131,7 @@ describe("hello and states", () => {
         "message-keys",
         "go-on",
         "project-places",
+        "skills",
         "portForwardStreams",
         "phoneDoor",
         "hub-reach",

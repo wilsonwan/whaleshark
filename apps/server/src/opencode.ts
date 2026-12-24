@@ -1,4 +1,5 @@
 import { readOpenCodeLimits } from "./opencode-limits.ts";
+import { openCodeSkills } from "./skills/folders.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -128,6 +129,7 @@ export function openCodeAdapter({
       { mode: "full-access", enforcedBy: "agent" },
     ],
     capabilities,
+    skills: openCodeSkills,
     tools: "http",
     copies: true,
     onlyTools: true,
