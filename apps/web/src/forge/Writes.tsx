@@ -19,6 +19,7 @@ import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { initial, posted, prepare, rebase, type Form } from "./draft";
 import { Fields } from "./Fields";
+import { useFocusBack } from "./focus-back";
 import { registerWrites, repositoryKey } from "./navigation";
 import { useForge } from "./reads";
 import { account, inspect, type Target } from "./identity";
@@ -82,7 +83,6 @@ export function Writes({
   const latestList = useRef(list);
   const selected = useRef<Form>(undefined);
   const accepted = useRef<Target>(undefined);
-  const trigger = useRef<HTMLElement | null>(null);
   const editor = useRef<HTMLDivElement>(null);
   const { repository } = target;
   const repo = repositoryKey(repository);
@@ -111,6 +111,7 @@ export function Writes({
   const checks = { repository, login };
   const pending = entry.pending;
   const disabled = !!pending || stale || !!problem || !!entry.stale || !login;
+  const returnFocusHere = useFocusBack(form, disabled);
   useLayoutEffect(() => {
     active.current = stale ? undefined : target;
     selected.current = form;
@@ -160,7 +161,6 @@ export function Writes({
 
   function open(next: Form) {
     if (disabled || !current() || active.current !== target || entry.pending) return;
-    trigger.current = document.activeElement as HTMLElement;
     if (
       !entry.drafts.has(next) &&
       !remember(work!, key, { form: next, draft: initial(next, issue), original: issue })
@@ -169,12 +169,12 @@ export function Writes({
       return;
     }
     setFull(false);
+    returnFocusHere();
     setForm(next);
   }
   function dismiss(discard = false) {
     if (discard && form) entry.drafts.delete(form);
     setForm(undefined);
-    trigger.current?.focus();
   }
   function send(action: Action) {
     const here = () => mounted.current === entry && current();

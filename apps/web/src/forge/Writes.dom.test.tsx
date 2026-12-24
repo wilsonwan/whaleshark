@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within, render } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within, render } from "@testing-library/react";
 import { beforeEach, expect, test, vi, describe } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
@@ -705,6 +705,37 @@ describe("pull request actions", () => {
     await tab("Activity");
     await press("Post comment");
     expect(post).toHaveBeenCalledExactlyOnceWith({ ...destination, body: "looks good" });
+  });
+  async function writeComment() {
+    await open();
+    await click(within(forgeView()).getByRole("tab", { name: "Activity" }));
+    const opener = button("Write a comment");
+    opener.focus();
+    await press("Write a comment");
+    const comment = () => within(forgeView()).queryByRole("textbox", { name: "Comment" });
+    fireEvent.change(comment()!, { target: { value: "looks good" } });
+    return { opener, comment };
+  }
+  test.each(["Escape", "Cancel"])(
+    "after %s the keyboard is on the button that opened the comment, once it shows again",
+    async (way) => {
+      const { opener, comment } = await writeComment();
+      const formAtFocus: unknown[] = [];
+      opener.addEventListener("focus", () => formAtFocus.push(comment()));
+      if (way === "Escape") fireEvent.keyDown(comment()!, { key: "Escape" });
+      else {
+        button(way).focus();
+        await press(way);
+      }
+      expect(document.activeElement).toBe(opener);
+      expect(formAtFocus).toEqual([null]);
+    },
+  );
+  test("after a comment is posted the keyboard is on the title of the item", async () => {
+    await writeComment();
+    button("Post comment").focus();
+    await press("Post comment");
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H2"));
   });
   test("a moved head before merge never rebinds or dispatches", async () => {
     const forge = await open(108);
