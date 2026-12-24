@@ -521,7 +521,12 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     streaming: z.boolean(),
   }),
   z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
-  z.object({ kind: z.literal("notice"), text: boundedText(maxNoticeLength) }),
+  z.object({
+    kind: z.literal("notice"),
+    text: boundedText(maxNoticeLength),
+    /** Present when a turn that the agent began by itself starts here, as at a user message. */
+    startsTurn: z.literal(true).optional(),
+  }),
   pageItemSchema,
   z.object({
     kind: z.literal("agent-switch"),

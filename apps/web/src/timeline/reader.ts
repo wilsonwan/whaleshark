@@ -1,4 +1,4 @@
-import type { TimelineItem, ToolCall, UserMessage } from "./model";
+import { startsTurn, type TimelineItem, type ToolCall, type UserMessage } from "./model";
 import type { EditCall } from "./EditCards";
 import type { ModelList } from "../new-session/models";
 
@@ -57,7 +57,7 @@ export function readerRows(
   let lastAnswer: TimelineItem | undefined;
   const finalAnswers = new Set<TimelineItem>();
   for (const item of items) {
-    if (item.kind === "user" || item.kind === "turn-end" || item.kind === "agent-switch") {
+    if (startsTurn(item) || item.kind === "turn-end" || item.kind === "agent-switch") {
       if (lastAnswer) finalAnswers.add(lastAnswer);
       lastAnswer = undefined;
     }
@@ -72,12 +72,12 @@ export function readerRows(
   }
   for (const item of items) {
     let label: string | undefined;
-    if (item.kind === "user" || item.kind === "agent-switch") {
+    if (startsTurn(item) || item.kind === "agent-switch") {
       finish();
       if (item.kind === "user") {
         label = divider(previous, item.turn, names);
         previous = item.turn;
-      } else {
+      } else if (item.kind === "agent-switch") {
         previous = undefined;
         lastModel = null;
       }

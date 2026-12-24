@@ -37,6 +37,17 @@ test("the last turn's changes start at the last message", () => {
   ]);
 });
 
+test("a turn that the agent began itself has its own changes", () => {
+  const notice = { id: "n", seq: 7, rev: 7, time: 7, kind: "notice", text: "Ended" } as const;
+  const later = toolItem(8, { kind: "edit", changes: [change("src/c.ts", "four")] });
+  const paths = (startsTurn?: true) =>
+    recordedChanges([...items, { ...notice, startsTurn }, later], "turn").files.map(
+      ({ path }) => path,
+    );
+  expect(paths(true)).toEqual(["src/c.ts"]);
+  expect(paths()).toEqual(["src/b.ts", "src/a.ts", "src/c.ts"]);
+});
+
 test("a command that ran in the range is noted, and one that was declined is not", () => {
   const command = {
     kind: "command",

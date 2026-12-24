@@ -147,6 +147,16 @@ class SelectionTest : ConversationFixture() {
             )
         assertEquals(setOf("i4", "i6"), rows.closingAnswers(running = false))
         assertEquals(setOf("i4"), rows.closingAnswers(running = true))
+        val own =
+            conversationRows(
+                listOf(
+                    item(1, ItemContent.User("One")),
+                    answer(2),
+                    item(3, ItemContent.Notice("Ended", startsTurn = true)),
+                    answer(4),
+                )
+            )
+        assertEquals(setOf("i2"), own.closingAnswers(running = true))
     }
 
     @Test

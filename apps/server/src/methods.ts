@@ -414,8 +414,12 @@ function serverHandlers(
     notify: (notice) => notifications.say(notice),
   });
   parts.onStop(() => hub.stop());
-  const notifications = notificationHandlers(parts.directory, sessionClock, parts.log, (notice) =>
-    hub.made(notice),
+  const notifications = notificationHandlers(
+    parts.directory,
+    sessionClock,
+    parts.log,
+    (notice) => hub.made(notice),
+    (session) => sessions.restsAfterOwnTurn(session),
   );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
@@ -1163,6 +1167,7 @@ function serverHandlers(
     "sessions.send": send,
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
+    "sessions.stopBackground": (params) => sessions.stopBackground(params),
     "sessions.answer": (params) => sessions.answer(params),
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),

@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import type { Session, SessionSource } from "../sessions";
-import type { TimelineItem } from "./model";
+import { startsTurn, type TimelineItem } from "./model";
 
 export interface SendAgain {
   /** The turn end that the conversation ends with. */
@@ -20,7 +20,7 @@ export function useSendAgain() {
 
 /**
  * Null unless the conversation ends with a turn that failed because no one is signed in, or
- * because its project is not trusted.
+ * because its project is not trusted. Null too when the agent began that turn itself.
  */
 export function sendAgain(
   source: Pick<SessionSource, "send">,
@@ -30,8 +30,8 @@ export function sendAgain(
   const end = items.at(-1);
   if (session.archivedAt !== null || end?.kind !== "turn-end") return null;
   if (end.outcome !== "failed" || !(end.signedOut ?? end.untrusted)) return null;
-  const message = items.findLast((item) => item.kind === "user");
-  if (!message) return null;
+  const message = items.findLast(startsTurn);
+  if (message?.kind !== "user") return null;
   return {
     end: end.id,
     project: session.project,

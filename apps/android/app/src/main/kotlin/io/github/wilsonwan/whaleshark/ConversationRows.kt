@@ -138,6 +138,10 @@ internal fun conversationRows(
     }
 }
 
+/** Whether a turn starts here: at a message, or at the notice of a turn the agent began itself. */
+internal val ItemContent.beginsTurn
+    get() = this is ItemContent.User || this is ItemContent.Notice && startsTurn
+
 /** Puts a line with the changed files after the last answer of each turn that changed some. */
 internal fun List<ConversationRow>.withChanges(): List<ConversationRow> = buildList {
     val turn = mutableListOf<ConversationRow>()
@@ -160,7 +164,7 @@ internal fun List<ConversationRow>.withChanges(): List<ConversationRow> = buildL
         turn.clear()
     }
     for (row in this@withChanges) {
-        if (row.item.content is ItemContent.User) close()
+        if (row.item.content.beginsTurn) close()
         turn += row
     }
     close()
@@ -192,7 +196,7 @@ internal fun List<ConversationRow>.shown(
     connected: Boolean,
     works: Boolean,
 ): List<ConversationRow> {
-    val turn = if (works) indexOfLast { it.item.content is ItemContent.User } else size
+    val turn = if (works) indexOfLast { it.item.content.beginsTurn } else size
     val rows = filterIndexed { index, row ->
         val request = row.item.content as? ItemContent.Request
         val asked = connected && row.part == RowPart.ITEM && request?.outcome == RequestOutcome.OPEN
@@ -214,8 +218,7 @@ internal fun List<ConversationRow>.withLinks(pulls: List<PullLink>): List<Conver
     val brought = pulls.filter { it.linkedBy in agentLinks }
     if (brought.isEmpty() || isEmpty()) return this
     val turns = indices.filter { index ->
-        index == 0 ||
-            this[index].part == RowPart.ITEM && this[index].item.content is ItemContent.User
+        index == 0 || this[index].part == RowPart.ITEM && this[index].item.content.beginsTurn
     }
     val cards =
         brought

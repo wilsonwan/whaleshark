@@ -15,6 +15,8 @@ import {
   directorySubscribeResultSchema,
   entityKinds,
   entityListSchema,
+  maxBackgroundEntries,
+  maxBackgroundTextLength,
   maxHoldReasonLength,
   maxRequestKindLength,
 } from "./directory.ts";
@@ -350,6 +352,32 @@ describe("model and thinking level ids", () => {
       }
     },
   );
+});
+
+describe("what a session's agent runs in the background", () => {
+  const session = { project: "p", agent: "fake", title: "", created: 1, lastActivity: 2 };
+  const work = { id: "w", kind: "command", text: "npm test", since: 3, canStop: true };
+  const parse = (background?: unknown) =>
+    entityKinds.session.data.safeParse({ ...session, state: "done", background });
+
+  test("an entry may name an item and an end, and a later server's words are read", () => {
+    const later = { ...work, kind: "robot", item: "i", end: { at: 4, how: "paused" } };
+    expect(parse([work, later])).toMatchObject({
+      success: true,
+      data: { background: [work, later] },
+    });
+    expect(parse().success).toBe(true);
+  });
+
+  test("an entry has a text within the limit, and there are no more than the most", () => {
+    const text = "🐋".repeat(maxBackgroundTextLength);
+    expect(parse([{ ...work, text }]).success).toBe(true);
+    expect(parse([{ ...work, text: text + "x" }]).success).toBe(false);
+    expect(parse([{ ...work, text: "" }]).success).toBe(false);
+    const many = Array.from({ length: maxBackgroundEntries }, () => work);
+    expect(parse(many).success).toBe(true);
+    expect(parse([...many, work]).success).toBe(false);
+  });
 });
 
 describe("a session's hold", () => {

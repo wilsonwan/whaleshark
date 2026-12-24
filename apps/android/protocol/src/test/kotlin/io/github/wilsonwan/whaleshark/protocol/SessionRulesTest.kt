@@ -79,6 +79,15 @@ class SessionRulesTest {
     }
 
     @Test
+    fun aNoticeMayStartATurn() {
+        val notice = itemExamples.first { "startsTurn" in it }
+        fun read(item: JsonObject) = (item.item().content as ItemContent.Notice).startsTurn
+        assertTrue(read(notice))
+        assertFalse(read(notice.without("startsTurn")))
+        unknown(notice.with("startsTurn", "x"))
+    }
+
+    @Test
     fun aFailedTurnEndMaySayThatItsProjectIsNotTrusted() {
         val end = itemExamples.first { "untrusted" in it }
         fun read(item: JsonObject) = (item.item().content as ItemContent.TurnEnd).untrusted
