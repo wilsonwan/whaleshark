@@ -35,9 +35,13 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.delay
 
 private const val MUTED_MIC = 0.38f
+
+/** After this long in which nothing changes, a forgotten conversation lets the screen turn off. */
+private val LONGEST_QUIET = 30.minutes
 
 @Composable
 internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Unit)? = null) {
@@ -77,6 +81,8 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
                 context.unregisterReceiver(receiver)
             }
         }
+    if (owner.dictating || owner.conversation != null)
+        key(owner.conversation?.phase) { KeepAwake(LONGEST_QUIET) }
     val label = if (owner.dictating) "Finish dictation" else "Dictate"
     val enabled =
         !access.asking &&

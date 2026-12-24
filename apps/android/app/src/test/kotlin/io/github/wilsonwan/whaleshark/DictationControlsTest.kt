@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import android.Manifest
 import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
@@ -15,9 +17,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
+import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -210,6 +214,42 @@ class DictationControlsTest : ConversationFixture() {
             settle()
             assertEquals(transition, mic.starts, mic.releases)
         }
+    }
+
+    private fun awake() = compose.runOnIdle {
+        fun View.all(): List<View> =
+            listOf(this) + ((this as? ViewGroup)?.children?.flatMap { it.all() } ?: emptySequence())
+        compose.activity.window.decorView.all().any { it.keepScreenOn }
+    }
+
+    @Test
+    fun theScreenStaysOnWhileItListensAndDuringAConversation() = runTest {
+        val fake = show()
+        sessions.speaker = { SilentSpeaker() }
+        assertFalse(awake())
+        button.performClick()
+        settle()
+        assertTrue(awake())
+        button.performClick()
+        fake.ended()
+        settle()
+        assertFalse(awake())
+        compose.onNodeWithTag("talk").performClick()
+        settle()
+        assertEquals(2, mic.starts)
+        assertTrue(awake())
+        compose.onNodeWithTag("conversation-end").performClick()
+        settle()
+        assertFalse(awake())
+    }
+
+    @Test
+    fun theScreenMayTurnOffWhenNothingChangesForTooLong() {
+        val activity = compose.activity
+        compose.runOnUiThread { activity.setContent { KeepAwake(2.seconds) } }
+        assertTrue(awake())
+        compose.mainClock.advanceTimeBy(3_000)
+        assertFalse(awake())
     }
 
     @Test fun wholeDiffStopsCapture() = covered(false)
