@@ -31,6 +31,11 @@ export const sampleCommands: AgentCommand[] = [
   { name: "long", description: "Show a long reply", hint: null },
 ];
 
+export const sampleSkills: AgentCommand[] = [
+  { name: "release-notes", description: "Write what changed since the last release", hint: null },
+  { name: "review", description: "Look for mistakes in the changes", hint: null },
+].map((skill) => ({ ...skill, skill: true }));
+
 const samplePaths = [
   "README.md",
   "notes.txt",

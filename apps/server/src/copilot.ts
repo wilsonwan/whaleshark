@@ -1,4 +1,5 @@
 import { catalog } from "./acp-catalog.ts";
+import { copilotSkills } from "./skills/folders.ts";
 import { copilotLimits, copilotQuery, copilotSignedIn, copilotUsage } from "./copilot-usage.ts";
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
@@ -84,6 +85,7 @@ export const copilot: AcpHooks = {
   limitsEnv: { CI: "true" },
   readLimits: copilotLimits,
   commands: true,
+  skills: copilotSkills,
   compactCommand: "compact",
   contextUsage: true,
   hiddenCommands: [

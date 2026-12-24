@@ -200,7 +200,7 @@ describe("skill inputs", () => {
     ]);
     expect(commands).toHaveLength(500);
     expect(paths.size).toBe(500);
-    expect(commands[0]).toEqual({ name: "review", description: null, hint: null });
+    expect(commands[0]).toEqual({ name: "review", description: null, hint: null, skill: true });
     expect(paths.get("review")).toBe(skill.path);
     expect(paths.get("x498")).toBe(path);
     expect(Array.from(commands[1]!.description!)).toHaveLength(1000);
@@ -208,13 +208,17 @@ describe("skill inputs", () => {
     expect(skills([]).commands).toEqual([]);
     expect(() => readSkills({ data: [] }, "here", plainText, () => {})).toThrow();
   });
-  test("only an initial whole command changes and a mention survives", async () => {
+  test("a skill is called wherever a word can start, once, and a mention survives", async () => {
     const { paths } = skills([skill]);
     expect(await codexInput("/review  @file", [], paths, hearing)).toEqual([
       { type: "text", text: "$review  @file", text_elements: [] },
       { type: "skill", name: "review", path: skill.path },
     ]);
-    for (const text of ["/reviewed  @file", " /review", "other /review", "/other"])
+    expect(await codexInput("Do\n/review and /review", [], paths, hearing)).toEqual([
+      { type: "text", text: "Do\n$review and $review", text_elements: [] },
+      { type: "skill", name: "review", path: skill.path },
+    ]);
+    for (const text of ["/reviewed  @file", "src/review", "/review/x", "/other"])
       expect(await codexInput(text, [], paths, hearing)).toEqual([
         { type: "text", text, text_elements: [] },
       ]);

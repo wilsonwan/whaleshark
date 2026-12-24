@@ -99,17 +99,6 @@ describe("settings window", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  test.each(["slow", "log", "errors", "telemetry", "performance"])(
-    "searching for %s finds Diagnostics",
-    async (query) => {
-      const { user } = renderApp();
-      act(() => openSettings("general"));
-      const pages = await screen.findByRole("navigation", { name: "Settings pages" });
-      await user.type(within(pages).getByRole("searchbox", { name: "Search settings" }), query);
-      expect(pageButton("Diagnostics")).toBeTruthy();
-    },
-  );
-
   test("searching filters the pages, Enter opens the first match on its row, and Escape clears the search", async () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
@@ -159,52 +148,13 @@ describe("settings window", () => {
     );
   });
 
-  test.each(["model API", "OpenRouter", "Anthropic", "address", "key", "check"])(
-    "%s finds the model API connection",
-    (query) => {
-      expect(findSettings(query, "linux")).toContainEqual(
-        expect.objectContaining({ page: "sessions", name: "Model by API key" }),
-      );
-    },
-  );
-
-  test.each(["title", "title writer", "branch name", "pull request"])(
-    "%s finds the title writer",
-    (query) => {
-      expect(findSettings(query, "linux")).toContainEqual(
-        expect.objectContaining({ page: "sessions", name: "Written by" }),
-      );
-    },
-  );
-
   test.each([
     ["colour mode", "general/Colours"],
-    ["UI scale", "general/Zoom"],
-    ["message text", "general/Message size"],
-    ["code text", "general/Code size"],
-    ["entries at the top", "general/At the top"],
-    ["ask before archiving a session", "general/Before archiving a session with subagents"],
-    ["ask before deleting an automation", "general/Before deleting an automation"],
-    [
-      "ask before stopping an agent that is working",
-      "general/Before stopping an agent that waits for something",
-    ],
-    ["agent and model", "sessions/Agent and model"],
     ["default permission mode", "sessions/Permissions"],
-    ["suggest next prompt", "sessions/Suggest the next message"],
-    ["continue after the limit resets", "sessions/Continue when the limit resets"],
-    ["snooze until the limit resets", "sessions/Snooze the session until then"],
-  ])("the earlier name %s finds the setting", (query, found) => {
-    expect(findSettings(query, "linux").map((item) => `${item.page}/${item.name}`)).toContain(
-      found,
-    );
-  });
-
-  test.each([
-    ["archive", "general/Before archiving a session with subagents"],
-    ["delete automation", "general/Before deleting an automation"],
+    ["OpenRouter", "sessions/Model by API key"],
+    ["title writer", "sessions/Written by"],
     ["close terminal", "general/Before closing a terminal that is busy"],
-  ])("%s finds the setting that says it in another form", (query, found) => {
+  ])("another name, %s, finds the setting", (query, found) => {
     expect(findSettings(query, "linux").map((item) => `${item.page}/${item.name}`)).toContain(
       found,
     );

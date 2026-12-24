@@ -86,6 +86,7 @@ internal class TogetherAnswers(private val composer: ComposerState) {
     private fun settle(connection: Connected) {
         val left = sent.filter { given[it.id]?.taken != true }
         val request = composer.request
+        if (left.isEmpty()) composer.answered = true
         asking = null
         sent = emptyList()
         if (request == null) return

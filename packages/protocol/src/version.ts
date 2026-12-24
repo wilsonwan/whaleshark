@@ -7,6 +7,7 @@ import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
 import { imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
+import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature } from "./files.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
@@ -79,6 +80,7 @@ export const supportedFeatures: readonly string[] = [
   messageKeysFeature,
   goOnFeature,
   projectPlacesFeature,
+  skillsFeature,
 ];
 
 /**
@@ -154,6 +156,7 @@ export const androidAppName = "whaleshark-android";
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
  * for a folder that holds something an agent reads by itself.
+ * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -208,6 +211,7 @@ export const serverFeatures: readonly string[] = [
   fileNamesFeature,
   goOnFeature,
   projectPlacesFeature,
+  skillsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */
