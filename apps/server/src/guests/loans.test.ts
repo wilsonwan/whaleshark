@@ -547,3 +547,79 @@ test("the longest text of characters that take four bytes is lent like any other
   const { link } = await shared();
   expect(hub.seen(link.id)).toMatchObject({ away: false, texts: ["🪁".repeat(maxItemText)] });
 });
+
+/** Somebody sets the clock back, or the network does. */
+const setBack = (ms: number) => world.clock.jump(-ms);
+
+test("a link to a session of the hub lasts no longer when the clock is set back", async () => {
+  const { link } = await hub.makeOwn({ lasts: "hour" });
+  await world.pass(60_000);
+  setBack(5 * hourMs);
+  await world.pass(30_000);
+  const [shown] = hub.state.links;
+  expect(link.until - shown!.until).toBeGreaterThan(5 * hourMs - 60_000);
+  expect(shown!.until - shown!.madeAt).toBe(hourMs);
+  await world.pass(57 * 60_000);
+  expect(hub.state.links).toHaveLength(1);
+  await world.pass(3 * 60_000);
+  expect(hub.state.links).toEqual([]);
+});
+
+test("a loan lasts no longer when the clock is set back, also without the hub", async () => {
+  await shared({ lasts: "hour" });
+  await hub.guests.stop();
+  await world.pass(60_000);
+  setBack(5 * hourMs);
+  await world.pass(57 * 60_000);
+  expect(lamp.state.loans).toHaveLength(1);
+  await world.pass(3 * 60_000);
+  expect(lamp.state.loans).toEqual([]);
+});
+
+test("a clock that is set back does not make the day away longer", async () => {
+  await shared({ lasts: "week" });
+  await lamp.guests.stop();
+  await settle();
+  await world.pass(10 * hourMs, hourMs);
+  setBack(3 * hourMs);
+  await world.pass(13 * hourMs, hourMs);
+  expect(hub.state.links).toHaveLength(1);
+  await world.pass(hourMs + 60_000);
+  expect(hub.state.links).toEqual([]);
+});
+
+test("ends that moved with the clock stay so after a restart", async () => {
+  const { link } = await shared({ lasts: "day" });
+  await world.pass(60_000);
+  setBack(5 * hourMs);
+  await world.pass(30_000);
+  const until = hub.state.links[0]!.until;
+  expect(until).toBeLessThan(link.until);
+  await hub.restart();
+  await lamp.restart();
+  expect(hub.state.links).toMatchObject([{ until }]);
+  expect(lamp.state.loans?.[0]?.until).toBeLessThan(link.until);
+});
+
+test("a clock that was set back while the servers were off is noticed at their start", async () => {
+  const { link, loan } = await shared({ lasts: "day" });
+  await lamp.guests.stop();
+  await hub.guests.stop();
+  setBack(5 * hourMs);
+  hub.start();
+  lamp.start();
+  await settle();
+  expect(link.until - hub.state.links[0]!.until).toBeGreaterThan(5 * hourMs - 60_000);
+  expect(loan.until - lamp.state.loans![0]!.until).toBeGreaterThan(5 * hourMs - 60_000);
+});
+
+test("what is made after the clock was set back gets its whole time", async () => {
+  await hub.makeOwn();
+  setBack(5 * hourMs);
+  const { link } = await hub.makeOwn({ name: "Lee", lasts: "hour" });
+  const loan = lamp.lend({ lasts: "hour" });
+  await world.pass(30_000);
+  expect(hub.state.links.find(({ id }) => id === link.id)?.until).toBe(link.until);
+  expect(lamp.state.loans).toMatchObject([{ until: loan.until }]);
+  expect(link.until - world.clock.now()).toBeGreaterThan(hourMs - 60_000);
+});

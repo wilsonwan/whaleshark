@@ -31,6 +31,7 @@ import {
 } from "./own-copy.ts";
 import type { Surroundings } from "./places.ts";
 import { maxSuggestionsAnHour } from "./program/wire.ts";
+import { SetBack } from "./set-back.ts";
 import { GuestStore, lengths, longestWaitMs, type LentFrom, type StoredLink } from "./store.ts";
 
 type GuestHandlers = Pick<
@@ -129,6 +130,7 @@ export class Guests {
   readonly #lending: Lending;
   readonly #live = new Map<string, Live>();
   readonly #followers = new Set<(state: GuestsState) => void>();
+  readonly #setBack = new SetBack();
   #making = 0;
   #expiry: unknown;
   #farewell: unknown;
@@ -193,8 +195,10 @@ export class Guests {
       },
     });
     this.#lending.start();
-    const now = this.#options.clock.now();
     if (!this.#options.hub.isHub) return this.#useRole();
+    for (const { made, away } of this.#store.links()) this.#setBack.saw(Math.max(made, away ?? 0));
+    this.#followClock();
+    const now = this.#options.clock.now();
     for (const link of this.#store.links())
       if (dueOf(link) <= now || !this.#serve(link)) this.#store.remove(link.id);
     this.#plan();
@@ -386,6 +390,7 @@ export class Guests {
     lent: LentSession | undefined,
   ): Result<"guests.make"> {
     const { clock, notify, sessions } = this.#options;
+    this.#followClock();
     const now = clock.now();
     const secret = token(32);
     const before = replaced === undefined ? undefined : this.#get(replaced).link;
@@ -552,7 +557,25 @@ export class Guests {
     }, left);
   }
 
+  /** Moves every end back when the clock was set back, so that no link lasts longer. */
+  #followClock(): void {
+    const ms = this.#setBack.by(this.#options.clock.now());
+    if (!ms) return;
+    this.#store.setBack(ms);
+    for (const live of this.#live.values()) {
+      const { made, until, away } = live.link;
+      live.link = {
+        ...live.link,
+        made: made - ms,
+        until: until - ms,
+        away: away === null ? null : away - ms,
+      };
+    }
+    if (this.#live.size) this.#changed();
+  }
+
   #endDue(): void {
+    this.#followClock();
     const now = this.#options.clock.now();
     for (const { link } of this.#live.values()) if (dueOf(link) <= now) this.#end(link.id);
   }
