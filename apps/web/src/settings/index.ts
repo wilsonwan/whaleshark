@@ -1,4 +1,5 @@
 export { defaultPermissionMode, keepRecord, newSessionAgent } from "./machine-settings";
+export { DefaultPermissionMode } from "./MachineSetting";
 export { SharedOrOnlyHere } from "./OnlyHere";
 export { chooseScope, type SettingsTarget, useEveryTarget } from "./scope";
 export { SameEverywhereSetting } from "./SameEverywhereSetting";

@@ -2,11 +2,13 @@ import { Check, FolderPlus } from "lucide-react";
 import { useId, type ReactNode, type RefObject } from "react";
 import { AgentRows } from "../agents";
 import { GitHubSignInHost } from "../github";
-import { inSentence, useMachineName } from "../machines";
+import { useDesktop } from "../connection";
+import { inSentence, isFirstOfClient, useMachineName, useMachines } from "../machines";
 import { useAgentList, useListAgentsWhenShown } from "../new-session";
 import { FoldersToAdd } from "../projects";
 import { SourceProvider, useSource } from "../sessions";
 import { type AddProjectFrom, openAddProject } from "../shell";
+import { DefaultPermissionMode } from "../settings";
 import { Button } from "../ui/Button";
 import { DialogTitle } from "../ui/Dialog";
 
@@ -45,6 +47,8 @@ function Page({
   onDone: () => void;
 }) {
   const name = useMachineName(machine);
+  const { machines } = useMachines();
+  const { localServer } = useDesktop();
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-8 pt-8 pb-2">
@@ -63,6 +67,11 @@ function Page({
           </p>
         </header>
         <Agents place={inSentence(name)} />
+        {isFirstOfClient(machine, machines, localServer) && (
+          <div className="-mx-3.5">
+            <DefaultPermissionMode description={null} />
+          </div>
+        )}
         <Group title="Folders">
           {(id) => (
             <>
