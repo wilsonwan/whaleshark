@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { ownArguments, outsideImage, Successor } from "./restart";
+import { ownArguments, outsideImage, passedOnArguments, Successor } from "./restart";
 import { until } from "./ssh/test-support";
 import { keptPath } from "./update/images";
 
@@ -47,6 +47,25 @@ test("a new start gets the person's own switches only", () => {
     ]),
   ).toEqual(["--data-dir=/a b"]);
   expect(ownArguments(["app", "--no-sandbox"])).toEqual(["--no-sandbox"]);
+});
+
+const onceStarted = [
+  "Whaleshark.exe",
+  "--in-background",
+  "--update-token=x",
+  "--takes-over=x",
+  "--window-place=1",
+  "--data-dir=C:\\a b",
+];
+
+test("a new version starts hidden only when the app is hidden now", () => {
+  expect(ownArguments(onceStarted)).toEqual(["--data-dir=C:\\a b"]);
+  expect(ownArguments(onceStarted, true)).toEqual(["--data-dir=C:\\a b", "--in-background"]);
+  expect(ownArguments(["Whaleshark.exe"], true)).toEqual(["--in-background"]);
+});
+
+test("the version that takes over a start gets all of it but the one-time switches", () => {
+  expect(passedOnArguments(onceStarted)).toEqual(["--in-background", "--data-dir=C:\\a b"]);
 });
 
 test("a new start gets nothing that names the mount of the old image", () => {

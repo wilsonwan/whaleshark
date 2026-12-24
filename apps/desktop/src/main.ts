@@ -9,7 +9,7 @@ import { Requests } from "./update/requests";
 import { Updates } from "./update/controller";
 import { UpdateStore } from "./update/store";
 import { forgetKept, NotStarted } from "./update/images";
-import { ownArguments, Successor } from "./restart";
+import { ownArguments, passedOnArguments, Successor, updateTokenSwitch } from "./restart";
 import { updateBridge } from "./update/bridge";
 import { Forwards } from "./browser/forwards";
 import { registerPageScheme } from "./page-view";
@@ -150,9 +150,9 @@ const windows =
         platform,
         copy,
         app.getPath("home"),
-        app.commandLine.getSwitchValue("update-token"),
+        app.commandLine.getSwitchValue(updateTokenSwitch),
         (execPath) => {
-          app.relaunch({ execPath, args: [] });
+          app.relaunch({ execPath, args: passedOnArguments(process.argv) });
           process.exit(0);
         },
       )
@@ -261,7 +261,11 @@ const updater =
           log(`The new version did not start: ${String(error)}`);
           throw new NotStarted();
         });
-      app.relaunch({ execPath, args: token ? ["--update-token=" + token] : [] });
+      const own = ownArguments(process.argv, mainWindow()?.isVisible() === false);
+      app.relaunch({
+        execPath,
+        args: token ? [...own, `--${updateTokenSwitch}=${token}`] : own,
+      });
       app.quit();
     },
   });

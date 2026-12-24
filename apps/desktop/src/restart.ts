@@ -7,6 +7,11 @@ import { takeOverSwitch } from "./instance";
 import type { Spawn } from "./ssh/run-limited";
 import { placeSwitch } from "./window";
 
+/** Proves to a new Windows version that the update started it. */
+export const updateTokenSwitch = "update-token";
+
+const oneTimeSwitches = [takeOverSwitch, placeSwitch, updateTokenSwitch];
+
 const startMs = 60_000;
 
 const shells = ["/bin/bash", "/bin/sh"];
@@ -22,18 +27,23 @@ const startClean = `if [ -n "\${BASH_VERSION:-}" ]; then
 fi
 exec "$@"`;
 
-/** The switches the person started the app with, without the ones it gives itself. */
-export function ownArguments(argv: readonly string[]) {
+/** What the app was started with, for a version that takes over this start. */
+export function passedOnArguments(argv: readonly string[]) {
   const addedByAppRun = argv.includes("--whaleshark-userns-blocked");
   return argv
     .slice(1)
     .filter(
       (arg) =>
-        arg !== `--${backgroundSwitch}` &&
-        !arg.startsWith(`--${takeOverSwitch}=`) &&
-        !arg.startsWith(`--${placeSwitch}=`) &&
+        !oneTimeSwitches.some((name) => arg === `--${name}` || arg.startsWith(`--${name}=`)) &&
         !(addedByAppRun && (arg === "--no-sandbox" || arg === "--whaleshark-userns-blocked")),
     );
+}
+
+/** What a running app starts again with. It starts `hidden` only when it is hidden now. */
+export function ownArguments(argv: readonly string[], hidden = false) {
+  const background = `--${backgroundSwitch}`;
+  const own = passedOnArguments(argv).filter((arg) => arg !== background);
+  return hidden ? [...own, background] : own;
 }
 
 /** The environment without what an AppImage and its `AppRun` put there, which names a folder that goes away. */
