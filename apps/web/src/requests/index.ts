@@ -6,6 +6,7 @@ export {
   type ApprovalDetails,
   type ApprovalSubject,
   arrivalWords,
+  choiceLabel,
   endedWords,
   questionAsked,
   type Question,
@@ -15,4 +16,5 @@ export {
   type RequestRecord,
   requestTitle,
 } from "./model";
+export { namedInputs } from "./inputs";
 export { RequestCard } from "./RequestCard";

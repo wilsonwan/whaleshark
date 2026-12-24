@@ -10,6 +10,8 @@ import { fromOwnPage } from "./window-controls";
 
 interface Delivery {
   on(event: "show" | "failed" | "click", listener: () => void): unknown;
+  on(event: "action", listener: (details: { actionIndex: number }) => void): unknown;
+  on(event: "reply", listener: (details: { reply: string }) => void): unknown;
   on(event: "close", listener: (details: { reason?: string }) => void): unknown;
   show(): void;
   close(): void;
@@ -21,6 +23,8 @@ interface Platform {
   badge(count: number): boolean;
   flash(on: boolean): void;
   linux: boolean;
+  /** Whether the screen is locked, so that whoever is there may not be the person. */
+  locked(): boolean;
   localServer: boolean;
   icon?: string;
   log(field: string): void;
@@ -51,6 +55,21 @@ function plain(value: unknown, limit: number): value is string {
 
 function literalBody(body: string) {
   return body.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+interface Answerable {
+  token: string;
+  buttons: string[];
+  reply?: string;
+}
+
+function answerable(value: unknown): Answerable | undefined {
+  const { token, buttons, reply } = (value ?? {}) as Record<string, unknown>;
+  if (typeof token !== "string" || !/^\d{1,16}$/.test(token)) return;
+  if (!Array.isArray(buttons) || buttons.length > 2) return;
+  if (!buttons.every((text) => plain(text, 40))) return;
+  if (reply !== undefined && !plain(reply, 40)) return;
+  return { token, buttons, reply };
 }
 
 export function installNotifications(
@@ -93,7 +112,7 @@ export function installNotifications(
     }
   }
   function show(value: unknown) {
-    const { key, title, body, silent, urgency } = (value ?? {}) as Record<string, unknown>;
+    const { key, title, body, silent, urgency, answer } = (value ?? {}) as Record<string, unknown>;
     if (key === "test") {
       if (title !== "Whaleshark") return platform.log("title");
       if (body !== "Notifications are working") return platform.log("body");
@@ -104,6 +123,8 @@ export function installNotifications(
     if (!plain(body, 200)) return platform.log("body");
     if (typeof silent !== "boolean") return platform.log("silent");
     if (urgency !== "normal" && urgency !== "low") return platform.log("urgency");
+    const answers = answer === undefined || key === "test" ? undefined : answerable(answer);
+    if (answer !== undefined && !answers) return platform.log("answer");
     if (!supported()) return;
     close(key);
     return new Promise<void>((finish) => {
@@ -114,6 +135,10 @@ export function installNotifications(
           silent,
           urgency,
           ...(platform.icon && { icon: platform.icon }),
+          ...(answers?.buttons.length && {
+            actions: answers.buttons.map((text) => ({ type: "button" as const, text })),
+          }),
+          ...(answers?.reply && { hasReply: true, replyPlaceholder: answers.reply }),
         });
         const active = () => current.get(key)?.item === item && alive();
         const release = () => {
@@ -130,7 +155,7 @@ export function installNotifications(
         item.on("show", () => {
           if (key !== "test" && active() && urgency === "normal" && !focused()) flash(true);
         });
-        item.on("click", () => {
+        const open = () => {
           if (!active()) return;
           close(key);
           if (key === "test") return;
@@ -138,7 +163,19 @@ export function installNotifications(
           window.show();
           window.focus();
           if (alive()) window.webContents.send(channels.click, key);
-        });
+        };
+        item.on("click", open);
+        if (answers) {
+          const { token } = answers;
+          const give = (given: { button: number } | { reply: string }) => {
+            if (!active()) return;
+            if (platform.locked()) return open();
+            close(key);
+            window.webContents.send(channels.answer, { token, ...given });
+          };
+          item.on("action", ({ actionIndex: button }) => give({ button }));
+          item.on("reply", ({ reply }) => give({ reply }));
+        }
         if (current.size >= 24) close(current.keys().next().value!);
         current.set(key, { item, finish });
         item.show();

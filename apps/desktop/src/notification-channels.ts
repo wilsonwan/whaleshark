@@ -6,4 +6,5 @@ export const notificationChannels = {
   close: "notifications:close",
   setBadge: "notifications:set-badge",
   click: "notifications:click",
+  answer: "notifications:answer",
 } as const;

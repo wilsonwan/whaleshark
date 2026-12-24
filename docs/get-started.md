@@ -71,6 +71,11 @@ If the step shows a command in place of **Sign in**, run that in a terminal, the
 Whaleshark can tell you when an agent asks something, finishes or fails. Press **Send a test** to see
 whether your system shows it.
 
+You can answer in the notification where your system shows buttons in it. **Deny** is there for every
+approval. **Allow** is there only when the notification shows all of what the agent wants to do, so a
+long command, or a change of files, has to be opened first. On Windows and macOS you can also write
+the answer to a question there.
+
 Your devices also tell each other what changed on your computers: when a device was let in, another
 computer became [the hub](hub.md), an MCP server was shared through the hub, or guest links were
 switched on. That is one quiet notice, with the names of the computers. The app in which you did it

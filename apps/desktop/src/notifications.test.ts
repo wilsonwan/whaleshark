@@ -37,6 +37,7 @@ function setup(linux = true) {
   });
   const platform = {
     linux,
+    locked: vi.fn(() => false),
     localServer: linux,
     icon: "icon.png",
     supported: vi.fn(() => true),
@@ -107,6 +108,64 @@ test("the full limits are accepted, only Linux body markup is escaped and extras
   expect(other.platform.create).toHaveBeenCalledWith(expect.objectContaining({ body: item.body }));
   expect(other.send(channels.setBadge, 1)).toBe(false);
   expect(other.platform.badge).not.toHaveBeenCalled();
+});
+
+const approve = { token: "7", buttons: ["Allow once", "Deny"] };
+
+test("a button or a written answer goes to the page once, without showing the window", () => {
+  const { platform, webContents, window, show } = setup();
+  const first = show(item.key, { answer: { ...approve, reply: "Your answer" } });
+  expect(platform.create).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      actions: [
+        { type: "button", text: "Allow once" },
+        { type: "button", text: "Deny" },
+      ],
+      hasReply: true,
+      replyPlaceholder: "Your answer",
+    }),
+  );
+  first.emit("action", { actionIndex: 1 });
+  first.emit("action", { actionIndex: 0 });
+  first.emit("click");
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.answer, {
+    token: "7",
+    button: 1,
+  });
+  show(item.key, { answer: { token: "8", buttons: [], reply: "Your answer" } }).emit("reply", {
+    reply: "Port 80",
+  });
+  expect(webContents.send).toHaveBeenLastCalledWith(channels.answer, {
+    token: "8",
+    reply: "Port 80",
+  });
+  expect(window.show).not.toHaveBeenCalled();
+});
+
+test("a notice that was replaced gives no answer, and a locked screen only opens the session", () => {
+  const { platform, webContents, show } = setup();
+  const old = show(item.key, { answer: approve });
+  const current = show(item.key, { answer: { ...approve, token: "8" } });
+  old.emit("action", { actionIndex: 0 });
+  expect(webContents.send).not.toHaveBeenCalled();
+  platform.locked.mockReturnValue(true);
+  current.emit("action", { actionIndex: 0 });
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, item.key);
+});
+
+test.each([
+  { ...approve, token: "x" },
+  { ...approve, buttons: ["Allow", "Allow for this session", "Deny"] },
+  { ...approve, buttons: ["Allow\u202e"] },
+  { ...approve, buttons: ["x".repeat(41)] },
+  { ...approve, reply: "" },
+  null,
+])("rejects an invalid answer at the bridge (case %#)", (answer) => {
+  const { platform, send } = setup();
+  send(channels.show, { ...item, answer });
+  expect(platform.create).not.toHaveBeenCalled();
+  expect(platform.log).toHaveBeenCalledExactlyOnceWith("answer");
 });
 
 test("a client rejects local notification delivery and closure but forwards SSH clicks", () => {

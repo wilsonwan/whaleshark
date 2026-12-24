@@ -6,7 +6,7 @@ import { guideLink } from "../help";
 import { currentView, getHistory, showView } from "../history";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { listAgents } from "../new-session";
-import type { DesktopNotifications } from "../notifications";
+import type { DesktopNotifications } from "../desktop";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { createMockGitSource, renderApp } from "../test/app";

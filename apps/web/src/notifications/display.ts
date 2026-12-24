@@ -49,6 +49,8 @@ export function display(
   };
 }
 
+export const shownAsIs = (text: string) => plainText(text) === text;
+
 function visible(text: string, limit: number) {
   let prefix = "";
   let length = 0;

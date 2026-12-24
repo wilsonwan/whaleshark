@@ -24,7 +24,7 @@ import {
   sessionEntity,
   type FakeServer,
 } from "../test/server";
-import type { DesktopNotifications } from "./desktop";
+import type { DesktopNotifications, Given } from "../desktop";
 import { notificationSupport } from "./settings";
 import { gatherMs } from "./changes";
 import { maxReadMs, watchNotifications } from "./watch";
@@ -64,11 +64,13 @@ function bridge(initial = false, supported = true) {
     setBadge: vi.fn(async (_count: number) => false),
     onFocusChange: vi.fn((_listener: (value: boolean) => void) => vi.fn()),
     onClick: vi.fn((_listener: (key: string) => void) => vi.fn()),
+    onAnswer: vi.fn((_listener: (given: Given) => void) => vi.fn()),
   } satisfies DesktopNotifications;
   return {
     part,
     focus: (value: boolean) => part.onFocusChange.mock.calls[0]![0](value),
     click: (key: string) => part.onClick.mock.calls[0]![0](key),
+    answer: (given: Given) => part.onAnswer.mock.calls[0]![0](given),
   };
 }
 
@@ -200,7 +202,7 @@ test("native focus in a child view closes the open session's notification and su
 });
 
 function follow(focused = false, supported = true) {
-  const { part, focus, click } = bridge(focused, supported);
+  const { part, focus, click, answer } = bridge(focused, supported);
   const { fake, source } = server();
   const machines = fakeMachines([local, remote]);
   const store = createMachinesStore(machines.part);
@@ -212,6 +214,7 @@ function follow(focused = false, supported = true) {
     part,
     focus,
     click,
+    answer,
     machines,
     close: () => {
       stop();
@@ -815,6 +818,107 @@ test("a request's notification waits for its text, and names the computer only b
   });
   await vi.advanceTimersByTimeAsync(maxReadMs);
   expect(part.show).toHaveBeenCalledOnce();
+  close();
+});
+
+const commandItem = {
+  ...askingItem,
+  details: {
+    kind: "approval",
+    title: "Run a command",
+    subject: { kind: "command", command: "git push" },
+    choices: [
+      { id: "once", label: "Allow once", allows: true },
+      { id: "no", label: "Deny", allows: false },
+    ],
+  },
+};
+const commandRead = (fake: FakeServer, item: object = commandItem) =>
+  fake.replyTo("timeline.fetch", result({ items: [item], older: false }));
+
+async function askedToAllow() {
+  const all = await asking();
+  all.fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, needs)]);
+  send(all.fake, waiting);
+  commandRead(all.fake);
+  await settle();
+  const { token } = all.part.show.mock.calls[0]![0].answer!;
+  all.part.show.mockClear();
+  return { ...all, token };
+}
+
+test("a command is allowed from its notice, once", async () => {
+  const { fake, part, answer, close } = await asking();
+  fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, needs)]);
+  send(fake, waiting);
+  commandRead(fake);
+  await settle();
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      body: "Run: git push · Project",
+      answer: { token: expect.any(String), buttons: ["Allow once", "Deny"] },
+    }),
+  );
+  const { token } = part.show.mock.calls[0]![0].answer!;
+  answer({ token, button: 0 });
+  answer({ token, button: 0 });
+  expect(
+    fake.requests.filter(({ method }) => method === "sessions.answer").map(({ params }) => params),
+  ).toEqual([{ session: id, request: "r", answer: { kind: "approval", choice: "once" } }]);
+  fake.replyTo("sessions.answer", result({}));
+  await settle();
+  expect(part.show).toHaveBeenCalledOnce();
+  close();
+});
+
+test("a request that was answered elsewhere is not answered from its notice", async () => {
+  const { fake, part, answer, token, close } = await askedToAllow();
+  fake.changed(1, "e", 2, 3, [sessionEntity(id, 3, done)]);
+  answer({ token, button: 0 });
+  expect(fake.waiting()).not.toContain("sessions.answer");
+  expect(part.show).not.toHaveBeenCalled();
+  close();
+});
+
+test("an answer that did not arrive says so quietly in the notice", async () => {
+  const { fake, part, answer, token, close } = await askedToAllow();
+  answer({ token, button: 1 });
+  fake.replyTo("sessions.answer", {
+    outcome: "error",
+    code: "internal",
+    message: "The agent stopped.",
+  } as never);
+  await settle();
+  expect(part.show).toHaveBeenCalledExactlyOnceWith({
+    key,
+    title: "Title same/id",
+    body: "Not sent: The agent stopped. · Project",
+    silent: true,
+    urgency: "normal",
+  });
+  close();
+});
+
+test("a question without options is answered in its notice", async () => {
+  const { fake, part, answer, close } = await asking();
+  send(fake, ask);
+  const [first] = askingItem.details.questions;
+  const single = { ...askingItem, details: { ...askingItem.details, questions: [first] } };
+  commandRead(fake, single);
+  await settle();
+  const { token, ...rest } = part.show.mock.calls[0]![0].answer!;
+  expect(rest).toEqual({ buttons: [], reply: "Your answer" });
+  answer({ token: "99", reply: "Other" });
+  answer({ token, reply: "Postgres" });
+  expect(
+    fake.requests.filter(({ method }) => method === "sessions.answer").map(({ params }) => params),
+  ).toEqual([
+    {
+      session: id,
+      request: "r",
+      answer: { kind: "question", answers: [{ chosen: [], written: "Postgres" }] },
+    },
+  ]);
   close();
 });
 

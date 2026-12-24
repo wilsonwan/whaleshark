@@ -1,11 +1,13 @@
-import type { Notification } from "@whaleshark/protocol";
+import { errorCode, type Notification } from "@whaleshark/protocol";
 import { gatherChanges } from "./changes";
 import { showView, subscribeHistory } from "../history/history";
 import type { MachinesStore } from "../machines/store";
 import { projectName, type SessionSource, type Session, openSession } from "../sessions";
-import { type Asked, endedWith, readAsked } from "./asked";
-import type { DesktopNotifications } from "./desktop";
+import { type Asked, askedBy, endedWith, readRequest } from "./asked";
+import type { Request } from "../requests";
+import type { DesktopNotifications, Given } from "../desktop";
 import { automationLines, changeLines, display, guestLines, lines } from "./display";
+import { answerGiven, type Offer, offerOf } from "./offer";
 import { noticeField } from "./receive";
 import { ownKept } from "../saved-settings";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
@@ -44,6 +46,8 @@ export function watchNotifications(
   let badgeEnabled = readSavedSetting("notify.badge");
   const followed = new Map<string, Followed>();
   const shown = new Map<string, { request: string | undefined }>();
+  const offers = new Map<string, { key: string; request: Request; offer: Offer }>();
+  let offered = 0;
   let focused: boolean | undefined;
   let supported = false;
   let stopped = false;
@@ -93,6 +97,44 @@ export function watchNotifications(
         desktop.close(key);
       }
     }
+    for (const [token, { key, request }] of offers)
+      if (!stillOpen(resolve(key).session, request.id)) offers.delete(token);
+  }
+
+  function answerable(key: string, request: Request | undefined) {
+    for (const [token, offer] of offers) if (offer.key === key) offers.delete(token);
+    const offer = desktop.onAnswer && request && offerOf(request);
+    if (!offer) return;
+    const token = String(++offered);
+    offers.set(token, { key, request, offer });
+    return { token, offer };
+  }
+
+  /** Tells in the place of the request why the answer given there did not reach the agent. */
+  function unsent(key: string, why: string) {
+    const { source, session } = resolve(key);
+    if (stopped || !source || !session) return;
+    const project = projectName(source.getState(), session.project);
+    void desktop.show({
+      key,
+      ...lines(session.title, { text: `Not sent: ${why}` }, undefined, project),
+      silent: true,
+      urgency: "normal",
+    });
+  }
+
+  async function answer(given: Given) {
+    const held = offers.get(given.token);
+    if (!held) return;
+    offers.delete(given.token);
+    const { key, request, offer } = held;
+    const reply = answerGiven(offer, given);
+    if (typeof reply === "string") return unsent(key, reply);
+    const { source, session } = resolve(key);
+    if (!source || !stillOpen(session, request.id)) return;
+    const outcome = await source.answer(session.id, request.id, reply);
+    if (!outcome.ok && outcome.failure.code !== errorCode.requestClosed)
+      unsent(key, outcome.failure.message);
   }
 
   /** The computer's name, or undefined where it says nothing new. */
@@ -169,25 +211,37 @@ export function watchNotifications(
     function forget() {
       if (shown.get(key) === delivery) shown.delete(key);
     }
-    function show(asked?: Asked) {
+    function show(asked?: Asked, read?: Request) {
       if (shown.get(key) !== delivery) return;
       const { source, session } = resolve(key);
       const choice = choose();
       if (!source || !session || !choice) return forget();
       const { words, silent, urgency } = choice;
       const project = projectName(source.getState(), session.project);
+      const answers = answerable(key, read);
+      const said = answers?.offer.whole ?? asked ?? words;
       void desktop
         .show({
           key,
-          ...lines(session.title, asked ?? words, shownName(machine), project),
+          ...lines(session.title, said, shownName(machine), project),
           silent,
           urgency,
+          ...(answers && {
+            answer: {
+              token: answers.token,
+              buttons: answers.offer.buttons.map(({ text }) => text),
+              ...(answers.offer.reply && { reply: "Your answer" }),
+            },
+          }),
         })
         .then(forget, forget);
     }
     if (!readSavedSetting("notify.asked")) show();
     else if (request === undefined) show(endedWith(session, choice.words));
-    else void readAsked(source, session.id, request, maxReadMs).then(show);
+    else
+      void readRequest(source, session.id, request, maxReadMs).then((read) =>
+        show(read && askedBy(read), read),
+      );
   }
 
   const merged = new Map<SessionSource, () => void>();
@@ -268,6 +322,7 @@ export function watchNotifications(
       if (session) openSession(source, session);
       else missing();
     }),
+    ...(desktop.onAnswer ? [desktop.onAnswer((given) => void answer(given))] : []),
     watchSavedSettings(["notify.badge"], () => {
       const enabled = readSavedSetting("notify.badge");
       if (enabled === badgeEnabled) return;
