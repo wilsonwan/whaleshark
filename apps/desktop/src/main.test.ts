@@ -1,5 +1,6 @@
 import type {
   BrowserWindowConstructorOptions,
+  MenuItemConstructorOptions,
   MessageBoxOptions,
   Session,
   WebContents,
@@ -44,6 +45,7 @@ vi.mock("./carried-server", async (original) => ({
   ...(await original<typeof import("./carried-server")>()),
   installer,
 }));
+const setApplicationMenu = vi.fn<(menu: { submenu: MenuItemConstructorOptions[] }[]) => void>();
 const openWindow = vi.fn<(options: BrowserWindowConstructorOptions) => void>();
 const handle = vi.fn();
 const showMessageBox =
@@ -70,6 +72,7 @@ vi.mock("electron", () => ({
     loadFile = loadFile;
   },
   ipcMain: { on: vi.fn(), handle },
+  Menu: { buildFromTemplate: (template: unknown) => template, setApplicationMenu },
   dialog: { showMessageBox },
   nativeTheme: {},
   net: {},
@@ -188,6 +191,19 @@ test("the packaged window carries the icon, for a desktop without a menu entry",
   expect(openWindow).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ icon: join(process.resourcesPath, "icon.png") }),
   );
+});
+
+test("no key of the packaged app closes or reloads its window", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  await startPackaged();
+  const [menu] = setApplicationMenu.mock.calls[0]![0];
+  expect(menu!.submenu.map(({ role }) => role)).toEqual([
+    "resetZoom",
+    "zoomIn",
+    "zoomOut",
+    "togglefullscreen",
+    "quit",
+  ]);
 });
 
 test("the page cannot replace the instance title", async () => {
