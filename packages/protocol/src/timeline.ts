@@ -219,6 +219,8 @@ export const approvalSchema = z
     title: boundedText(maxRequestTitleLength),
     /** What a yes lets happen, as one question for the person. Absent from older servers. */
     asks: boundedText(maxRequestTitleLength).optional(),
+    /** What a yes allows beyond the subject, such as the network. Absent when the server knows of nothing. */
+    more: boundedText(maxRequestTitleLength).optional(),
     reason: boundedText(maxRequestReasonLength).nullable(),
     subject: approvalSubjectSchema,
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),

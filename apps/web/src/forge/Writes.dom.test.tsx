@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within, render } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within, render } from "@testing-library/react";
 import { beforeEach, expect, test, vi, describe } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
@@ -67,6 +67,24 @@ describe("issue and run writes", () => {
     await click(row(n));
     return forge;
   }
+  test("a comment begun and left shows that it waits", async () => {
+    await open();
+    await click(within(region()).getByRole("tab", { name: /^Activity/ }));
+    const box = () =>
+      within(region()).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+    const leave = (value: string) => {
+      fireEvent.change(box(), { target: { value } });
+      fireEvent.keyDown(box(), { key: "Escape" });
+    };
+    await press("Write a comment");
+    leave(" ");
+    await press("Write a comment");
+    leave("looks good");
+    await press("Continue your comment");
+    expect(box().value).toBe("looks good");
+    await press("Discard draft");
+    expect(button("Write a comment")).toBeTruthy();
+  });
   test("new issue opens its number and keeps both partial failures even when the issue cannot load", async () => {
     const forge = setup();
     const create = forge.createIssue;
@@ -657,6 +675,24 @@ describe("pull request actions", () => {
       ["closed", "open"].map((state) => [{ ...destination, state }]),
     );
   });
+  test("a comment begun and left shows that it waits", async () => {
+    await open();
+    await click(within(forgeView()).getByRole("tab", { name: "Activity" }));
+    const box = () =>
+      within(forgeView()).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+    const leave = (value: string) => {
+      fireEvent.change(box(), { target: { value } });
+      fireEvent.keyDown(box(), { key: "Escape" });
+    };
+    await press("Write a comment");
+    leave(" ");
+    await press("Write a comment");
+    leave("looks good");
+    await press("Continue your comment");
+    expect(box().value).toBe("looks good");
+    await press("Discard draft");
+    expect(button("Write a comment")).toBeTruthy();
+  });
   test("comment preview, dismissal, repeated keys and double clicks require one explicit send", async () => {
     const forge = await open();
     const post = vi.spyOn(forge, "addComment");
@@ -705,6 +741,37 @@ describe("pull request actions", () => {
     await tab("Activity");
     await press("Post comment");
     expect(post).toHaveBeenCalledExactlyOnceWith({ ...destination, body: "looks good" });
+  });
+  async function writeComment() {
+    await open();
+    await click(within(forgeView()).getByRole("tab", { name: "Activity" }));
+    const opener = button("Write a comment");
+    opener.focus();
+    await press("Write a comment");
+    const comment = () => within(forgeView()).queryByRole("textbox", { name: "Comment" });
+    fireEvent.change(comment()!, { target: { value: "looks good" } });
+    return { opener, comment };
+  }
+  test.each(["Escape", "Cancel"])(
+    "after %s the keyboard is on the button that opened the comment, once it shows again",
+    async (way) => {
+      const { opener, comment } = await writeComment();
+      const formAtFocus: unknown[] = [];
+      opener.addEventListener("focus", () => formAtFocus.push(comment()));
+      if (way === "Escape") fireEvent.keyDown(comment()!, { key: "Escape" });
+      else {
+        button(way).focus();
+        await press(way);
+      }
+      expect(document.activeElement).toBe(opener);
+      expect(formAtFocus).toEqual([null]);
+    },
+  );
+  test("after a comment is posted the keyboard is on the title of the item", async () => {
+    await writeComment();
+    button("Post comment").focus();
+    await press("Post comment");
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H2"));
   });
   test("a moved head before merge never rebinds or dispatches", async () => {
     const forge = await open(108);

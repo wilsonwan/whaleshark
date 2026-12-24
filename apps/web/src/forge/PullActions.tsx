@@ -16,8 +16,9 @@ import { registerWrites, repositoryKey } from "./navigation";
 import { asksYou } from "./row-words";
 import { useForge } from "./reads";
 import { useReviewGuard } from "./review-guard";
-import { remember, type Work } from "./work";
+import { remember, textWaits, type Work } from "./work";
 import type { Action } from "./Writes";
+import { useFocusBack } from "./focus-back";
 import { formKey } from "./keys";
 import type { Request } from "./source";
 import {
@@ -94,7 +95,7 @@ export function PullActions({
   const [loading, setLoading] = useState(false);
   const [seen, viewed] = useState(false);
   const selected = useRef<PullForm>(undefined);
-  const trigger = useRef<HTMLElement | null>(null);
+  const returnFocusHere = useFocusBack(form, disabled);
   const editor = useRef<HTMLDivElement>(null);
   const project = splitId(view.project)?.id ?? view.project;
   const repo = repositoryKey(checks.repository);
@@ -181,14 +182,13 @@ export function PullActions({
       save(newPullEdit(next, p, undefined, selection));
     }
     setFull(false);
-    trigger.current = document.activeElement as HTMLElement;
+    returnFocusHere();
     choose(next);
   }
   function dismiss(discard = false) {
     ask(undefined);
     if (discard && form) entry.drafts.delete(form);
     choose(undefined);
-    trigger.current?.focus();
   }
   useLayoutEffect(() =>
     scoped
@@ -466,6 +466,7 @@ export function PullActions({
           disabled,
           login: checks.login,
           comment: () => start("pullComment"),
+          commentWaits: textWaits(entry, "pullComment"),
           rerunFailed: (run) =>
             send({
               success: "Rerun request accepted.",

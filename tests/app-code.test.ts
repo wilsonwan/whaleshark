@@ -10,4 +10,5 @@ test.each(["android-computers.ts", "android-settings.ts"])(
     const { status, stderr } = spawnSync("node", [program], { input: "", encoding: "utf8" });
     expect(status, stderr).toBe(0);
   },
+  60_000,
 );

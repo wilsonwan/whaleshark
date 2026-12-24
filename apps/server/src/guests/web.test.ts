@@ -124,6 +124,11 @@ function watchOf(guest: TestGuest, id: string): string {
   );
 }
 
+async function timeBeforeWrongTriesCountAnew() {
+  const untilNextMinute = 60_000 - (Date.now() % 60_000);
+  if (untilNextMinute < 5000) await sleep(untilNextMinute + 50);
+}
+
 const keyHashes = () => answers.flatMap((answer) => (answer.kind === "opened" ? [answer.key] : []));
 
 describe("the real program", () => {
@@ -379,6 +384,7 @@ describe("the real program", () => {
         .catch(() => undefined);
       return reply?.status;
     };
+    await timeBeforeWrongTriesCountAnew();
     const statuses: (number | undefined)[] = [];
     for (let round = 0; round < 4; round++)
       statuses.push(...(await Promise.all(Array.from({ length: 10 }, wrong))));
@@ -391,7 +397,7 @@ describe("the real program", () => {
       .toBe(true);
     const refused = answers.flatMap((answer) => (answer.kind === "refused" ? [answer.count] : []));
     expect(refused.reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(35);
-  });
+  }, 10_000);
 
   test("says that a link does not work after the same time, whatever is wrong with it", async () => {
     const link = share();

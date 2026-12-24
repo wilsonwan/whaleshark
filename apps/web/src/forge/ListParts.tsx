@@ -155,6 +155,12 @@ export function ListFrame({
                   change({ ...fields, query: searchText(e.currentTarget.value) }, true)
                 }
                 onKeyDown={(e) => {
+                  if (e.key === "Escape" && fields.query && !blockedKey(e)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    change({ ...fields, query: "" });
+                    return;
+                  }
                   if (e.key !== "Enter" || !submitSearch || blockedKey(e)) return;
                   e.preventDefault();
                   submitSearch();

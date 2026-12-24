@@ -291,6 +291,8 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is GitEntry && it.name == "leftOut" ->
+                                    fields["leftOut"] ?: JsonPrimitive(false)
                                 value is ForgePull && it.name == "fromFork" ->
                                     fields["fromFork"] ?: JsonPrimitive(false)
                                 (value is ForgeIssue || value is ForgeDetail) &&
@@ -475,6 +477,21 @@ class SessionExamplesTest {
                         cloudFallback = p["cloudFallback"]?.jsonPrimitive?.boolean,
                     )
                 )
+            "dictation.deleteModel" -> deleteDictationModel(p.str("model"))
+            "dictation.wordList" -> wordList(p["project"]?.jsonPrimitive?.contentOrNull)
+            "dictation.addTerm" ->
+                addTerm(
+                    p["project"]?.jsonPrimitive?.contentOrNull,
+                    p.str("term"),
+                    p.getValue("heardAs").jsonArray.map { it.jsonPrimitive.content },
+                )
+            "dictation.updateTerm" ->
+                updateTerm(
+                    p.str("id"),
+                    p["term"]?.jsonPrimitive?.content,
+                    p["heardAs"]?.jsonArray?.map { it.jsonPrimitive.content },
+                )
+            "dictation.removeTerm" -> removeTerm(p.str("id"))
             "dictation.recommend" ->
                 recommendDictation(
                     p.getValue("languages").jsonArray.map { it.jsonPrimitive.content }
@@ -706,6 +723,14 @@ class SessionExamplesTest {
             "git.fetch" -> gitFetch(target())
             "git.pull" -> gitPull(target())
             "git.push" -> gitPush(target())
+            "git.startBranch" -> gitStartBranch(target(), p.str("hint"))
+            "git.writeMessage" ->
+                if (p["staged"]?.jsonPrimitive?.boolean == true) null
+                else
+                    gitWriteMessage(
+                        session(),
+                        p["paths"]?.jsonArray?.map { it.jsonPrimitive.content },
+                    )
             "git.status",
             "git.diff" -> {
                 val target = target()
@@ -856,6 +881,11 @@ class SessionExamplesTest {
                 "dictation.cancel",
                 "dictation.download",
                 "dictation.cancelDownload",
+                "dictation.deleteModel",
+                "dictation.wordList",
+                "dictation.addTerm",
+                "dictation.updateTerm",
+                "dictation.removeTerm",
                 "dictation.configure",
                 "dictation.setKey",
                 "dictation.consent",
@@ -996,6 +1026,8 @@ class SessionExamplesTest {
                 "git.fetch",
                 "git.pull",
                 "git.push",
+                "git.startBranch",
+                "git.writeMessage",
                 "usage.report",
                 "usage.limits",
                 "record.report",
@@ -1089,6 +1121,7 @@ class SessionExamplesTest {
                         assertEquals(raw.str("base"), result.base)
                         assertEquals(raw.flag("generated"), result.generated)
                     }
+                    is WrittenMessage -> compareFields(raw, result)
                     is PublishedPull -> {
                         assertEquals(raw.flag("created"), result.created)
                         compareFields(raw.obj("pullRequest"), result.pullRequest)
@@ -1101,6 +1134,8 @@ class SessionExamplesTest {
                     }
                     is DictationBegin -> compareFields(raw, result)
                     is RecommendedModel -> compareFields(raw, result)
+                    is WordList -> compareFields(raw, result)
+                    is WordListTerm -> compareFields(raw, result)
                     is ReadAloudState -> assertReadAloud(raw, result)
                     is StartedReading -> compareFields(raw, result)
                     is ReadPiece -> {
@@ -1129,6 +1164,14 @@ class SessionExamplesTest {
                             assertEquals(source.str("name"), model.name)
                             assertEquals(source.num("bytes"), model.bytes)
                             assertEquals(source.str("languages"), model.languages)
+                            assertEquals(
+                                source["measured"]
+                                    ?.jsonObject
+                                    ?.get("wordErrors")
+                                    ?.jsonPrimitive
+                                    ?.double,
+                                model.measured?.wordErrors,
+                            )
                             assertEquals(download.str("state"), model.download.state)
                             assertEquals(
                                 download["message"]?.jsonPrimitive?.content,

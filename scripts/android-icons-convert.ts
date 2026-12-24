@@ -31,6 +31,7 @@ export const lucideIcons = {
   arrowUpRight: "arrow-up-right",
   audioLines: "audio-lines",
   bell: "bell",
+  bookA: "book-a",
   bot: "bot",
   calendarClock: "calendar-clock",
   camera: "camera",
@@ -109,6 +110,7 @@ export const lucideIcons = {
   triangleAlert: "triangle-exclamation-point",
   volume2: "volume-2",
   wrench: "wrench",
+  wandSparkles: "wand-sparkles",
   x: "x",
   zap: "zap",
 };

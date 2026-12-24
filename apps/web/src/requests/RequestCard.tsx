@@ -339,6 +339,11 @@ function ApprovalAsk({
       </>
     ),
     <>
+      {details.more === undefined ? null : (
+        <p className="wrap-anywhere">
+          <Revealed text={details.more} />
+        </p>
+      )}
       {scopes && scope && saysReach(scopes) && !writing ? (
         <ReachLine
           scopes={scopes}

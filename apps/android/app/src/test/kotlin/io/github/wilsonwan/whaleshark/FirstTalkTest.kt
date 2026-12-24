@@ -15,18 +15,20 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 
+private const val MODEL_BYTES = 600_000_000L
+
 private fun model(id: String, download: String, received: Int = 0) = buildJsonObject {
     put("id", id)
     put("name", id.replaceFirstChar(Char::uppercase))
     put("languages", if (id == "nano") "English" else "14 languages")
     put("licence", "test")
-    put("bytes", 1000)
+    put("bytes", MODEL_BYTES)
     put("wordList", true)
     put("liveText", true)
     putJsonObject("download") {
         put("state", download)
         put("received", received)
-        put("total", 1000)
+        put("total", MODEL_BYTES)
         put("code", "failed")
         put("message", "The disk is full")
     }
@@ -159,7 +161,7 @@ class FirstTalkTest {
         fun state(wide: JsonObject) =
             fake.dictation.state.with(model("nano", "absent"), wide, chosen = "wide")
         changed(state(model("wide", "downloading", 250)))
-        assertEquals(Arriving(250, 1000), sheet?.downloading)
+        assertEquals(Arriving(250, MODEL_BYTES), sheet?.downloading)
         assertFalse(ready())
         changed(state(model("wide", "ready")))
         assertNull(sheet)
@@ -185,7 +187,7 @@ class FirstTalkTest {
         fake.dictation.state = state.with(model("nano", "downloading", 100))
         open()
         press()
-        assertEquals(Arriving(100, 1000), sheet?.downloading)
+        assertEquals(Arriving(100, MODEL_BYTES), sheet?.downloading)
         sheet?.cancel()
         run()
         assertEquals(1, fake.params("dictation.cancelDownload").size)
@@ -312,7 +314,10 @@ class FirstTalkTest {
         voice("downloading")
         reading.changed()
         run()
-        assertEquals(Arriving(3_001_000, 103_001_000), sheet?.downloading)
+        assertEquals(
+            Arriving(MODEL_BYTES + 3_000_000, MODEL_BYTES + 103_000_000),
+            sheet?.downloading,
+        )
         voice("ready")
         reading.changed()
         run()
@@ -422,7 +427,7 @@ class FirstTalkSheetTest : ConversationFixture() {
         fake.emit(
             Event(
                 "dictation.changed",
-                fake.dictation.state.with(model("nano", download, 500)),
+                fake.dictation.state.with(model("nano", download, 300_000_000)),
             )
         )
         settle()
@@ -436,14 +441,14 @@ class FirstTalkSheetTest : ConversationFixture() {
         settle()
         text("Talk instead of typing").assertExists()
         text("What you say becomes text in the message box. It happens on test.").assertExists()
-        text("Recommended · 1000 B · English").assertExists()
+        text("Recommended · 600 MB · English").assertExists()
         tag("first-talk-cloud").assertDoesNotExist()
         tag("choose-speech-model").assertTextEquals("Choose another local speech model")
         tag("download").assertTextEquals("Download and start").performClick()
         settle()
         arrive(fake, "downloading")
         text("It starts by itself when the download is done.").assertExists()
-        text("50% of 1000 B").assertExists()
+        text("50% of 600 MB").assertExists()
         assertEquals(0, mic.starts)
         arrive(fake, "ready")
         tag("first-talk").assertDoesNotExist()

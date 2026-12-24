@@ -411,6 +411,9 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
             (details.subject as? ApprovalSubject.ToolCall)?.let {
                 RunsOnHub(it.name, request.connection)
             }
+            details.more?.let {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium) { Revealed(it) }
+            }
             details.reason?.let { Explained(it) }
         }
         is RequestDetails.Trust -> {
