@@ -1,0 +1,125 @@
+import { settingsEntityId, type Params, type PriceRow } from "@whaleshark/protocol";
+import { beforeEach, expect, test } from "vite-plus/test";
+import { connect, entityData, refusal, start, useSessionServers } from "./test-session-server.ts";
+import type { ProtocolClient } from "./test-support.ts";
+
+useSessionServers();
+
+type Update = Params<"settings.update">;
+
+const change = (client: ProtocolClient, update: Update) =>
+  client.client.call("settings.update", update);
+
+const settings = (client: ProtocolClient) => entityData(client, "settings", settingsEntityId);
+
+const secret = (client: ProtocolClient, name: string) =>
+  client.client.call("agents.setSecret", { agent: "fake", name, value: "made-up-secret" });
+
+const price = (model: string, input: number, agent: string | null = null): PriceRow => ({
+  agent,
+  model,
+  input,
+  output: 1,
+  cacheRead: 1,
+  cacheWrite: 1,
+});
+
+let one: ProtocolClient;
+let two: ProtocolClient;
+
+beforeEach(async () => {
+  await start();
+  [one, two] = await Promise.all([connect(), connect()]);
+});
+
+test("two apps that set up agents at once keep both changes", async () => {
+  await change(one, {
+    agentPreferences: { fake: { hidden: ["a"], startWith: "b" }, codex: { off: true } },
+  });
+  await Promise.all([
+    change(one, {
+      agentPreferences: { fake: { hidden: ["a", "c"], startWith: "b" }, codex: { off: true } },
+      changed: { agentPreferences: ["fake/hidden"] },
+    }),
+    change(two, {
+      agentPreferences: { fake: { hidden: ["a"] }, codex: { off: true } },
+      changed: { agentPreferences: ["fake/startWith"] },
+    }),
+    change(two, {
+      agentPreferences: { fake: { hidden: ["a"], startWith: "b" } },
+      changed: { agentPreferences: ["codex/off"] },
+    }),
+  ]);
+  expect((await settings(one)).agentPreferences).toEqual({ fake: { hidden: ["a", "c"] } });
+});
+
+test("a secret that one app saves for an agent stays when another changes that agent", async () => {
+  const region = { name: "REEF_REGION", value: "north" };
+  await Promise.all([
+    secret(one, "REEF_KEY"),
+    change(two, {
+      agentPreferences: { fake: { off: true, env: [region] } },
+      changed: { agentPreferences: ["fake/off", "fake/env/REEF_REGION"] },
+    }),
+  ]);
+  const { fake } = (await settings(one)).agentPreferences!;
+  expect(fake?.off).toBe(true);
+  expect(fake?.env).toHaveLength(2);
+  expect(fake?.env).toEqual(expect.arrayContaining([region, { name: "REEF_KEY", secret: true }]));
+  await change(two, {
+    agentPreferences: {},
+    changed: { agentPreferences: ["fake/off", "fake/env/REEF_REGION"] },
+  });
+  expect((await settings(one)).agentPreferences).toEqual({
+    fake: { env: [{ name: "REEF_KEY", secret: true }] },
+  });
+});
+
+test("two apps that choose the models of agents at once keep both lists", async () => {
+  await change(one, { onlyModels: { fake: ["a"], codex: ["x"] } });
+  await Promise.all([
+    change(one, {
+      onlyModels: { fake: ["a", "b"], codex: ["x"] },
+      changed: { onlyModels: ["fake"] },
+    }),
+    change(two, { onlyModels: { fake: ["a"] }, changed: { onlyModels: ["codex"] } }),
+    change(two, { onlyModels: { opencode: ["y"] }, changed: { onlyModels: ["opencode"] } }),
+  ]);
+  expect((await settings(one)).onlyModels).toEqual({ fake: ["a", "b"], opencode: ["y"] });
+});
+
+test("two apps that change prices at once keep both prices", async () => {
+  await change(one, { priceOverrides: [price("Reef", 1), price("Reef", 1, "fake")] });
+  await Promise.all([
+    change(one, {
+      priceOverrides: [price("reef", 2), price("Reef", 1, "fake")],
+      changed: { priceOverrides: ["/reef"] },
+    }),
+    change(two, {
+      priceOverrides: [price("Reef", 1), price("Kelp", 3)],
+      changed: { priceOverrides: ["fake/reef", "/kelp"] },
+    }),
+  ]);
+  expect((await settings(one)).priceOverrides).toEqual([price("reef", 2), price("Kelp", 3)]);
+});
+
+test("the later of two changes of one entry wins, and a list that is not named is replaced", async () => {
+  const model = (client: ProtocolClient, startWith: string) =>
+    change(client, {
+      agentPreferences: { fake: { startWith } },
+      changed: { agentPreferences: ["fake/startWith"] },
+    });
+  await model(one, "a");
+  await model(two, "b");
+  expect((await settings(one)).agentPreferences).toEqual({ fake: { startWith: "b" } });
+  await change(one, { agentPreferences: { codex: { off: true } }, changed: {} });
+  expect((await settings(one)).agentPreferences).toEqual({ codex: { off: true } });
+});
+
+test("a change is refused when the lists of both apps together are too long", async () => {
+  const full = Array.from({ length: 200 }, (_, index) => price(`m${index}`, 1));
+  await change(one, { priceOverrides: full });
+  const more = { priceOverrides: [price("Reef", 1)], changed: { priceOverrides: ["/reef"] } };
+  expect(await refusal(change(two, more))).toMatchObject({ code: "invalid_params" });
+  expect((await settings(one)).priceOverrides).toEqual(full);
+});

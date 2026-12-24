@@ -7124,6 +7124,14 @@ export const methodExamples: Record<
       apiChoice,
       { branchPrefix: "ada/", scope: "here" },
       { worktreeIdleDays: 30, scope: "everywhere" },
+      {
+        agentPreferences: { codex: { off: true } },
+        onlyModels: {},
+        changed: {
+          agentPreferences: ["codex/off", "codex/env/API_REGION"],
+          onlyModels: ["codex"],
+        },
+      },
     ],
   },
   "settings.follow": { params: [{ names: ["branchPrefix"] }], result: [{}] },

@@ -8,8 +8,10 @@ import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.AgentPreferenceLimits
+import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.protocol.changedEntries
 import io.github.wilsonwan.whaleshark.protocol.checkAgentPreferences
 import io.github.wilsonwan.whaleshark.protocol.checkOnlyModels
 import io.github.wilsonwan.whaleshark.protocol.onlyModels
@@ -225,7 +227,8 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
             failure = "Not connected to ${machine.name}."
             return
         }
-        val next = change(all[agent] ?: AgentPreference()) ?: return
+        val before = all[agent] ?: AgentPreference()
+        val next = change(before) ?: return
         val preferences = if (next.empty) all - agent else all + (agent to next)
         try {
             checkAgentPreferences(preferences)
@@ -242,7 +245,14 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
             val result =
                 machine.actions.write(connection) {
                     changeSettings(
-                        SettingsChange(agentPreferences = preferences, onlyModels = lists)
+                        SettingsChange(
+                            agentPreferences = preferences,
+                            onlyModels = lists,
+                            changed =
+                                changedEntries(agent, before, next).takeIf {
+                                    CHANGED_SETTINGS in connection.features
+                                },
+                        )
                     )
                 }
             if (result !is SessionResult.Success)

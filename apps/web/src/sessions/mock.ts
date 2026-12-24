@@ -1655,7 +1655,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
-  function updateSettings({ scope, ...change }: SettingsChange): Promise<Outcome<void>> {
+  function updateSettings({
+    scope,
+    changed: _,
+    ...change
+  }: SettingsChange): Promise<Outcome<void>> {
     if (
       !state.settings ||
       ("allowPortForwardStreams" in change && state.settings.allowPortForwardStreams === undefined)
