@@ -106,6 +106,24 @@ test("a sign-in that ended, and another account, leave nothing of the list behin
   ).rejects.toMatchObject({ code: "forge_signed_out" });
 });
 
+test("one repository is looked up by its name, also a public one of others", async () => {
+  const gh = standIn(root);
+  gh.answer(
+    { status: 404, json: { message: "Not Found" }, code: 1 },
+    { "repos/acme/tides": { json: listed("tides", { description: `Uses ${token}` }) } },
+  );
+  const read = (name: string) =>
+    gh.forge.readRepository({ forge: "github", owner: "acme", name }, gh.request());
+  const found = await read("tides");
+  expect(methods["forge.repository"].result.parse(found)).toEqual({
+    repository: { owner: "acme", name: "tides", private: false, description: "Uses ***" },
+  });
+  await expect(read("missing")).rejects.toMatchObject({
+    code: "not_found",
+    message: "GitHub has no such repository, or this sign-in cannot see it.",
+  });
+});
+
 test("without GitHub's tool the list says so", async () => {
   const gh = standIn(root, false);
   await expect(gh.forge.listRepositories({ forge: "github" }, gh.request())).rejects.toMatchObject({

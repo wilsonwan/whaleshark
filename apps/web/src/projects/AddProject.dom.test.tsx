@@ -1,0 +1,469 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import type { ListedRepository } from "@whaleshark/protocol";
+import { getMemory } from "../new-session";
+import { failed } from "../sessions";
+import { closeAddProject, getOverlays, openAddProject, openSettings } from "../shell";
+import {
+  createMockSource,
+  currentView,
+  file,
+  folder,
+  getHistory,
+  type FolderTree,
+  type MockOptions,
+  renderApp,
+  repo,
+} from "../test/app";
+import { windowsTreeWith } from "../test/folders";
+import { connectedState, fakeServer, result, sourceOf } from "../test/server";
+import { project } from "../test/sessions";
+import { fakeSignIn, signInFrom } from "../test/sign-in";
+import { restoreRealTimers } from "../test/timers";
+import { lookupDelayMs } from "./repository-lookup";
+
+const dialog = () => screen.getByRole("dialog", { name: "Add project" });
+const form = () => within(dialog());
+const field = () => form().getByLabelText<HTMLInputElement>("A folder, or owner/name on GitHub");
+const type = (value: string) => fireEvent.change(field(), { target: { value } });
+const enter = () => fireEvent.keyDown(field(), { key: "Enter" });
+const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
+const row = (name: string | RegExp) => form().getByRole<HTMLButtonElement>("button", { name });
+const rowsOf = (list: string) =>
+  within(form().getByRole("list", { name: list }))
+    .getAllByRole("button")
+    .map((one) => one.textContent);
+const noList = (name: string) => expect(form().queryByRole("list", { name })).toBeNull();
+const detail = (button: HTMLElement) =>
+  document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent;
+const wait = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+
+const holdTime = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+afterEach(() => {
+  restoreRealTimers();
+});
+
+const repository = (name: string, more: Partial<ListedRepository> = {}): ListedRepository => ({
+  owner: "ada",
+  name,
+  private: false,
+  description: "",
+  ...more,
+});
+
+const home = (): FolderTree => ({
+  home: "/home/u",
+  root: folder({
+    home: folder({
+      u: folder({
+        code: folder({ atlas: folder({ "CLAUDE.md": file() }), plain: folder() }),
+        projects: folder({ recipes: folder(), tide: repo() }),
+      }),
+    }),
+  }),
+});
+
+async function open(
+  { folders = home(), ...options }: MockOptions & { folders?: FolderTree } = {},
+  projects: ReturnType<typeof project>[] = [],
+) {
+  const source = createMockSource({ projects, sessions: [], folders }, options);
+  const start = vi.spyOn(source, "startClone");
+  const lookUp = vi.spyOn(source, "readRepository");
+  holdTime();
+  renderApp({ source });
+  await act(async () => openAddProject());
+  return { source, start, lookUp };
+}
+
+describe("without typing", () => {
+  test("shows where agents worked before, then the usual folder, then Look elsewhere", async () => {
+    await open();
+    const headings = form().getAllByRole("heading", { level: 3 });
+    expect(headings.map(({ textContent }) => textContent)).toEqual([
+      "Agents worked here before",
+      "~/projects",
+    ]);
+    expect(rowsOf("Agents worked here before")).toEqual(["atlas"]);
+    expect(rowsOf("~/projects")).toEqual(["recipes", "tide"]);
+    expect(rowsOf("More places")).toEqual(["Look elsewhere on This server", "New folder"]);
+  });
+
+  test("leaves out what is a project, and a group with nothing in it", async () => {
+    await open({}, [project("p1", "atlas", "/home/u/code/atlas")]);
+    noList("Agents worked here before");
+  });
+
+  test("shows the first of many and all on request", async () => {
+    const many = Object.fromEntries(
+      Array.from({ length: 8 }, (_, index) => [`app-${index}`, folder()]),
+    );
+    await open({
+      folders: { home: "/u", root: folder({ u: folder({ projects: folder(many) }) }) },
+    });
+    expect(rowsOf("~/projects")).toHaveLength(5);
+    await click(row("Show all 8"));
+    expect(rowsOf("~/projects")).toHaveLength(8);
+  });
+
+  test("lists the Git folders in Windows, and one press adds one", async () => {
+    const { source } = await open({ folders: windowsTreeWith([], ["shop"]) });
+    await wait(0);
+    expect(rowsOf("In Windows")).toEqual(["shop"]);
+    await click(row("shop"));
+    expect(source.getState()!.projects).toMatchObject([
+      { path: "/mnt/c/Users/ada/source/repos/shop" },
+    ]);
+  });
+});
+
+describe("a folder", () => {
+  test("with nothing to trust is one press away from a new session there", async () => {
+    const { source } = await open();
+    await click(row("recipes"));
+    const added = source.getState()!.projects[0]!;
+    expect(added).toMatchObject({ path: "/home/u/projects/recipes", trust: "ask" });
+    expect(getMemory().project).toBe(added.id);
+    expect(currentView(getHistory())).toEqual({ kind: "new" });
+    expect(getOverlays()).toMatchObject({ addProject: null, settings: null });
+  });
+
+  test.each([
+    ["Trust", "trusted"],
+    ["Don't trust", "untrusted"],
+  ])("that holds something to trust asks first, and %s goes on", async (answer, trust) => {
+    const { source } = await open();
+    await click(row("atlas"));
+    const question = within(screen.getByRole("dialog", { name: "Trust this folder?" }));
+    expect(question.getByText("/home/u/code/atlas")).toBeTruthy();
+    expect(getOverlays().addProject).not.toBeNull();
+    await click(question.getByRole("button", { name: answer }));
+    expect(source.getState()!.projects[0]!.trust).toBe(trust);
+    expect(getMemory().project).toBe(source.getState()!.projects[0]!.id);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("waits for the project to be listed before the new session chooses it", async () => {
+    const { source } = await open({}, [project("p1", "other", "/other")]);
+    const added = project("p2", "recipes", "/home/u/projects/recipes");
+    vi.spyOn(source, "addProject").mockResolvedValue({ ok: true, value: added });
+    await click(row("recipes"));
+    expect(dialog()).toBeTruthy();
+    await act(async () => source.put({ projects: [added] }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(getMemory().project).toBe("p2");
+  });
+
+  test("that cannot be added says why, until the text changes", async () => {
+    const { source } = await open();
+    vi.spyOn(source, "addProject").mockResolvedValue(failed("The disk is full"));
+    await click(row("recipes"));
+    expect(form().getByRole("alert").textContent).toBe("The disk is full");
+    type("r");
+    expect(form().getByRole("alert").textContent).toBe("");
+  });
+
+  test("is found by its name, also one that is a project already", async () => {
+    await open({}, [project("p1", "recipes-old", "/old/recipes")]);
+    type("recip");
+    expect(rowsOf("Folders")).toEqual(["recipes", "recipes-old"]);
+    await click(row("recipes-old"));
+    expect(getMemory().project).toBe("p1");
+    expect(currentView(getHistory())).toEqual({ kind: "new" });
+  });
+
+  test("is found by its path once the typing pauses, the one it names first", async () => {
+    const { source } = await open();
+    const list = vi.spyOn(source, "listFolder");
+    type("~/pro");
+    type("~/projects/t");
+    expect(list).not.toHaveBeenCalled();
+    await wait(300);
+    expect(list).toHaveBeenCalledExactlyOnceWith({ path: "~/projects", hidden: false });
+    expect(rowsOf("Folders")).toEqual(["tide"]);
+    await act(async () => enter());
+    expect(source.getState()!.projects).toMatchObject([{ path: "/home/u/projects/tide" }]);
+  });
+
+  test("that does not exist can be made in the usual folder", async () => {
+    const { source } = await open();
+    type("lighthouse");
+    await click(row("Make a new folder lighthouse"));
+    expect(source.getState()!.projects).toMatchObject([
+      { path: "/home/u/projects/lighthouse", trust: "trusted" },
+    ]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("a repository", () => {
+  const others = [repository("engine", { description: "Weaves algebraic patterns" })];
+
+  test("typed as owner/name is looked up after a pause, and one press clones it", async () => {
+    const { start, lookUp, source } = await open({ repositories: { others } });
+    type("ada/eng");
+    await wait(lookupDelayMs - 1);
+    type("ada/engine");
+    expect(detail(row(/ada\/engine/))).toBe("Looking it up…");
+    await wait(lookupDelayMs - 1);
+    expect(lookUp).not.toHaveBeenCalled();
+    await wait(1);
+    expect(lookUp).toHaveBeenCalledExactlyOnceWith({ owner: "ada", name: "engine" });
+    expect(row("Clone ada/engine, Public")).toBeTruthy();
+    expect(detail(row(/ada\/engine/))).toBe("Weaves algebraic patterns");
+    expect(form().getByRole("heading", { name: "Clone into ~/projects" })).toBeTruthy();
+    await click(row(/ada\/engine/));
+    expect(start).toHaveBeenCalledExactlyOnceWith({ url: "https://github.com/ada/engine.git" });
+    expect(form().getByRole("region", { name: "Clone of ada/engine" })).toBeTruthy();
+    await wait(4000);
+    const added = source.getState()!.projects[0]!;
+    expect(added.path).toBe("/home/u/projects/engine");
+    expect(getMemory().project).toBe(added.id);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("that holds something to trust asks once it is cloned", async () => {
+    const { source } = await open({ repositories: { others } });
+    vi.spyOn(source, "holdsSomethingToTrust").mockResolvedValue({ ok: true, value: true });
+    type("ada/engine");
+    await act(async () => enter());
+    await wait(4000);
+    expect(screen.getByRole("dialog", { name: "Trust this folder?" })).toBeTruthy();
+  });
+
+  test("that GitHub does not show, or that cannot be looked up, can still be cloned", async () => {
+    const { start, lookUp } = await open();
+    type("ada/gone");
+    await wait(lookupDelayMs);
+    expect(detail(row(/ada\/gone/))).toContain("GitHub shows no such repository to This server");
+    lookUp.mockResolvedValueOnce(failed("GitHub could not be reached.", "forge_failed"));
+    type("ada/engine");
+    await wait(lookupDelayMs);
+    expect(detail(row(/ada\/engine/))).toBe("GitHub could not be reached. You can still clone it.");
+    await click(row(/ada\/engine/));
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  test("of one's own is found by its name without a lookup, and says who sees it", async () => {
+    const repositories = [repository("notes", { private: true }), repository("paper")];
+    const { lookUp, start } = await open({ repositories: { repositories } });
+    type("note");
+    await act(async () => {});
+    expect(rowsOf("Your repositories")).toEqual(["Clone ada/notes, Private"]);
+    type("ada/notes");
+    await wait(lookupDelayMs);
+    expect(lookUp).not.toHaveBeenCalled();
+    expect(row("Clone ada/notes, Private")).toBeTruthy();
+    await act(async () => enter());
+    expect(start).toHaveBeenCalledExactlyOnceWith({ url: "https://github.com/ada/notes.git" });
+  });
+
+  test("that is a project already opens that one", async () => {
+    const { start } = await open(
+      { repositories: { others, projects: [{ project: "p1", owner: "Ada", name: "Engine" }] } },
+      [project("p0", "other", "/other"), project("p1", "engine", "/engine")],
+    );
+    type("ada/engine");
+    await wait(lookupDelayMs);
+    await click(row("Open ada/engine, Already a project · Public"));
+    expect(start).not.toHaveBeenCalled();
+    expect(getMemory().project).toBe("p1");
+    expect(currentView(getHistory())).toEqual({ kind: "new" });
+  });
+
+  test.each([
+    ["https://github.com/ada/engine", "https://github.com/ada/engine.git"],
+    ["https://github.com/ada/engine/pull/7/files", "https://github.com/ada/engine.git"],
+    ["git@github.com:ada/engine.git", "git@github.com:ada/engine.git"],
+    ["ssh://git@forge.example/ada/engine", "ssh://git@forge.example/ada/engine"],
+  ])("may be typed as %s", async (text, url) => {
+    const { start } = await open();
+    start.mockResolvedValue(failed("Not now"));
+    type(text);
+    await act(async () => enter());
+    expect(start).toHaveBeenLastCalledWith({ url });
+    expect(form().getByRole("alert").textContent).toBe("Not now");
+  });
+
+  test("with an address that names none is refused with the reason", async () => {
+    const { start } = await open();
+    type("https://github.com/settings");
+    await act(async () => enter());
+    expect(getOverlays().addProject).not.toBeNull();
+    expect(form().getByRole("alert").textContent).toContain("does not name a repository");
+    expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe("GitHub", () => {
+  test("signed out offers the sign-in where a repository may be meant, and a public one needs none", async () => {
+    const signIn = fakeSignIn();
+    const { source } = await open({
+      forgeSignIn: signIn,
+      repositories: { account: "signed-out" },
+    });
+    expect(form().queryByRole("button", { name: "Sign in to GitHub" })).toBeNull();
+    type("ada/engine");
+    await act(async () => {});
+    expect(row(/^Clone ada\/engine/).disabled).toBe(false);
+    restoreRealTimers();
+    vi.spyOn(source, "listRepositories").mockResolvedValue({
+      ok: true,
+      value: { repositories: [repository("engine")], next: null, complete: true },
+    });
+    await signInFrom(dialog, signIn);
+    await waitFor(() => expect(row("Clone ada/engine, Public")).toBeTruthy());
+  });
+
+  test("a clone refused for want of a sign-in offers it, and goes on after it", async () => {
+    const signIn = fakeSignIn();
+    const { source, start } = await open({ forgeSignIn: signIn });
+    type("ada/restricted");
+    await act(async () => enter());
+    await wait(1000);
+    restoreRealTimers();
+    const region = () => form().getByRole("region", { name: "Clone of ada/restricted" });
+    expect(within(region()).getByRole("button", { name: "Try again" })).toBeTruthy();
+    fireEvent.click(within(region()).getByRole("button", { name: "Sign in to GitHub" }));
+    await click(screen.getByRole("button", { name: "Get a code" }));
+    await signIn.tell({ state: "signed-in", login: "ada", git: "set-up" });
+    await click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: "https://github.com/ada/restricted.git" }),
+    );
+    expect(start.mock.lastCall![0]).not.toHaveProperty("name");
+    expect(source.getClones().dismissed.size).toBe(1);
+  });
+});
+
+test("the arrow keys go from the field through the rows and back", async () => {
+  await open();
+  fireEvent.keyDown(field(), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(row("atlas"));
+  fireEvent.keyDown(row("atlas"), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(row("recipes"));
+  fireEvent.keyDown(row("recipes"), { key: "ArrowUp" });
+  fireEvent.keyDown(row("atlas"), { key: "ArrowUp" });
+  expect(document.activeElement).toBe(field());
+});
+
+test("the focus starts in the field, and closing leads back to the button that opened it", async () => {
+  const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+  const sidebar = within(screen.getByRole("complementary", { name: "Sidebar" }));
+  await user.click(sidebar.getByRole("button", { name: "Add project" }));
+  await waitFor(() => expect(document.activeElement).toBe(field()));
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(sidebar.getByRole("button", { name: "Add project" })),
+  );
+  act(() => openSettings("projects"));
+  const projects = await screen.findByRole("dialog", { name: "Projects" });
+  await user.click(within(projects).getByRole("button", { name: "Add project…" }));
+  await screen.findByRole("dialog", { name: "Add project" });
+  await user.keyboard("{Escape}");
+  await screen.findByRole("dialog", { name: "Projects" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add project…" })),
+  );
+});
+
+test("the commands for github and for clone lead to it", async () => {
+  const { user } = renderApp({
+    source: createMockSource({ projects: [project("p1", "alpha", "/alpha")], sessions: [] }),
+  });
+  for (const words of ["github", "clone"]) {
+    await user.keyboard("{Control>}k{/Control}");
+    await user.keyboard(words);
+    await user.click(await screen.findByRole("option", { name: /Add project/ }));
+    expect(field()).toBeTruthy();
+    act(closeAddProject);
+  }
+});
+
+test("the project choice of New session leads to it", async () => {
+  const { user } = renderApp({
+    source: createMockSource({ projects: [project("p1", "alpha", "/alpha")], sessions: [] }),
+  });
+  await user.click(screen.getByRole("combobox", { name: "Project" }));
+  await user.click(await screen.findByRole("option", { name: "Add a project…" }));
+  expect(field()).toBeTruthy();
+  expect(getMemory().project).not.toBe("add");
+});
+
+describe("a server", () => {
+  async function connected(features: string[]) {
+    const fake = fakeServer(connectedState(1, "0", features, "local"), true);
+    holdTime();
+    renderApp({ source: sourceOf(fake), desktop: {} });
+    await act(async () => {});
+    await act(async () => {
+      fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] });
+      fake.replyTo("clones.subscribe", result({ clones: [] }));
+      openAddProject();
+    });
+    const asked = (method: string) =>
+      fake.requests.filter((one) => one.method === method).map(({ params }) => params);
+    return { fake, asked };
+  }
+  const reveal = (fake: ReturnType<typeof fakeServer>, id: string) =>
+    fake.changed(1, "e", 1, 2, [
+      { kind: "project", id, seq: 2, data: { name: "app", path: "/p/app", trust: "ask" } },
+    ]);
+
+  test("that knows the places is asked for them, for the repository and for what to trust", async () => {
+    const { fake, asked } = await connected([
+      "project-places",
+      "github-repositories",
+      "new-folder",
+      "git-folders",
+    ]);
+    const places = {
+      home: "/home/u",
+      before: [{ path: "/home/u/work/app", used: null }],
+      usual: "/srv/code",
+      inUsual: [{ path: "/srv/code/site", used: null }],
+      complete: false,
+    };
+    await act(async () => fake.replyTo("projects.places", result(places)));
+    expect(asked("projects.places")).toEqual([]);
+    expect(rowsOf("Agents worked here before")).toEqual(["app"]);
+    expect(rowsOf("/srv/code")).toEqual(["site"]);
+    await wait(1500);
+    expect(asked("projects.places")).toEqual([{}]);
+
+    type("ada/engine");
+    await wait(lookupDelayMs);
+    expect(asked("forge.repository")).toEqual([{ forge: "github", owner: "ada", name: "engine" }]);
+    type("");
+    await click(row("app"));
+    expect(asked("projects.add")).toEqual([{ path: "/home/u/work/app" }]);
+    await act(async () =>
+      fake.replyTo(
+        "projects.add",
+        result({ project: { id: "p1", name: "app", path: "/p/app", trust: "ask" } }),
+      ),
+    );
+    await act(async () => reveal(fake, "p1"));
+    expect(asked("projects.toTrust")).toEqual([{ project: "p1" }]);
+    await act(async () => fake.replyTo("projects.toTrust", result({ holds: false })));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("from before that shows its Git folders, looks nothing up and leaves the question to the session", async () => {
+    const { fake, asked } = await connected(["github-repositories"]);
+    expect(form().queryByRole("button", { name: "New folder" })).toBeNull();
+    type("ada/engine");
+    await wait(lookupDelayMs);
+    expect(row("Clone ada/engine")).toBeTruthy();
+    expect(asked("forge.repository")).toEqual([]);
+    await act(async () => enter());
+    expect(asked("projects.clone")).toEqual([{ url: "https://github.com/ada/engine.git" }]);
+    expect(asked("projects.places")).toEqual([]);
+    expect(fake.waiting()).not.toContain("projects.toTrust");
+  });
+});

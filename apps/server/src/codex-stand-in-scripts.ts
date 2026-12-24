@@ -62,7 +62,6 @@ export const startModes = [
   "mcp-clash",
   "hang-models",
   "fail-models",
-  "hang-steer",
   "live-model",
   "refuse-model",
   "reject-compact",
@@ -72,7 +71,6 @@ export const startModes = [
   "early-compact",
   "hang-compact",
   "startup",
-  "thread-error",
   "other-policy",
   "other-sandbox",
   "mode-refused",
@@ -92,7 +90,6 @@ const limitResetSeconds = 1_765_453_200;
 export const standInModel = "codex-stand-in";
 
 export const startupError = "The stand-in cannot start: its configuration is invalid";
-export const threadError = "The stand-in cannot open a thread";
 export const turnRefusedText = "The stand-in refuses this turn";
 export const notInitializedText = "Not initialized";
 

@@ -559,6 +559,7 @@ export function createServerSource(
           titleWriter,
           titleApi,
           worktreeFolder,
+          projectsFolder,
           branchPrefix,
           branchNaming,
           branchInstructions,
@@ -590,6 +591,7 @@ export function createServerSource(
           ...(titleWriter !== undefined && { titleWriter }),
           ...(titleApi !== undefined && { titleApi }),
           ...(worktreeFolder !== undefined && { worktreeFolder }),
+          ...(projectsFolder !== undefined && { projectsFolder }),
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(branchNaming !== undefined && { branchNaming }),
           ...(branchInstructions !== undefined && { branchInstructions }),
@@ -1882,6 +1884,7 @@ export function createServerSource(
     },
     requestDetails: requestDetailsOf,
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
     setProjectVariables: (project, env, changed) =>
@@ -2030,6 +2033,14 @@ export function createServerSource(
     listRepositories: (params) =>
       call("forge.repositories", { forge: "github", ...params }, (result) => result, 60_000),
     projectRepositories: () => call("projects.repositories", {}, ({ projects }) => projects),
+    projectPlaces: () => call("projects.places", {}, (result) => result),
+    readRepository: ({ owner, name }) =>
+      call(
+        "forge.repository",
+        { forge: "github", owner, name },
+        ({ repository }) => repository,
+        60_000,
+      ),
     addProject: (path) => {
       const invalid = checkPath(path);
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });

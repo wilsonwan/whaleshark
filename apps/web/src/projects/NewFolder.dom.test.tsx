@@ -2,36 +2,28 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory } from "../history";
 import { closeAddProject, getOverlays, openAddProject } from "../shell";
-import { createMockSource, folder, renderApp, repo, type TreeFolder } from "../test/app";
+import { createMockSource, folder, renderApp, type TreeFolder } from "../test/app";
 import { connectedState, fakeServer, result, sourceOf } from "../test/server";
-import { windowsTreeWith } from "../test/folders";
-import { project } from "../test/sessions";
 
 const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
 const name = () => form().getByLabelText<HTMLInputElement>("Name of your project");
 const button = (label: string) => form().getByRole<HTMLButtonElement>("button", { name: label });
-const tab = (label: string) => form().queryByRole("tab", { name: label });
-const chosen = (label: string) => tab(label)?.getAttribute("aria-selected") === "true";
 const type = (element: HTMLElement, value: string) =>
   fireEvent.change(element, { target: { value } });
 
 const homeWith = (u: TreeFolder) => ({ home: "/home/u", root: folder({ home: folder({ u }) }) });
 
-async function open(u = folder({ Documents: folder() }), projects = [] as object[]) {
-  const source = createMockSource({
-    projects: projects as ReturnType<typeof project>[],
-    sessions: [],
-    folders: homeWith(u),
-  });
+async function open(u = folder({ Documents: folder() })) {
+  const source = createMockSource({ projects: [], sessions: [], folders: homeWith(u) });
   renderApp({ source });
   await act(async () => openAddProject());
+  await act(async () => fireEvent.click(button("New folder")));
   return source;
 }
 
 describe("a new folder", () => {
-  test("opens first without projects, with the focus on the name, and Enter makes the project", async () => {
+  test("has the focus on its name, and Enter makes the project and opens a new session", async () => {
     const source = await open();
-    expect(chosen("New folder")).toBe(true);
     await waitFor(() => expect(document.activeElement).toBe(name()));
     expect(button("Make folder").disabled).toBe(true);
     type(name(), "  My first app ");
@@ -47,25 +39,23 @@ describe("a new folder", () => {
     );
   });
 
-  test("made from the Projects page, shows its row there", async () => {
-    await open();
+  test("goes where the setting of the computer says", async () => {
+    const source = await open(folder({ work: folder() }));
+    await act(async () => {
+      await source.updateSettings({ projectsFolder: "/home/u/work" });
+    });
     act(closeAddProject);
-    await act(async () => openAddProject("projects"));
+    await act(async () => openAddProject());
+    await act(async () => fireEvent.click(button("New folder")));
     type(name(), "site");
     await act(async () => fireEvent.click(button("Make folder")));
-    expect(getOverlays()).toMatchObject({ addProject: null, settings: "projects" });
+    expect(source.getState()!.projects).toMatchObject([{ path: "/home/u/work/site" }]);
   });
 
-  test("is one tab away once there is a project, or a repository in the home folder", async () => {
-    await open(folder(), [project("p1", "old", "/old")]);
-    expect(chosen("Existing folder")).toBe(true);
-    act(() => void fireEvent.keyDown(document.activeElement!, { key: "3", ctrlKey: true }));
-    expect(document.activeElement).toBe(name());
-  });
-
-  test("gives way to the folders when one at home is a repository, unless a name is typed", async () => {
-    await open(folder({ code: repo() }));
-    await waitFor(() => expect(chosen("Existing folder")).toBe(true));
+  test("leads back to the one field", async () => {
+    await open();
+    fireEvent.click(button("Back"));
+    expect(form().getByLabelText("A folder, or owner/name on GitHub")).toBeTruthy();
   });
 
   test("says what is wrong with a name, and with one in use, until it changes", async () => {
@@ -85,7 +75,7 @@ describe("a new folder", () => {
     expect(form().getByRole("alert").textContent).toBe("");
   });
 
-  test("can go elsewhere, and what was typed stays when the tab changes", async () => {
+  test("can go elsewhere", async () => {
     const source = await open(folder({ work: folder() }));
     type(name(), "site");
     fireEvent.click(button("Change where the folder goes"));
@@ -96,57 +86,33 @@ describe("a new folder", () => {
     await picker.findByRole("listbox", { name: /^Folders in \/home\/u\/work/ });
     fireEvent.click(picker.getByRole("button", { name: "Use this folder" }));
     expect(form().getByText("/home/u/work/site")).toBeTruthy();
-    fireEvent.click(tab("From GitHub")!);
-    fireEvent.click(tab("New folder")!);
     expect(name().value).toBe("site");
     await act(async () => fireEvent.click(button("Make folder")));
     expect(source.getState()!.projects).toMatchObject([{ path: "/home/u/work/site" }]);
   });
 });
 
-test("a server that cannot make folders offers none, and one that can is asked by name alone", async () => {
-  for (const features of [[], ["new-folder"]]) {
-    const fake = fakeServer(connectedState(1, "0", features, "local"), true);
-    const { unmount } = renderApp({ source: sourceOf(fake), desktop: {} });
-    await act(async () => {});
-    await act(async () => {
-      fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] });
-      openAddProject();
-    });
-    expect(tab("New folder") !== null).toBe(features.length > 0);
-    expect(chosen("Existing folder")).toBe(features.length === 0);
-    if (features.length > 0) {
-      type(name(), "app");
-      fireEvent.click(button("Make folder"));
-      await vi.waitFor(() =>
-        expect(fake.requests.find((r) => r.method === "projects.create")?.params).toEqual({
-          name: "app",
-        }),
-      );
-      await act(async () =>
-        fake.replyTo("projects.create", result({ project: { id: "p", name: "app", path: "/p" } })),
-      );
-      expect(getOverlays().addProject).toBeNull();
-    }
-    unmount();
-    act(closeAddProject);
-  }
-});
-
-test("Add project lists the Git folders in Windows, and a click chooses one", async () => {
-  const source = createMockSource({
-    projects: [],
-    sessions: [],
-    folders: windowsTreeWith([], ["shop"]),
+test("a server that can make folders is asked by name alone", async () => {
+  const fake = fakeServer(connectedState(1, "0", ["new-folder"], "local"), true);
+  renderApp({ source: sourceOf(fake), desktop: {} });
+  await act(async () => {});
+  await act(async () => {
+    fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] });
+    openAddProject();
   });
-  const { user } = renderApp({ source });
-  await act(async () => openAddProject());
-  const dialog = await screen.findByRole("dialog", { name: "Add project" });
-  const list = await within(dialog).findByRole("list", { name: "In Windows" });
-  await user.click(within(list).getByRole("button", { name: /^shop/ }));
-  expect(within(dialog).getByLabelText<HTMLInputElement>("Folder").value).toBe(
-    "/mnt/c/Users/ada/source/repos/shop",
+  await act(async () => fireEvent.click(button("New folder")));
+  type(name(), "app");
+  fireEvent.click(button("Make folder"));
+  await vi.waitFor(() =>
+    expect(fake.requests.find((r) => r.method === "projects.create")?.params).toEqual({
+      name: "app",
+    }),
   );
-  await user.click(within(dialog).getByRole("button", { name: "Add project" }));
-  await waitFor(() => expect(source.getState()!.projects).toHaveLength(1));
+  await act(async () => {
+    fake.replyTo("projects.create", result({ project: { id: "p", name: "app", path: "/p" } }));
+    fake.changed(1, "e", 1, 2, [
+      { kind: "project", id: "p", seq: 2, data: { name: "app", path: "/p" } },
+    ]);
+  });
+  expect(getOverlays().addProject).toBeNull();
 });

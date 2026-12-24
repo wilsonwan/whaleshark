@@ -12,12 +12,12 @@ import {
   type TreeEntry,
 } from "../sessions/mock-folders";
 import { type ConnectionStatus, ok } from "../sessions";
-import { renderApp } from "../test/app";
+import { currentView, getHistory, renderApp } from "../test/app";
 import { connectedState } from "../test/server";
 import { closeAddProject, openSettings } from "../shell/overlays";
 import { project, session } from "../test/sessions";
 import { getMemory } from "../new-session";
-import { typedParent, typedPlace } from "./AddProjectDialog";
+import { typedParent, typedPlace } from "./FolderDialog";
 import { restoreRealTimers } from "../test/timers";
 
 function many(count: number): Record<string, TreeEntry> {
@@ -56,7 +56,13 @@ function testSource() {
   });
 }
 
-const dialog = () => screen.getByRole("dialog", { name: "Add project" });
+const elsewhere = /^Look elsewhere on/;
+const dialog = () => screen.getByRole("dialog", { name: elsewhere });
+const addDialog = () => screen.getByRole("dialog", { name: "Add project" });
+const lookElsewhere = async (user: ReturnType<typeof renderApp>["user"]) => {
+  const first = within(await screen.findByRole("dialog", { name: "Add project" }));
+  await user.click(first.getByRole("button", { name: elsewhere }));
+};
 const list = () => within(dialog()).getByRole("listbox");
 const field = () => within(dialog()).getByLabelText<HTMLInputElement>("Folder");
 const addButton = () => within(dialog()).getByRole("button", { name: "Add project" });
@@ -73,13 +79,14 @@ async function browsed(path: string, machine = "This server") {
 }
 
 async function settled() {
-  await screen.findByRole("dialog", { name: "Add project" });
+  await screen.findByRole("dialog", { name: elsewhere });
   await waitFor(() => expect(document.activeElement).toBe(list()));
 }
 
 async function openDialog(source: MockSource = testSource()) {
   const result = renderApp({ source });
   await result.user.click(screen.getByRole("button", { name: "Add project" }));
+  await lookElsewhere(result.user);
   await settled();
   await browsed("/home/u");
   await waitFor(() => expect(optionNames().length).toBeGreaterThan(0));
@@ -99,46 +106,25 @@ function slowAdds(source: MockSource) {
 }
 
 const closed = () =>
-  waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
+  waitFor(() => expect(screen.queryByRole("dialog", { name: elsewhere })).toBeNull());
 
 describe("opening and closing", () => {
-  test("the sidebar button opens it on the home folder, and Cancel and Escape close it without adding, focus back on the button", async () => {
+  test("it opens over Add project on the home folder, and Cancel and Escape lead back there without adding", async () => {
     const source = testSource();
-    const { user } = renderApp({ source });
-    const sidebarButton = screen.getByRole("button", { name: "Add project" });
-    await user.click(sidebarButton);
-    await settled();
-    await browsed("/home/u");
+    const { user } = await openDialog(source);
     expect(field().value).toBe("");
     expect(within(dialog()).getByRole("switch", { name: "Show hidden" }).ariaChecked).toBe("false");
-
     await user.click(option(/^alpha/));
     await user.click(within(dialog()).getByRole("button", { name: "Cancel" }));
     await closed();
+    expect(addDialog()).toBeTruthy();
 
-    await user.click(sidebarButton);
+    await lookElsewhere(user);
     await settled();
     await user.keyboard("{Escape}");
     await closed();
-    await waitFor(() => expect(document.activeElement).toBe(sidebarButton));
+    expect(addDialog()).toBeTruthy();
     expect(source.getState()!.projects.map((entry) => entry.path)).toEqual(["/home/u/added"]);
-  });
-
-  test("from the Projects page it closes back there with focus on its button", async () => {
-    const { user } = renderApp({ source: testSource() });
-    act(() => openSettings("projects"));
-    const projects = await screen.findByRole("dialog", { name: "Projects" });
-    await user.click(within(projects).getByRole("button", { name: "Add project…" }));
-    await settled();
-    await browsed("/home/u");
-    await user.click(within(dialog()).getByRole("button", { name: "Cancel" }));
-    const again = await screen.findByRole("dialog", { name: "Projects" });
-    await closed();
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        within(again).getByRole("button", { name: "Add project…" }),
-      ),
-    );
   });
 });
 
@@ -336,7 +322,7 @@ describe("typing a path", () => {
     const control = controllableSource(testSource());
     const { user } = renderApp({ source: control.scoped });
     await user.click(screen.getByRole("button", { name: "Add project" }));
-    await screen.findByRole("dialog", { name: "Add project" });
+    await lookElsewhere(user);
     await browsed("/home/u", "local");
     const listing = vi.spyOn(control.scoped, "listFolder");
     const advance = (ms: number) =>
@@ -400,7 +386,7 @@ describe("typing a path", () => {
 });
 
 describe("adding", () => {
-  test("the button is disabled when empty or on a project already added, and while adding nothing closes the dialog until it shows the Projects page with the new row", async () => {
+  test("the button is disabled when empty or on a project already added, and while adding nothing closes the dialog until a new session there is open", async () => {
     const source = testSource();
     const { slow, release } = slowAdds(source);
     const { user } = await openDialog(slow);
@@ -418,14 +404,11 @@ describe("adding", () => {
     await user.click(cancel);
     await user.click(within(dialog()).getByRole("button", { name: "Close" }));
     await user.click(document.querySelector<HTMLElement>(".bg-backdrop")!);
-    expect(screen.getByRole("dialog", { name: "Add project" })).toBeTruthy();
+    expect(dialog()).toBeTruthy();
 
     await act(async () => release());
-    const projects = await screen.findByRole("dialog", { name: "Projects" });
-    await closed();
-    const group = within(projects).getByRole("region", { name: "Projects" });
-    expect(within(group).getByText("beta")).toBeTruthy();
-    expect(within(group).getByText("/home/u/beta")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(currentView(getHistory())).toEqual({ kind: "new" });
     const added = source.getState()!.projects.find((entry) => entry.path === "/home/u/beta")!;
     expect(getMemory().project).toBe(added.id);
   });
@@ -445,7 +428,7 @@ describe("adding", () => {
     await user.clear(field());
     await user.keyboard("~/beta/inner/deep");
     await user.click(addButton());
-    await screen.findByRole("dialog", { name: "Projects" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(source.getState()!.projects.at(-1)).toMatchObject({
       name: "deep",
       path: "/home/u/beta/inner/deep",

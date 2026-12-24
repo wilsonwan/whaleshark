@@ -296,14 +296,21 @@ async function handOver(
     if (files.length) return source.send(session.id, text, delivery, files);
     return source.send(session.id, text, delivery);
   };
-  const delivery = late ? deliveryNow(message.delivery, agentRunning(session)) : message.delivery;
-  const outcome = await send(delivery);
-  const { sessionBusy, unsupported } = errorCode;
-  const waits = !outcome.ok && [sessionBusy, unsupported].some((c) => c === outcome.failure.code);
-  if (late && waits && delivery !== "queue")
-    return { delivery: "queue" as const, outcome: await send("queue") };
+  const chosen = message.delivery;
+  const others = late ? [deliveryNow(chosen, true), "queue" as const] : [];
+  let delivery = late ? deliveryNow(chosen, agentRunning(session)) : chosen;
+  let outcome = await send(delivery);
+  for (const other of others) {
+    if (outcome.ok || !canGoOtherwise(outcome.failure)) break;
+    if (other === delivery) continue;
+    delivery = other;
+    outcome = await send(delivery);
+  }
   return { delivery, outcome };
 }
+
+const canGoOtherwise = ({ code }: Failure) =>
+  code === errorCode.sessionBusy || code === errorCode.unsupported;
 
 async function hasArrived(message: UnsentMessage, session: string, source: SessionSource) {
   const queue = await source.queue(session);

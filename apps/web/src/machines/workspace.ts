@@ -1,5 +1,6 @@
 import {
   gitFoldersFeature,
+  projectPlacesFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
   sharedProjectsFeature,
@@ -64,6 +65,7 @@ function sampleConnection(id: string, name: string): MachineState {
       sayInsteadFeature,
       newFolderFeature,
       gitFoldersFeature,
+      projectPlacesFeature,
       gitHubRepositoriesFeature,
       sharedProjectsFeature,
     ],
