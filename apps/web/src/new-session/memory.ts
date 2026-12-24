@@ -82,6 +82,13 @@ export function returnToWritten(machines: readonly string[]) {
     });
 }
 
+/** Goes to the only connection that can run agents, unless a new session is being written. */
+export function chooseOnly(machines: readonly string[]) {
+  const [only] = machines;
+  if (machines.length !== 1 || only === newMachine() || writingNewSession()) return;
+  selectTarget(only!);
+}
+
 export function useNewMachine() {
   return useSyncExternalStore(subscribe, newMachine, newMachine);
 }
