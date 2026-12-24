@@ -288,6 +288,13 @@ export const sessionsStopSubagentParamsSchema = z.object({
 });
 export const sessionsStopSubagentResultSchema = z.object({});
 
+export const sessionsStopBackgroundParamsSchema = z.object({
+  session: entityIdSchema,
+  /** The `id` of an entry of the session's `background`. */
+  id: entityIdSchema,
+});
+export const sessionsStopBackgroundResultSchema = z.object({});
+
 export const timelineFetchParamsSchema = z.object({
   session: entityIdSchema,
   /** Only items whose `seq` is below this. The newest items when absent. */

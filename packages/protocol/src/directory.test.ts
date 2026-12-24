@@ -190,6 +190,21 @@ describe("model and thinking level ids", () => {
   );
 });
 
+describe("what a session's agent runs in the background", () => {
+  test("an entry may name an item and an end, and a later server's words are read", () => {
+    const session = { project: "p", agent: "fake", title: "", created: 1, lastActivity: 2 };
+    const work = { id: "w", kind: "command", text: "npm test", since: 3, canStop: true };
+    const later = { ...work, kind: "robot", item: "i", end: { at: 4, how: "paused" } };
+    const parse = (background?: unknown) =>
+      entityKinds.session.data.safeParse({ ...session, state: "done", background });
+    expect(parse([work, later])).toMatchObject({
+      success: true,
+      data: { background: [work, later] },
+    });
+    expect(parse().success).toBe(true);
+  });
+});
+
 describe("a session's hold", () => {
   const data = {
     project: "p",

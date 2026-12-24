@@ -456,6 +456,11 @@ export class Timeline {
     return undefined;
   }
 
+  /** The id of the item of a subagent's key. */
+  subagentItem(key: string): string | undefined {
+    return this.#subagents.get(key)?.id;
+  }
+
   forgetSubagents(now: number): void {
     if (!this.#subagents.size) return;
     this.commit(() => this.stopSubagents(now));

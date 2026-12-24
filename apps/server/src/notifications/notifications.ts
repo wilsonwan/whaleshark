@@ -31,6 +31,7 @@ export function observeNotifications(
   clock: Pick<SessionClock, "now">,
   sender: NotificationSender,
   log: (line: string) => void,
+  ownTurnEnded: (session: string) => boolean = () => false,
 ) {
   const standing = new Map<string, Notification>();
   function make(key: string, about: string, notification: Notification, request: string) {
@@ -56,7 +57,13 @@ export function observeNotifications(
       const at = clock.now();
       const session = current.id;
       const key = sessionKey(session);
-      const decision = notificationFor(previous, current, at, standing.get(key));
+      const decision = notificationFor(
+        previous,
+        current,
+        at,
+        standing.get(key),
+        ownTurnEnded(session),
+      );
       if (decision === undefined) return;
       standing.delete(key);
       if (decision === "end") return;

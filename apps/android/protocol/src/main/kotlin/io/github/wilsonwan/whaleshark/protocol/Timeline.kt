@@ -27,7 +27,11 @@ sealed interface ItemContent {
         val from: String? = null,
     ) : ItemContent
 
-    data class Notice(val text: String) : ItemContent
+    data class Notice(
+        val text: String,
+        /** Whether a turn that the agent began by itself starts here. */
+        val startsTurn: Boolean = false,
+    ) : ItemContent
 
     data class Page(
         val page: String,
@@ -379,7 +383,11 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                     f.fields("from").text("session", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
                 },
             )
-        "notice" -> ItemContent.Notice(f.text("text", ProtocolLimits.MAX_NOTICE_LENGTH))
+        "notice" ->
+            ItemContent.Notice(
+                f.text("text", ProtocolLimits.MAX_NOTICE_LENGTH),
+                f.optional("startsTurn") { _, _ -> f.boolean("startsTurn") } ?: false,
+            )
         "page" -> readPageItem(f, "page")
         "agent" ->
             ItemContent.Agent(
