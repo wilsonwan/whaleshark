@@ -58,6 +58,7 @@ import io.github.wilsonwan.whaleshark.protocol.listPorts
 import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
 import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
+import io.github.wilsonwan.whaleshark.protocol.moveQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.pinSession
 import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
@@ -70,9 +71,11 @@ import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
 import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.restorePage
+import io.github.wilsonwan.whaleshark.protocol.restoreQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.searchConversations as searchCall
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
+import io.github.wilsonwan.whaleshark.protocol.sendQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
 import io.github.wilsonwan.whaleshark.protocol.setProjectApart
@@ -634,6 +637,15 @@ class SessionActions(
 
         suspend fun unqueue(session: String, entry: String) =
             client.call(unqueueMessage(session, entry), writeOn = connection)
+
+        suspend fun moveQueued(session: String, entry: String, before: String?) =
+            client.call(moveQueuedMessage(session, entry, before), writeOn = connection)
+
+        suspend fun sendQueued(session: String, entry: String) =
+            client.call(sendQueuedMessage(session, entry), writeOn = connection)
+
+        suspend fun restoreQueued(session: String, entry: String) =
+            client.call(restoreQueuedMessage(session, entry), writeOn = connection)
 
         suspend fun identify(name: String?, icon: String?) =
             client.call(updateIdentity(name, icon), writeOn = connection)

@@ -128,6 +128,10 @@ export function routed(
         return entries.ok ? ok(entries.value.map(translate.sender)) : entries;
       }),
     unqueue: (id, entry) => entity(id, (s, key) => s.unqueue(key, entry)),
+    editQueued: (id, ...args) => entity(id, (s, key) => s.editQueued(key, ...args)),
+    moveQueued: (id, ...args) => entity(id, (s, key) => s.moveQueued(key, ...args)),
+    sendQueued: (id, entry) => entity(id, (s, key) => s.sendQueued(key, entry)),
+    restoreQueued: (id, entry) => entity(id, (s, key) => s.restoreQueued(key, entry)),
     setModel: (id, ...args) => entity(id, (s, key) => s.setModel(key, ...args)),
     compact: (id) => entity(id, (s, key) => s.compact(key)),
     stop: (id) => entity(id, (s, key) => s.stop(key)),

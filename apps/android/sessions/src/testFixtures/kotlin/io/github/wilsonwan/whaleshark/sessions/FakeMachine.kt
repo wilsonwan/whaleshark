@@ -409,6 +409,10 @@ class FakeMachine(
     }
     val models = mutableMapOf<String, JsonObject>()
     private val queues = mutableMapOf<String, List<JsonObject>>()
+    private val unqueued = mutableMapOf<String, Pair<JsonObject, List<JsonObject>>>()
+
+    fun waiting(id: String) = queues[id].orEmpty()
+
     val folders = mutableMapOf<String?, JsonObject>()
     var publishProjects = true
     var cancelledListings = 0
@@ -1444,7 +1448,39 @@ class FakeMachine(
                 row["attachments"]?.jsonArray?.forEach {
                     pendingFiles[it.jsonObject.string("id")] = it.jsonObject
                 }
+                unqueued[row.string("id")] = row to rows.drop(rows.indexOf(row) + 1)
                 setQueue(id, rows - row)
+            }
+            "sessions.moveQueued" -> {
+                val rows = queues[id].orEmpty()
+                val row = rows.find { it["id"] == params["entry"] } ?: return refused("not_found")
+                val others = rows - row
+                val at =
+                    if (params["before"] == JsonNull) others.size
+                    else others.indexOfFirst { it["id"] == params["before"] }
+                if (at == -1) return refused("not_found")
+                setQueue(id, others.take(at) + row + others.drop(at))
+            }
+            "sessions.restoreQueued" -> {
+                val (row, after) =
+                    unqueued.remove(params.string("entry")) ?: return refused("not_found")
+                val rows = queues[id].orEmpty()
+                val later = after.map { it["id"] }
+                val at = rows.indexOfFirst { it["id"] in later }.takeIf { it >= 0 } ?: rows.size
+                setQueue(id, rows.take(at) + row + rows.drop(at))
+            }
+            "sessions.sendQueued" -> {
+                val rows = queues[id].orEmpty()
+                val row = rows.find { it["id"] == params["entry"] } ?: return refused("not_found")
+                if (id in running) {
+                    val steer = row.updated { put("kind", "steer") }
+                    setQueue(id, rows.map { if (it === row) steer else it })
+                } else {
+                    running.add(id)
+                    setQueue(id, rows - row)
+                    append(id, "user") { put("text", row.string("text")) }
+                    update(id) { put("state", "working") }
+                }
             }
             "sessions.editQueued" -> {
                 val rows = queues[id].orEmpty()

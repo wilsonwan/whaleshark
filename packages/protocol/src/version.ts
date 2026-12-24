@@ -31,6 +31,7 @@ export const sayInsteadFeature = "say-instead";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
+export const queueActionsFeature = "queue-actions";
 
 /**
  * The feature flags this version supports and announces in its hello. A feature is used on a
@@ -69,6 +70,8 @@ export const supportedFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  queueEditsFeature,
+  queueActionsFeature,
 ];
 
 /**
@@ -121,6 +124,8 @@ export const androidAppName = "whaleshark-android";
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
+ * `queue-actions`: it moves, sends and puts back queued messages with `sessions.moveQueued`,
+ * `sessions.sendQueued` and `sessions.restoreQueued`.
  * `record-receiver`: it can send its record to a receiver of the person, with the methods
  * `record.receiver`, `record.setReceiver`, `record.removeReceiver` and `record.testReceiver`.
  * `guests`: as the hub it lets a guest watch one session in a browser, with the `guests.*` methods.
@@ -176,6 +181,7 @@ export const serverFeatures: readonly string[] = [
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
+  queueActionsFeature,
   recordReceiverFeature,
   guestsFeature,
   guestNoticesFeature,

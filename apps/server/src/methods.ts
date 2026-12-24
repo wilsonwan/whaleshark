@@ -1167,6 +1167,10 @@ function serverHandlers(
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
     "sessions.editQueued": (params) => sessions.editQueued(params),
+    "sessions.moveQueued": (params) => sessions.moveQueued(params),
+    "sessions.sendQueued": (params) =>
+      sessions.inWorktree(params.session, () => sessions.sendQueued(params).pending ?? {}),
+    "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.snooze": (params) => sessions.snooze(params),

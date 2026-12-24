@@ -86,7 +86,16 @@ You can write while the agent works.
 | Send a message when it is finished | Alt+Enter              | Hold **Send now**, then **Send when done** |
 | Stop it                            | **Stop**               | **Stop**                                   |
 
-Some agents cannot be corrected while they work. The button then says **Send when done**. A message in the queue has **Edit**, **Send now** and **Remove**. A report or a question of a subagent that waits there has only **Remove**.
+Some agents cannot be corrected while they work. The button then says **Send when done**.
+
+Messages that wait are rows above the message box.
+
+- Press a row to change its text. It keeps its place.
+- **Send now** gives it to the agent at once. It is missing while an agent works that cannot be corrected.
+- The cross removes it. The row then says **Removed** and offers **Undo** for a few seconds.
+- To change the order, drag the handle of a row on the desktop, or hold a row on the phone and move it.
+
+You cannot change or send a report or a question of a subagent that waits there, only move or remove it.
 
 ## See where a session stands
 

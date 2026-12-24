@@ -141,6 +141,7 @@ describe("hello and ping", () => {
         "message-keys",
         "changed-variables",
         "changed-settings",
+        "queue-actions",
         "record-receiver",
         "guests",
         "guest-notices",
