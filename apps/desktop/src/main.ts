@@ -64,6 +64,7 @@ import { Background, backgroundSwitch } from "./background";
 import { checkWhenBack, networkOf } from "./back";
 import { ServerConnection, connectionNumbers } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
+import { recoverPage, tellStopped } from "./page-recovery";
 import { platformFor } from "./platform";
 import { AskpassServer } from "./ssh/askpass-server";
 import { killRunningSsh } from "./ssh/carrier";
@@ -464,6 +465,7 @@ async function openWindow() {
     app.relaunch({ args: ownArguments(process.argv) });
     app.quit();
   });
+  if (!smoke) recoverPage(window, () => void tellStopped(dialog, window).then(() => app.quit()));
   installNotifications(ipcMain, window, {
     supported: () => !smoke && Notification.isSupported(),
     create: (options) => new Notification(options),
