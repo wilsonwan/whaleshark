@@ -23,7 +23,7 @@ class SideChatTest : ConversationFixture() {
     private suspend fun TestScope.show(
         count: Int = 40,
         rowAt: (Int) -> JsonObject = { row(it) },
-        setup: FakeMachine.() -> Unit = {},
+        setup: suspend FakeMachine.() -> Unit = {},
     ): FakeMachine {
         val fake =
             open(count, rowAt) {
@@ -336,6 +336,56 @@ class SideChatTest : ConversationFixture() {
         fake.change(FakeMachine.session("s").sessionData { put("archivedAt", 5) })
         repeat(3) { settle() }
         tag("side-chat").assertDoesNotExist()
+    }
+
+    @Test
+    fun itStaysWithItsSessionWhenAnotherOneIsOpened() = runTest {
+        show { change(FakeMachine.session("other")) }
+        openFromMenu()
+        fun open(session: String) {
+            sessions.selected.value = session
+            shownSession.value = session
+            repeat(3) { settle() }
+        }
+        open("other")
+        tag("side-chat").assertDoesNotExist()
+        menu()
+        tag("session-side-chat").assertIsDisplayed()
+        open("s")
+        tag("side-chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun theLockOfTheAppCoversIt() = runTest {
+        val lock = (compose.activity.application as ScriptedApp).lock
+        lock.confirm = { _, _, _ -> }
+        lock.unavailable = { null }
+        around = { LockGate(lock, it) }
+        show()
+        openFromMenu()
+        compose.runOnIdle {
+            lock.turn(true)
+            lock.leaving()
+            lock.shown()
+        }
+        settle()
+        tag("app-lock").assertIsDisplayed()
+        tag("side-chat").assertDoesNotExist()
+        compose.onRoot().performTouchInput { click(topCenter + Offset(0f, dp(60))) }
+        compose.runOnIdle { lock.unlocked() }
+        settle()
+        tag("app-lock").assertDoesNotExist()
+        tag("side-chat").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun halfHighItStillHasRoomToAskOnAPhoneOnItsSide() = runTest {
+        show()
+        openFromMenu()
+        tag("close-side-chat").assertIsDisplayed()
+        box().assertIsDisplayed()
+        tag("send-side-chat").assertIsDisplayed()
     }
 
     @Test

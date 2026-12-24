@@ -60,10 +60,13 @@ internal fun OverWindow(alone: Boolean, content: @Composable () -> Unit) {
     val newest by rememberUpdatedState(content)
     SideEffect { layer.alone = alone }
     DisposableEffect(layer, locals) {
-        layer.content = { CompositionLocalProvider(locals) { newest() } }
+        val own: @Composable () -> Unit = { CompositionLocalProvider(locals) { newest() } }
+        layer.content = own
         onDispose {
-            layer.content = null
-            layer.alone = false
+            if (layer.content === own) {
+                layer.content = null
+                layer.alone = false
+            }
         }
     }
 }

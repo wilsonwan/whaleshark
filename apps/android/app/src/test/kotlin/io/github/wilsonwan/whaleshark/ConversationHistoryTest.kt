@@ -46,6 +46,8 @@ abstract class ConversationFixture {
     internal lateinit var focusManager: FocusManager
     internal val visible = mutableStateOf(true)
     internal val openedSessions = mutableListOf<String>()
+    internal val shownSession = mutableStateOf("s")
+    internal var around: @Composable (@Composable () -> Unit) -> Unit = { it() }
 
     @Before
     fun loadedStorage() {
@@ -93,19 +95,21 @@ abstract class ConversationFixture {
                     val snapshot by machine.directory.snapshot.collectAsState()
                     val state by machine.state.collectAsState()
                     val holder = rememberSaveableStateHolder()
-                    WindowLayers {
-                        if (visible.value)
-                            holder.SaveableStateProvider("session") {
-                                ConversationDetails(
-                                    snapshot,
-                                    "s",
-                                    "test",
-                                    state is MachineState.Connected,
-                                    {},
-                                    sessions,
-                                    openSession = { openedSessions += it },
-                                )
-                            }
+                    around {
+                        WindowLayers {
+                            if (visible.value)
+                                holder.SaveableStateProvider("session") {
+                                    ConversationDetails(
+                                        snapshot,
+                                        shownSession.value,
+                                        "test",
+                                        state is MachineState.Connected,
+                                        {},
+                                        sessions,
+                                        openSession = { openedSessions += it },
+                                    )
+                                }
+                        }
                     }
                 }
             }
